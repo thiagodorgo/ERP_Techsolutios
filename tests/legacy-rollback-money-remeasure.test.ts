@@ -397,4 +397,11 @@ test("valor composto soma as células com o sinal de cada uma, em centavos", asy
   assert.equal((await measure(state("30.01")))?.status, "ready");
   const [blocker] = (await measure(state("30.02")))!.blockers;
   assert.deepEqual([blocker?.dimension, blocker?.differenceCents], ["parity.m13_07.result.2026-11.org.net_result", "1"]);
+  // Célula de valor zero trocada por outra linha: a soma não muda, e a falta aparece.
+  const zero = state("0.00");
+  Object.assign(zero, { reports: rowsFor({ ...countsOnly, tables, parity: [{ ...parity[0]!, sourceCents: "1000", targetCents: "1000" }] }) });
+  assert.equal((await measure(zero))?.status, "ready");
+  Object.assign(zero.records.at(-1)!, { source_key: "3" });
+  const swapped = await measure(zero);
+  assert.deepEqual([swapped?.status, swapped?.blockers.some((row) => JSON.stringify(row).includes("legacy_composed"))], ["blocked", true]);
 });

@@ -24,6 +24,9 @@ A lista completa é `FINANCIAL_CUTOVER_BLOCKER_CODES`. Entre eles: `MONEY_ACCEPT
 (rehearsal1), `ROTATION_PROOF`, `RECONCILIATION_WITNESS`, `RECONCILIATION_STALE`,
 `ARCHIVE_COVERAGE`, `SETTLEMENT_COLLISION`, `IMPORTER_GATEWAY_CALL`, `OLD_GATEWAY_ACTIVE`.
 
+A evidência leva em `snapshot.carried` a cópia exata de `counts.carried` do relatório da carga. O portão confere o selo:
+resumo diferente do gravado não abre.
+
 Um `GRAVE` reproduzível basta para voltar; para abrir, as duas cadeiras precisam aprovar. A junta
 de virada decide em produção; o PR prova o mecanismo.
 ```

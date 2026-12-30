@@ -42,7 +42,7 @@ test("resumo do que a carga levou e abatimento da abertura, lidos do banco por o
     } });
     const piece = { tenant_id: tenant, import_batch_id: batch, source_system: "antigo", source_table: "fotos", source_column: "arquivo", piece_role: "photo", kind: "photo" };
     await tx.historicalAttachment.createMany({ data: [
-      { ...piece, source_key: `1-${mark}`, status: "stored", checksum_sha256: "a".repeat(64), size_bytes: 10n, integrity_verified_at: before, created_at: before },
+      { ...piece, source_key: `1-${mark}`, status: "stored", storage_provider: "local", storage_key: `ensaio/${tenant}/${batch}/1`, checksum_sha256: "a".repeat(64), size_bytes: 10n, integrity_verified_at: before, created_at: before },
       { ...piece, source_key: `2-${mark}`, status: "missing", created_at: before },
     ] });
     return code.id;
@@ -72,7 +72,7 @@ test("resumo do que a carga levou e abatimento da abertura, lidos do banco por o
   // Recebida depois de abrir: conta como era na abertura. Conteúdo mudado, endereço religado e linha de teste mudada aparecem.
   await withTenantRls(db, tenantId, async (tx) => {
     await tx.historicalAttachment.updateMany({ where: { tenant_id: tenantId, source_key: "2-a" },
-      data: { status: "stored", checksum_sha256: "b".repeat(64), size_bytes: 5n, integrity_verified_at: after } });
+      data: { status: "stored", storage_provider: "local", storage_key: `ensaio/${tenantId}/${batchId}/2`, checksum_sha256: "b".repeat(64), size_bytes: 5n, integrity_verified_at: after } });
   });
   assert.deepEqual(await read(tenantId, batchId, new Date(T0)), loaded);
   await withTenantRls(db, tenantId, async (tx) => {

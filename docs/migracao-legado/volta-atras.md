@@ -71,12 +71,22 @@ com `clientActionId`, `reasonCode` e `reasonNote` por ato.
    **Paridade:** o portão financeiro exige ao menos uma linha, e ela só é relida se o código disser onde está o valor:
    `<tabela>.<coluna>` para a coluna inteira ou `<tabela>.<coluna>.<chave>` para uma linha. As colunas aceitas são as de
    dinheiro de `m10_pagamentos` e `m10_estornos`, `conta_corrente.cc_saldo` e `plataforma_valores.pv_valor`.
-   **O portão não abre** (`ROLLBACK_UNREADABLE`) com o que a volta não relê: paridade com outro código (inclusive a dos
-   relatórios `m13-07`, que não guarda período nem recorte), dinheiro sem linhas de `m10_pagamentos` ou `m10_estornos` no
+   Os complementos do M13-07 usam `m13_07.result.<AAAA-MM>.<recorte>.<linha>` e
+   `m13_07.cash_flow.<de>_<até>.<recorte>.<dia ou total>.<linha>`, e trazem em `cells` as células do acervo que formam o valor.
+   O recorte é `org` (organização inteira) ou oito caracteres que resumem a filial e os pátios.
+   **O portão não abre** (`ROLLBACK_UNREADABLE`) com o que a volta não relê: paridade com outro código (inclusive o
+   antigo `m13-07`, sem período nem recorte), complemento do M13-07 sem as células, dinheiro sem linhas de `m10_pagamentos` ou `m10_estornos` no
    acervo e nota sem linhas de `m10_notas_fiscais` ou `documentos_fiscais`. O portão e a volta consultam a mesma lista
    (`rollback-readability.ts`), e a conferência financeira traz uma linha `return` com o motivo e o formato aceito.
-   **Abre, mas a volta fica pendente:** mídia, geografia, extrato M03 por grupo e linhas de teste, porque o retrato é
-   obrigado a trazê-los. A conferência avisa, e a volta responde `legacy_rollback_remeasure_unavailable:<dimensão>`.
+   **Mídia, endereços e linhas de teste:** a carga grava em `counts.carried` as quantidades e um resumo (SHA-256) do que
+   ficou no banco. A volta lê o banco de novo e compara; nenhum arquivo é baixado. Peça criada ou recebida a partir da
+   abertura é operação e não vira diferença. A evidência do portão copia `counts.carried` do relatório gravado para
+   `snapshot.carried`; sem essa cópia o selo não confere.
+   **Extrato M03 por grupo:** cada fato do lado do ERP traz em `cells` as células do acervo de cada valor. A volta soma
+   as células por grupo e campo, em centavos. Um fato sem `cells` deixa o extrato inteiro sem releitura.
+   **Abre, mas a volta fica pendente:** relatório da carga sem esses dados, como os gerados antes de eles existirem.
+   A conferência avisa, e a volta responde `legacy_rollback_remeasure_unavailable:<dimensão>`. Repetir a
+   conciliação do mesmo lote devolve o relatório antigo: só uma carga feita desde o começo com esta versão grava os dados.
 
 ### Fontes usadas pelo ERP
 

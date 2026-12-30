@@ -81,8 +81,8 @@ test("extrato M03: só com as seis composições de todos os fatos; o relatório
   const cells = { calculated: [cell], charged: [cell], paid: [cell], refunded: [], net: [cell], balance: [] };
   const amounts = { ...zero, calculatedCents: "5", chargedCents: "5", paidCents: "5", netCents: "5" };
   const fact = { obligationKey: "o", settlementKey: "s", currency: "BRL", process: "p", account: "a", month: "2026-11", beneficiary: "b", state: "paid", amounts };
-  const statement = (...target: object[]) => report({ tables: [table("conta_corrente")],
-    m03Money: { source: target.map(({ cells: _cells, ...row }: Record<string, unknown>) => row) as never, target: target as never } });
+  const statement = (...target: Record<string, unknown>[]) => report({ tables: [table("conta_corrente")],
+    m03Money: { source: target.map(({ cells: _cells, ...row }) => row) as never, target: target as never } });
   const complete = statement({ ...fact, cells });
   assert.equal(complete.status, "ready", "a composição não entra na comparação dos lados");
   assert.deepEqual(unreadableAfterOpening(complete), []);
