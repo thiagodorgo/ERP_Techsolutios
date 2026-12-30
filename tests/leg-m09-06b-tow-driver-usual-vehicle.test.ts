@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import type { Prisma } from "@prisma/client";
 
 import { getMemorySupplierRepositoryForTests } from "../src/modules/suppliers/supplier.service.js";
-import { InMemoryTowDriverRepository } from "../src/modules/tow-drivers/tow-driver.repository.js";
+import { InMemoryTowDriverRepository, type TowDriverEquipmentCheck } from "../src/modules/tow-drivers/tow-driver.repository.js";
 import { buildPrismaVehicleSupplierResolver, TowDriverService } from "../src/modules/tow-drivers/tow-driver.service.js";
 import { TowDriverError, type TowDriverActorContext } from "../src/modules/tow-drivers/tow-driver.types.js";
 
@@ -62,6 +63,55 @@ test("equipamento do mesmo prestador, fora do alcance de quem grava, é recusado
   await assert.rejects(c.service.linkUserToDriver(c.actor, { ...novo, user_id: randomUUID() }), recusa(404, "vehicle_not_found"));
   assert.equal((await c.service.get(c.actor, c.guincheiro.id)).usualVehicleId, c.equipamentoA);
   assert.equal((await c.service.list(c.actor, {})).total, 1);
+});
+
+async function registrationWithEquipment() {
+  const { actor, fornecedorA, equipamentoA } = await cenario();
+  const tx = {} as Prisma.TransactionClient;
+  class RepositoryWithTransaction extends InMemoryTowDriverRepository {
+    async create(input: Parameters<InMemoryTowDriverRepository["create"]>[0], check?: TowDriverEquipmentCheck) {
+      await check?.(tx);
+      return super.create(input);
+    }
+
+    async linkUserToDriver(
+      input: Parameters<InMemoryTowDriverRepository["linkUserToDriver"]>[0],
+      check?: TowDriverEquipmentCheck,
+    ) {
+      await check?.(tx);
+      return super.linkUserToDriver(input);
+    }
+  }
+  const repo = new RepositoryWithTransaction();
+  const observed: (Prisma.TransactionClient | undefined)[] = [];
+  let vehicleOwner: string | undefined;
+  const service = new TowDriverService(repo, undefined, async (_tenant, _equipment, _actor, transaction) => {
+    observed.push(transaction);
+    return transaction === tx ? vehicleOwner : fornecedorA;
+  });
+  const body = { full_name: "Guincheira teste", supplier_id: fornecedorA, yard_id: randomUUID(), usual_vehicle_id: equipamentoA };
+  return { actor, service, repo, body, observed, tx, allowVehicle: () => { vehicleOwner = fornecedorA; } };
+}
+
+test("equipamento usual no vínculo usa a transação da gravação e conserva os dados na recusa", async () => {
+  const c = await registrationWithEquipment();
+  const target = randomUUID();
+  const link = () => c.service.linkUserToDriver(c.actor, { ...c.body, user_id: target });
+  await assert.rejects(link(), recusa(404, "vehicle_not_found"));
+  assert.equal(await c.repo.findByUserId(c.actor.tenantId, target), undefined);
+  c.allowVehicle();
+  assert.equal((await link()).usualVehicleId, c.body.usual_vehicle_id);
+  assert.deepEqual(c.observed, [c.tx, c.tx]);
+});
+
+test("equipamento usual no cadastro usa a transação da gravação e conserva os dados na recusa", async () => {
+  const c = await registrationWithEquipment();
+  const create = () => c.service.create(c.actor, c.body);
+  await assert.rejects(create(), recusa(404, "vehicle_not_found"));
+  assert.equal((await c.service.list(c.actor, {})).total, 0);
+  c.allowVehicle();
+  assert.equal((await create()).usualVehicleId, c.body.usual_vehicle_id);
+  assert.deepEqual(c.observed, [c.tx, c.tx]);
 });
 
 // O resolvedor de verdade, com a transação dublada: responde só depois da trava e com o alcance de quem grava.

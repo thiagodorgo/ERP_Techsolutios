@@ -297,7 +297,33 @@ if (!connectionString) {
     const emptied = await call(wide, "PATCH", `/provider-vehicles/${ofBoth.id}`, { brand: "", trailer_plate: null });
     assert.deepEqual([emptied.status, emptied.body.data?.brand, emptied.body.data?.model, emptied.body.data?.trailerPlate], [200, null, "Modelo", null], emptied.text);
 
-    const { id } = await admin.towDriver.create({ data: { tenant_id: orgA.id, supplier_id: orgA.both.supplier, full_name: "Guincheiro do equipamento", yard_id: orgA.yards[1], usual_vehicle_id: ofBoth.id } });
+    const candidate = await actorOf(orgA, "tenant_admin");
+    const link = (vehicleId: string) => call(wide, "POST", "/tow-drivers/from-user", {
+      user_id: candidate.userId,
+      full_name: "Guincheiro vinculado",
+      supplier_id: orgA.both.supplier,
+      yard_id: orgA.yards[1],
+      usual_vehicle_id: vehicleId,
+    });
+    const linkedRows = () => admin.towDriver.findMany({ where: { tenant_id: orgA.id, user_id: candidate.userId } });
+    assert.deepEqual(outcome(await link(ofSecond.id)), [400, "supplier_mismatch"]);
+    assert.deepEqual(await linkedRows(), []);
+    const linked = await link(ofBoth.id);
+    assert.equal(linked.status, 201, linked.text);
+    assert.deepEqual((await linkedRows()).map((row) => [row.supplier_id, row.usual_vehicle_id]), [[orgA.both.supplier, ofBoth.id]]);
+
+    const fullName = "Guincheiro do equipamento";
+    const register = (vehicleId: string) => call(wide, "POST", "/tow-drivers", {
+      supplier_id: orgA.both.supplier,
+      full_name: fullName,
+      yard_id: orgA.yards[1],
+      usual_vehicle_id: vehicleId,
+    });
+    assert.deepEqual(outcome(await register(ofSecond.id)), [422, "supplier_mismatch"]);
+    assert.equal(await admin.towDriver.count({ where: { tenant_id: orgA.id, full_name: fullName } }), 0);
+    const registered = await register(ofBoth.id);
+    assert.equal(registered.status, 201, registered.text);
+    const id = registered.body.data.id as string;
     const patch = (body: Json) => call(wide, "PATCH", `/tow-drivers/${id}`, body);
     const now = async () => { const driver = await admin.towDriver.findUniqueOrThrow({ where: { id } }); return [driver.supplier_id, driver.usual_vehicle_id]; };
     assert.deepEqual(outcome(await patch({ usual_vehicle_id: ofSecond.id })), [422, "supplier_mismatch"]);

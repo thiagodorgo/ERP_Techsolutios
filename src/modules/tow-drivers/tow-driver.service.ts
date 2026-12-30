@@ -109,7 +109,6 @@ export class TowDriverService {
       throw new TowDriverError(404, "TOW_DRIVER_YARD_NOT_FOUND", "yard_not_found", "Yard was not found or is outside the actor's reach.");
     }
     const usualVehicleId = parseOptionalUuid(body.usual_vehicle_id ?? body.usualVehicleId, "usualVehicleId");
-    await this.assertUsualVehicle(actor, usualVehicleId, required.supplierId, 422);
     return this.repository.create({
       tenantId: actor.tenantId,
       fullName: required.fullName,
@@ -122,7 +121,7 @@ export class TowDriverService {
       updatedBy: actor.userId,
       actorReach: scope,
       readable,
-    });
+    }, (tx) => this.assertUsualVehicle(actor, usualVehicleId, required.supplierId, 422, tx));
   }
 
   async get(actor: TowDriverActorContext, driverId: string): Promise<TowDriver> {
@@ -210,9 +209,6 @@ export class TowDriverService {
       }
     }
 
-    // If usual_vehicle_id provided, validate it belongs to the same supplier
-    await this.assertUsualVehicle(actor, usualVehicleId, supplierId, 400);
-
     return this.repository.linkUserToDriver({
       tenantId: actor.tenantId,
       userId: targetUserId,
@@ -223,7 +219,7 @@ export class TowDriverService {
       createdBy: actor.userId,
       actorReach: scope,
       readable,
-    });
+    }, (tx) => this.assertUsualVehicle(actor, usualVehicleId, supplierId, 400, tx));
   }
 
   async getMeInfo(tenantId: string, userId: string): Promise<TowDriverMeInfo | undefined> {
