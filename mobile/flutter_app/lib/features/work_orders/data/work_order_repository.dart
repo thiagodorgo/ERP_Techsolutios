@@ -303,7 +303,12 @@ class WorkOrderRepository extends ChangeNotifier {
   Future<List<WorkOrder>> _refreshOldSeedOrders(List<WorkOrder> orders) async {
     final result = <WorkOrder>[];
     for (final order in orders) {
-      if (order.serverId != null || order.checklistId != 'cl-seed-1') {
+      final isOldSeed =
+          order.localId == 'wo-local-1' &&
+          order.code == 'OS-1042' &&
+          order.serverId == null &&
+          order.checklistId == 'cl-seed-1';
+      if (!isOldSeed) {
         result.add(order);
         continue;
       }
