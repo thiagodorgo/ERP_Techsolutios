@@ -67,7 +67,11 @@ test("B-LEG-M14-09 HTTP: relatório exige módulo+tela, recusa plataforma e devo
       };
       await t.test(`CA-09/J1-01: resumo presente sem versão identificável bloqueia GET ${mode}`, async () => {
         for (const malformed of [unversioned, { ...summary, version: null }, { ...summary, version: "1" }, null, [], false]) {
-          assert.deepEqual(await read(malformed), { ...original, status: "blocked" });
+          assert.deepEqual(await read(malformed), {
+            ...original,
+            status: "blocked",
+            m05PayoutSummaryBlockReason: "resumo de versão não reconhecida",
+          });
         }
       });
       await t.test(`CA-09/J1-02: resumo v1 inválido bloqueia GET ${mode}`, async () => {
@@ -82,8 +86,24 @@ test("B-LEG-M14-09 HTTP: relatório exige módulo+tela, recusa plataforma e devo
       await t.test(`CA-09/J1-02: lote histórico sem resumo conserva GET ${mode}`, async () => {
         assert.deepEqual(await read(undefined), original);
       });
-      await t.test(`CA-09: omite resumo de versão futura identificada no GET ${mode}`, async () => {
-        assert.deepEqual(await read({ ...summary, version: 2 }), original);
+      await t.test(`CA-09/J2-01: resumo com versão futura ou desconhecida bloqueia GET ${mode} com motivo`, async () => {
+        for (const checkpoint of [
+          { ...summary, version: 2, rowsArchived: summary.rowsRead },
+          { ...summary, version: 2 },
+          { ...summary, version: 2, rowsRead: -1 },
+          { version: 2 },
+          { ...summary, version: 0 },
+          { ...summary, version: "2" },
+          unversioned,
+        ]) {
+          const data = await read(checkpoint);
+          assert.equal(data.status, "blocked");
+          assert.deepEqual(data, {
+            ...original,
+            status: "blocked",
+            m05PayoutSummaryBlockReason: "resumo de versão não reconhecida",
+          });
+        }
       });
     }
     repository.checkpoint = undefined;

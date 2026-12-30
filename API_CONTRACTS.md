@@ -2810,8 +2810,10 @@ Quando o lote tem um resumo de repasses válido no ponto de retomada, a resposta
 `issuesByCode` com os contadores de `M05_E01` a `M05_E06`. O resumo pertence ao lote, inclusive na consulta
 por versão. Contagens de leitura e acervo diferentes deixam o relatório `blocked`. Um resumo presente
 sem versão identificável ou com formato inválido na versão 1 fica fora da resposta e bloqueia as duas consultas.
-Um lote antigo sem o campo preserva a prontidão calculada pelos demais controles. Uma versão futura declarada
-como inteiro maior que 1 continua omitida e preserva a mesma regra de compatibilidade.
+Um lote antigo sem o campo preserva a prontidão calculada pelos demais controles.
+Uma versão futura ou desconhecida deixa a conferência `blocked` e o resumo fica fora da resposta. O campo
+`data.m05PayoutSummaryBlockReason` traz `"resumo de versão não reconhecida"` quando o resumo está presente sem
+versão reconhecida, no GET padrão e no GET por versão.
 A carga que solicita a projeção de repasses M05 só conclui com um resumo de versão 1 persistido,
 válido e com contagens de leitura e acervo iguais.
 

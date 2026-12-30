@@ -53,7 +53,7 @@ test("B-LEG-M05-05 T-09 -db: GET publica o resumo e bloqueia diferença de uma l
           "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "finance", "x-permissions": "legacy_import:read,legacy_import:read_reconciliation",
         } });
         assert.equal(response.status, 200);
-        const body = await response.json() as { data: { status: string; version: string; m05PayoutSummary: unknown } };
+        const body = await response.json() as { data: { status: string; version: string; m05PayoutSummary: unknown; m05PayoutSummaryBlockReason?: string } };
         assert.equal(JSON.stringify(body).includes("private-marker"), false);
         assert.equal(body.data.version, report.version);
         return body.data;
@@ -65,7 +65,14 @@ test("B-LEG-M05-05 T-09 -db: GET publica o resumo e bloqueia diferença de uma l
         assert.equal(data.status, "blocked");
       }
       const { version: _version, ...unversioned } = summary;
-      for (const malformed of [{ ...summary, rowsArchived: "8" }, unversioned, null]) {
+      const unrecognizedVersion = "resumo de versão não reconhecida";
+      for (const [malformed, reason] of [
+        [{ ...summary, rowsArchived: "8" }, undefined],
+        [unversioned, unrecognizedVersion],
+        [null, unrecognizedVersion],
+        [{ ...summary, version: 2 }, unrecognizedVersion],
+        [{ version: "2" }, unrecognizedVersion],
+      ] as const) {
         await client.legacyImportBatch.update({
           where: { id: batch.id },
           data: { checkpoint: { m05PayoutSummary: malformed } },
@@ -74,6 +81,7 @@ test("B-LEG-M05-05 T-09 -db: GET publica o resumo e bloqueia diferença de uma l
           const data = await read(query);
           assert.equal(data.m05PayoutSummary, undefined);
           assert.equal(data.status, "blocked");
+          assert.equal(data.m05PayoutSummaryBlockReason, reason);
         }
       }
       await client.legacyImportBatch.update({ where: { id: batch.id }, data: { checkpoint: {} } });
@@ -81,6 +89,7 @@ test("B-LEG-M05-05 T-09 -db: GET publica o resumo e bloqueia diferença de uma l
         const data = await read(query);
         assert.equal(data.m05PayoutSummary, undefined);
         assert.equal(data.status, "ready");
+        assert.equal(data.m05PayoutSummaryBlockReason, undefined);
       }
       const balanced = { ...summary, rowsArchived: 8 };
       await client.legacyImportBatch.update({ where: { id: batch.id }, data: { checkpoint: { m05PayoutSummary: balanced } } });
