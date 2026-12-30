@@ -1,3 +1,4 @@
+import { useDenseListPalette } from "../../../../components/dense-list/useDenseListPalette";
 import { Ban, CheckCircle2, ClipboardCheck, Eye, FilePen, FileText, Pencil, Plus, Share2, XCircle } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -6,7 +7,7 @@ import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -304,6 +305,16 @@ export function OrcamentosPage() {
 
   const dense = useDenseList<ServiceQuoteRow>({ items: visibleItems, columns, filter: filterWithLabels, defaultSort: { key: "frozenTotal", dir: "desc" } });
 
+  const paletteLabel = useCallback((quote: ServiceQuoteRow) => [
+    quote.number ?? "Orçamento sem número",
+    quote.vehiclePlate ?? quote.ownerName ?? references.serviceLabelById.get(quote.serviceCatalogId) ?? "Serviço",
+  ].join(" · "), [references.serviceLabelById]);
+  const openPaletteQuote = useCallback((quote: ServiceQuoteRow) => setExpandedId(quote.id), []);
+  useDenseListPalette(
+    Boolean(session?.accessToken && activeContext?.tenantId) && permissions.includes("service_quotes:read") && !refused,
+    dense, paletteLabel, openPaletteQuote,
+  );
+
   const visibleColumns = narrow ? columns.filter((column) => !SECONDARY_COLUMNS.has(column.key)) : columns;
 
   // Cartões e barras contam o mesmo recorte da busca: o número é o de linhas que aparecem ao clicar.
@@ -350,7 +361,6 @@ export function OrcamentosPage() {
       actions={
         refused ? undefined : (
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por OS, serviço, cliente, placa ou situação…" />
             {canCreate ? (
               <Button type="button" onClick={() => setModalOpen(true)}>
                 <Plus size={16} aria-hidden /> Novo orçamento
@@ -389,8 +399,8 @@ export function OrcamentosPage() {
         </Alert>
       ) : null}
 
-      <div className="pat-kpi-row pat-kpi-row--5" aria-busy={loading || undefined}>
-        {kpiCards.map((card) => {
+      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
+        {kpiCards.slice(0, 4).map((card) => {
           const pressed = card.key === "all" ? noFilter : statusFilter === card.key;
           const marked = pressed && card.key !== "all";
           return (
@@ -409,6 +419,16 @@ export function OrcamentosPage() {
             />
           );
         })}
+      </div>
+
+      <div className="pat-ab-detail-actions">
+        {kpiCards.slice(4).map((card) => (
+          <button key={card.key} type="button" className="pat-btn"
+            aria-pressed={card.key === "all" ? noFilter : statusFilter === card.key}
+            onClick={() => applyFilter(card.key === "all" || statusFilter === card.key ? {} : { status: card.key })}>
+            {card.label}: {noData ? "—" : card.value.toLocaleString("pt-BR")}
+          </button>
+        ))}
       </div>
 
       {byService.length > 0 ? (
@@ -446,6 +466,7 @@ export function OrcamentosPage() {
         }
       >
         <FilterChip label={filterLabel} onClear={() => applyFilter({})} />
+        <FilterChip label={dense.search ? `Busca: ${dense.search}` : null} onClear={() => dense.setSearch("")} />
 
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
 
