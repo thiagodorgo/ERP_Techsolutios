@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
-import { StatusPill } from "../../../components/patterns";
+import { StatePanel, StatusPill } from "../../../components/patterns";
 import { Alert, Button, Checkbox, Modal, Skeleton } from "../../../components/ui";
 import { formatMoney } from "../../../lib/format-money";
 import { formatDay } from "./ConferenciaPeriodoModal";
@@ -110,9 +110,7 @@ export function ConferenciaLoteModal({ preview, onEvidenceChanged, onClose }: Pr
   return (
     <Modal title="Conferência em lote" open onClose={submitting ? undefined : onClose} size="lg">
       {!accessible ? (
-        <Alert tone="danger" title="Acesso não permitido">
-          Peça a conferência em lote a quem tem acesso à organização inteira e aos dados financeiros do sistema antigo.
-        </Alert>
+        <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail="Peça a conferência em lote a quem tem acesso à organização inteira e aos dados financeiros do sistema antigo." />
       ) : null}
       {accessible && rows === "loading" ? <Skeleton /> : null}
       {accessible && (rows === "error" || stale) ? (

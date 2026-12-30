@@ -8325,10 +8325,6 @@ button.opmap-os--atd {
   margin-bottom: 0;
 }
 
-[data-screen="conferencia-periodo"] .pat-kpi-row {
-  max-width: none;
-}
-
 .conferencia-fila__tabela {
   overflow-x: auto;
 }

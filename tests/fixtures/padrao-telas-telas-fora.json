@@ -131,7 +131,6 @@
     "/patios/patios/:yardId": [
       "estado-antigo",
       "componente-local",
-      "acoes-na-linha",
       "estilo-local"
     ],
     "/patios/processos": [
@@ -148,11 +147,6 @@
     "/patios/processos/:processId": [
       "estado-antigo",
       "componente-local",
-      "acoes-na-linha",
-      "estilo-local"
-    ],
-    "/patios/liberacoes": [
-      "acoes-na-linha",
       "estilo-local"
     ],
     "/patios/caixa": [
@@ -387,11 +381,10 @@
     "/cadastros/pontos-interesse": 5,
     "/cadastros/profissionais": 10,
     "/patios/patios": 6,
-    "/patios/patios/:yardId": 229,
+    "/patios/patios/:yardId": 226,
     "/patios/processos": 8,
     "/patios/conferencia-vistorias": 11,
-    "/patios/processos/:processId": 221,
-    "/patios/liberacoes": 3,
+    "/patios/processos/:processId": 218,
     "/patios/caixa": 5,
     "/patios/outros-destinos": 7,
     "/patios/ordens-judiciais": 7,
