@@ -1,11 +1,12 @@
 import { CheckCircle2, CircleOff, FileText, Palette, Pencil, Plus } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { ActivePill, DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Button, Card, SearchBar, Skeleton } from "../../../../components/ui";
+import { Button, Card, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -147,6 +148,18 @@ export function TagsPage() {
 
   const dense = useDenseList<TagItem>({ items: baseItems, columns, filter: filterTags, defaultSort: { key: "name", dir: "asc" } });
 
+  // A busca da sidebar usa a mesma janela, ordenação e filtros da lista; a escolha abre o detalhe.
+  const { firstSearchPage, setSearch } = dense;
+  const findInSidebar = useCallback((search: string) => firstSearchPage(search).map((item) => ({
+    id: item.id,
+    label: item.name,
+    open: () => {
+      setSearch(search);
+      setExpandedId(item.id);
+    },
+  })), [firstSearchPage, setSearch]);
+  usePaletteSource(canRead && source === "api" && !loading ? findInSidebar : null);
+
   function toggleFilter(next: CardFilter) {
     setFilter((current) => (current === next ? null : next));
     setExpandedId(null);
@@ -172,7 +185,6 @@ export function TagsPage() {
     <section className="page-stack work-orders-page">
       {header(
         <>
-          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, cor ou descrição…" />
           {canCreate ? (
             <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
               <Plus size={15} aria-hidden /> Nova etiqueta
@@ -191,6 +203,7 @@ export function TagsPage() {
       </div>
 
       <FilterChip label={filter ? CARD_FILTERS[filter].label : null} onClear={() => setFilter(null)} />
+      <FilterChip label={dense.search.trim() ? `Busca: ${dense.search.trim()}` : null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
 
       {unavailable && !loading ? (
         <StatePanel tone="error" title="Não foi possível carregar as etiquetas" detail={error ?? "Tente de novo em instantes."} actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />} />
