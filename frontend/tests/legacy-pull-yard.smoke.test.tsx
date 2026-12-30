@@ -7,7 +7,6 @@ import { elements, hasClass, installMiniDom, MiniDomElement, propsOf, text } fro
 process.env.VITE_USE_MOCKS = "false";
 process.env.VITE_API_BASE_URL = "/api/v1";
 const dom = installMiniDom();
-Object.assign(globalThis, { HTMLElement: MiniDomElement });
 const { act, createElement: h } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, useLocation, useSearchParams } = await import("react-router-dom");
