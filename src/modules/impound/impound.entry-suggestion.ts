@@ -6,6 +6,7 @@ export type EntryInspectionSuggestion = {
   equipamentosAusentes: string | null;
   lataria: string | null;
   hodometro: string | null;
+  hodometroOrigem?: "coleta";
   observacoes: string | null;
 };
 
