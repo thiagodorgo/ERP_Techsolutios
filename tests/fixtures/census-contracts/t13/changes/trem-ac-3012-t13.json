@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-ac-3012-t13",
+  "reason": "Leituras de replay do recebimento de compras autorizadas para o trem AC.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/purchase-orders/purchase-order-prisma.repository.ts\tPrismaPurchaseOrderStore.findReceiptByClientAction\ttx.purchaseOrderReceipt\tpurchaseOrderReceipt.findUnique\tpurchase_order_receipts\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização de 30/12 05:03: lê o recebimento pela chave única de organização, pedido e ação, na transação da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/purchase-orders/purchase-order-prisma.repository.ts\tPrismaPurchaseOrderStore.findReceiptByClientAction\ttx.purchaseOrderReceipt\tpurchaseOrderReceipt.findUnique.include.items\tpurchase_order_receipt_items\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização de 30/12 05:03: lê apenas os itens associados ao recebimento pela relação composta de organização e recebimento."
+    }
+  ]
+}
