@@ -3,6 +3,7 @@ import { DenseTable, type DenseColumn } from "../../../components/dense-list";
 import { StatePanel, StatusPill } from "../../../components/patterns";
 import { Alert, Button, Checkbox, Modal, Skeleton } from "../../../components/ui";
 import { formatMoney } from "../../../lib/format-money";
+import { ContagemFilaInteira } from "./ContagemFilaInteira";
 import { formatDay } from "./ConferenciaPeriodoModal";
 import { confirmLegacyBatch, LegacyBillingError } from "./legacy-billing.service";
 import type { LegacyBatchCandidate, LegacyBatchResult, LegacyQueueRow } from "./legacy-billing.types";
@@ -140,6 +141,11 @@ export function ConferenciaLoteModal({ preview, onEvidenceChanged, onClose }: Pr
             </Alert>
           ))}
           <Button type="button" onClick={onClose}>Fechar</Button>
+        </div>
+      ) : null}
+      {accessible && rows === "ready" && !result && !uncertain ? (
+        <div className="conferencia-lote__contagem" role="status">
+          <ContagemFilaInteira context={context} disabled={submitting} onDenied={() => setDenied(true)} />
         </div>
       ) : null}
       {accessible && rows === "ready" && !stale && !result && !uncertain ? candidates.length === 0 ? (
