@@ -230,7 +230,7 @@ if (!connectionString) {
 
   /** Pátio alheio da mesma organização recebe, em cada porta da saída, o mesmo 404 de um identificador inexistente, sem efeito. */
   async function assertYardScope<T>(
-    own: Awaited<ReturnType<typeof seed>>, otherOrganization: Actor, runId: string, attachmentId: string, stamp: Json, divergence: Json,
+    own: Awaited<ReturnType<typeof seed>>, otherOrganization: Actor, runId: string, entryRunId: string, attachmentId: string, stamp: Json, divergence: Json,
     writeEffects: () => Promise<T>,
   ): Promise<void> {
     const doors = (processId: string, run: string): ReadonlyArray<readonly [string, string, Json?]> => [
@@ -271,14 +271,21 @@ if (!connectionString) {
     const readers = [own.sameYard, own.actor, own.legacyBranch];
     for (const [index, [method, route, body]] of doors(own.processId, runId).entries()) {
       const checklistWrite = method === "POST" && route.startsWith("mobile/checklist-runs/");
-      const beforeWrite = checklistWrite ? await writeEffects() : undefined;
+      const download = route.endsWith("/download");
+      const beforeWrite = checklistWrite || download ? await writeEffects() : undefined;
       const denied = await publicError(await request(own.elsewhere, method, route, body), 404, downloadMarkers, route);
       if (checklistWrite) assert.deepEqual(await writeEffects(), beforeWrite, `${route}: recusa do pátio`);
       const missing = await publicError(await request(own.elsewhere, method, unknown[index]![1], body), 404, downloadMarkers, route);
       assert.deepEqual(denied, missing, `${method} ${route}: alheio e inexistente têm de ser iguais`);
       const foreign = await publicError(await request(otherOrganization, method, route, body), 404, downloadMarkers, route);
       assert.deepEqual(foreign, missing, `${method} ${route}: outra organização e inexistente têm de ser iguais`);
-      if (checklistWrite) assert.deepEqual(await writeEffects(), beforeWrite, `${route}: recusa sem efeito`);
+      if (download) {
+        const entryDownload = (id: string) => `mobile/checklist-runs/${entryRunId}/attachments/${id}/download`;
+        const differentRun = await publicError(await request(own.sameYard, "GET", entryDownload(attachmentId)), 404, downloadMarkers, route);
+        const missingAttachment = await publicError(await request(own.sameYard, "GET", entryDownload(randomUUID())), 404, downloadMarkers, route);
+        assert.deepEqual(differentRun, missingAttachment, "Anexo de outra vistoria tem a mesma resposta que anexo inexistente.");
+      }
+      if (checklistWrite || download) assert.deepEqual(await writeEffects(), beforeWrite, `${route}: recusa sem efeito`);
 
       if (method === "GET") {
         for (const reader of readers) {
@@ -427,7 +434,7 @@ if (!connectionString) {
     assert.equal(pendingProof.exitProofStatus, "not_final", "sem a ciência a vistoria não é final");
     assert.deepEqual(pendingProof.differences, [{ componentKey: "estado", label: "Estado", entryValue: "S", exitValue: "N" }]);
 
-    await assertYardScope(own, stranger.actor, run.id, attachment.id, stamp, divergence, writeEffects);
+    await assertYardScope(own, stranger.actor, run.id, entry.id, attachment.id, stamp, divergence, writeEffects);
     await trava("RELEASE_GUARD_FAILED", "yard_exit_inspection_pending");
 
     await refusedWrite("divergence", divergence, 409, "CHECKLIST_RUN_LOCKED", "checklist_run_locked");
