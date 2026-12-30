@@ -116,6 +116,21 @@ if (!connectionString) {
       const saved = await write(run.id, { collectionOdometerKm: 58421, collectionFuelLevel: "quarter" });
       assert.equal(saved?.run.collectionOdometerKm, 58421);
       assert.equal(saved?.run.collectionFuelLevel, "quarter");
+      const apply = (actionId: string, collectionOdometerKm: number, collectionFuelLevel: "quarter" | "full") =>
+        ctx.repo.updateRun({
+          tenantId: seed.tenantId, runId: run.id, answers: [],
+          collectionReceipt: { userId: seed.userId, actionId },
+          collectionInstruments: { collectionOdometerKm, collectionFuelLevel },
+        });
+      const first = await apply("A", 58420, "full");
+      await apply("B", 58421, "quarter");
+      const replay = await apply("A", 58420, "full");
+      assert.equal(replay?.replayed, true);
+      assert.equal(replay?.run.collectionOdometerKm, first?.run.collectionOdometerKm);
+      assert.equal(replay?.run.collectionFuelLevel, "full");
+      const current = await ctx.repo.getRun(seed.tenantId, run.id);
+      assert.equal(current?.run.collectionOdometerKm, 58421);
+      assert.equal(current?.run.collectionFuelLevel, "quarter");
       await ctx.repo.completeRun(seed.tenantId, run.id, seed.userId, "completed", { meterCompletion: false });
       await assert.rejects(() => write(run.id, { collectionOdometerKm: 58422 }), { statusCode: 409 });
       const reopened = await ctx.repo.reopenRun({

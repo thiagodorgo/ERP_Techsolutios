@@ -122,7 +122,17 @@ export type CreateRunData = CreateChecklistRunInput & {
   readonly collectionJustification?: string;
 };
 
+export function collectionActionConflictError(): ChecklistError {
+  return new ChecklistError(409, "CHECKLIST_COLLECTION_ACTION_CONFLICT", "checklist_collection_action_conflict",
+    "A ação de coleta já pertence a outra vistoria ou não tem resultado confirmado.");
+}
+
+export function collectionReceiptKey(userId: string, actionId: string): string {
+  return JSON.stringify(["checklist.collection", userId, actionId]);
+}
+
 export type UpdateRunData = {
+  readonly collectionReceipt?: { userId: string; actionId: string };
   readonly collectionInstruments?: Partial<Pick<ChecklistRun,
     "collectionOdometerKm" | "collectionFuelLevel" | "collectionOdometerActionId" | "collectionFuelActionId"
   >>;
@@ -220,6 +230,7 @@ export function checklistReopenActionKey(tenantId: string, actorId: string, clie
 }
 
 export type RepositoryRunDetails = {
+  readonly replayed?: boolean;
   readonly run: ChecklistRun;
   readonly answers: readonly ChecklistRunAnswer[];
   readonly attachments: readonly ChecklistAttachment[];
@@ -372,6 +383,7 @@ const MEMORY_CHECKLIST_TRANSACTION: ChecklistTransactionToken = { checklistTrans
 export class InMemoryChecklistRepository implements ChecklistRepository {
   readonly applicability = new InMemoryChecklistApplicabilityRepository();
   private readonly templates = new Map<string, ChecklistTemplate>();
+  private readonly collectionReceipts = new Map<string, RepositoryRunDetails>();
   private readonly runs = new Map<string, ChecklistRun>();
   private readonly answers = new Map<string, ChecklistRunAnswer>();
   private readonly attachments = new Map<string, ChecklistAttachment>();
@@ -763,6 +775,13 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
   }
 
   async updateRun(data: UpdateRunData): Promise<RepositoryRunDetails | null> {
+    const receipt = data.collectionReceipt;
+    const key = receipt && JSON.stringify([data.tenantId, collectionReceiptKey(receipt.userId, receipt.actionId)]);
+    const previous = key && this.collectionReceipts.get(key);
+    if (previous) {
+      if (previous.run.id !== data.runId) throw collectionActionConflictError();
+      return { ...previous, replayed: true };
+    }
     const existing = this.runs.get(data.runId);
 
     if (!existing || existing.tenantId !== data.tenantId) {
@@ -785,7 +804,9 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     this.runs.set(updated.id, updated);
     this.upsertAnswers(data.tenantId, updated.id, data.answers, now);
 
-    return this.buildRunDetails(updated);
+    const details = this.buildRunDetails(updated);
+    if (key) this.collectionReceipts.set(key, structuredClone(details));
+    return details;
   }
 
   async completeRun(

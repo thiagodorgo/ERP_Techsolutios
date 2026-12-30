@@ -1,4 +1,4 @@
-import { COLLECTION_ODOMETER, isSupplementalInstrument } from "../checklists/collection-instruments.js";
+import { isSupplementalInstrument } from "../checklists/collection-instruments.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { publicErrorMessage } from "../../infra/logging/public-error.js";
 import {
@@ -566,12 +566,9 @@ async function handleAnswer(
   const details = await service.getRunForReplay(actor, runId);
   const componentId = parseRequiredString(readComponentId(action), "component_id");
   if (canonicalType === "checklist.item_answer" && isSupplementalInstrument(componentId)) {
-    const scoped = await service.assertRunMutationScope(actor, runId);
-    const previousAction = componentId === COLLECTION_ODOMETER
-      ? scoped.run.collectionOdometerActionId : scoped.run.collectionFuelActionId;
-    if (previousAction === action.client_action_id) return alreadyAppliedResult(action, scoped);
     const answer = buildAnswerPayload(action, componentId);
-    return acceptedResult(action, await service.updateRun(actor, runId, { answers: [answer] }, action.client_action_id));
+    const result = await service.updateRun(actor, runId, { answers: [answer] }, action.client_action_id);
+    return result.replayed ? alreadyAppliedResult(action, result) : acceptedResult(action, result);
   }
 
   const duplicate = details.answers.find(

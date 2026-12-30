@@ -66,6 +66,8 @@ import type {
   UpdateTemplateData,
 } from "./checklist.repository.js";
 import {
+  collectionActionConflictError,
+  collectionReceiptKey,
   checklistReopenActionConflictError,
   checklistReopenFingerprint,
   ChecklistTemplateInUseError,
@@ -961,6 +963,31 @@ export class PrismaChecklistRepository implements ChecklistRepository {
     assertChecklistRunFieldWritable(existing.run);
     assertChecklistRunStatusTransition(data.status);
 
+    // withTenantRls commits the claim, readings and result together. A concurrent
+    // duplicate waits for the winner before reading its confirmed instruments.
+    const receipt = data.collectionReceipt;
+    const receipts = (this.client as unknown as PrismaTypes.TransactionClient).mobileActionReceipt;
+    const key = receipt && {
+      tenant_id: data.tenantId,
+      client_action_id: collectionReceiptKey(receipt.userId, receipt.actionId),
+    };
+    if (receipt && key) {
+      const claimed = await receipts.createMany({
+        data: [{ ...key, actor_user_id: receipt.userId, action_type: "checklist.collection" }],
+        skipDuplicates: true,
+      });
+      if (!claimed.count) {
+        const saved = await receipts.findFirst({
+          where: { ...key, actor_user_id: receipt.userId, action_type: "checklist.collection" },
+        });
+        if (!saved?.result_ref) throw collectionActionConflictError();
+        const snapshot: Pick<RepositoryRunDetails["run"], "id" | "collectionOdometerKm" | "collectionFuelLevel"> =
+          JSON.parse(saved.result_ref);
+        if (snapshot.id !== data.runId) throw collectionActionConflictError();
+        return { ...existing, run: { ...existing.run, ...snapshot }, replayed: true };
+      }
+    }
+
     for (const answer of data.answers) {
       const current = existing.answers.find((item) => item.componentId === answer.componentId);
 
@@ -1001,6 +1028,7 @@ export class PrismaChecklistRepository implements ChecklistRepository {
       if (!result.count) {
         const current = await this.getRun(data.tenantId, data.runId);
         if (current) assertChecklistRunFieldWritable(current.run);
+        if (key) throw collectionActionConflictError();
         return null;
       }
     }
@@ -1019,7 +1047,19 @@ export class PrismaChecklistRepository implements ChecklistRepository {
       });
     }
 
-    return this.getRun(data.tenantId, data.runId);
+    const details = await this.getRun(data.tenantId, data.runId);
+    if (key) {
+      if (!details) throw collectionActionConflictError();
+      const { id, collectionOdometerKm, collectionFuelLevel } = details.run;
+      await receipts.update({
+        where: { tenant_id_client_action_id: key },
+        data: {
+          processed_at: new Date(),
+          result_ref: JSON.stringify({ id, collectionOdometerKm: collectionOdometerKm ?? null, collectionFuelLevel: collectionFuelLevel ?? null }),
+        },
+      });
+    }
+    return details;
   }
 
   async completeRun(

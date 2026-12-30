@@ -53,6 +53,23 @@ test("Coleta aceita app antigo e conserva as leituras da fila na versão corrigi
   resetMobileChecklistSyncRuntimeForTests();
   assert.equal((await send([odometer])).already_applied.length, 1);
 
+  for (const restart of [false, true]) {
+    const first = action("collection-odometer", 58421);
+    const level = action("collection-fuel-level", "quarter");
+    const original = await send([first, level]);
+    assert.equal(original.accepted.length, 2);
+    assert.equal((await send([action("collection-odometer", 58422), action("collection-fuel-level", "full")])).accepted.length, 2);
+    if (restart) resetMobileChecklistSyncRuntimeForTests();
+    const replay = await send([first, level]);
+    const current = await repository.getRun(actor.tenantId, run.id);
+    assert.equal(current?.run.collectionOdometerKm, 58422);
+    assert.equal(current?.run.collectionFuelLevel, "full");
+    assert.deepEqual(replay.already_applied.map(r => r.server_state?.answers), original.accepted.map(r => r.server_state?.answers));
+    const other = await syncMobileChecklistActions({ ...actor, userId: randomUUID() }, { actions: [first, level] }, async () => service);
+    assert.equal(other.accepted.length, 2);
+    assert.equal((await repository.getRun(actor.tenantId, run.id))?.run.collectionOdometerKm, 58421);
+  }
+
   const denied = await syncMobileChecklistActions(
     { ...actor, tenantId: randomUUID() },
     { actions: [action("collection-odometer", 123)] },

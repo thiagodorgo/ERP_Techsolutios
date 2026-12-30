@@ -1008,12 +1008,15 @@ export class ChecklistService {
       status: input.status,
       answers,
       collectionInstruments,
+      collectionReceipt: collectionInstruments && mobileActionId
+        ? { userId: actor.userId, actionId: mobileActionId } : undefined,
     });
 
     if (!run) {
       throw new ChecklistError(404, "CHECKLIST_RUN_NOT_FOUND", "checklist_run_not_found", "Checklist run not found.");
     }
 
+    if (run.replayed) return run;
     await this.audit(actor, CHECKLIST_AUDIT_ACTIONS.runUpdated, "checklist_run", run.run.id, {
       status: run.run.status,
       answerCount: run.answers.length,
