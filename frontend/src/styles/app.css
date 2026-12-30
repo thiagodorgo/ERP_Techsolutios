@@ -8081,6 +8081,8 @@ button.opmap-os--atd {
 @media (max-width: 1180px) {
   .processos-table-scroll { container-type: inline-size; }
   .processos-table-scroll .pat-ab-table { min-width: 900px; }
+  .processos-table-scroll--compact .pat-ab-table { min-width: 550px; }
+  .processos-table-scroll--compact .pat-ab-table > colgroup > col:first-child { width: 112px; }
   .processos-table-scroll .pat-ab-detail-content { position: sticky; left: 20px; width: calc(100cqw - 40px); }
   .pat-ab-detail-grid.processos-detail-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
 }

@@ -96,7 +96,7 @@ export function ProcessListCard(props: ProcessosViewProps & { readonly table?: R
           {!loading && !error && total === 0 ? <EmptyState title={emptyTitle} detail={emptyDetail} /> : null}
           {items.length > 0 ? (
             <>
-              <div className="processos-table-scroll">{table ?? (
+              <div className={columns.length <= 5 ? "processos-table-scroll processos-table-scroll--compact" : "processos-table-scroll"}>{table ?? (
                 <DenseTable
                   rows={items}
                   keyForRow={(process) => process.id}

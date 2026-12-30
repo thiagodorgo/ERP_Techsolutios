@@ -27,6 +27,7 @@ import { useNavigationMenu } from "../../../navigation/useNavigationMenu";
 import { NfseRowNotes } from "../../../finance/fiscal-documents/components/NfsePrintAction";
 import { FISCAL_INDICATOR_LABEL, fiscalIndicatorOf, useFiscalProcessSummaries } from "../../../finance/fiscal-documents/useFiscalProcessSummaries";
 import { useFinancialInstitutions } from "../../../registry/financial-institutions/useFinancialInstitutions";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
 import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
@@ -80,6 +81,7 @@ import type { ProcessListUrlState } from "../processes.url";
 // colunas e o detalhe da linha; a vista só desenha. A linha tem uma altura, sem botão, e abre o detalhe embaixo com as
 // propriedades e as ações (D-PADRAO-BLOCOS-CLICAVEIS). A restrição vai em texto, com o neutro "Nada registrado" quando o
 // servidor não tem nenhuma (nunca "sem restrição", T-03).
+const COMPACT_PROCESS_COLUMNS = ["model", "status", "yard", "enteredAt"] as const;
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", marginBottom: 12 };
 const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
 const ellipsisStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, maxWidth: "100%", overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" };
@@ -279,12 +281,14 @@ export function ProcessosPage() {
 
   // Colunas visíveis lembradas por USUÁRIO (chave por organização + usuário, no molde da aparência pessoal).
   const columnPrefsKey = columnPrefsStorageKey(activeContext?.tenantId, session?.user?.id);
+  const narrow = useNarrowScreen("(max-width: 980px)");
+  const defaultColumns = narrow ? COMPACT_PROCESS_COLUMNS : PROCESS_DEFAULT_COLUMNS;
   const [visibleColumns, setVisibleColumns] = useState<readonly string[]>(() =>
-    resolveVisibleColumns(readColumnPrefs(columnPrefsKey), PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS),
+    resolveVisibleColumns(readColumnPrefs(columnPrefsKey), PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, defaultColumns),
   );
   useEffect(() => {
-    setVisibleColumns(resolveVisibleColumns(readColumnPrefs(columnPrefsKey), PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS));
-  }, [columnPrefsKey]);
+    setVisibleColumns(resolveVisibleColumns(readColumnPrefs(columnPrefsKey), PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, defaultColumns));
+  }, [columnPrefsKey, defaultColumns]);
   const chooseColumns = useCallback(
     (next: readonly string[]) => {
       const resolved = resolveVisibleColumns({ [PROCESS_LIST_SCREEN_KEY]: next }, PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS);
@@ -614,6 +618,7 @@ export function ProcessosPage() {
             presets={[
               { label: "Visão principal", columns: PROCESS_DEFAULT_COLUMNS },
               { label: "Visão alternativa", columns: PROCESS_ALTERNATE_COLUMNS },
+              { label: "Visão compacta", columns: COMPACT_PROCESS_COLUMNS },
             ]}
             onPreset={chooseColumns}
           />
