@@ -1,3 +1,5 @@
+import { createHash, randomUUID } from "node:crypto";
+
 import type { Request, Response } from "express";
 
 import { createLogger } from "../../infra/logging/logger.js";
@@ -5,7 +7,7 @@ import { localDateStr } from "../../utils/local-calendar.js";
 import type { ImpoundPaymentService } from "../impound-payments/impound-payment.service.js";
 import { ImpoundPaymentError, type PublicPaymentAction, type PublicPaymentMethod, type PublicPaymentSession } from "../impound-payments/impound-payment.types.js";
 import { AntiAbuse, OWNER_ANTI_ABUSE_DEFAULTS, ipHash, sessionRateKey, type PortalAccessLogRepository } from "../portal-shared/index.js";
-import { decryptPortalSessionToken, encryptPortalSessionToken, resolveOwnerPaymentLink, signOwnerPaymentSession, type OwnerPaymentLinkClaims } from "../portal-shared/portal-session.js";
+import { resolveOwnerPaymentLink, signOwnerPaymentSession, type OwnerPaymentLinkClaims } from "../portal-shared/portal-session.js";
 import { formatMoneyLabel } from "./owner-portal.dto.js";
 import type { OwnerPortalChargePort } from "./owner-portal.service.js";
 import { readBearerToken, resolveOwnerSession } from "./owner-portal.session.js";
@@ -62,11 +64,27 @@ function toPublicView(view: PublicView) {
 }
 
 const logger = createLogger();
-const CHECKOUT_AUDIENCE = "erp-owner-payment-checkout";
+const CHECKOUT_PASSAGE_HEADER = "X-Owner-Checkout-Passage";
 const CHECKOUT_PATH = "/portal/v1/owner/payment-intent/checkout";
-const CHECKOUT_COOKIE = "owner_checkout";
-const CHECKOUT_TTL_SECONDS = 60;
+const CHECKOUT_TTL_MS = 60_000;
 const CHECKOUT_COOKIE_OPTIONS = { httpOnly: true, secure: true, sameSite: "strict", path: CHECKOUT_PATH } as const;
+const CHECKOUT_MAX_PASSAGES = 10_000;
+
+type CheckoutPassage = PublicPaymentSession & {
+  readonly intentId: string;
+  readonly sessionDigest: string;
+  readonly browserProof: string;
+  readonly expiresAt: number;
+};
+
+function checkoutCookieName(passage: string) {
+  return `owner_checkout_${passage}`;
+}
+
+function digestBearer(bearer: string) {
+  return createHash("sha256").update(bearer).digest("hex");
+}
+
 const CHARGE_LABELS = { REMOVAL: "Remoção", DAILY: "Diárias de estada", ADDITIONAL: "Encargos adicionais" } as const;
 
 function publicError(response: Response, status: number) {
@@ -84,6 +102,7 @@ function publicError(response: Response, status: number) {
 }
 
 export class OwnerPortalPaymentController {
+  private readonly passages = new Map<string, CheckoutPassage>();
   private readonly limits = {
     project: new AntiAbuse(OWNER_ANTI_ABUSE_DEFAULTS),
     read: new AntiAbuse(OWNER_ANTI_ABUSE_DEFAULTS),
@@ -152,17 +171,26 @@ export class OwnerPortalPaymentController {
   }
 
   handoff(request: Request, response: Response) {
-    return this.authorized(request, response, "handoff", async (session, _ip, binding) => {
+    return this.authorized(request, response, "handoff", async (session, _ip, binding, bearer) => {
       if (request.body !== undefined && (request.body === null || typeof request.body !== "object"
         || Array.isArray(request.body) || Object.keys(request.body).length !== 0)) return publicError(response, 400);
       const payments = await this.options.resolvePayments();
       if (binding && binding.method !== "credit_card") return publicError(response, 404);
       const { intentId } = await payments.readPublicCheckout(session, binding?.intentId);
-      const ticket = await encryptPortalSessionToken({ ...session, intentId }, {
-        secret: this.options.sessionSecret, audience: CHECKOUT_AUDIENCE, ttlSeconds: CHECKOUT_TTL_SECONDS,
+      const now = this.options.now?.() ?? Date.now();
+      if (this.passages.size >= CHECKOUT_MAX_PASSAGES) {
+        for (const [id, entry] of this.passages) {
+          if (entry.expiresAt <= now) this.passages.delete(id);
+        }
+        if (this.passages.size >= CHECKOUT_MAX_PASSAGES) return publicError(response, 503);
+      }
+      const passage = randomUUID();
+      const browserProof = randomUUID();
+      this.passages.set(passage, {
+        ...session, intentId, browserProof, sessionDigest: digestBearer(bearer), expiresAt: now + CHECKOUT_TTL_MS,
       });
-      response.cookie(CHECKOUT_COOKIE, ticket, { ...CHECKOUT_COOKIE_OPTIONS, maxAge: CHECKOUT_TTL_SECONDS * 1000 });
-      response.status(204).end();
+      response.cookie(checkoutCookieName(passage), browserProof, { ...CHECKOUT_COOKIE_OPTIONS, maxAge: CHECKOUT_TTL_MS });
+      response.set(CHECKOUT_PASSAGE_HEADER, passage).status(204).end();
     });
   }
 
@@ -185,26 +213,30 @@ export class OwnerPortalPaymentController {
     }
   }
 
-  async checkout(request: Request, response: Response) {
-    const ip = this.ip(request);
-    if (!this.allow("checkout", "anon", ip)) return publicError(response, 429);
-    const cookiePrefix = `${CHECKOUT_COOKIE}=`;
-    const tickets = request.headers.cookie?.split(";").map(part => part.trim()).filter(part => part.startsWith(cookiePrefix));
-    response.clearCookie(CHECKOUT_COOKIE, CHECKOUT_COOKIE_OPTIONS);
-    if (tickets?.length !== 1) return publicError(response, 401);
+  checkout(request: Request, response: Response) {
+    const { passage, session: token } = request.body ?? {};
+    const valid = request.is("application/x-www-form-urlencoded")
+      && typeof passage === "string" && /^[0-9a-f-]{36}$/.test(passage)
+      && typeof token === "string" && token.length > 0 && token.length <= 4096
+      && Object.keys(request.body).length === 2;
 
-    const claims = await decryptPortalSessionToken(tickets[0].slice(cookiePrefix.length), {
-      secret: this.options.sessionSecret, audience: CHECKOUT_AUDIENCE,
-    }).catch(() => undefined);
-    if (!claims || typeof claims.processId !== "string" || typeof claims.intentId !== "string") return publicError(response, 401);
-    if (claims.tenantId !== this.options.tenantId) return publicError(response, 404);
-    try {
+    return this.authorized(request, response, "checkout", async (session, _ip, binding, bearer) => {
+      const entry = this.passages.get(passage);
+      const cookie = checkoutCookieName(passage);
+      const cookies = request.headers.cookie?.split(";").map(part => part.trim()).filter(part => part.startsWith(`${cookie}=`));
+      const now = this.options.now?.() ?? Date.now();
+      if (!entry || entry.expiresAt <= now || entry.tenantId !== session.tenantId || entry.processId !== session.processId
+        || entry.sessionDigest !== digestBearer(bearer) || (binding && binding.method !== "credit_card")
+        || cookies?.length !== 1 || cookies[0] !== `${cookie}=${entry.browserProof}`) {
+        return publicError(response, 404);
+      }
+      // Consome antes do primeiro await. Tentativas simultâneas só leem uma vez a intenção.
+      this.passages.delete(passage);
+      response.clearCookie(cookie, CHECKOUT_COOKIE_OPTIONS);
       const payments = await this.options.resolvePayments();
-      const { url } = await payments.readPublicCheckout({ tenantId: this.options.tenantId, processId: claims.processId }, claims.intentId);
+      const { url } = await payments.readPublicCheckout(session, entry.intentId);
       response.set("Referrer-Policy", "no-referrer").status(303).location(url).end();
-    } catch (error) {
-      this.respondError(response, error);
-    }
+    }, valid ? `Bearer ${token}` : "");
   }
 
   private ip(request: Request) {
@@ -217,22 +249,22 @@ export class OwnerPortalPaymentController {
 
   private async authorized(
     request: Request, response: Response, operation: keyof OwnerPortalPaymentController["limits"],
-    work: (session: PublicPaymentSession, ip: string, binding?: OwnerPaymentLinkClaims) => Promise<void>,
+    work: (session: PublicPaymentSession, ip: string, binding: OwnerPaymentLinkClaims | undefined, bearer: string) => Promise<void>,
+    authorization = request.get("authorization"),
   ) {
     const ip = this.ip(request);
-    const authorization = request.get("authorization");
     const owner = await resolveOwnerSession(authorization, this.options.sessionSecret);
     const bearer = readBearerToken(authorization);
-    const binding = !owner && bearer && (operation === "read" || operation === "handoff")
+    const binding = !owner && bearer && (operation === "read" || operation === "handoff" || operation === "checkout")
       ? await resolveOwnerPaymentLink(bearer, this.options.sessionSecret, true)
       : undefined;
     const claims = owner ?? binding;
     const key = claims ? sessionRateKey(this.options.logSecret, claims.processId) : "anon";
     if (!this.allow(operation, key, ip)) return publicError(response, 429);
-    if (!claims) return publicError(response, 401);
+    if (!claims || !bearer) return publicError(response, 401);
     if (binding && binding.tenantId !== this.options.tenantId) return publicError(response, 404);
     try {
-      await work({ tenantId: this.options.tenantId, processId: claims.processId }, ip, binding);
+      await work({ tenantId: this.options.tenantId, processId: claims.processId }, ip, binding, bearer);
     } catch (error) {
       this.respondError(response, error);
     }

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import express from "express";
+import { env } from "../src/config/env.js";
 import { createOwnerPortalRouter } from "../src/modules/owner-portal/owner-portal.routes.js";
 import { localDateStr } from "../src/utils/local-calendar.js";
 import {
@@ -38,7 +39,7 @@ test("07a: rotas desligadas são inexistentes e não resolvem serviços", async 
     for (const [method, path] of [
       ["GET", "/payment-projection"], ["GET", "/payment-intent"], ["POST", "/payment-intent"],
       ["POST", "/payment-intent/requery"], ["POST", "/payment-intent/checkout-handoff"],
-      ["GET", "/payment-intent/checkout"], ["POST", "/qr-session"],
+      ["GET", "/payment-intent/checkout"], ["POST", "/payment-intent/checkout"], ["POST", "/qr-session"],
     ]) {
       const absent = await fetch(`${url}/off/does-not-exist`, { method });
       const result = await fetch(`${url}/off${path}`, { method });
@@ -53,8 +54,56 @@ test("07a: rotas desligadas são inexistentes e não resolvem serviços", async 
   }
 });
 
-function fixture(tariffSource: { paymentMethod: unknown; fixedFeeCents?: number } = { paymentMethod: "pix" }) {
-  const tenantId = randomUUID();
+test("GATE-01: em producao flag sozinha ou com aceite invalido nao monta rotas", async () => {
+  const previousMode = env.NODE_ENV;
+  const previousFlag = process.env.OWNER_PORTAL_PAYMENT_ENABLED;
+  const previousApproval = process.env.OWNER_PORTAL_PAYMENT_PUBLICATION_ACCEPTANCE;
+  const forbidden = async (): Promise<never> => { throw new Error("Servico nao deve ser resolvido"); };
+  const routes = [
+    ["GET", "/payment-projection"], ["GET", "/payment-intent"], ["POST", "/payment-intent"],
+    ["POST", "/payment-intent/checkout-handoff"], ["POST", "/payment-intent/checkout"], ["POST", "/qr-session"],
+  ];
+  const app = express();
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    env.NODE_ENV = "production";
+    process.env.OWNER_PORTAL_PAYMENT_ENABLED = "true";
+    delete process.env.OWNER_PORTAL_PAYMENT_PUBLICATION_ACCEPTANCE;
+    app.use("/missing", createOwnerPortalRouter(forbidden));
+    process.env.OWNER_PORTAL_PAYMENT_PUBLICATION_ACCEPTANCE = "malformado";
+    app.use("/malformed", createOwnerPortalRouter(forbidden));
+    process.env.OWNER_PORTAL_PAYMENT_PUBLICATION_ACCEPTANCE = "B-O6R-10:APPROVED:ci-100-decisao-200";
+    app.use("/approved", createOwnerPortalRouter(forbidden));
+    delete process.env.OWNER_PORTAL_PAYMENT_PUBLICATION_ACCEPTANCE;
+    env.NODE_ENV = "test";
+    app.use("/test", createOwnerPortalRouter(forbidden));
+    app.use((_request, response) => response.sendStatus(404));
+    await new Promise<void>(resolve => server.once("listening", resolve));
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const url = `http://127.0.0.1:${address.port}`;
+    for (const scenario of ["missing", "malformed"]) {
+      for (const [method, path] of routes) {
+        const response = await fetch(`${url}/${scenario}${path}`, { method });
+        assert.equal(response.status, 404, `${scenario} ${method} ${path}`);
+        assert.equal(await response.text(), "Not Found");
+      }
+    }
+    for (const scenario of ["approved", "test"]) {
+      assert.equal((await fetch(`${url}/${scenario}/payment-intent`)).status, 401);
+    }
+  } finally {
+    env.NODE_ENV = previousMode;
+    if (previousFlag === undefined) delete process.env.OWNER_PORTAL_PAYMENT_ENABLED;
+    else process.env.OWNER_PORTAL_PAYMENT_ENABLED = previousFlag;
+    if (previousApproval === undefined) delete process.env.OWNER_PORTAL_PAYMENT_PUBLICATION_ACCEPTANCE;
+    else process.env.OWNER_PORTAL_PAYMENT_PUBLICATION_ACCEPTANCE = previousApproval;
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});
+
+function fixture(tariffSource: { paymentMethod: unknown; fixedFeeCents?: number } = { paymentMethod: "pix" }, tenantId = randomUUID()) {
   const processId = randomUUID();
   const yardId = randomUUID();
   const payer = { id: randomUUID(), name: "Pagador de teste", document: "11144477735" };
@@ -105,7 +154,9 @@ async function withPaymentHttp(
     audit: InMemoryPortalAccessLogRepository;
     secret: string;
     clock: { now: number };
+    token: string;
   }) => Promise<void>,
+  second?: ReturnType<typeof fixture>,
 ) {
   const { session, service } = fixtureData;
   const secret = "sessao-sintetica-de-teste";
@@ -118,7 +169,15 @@ async function withPaymentHttp(
     sessionSecret: secret,
     logSecret: "auditoria-sintetica-de-teste",
     supportsPublicPix: true,
-    resolvePayments: async () => service,
+    resolvePayments: async () => ({
+      projectPublicPayment: service.projectPublicPayment.bind(service),
+      readPublicPayment: service.readPublicPayment.bind(service),
+      createOrReplayPublicView: service.createOrReplayPublicView.bind(service),
+      readPublicCheckout: (ownerSession, intentId) => {
+        const ownerService = second && ownerSession.processId === second.session.processId ? second.service : service;
+        return ownerService.readPublicCheckout(ownerSession, intentId);
+      },
+    }),
     resolveAudit: async () => audit,
     resolveCharges: async () => ({
       getPublicItemizedSummary: async () => ({ currency: "BRL", totalDueCents: 10_000, capReached: false,
@@ -135,7 +194,7 @@ async function withPaymentHttp(
     const origin = `http://127.0.0.1:${address.port}`;
     const token = await signOwnerSession({ processId: session.processId }, { secret });
     globalThis.fetch = () => { throw new Error("Um provedor externo foi chamado no teste"); };
-    await work({ audit, secret, clock, request(path, options) {
+    await work({ audit, secret, clock, token, request(path, options) {
       return rawFetch(`${origin}/portal/v1/owner${path}`, {
         ...options,
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...options?.headers },
@@ -179,25 +238,95 @@ test("T-R1-02/05/06 e T-R2-04: cotação e replay pela rota, pagador persistido 
   });
 });
 
-test("T-R1-03: handoff cookie permite navegação 303 sem vazar checkout", async () => {
-  const f = fixture({ paymentMethod: "credit_card" });
+const HANDOFF_PATH = "/payment-intent/checkout-handoff";
+const CHECKOUT_PATH = "/payment-intent/checkout";
+
+async function readyCheckout(f: ReturnType<typeof fixture>, label: string) {
   const intent = await f.service.createOrReplayPublic(f.session, { clientActionId: randomUUID(), method: "credit_card" });
-  const checkout = "https://checkout.stripe.com/c/pay/teste";
+  const checkout = `https://checkout.stripe.com/c/pay/${label}`;
   f.repository.seedIntentForTests({ ...intent, payUrl: checkout });
-  await withPaymentHttp(f, async ({ request }) => {
-    assert.equal((await request("/payment-intent/checkout", { headers: { authorization: "" } })).status, 401);
-    const handoff = await request("/payment-intent/checkout-handoff", { method: "POST", body: "{}" });
-    assert.equal(handoff.status, 204);
-    assert.equal(await handoff.text(), "");
-    assert.equal(handoff.headers.get("location"), null);
-    const setCookie = handoff.headers.get("set-cookie") ?? "";
-    assert.match(setCookie, /^owner_checkout=[^;]+; Max-Age=60; Path=\/portal\/v1\/owner\/payment-intent\/checkout;/);
-    for (const attr of ["HttpOnly", "Secure", "SameSite=Strict"]) assert.ok(setCookie.split("; ").includes(attr));
-    const response = await request("/payment-intent/checkout", { headers: { authorization: "", cookie: setCookie.split(";")[0] } });
-    assert.equal(response.status, 303);
-    assert.equal(response.headers.get("location"), checkout);
-    assert.equal(await response.text(), "");
-    assert.match(response.headers.get("set-cookie") ?? "", /^owner_checkout=;/);
+  return checkout;
+}
+
+type PortalRequest = (path: string, options?: RequestInit) => Promise<Response>;
+
+async function issueCheckout(request: PortalRequest, session: string) {
+  const response = await request(HANDOFF_PATH, {
+    method: "POST", body: "{}", headers: { authorization: `Bearer ${session}` },
+  });
+  assert.equal(response.status, 204);
+  assert.equal(response.headers.get("location"), null);
+  assert.equal(await response.text(), "");
+  const passage = response.headers.get("x-owner-checkout-passage");
+  assert.ok(passage, "Handoff deve fornecer uma passagem individual");
+  const [cookie, ...attributes] = (response.headers.get("set-cookie") ?? "").split("; ");
+  assert.ok(cookie.startsWith(`owner_checkout_${passage}=`));
+  for (const attribute of ["HttpOnly", "Secure", "SameSite=Strict", "Max-Age=60", "Path=/portal/v1/owner/payment-intent/checkout"]) {
+    assert.ok(attributes.includes(attribute), attribute);
+  }
+  return { passage, cookie };
+}
+
+function redeemCheckout(request: PortalRequest, passage: string, session: string, cookie: string) {
+  return request(CHECKOUT_PATH, {
+    method: "POST", headers: { authorization: "", "content-type": "application/x-www-form-urlencoded", cookie },
+    body: new URLSearchParams({ passage, session }),
+  });
+}
+
+for (const first of ["A", "B"] as const) {
+  test(`T-R1-03-ABAS: duas abas e dois veiculos, primeiro ${first}`, async () => {
+    const a = fixture({ paymentMethod: "credit_card" });
+    const b = fixture({ paymentMethod: "credit_card" }, a.session.tenantId);
+    const urls = { A: await readyCheckout(a, "veiculo-a"), B: await readyCheckout(b, "veiculo-b") };
+    await withPaymentHttp(a, async ({ request, token, secret }) => {
+      const sessions = { A: token, B: await signOwnerSession({ processId: b.session.processId }, { secret }) };
+      const passages = { A: await issueCheckout(request, sessions.A), B: await issueCheckout(request, sessions.B) };
+      assert.notEqual(passages.A.passage, passages.B.passage);
+      const browserCookies = [passages.A.cookie, passages.B.cookie].join("; ");
+      const second = first === "A" ? "B" : "A";
+      const refused = await redeemCheckout(request, passages[first].passage, sessions[second], browserCookies);
+      assert.equal(refused.status, 404);
+      assert.equal(refused.headers.get("location"), null);
+      assert.equal(refused.headers.get("set-cookie"), null);
+      assert.equal((await redeemCheckout(request, passages[first].passage, sessions[first], passages[second].cookie)).status, 404);
+      for (const tab of [first, second]) {
+        const response = await redeemCheckout(request, passages[tab].passage, sessions[tab], browserCookies);
+        assert.equal(response.status, 303);
+        assert.equal(response.headers.get("location"), urls[tab]);
+        assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+        assert.ok(response.headers.get("set-cookie")?.startsWith(`owner_checkout_${passages[tab].passage}=;`));
+        assert.equal(await response.text(), "");
+      }
+    }, b);
+  });
+}
+
+test("T-R1-03-REPETICAO: passagem abre o checkout uma vez", async () => {
+  const f = fixture({ paymentMethod: "credit_card" });
+  await readyCheckout(f, "uso-unico");
+  await withPaymentHttp(f, async ({ request, token }) => {
+    const { passage, cookie } = await issueCheckout(request, token);
+    const attempts = await Promise.all([
+      redeemCheckout(request, passage, token, cookie), redeemCheckout(request, passage, token, cookie),
+    ]);
+    assert.deepEqual(attempts.map(response => response.status).sort(), [303, 404]);
+    assert.equal(attempts.find(response => response.status === 404)?.headers.get("location"), null);
+  });
+});
+
+test("T-R1-03-VALIDADE: passagem vence em 60 segundos", async () => {
+  const f = fixture({ paymentMethod: "credit_card" });
+  await readyCheckout(f, "validade");
+  await withPaymentHttp(f, async ({ request, token, clock }) => {
+    const expired = await issueCheckout(request, token);
+    const valid = await issueCheckout(request, token);
+    clock.now += 59_999;
+    assert.equal((await redeemCheckout(request, valid.passage, token, valid.cookie)).status, 303);
+    clock.now += 1;
+    const response = await redeemCheckout(request, expired.passage, token, expired.cookie);
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get("location"), null);
   });
 });
 

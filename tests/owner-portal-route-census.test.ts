@@ -21,9 +21,9 @@ test("o censo do portal distingue rotas padrão e rotas condicionadas ao portão
   assert.deepEqual(base.filter(route => !routes.includes(route)), []);
   assert.deepEqual(routes.filter(route => !base.includes(route)), [
     "GET /portal/v1/owner/payment-intent",
-    "GET /portal/v1/owner/payment-intent/checkout",
     "GET /portal/v1/owner/payment-projection",
     "POST /portal/v1/owner/payment-intent",
+    "POST /portal/v1/owner/payment-intent/checkout",
     "POST /portal/v1/owner/payment-intent/checkout-handoff",
     "POST /portal/v1/owner/qr-session",
   ]);

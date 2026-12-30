@@ -1,4 +1,4 @@
-import { Router, type Request, type RequestHandler, type Response } from "express";
+import { Router, urlencoded, type Request, type RequestHandler, type Response } from "express";
 
 import { OwnerPortalController, PORTAL_ERROR_BODY, type ControllerResult, type OwnerPortalServiceResolver } from "./owner-portal.controller.js";
 import { OwnerPortalPaymentController, type OwnerPortalPaymentOptions } from "./owner-portal.payment.js";
@@ -63,7 +63,13 @@ export function createOwnerPortalRouter(
     router.get("/payment-intent", (request, response) => payment.read(request, response));
     router.post("/payment-intent", (request, response) => payment.create(request, response));
     router.post("/payment-intent/checkout-handoff", (request, response) => payment.handoff(request, response));
-    router.get("/payment-intent/checkout", (request, response) => payment.checkout(request, response));
+    const checkoutForm = urlencoded({ extended: false, limit: "8kb", parameterLimit: 2 });
+    router.post("/payment-intent/checkout", (request, response) => {
+      checkoutForm(request, response, (error?: unknown) => {
+        if (error) { response.status(400).end(); return; }
+        void payment.checkout(request, response);
+      });
+    });
     router.post("/qr-session", (request, response) => payment.qr(request, response));
   }
 

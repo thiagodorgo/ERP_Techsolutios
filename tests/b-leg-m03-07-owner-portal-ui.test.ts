@@ -51,19 +51,38 @@ test("T-R1-F1/F4: referência distingue forma indisponível e início do pagamen
   assert.match(reference, /id="continue-payment" disabled>Continuar/);
   assert.match(reference, /<label for="pix-code">Código Pix<\/label>/);
   assert.match(reference, /aria-label="Pátio Sul"/);
-  assert.match(api, /\.location\.assign\("\/portal\/v1\/owner\/payment-intent\/checkout"\);/);
+  assert.match(api, /form\.method = "POST";/);
 });
 
-test("T-R1-F4: checkout navega pelo próprio portal após o handoff sem JSON", async t => {
-  const navigations: string[] = [];
-  const checkout = { opener: {}, closed: false, close() { this.closed = true; },
-    location: { href: "about:blank", assign: (path: string) => navigations.push(path) } };
+test("T-R1-F4: checkout envia passagem e sessao pela aba separada", async t => {
+  const submissions: { action: string; method: string; fields: Record<string, string> }[] = [];
+  const fields: { name: string; value: string }[] = [];
+  let removed = false;
+  const form = {
+    action: "", method: "",
+    appendChild(input: { name: string; value: string }) { fields.push(input); },
+    submit() {
+      submissions.push({ action: this.action, method: this.method,
+        fields: Object.fromEntries(fields.map(input => [input.name, input.value])) });
+    },
+    remove() { removed = true; },
+  };
+  const checkout = {
+    opener: {}, closed: false,
+    close() { this.closed = true; },
+    location: { href: "about:blank" },
+    document: {
+      createElement: (tag: string) => tag === "form" ? form : {},
+      body: { appendChild: (node: unknown) => assert.equal(node, form) },
+    },
+  };
   const handoffs: { opened: boolean; opener: unknown }[] = [];
   let opened = false;
   let allowTab = true;
+  let includePassage = true;
   const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", {
-    configurable: true, value: { location: { assign: () => assert.fail("A consulta deve permanecer aberta") }, open(url: string, target: string) {
+    configurable: true, value: { location: { origin: "https://consulta.example.test" }, open(url: string, target: string) {
       assert.equal(url, "about:blank");
       assert.equal(target, "_blank");
       if (!allowTab) return null;
@@ -77,15 +96,27 @@ test("T-R1-F4: checkout navega pelo próprio portal após o handoff sem JSON", a
       assert.equal(path, "/portal/v1/owner/payment-intent/checkout-handoff");
       assert.equal(options.method, "POST");
       assert.equal(options.body, "{}");
-      return new Response(null, { status: 204 });
+      return new Response(null, { status: 204,
+        headers: includePassage ? { "X-Owner-Checkout-Passage": "passagem-sintetica" } : {} });
     });
     const result = await followPaymentCheckout("sessao-sintetica", new AbortController().signal);
     assert.equal(result.kind, "ok");
-    assert.deepEqual(navigations, ["/portal/v1/owner/payment-intent/checkout"]);
+    assert.deepEqual(submissions, [{
+      action: "https://consulta.example.test/portal/v1/owner/payment-intent/checkout",
+      method: "POST",
+      fields: { passage: "passagem-sintetica", session: "sessao-sintetica" },
+    }]);
+    assert.equal(removed, true);
     assert.deepEqual(handoffs, [{ opened: true, opener: null }]);
+
+    includePassage = false;
+    assert.equal((await followPaymentCheckout("sessao-sintetica", new AbortController().signal)).kind, "error");
+    assert.equal(checkout.closed, true);
+    assert.equal(submissions.length, 1);
+
     allowTab = false;
     assert.equal((await followPaymentCheckout("sessao-sintetica", new AbortController().signal)).kind, "checkout_window_blocked");
-    assert.equal(handoffs.length, 1);
+    assert.equal(handoffs.length, 2);
   } finally {
     if (previous) Object.defineProperty(globalThis, "window", previous);
     else Reflect.deleteProperty(globalThis, "window");

@@ -112,7 +112,12 @@ montado em **`/portal/v1/owner/*`** (`app.use("/portal/v1/owner", createOwnerPor
 
 A publicação aguarda o aceite de B-O6R-10 no GitHub e a ordem do dono. As rotas compostas
 sob `/portal/v1/owner` só são montadas com `OWNER_PORTAL_PAYMENT_ENABLED=true` no servidor.
-O padrão é o mesmo 404 de uma rota inexistente, antes de resolver banco ou provedor.
+Em produção, a partida também confere `OWNER_PORTAL_PAYMENT_PUBLICATION_ACCEPTANCE`.
+Essa configuração registra o aceite no formato `B-O6R-10:APPROVED:<referência>`. A referência identifica
+o registro que reúne a prova no GitHub e a ordem do dono. Usa de 1 a 80 caracteres ASCII,
+começa por letra ou número e admite hífen e sublinhado. Com aceite ausente ou inválido,
+o servidor registra somente o motivo e responde como rota inexistente, antes de resolver
+banco ou provedor.
 
 | Método e caminho | Entrada | Resposta |
 |---|---|---|
@@ -120,8 +125,8 @@ O padrão é o mesmo 404 de uma rota inexistente, antes de resolver banco ou pro
 | POST `/payment-intent` | Sessão de portal e somente `method` e `client_action_id` | Intenção pública. Repetição equivalente devolve a mesma intenção. A chave reutilizada com dados divergentes retorna 409. |
 | GET `/payment-intent` | Sessão de portal | Intenção pública vigente, com situação, validade e forma de pagamento. |
 | POST `/payment-intent/requery` | Sessão de portal e corpo vazio | Planejada. Aguarda a porta transacional de reconsulta e aplicação prevista em M25. |
-| POST `/payment-intent/checkout-handoff` | Sessão de portal e corpo vazio | 204 e cookie de 60 segundos, `HttpOnly`, `Secure`, `SameSite=Strict`, restrito ao caminho de checkout. |
-| GET `/payment-intent/checkout` | Cookie válido de handoff | 303 e expiração do cookie. |
+| POST `/payment-intent/checkout-handoff` | Sessão de portal e corpo vazio | 204 com identificador opaco no cabeçalho `X-Owner-Checkout-Passage`, e cookie individual de 60 segundos, `HttpOnly`, `Secure`, `SameSite=Strict`, restrito ao caminho de checkout. A passagem fica vinculada à sessão e à intenção de cartão. |
+| POST `/payment-intent/checkout` | Formulário da nova aba com `passage` e a mesma `session`, no corpo, e cookie da passagem | 303 de uso único e expiração do cookie. Sessão diferente ou passagem vencida ou usada recebe 404. |
 | POST `/qr-session` | Somente `code` opaco válido | Sessão restrita à leitura ou ao encaminhamento da mesma intenção, organização, processo e forma. Reabrir o mesmo QR válido retoma o pagamento. |
 
 A reconsulta pública exige a mesma unidade de aplicação e confirmação da cobrança. A rota só entrega confirmação após verificar a intenção aplicada no servidor.

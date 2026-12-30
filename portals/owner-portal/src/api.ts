@@ -141,7 +141,10 @@ const PAYMENT_FAILURES: Readonly<Partial<Record<number, PaymentFailure>>> = {
   401: "session_invalid", 404: "missing", 409: "conflict", 422: "unavailable", 429: "rate_limited",
 };
 
-async function requestPayment<T>(path: string, session: string | undefined, signal: AbortSignal, body?: object): Promise<PaymentOutcome<T>> {
+async function requestPayment<T>(
+  path: string, session: string | undefined, signal: AbortSignal, body?: object,
+  read?: (response: Response) => T,
+): Promise<PaymentOutcome<T>> {
   try {
     const response = await fetch(`/portal/v1/owner/${path}`, {
       method: body ? "POST" : "GET",
@@ -152,7 +155,7 @@ async function requestPayment<T>(path: string, session: string | undefined, sign
       signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
     });
     if (!response.ok) return { kind: PAYMENT_FAILURES[response.status] ?? "error" };
-    if (response.status === 204) return { kind: "ok", data: undefined as T };
+    if (read) return { kind: "ok", data: read(response) };
     return { kind: "ok", data: (await response.json()).data as T };
   } catch {
     return { kind: navigator.onLine === false ? "offline" : "error" };
@@ -177,15 +180,31 @@ export async function followPaymentCheckout(session: string, signal: AbortSignal
   const checkout = window.open("about:blank", "_blank");
   if (!checkout) return { kind: "checkout_window_blocked" };
   checkout.opener = null;
-  const result = await requestPayment<void>("payment-intent/checkout-handoff", session, signal, {});
+  const result = await requestPayment("payment-intent/checkout-handoff", session, signal, {},
+    response => response.headers.get("X-Owner-Checkout-Passage"));
   try {
     if (checkout.closed || checkout.location.href !== "about:blank") return { kind: "error" };
-    if (signal.aborted || result.kind !== "ok") checkout.close();
-    else checkout.location.assign("/portal/v1/owner/payment-intent/checkout");
+    if (signal.aborted || result.kind !== "ok" || !result.data) {
+      checkout.close();
+      return result.kind === "ok" ? { kind: "error" } : result;
+    }
+    const page = checkout.document;
+    const form = page.createElement("form");
+    form.method = "POST";
+    form.action = new URL("/portal/v1/owner/payment-intent/checkout", window.location.origin).href;
+    for (const [name, value] of Object.entries({ passage: result.data, session })) {
+      const input = page.createElement("input");
+      input.type = "hidden";
+      input.name = name;
+      input.value = value;
+      form.appendChild(input);
+    }
+    page.body.appendChild(form);
+    try { form.submit(); } finally { form.remove(); }
   } catch {
     return { kind: "error" };
   }
-  return result;
+  return { kind: "ok", data: undefined };
 }
 
 export function exchangePaymentLink(code: string, signal: AbortSignal) {
