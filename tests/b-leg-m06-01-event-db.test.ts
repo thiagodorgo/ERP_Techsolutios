@@ -535,6 +535,8 @@ test("T-06 -db: FORCE, policies, indexes, trigger and app role are exact", async
     // M06-02a (20261208120000_add_auction_lot_balance_snapshot): duas CHECKs nominais do saldo congelado do lote; nada além delas.
     auction_lots_balance_as_of_source_ck: "CHECK (((balance_as_of_source IS NULL) OR (balance_as_of_source = ANY (ARRAY['requested'::text, 'frozen'::text, 'now'::text]))))",
     auction_lots_balance_snapshot_nonnegative_ck: 'CHECK (((balance_snapshot IS NULL) OR (balance_snapshot >= (0)::numeric)))',
+    // Trem AE (20270117050500_auction_lot_close_reason): CHECK do encerramento do lote por deserto; nada além dela.
+    auction_lots_close_reason_chk: "CHECK ((((close_reason IS NULL) AND (closed_at IS NULL)) OR ((close_reason IS NOT NULL) AND (close_reason = 'DESERTED'::text) AND (closed_at IS NOT NULL) AND (status = 'CANCELLED'::text))))",
     auction_lots_pkey: "PRIMARY KEY (id)",
     auction_lots_status_chk: "CHECK ((status = ANY (ARRAY['PLANNED'::text, 'CANCELLED'::text])))",
     auction_lots_tenant_id_event_id_fkey: "FOREIGN KEY (tenant_id, event_id) REFERENCES auction_events(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",

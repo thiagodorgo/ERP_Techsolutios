@@ -1133,8 +1133,9 @@ exige acesso ao relatório. A aba **Informações gerais** consome essa projeç�
 ### Recebimento de pedido de compra
 
 `GET /api/v1/purchase-orders/:purchaseOrderId` devolve `items[].remainingQuantity`
-como texto com três casas decimais nos pedidos aprovados, feitos ou recebidos.
-O saldo usa os recebimentos gravados. A lista inclui esse saldo para os pedidos
+como texto com três casas decimais nos pedidos aprovados, feitos ou recebidos,
+quando a sessão possui `purchase_orders:receive`. O saldo usa os recebimentos
+gravados. Com a mesma permissão, a lista inclui esse saldo para os pedidos
 recebidos, permitindo distinguir **Recebido em parte** de **Recebido**. A situação
 armazenada continua `received` nos dois casos.
 O detalhe inclui os nomes do pátio, de quem pediu e de quem aprovou quando

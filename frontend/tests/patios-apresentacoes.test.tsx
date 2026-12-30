@@ -97,9 +97,9 @@ test("alvos: readTarget saneia valor estranho e targetFilter mapeia os cinco blo
 });
 
 // A anulação também escreve, só pelo service.
-const VOID_PRESENTATION_POST = /apiRequest<unknown>\(`\$\{presentationPath\(processId, presentationId\)\}\/void`, \{ \.\.\.context, method: "POST", body: evidence \}\)/;
+const VOID_PRESENTATION_POST = /apiRequest<unknown>\(`\$\{presentationPath\(processId, presentationId\)\}\/void`, \{\s*\.\.\.context, method: "POST", body: \{ \.\.\.fields, expected_version: expectedVersion \},\s*\}\)/;
 const TERM_POST = /\{ \.\.\.context, method: "POST", body: \{ presentation_id: presentationId, \.\.\.\(documentId \? \{ documentId \} : \{\}\) \} \}/;
-const COMPLETE_PRESENTATION_POST = /apiRequest<unknown>\(`\/impound-processes\/\$\{processId\}\/presentations\/\$\{presentationId\}\/complete`, \{ \.\.\.context, method: "POST", body: evidence \}\)/;
+const COMPLETE_PRESENTATION_POST = /apiRequest<unknown>\(`\$\{presentationPath\(processId, presentationId\)\}\/complete`, \{\s*\.\.\.context, method: "POST", body: \{ \.\.\.fields, expected_version: expectedVersion \},\s*\}\)/;
 test("guardas: rota sob presentation:read, sem cor literal, sem andaime de dev e sem escrita", () => {
   const root = new URL("../src/modules/patios/presentations/", import.meta.url);
   const app = fs.readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");

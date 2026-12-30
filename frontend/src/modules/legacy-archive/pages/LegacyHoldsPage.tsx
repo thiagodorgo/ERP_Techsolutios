@@ -308,6 +308,7 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
 
       {completion && completion.owner === context && completion.issues.every(canComplete) && !forbidden ? (
         <LegacyCriteriaWindowModal
+          key={completion.issues.map((issue) => issue.id).join(",")}
           context={context}
           issues={completion.issues}
           batch={completion.batch}

@@ -60,7 +60,7 @@ async function emCustodia(timezone = "America/Sao_Paulo") {
   const profileId = randomUUID();
   const evento = (from: string | null, to: string) => ({ type: "STATUS_CHANGE" as const, payload: { from, to, reason: null }, occurredAt: new Date(Date.now() - 60_000) });
   const process = await impound.createProcess({
-    tenantId, profileId, yardId: yard.id, vehicleUnidentified: false, vehiclePlate: "AAA0001", vehicleChassis: "CH-0001",
+    tenantId, profileId, yardId: yard.id, vehicleUnidentified: false, vehiclePlate: "AAA0001", vehicleModel: "Modelo sintético", vehicleColor: "Prata", vehicleChassis: "CH-0001",
     ownerName: "Dono Teste", originAuthority: "Autoridade de teste", openingEvent: evento(null, "IN_REMOVAL"),
   });
   await impound.applyTransition({ tenantId, processId: process.id, expectedFrom: "IN_REMOVAL", to: "RECEPTION", setEnteredAt: true, setFrozenAt: false, event: evento("IN_REMOVAL", "RECEPTION") });

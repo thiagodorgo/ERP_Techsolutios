@@ -78,7 +78,7 @@ export function PurchaseQuotesPanel({ context, canShare, permissions = [], navig
     {navigation}
     <Card title="Cotações">{content}</Card>
     {compared.length > 0 ? <QuoteComparison quotes={compared} onToggle={toggleComparison} /> : null}
-    {draft ? <PurchaseDraftModal current={draft.current} kind="quote" context={context} permissions={permissions}
+    {draft ? <PurchaseDraftModal key={draft.current?.id ?? "novo"} current={draft.current} kind="quote" context={context} permissions={permissions}
       onClose={() => setDraft(null)} onSave={async (payload) => {
         const saved = await savePurchaseQuote(context, payload, draft.current?.id);
         setDraft(null);

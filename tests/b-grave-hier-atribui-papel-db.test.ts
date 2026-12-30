@@ -283,7 +283,7 @@ if (!connectionString) {
         await recusaPosicao("renomear quem está acima", [tenantId], () =>
           chamar("PATCH", `/${gestor.id}`, actor.headers, { name: "Gestor Renomeado", roles: ["manager"] }),
         );
-        const renomeado = await chamar("PATCH", `/${outro.id}`, actor.headers, { name: "Consulta Renomeada", roles: ["viewer"] });
+        const renomeado = await chamar("PATCH", `/${outro.id}`, actor.headers, { name: "Consulta Renomeada", roles: ["viewer"], expected_roles: ["viewer"] });
         assert.equal(renomeado.status, 200, "manter o perfil trocando o nome de quem está abaixo");
         assert.deepEqual(await papeisDe(tenantId, outro.id), ["viewer"]);
       });
@@ -336,7 +336,7 @@ if (!connectionString) {
             );
           }
 
-          const editado = await chamar("PATCH", `/${outro.id}`, gestor.headers, { roles: ["legacy_yard_operator"] });
+          const editado = await chamar("PATCH", `/${outro.id}`, gestor.headers, { roles: ["legacy_yard_operator"], expected_roles: ["viewer"] });
           assert.equal(editado.status, 200, JSON.stringify(editado.body));
           assert.deepEqual(await papeisDe(tenantId, outro.id), ["legacy_yard_operator"]);
 
@@ -394,7 +394,7 @@ if (!connectionString) {
           });
           assert.equal(criado.status, 201, `${caso}: ${JSON.stringify(criado.body)}`);
 
-          const promovido = await chamar("PATCH", `/${outro.id}`, actor.headers, { roles: ["viewer", "legacy_yard_operator"] });
+          const promovido = await chamar("PATCH", `/${outro.id}`, actor.headers, { roles: ["viewer", "legacy_yard_operator"], expected_roles: ["viewer"] });
           assert.equal(promovido.status, 200, `${caso}: ${JSON.stringify(promovido.body)}`);
           assert.deepEqual(await papeisDe(x.tenantId, outro.id), ["legacy_yard_operator", "viewer"]);
 
@@ -413,7 +413,7 @@ if (!connectionString) {
           }
 
           // Por último: trocar os próprios perfis encerra as sessões da pessoa.
-          const paraSi = await chamar("PATCH", `/${actor.id}`, actor.headers, { roles: [...papeis, "legacy_finance"] });
+          const paraSi = await chamar("PATCH", `/${actor.id}`, actor.headers, { roles: [...papeis, "legacy_finance"], expected_roles: [...papeis] });
           assert.equal(paraSi.status, 200, `${caso}: ${JSON.stringify(paraSi.body)}`);
           assert.deepEqual(await papeisDe(x.tenantId, actor.id), [...papeis, "legacy_finance"].sort());
         }
@@ -462,7 +462,7 @@ if (!connectionString) {
             MENSAGEM_SEM_POSICAO,
           );
 
-          const renomear = () => chamar("PATCH", `/${outro.id}`, actor.headers, { name: "Outro Nome", roles: ["viewer"] });
+          const renomear = () => chamar("PATCH", `/${outro.id}`, actor.headers, { name: "Outro Nome", roles: ["viewer"], expected_roles: ["viewer"] });
           // "support" é o único da lista abaixo de "viewer" (B-HIER-SUPERIOR).
           if (caso === "support") {
             await recusaPosicao(`${caso} renomeia`, patios, renomear);

@@ -3613,6 +3613,164 @@
       "rotas": ["POST /api/v1/payouts/yards/:yardId/tax-profile"],
       "falta": null,
       "motivo": "Perfil fiscal de repasse por pátio; rota ainda não ativada no serviço (responde 503), nada é gravado."
+    },
+    "fiscalSequence": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/fiscal/cte-sequences"
+      ],
+      "falta": null,
+      "motivo": "Ajusta o próximo número de CT-e do emissor da organização, por série e ambiente; é contador fiscal, não cadastro."
+    },
+    "fiscalCteRequest": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/cte"
+      ],
+      "falta": null,
+      "motivo": "Pede a emissão do CT-e de um processo já existente; o serviço reserva o documento com os dados do processo."
+    },
+    "yardExitChecklist": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/yard-exit-checklist"
+      ],
+      "falta": null,
+      "motivo": "Inicia a vistoria de saída do pátio num processo já existente; não cria cadastro."
+    },
+    "vehicleConnectConnectionTest": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/platform/tenants/:tenantId/vehicle-connect/:environment/test-connection"
+      ],
+      "falta": null,
+      "motivo": "Testa a conexão da conta de recebimento já configurada da organização; não cria cadastro."
+    },
+    "party_write_receipts": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Recibo técnico de reenvio da gravação de pessoa; nasce na mesma transação do cadastro, que tem critério próprio."
+    },
+    "vehicle_connect_accounts": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Conta de recebimento criada no provedor para a organização; gravada pela configuração da plataforma."
+    },
+    "vehicle_connect_binding_versions": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Versão histórica do vínculo entre a organização e a conta de recebimento; só acrescenta, a partir da conta."
+    },
+    "vehicle_connect_notice_cursors": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Posição técnica da leitura dos avisos do provedor por conta; não é cadastro."
+    },
+    "vehicle_connect_notice_inbox": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Aviso recebido do provedor e guardado para processamento único; a origem é conferida antes de gravar."
+    },
+    "vehicle_direct_charge_attempts": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Tentativa de cobrança direta de uma intenção de pagamento já existente do processo."
+    },
+    "vehicle_direct_charge_outbox": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Fila técnica das chamadas ao provedor para uma tentativa de cobrança direta já gravada."
+    },
+    "vehicle_margin_dispute_events": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Evento de contestação observado no provedor, ligado a uma cobrança já existente."
+    },
+    "vehicle_margin_fee_evidence": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Prova da tarifa cobrada pelo provedor, lida do aviso de uma cobrança já existente."
+    },
+    "vehicle_margin_ledger_entries": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Lançamento do livro de margem, derivado da cobrança já confirmada; só acrescenta."
+    },
+    "vehicle_margin_return_requests": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Pedido técnico de devolução de margem de uma cobrança já existente, por reembolso ou contestação."
     }
   },
   "semCriterio": [

@@ -24,7 +24,9 @@ export async function getPurchaseQuote(context: PurchaseOrderContext, id: string
 }
 
 export async function savePurchaseQuote(context: PurchaseOrderContext, body: PurchaseDraftPayload, id?: string): Promise<PurchaseQuoteRow> {
-  const response = await apiRequest<unknown>(id ? quotePath(id) : "/purchase-quotes", { ...context, method: id ? "PATCH" : "POST", body });
+  const response = id
+    ? await apiRequest<unknown>(quotePath(id), { ...context, method: "PATCH", body })
+    : await apiRequest<unknown>("/purchase-quotes", { ...context, method: "POST", body });
   return unwrap<PurchaseQuoteRow>(response);
 }
 
@@ -33,7 +35,9 @@ export async function setPurchaseQuoteStatus(context: PurchaseOrderContext, id: 
 }
 
 export async function decidePurchaseQuote(context: PurchaseOrderContext, id: string, decision: "approve" | "reject", reason?: string): Promise<void> {
-  await apiRequest(quotePath(id, `/${decision}`), { ...context, method: "POST", body: reason ? { reason } : {} });
+  const request = { ...context, method: "POST" as const, body: reason ? { reason } : {} };
+  if (decision === "approve") await apiRequest(quotePath(id, "/approve"), request);
+  else await apiRequest(quotePath(id, "/reject"), request);
 }
 
 

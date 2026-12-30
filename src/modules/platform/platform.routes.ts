@@ -506,7 +506,7 @@ export function createPlatformRouter(
   );
 
   router.post(
-    connectConfig + "/test-connection",
+    `${connectConfig}/test-connection`,
     requireShareManage,
     requirePlatformAdminOnly,
     handleAsyncRoute(async (request, response) => {

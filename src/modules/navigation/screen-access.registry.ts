@@ -324,14 +324,13 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
     "GET /api/v1/impound-processes/:processId/inspection/suggestion",
     "GET /api/v1/provider-vehicles",
     "PATCH /api/v1/provider-vehicles/:vehicleId",
+    // O dossiê aberto no pátio lê o repasse do processo; o servidor segue exigindo a tela do dossiê.
+    LEGACY_PAYOUT_HISTORY_LIST,
   ],
   "registry.priceTables": ["GET /api/v1/price-tables/yard-sheets"],
   "patios.yards": [FINANCIAL_ACCOUNT_LIST],
   "finance.dashboard": [
     FINANCIAL_ACCOUNT_LIST,
-    FINANCIAL_ACCOUNT_DETAIL,
-    "GET /api/v1/financial-accounts/:financialAccountId/statement",
-    "GET /api/v1/financial-entries/reconciliation-policy",
     ARCHIVE_SUMMARY,
   ],
   "tenant.legacyArchive": [ARCHIVE_SUMMARY],

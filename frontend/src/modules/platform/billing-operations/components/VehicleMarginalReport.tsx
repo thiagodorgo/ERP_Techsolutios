@@ -5,19 +5,16 @@ import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import { DenseTable } from "../../../../components/dense-list/DenseTable";
 import type { DenseColumn } from "../../../../components/dense-list/types";
 import { KpiStatCard, PageHeader } from "../../../../components/patterns";
+import { centsBRL as money, countText, percentText } from "../billing-ops.money";
 import type { VehicleDirectMarginReportRow, VehicleMarginReport, VehicleMarginReportRow } from "../vehicle-collection.service";
 
-const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
-const number = new Intl.NumberFormat("pt-BR");
-const percentage = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 6 });
 const monthFormat = new Intl.DateTimeFormat("pt-BR", { month: "short", year: "numeric", timeZone: "UTC" });
-const money = (cents: number | null | undefined) => cents == null ? "—" : brl.format(cents / 100);
 const monthLabel = (month: string) => monthFormat.format(new Date(`${month}-02T00:00:00Z`));
 const rowKey = (row: VehicleMarginReportRow) => `${row.month}:${row.yardId ?? ""}`;
 
 const directState = { reconciling: "Em conciliação", received: "Recebida", disputed: "Em contestação" } as const;
 
-const directColumns: DenseColumn<VehicleDirectMarginReportRow>[] = [
+const directColumns = (): DenseColumn<VehicleDirectMarginReportRow>[] => [
   { key: "month", header: "Competência", render: row => monthLabel(row.month), width: "19%" },
   { key: "yard", header: "Pátio", render: row => row.yardName, width: "20%" },
   { key: "original", header: "Original", render: row => money(row.originalMarginCents), width: "12%", align: "right", tabular: true },
@@ -58,7 +55,7 @@ export function VehicleMarginalReport({ report, organization, showValues, toolba
   const columns: DenseColumn<VehicleMarginReportRow>[] = useMemo(() => [
     { key: "month", header: "Competência", render: (row) => monthLabel(row.month), width: "18%" },
     { key: "yard", header: "Pátio", render: (row) => row.yardName ?? "—", width: showValues ? "26%" : "54%" },
-    { key: "count", header: "Pagamentos", render: (row) => number.format(row.count), align: "right", tabular: true },
+    { key: "count", header: "Pagamentos", render: (row) => countText(row.count), align: "right", tabular: true },
     ...(showValues ? [
       { key: "received", header: "Recebido", render: (row: VehicleMarginReportRow) => money(row.receivedCents), align: "right" as const, tabular: true },
       { key: "estimate", header: "Estimativa", render: (row: VehicleMarginReportRow) => money(row.estimatedMarginCents), align: "right" as const, tabular: true },
@@ -71,12 +68,12 @@ export function VehicleMarginalReport({ report, organization, showValues, toolba
           <Filter size={15} aria-hidden /> Filtrar
         </button></>} />
       <div className="pat-kpi-row pat-kpi-row--4">
-        <KpiStatCard label="Pagamentos por fora" value={number.format(totalCount)} pressed={filter === "all"} onClick={() => setFilter("all")} />
+        <KpiStatCard label="Pagamentos por fora" value={countText(totalCount)} pressed={filter === "all"} onClick={() => setFilter("all")} />
         {showValues ? <>
           <KpiStatCard label="Recebido por fora" value={money(totalReceived)} pressed={filter === "all"} onClick={() => setFilter("all")} />
           <KpiStatCard label="Margem estimada" value={money(estimated)} hint="Não cobrada" pressed={filter === "estimated"}
             onClick={() => setFilter(filter === "estimated" ? "all" : "estimated")} />
-          <KpiStatCard label="Sem percentual" value={number.format(matching.filter((row) => row.estimatedMarginCents == null).reduce((sum, row) => sum + row.count, 0))}
+          <KpiStatCard label="Sem percentual" value={countText(matching.filter((row) => row.estimatedMarginCents == null).reduce((sum, row) => sum + row.count, 0))}
             pressed={filter === "unestimated"} onClick={() => setFilter(filter === "unestimated" ? "all" : "unestimated")} />
         </> : null}
       </div>
@@ -87,7 +84,7 @@ export function VehicleMarginalReport({ report, organization, showValues, toolba
           items={outsideMonths.slice(0, 4).map((value) => {
             const count = report.rows.filter((row) => row.month === value && (!yard || row.yardId === yard))
               .reduce((sum, row) => sum + row.count, 0);
-            return { key: value, label: monthLabel(value), value: count, displayValue: number.format(count), color: "var(--tela-info)" };
+            return { key: value, label: monthLabel(value), value: count, displayValue: countText(count), color: "var(--tela-info)" };
           })} />
       </div> : null}
       {showFilters ? (
@@ -120,11 +117,11 @@ export function VehicleMarginalReport({ report, organization, showValues, toolba
       </div>
       {filteredDirect.length ? <div className="cb-panel vehicle-margin-stripe">
         <div className="cb-panel__toolbar"><h2 className="cb-card__title">Margem Stripe</h2></div>
-        <DenseTable columns={directColumns} rows={filteredDirect} keyForRow={row => row.receiptRef} sort={null} onSort={() => {}}
+        <DenseTable columns={directColumns()} rows={filteredDirect} keyForRow={row => row.receiptRef} sort={null} onSort={() => {}}
           expandedKey={expandedDirect} onRowClick={row => setExpandedDirect(expandedDirect === row.receiptRef ? null : row.receiptRef)}
           renderDetail={row => <dl className="pat-ab-detail-grid">
             <div><dt>Serviço aplicado</dt><dd>{money(row.serviceCents)}</dd></div>
-            <div><dt>Percentual da guia</dt><dd>{percentage.format(Number(row.ratePercent))}%</dd></div>
+            <div><dt>Percentual da guia</dt><dd>{percentText(row.ratePercent)}</dd></div>
             <div><dt>Tarifa de processamento</dt><dd>{money(row.processingFeeCents)}</dd></div>
             <div><dt>Recibo</dt><dd>{row.receiptRef.replace(/^vehicle-receipt:/, "")}</dd></div>
           </dl>} />

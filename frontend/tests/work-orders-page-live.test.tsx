@@ -510,8 +510,8 @@ async function withPage<T>(mountPage: () => Promise<Mounted>, body: (page: Mount
   }
 }
 
-const listTree = (children: unknown) => h(MemoryRouter, { initialEntries: ["/work-orders"] }, children as never);
-const mountList = (permissions: readonly string[], role = "Operador") => mount(permissions, role, listTree, h(WorkOrdersPage));
+const listTree = (address: string) => (children: unknown) => h(MemoryRouter, { initialEntries: [address] }, children as never);
+const mountList = (permissions: readonly string[], role = "Operador", address = "/work-orders") => mount(permissions, role, listTree(address), h(WorkOrdersPage));
 
 /** Leitura de COMPORTAMENTO da página montada. */
 function read(container: MiniElement) {
@@ -668,13 +668,13 @@ test("[MD0] arnês: React.act existe; efeito com setState muda o DOM; intervalo 
 
 const READ_CREATE = ["work_orders:read", "work_orders:create"];
 
-test("[PV1] 403 do backend → um único data-state, 'forbidden'; 4 KPIs sem dígito; 0 linhas; sem alerta, sem contagem, sem paginador", async () => {
+test("[PV1] 403 do backend → um único data-state, 'forbidden'; 5 KPIs sem dígito; 0 linhas; sem alerta, sem contagem, sem paginador", async () => {
   installFetch(LIST_ROUTES);
   listScenario = "403";
   await withPage(() => mountList(READ_CREATE), async (page) => {
     const r = read(page.container);
     assert.deepEqual(r.dataStates, ["forbidden"], page.html());
-    assert.equal(r.kpiValues.length, 4);
+    assert.equal(r.kpiValues.length, 5);
     assert.ok(noDigit(r.kpiValues), `KPIs sem dígito: ${JSON.stringify(r.kpiValues)}`);
     assert.equal(r.kpiClickable, 0, "KPI degradado não abre pop-up sobre \"—\"");
     assert.equal(r.rows, 0);
@@ -693,7 +693,7 @@ test("[PV2] 500 do backend → 'error' com role=alert, 1 'Tentar novamente', KPI
     assert.deepEqual(r.dataStates, ["error"], page.html());
     assert.equal(r.alerts, 1);
     assert.equal(r.retry, 1);
-    assert.equal(r.kpiValues.length, 4);
+    assert.equal(r.kpiValues.length, 5);
     assert.ok(noDigit(r.kpiValues), `KPIs sem dígito: ${JSON.stringify(r.kpiValues)}`);
     assert.equal(r.kpiClickable, 0, "KPI degradado não abre pop-up sobre \"—\"");
     assert.equal(r.rows, 0);
@@ -701,15 +701,16 @@ test("[PV2] 500 do backend → 'error' com role=alert, 1 'Tentar novamente', KPI
   });
 });
 
-test("[PV3] 200 vazio → 'empty' EMBUTIDO (busca presente), KPIs 0, '0 ordens', CTA + botão = 2 'Nova OS' com create, sem paginador", async () => {
+test("[PV3] 200 vazio → 'empty' EMBUTIDO (abas da lista presentes, busca só na barra lateral), KPIs 0, '0 ordens', CTA + botão = 2 'Nova OS' com create, sem paginador", async () => {
   installFetch(LIST_ROUTES);
   listScenario = "200vazio";
   await withPage(() => mountList(READ_CREATE), async (page) => {
     const r = read(page.container);
     assert.deepEqual(r.dataStates, ["empty"], page.html());
-    assert.equal(r.search, 1, "o vazio fica dentro do card: a busca continua na tela");
-    assert.deepEqual(r.kpiValues, ["0", "0", "0", "0"]);
-    assert.equal(r.kpiClickable, 4, "com dado (vazio legítimo) os 4 KPIs são acionáveis (filtram a lista)");
+    assert.ok(buttonNamed(page.container, "Todas"), "o vazio fica dentro do card: as abas da lista continuam na tela");
+    assert.equal(r.search, 0, "a busca é só a da barra lateral");
+    assert.deepEqual(r.kpiValues, ["0", "0", "0", "0", "0"]);
+    assert.equal(r.kpiClickable, 5, "com dado (vazio legítimo) os 5 KPIs são acionáveis (filtram a lista)");
     assert.deepEqual(r.count, ["0 ordens"]);
     assert.equal(r.novaOs, 2, "cabeçalho + CTA do vazio");
     assert.equal(r.rows, 0);
@@ -725,8 +726,8 @@ test("[PV4] 200 com 3 → 3 linhas, KPIs das linhas, paginador '1–3 de 3', '3 
     const r = read(page.container);
     assert.deepEqual(r.dataStates, [], page.html());
     assert.equal(r.rows, 3);
-    assert.deepEqual(r.kpiValues, ["3", "0", "0", "0"], "abertas · em andamento · atrasadas · concluídas, derivadas das 3 linhas");
-    assert.equal(r.kpiClickable, 4, "com dado os 4 KPIs são acionáveis (filtram a lista)");
+    assert.deepEqual(r.kpiValues, ["3", "0", "0", "0", "0"], "abertas · em andamento · atrasadas · SLA vencido · concluídas, derivadas das 3 linhas");
+    assert.equal(r.kpiClickable, 5, "com dado os 5 KPIs são acionáveis (filtram a lista)");
     assert.deepEqual(r.pagerRange, ["1–3 de 3"]);
     assert.deepEqual(r.count, ["3 ordens"]);
     assert.equal(r.alerts, 0);
@@ -734,13 +735,13 @@ test("[PV4] 200 com 3 → 3 linhas, KPIs das linhas, paginador '1–3 de 3', '3 
   });
 });
 
-test("[PV5] fetch pendente → esqueletos (4 KPI + 4 linhas), sem data-state, sem valor de KPI", async () => {
+test("[PV5] fetch pendente → esqueletos (5 KPI + 4 linhas), sem data-state, sem valor de KPI", async () => {
   installFetch(LIST_ROUTES);
   listScenario = "pendente";
   await withPage(() => mountList(READ_CREATE), async (page) => {
     const r = read(page.container);
     assert.deepEqual(r.dataStates, [], page.html());
-    assert.equal(r.kpiSkeletonCards, 4);
+    assert.equal(r.kpiSkeletonCards, 5);
     assert.equal(r.rowSkeletons, 4);
     assert.deepEqual(r.kpiValues, [], "nenhum valor de KPI enquanto carrega");
     assert.equal(r.rows, 0);
@@ -758,7 +759,7 @@ test("[PV6] 3 OS na tela e 403 em 2º PLANO → 'forbidden', 0 linhas, KPIs sem 
     const r = read(page.container);
     assert.deepEqual(r.dataStates, ["forbidden"], page.html());
     assert.equal(r.rows, 0, "permissão revogada em sessão: a lista SAI (fail-closed)");
-    assert.ok(noDigit(r.kpiValues) && r.kpiValues.length === 4, `KPIs sem dígito: ${JSON.stringify(r.kpiValues)}`);
+    assert.ok(noDigit(r.kpiValues) && r.kpiValues.length === 5, `KPIs sem dígito: ${JSON.stringify(r.kpiValues)}`);
     assert.deepEqual(r.stale, [], "não fica 'desatualizada' — não há dado legítimo a manter");
   });
 });
@@ -945,14 +946,16 @@ test("[FE9] Exportar segue a aba e a busca aplicadas no cliente", async () => {
     const blobs = await captureDownloads(async () => {
       await fire(buttonNamed(container, "Concluídas"), "onClick");
       await fire(buttonNamed(container, "Exportar"), "onClick");
-      await fire(buttonNamed(container, "Todas"), "onClick");
-      const search = elements(container, (element) => element.localName === "input" && element.getAttribute("aria-label") === "Buscar por código, cliente ou endereço")[0];
-      await fire(search, "onChange", "OS-ABERTA-1");
-      await fire(buttonNamed(container, "Exportar"), "onClick");
     });
-    assert.equal(blobs.length, 2);
+    assert.equal(blobs.length, 1);
     assert.equal((await blobs[0].text()).split("\r\n").length - 1, 1);
-    assert.equal((await blobs[1].text()).split("\r\n").length - 1, 1);
+  });
+  // A busca chega pelo endereço (barra lateral), não por um campo da tela.
+  await withPage(() => mountList(["work_orders:read"], "Operador", "/work-orders?q=OS-ABERTA-1"), async ({ container }) => {
+    assert.equal(read(container).search, 0);
+    const blobs = await captureDownloads(async () => { await fire(buttonNamed(container, "Exportar"), "onClick"); });
+    assert.equal(blobs.length, 1);
+    assert.equal((await blobs[0].text()).split("\r\n").length - 1, 1);
   });
 });
 
@@ -984,8 +987,8 @@ test("[W1] lista: 3 OS, depois 500 no tick do auto-refresh → data-state 'stale
     const r = read(page.container);
     assert.deepEqual(r.dataStates, ["stale"], page.html());
     assert.equal(r.rows, 3, "falha em 2º plano MANTÉM as 3 linhas");
-    assert.deepEqual(r.kpiValues, ["3", "0", "0", "0"], "KPIs continuam os das linhas");
-    assert.equal(r.kpiClickable, 4, "desatualizado NÃO degrada os KPIs");
+    assert.deepEqual(r.kpiValues, ["3", "0", "0", "0", "0"], "KPIs continuam os das linhas");
+    assert.equal(r.kpiClickable, 5, "desatualizado NÃO degrada os KPIs");
     assert.equal(r.alerts, 0, "a tela NÃO é trocada pelo erro");
     assert.equal(r.stale.length, 1);
     assert.match(r.stale[0], /Dados desatualizados — última atualização às \d{2}:\d{2}/, "a faixa diz quando foi a última atualização boa");
@@ -1041,6 +1044,7 @@ test("[W2] detalhe: OS na tela, depois 500 em 2º plano → 'stale' e o código 
   let detailMode: "ok" | "500" = "ok";
   installFetch([
     [/\/work-orders\/wo-1\/timeline(\?|$)/, () => (detailMode === "ok" ? json(200, { data: [] }) : BODIES["500"]())],
+    [/\/work-orders\/wo-1\/fleet-cost(\?|$)/, () => json(200, { data: { byType: [], lines: [] } })],
     [/\/work-orders\/wo-1(\?|$)/, () => (detailMode === "ok" ? json(200, { data: DETAIL_DTO }) : BODIES["500"]())],
     // `GeneralInfoTab` consulta a fila de aprovações da OS (`approvalController.listPending` → `{ data: [] }`).
     [/\/approvals\/pending(\?|$)/, () => json(200, { data: [] })],
@@ -1054,12 +1058,14 @@ test("[W2] detalhe: OS na tela, depois 500 em 2º plano → 'stale' e o código 
     );
   await withPage(mountDetail, async (page) => {
     const before = read(page.container);
-    assert.deepEqual(before.dataStates, [], page.html());
+    // A fila de aprovações vazia tem painel próprio desde o trem AE; ela é o único vazio da tela.
+    assert.deepEqual(before.dataStates, ["empty"], page.html());
+    assert.match(page.html(), /Nenhuma aprovação pendente para esta OS/);
     assert.match(page.html(), /OS-000901/, "a OS está na tela");
     detailMode = "500";
     await backgroundTick();
     const r = read(page.container);
-    assert.deepEqual(r.dataStates, ["stale"], page.html());
+    assert.deepEqual(r.dataStates.filter((state) => state !== "empty"), ["stale"], page.html());
     assert.match(page.html(), /OS-000901/, "falha em 2º plano MANTÉM a OS");
     assert.equal(r.alerts, 0, "a tela NÃO é trocada pelo erro");
   });

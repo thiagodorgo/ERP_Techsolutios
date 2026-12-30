@@ -100,6 +100,7 @@ const SUPERFICIE: ReadonlyMap<string, Superficie> = new Map([
   [`POST ${P}/billing/plans`, S("SEM-FORCE", ["subscription_plans"], "catálogo global")],
   [`PATCH ${P}/billing/plans/:planId`, S("SEM-FORCE", ["subscription_plans", "subscription_plan_versions"], "catálogo global")],
   [`POST ${P}/billing/plans/:planId/versions`, S("SEM-FORCE", ["subscription_plans", "subscription_plan_versions"], "catálogo global; a ressincronização condicional tem prova própria no B-ASS-02")],
+  [`GET ${P}/tenants/:tenantId/vehicle-connect/:environment`, S("FORCE-POR-TENANT", ["platform_payout_share_rates", "vehicle_connect_binding_versions"], "percentual e vínculo da conta sob withTenantRls")],
   [`GET ${P}/vehicle-margins`, S("FORCE-POR-TENANT", ["platform_payout_share_rates", "impound_manual_settlements", "impound_processes"], "recebido por fora de uma organização, sob withTenantRls")],
   [`GET ${P}/billing/tenants/:tenantId/subscription`, S("FORCE-POR-TENANT", ["tenant_subscriptions", "tenant_subscription_addons"], "withTenantRls")],
   [`GET ${P}/billing/tenants/:tenantId/subscription/history`, S("FORCE-POR-TENANT", ["tenant_subscriptions", "tenant_subscription_addons"], "withTenantRls")],
@@ -165,6 +166,7 @@ const SUPERFICIE: ReadonlyMap<string, Superficie> = new Map([
   [`POST ${P}/billing/reconciliations/:id/decision`, S("FORCE-POR-TENANT", ["billing_provider_reconciliations", "billing_provider_reconciliation_decisions"], "decisão imutável da fila por organização, sem efeito monetário automático (CA-957-01)")],
   [`GET ${P}/billing/providers/:provider/tariffs`, S("SEM-FORCE", ["billing_provider_tariffs", "billing_provider_configs"], "tarifas e configuração globais do provedor (B-LEG-M05-11 F2)")],
   [`POST ${P}/billing/providers/:provider/tariffs`, S("SEM-FORCE", ["billing_provider_tariffs", "billing_provider_configs", "platform_audit_logs"], "nova tarifa global e trilha da plataforma (B-LEG-M05-11 F2)")],
+  [`POST ${P}/tenants/:tenantId/vehicle-connect/:environment/test-connection`, S("SEM-FORCE", [], "desligada: sem sonda do provedor, recusa com 409 antes de ler o banco (conferido no cenário); ao ligar, vira FORCE com cenário")],
   [`GET ${P}/tenants`, S("SEM-FORCE", [], "PlatformTenantsRepository em memória — não toca o banco")],
   [`POST ${P}/tenants`, S("SEM-FORCE", [], "PlatformTenantsRepository em memória — não toca o banco")],
   [`GET ${P}/tenants/:tenantId`, S("SEM-FORCE", [], "PlatformTenantsRepository em memória — não toca o banco")],
@@ -530,6 +532,28 @@ if (!connectionString) {
           const versoes = (historico.body.data as unknown[]).map(dadosTaxa);
           assert.deepEqual(versoes, [vigente]);
           registrarRota(`GET ${modelo}/versions`, versoes);
+
+          // Vínculo da conta de recebimento: sem o GUC da organização, o papel efêmero o leria como ausente.
+          const conta = { tenant_id: tenantId, environment: "test", account_id: `acct_${papel}${suffix.replace(/[^A-Za-z0-9]/g, "")}0305` };
+          await admin.vehicleConnectAccount.create({ data: conta });
+          await admin.vehicleConnectBindingVersion.create({
+            data: { ...conta, version: 1, status: "confirmed", credential_version: "ensaio-1", capable_methods: ["pix"] },
+          });
+          const conexaoBase = `${P}/tenants/${tenantId}/vehicle-connect`;
+          const conexaoModelo = `${P}/tenants/:tenantId/vehicle-connect/:environment`;
+          const conexao = await http("GET", `${conexaoBase}/test`);
+          assert.equal(conexao.status, 200, JSON.stringify(conexao.body));
+          const { active_rate, rate_versions, ...vinculo } = conexao.body.data as { active_rate: unknown; rate_versions: unknown[] } & Record<string, unknown>;
+          assert.deepEqual(dadosTaxa(active_rate), vigente);
+          assert.deepEqual(rate_versions.map(dadosTaxa), [vigente]);
+          assert.deepEqual(vinculo.binding, {
+            status: "confirmed", version: 1, account_mask: "••••0305", verified_with_current_credential: false,
+          });
+          registrarRota(`GET ${conexaoModelo}`, { taxa: dadosTaxa(active_rate), versoes: rate_versions.map(dadosTaxa), ...vinculo });
+          const teste = await http("POST", `${conexaoBase}/test/test-connection`);
+          assert.equal(teste.status, 409, JSON.stringify(teste.body));
+          assert.match(JSON.stringify(teste.body), /vehicle_connect_held/);
+          assert.equal(await admin.vehicleConnectBindingVersion.count({ where: { tenant_id: tenantId } }), 1, "a recusa não grava vínculo");
 
           await semearRecebidoNoBalcao(admin, tenantId);
           const margens = await http("GET", `${P}/vehicle-margins?tenantId=${tenantId}`);

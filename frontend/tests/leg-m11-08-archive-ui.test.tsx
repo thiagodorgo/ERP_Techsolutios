@@ -94,7 +94,7 @@ async function streamToString(stream: NodeJS.ReadableStream): Promise<string> {
   return html;
 }
 
-/** Renderiza o App inteiro na rota pedida, com sessão de um ator de organização com as permissões dadas (concessão individual). */
+/** Renderiza a guarda e a página da rota (as mesmas do App.tsx, conferidas abaixo), com o menu do servidor já lido e sessão de um ator de organização com as permissões dadas (concessão individual). */
 async function renderAppAt(pathname: string, permissions: readonly string[]): Promise<string> {
   installBrowser(pathname);
   process.env.VITE_USE_MOCKS = "false";
@@ -133,10 +133,22 @@ async function renderAppAt(pathname: string, permissions: readonly string[]): Pr
       scope: "tenant",
     }),
   );
-  const { App } = await import("../src/App");
+  const { LegacyArchiveRouteGuard } = await import("../src/App");
+  const { LegacyArchivePage } = await import("../src/modules/legacy-archive/pages/LegacyArchivePage");
+  const { AuthProvider } = await import("../src/providers/AuthProvider");
+  const { TenantProvider } = await import("../src/providers/TenantProvider");
+  const { PermissionSnapshotProvider } = await import("../src/providers/PermissionProvider");
   const { prelude } = await prerenderToNodeStream(
     <MemoryRouter initialEntries={[pathname]}>
-      <App />
+      <AuthProvider>
+        <TenantProvider>
+          <PermissionSnapshotProvider navigation={{ allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")), loading: false, error: null, refetch: () => undefined }}>
+            <LegacyArchiveRouteGuard>
+              <LegacyArchivePage />
+            </LegacyArchiveRouteGuard>
+          </PermissionSnapshotProvider>
+        </TenantProvider>
+      </AuthProvider>
     </MemoryRouter>,
   );
   return streamToString(prelude);
@@ -481,7 +493,8 @@ test("T-T11 Usuários abre já buscando", () => {
   assert.equal(initialUsersSearch("?q=a%40exemplo.test"), "a@exemplo.test");
   assert.equal(initialUsersSearch(""), "");
   const page = readFileSync(new URL("../src/modules/users/pages/UsersPage.tsx", import.meta.url), "utf8");
-  assert.match(page, /useState\(\(\) => initialUsersSearch\(/);
+  // A busca vem sempre do endereço: a barra lateral troca o `?q=` e a lista acompanha.
+  assert.match(page, /const search = initialUsersSearch\(searchParams\.toString\(\)\)/);
 });
 
 test("T-T12 falha em segundo plano mantém a lista", () => {

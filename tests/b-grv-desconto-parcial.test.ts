@@ -473,7 +473,7 @@ test("T-G02: desconto respeita o líquido do encargo na guia, prévia e quitaç�
   await w.adjust(D(14), -500, "Desconto parcial");
   const before = await w.lines();
   for (const [target, discount, maximum] of [
-    [daily, "45.01", /45,00/], [removal, "200.01", /200,00/], [additional, "12.51", /12,50/],
+    [daily, "45.01", /45,00/], [removal, "200.01", /valor líquido do transporte/], [additional, "12.51", /12,50/],
   ] as const) {
     await assert.rejects(w.service.createManual(w.who, w.processId, {
       kind: "ADJUSTMENT", adjustment_of_charge_id: target.id, unit_amount: discount,

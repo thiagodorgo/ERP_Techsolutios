@@ -1136,7 +1136,7 @@
     "src/modules/platform/platform.routes.ts router.post `${payoutShareRate}/versions/:rateId/activate`": "Rota de plataforma que grava: a trava central não recusa quem é da plataforma. Não usar durante a virada.",
     "src/modules/platform/platform.routes.ts router.post `${payoutShareRate}/versions/:rateId/contract-approval`": "Rota de plataforma que grava: a trava central não recusa quem é da plataforma. Não usar durante a virada.",
     "src/modules/platform/platform.routes.ts router.post `${payoutShareRate}/versions`": "Rota de plataforma que grava: a trava central não recusa quem é da plataforma. Não usar durante a virada.",
-    "src/modules/platform/platform.routes.ts router.post connectConfig + \"/test-connection\"": "Rota de plataforma que grava: a trava central não recusa quem é da plataforma. Não usar durante a virada.",
+    "src/modules/platform/platform.routes.ts router.post `${connectConfig}/test-connection`": "Rota de plataforma que grava: a trava central não recusa quem é da plataforma. Não usar durante a virada.",
     "src/modules/platform/platform.routes.ts router.put \"/tenants/:tenantId/fleet-access/:userId\"": "Rota de plataforma que grava: a trava central não recusa quem é da plataforma. Não usar durante a virada.",
     "src/modules/platform/platform.routes.ts router.use(\"/billing\", createSubscriptionBillingPlatformRouter());": "Só monta as rotas do arquivo de origem; cada uma tem o seu motivo.",
     "src/modules/platform/platform.routes.ts router.use(\"/cloud-cost-allocations\", createCloudCostAllocationPlatformRouter());": "Só monta as rotas do arquivo de origem; cada uma tem o seu motivo.",

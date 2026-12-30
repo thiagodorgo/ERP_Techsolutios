@@ -103,9 +103,12 @@ test("T2 aceite recusa a versão anterior à releitura sob trava, sem escrita ne
   assert.deepEqual(escritas, []);
 });
 
-test("T3 aceite sem versão continua disponível", async () => {
+test("T3 aceite exige a versão lida: sem ela recusa sem escrita, com a atual recebe", async () => {
+  const semVersao = preparar();
+  await assert.rejects(semVersao.receber(), { statusCode: 400, reason: "expected_updated_at_required" });
+  assert.deepEqual(semVersao.escritas, []);
   const { receber, escritas } = preparar();
-  assert.equal((await receber()).data.status, "RECEIVED");
+  assert.equal((await receber({ expectedUpdatedAt: atual })).data.status, "RECEIVED");
   assert.deepEqual(escritas, ["criar OS", "receber pedido", "auditoria"]);
 });
 
@@ -133,12 +136,15 @@ test("T7 junção recusa versão velha do destino sem escrita", async () => {
   assert.deepEqual(escritas, []);
 });
 
-test("T8 junção aceita versões atuais e mantém compatibilidade quando ausentes", async () => {
-  for (const body of [{ expectedUpdatedAt: atual, targetExpectedUpdatedAt: atual }, {}]) {
+test("T8 junção aceita versões atuais e recusa sem escrita quando falta alguma", async () => {
+  for (const body of [{}, { expectedUpdatedAt: atual }, { targetExpectedUpdatedAt: atual }]) {
     const { juntar, escritas } = preparar({ juntar: true });
-    assert.equal((await juntar(body)).data.id, destino);
-    assert.deepEqual(escritas, ["alterar pedido", "alterar pedido", "auditoria"]);
+    await assert.rejects(juntar(body), { statusCode: 400, reason: "expected_updated_at_required" });
+    assert.deepEqual(escritas, []);
   }
+  const { juntar, escritas } = preparar({ juntar: true });
+  assert.equal((await juntar({ expectedUpdatedAt: atual, targetExpectedUpdatedAt: atual })).data.id, destino);
+  assert.deepEqual(escritas, ["alterar pedido", "alterar pedido", "auditoria"]);
 });
 
 test("T9 versões inválidas retornam 400 nas duas portas", async () => {

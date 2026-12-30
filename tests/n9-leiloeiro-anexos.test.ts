@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 import { app } from "../src/app.js";
+import { signAccessToken } from "../src/modules/auth/index.js";
 import { getMemoryLetterCadastrosRepositoryForTests, resetLetterCadastrosRuntimeForTests } from "../src/modules/letter-cadastros/letter-cadastros.service.js";
 import { resetAttachmentRuntimeForTests } from "../src/modules/attachments/attachment.service.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
@@ -30,8 +31,13 @@ for (const kind of ["official_authority_seal", "official_signatory_signature"] a
     const server = app.listen(0); await new Promise<void>(resolve => server.once("listening", resolve));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
     const role = kind === "official_authority_seal" ? "manager" : "tenant_admin";
+    // As rotas de anexo só aceitam ator autenticado (P-SEG-ROTAS-ANEXOS-SEM-ATOR): cabeçalho solto recebe 401.
+    const tokens = new Map<string, string>();
+    for (const userId of [org, yardUser, branchUser])
+      tokens.set(userId, await signAccessToken({ user_id: userId, tenant_id: tenantId, email: `${userId}@example.com`, roles: [role] }));
+    const signedHeaders = (userId: string) => ({ authorization: `Bearer ${tokens.get(userId)}` });
     const headers = (userId: string) => ({ "x-tenant-id": tenantId, "x-user-id": userId, "x-roles": role });
-    const upload = (userId: string, entityId: string) => { const form = new FormData(); form.set("entity_type",kind); form.set("entity_id",entityId); form.set("file",new Blob([new Uint8Array(PNG_BYTES)],{type:"image/png"}),"imagem.png"); return fetch(`${base}/attachments`,{ method:"POST", headers:headers(userId), body:form }); };
+    const upload = (userId: string, entityId: string) => { const form = new FormData(); form.set("entity_type",kind); form.set("entity_id",entityId); form.set("file",new Blob([new Uint8Array(PNG_BYTES)],{type:"image/png"}),"imagem.png"); return fetch(`${base}/attachments`,{ method:"POST", headers:signedHeaders(userId), body:form }); };
     try {
       const initial = await upload(org, local.id); assert.equal(initial.status,201);
       const id = (await initial.json() as {data:{id:string}}).data.id;
@@ -47,7 +53,7 @@ for (const kind of ["official_authority_seal", "official_signatory_signature"] a
       for (const response of [
         await request("DELETE", `/${local.id}`),
         await upload(yardUser, local.id),
-        await fetch(`${base}/attachments/${id}`, { method: "DELETE", headers: headers(yardUser) }),
+        await fetch(`${base}/attachments/${id}`, { method: "DELETE", headers: signedHeaders(yardUser) }),
       ]) {
         assert.equal(response.status, 403);
         assert.deepEqual(await response.json(), deniedBody);
@@ -63,12 +69,12 @@ for (const kind of ["official_authority_seal", "official_signatory_signature"] a
       const refusedCreate = await request("POST", "", { ...patch, branch_id: branchId, authority_unit_id: randomUUID() });
       assert.equal(refusedCreate.status, 403);
       assert.deepEqual(await refusedCreate.json(), deniedBody);
-      assert.equal((await fetch(`${base}/attachments/${id}/download`,{headers:headers(yardUser)})).status,200);
-      assert.equal((await fetch(`${base}/attachments/${id}/download`,{headers:headers(org)})).status,200);
+      assert.equal((await fetch(`${base}/attachments/${id}/download`,{headers:signedHeaders(yardUser)})).status,200);
+      assert.equal((await fetch(`${base}/attachments/${id}/download`,{headers:signedHeaders(org)})).status,200);
       const own = await upload(branchUser,local.id); assert.equal(own.status,201);
       const ownId = (await own.json() as {data:{id:string}}).data.id;
-      assert.equal((await fetch(`${base}/attachments/${ownId}`,{method:"DELETE",headers:headers(branchUser)})).status,204);
-      assert.equal((await fetch(`${base}/attachments/${id}`,{method:"DELETE",headers:headers(org)})).status,204);
+      assert.equal((await fetch(`${base}/attachments/${ownId}`,{method:"DELETE",headers:signedHeaders(branchUser)})).status,204);
+      assert.equal((await fetch(`${base}/attachments/${id}`,{method:"DELETE",headers:signedHeaders(org)})).status,204);
     } finally { await new Promise<void>((resolve,reject) => server.close(e => e ? reject(e) : resolve())); }
   });
 }

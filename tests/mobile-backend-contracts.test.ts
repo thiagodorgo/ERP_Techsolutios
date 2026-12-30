@@ -2444,7 +2444,6 @@ function buildReopenPrismaStub(options: {
 }) {
   const now = new Date("2026-08-01T10:00:00.000Z");
   const status = options.lockedStatus ?? "completed";
-  let queryRawCalls = 0;
   const failAt = (point: string): void => {
     if (options.at === point) {
       throw options.error;
@@ -2471,9 +2470,9 @@ function buildReopenPrismaStub(options: {
   };
 
   return {
-    $queryRaw: async () => {
-      queryRawCalls += 1;
-      if (queryRawCalls === 1) {
+    // As duas travas da reabertura (modelo e depois execução) se distinguem pela tabela, não pela ordem.
+    $queryRaw: async (sql: TemplateStringsArray) => {
+      if (sql.join("?").includes("FROM checklist_runs")) {
         failAt("lock");
         return [{ status }];
       }

@@ -149,7 +149,7 @@ for (const m of appText.matchAll(/path="([^"]+)"(?:(?!<Route\b)[\s\S]){0,400}?<P
 const GOVERNED = getGovernedNavigationPaths();
 
 type Visible = { group: string; label: string; path: string; guard: string[] | null; ok: boolean };
-function sidebarFor(role: TenantRole, nav: NavByRole = NAV_BY_ROLE, kindFor: typeof roleKindFor = roleKindFor) {
+function sidebarFor(role: TenantRole, nav: NavByRole = NAV_BY_ROLE, kindFor: typeof roleKindFor = roleKindFor, menuConcede: readonly string[] = []) {
   // Produção: o `/menu` (navigation.routes.ts) funde a derivação de tela ANTES do getMenuForCurrentUser; o
   // `PermissionGuard` do front confere as permissões CRUAS do auth. Então o menu usa o conjunto derivado e o
   // guard, o cru (o guard nunca usa chave `screen:*` — as guards de tela são aninhadas, e o parser pega a 1ª).
@@ -157,7 +157,8 @@ function sidebarFor(role: TenantRole, nav: NavByRole = NAV_BY_ROLE, kindFor: typ
   const menuPerms = new Set<string>(rawPerms);
   for (const derived of deriveScreenPermissions(rawPerms, DEMO_MODULES)) menuPerms.add(derived);
   const menu = getMenuForCurrentUser({ userId: "u", tenantId: "t", roles: [role], permissions: [...menuPerms], enabledModules: DEMO_MODULES });
-  const menuPaths = new Set(menu.map((i) => i.path));
+  // `menuConcede` só serve às mutações: finge que o menu publicou um caminho que não devia.
+  const menuPaths = new Set([...menu.map((i) => i.path), ...menuConcede]);
   const hidden = new Set<string>(menu.filter((i) => i.status === "planned").map((i) => i.path));
   for (const p of GOVERNED) if (!menuPaths.has(p)) hidden.add(p);
   const label = LABEL_BY_BACKEND_ROLE[role];
@@ -247,8 +248,9 @@ test("[mutação] devolver AUDITORIA ao finance → item visível negado pelo gu
   const admin = nav.finance.find((g) => g.label === "ADMINISTRAÇÃO");
   assert.ok(admin, "finance sem grupo ADMINISTRAÇÃO");
   admin.items.push("AUDITORIA");
-  const { negados } = sidebarFor("finance", nav);
-  assert.deepEqual(negados, ["Auditoria"]);
+  assert.equal(sidebarFor("finance", nav).visible.some((v) => v.label === "Auditoria"), false, "o menu do servidor já esconde a Auditoria");
+  const { negados } = sidebarFor("finance", nav, roleKindFor, [ITEMS.AUDITORIA.path]);
+  assert.deepEqual(negados, ["Auditoria"], "se o menu também falhasse, o guard acusaria");
 });
 
 test("[mutação] tirar o ramo Estoque de roleKindFor → inventory cai em gestor e encontra itens negados", () => {
@@ -256,8 +258,9 @@ test("[mutação] tirar o ramo Estoque de roleKindFor → inventory cai em gesto
   const { kind, negados } = sidebarFor("inventory", NAV_BY_ROLE, (roles) => roleKindFor(roles, semEstoque));
   assert.equal(kind, "gestor");
   assert.deepEqual(negados.sort(), [
-    "Acessos", "Aprovações", "Auditoria", "Clientes", "Equipes", "Filiais", "Fornecedores", "Pontos de Interesse",
+    "Aprovações", "Clientes", "Equipes", "Filiais", "Fornecedores", "Pontos de Interesse",
     "Profissionais", "Remunerações", "Sessões", "Tabela de Valores", "Tags", "Tipos de Veículo", "Usuários",
   ]);
+  // Acessos e Auditoria o menu do servidor já não entrega a este papel: nem chegam ao guard.
   assert.equal(negados.includes("Viaturas"), false, "Viaturas sem tela nominal permanece oculta mesmo na mutacao");
 });
