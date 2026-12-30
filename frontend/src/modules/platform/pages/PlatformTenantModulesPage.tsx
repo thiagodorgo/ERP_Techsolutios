@@ -1,3 +1,4 @@
+if (typeof window !== "undefined" && import.meta.env?.MODE) void import("./platform-modules.css");
 import { Save } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
@@ -67,7 +68,7 @@ function TenantModulesScreen({ tenantId }: { readonly tenantId: string }) {
 
   const groupedModules = useMemo(
     () => ({
-      MVP: modules.filter((module) => module.category === "MVP"),
+      "Módulos disponíveis": modules.filter((module) => module.category === "MVP"),
       "Fase 2": modules.filter((module) => module.category === "Fase 2"),
       Enterprise: modules.filter((module) => module.category === "Enterprise"),
     }),
@@ -190,7 +191,7 @@ function TenantModulesScreen({ tenantId }: { readonly tenantId: string }) {
                     <strong>{module.name}</strong>
                   </button>
                   <Badge tone={!module.availableInPlan ? "danger" : enabledModules.includes(module.key) ? "success" : "default"}>
-                    {!module.availableInPlan ? "bloqueado" : enabledModules.includes(module.key) ? "habilitado" : "desabilitado"}
+                    {!module.availableInPlan ? "bloqueado" : enabledModules.includes(module.key) ? "Ligado" : "Desligado"}
                   </Badge>
                 </header>
                 {openModule === module.key ? <p>{module.description || "Descrição indisponível."}</p> : null}

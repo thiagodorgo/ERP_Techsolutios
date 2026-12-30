@@ -161,13 +161,13 @@ export function PlatformTenantsView({
     <section ref={sectionRef} className="platform-organizations page-stack">
       {pageHeader}
       {stale ? <StaleDataBanner lastUpdatedAt={null} onRetry={() => onRetry?.()} /> : null}
-      <div className="platform-organizations__kpis">
+      <div className="pat-kpi-row pat-kpi-row--4">
         <KpiStatCard icon={Building2} iconColor="var(--color-core-primary)" iconBg="var(--surface-panel-muted)" value={counts.active} label="Organizações ativas" hint="sem a organização de sistema" ariaLabel={`Organizações ativas: ${counts.active}. Sem a organização de sistema`} onClick={() => onStatusFilterChange("active")} pressed={statusFilter === "active"} />
         <KpiStatCard icon={CircleAlert} iconColor="var(--color-status-danger)" iconBg="var(--surface-panel-muted)" value={counts.suspended} label="Organizações suspensas" hint={counts.suspended > 0 ? "acesso cortado" : "nenhuma agora"} ariaLabel={`Organizações suspensas: ${counts.suspended}. ${counts.suspended > 0 ? "Acesso cortado" : "Nenhuma agora"}`} onClick={() => onStatusFilterChange("suspended")} pressed={statusFilter === "suspended"} />
         <KpiStatCard icon={CircleAlert} iconColor="var(--color-status-warning)" iconBg="var(--surface-panel-muted)" value={counts.incomplete} label="Cadastro incompleto" hint="plano, administrador ou dados" ariaLabel={`Cadastro incompleto: ${counts.incomplete}. Plano, administrador ou dados`} onClick={() => onStatusFilterChange("incomplete")} pressed={statusFilter === "incomplete"} />
         <KpiStatCard icon={Users} iconColor="var(--color-core-primary)" iconBg="var(--surface-panel-muted)" value={totalUsers === null ? "—" : totalUsers} label="Usuários totais" hint={totalUsers === null ? "contagem indisponível agora" : "clique para ordenar a lista"} ariaLabel={`Usuários totais: ${totalUsers === null ? "contagem indisponível" : totalUsers}. ${totalUsers === null ? "Contagem indisponível agora" : "Clique para ordenar a lista"}`} onClick={() => onOrderChange(order === "usuarios" ? null : "usuarios")} pressed={order === "usuarios"} />
-        <div className="platform-organizations__revenue-note"><strong>Receita por organização</strong><span>Disponível após a ativação da medição cloud.</span></div>
       </div>
+      <small className="platform-muted">Receita por organização disponível após a ativação da medição na nuvem.</small>
       <div className="platform-organizations__list-card">
         <div className="platform-organizations__list-head"><strong>{visible.length} de {rows.length} organizações</strong></div>
         <div className="platform-organizations__filters">

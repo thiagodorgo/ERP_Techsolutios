@@ -156,7 +156,7 @@ export function PlatformTenantDetailView({ detail, usage = null, fleet = null, o
           <div>
             <h2 className="pat-card__title">Receita e disponibilidade</h2>
             <div className="platform-detail-12">
-              Métricas de receita recorrente e disponibilidade ficam disponíveis após a ativação da infraestrutura cloud — nenhuma estimativa é exibida enquanto não houver medição real.
+              A receita recorrente e a disponibilidade serão exibidas quando a medição na nuvem estiver ativa.
             </div>
           </div>
         </div>

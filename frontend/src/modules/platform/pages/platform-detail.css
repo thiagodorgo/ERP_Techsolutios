@@ -142,6 +142,11 @@
   min-width: 0;
 }
 
+.platform-detail-22 > .platform-detail-5 {
+  display: grid;
+  line-height: 16px;
+}
+
 .platform-detail-23 {
   font-size: 13.5px;
   font-weight: 700;

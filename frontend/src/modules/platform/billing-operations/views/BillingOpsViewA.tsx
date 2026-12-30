@@ -1,4 +1,4 @@
-import { capitalize, monthLabel, monthName } from "../billing-ops.labels";
+import { monthLabel, monthName } from "../billing-ops.labels";
 import { BillingRoutineCard, OrgMonths } from "./BillingOpsViewC";
 import { KPI_KEYS, type KpiKey } from "../billing-ops.state";
 import {
@@ -48,7 +48,7 @@ export function BillingOpsViewA(props: BillingOpsViewProps) {
         <BillingSection
           title="Demonstrativos por mês e situação"
           hint={`Últimos 6 meses · quantidade · clique num mês para abri-lo${model.partial ? ` · ${model.orgLoaded} de ${model.orgTotal} organizações` : ""}`}
-          side={<MissingTag title="A série em reais por mês depende da rota de resumo no servidor (pendência P-ASS10C-RESUMO-ENTRE-ORGANIZACOES)." />}
+          side={<MissingTag title="Em breve, valores mensais em reais." />}
         >
           <MonthsChart model={model} onMonth={onMonth} height={170} />
           <BucketLegend model={model} onTarget={onTarget} />
@@ -56,9 +56,9 @@ export function BillingOpsViewA(props: BillingOpsViewProps) {
         <BillingSection title={`Situação de ${monthName(model.month)}`} hint="Quantidade de demonstrativos · filtra a lista">
           <SituationBars model={model} onTarget={onTarget} />
         </BillingSection>
-        <BillingSection title="Cobranças por forma" hint="Quantidade · filtra a lista" side={<MissingTag title="A forma de cada cobrança (Pix, boleto, cartão) ainda não vem nas respostas do servidor (pendência P-ASS10C-FORMA-DA-COBRANCA)." />}>
+        <BillingSection title="Cobranças por forma" hint="Quantidade por forma de cobrança" side={<MissingTag title="Em breve, filtro por forma de cobrança." />}>
           <p className="pat-ab-detail-note" style={{ margin: 0 }}>
-            A forma de cada cobrança de {capitalize(monthLabel(model.month))} ainda não vem do servidor. Quando vier, este quadro conta Pix, boleto e cartão e filtra a lista.
+            Em breve, você poderá consultar as cobranças de {monthLabel(model.month)} e filtrar a lista por Pix, boleto ou cartão.
           </p>
         </BillingSection>
       </div>

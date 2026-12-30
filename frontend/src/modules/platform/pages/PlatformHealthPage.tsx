@@ -37,11 +37,11 @@ function serviceRows(data: PlatformHealthData): readonly ServiceRow[] {
     detail: latency(check),
   });
   return [
-    dependency("postgres", "Postgres", postgres),
-    dependency("redis", "Redis", redis),
+    dependency("postgres", "Banco de dados", postgres),
+    dependency("redis", "Memória rápida", redis),
     {
       key: "worker",
-      name: "Worker · processamento em segundo plano",
+      name: "Tarefas em segundo plano",
       operational: worker.status === "healthy" || worker.status === "up",
       latencyMs: null,
       detailLabel: "Último sinal",

@@ -286,11 +286,11 @@ export function SituationBars({ model, onTarget }: Pick<BillingOpsViewProps, "mo
 
 export { BillingSection } from "../../BillingSection";
 
-/** O selo do que o servidor ainda não fornece (a maquete: "falta no backend"), com a pendência dona no texto completo. */
+/** Aviso de recurso ainda indisponível. */
 export function MissingTag({ title }: { readonly title: string }) {
   return (
     <span title={title} style={{ fontSize: 10.5, fontWeight: 700, color: "var(--tela-aviso-forte)", background: "var(--tela-aviso-fundo)", border: "1px dashed var(--tela-aviso-vivo)", borderRadius: 6, padding: "1px 6px", whiteSpace: "nowrap" }}>
-      ainda não vem do servidor
+      Em breve
     </span>
   );
 }
@@ -732,7 +732,7 @@ export function TotalsNote({ children }: { readonly children: ReactNode }) {
   return (
     <div className="cb-panel__totals">
       <span>
-        {children} Soma em reais entre organizações <MissingTag title="A soma em reais entre organizações depende de uma rota de resumo no servidor (pendência P-ASS10C-RESUMO-ENTRE-ORGANIZACOES)." />
+        {children} Soma em reais entre organizações <MissingTag title="Em breve, o valor total das organizações em reais." />
       </span>
     </div>
   );

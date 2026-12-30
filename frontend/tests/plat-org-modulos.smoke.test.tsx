@@ -165,7 +165,7 @@ test("FM1 200: o selo e a chave saem da lista que o servidor devolveu, não do r
   await espelho.toggle("Ordens de Serviço");
   await espelho.save();
   assert.deepEqual(patchBodies, [{ enabledModules: ["dashboard", "work_orders"] }]);
-  assert.equal(espelho.card("Ordens de Serviço").badge, "habilitado");
+  assert.equal(espelho.card("Ordens de Serviço").badge, "Ligado");
   assert.doesNotMatch(espelho.pageText(), /Alteração não concluída/);
   await espelho.unmount();
 
@@ -173,7 +173,7 @@ test("FM1 200: o selo e a chave saem da lista que o servidor devolveu, não do r
   await divergente.toggle("Ordens de Serviço");
   await divergente.save();
   const os = divergente.card("Ordens de Serviço");
-  assert.equal(os.badge, "desabilitado", "o servidor devolveu OS desligada: o selo segue o servidor");
+  assert.equal(os.badge, "Desligado", "o servidor devolveu OS desligada: o selo segue o servidor");
   assert.equal(os.checked, false);
   await divergente.unmount();
 });
@@ -192,7 +192,7 @@ test("FM2 409 module_change_requires_subscription: avisa da assinatura e o selo 
   assert.match(page.pageText(), /Alteração não concluída/);
   assert.match(page.pageText(), /Os módulos são definidos pela assinatura\./);
   const dashboard = page.card("Dashboard");
-  assert.equal(dashboard.badge, "habilitado", "o 409 não mudou nada: o Dashboard continua ligado na tela");
+  assert.equal(dashboard.badge, "Ligado", "o 409 não mudou nada: o Dashboard continua ligado na tela");
   assert.equal(dashboard.checked, true);
   await page.unmount();
 });
@@ -206,7 +206,7 @@ test("FM3 rede caída ou 5xx: a tela não afirma que nada foi alterado", async (
     assert.match(texto, /Alteração não concluída/);
     assert.doesNotMatch(texto, /Nada foi alterado/, `${patch.kind}: resultado desconhecido não vira "nada foi alterado"`);
     assert.match(texto, /Não foi possível confirmar/);
-    assert.equal(page.card("Ordens de Serviço").badge, "desabilitado", "a tela mostra a última lista lida do servidor, não o rascunho");
+    assert.equal(page.card("Ordens de Serviço").badge, "Desligado", "a tela mostra a última lista lida do servidor, não o rascunho");
     await page.unmount();
   }
 });
@@ -219,7 +219,7 @@ test("FM4 recusa 4xx (400, 422, outro 409): afirma que nada foi alterado e devol
     const texto = page.pageText();
     assert.match(texto, /Não foi possível salvar os módulos\. Nada foi alterado\./, `${status} ${reason}`);
     assert.doesNotMatch(texto, /definidos pela assinatura/);
-    assert.equal(page.card("Ordens de Serviço").badge, "desabilitado", `${status} ${reason}: selo volta ao servidor`);
+    assert.equal(page.card("Ordens de Serviço").badge, "Desligado", `${status} ${reason}: selo volta ao servidor`);
     await page.unmount();
   }
 });
