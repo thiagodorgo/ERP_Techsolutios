@@ -8,7 +8,7 @@ const { Outlet, Route, Routes } = await import("react-router-dom");
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
 
 const path = "/relatorios/financeiro";
-const permissions = [...FINANCE, "reports:read", "reports:money:read"];
+const permissions = FINANCE;
 
 test("T-24: o Financeiro oculta o atalho que a guarda do menu recusaria", async () => {
   for (const allowed of [false, true]) {
@@ -23,7 +23,7 @@ test("T-24: o Financeiro oculta o atalho que a guarda do menu recusaria", async 
     );
     const view = await mount(screen, { url: "/finance?aba=rec", permissions });
     try {
-      assert.equal(Boolean(button(view.container, /Relatório e exportação/)), allowed);
+      assert.equal(Boolean(button(view.container, "Relatório e exportação")), allowed);
     } finally {
       await view.unmount();
     }
