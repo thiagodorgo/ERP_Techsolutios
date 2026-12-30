@@ -7,7 +7,8 @@ import { purchaseOrderNotApproved, purchaseOrderNotFound, purchaseOrderReceiptIt
 
 export type PurchaseOrderTransition = { readonly tenantId: string; readonly id: string; readonly from: readonly PurchaseOrderStatus[]; readonly to: PurchaseOrderStatus; readonly approvalId?: string; readonly at: Date };
 export interface PurchaseOrderStore {
-  readReceiptBalances(order: PurchaseOrder): Promise<ReadonlyMap<string, string>>;
+  readDetails?(order: PurchaseOrder): Promise<Partial<PurchaseOrder>>;
+  readReceiptBalances(tenantId: string, orders: readonly PurchaseOrder[]): Promise<ReadonlyMap<string, string>>;
   findById(tenantId: string, id: string): Promise<PurchaseOrder | undefined>;
   list(input: ListPurchaseOrdersInput): Promise<ListPurchaseOrdersResult>;
   create(input: CreatePurchaseOrderInput): Promise<PurchaseOrder>;
@@ -69,8 +70,10 @@ export class InMemoryPurchaseOrderRepository implements PurchaseOrderRepository,
   }
   requestApproval(input: RequestOperationalApprovalInput) { return this.approvals.request(input); }
   async readApprovalStatus(tenantId: string, approvalId: string) { return (await this.approvals.findById(tenantId, approvalId))?.status; }
-  async readReceiptBalances(order: PurchaseOrder): Promise<ReadonlyMap<string, string>> {
-    return calculatePurchaseReceiptBalance(order.items, previousReceiptLines(this.receipts, order.tenant_id, order.id), []);
+  async readReceiptBalances(tenantId: string, orders: readonly PurchaseOrder[]): Promise<ReadonlyMap<string, string>> {
+    const items = orders.flatMap((order) => order.items);
+    const previous = orders.flatMap((order) => previousReceiptLines(this.receipts, tenantId, order.id));
+    return calculatePurchaseReceiptBalance(items, previous, []);
   }
   async receive(input: ReceivePurchaseOrderInput): Promise<PurchaseOrderReceipt> {
     const order = await this.findById(input.tenantId, input.orderId);

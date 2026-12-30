@@ -27,6 +27,8 @@ test("[CA-05] recebimento parcial envia nota, vencimento escolhido e só os iten
   });
   try {
     await press(rows(screen.container)[0]);
+    assert.match(plain(screen.container), /Recebido em parte/);
+    assert.match(plain(screen.container), /10 un.*3 un.*7 un.*sem preço/s);
     const receive = button(screen.container, "Receber");
     assert.ok(receive, "o recebimento seguinte pode ser registrado no pedido com saldo");
     await press(receive);

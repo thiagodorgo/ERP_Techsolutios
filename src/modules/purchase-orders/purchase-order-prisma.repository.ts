@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { deriveCompetencia } from "../../config/business-time.js";
+import { deriveBusinessDate, deriveCompetencia } from "../../config/business-time.js";
 import { withTenantRls } from "../../database/rls.js";
 import { PrismaFinancialTitleRepository } from "../financial-titles/financial-title-prisma.repository.js";
 import { signQuantity } from "../inventory/inventory.calculations.js";
@@ -22,6 +22,41 @@ class PrismaPurchaseOrderStore implements PurchaseOrderStore {
     const [rows, total] = await Promise.all([this.client.purchaseOrder.findMany({ where, include: INCLUDE, orderBy: [{ created_at: "desc" }, { id: "asc" }], skip: input.offset, take: input.limit }), this.client.purchaseOrder.count({ where })]);
     return { items: rows.map(map), total, limit: input.limit, offset: input.offset };
   }
+  async readDetails(order: PurchaseOrder): Promise<Partial<PurchaseOrder>> {
+    const row = await this.client.purchaseOrder.findFirst({
+      where: { tenant_id: order.tenant_id, id: order.id },
+      select: {
+        yard: { select: { name: true } },
+        requester: { select: { name: true } },
+        approval: { select: { status: true, decided_by: { select: { name: true } } } },
+        items: { select: { id: true, inventory_item: { select: { unit: true } } } },
+        receipts: {
+          where: { tenant_id: order.tenant_id },
+          select: { id: true, nf_number: true, nf_series: true },
+          orderBy: [{ received_at: "desc" }, { id: "asc" }],
+        },
+      },
+    });
+    if (!row) return {};
+    const titles = row.receipts.length ? await this.client.financialTitle.findMany({
+      where: {
+        tenant_id: order.tenant_id, yard_id: order.yard_id, direction: "payable", source_type: "purchase_order_receipt",
+        source_id: { in: row.receipts.map(({ id }) => id) }, deleted_at: null,
+      },
+      select: { source_id: true, due_date: true },
+    }) : [];
+    const dueDates = new Map(titles.map((title) => [title.source_id, deriveBusinessDate(title.due_date)]));
+    const units = new Map(row.items.map((item) => [item.id, item.inventory_item?.unit]));
+    return {
+      yard_name: row.yard?.name ?? null,
+      requester_name: row.requester.name,
+      items: order.items.map((item) => ({ ...item, unit: units.get(item.id) })),
+      approver_name: row.approval?.status === "approved" ? row.approval.decided_by?.name ?? null : null,
+      receipts: row.receipts.map((receipt) => ({
+        number: receipt.nf_number, series: receipt.nf_series, dueDate: dueDates.get(receipt.id) ?? null,
+      })),
+    };
+  }
   async create(input: CreatePurchaseOrderInput) {
     const row = await this.client.purchaseOrder.create({ data: { tenant_id: input.tenantId, supplier_id: input.supplierId, supplier_name: input.supplierName, vehicle_id: input.vehicleId, yard_id: input.yardId, title: input.title, notes: input.notes, requested_by: input.requestedBy } });
     await this.writeItems(input.tenantId, row.id, input.items); return this.mustFind(input.tenantId, row.id);
@@ -38,8 +73,17 @@ class PrismaPurchaseOrderStore implements PurchaseOrderStore {
   }
   requestApproval(input: RequestOperationalApprovalInput): Promise<OperationalApproval> { return new PrismaApprovalRepository(this.client).request(input); }
   async readApprovalStatus(tenantId: string, approvalId: string): Promise<ApprovalStatus | undefined> { return (await this.client.operationalApproval.findFirst({ where: { tenant_id: tenantId, id: approvalId }, select: { status: true } }))?.status as ApprovalStatus | undefined; }
-  async readReceiptBalances(order: PurchaseOrder): Promise<ReadonlyMap<string, string>> {
-    return calculatePurchaseReceiptBalance(order.items, await this.readPriorReceiptLines(order.tenant_id, order.id), []);
+  async readReceiptBalances(tenantId: string, orders: readonly PurchaseOrder[]): Promise<ReadonlyMap<string, string>> {
+    if (!orders.length) return new Map();
+    const lines = await this.client.purchaseOrderReceiptItem.findMany({
+      where: { tenant_id: tenantId, receipt: { purchase_order_id: { in: orders.map(({ id }) => id) } } },
+      select: { purchase_order_item_id: true, quantity: true },
+    });
+    return calculatePurchaseReceiptBalance(
+      orders.flatMap((order) => order.items),
+      lines.map((line) => ({ orderItemId: line.purchase_order_item_id, quantity: line.quantity.toFixed(3) })),
+      [],
+    );
   }
 
   private async readPriorReceiptLines(tenantId: string, orderId: string) {

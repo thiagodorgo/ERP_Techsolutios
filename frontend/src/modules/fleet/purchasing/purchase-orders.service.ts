@@ -8,6 +8,7 @@ export type PurchaseOrderItem = {
   readonly unitValue: string | null;
   readonly inventoryItemId?: string | null;
   readonly remainingQuantity?: string;
+  readonly unit?: string;
 };
 
 export type PurchaseOrderRow = DraftPurchase & {
@@ -15,6 +16,10 @@ export type PurchaseOrderRow = DraftPurchase & {
   readonly createdAt: string;
   readonly items: readonly PurchaseOrderItem[];
   readonly canDecide?: boolean;
+  readonly yardName?: string | null;
+  readonly requesterName?: string | null;
+  readonly approverName?: string | null;
+  readonly receipts?: readonly { readonly number: string | null; readonly series: string | null; readonly dueDate: string | null }[];
 };
 export type PurchaseOrderContext = { token?: string; tenantId?: string; branchId?: string; role?: string; permissions?: string[] };
 
@@ -51,7 +56,7 @@ export function canReceiveOrder(order: PurchaseOrderRow): boolean {
 }
 
 export function canReceiveItem(item: PurchaseOrderItem): boolean {
-  return Boolean(item.inventoryItemId && item.remainingQuantity && item.remainingQuantity !== "0.000");
+  return Boolean(item.inventoryItemId && item.remainingQuantity && Number(item.remainingQuantity) > 0);
 }
 
 export async function listPurchaseOrders(context: PurchaseOrderContext): Promise<PurchaseOrderRow[]> {

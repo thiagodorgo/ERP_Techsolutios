@@ -74,7 +74,7 @@ export function PurchaseReceiptModal({ order, context, onClose, onSaved }: {
   }
 
   return <Modal open title="Receber pedido" size="lg" onClose={close}>
-    <form onSubmit={(event) => void submit(event)}>
+    <form className="fleet-purchase-receipt" onSubmit={(event) => void submit(event)}>
       {error ? <div role="alert"><Alert tone="danger" title="Recebimento não confirmado">{error}</Alert></div> : null}
       <fieldset disabled={busy || awaitingConfirmation} className="form-grid" style={{ border: 0, margin: 0, minInlineSize: 0, padding: 0, gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, max(185px, 22%)), 1fr))" }}>
         <Input id="purchase-receipt-number" label="Número da nota fiscal" required value={number} onChange={(event) => setNumber(event.target.value)} />

@@ -1125,9 +1125,14 @@ A aba **Informações gerais** mostra o custo total. A quantidade de abastecimen
 ### Recebimento de pedido de compra
 
 `GET /api/v1/purchase-orders/:purchaseOrderId` devolve `items[].remainingQuantity`
-como texto com três casas decimais nos pedidos aprovados, feitos ou recebidos,
-quando a sessão possui `purchase_orders:receive`. O saldo usa os recebimentos
-gravados. A lista de pedidos continua com a projeção anterior.
+como texto com três casas decimais nos pedidos aprovados, feitos ou recebidos.
+O saldo usa os recebimentos gravados. A lista inclui esse saldo para os pedidos
+recebidos, permitindo distinguir **Recebido em parte** de **Recebido**. A situação
+armazenada continua `received` nos dois casos.
+O detalhe inclui os nomes do pátio, de quem pediu e de quem aprovou quando
+disponíveis, a unidade de estoque vinculada ao item e as notas dos recebimentos.
+Cada nota tem o vencimento quando o título ativo está no pátio do pedido.
+A visibilidade dos valores segue a propriedade `costsVisible`.
 
 `POST /api/v1/purchase-orders/:purchaseOrderId/receive` exige as chaves
 `screen:fleet.purchase-orders` e `purchase_orders:receive`. O corpo inclui

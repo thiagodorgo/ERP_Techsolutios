@@ -1,3 +1,4 @@
+import { Trash2 } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 
 import { Alert, Button, Input, Modal, Select, Skeleton } from "../../../../components/ui";
@@ -6,7 +7,7 @@ import { listYardsFromApi } from "../../../patios/yards/yards.service";
 import { listSuppliersFromApi } from "../../../registry/suppliers/suppliers.service";
 import { useServerRead } from "../../../finance/useServerRead";
 import type { PurchaseOrderContext } from "../purchase-orders.service";
-import { purchaseDecimal } from "../total";
+import { orderTotalLabel, purchaseDecimal } from "../total";
 
 import type { DraftPurchase, PurchaseDraftPayload } from "../purchase-draft.types";
 
@@ -112,11 +113,16 @@ export function PurchaseDraftModal({ context, permissions, kind, current, onClos
     }
   }
 
+  const totalItems = items.map((item) => ({
+    quantity: purchaseDecimal(item.quantity, 3) ?? "0",
+    unitValue: item.unitValue === null ? null : purchaseDecimal(item.unitValue, 2),
+  }));
+  const total = totalItems.every((item) => Number(item.quantity) > 0) ? orderTotalLabel(totalItems) : "—";
   const label = kind === "order" ? (current ? "Editar pedido" : "Novo pedido") : (current ? "Editar cotação" : "Nova cotação");
   const close = () => { if (!inFlight.current) onClose(); };
   const formColumns = { gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, max(210px, 30%)), 1fr))" };
   return <Modal open title={label} size="lg" onClose={close}>
-    <form onSubmit={(event) => void submit(event)}>
+    <form className="fleet-purchase-draft" onSubmit={(event) => void submit(event)}>
       {error ? <div role="alert"><Alert tone="danger" title="Não foi possível salvar">{error}</Alert></div> : null}
       {lookups.status === "loading" ? <Skeleton lines={3} /> : null}
       {lookups.status === "error" || lookups.stale ? <Alert title="Não foi possível consultar os cadastros" tone="danger">
@@ -124,32 +130,40 @@ export function PurchaseDraftModal({ context, permissions, kind, current, onClos
       </Alert> : null}
       <fieldset disabled={busy} style={{ border: 0, margin: 0, minInlineSize: 0, padding: 0 }}>
         <div className="form-grid" style={formColumns}>
-          <Input id="purchase-draft-title" label="Título" required maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} />
-          {supplierAllowed ? <Select id="purchase-draft-supplier" label="Fornecedor" required value={supplierId} onChange={(event) => setSupplierId(event.target.value)}>
+          <Input id="purchase-draft-title" label="Título *" required maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} />
+          {supplierAllowed ? <Select id="purchase-draft-supplier" label="Fornecedor *" required value={supplierId} onChange={(event) => setSupplierId(event.target.value)}>
             <option value="">Selecione o fornecedor…</option>
             {suppliers.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
           </Select> : null}
-          {yardAllowed ? <Select id="purchase-draft-yard" label="Pátio" required={kind === "order"} value={yardId} onChange={(event) => setYardId(event.target.value)}>
+          {yardAllowed ? <Select id="purchase-draft-yard" label={kind === "order" ? "Pátio *" : "Pátio"} required={kind === "order"} value={yardId} onChange={(event) => setYardId(event.target.value)}>
             <option value="">Selecione o pátio…</option>
             {yards.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
           </Select> : null}
-          <Input id="purchase-draft-notes" label="Observações" maxLength={2000} value={notes} onChange={(event) => setNotes(event.target.value)} />
+          <div style={{ gridColumn: "1 / -1" }}>
+            <Input id="purchase-draft-notes" label="Observações" maxLength={2000} value={notes} onChange={(event) => setNotes(event.target.value)} />
+          </div>
         </div>
         {items.map((item, index) => <fieldset key={item.id ?? `new-${index}`} style={{ border: 0, margin: "var(--space-12) 0", minInlineSize: 0, padding: 0 }}>
           <legend style={{ marginBottom: "var(--space-8)" }}>Item {index + 1}</legend>
-          <div className="form-grid" style={formColumns}>
-            <Input id={`purchase-draft-description-${index}`} label="Descrição" required maxLength={300} value={item.description} onChange={(event) => setItem(index, { description: event.target.value })} />
-            <Input id={`purchase-draft-part-${index}`} label="Código da peça" maxLength={80} value={item.partNumber} onChange={(event) => setItem(index, { partNumber: event.target.value })} />
-            <Input id={`purchase-draft-quantity-${index}`} label="Quantidade" required inputMode="decimal" value={item.quantity} onChange={(event) => setItem(index, { quantity: event.target.value })} />
-            {item.unitValue === null ? null : <Input id={`purchase-draft-value-${index}`} label="Valor unitário" required inputMode="decimal" value={item.unitValue} onChange={(event) => setItem(index, { unitValue: event.target.value })} />}
+          <div className="form-grid fleet-purchase-draft__item">
+            <Input id={`purchase-draft-description-${index}`} label="Descrição *" required maxLength={300} value={item.description} onChange={(event) => setItem(index, { description: event.target.value })} />
+            <Input id={`purchase-draft-part-${index}`} label="Código" maxLength={80} value={item.partNumber} onChange={(event) => setItem(index, { partNumber: event.target.value })} />
             {inventoryAllowed ? <Select id={`purchase-draft-stock-${index}`} label="Item do estoque" value={item.inventoryItemId} onChange={(event) => setItem(index, { inventoryItemId: event.target.value })}>
               <option value="">Sem vínculo com o estoque</option>
               {withSelected(inventory, item.inventoryItemId, "Item vinculado").map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
             </Select> : null}
-            {items.length > 1 ? <Button type="button" variant="secondary" onClick={() => setItems((previous) => previous.filter((_, position) => position !== index))}>Remover item {index + 1}</Button> : null}
+            <Input id={`purchase-draft-quantity-${index}`} label="Quantidade *" required inputMode="decimal" value={item.quantity} onChange={(event) => setItem(index, { quantity: event.target.value })} />
+            {item.unitValue === null ? null : <Input id={`purchase-draft-value-${index}`} label="Valor unitário *" required inputMode="decimal" value={item.unitValue} onChange={(event) => setItem(index, { unitValue: event.target.value })} />}
+            {items.length > 1 ? (
+              <Button type="button" variant="secondary" aria-label={`Remover item ${index + 1}`}
+                onClick={() => setItems((previous) => previous.filter((_, position) => position !== index))}>
+                <Trash2 size={16} aria-hidden />
+              </Button>
+            ) : null}
           </div>
         </fieldset>)}
         {!valuesHidden && items.length < 50 ? <Button type="button" variant="secondary" onClick={() => setItems((previous) => [...previous, emptyItem()])}>Adicionar item</Button> : null}
+        <p className="fleet-purchase-draft__total">{kind === "order" ? "Total do pedido" : "Total da cotação"}: <strong>{total}</strong></p>
       </fieldset>
       <div className="pat-ab-detail-actions" style={{ justifyContent: "flex-end", position: "sticky", bottom: 0, paddingBlock: "var(--space-8)", background: "var(--surface-panel)" }}>
         <Button type="button" variant="secondary" disabled={busy} onClick={close}>Fechar</Button>

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import { DenseListPagination, DenseTable, useDenseList, type DenseColumn, type DenseListSort } from "../../../../components/dense-list";
 
 import { Alert, Button, Card, Chip, EmptyState, Input, Modal, Select, Skeleton } from "../../../../components/ui";
-import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { DetailProp, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
@@ -15,7 +15,25 @@ import { PurchaseQuotesPanel } from "./PurchaseQuotesPanel";
 import { PurchaseDraftModal } from "./PurchaseDraftModal";
 import { PurchaseReceiptModal } from "./PurchaseReceiptModal";
 
-const STATUS_LABEL: Readonly<Record<string, string>> = { draft: "Rascunho", submitted: "Em aprovação", approved: "Aprovado", rejected: "Rejeitado", ordered: "Pedido feito", received: "Recebido", canceled: "Cancelado", cancelled: "Cancelado" };
+const STATUS_LABEL: Readonly<Record<string, string>> = { draft: "Rascunho", submitted: "Em aprovação", approved: "Aprovado", rejected: "Rejeitado", ordered: "Pedido feito", received: "Recebido", partial: "Recebido em parte", canceled: "Cancelado", cancelled: "Cancelado" };
+
+function displayStatus(order: PurchaseOrderRow): string {
+  if (order.status === "received" && order.items.some((item) => Number(item.remainingQuantity) > 0)) return "partial";
+  return order.status === "cancelled" ? "canceled" : order.status;
+}
+
+const formatQuantity = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 3 });
+function quantityLabel(value: number, unit = "un"): string {
+  return Number.isFinite(value) ? `${formatQuantity.format(value)} ${unit}` : "—";
+}
+
+const orderDate = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZone: "America/Sao_Paulo" });
+const dateLabel = (iso: string) => {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "—" : orderDate.format(date);
+};
+
+const dueDateLabel = (day: string | null) => day ? day.split("-").reverse().join("/") : "—";
 
 type OrderAction = "edit" | "submit" | "approve" | "reject" | "order" | "receive" | "cancel";
 
@@ -26,7 +44,7 @@ const columns: DenseColumn<PurchaseOrderRow>[] = [
   { key: "supplier", header: "Fornecedor", width: "22%", sortable: true, sortValue: (order) => order.supplierName ?? "", render: (order) => <span title={order.supplierName ?? undefined}>{order.supplierName ?? "Fornecedor não informado"}</span> },
   { key: "count", header: "Itens", width: "8%", align: "right", render: (order) => order.items.length },
   { key: "total", header: "Total", width: "14%", align: "right", render: (order) => orderTotalLabel(order.items) },
-  { key: "status", header: "Situação", width: "26%", sortable: true, sortValue: (order) => STATUS_LABEL[order.status] ?? "", render: (order) => <Chip>{STATUS_LABEL[order.status] ?? "Em andamento"}</Chip> },
+  { key: "status", header: "Situação", width: "26%", sortable: true, sortValue: (order) => STATUS_LABEL[displayStatus(order)] ?? "", render: (order) => <Chip>{STATUS_LABEL[displayStatus(order)] ?? "Em andamento"}</Chip> },
 ];
 
 export function PurchaseOrdersContent({ items, permissions, busyId, onAction, expandedId = null, detail, onToggle, sort = null, onSort }: {
@@ -47,10 +65,32 @@ export function PurchaseOrdersContent({ items, permissions, busyId, onAction, ex
   return <DenseTable rows={items} keyForRow={(order) => order.id} columns={columns} sort={sort} onSort={onSort ?? (() => undefined)} onRowClick={(order) => onToggle?.(order.id)} expandedKey={expandedId} renderDetail={(listed) => {
     const order = detail?.id === listed.id ? detail : listed;
     return <div className="pat-ab-detail-content">
-    <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 165px), 1fr))" }}>
-    {order.items.map((item) => <div key={item.id} className="pat-ab-detail-field"><span className="pat-ab-detail-label">{item.description}</span><span className="pat-ab-detail-val">{item.quantity} × {moneyLabel(item.unitValue)}</span></div>)}
-    <div className="pat-ab-detail-field"><span className="pat-ab-detail-label">Total</span><span className="pat-ab-detail-val">{orderTotalLabel(order.items)}</span></div>
+    <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 145px), 1fr))" }}>
+      <DetailProp label="Fornecedor">{order.supplierName ?? "—"}</DetailProp>
+      <DetailProp label="Pátio">{order.yardName ?? "—"}</DetailProp>
+      <DetailProp label="Quem pediu">{order.requesterName ?? "—"}</DetailProp>
+      <DetailProp label="Data do pedido">{dateLabel(order.createdAt)}</DetailProp>
+      <DetailProp label="Quem aprovou">{order.approverName ?? "—"}</DetailProp>
+      <DetailProp label="Nota fiscal">{order.receipts?.map((receipt) =>
+        [receipt.number, receipt.series].filter(Boolean).join(" / ") || "—").join("; ") || "—"}</DetailProp>
+      <DetailProp label="Vencimento">{order.receipts?.map((receipt) => dueDateLabel(receipt.dueDate)).join("; ") || "—"}</DetailProp>
+      <DetailProp label="Total do pedido">{orderTotalLabel(order.items)}</DetailProp>
     </div>
+    <table className="fleet-purchase-items" aria-label="Itens do pedido">
+      <thead><tr><th scope="col">Item</th><th scope="col">Pedido</th><th scope="col">Recebido</th><th scope="col">Em aberto</th><th scope="col">Valor unitário</th><th scope="col">Total</th></tr></thead>
+      <tbody>{order.items.map((item) => {
+        const quantity = Number(item.quantity);
+        const remaining = Number(item.remainingQuantity ?? (order.status === "received" ? undefined : item.quantity));
+        return <tr key={item.id}>
+          <th scope="row">{item.description}</th>
+          <td>{quantityLabel(quantity, item.unit)}</td>
+          <td>{quantityLabel(quantity - remaining, item.unit)}</td>
+          <td>{quantityLabel(remaining, item.unit)}</td>
+          <td>{item.unitValue === null ? "sem preço" : moneyLabel(item.unitValue)}</td>
+          <td>{item.unitValue === null ? "sem preço" : orderTotalLabel([item])}</td>
+        </tr>;
+      })}</tbody>
+    </table>
     <div className="pat-ab-detail-actions" style={{ marginTop: "var(--space-12)" }}>
       {canUpdate && order.status === "draft" ? <><Button size="sm" variant="secondary" onClick={() => onAction?.(order.id, "edit")} disabled={busyId === order.id}><Pencil size={14} aria-hidden /> Editar</Button><Button size="sm" onClick={() => onAction?.(order.id, "submit")} disabled={busyId === order.id}><FilePlus2 size={14} aria-hidden /> Enviar</Button></> : null}
       {canApprove && order.status === "submitted" && order.canDecide === true ? (
@@ -175,7 +215,7 @@ function PurchaseOrdersScreen() {
     setRejectError(null);
     void applyOrderAction(rejectingId, "reject", rejectReason.trim());
   }
-  const filtered = useMemo(() => items.filter((order) => !filter || (order.status === "cancelled" ? "canceled" : order.status) === filter), [filter, items]);
+  const filtered = useMemo(() => items.filter((order) => !filter || displayStatus(order) === filter), [filter, items]);
   const dense = useDenseList({ items: filtered, columns, defaultSort: { key: "title", dir: "asc" }, filter: (source, values) => { const query = values.search.toLocaleLowerCase("pt-BR").trim(); return source.filter((order) => `${order.title} ${order.supplierName ?? ""}`.toLocaleLowerCase("pt-BR").includes(query)); } });
   // Trocar de organização fecha o detalhe e tira o filtro.
   useEffect(() => { setFilter(null); setExpandedId(null); setItems([]); }, [activeContext?.tenantId]);
