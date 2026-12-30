@@ -359,19 +359,19 @@ export function NfseProcessPanel({
   } else {
     const columns: DenseColumn<NfseRow>[] = [
       { key: "service", header: "SERVIÇO", render: (row) => row.service },
-      { key: "amount", header: "VALOR", width: 112, align: "right", tabular: true, render: (row) => <b>{formatBrl(row.amount)}</b> },
+      { key: "amount", header: "VALOR", width: "16%", align: "right", tabular: true, render: (row) => <b>{formatBrl(row.amount)}</b> },
       {
         key: "recipient",
         header: "EMITIDA PARA",
-        width: 140,
+        width: "21%",
         render: (row) =>
           row.document?.recipientRole ? RECIPIENT_LABEL[row.document.recipientRole] : <span className="pat-cell-muted">{row.situation === "TO_ISSUE" ? "escolhido ao emitir" : "—"}</span>,
       },
-      { key: "status", header: "SITUAÇÃO", width: 190, render: (row) => <Pill row={row} pending={pendingOf(row)} /> },
+      { key: "status", header: "SITUAÇÃO", width: "19%", render: (row) => <Pill row={row} pending={pendingOf(row)} /> },
       {
         key: "number",
         header: appearance === "B" ? "ANDAMENTO" : "NÚMERO",
-        width: 170,
+        width: "18%",
         render: (row) =>
           appearance === "B" ? (
             <span className="pat-cell-muted">{row.document?.issuedAt ? `enviada ${formatDateTime(row.document.issuedAt)}` : "—"}</span>

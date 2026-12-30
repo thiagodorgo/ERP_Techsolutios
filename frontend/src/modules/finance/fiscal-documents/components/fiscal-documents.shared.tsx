@@ -412,7 +412,7 @@ const SORT_FIELD: Readonly<Record<string, string>> = { number: "number", issued:
 /** A lista de uma linha por nota; clicar (ou Enter/Espaço) abre o detalhe logo abaixo, um por vez. */
 export function FiscalTable({ model, withProgress = false }: { readonly model: FiscalDocumentsViewModel; readonly withProgress?: boolean }) {
   // Janela estreita: só o que identifica a nota; o resto está no detalhe.
-  const narrow = useNarrowScreen("(max-width: 900px)");
+  const narrow = useNarrowScreen("(max-width: 1024px)");
   const rows = model.list.data?.items ?? [];
   const columns: DenseColumn<FiscalDocument>[] = [
     {
