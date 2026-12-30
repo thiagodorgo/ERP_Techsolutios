@@ -211,7 +211,10 @@ test("J1-BUSCA: a sugestão exibida sai quando a fonte deixa a tela", async (t) 
   const { registerPaletteSource } = await import("../src/components/command-palette/sources");
   seed();
   const view = await mount();
-  const removeSource = registerPaletteSource(() => [{ id: "payout-plate", label: "Repasses · ABC1D · R$ 11,25", open() {} }]);
+  let removeSource = () => {};
+  await act(async () => {
+    removeSource = registerPaletteSource(() => [{ id: "payout-plate", label: "Repasses · ABC1D · R$ 11,25", open() {} }]);
+  });
   try {
     await act(async () => botao(view.container).click());
     await act(async () => (propsOf(campo(view.container)).onChange as (event: unknown) => void)({ target: { value: "ABC1D" } }));
@@ -221,7 +224,7 @@ test("J1-BUSCA: a sugestão exibida sai quando a fonte deixa a tela", async (t) 
     assert.equal(dialogo(view.container).length, 1);
     assert.deepEqual(opcoes(view.container), []);
   } finally {
-    removeSource();
     await view.unmount();
+    removeSource();
   }
 });
