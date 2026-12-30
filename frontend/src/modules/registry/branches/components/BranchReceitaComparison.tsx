@@ -21,7 +21,7 @@ export type ReceitaField = keyof BranchReceitaFields;
 
 const comparisonGrid: CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) max-content",
+  gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 4rem",
   gap: "var(--space-4) var(--space-12)",
   alignItems: "center",
   overflowWrap: "anywhere",

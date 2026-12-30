@@ -253,7 +253,7 @@ function FiliaisContent() {
     {
       key: "name",
       header: "Filial",
-      width: "26%",
+      width: "25%",
       sortable: true,
       sortValue: (branch) => branch.tradeName ?? branch.name,
       render: (branch) => branch.tradeName || branch.name,
@@ -271,7 +271,7 @@ function FiliaisContent() {
       // t3-01 — coluna CNPJ na lista; sem CNPJ aparece em vermelho.
       key: "cnpj",
       header: "CNPJ",
-      width: "21%",
+      width: "24%",
       sortable: true,
       tabular: true,
       sortValue: (branch) => branch.cnpj ?? "",
@@ -280,7 +280,7 @@ function FiliaisContent() {
     {
       key: "city",
       header: "Cidade",
-      width: "17%",
+      width: "15%",
       sortable: true,
       sortValue: (branch) => [branch.city ?? "", branch.state ?? ""].join(" "),
       render: (branch) =>
