@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "id": "zz-trem-af-3012-t13",
+  "reason": "Acessos autorizados do trem AF de 30/12: portão financeiro da virada, identidade preservada na transação e prova do recibo antigo.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/database/rls.ts\t-.withPreservedIdentityRlsContext\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "Lê a identidade corrente da transação para devolvê-la ao fim do trabalho; não lê tabela."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/cutover-financial.ts\t-.createFinancialReadiness\ttx.legacyCutoverState\tlegacyCutoverState.findFirst\tlegacy_cutover_states\tPARAMETRO(tx)\t×1",
+      "reason": "Portão financeiro da virada: confere, pela organização e na transação da virada, que a carga vigente e a conferência guardada são as da evidência apresentada."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/cutover-financial.ts\t-.createFinancialReadiness\ttx.legacyReconciliationResult\tlegacyReconciliationResult.findFirst\tlegacy_reconciliation_results\tPARAMETRO(tx)\t×1",
+      "reason": "Portão financeiro da virada: confere, pela organização e na transação da virada, que a carga vigente e a conferência guardada são as da evidência apresentada."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-receipt-proof.ts\t-.readLegacyReceiptProofsTx\ttx\tRAW-SQL($queryRaw)\thistorical_record_versions\tPARAMETRO(tx)\t×1",
+      "reason": "Prova do recibo antigo: lida pela organização e pelo processo na mesma transação da conferência."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-receipt-proof.ts\t-.readLegacyReceiptProofsTx\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Prova do recibo antigo: lida pela organização e pelo processo na mesma transação da conferência."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-receipt-proof.ts\t-.readLegacyReceiptProofsTx\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Prova do recibo antigo: lida pela organização e pelo processo na mesma transação da conferência."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-receipt-proof.ts\t-.readLegacyReceiptProofsTx\ttx\tRAW-SQL($queryRaw)\tlegacy_billed_period_checks\tPARAMETRO(tx)\t×1",
+      "reason": "Prova do recibo antigo: lida pela organização e pelo processo na mesma transação da conferência."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-receipt-proof.ts\t-.readLegacyReceiptProofsTx\ttx\tRAW-SQL($queryRaw)\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Prova do recibo antigo: lida pela organização e pelo processo na mesma transação da conferência."
+    }
+  ]
+}

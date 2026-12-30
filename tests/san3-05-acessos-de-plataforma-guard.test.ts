@@ -99,8 +99,7 @@ const ORIGIN_MAIN: readonly string[] = [
   k("L2", "src/modules/core-saas/store/prisma-core-saas.store.ts", "new RoleRepository()", "CRU", "×1"),
   k("L2", "src/modules/core-saas/store/prisma-core-saas.store.ts", "new UserRepository()", "CRU", "×1"),
   k("L2", "src/modules/core-saas/store/prisma-core-saas.store.ts", "new UserRoleRepository()", "CRU", "×1"),
-  k("L2", "src/modules/financial-titles/financial-title-prisma.repository.ts", "new PrismaFinancialPeriodCloseRepository(tx)", "PARAMETRO(tx)", "×1"),
-];
+  k("L2", "src/modules/financial-titles/financial-title-prisma.repository.ts", "new PrismaFinancialPeriodCloseRepository(tx)", "PARAMETRO(tx)", "×1"), "zz-trem-af-3012-t13.json"];
 
 // O que este bloco TIROU do inventário, com o motivo.
 const SUMIDAS: ReadonlyMap<string, string> = new Map([
