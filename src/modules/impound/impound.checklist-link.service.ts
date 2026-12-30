@@ -225,18 +225,34 @@ export class ImpoundChecklistLinkService {
     actor: ImpoundActorContext,
     processId: string,
     body: RawRecord,
+    { startExitOnly = false }: { readonly startExitOnly?: boolean } = {},
   ): Promise<ChecklistRun> {
     const validProcessId = parseRequiredUuid(processId, "processId");
     const role = yardRoleForPhase(typeof body.phase === "string" ? body.phase.trim() : "");
 
     await this.assertYardProcessIsReachable(actor, validProcessId);
+    if (startExitOnly) {
+      const release = this.activeReleaseFrom((await this.repository.getYardExitRecipientContext(actor.tenantId, validProcessId)) ?? {});
+      if (!release?.recipientPartyId) {
+        throw new ImpoundChecklistLinkError(
+          409, "YARD_EXIT_RECIPIENT_REQUIRED", "yard_exit_recipient_required",
+          "Informe quem retira o veículo na liberação antes de iniciar a vistoria de saída.",
+        );
+      }
+    }
+    if (startExitOnly && await this.findCurrentYardRun(actor, validProcessId, role)) {
+      throw new ImpoundChecklistLinkError(
+        409, "YARD_CHECKLIST_ALREADY_ACTIVE", "yard_checklist_already_active",
+        "Já existe uma vistoria de saída para esta custódia.",
+      );
+    }
     const { checklistId } = await this.resolveYardTemplate(actor, validProcessId, role);
     const checklists = await this.resolveChecklistService();
     const current = await this.findCurrentYardRun(actor, validProcessId, role, checklistId);
 
     let run: ChecklistRun;
     if (current) {
-      if (current.status === "in_progress") {
+      if (startExitOnly || current.status === "in_progress") {
         throw new ImpoundChecklistLinkError(
           409,
           "YARD_CHECKLIST_ALREADY_ACTIVE",
@@ -249,6 +265,13 @@ export class ImpoundChecklistLinkService {
       });
       run = reopened.run.run;
     } else {
+      const link = (runId: string) => ({
+        tenantId: actor.tenantId,
+        processId: validProcessId,
+        checklistRunId: runId,
+        linkSource: "AUTO" as const,
+        createdBy: actor.userId,
+      });
       run = await checklists.createRun(actor, {
         checklistId,
         relatedEntityType: "impound_process",
@@ -256,14 +279,13 @@ export class ImpoundChecklistLinkService {
         clientRunKey: `yard:${validProcessId}:${role}`,
         answers: [],
         role,
+        ...(startExitOnly ? {
+          afterRunInserted: async (created, _inserted, transaction) => {
+            await this.repository.createLinkInTransaction(transaction, link(created.id));
+          },
+        } : {}),
       });
-      await this.repository.createLink({
-        tenantId: actor.tenantId,
-        processId: validProcessId,
-        checklistRunId: run.id,
-        linkSource: "AUTO",
-        createdBy: actor.userId,
-      });
+      if (!startExitOnly) await this.repository.createLink(link(run.id));
     }
 
     this.repository.rememberChecklistRun?.({
@@ -536,10 +558,10 @@ export class ImpoundChecklistLinkService {
     actor: ImpoundActorContext,
     processId: string,
     role: YardChecklistRole,
-    checklistId: string,
+    checklistId?: string,
   ): Promise<ChecklistRun | undefined> {
     const linked = await this.repository.listChecklistRunsForProcess(actor.tenantId, processId);
-    const root = linked.find((run) => run.role === role && run.templateId === checklistId);
+    const root = linked.find((run) => run.role === role && (checklistId === undefined || run.templateId === checklistId));
     const currentId = root?.currentRunId ?? root?.id;
     if (!currentId) return undefined;
 

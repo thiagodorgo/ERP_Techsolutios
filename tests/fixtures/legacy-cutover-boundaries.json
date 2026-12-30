@@ -854,6 +854,7 @@
   "src/modules/impound/impound.routes.ts router.post \"/impound-processes/:processId/spot/move\"",
   "src/modules/impound/impound.routes.ts router.post \"/impound-processes/:processId/transitions\"",
   "src/modules/impound/impound.routes.ts router.post \"/impound-processes/:processId/void\"",
+  "src/modules/impound/impound.routes.ts router.post \"/impound-processes/:processId/yard-exit-checklist\"",
   "src/modules/impound/impound.routes.ts router.post \"/impound-processes/:processId/yard-transfers/:transferId/cancel\"",
   "src/modules/impound/impound.routes.ts router.post \"/impound-processes/:processId/yard-transfers/:transferId/receive\"",
   "src/modules/impound/impound.routes.ts router.put \"/impound-processes/:processId/inspection\"",

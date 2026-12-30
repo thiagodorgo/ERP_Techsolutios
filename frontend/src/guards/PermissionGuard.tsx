@@ -9,13 +9,15 @@ export function PermissionGuard({
   children,
   permissions,
   navigationAllowed,
+  requireExplicitPermission = false,
 }: {
   children: ReactNode;
   permissions?: string[];
   navigationAllowed?: boolean;
+  requireExplicitPermission?: boolean;
 }) {
   const { isAuthenticated, isLoading } = useAuth();
-  const { hasAny, screenAccessLoading, screenAccessError, retryScreenAccess } = usePermissions();
+  const { hasAny, permissions: effectivePermissions, screenAccessLoading, screenAccessError, retryScreenAccess } = usePermissions();
   const [retrying, setRetrying] = useState(false);
   const guardsScreen = navigationAllowed !== undefined || permissions?.some((permission) => permission.startsWith("screen:"));
 
@@ -51,7 +53,10 @@ export function PermissionGuard({
     );
   }
 
-  if (navigationAllowed === false || (permissions && !hasAny(permissions))) {
+  const allowed = !permissions || (requireExplicitPermission
+    ? permissions.some((permission) => effectivePermissions.includes(permission))
+    : hasAny(permissions));
+  if (navigationAllowed === false || !allowed) {
     return (
       <ErrorState
         title="Acesso não autorizado"

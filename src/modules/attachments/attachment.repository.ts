@@ -19,6 +19,7 @@ export const ENTRY_INSPECTION_LOGO_RETENTION = "retainedForEntryInspectionDocume
 export const EXIT_DOCUMENT_LOGO_RETENTION = {
   DRIVER_TERM: "retainedForDriverTerm",
   REPAIR_SHOP_TERM: "retainedForRepairShopTerm",
+  EXIT_INSPECTION_TERM: "retainedForExitInspectionDocument",
 } as const;
 
 export type BranchDocumentLogoRetention =
@@ -33,7 +34,8 @@ function attachmentRetentionError(attachment: Attachment): AttachmentError | und
     return new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_retained_by_entry_inspection", "Attachment is retained by an entry inspection document and cannot be deleted.");
   }
   if (attachment.metadata[EXIT_DOCUMENT_LOGO_RETENTION.DRIVER_TERM] === true ||
-      attachment.metadata[EXIT_DOCUMENT_LOGO_RETENTION.REPAIR_SHOP_TERM] === true) {
+      attachment.metadata[EXIT_DOCUMENT_LOGO_RETENTION.REPAIR_SHOP_TERM] === true ||
+      attachment.metadata[EXIT_DOCUMENT_LOGO_RETENTION.EXIT_INSPECTION_TERM] === true) {
     return new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_retained_by_exit_document", "O logo está guardado em um termo de saída e não pode ser excluído.");
   }
 }

@@ -809,6 +809,7 @@
   "POST /api/v1/impound-processes/:processId/spot/move": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/transitions": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/void": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "POST /api/v1/impound-processes/:processId/yard-exit-checklist": {"escopo":"PATIO","prova":"src/modules/impound/impound.checklist-link.service.ts#resolveEffectiveActorAccessScope"},
   "POST /api/v1/impound-processes/:processId/yard-transfers/:transferId/cancel": {"escopo":"PATIO","prova":"src/modules/impound/impound.service.ts#resolveEffectiveActorAccessScope"},
   "POST /api/v1/impound-processes/:processId/yard-transfers/:transferId/receive": {"escopo":"PATIO","prova":"src/modules/impound/impound.service.ts#resolveEffectiveActorAccessScope"},
   "POST /api/v1/insurance-policies": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

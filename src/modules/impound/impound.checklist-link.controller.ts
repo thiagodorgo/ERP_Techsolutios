@@ -161,12 +161,17 @@ export class ImpoundChecklistLinkController {
     return { status: 201, data: toChecklistLinkDto(link) };
   }
 
-  async createYardChecklistRun(request: Request) {
+  async startYardExitChecklist(request: Request) {
+    return this.createYardChecklistRun(request, true);
+  }
+
+  async createYardChecklistRun(request: Request, startExitOnly = false) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const run = await service.createYardChecklistRun(
       actor,
       readRouteParam(request.params.processId),
-      (request.body ?? {}) as Record<string, unknown>,
+      startExitOnly ? { phase: "exit" } : (request.body ?? {}) as Record<string, unknown>,
+      { startExitOnly },
     );
     await recordRequestAuditBestEffort(request, {
       action: "impound.yard_checklist_run.created",

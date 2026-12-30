@@ -387,7 +387,13 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     name: "Operador de pátio",
     kind: "principal",
     // Vê o que o veículo deve (cobranças e extrato); não recebe, não lança e não vê recibo. Fora de YARD_WORK de propósito.
-    permissions: [...YARD_WORK, "charging:read", "screen:impound_charges", "charging:entry_items"], // B-J5-PERM-OPERADOR
+    permissions: [
+      ...YARD_WORK.filter((permission) => permission !== "impound:yard_checklist_create" &&
+        permission !== "checklist_runs:create" && permission !== "checklist_runs:update" &&
+        permission !== "checklist_runs:complete"),
+      "impound:yard_exit_checklist_execute", // D-DONO-2512-OPERADOR-PATIO-SO-WEB (decisoes-dono.md:3135)
+      "charging:read", "screen:impound_charges", "charging:entry_items",
+    ],
   },
   {
     key: "legacy_release_operator",

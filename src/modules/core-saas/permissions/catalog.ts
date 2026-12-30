@@ -245,6 +245,7 @@ export const PERMISSION_CATALOG = [
   // B-LEG-M02-01 — porta dedicada para criar a vistoria de pátio server-driven. Não reutiliza
   // impound:inspect nem checklist_runs:create, pois ambas abrem superfícies genéricas adicionais.
   "impound:yard_checklist_create",
+  "impound:yard_exit_checklist_execute",
   "impound:allocate",
   // Ω5P PR-09 (D-Ω5P-NOTIF-03) — registrar EMISSÃO/DISPENSA de notificações legais (ato probatório do rito do
   // art. 328). Distribuição espelha impound:transition/inspect (gestão+admins). A DUE-marking é do SISTEMA (job).

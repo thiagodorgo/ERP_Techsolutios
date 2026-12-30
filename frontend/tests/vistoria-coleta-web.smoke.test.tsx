@@ -49,7 +49,8 @@ async function montar(opts: Opts) {
     if (url.includes("/comparison")) {
       return json({ data: {
         run: { id: "r1", templateId: "a1", status: "in_progress", isCollectionException: opts.exception ?? true, role: opts.phaseUnidentified ? null : "collection", phaseUnidentified: opts.phaseUnidentified ?? false, reopenedFromRunId: opts.reopened ? "anterior" : null, reopenReason: opts.reopened ? "Foto fora de foco" : null, collectionJustification: recorded },
-        answers: [], attachments: [], markers: [], comparison: { status: "in_progress", divergence: false },
+        answers: opts.exception === false ? [{ componentId: "obs", value: "Pneu dianteiro com desgaste" }] : [],
+        attachments: [], markers: [], comparison: { status: "in_progress", divergence: false },
       } });
     }
     if (url.includes("/available")) {
@@ -205,16 +206,30 @@ test("o seletor omite coleta de quem só pode iniciar outros tipos", async () =>
   }
 });
 
-test("supervisor não inicia coleta; perfil só de leitura não abre as outras vistorias", async () => {
+test("supervisor não inicia coleta; Operador consulta vistoria de entrada sem controles de edição", async () => {
   const nova = await montar({ permissions: SUPERVISOR, path: NOVA });
   assert.match(nova.html(), /Somente consulta/);
   assert.equal(nova.writes.length, 0);
   assert.equal(nova.botao("Concluir checklist"), undefined);
   await nova.fechar();
 
-  const outra = await montar({ permissions: ["checklist_runs:read"], path: EXISTENTE, exception: false, type: "technical_evidence" });
-  assert.match(outra.html(), /Acesso não permitido/);
-  await outra.fechar();
+  const entrada = await montar({
+    permissions: ["checklist_runs:read", "impound:yard_exit_checklist_execute"],
+    backendRoles: ["legacy_yard_operator"],
+    path: EXISTENTE,
+    exception: false,
+    type: "custom",
+  });
+  try {
+    assert.match(entrada.html(), /Pneu dianteiro com desgaste/);
+    assert.match(entrada.html(), /Somente consulta/);
+    assert.equal(entrada.all((el) => ["input", "textarea", "select"].includes(el.localName)).length, 0);
+    assert.equal(entrada.botao("Salvar rascunho"), undefined);
+    assert.equal(entrada.botao("Concluir checklist"), undefined);
+    assert.deepEqual(entrada.writes, []);
+  } finally {
+    await entrada.fechar();
+  }
 });
 
 test("as outras vistorias não pedem justificativa", async () => {

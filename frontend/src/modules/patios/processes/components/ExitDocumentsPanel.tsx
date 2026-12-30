@@ -10,6 +10,7 @@ import type { ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext
 import { formatDateTime } from "../processes.adapter";
 import { useExitDocumentPrints, useTermHistory } from "../useExitDocuments";
 import { ExitDocumentPrint } from "./documents/ExitDocumentPrint";
+import { ExitInspectionTermModal } from "./documents/ExitInspectionTermModal";
 
 // B-LEG-M08-06b — painel "Documentos de saída" do dossiê, logo depois da Liberação. Emite a Autorização de Transporte,
 // o Termo do Condutor e o Termo da Oficina (molde do sistema velho, sem pessoa) e lista as impressões já registradas.
@@ -33,6 +34,8 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
   const canIssue = permissions.includes("release:process");
   const canVersionTransport =
     canIssue && permissions.includes("impound:read") && permissions.includes("screen:patios:termos:imprimir");
+  const canIssueInspection = canVersionTransport;
+  const [inspection, setInspection] = useState<{ documentId: string; version: number | null } | "new" | null>(null);
   const [open, setOpen] = useState(false);
   const [printing, setPrinting] = useState<ExitDocumentType | null>(null);
   const [openPrintId, setOpenPrintId] = useState<string | null>(null);
@@ -57,7 +60,7 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
       }
     >
       {!open ? (
-        <p className="exit-documents-hint">Autorização de transporte, termo do condutor e termo da oficina, no modelo do sistema anterior.</p>
+        <p className="exit-documents-hint">Autorização de transporte e termos do condutor, da oficina e da vistoria de saída.</p>
       ) : (
         <div className="page-stack" data-exit-documents-panel="">
           {canIssue ? (
@@ -67,6 +70,11 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
                   <Printer size={14} aria-hidden /> {EXIT_DOCUMENT_LABELS[type]}
                 </Button>
               ))}
+              {canIssueInspection ? (
+                <Button type="button" variant="secondary" size="sm" onClick={() => setInspection("new")}>
+                  <Printer size={14} aria-hidden /> Termo de vistoria de saída
+                </Button>
+              ) : null}
             </div>
           ) : null}
 
@@ -110,15 +118,22 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
                       colSpan={4}
                       onToggle={() => setOpenTermId((current) => (current === term.documentId ? null : term.documentId))}
                       cells={[
-                        { key: "termo", content: EXIT_DOCUMENT_LABELS[term.documentType], title: EXIT_DOCUMENT_LABELS[term.documentType] },
+                        { key: "termo", content: term.documentType === "EXIT_INSPECTION_TERM" ? "Termo de vistoria de saída" : EXIT_DOCUMENT_LABELS[term.documentType] },
                         { key: "versao", content: term.version ?? "—", className: "dense-col-tabular" },
                         { key: "data", content: formatDateTime(term.issuedAt), className: "dense-col-tabular" },
                       ]}
                       detail={
                         <div className="exit-documents-detail">
                           <p className="exit-documents-hint">A reimpressão repete os dados guardados nesta emissão.</p>
-                          {canIssue && (term.documentType !== "TRANSPORT_AUTHORIZATION" || canVersionTransport) ? (
-                            <Button type="button" variant="secondary" size="sm" onClick={() => { setTermId(term.documentId); setPrinting(term.documentType); }}>
+                          {term.documentType === "EXIT_INSPECTION_TERM" ? (canIssueInspection ? (
+                            <Button type="button" variant="secondary" size="sm" onClick={() => setInspection(term)}>
+                              <Printer size={14} aria-hidden /> Reimprimir
+                            </Button>
+                          ) : null) : canIssue && (term.documentType !== "TRANSPORT_AUTHORIZATION" || canVersionTransport) ? (
+                            <Button type="button" variant="secondary" size="sm" onClick={() => {
+                              if (term.documentType === "EXIT_INSPECTION_TERM") return;
+                              setTermId(term.documentId); setPrinting(term.documentType);
+                            }}>
                               <Printer size={14} aria-hidden /> Reimprimir
                             </Button>
                           ) : null}
@@ -218,6 +233,13 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
         </div>
       )}
 
+      {inspection && canIssueInspection && context ? (
+        <ExitInspectionTermModal
+          key={inspection === "new" ? "new" : inspection.documentId}
+          context={context} processId={processId} source={inspection === "new" ? undefined : inspection}
+          onClose={() => setInspection(null)} onIssued={() => { reload(); if (showTerms) terms.reload(); }}
+        />
+      ) : null}
       {printing && canIssue ? (
         <ExitDocumentPrint
           key={`${printing}:${termId ?? ""}:${printing === "TRANSPORT_AUTHORIZATION" && canVersionTransport}`}

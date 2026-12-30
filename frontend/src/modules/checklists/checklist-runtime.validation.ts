@@ -140,7 +140,7 @@ function isRequiredForProgress(component: ChecklistRuntimeComponent): boolean {
 }
 
 function isEmptyAcknowledgement(value: unknown): boolean {
-  if (!isRecord(value)) return false;
+  if (!isRecord(value) || !Object.hasOwn(value, "accepted")) return false;
   return value.accepted !== true && !readString(value.observation);
 }
 

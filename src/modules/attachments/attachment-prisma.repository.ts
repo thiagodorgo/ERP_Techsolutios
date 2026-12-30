@@ -289,7 +289,8 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
         AND (metadata -> ${RECEIPT_LOGO_RETENTION}::text) IS DISTINCT FROM 'true'::jsonb
         AND (metadata -> ${ENTRY_INSPECTION_LOGO_RETENTION}::text) IS DISTINCT FROM 'true'::jsonb
         AND (metadata -> ${EXIT_DOCUMENT_LOGO_RETENTION.DRIVER_TERM}::text) IS DISTINCT FROM 'true'::jsonb
-        AND (metadata -> ${EXIT_DOCUMENT_LOGO_RETENTION.REPAIR_SHOP_TERM}::text) IS DISTINCT FROM 'true'::jsonb`;
+        AND (metadata -> ${EXIT_DOCUMENT_LOGO_RETENTION.REPAIR_SHOP_TERM}::text) IS DISTINCT FROM 'true'::jsonb
+        AND (metadata -> ${EXIT_DOCUMENT_LOGO_RETENTION.EXIT_INSPECTION_TERM}::text) IS DISTINCT FROM 'true'::jsonb`;
     if (removed !== 1) {
       const remaining = await this.findById(tenantId, attachmentId);
       if (remaining) assertAttachmentNotRetained(remaining);

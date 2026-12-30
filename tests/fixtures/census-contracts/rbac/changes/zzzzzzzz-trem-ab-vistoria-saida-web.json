@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m02-04-saida-web",
+  "reason": "A execução de saída no processo substitui as concessões amplas de escrita da vistoria para o Operador de Pátio.",
+  "decisionRef": "D-DONO-2512-OPERADOR-PATIO-SO-WEB",
+  "operations": [
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "impound:yard_exit_checklist_execute", "after": "release:process" },
+    { "kind": "revoke", "role": "legacy_yard_operator", "permission": "impound:yard_checklist_create", "supersedes": "b-leg-m02-01-yard-checklist-rbac" },
+    { "kind": "revoke", "role": "legacy_yard_operator", "permission": "checklist_runs:create" },
+    { "kind": "revoke", "role": "legacy_yard_operator", "permission": "checklist_runs:update" },
+    { "kind": "revoke", "role": "legacy_yard_operator", "permission": "checklist_runs:complete" }
+  ]
+}

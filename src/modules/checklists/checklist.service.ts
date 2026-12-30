@@ -953,6 +953,12 @@ export class ChecklistService {
     actionPermission: "checklist_runs:update" | "checklist_runs:complete" | "checklist_runs:acknowledge" | "checklist_runs:create",
   ): Promise<void> {
     if (!isCollectionExceptionRun(run)) {
+      if (
+        actionPermission !== "checklist_runs:create" &&
+        run.role === "custody_exit" &&
+        run.relatedEntityType === "impound_process" &&
+        actor.permissions?.includes("impound:yard_exit_checklist_execute")
+      ) return;
       if (!(actor.permissions ?? []).includes(actionPermission)) throw checklistRunActionPermissionRequired(actionPermission);
       return;
     }
