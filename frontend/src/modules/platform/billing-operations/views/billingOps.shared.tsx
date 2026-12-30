@@ -342,12 +342,12 @@ function MoneyCell({ value, muted = false }: { readonly value: Money | null; rea
   );
 }
 
-function DueCell({ row }: { readonly row: Row }) {
+function DueCell({ row, compact = false }: { readonly row: Row; readonly compact?: boolean }) {
   if (!row.statement.dueDate) return <span style={{ color: "var(--tela-texto-4)" }}>—</span>;
   return (
-    <span style={row.overdue ? { color: "var(--tela-perigo)", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 4 } : undefined}>
+    <span title={row.overdue ? "Em atraso" : undefined} style={row.overdue ? { color: "var(--tela-perigo)", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 4 } : undefined}>
       {formatDay(row.statement.dueDate)}
-      {row.overdue ? <Clock size={12} aria-label="Em atraso" /> : null}
+      {row.overdue && !compact ? <Clock size={12} aria-label="Em atraso" /> : null}
     </span>
   );
 }
@@ -355,9 +355,11 @@ function DueCell({ row }: { readonly row: Row }) {
 function OrgCell({ row, reason }: { readonly row: Row; readonly reason?: string }) {
   const attention = row.review.length + row.failed.length > 0;
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-      <b style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.org.name}</b>
-      {attention ? <AlertTriangle size={12} color="var(--tela-aviso)" aria-label="Fila de envio pede ação" /> : null}
+    <span className="cb-statement-org">
+      <span className="cb-statement-org__name">
+        <b title={row.org.name}>{row.org.name}</b>
+        {attention ? <AlertTriangle size={12} color="var(--tela-aviso)" aria-label="Fila de envio pede ação" /> : null}
+      </span>
       {reason ? <span className="pat-cell-sub" title={reason} data-motivo-pendencia="">{reason}</span> : null}
     </span>
   );
@@ -379,14 +381,14 @@ export function statementColumns(wide: boolean, reasonFilter: string | null = nu
   const columns: DenseColumn<Row>[] = [
     { key: "org", header: "Organização", render: (row) => <OrgCell row={row} reason={selectedReason(row, reasonFilter)} /> },
     { key: "situacao", header: "Situação", width: narrow ? 100 : wide ? 132 : 126, render: (row) => <StatementPill row={row} /> },
-    { key: "cobranca", header: "Cobrança", width: narrow ? 114 : wide ? 186 : 150, render: (row) => <ChargeCell row={row} /> },
+    { key: "cobranca", header: "Cobrança", width: narrow ? 114 : wide ? 186 : 150, render: (row) => <span className="cb-statement-charge"><ChargeCell row={row} /></span> },
   ];
   if (wide) {
     columns.push({ key: "nota", header: "Nota", width: 170, render: (row) => <InvoiceCell row={row} /> });
     columns.push({ key: "total", header: "Total", width: 112, align: "right", tabular: true, render: (row) => <MoneyCell value={row.statement.totalAmount} /> });
   }
   columns.push({ key: "saldo", header: "Saldo", width: narrow ? 95 : wide ? 112 : 104, align: "right", tabular: true, render: (row) => <MoneyCell value={row.statement.balance} muted={!hasValue(row.statement.balance)} /> });
-  columns.push({ key: "venc", header: "Vencimento", width: narrow ? 88 : wide ? 112 : 96, tabular: true, render: (row) => <DueCell row={row} /> });
+  columns.push({ key: "venc", header: "Vencimento", width: narrow ? 91 : wide ? 112 : 96, tabular: true, render: (row) => <DueCell row={row} compact={narrow} /> });
   return columns;
 }
 
@@ -747,8 +749,8 @@ export function SearchBox({ model, onSearch }: Pick<BillingOpsViewProps, "model"
   return (
     <label className="pat-os-search">
       <Search size={14} aria-hidden="true" />
-      <span className="sr-only">Buscar organização</span>
-      <input type="search" value={model.ui.busca} placeholder="Buscar organização" onChange={(event) => onSearch(event.currentTarget.value)} />
+      <span className="sr-only">Filtrar por organização</span>
+      <input type="search" value={model.ui.busca} placeholder="Filtrar por organização" onChange={(event) => onSearch(event.currentTarget.value)} />
     </label>
   );
 }

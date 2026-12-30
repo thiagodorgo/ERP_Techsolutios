@@ -1129,8 +1129,8 @@ export function ListPanel({ model, access, onTarget, onToggleRow, onClearTarget,
         </div>
         <label className="pat-os-search">
           <Search size={14} aria-hidden="true" />
-          <span className="sr-only">Buscar organização ou grupo</span>
-          <input type="search" value={ui.busca} placeholder="Buscar organização ou grupo" onChange={(event) => onSearch(event.currentTarget.value)} />
+          <span className="sr-only">Filtrar por organização ou grupo</span>
+          <input type="search" value={ui.busca} placeholder="Filtrar por organização ou grupo" onChange={(event) => onSearch(event.currentTarget.value)} />
         </label>
         {ui.modo === "group" && canCreateGroup(access) ? (
           <button type="button" className="pat-btn cb-btn--compact" onClick={() => onAction({ kind: "group-new" })}>

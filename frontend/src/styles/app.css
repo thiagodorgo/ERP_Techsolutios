@@ -10771,6 +10771,17 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   margin-block: var(--space-16);
 }
 .cb-consolidated-panels > * { min-width: 0; }
+
+.cb-statement-org { display: grid; min-width: 0; gap: 3px; padding-block: 6px; line-height: 1.3; }
+.cb-statement-org__name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cb-statement-org__name > b,
+.cb-statement-org > .pat-cell-sub { white-space: normal; overflow-wrap: anywhere; }
+.cb-statement-org__name > svg { flex: none; }
+
+@media (max-width: 1100px) {
+  .cb-view--b .cb-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cb-statement-charge .pat-pill { max-width: 100%; white-space: normal; }
+}
 [data-motivo-pendencia] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .cheques-agenda { margin-bottom: var(--space-16); }
