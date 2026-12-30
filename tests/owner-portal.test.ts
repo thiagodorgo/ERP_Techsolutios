@@ -318,3 +318,22 @@ test("HIGH-1: InMemoryChallengeStore aplica cap FIFO + sweep de expirados (store
   assert.ok(sweeping.size() <= 3, `store deve respeitar o teto após sweep, tem ${sweeping.size()}`);
   assert.ok(sweeping.size() >= 1, "o desafio novo (vivo) permanece");
 });
+
+test("T-R1-06: corpo da intenção aceita só forma e chave de repetição", async () => {
+  const { OwnerPortalBadRequestError, parseOwnerPaymentAction } =
+    await import("../src/modules/owner-portal/owner-portal.validators.js");
+  for (const method of ["pix", "credit_card"] as const) {
+    const body = { method, client_action_id: " action-1 " };
+    assert.deepEqual(parseOwnerPaymentAction(body), { method, clientActionId: "action-1" });
+    for (const field of ["amount", "payerDocument", "tenant_id", "processId", "currency"]) {
+      assert.throws(() => parseOwnerPaymentAction({ ...body, [field]: "fixture" }), OwnerPortalBadRequestError);
+    }
+  }
+  for (const body of [
+    null, [], {}, { method: "pix" }, { method: "pix", client_action_id: 3 },
+    { method: "pix", client_action_id: " " }, { method: "pix", client_action_id: "a".repeat(121) },
+    { method: "unknown", client_action_id: "action-1" },
+  ]) {
+    assert.throws(() => parseOwnerPaymentAction(body), OwnerPortalBadRequestError);
+  }
+});
