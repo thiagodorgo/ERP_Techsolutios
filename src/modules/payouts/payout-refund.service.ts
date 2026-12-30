@@ -5,6 +5,10 @@ import { PrismaPayoutHoldRepository } from "./payout-hold-prisma.repository.js";
 import { PrismaPayoutRefundRepository } from "./payout-refund-prisma.repository.js";
 import { PayoutError } from "./payout.types.js";
 
+function roundRefundShare(refundCents: bigint, partCents: bigint, baseCents: bigint): bigint {
+  return (refundCents * partCents + baseCents / 2n) / baseCents;
+}
+
 /** Splits a refund before payout dispatch using the hold and residual balances read under lock. */
 export function splitRefundBeforePayoutRelease({
   holdRemainingCents,
@@ -21,8 +25,7 @@ export function splitRefundBeforePayoutRelease({
     throw new PayoutError(409, "invalid_refund_balance", "Estorno incompatível com o saldo reembolsável.");
   }
 
-  const numerator = refundCents * holdRemainingCents;
-  const holdRefundCents = (numerator + refundableCents / 2n) / refundableCents;
+  const holdRefundCents = roundRefundShare(refundCents, holdRemainingCents, refundableCents);
   const residualRefundCents = refundCents - holdRefundCents;
   return {
     holdRefundCents,
@@ -134,7 +137,7 @@ export async function requestPayoutRefundTx(
       if (residualIndex >= 0) parts.splice(residualIndex, 1);
       let apportioned = 0n;
       for (const [index, part] of parts.entries()) {
-        const cents = (amountCents * part.cents + availableCents / 2n) / availableCents;
+        const cents = roundRefundShare(amountCents, part.cents, availableCents);
         parts[index] = { ...part, cents };
         apportioned += cents;
       }

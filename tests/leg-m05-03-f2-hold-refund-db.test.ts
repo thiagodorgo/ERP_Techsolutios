@@ -364,6 +364,19 @@ test("T-14/T-16 db · estorno parcial cancela um acerto e só um pedido novo con
   assert.notEqual(next[0].releaseId, first.releaseId);
   assert.equal(next[0].releasedCents, 1_890n);
 
+  await assert.rejects(withTenantRls(role.client, org.tenantId, async (tx) => {
+    const eventId = await appendPayoutOutboxEventTx(tx, {
+      tenantId: org.tenantId, aggregateType: "hold_release", aggregateId: hold.id, eventType: "hold_release",
+      payload: {}, target: "asaas", idempotencyKey: "acerto-duplicado-fisico", occurredAt: start,
+    });
+    await tx.$executeRaw`
+      INSERT INTO payout_hold_releases (
+        tenant_id, hold_id, outbox_event_id, released_amount, yard_amount, manager_residual_amount
+      ) VALUES (${org.tenantId}::uuid, ${hold.id}::uuid, ${eventId}::uuid, 18.90, 18.90, 0)
+    `;
+  }), /payout_hold_release_unique/);
+
+
   await withTenantRls(role.client, org.tenantId, async (tx) => {
     const requests = await tx.payoutHoldRelease.findMany({
       where: { tenant_id: org.tenantId, hold_id: hold.id },
