@@ -838,19 +838,19 @@ test("F14: a página pede cada rota e cada URL de agregado UMA vez por carga, se
     const aggregateUrls = calls.filter((call) => call.method === "GET" && /^\/financial-entries\/aggregate\?/.test(call.url)).map((call) => call.url);
     assert.equal(aggregateUrls.length, 12, aggregateUrls.join(" | "));
     assert.equal(new Set(aggregateUrls).size, 12, aggregateUrls.join(" | "));
-    for (const url of aggregateUrls) assert.equal(countCalls("GET", new RegExp(`^${url.replace(/[.*+?^${}()|[\]\\]/g, "\$&")}$`)), 1, url);
+    for (const url of aggregateUrls) assert.equal(countCalls("GET", new RegExp(`^${url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`)), 1, url);
     assert.equal(dom.storage.has(appearanceKey()), false, "abrir a página não grava aparência");
     for (const label of ["Saldo em caixa", "Entradas em outubro", "Saídas em outubro", "A receber vencido", "A pagar vencido", "A conciliar"]) {
       const kpi = byLabel(container, `${label}:`);
       assert.ok(kpi && kpi.localName === "button", `indicador "${label}"`);
       assert.ok(kpi.hasAttribute("aria-pressed"), `"${label}" publica aria-pressed`);
     }
-    assert.match(text(byLabel(container, "Saldo em caixa:")!), /R$\s12\.850,75/, "saldo em caixa do /financial-summary");
+    assert.match(text(byLabel(container, "Saldo em caixa:")!), /R\$\s12\.850,75/, "saldo em caixa do /financial-summary");
     assert.match(byLabel(container, "A conciliar:")!.getAttribute("aria-label")!, /^A conciliar: 2 lançamentos/, "contagem do servidor (/aggregate)");
     assert.ok(byLabel(container, "Banco do Brasil: 1 a conciliar"), "a contagem por conta continua presente depois da rodada situacional");
     assert.ok(byLabel(container, "Caixa da loja: 1 a conciliar"), "a segunda contagem por conta continua presente depois da rodada situacional");
     // P-SAN3-20-RESUMO-CHEQUE-VINCULADO — o rótulo do valor já coberto por cheque a compensar (`cheques.linkedPending*`).
-    assert.match(text(container).replace(/\u00a0/g, " "), /R$ 1\.000,00 em 1 cheque vinculado a títulos aguardam compensação/);
+    assert.match(text(container).replace(/\u00a0/g, " "), /R\$ 1\.000,00 em 1 cheque vinculado a títulos aguardam compensação/);
   } finally {
     await unmount();
   }
@@ -930,7 +930,7 @@ test("R-B: o trilho consulta saldo e pendência da conta desativada, sem mistura
   };
   const probe = await mount({ appearance: "B", url: "/finance?aba=ext", override });
   try {
-    assert.match(text(probe.container), /R$\s4\.321,50/);
+    assert.match(text(probe.container), /R\$\s4\.321,50/);
     assert.ok(calls.some((call) => /^\/financial-entries\/aggregate\?.*account_id=acc-inactive/.test(call.url)));
   } finally {
     await probe.unmount();
@@ -1500,7 +1500,7 @@ test("R6: 422 overpayment com o título já pago em parte → razão da recusa +
     const body = text(baixa);
     assert.doesNotMatch(body, /já está registrada/, "o servidor RECUSOU esta baixa: nunca 'já registrada'");
     assert.match(body, /O valor ultrapassa o saldo em aberto do título\./);
-    assert.match(body, /O título mudou desde que você abriu: pago R$\s400,00 de R$\s1\.000,00\./);
+    assert.match(body, /O título mudou desde que você abriu: pago R\$\s400,00 de R\$\s1\.000,00\./);
     const valor = byName(baixa, "valor");
     assert.ok(valor, "volta ao formulário");
     assert.equal(String((valor as unknown as { value?: unknown }).value), "600,00", "o valor é refeito para o saldo em aberto relido");
@@ -1616,7 +1616,7 @@ test("F6/F21: 422 title_has_pending_cheque → bloco do cheque (valor e nº), se
     const body = text(dialog(container)!);
     assert.match(body, /Há um cheque vinculado aguardando compensação/);
     assert.match(body, /000123/);
-    assert.match(body, /R$\s1\.000,00/);
+    assert.match(body, /R\$\s1\.000,00/);
     assert.equal(byName(dialog(container)!, "valor"), undefined, "F21: nenhum campo de valor (nem parcial)");
     assert.doesNotMatch(body, /restante|parcial/i, "F21: nada de 'pagar o restante'");
     assert.equal(buttonByText(dialog(container)!, "Desvincular o cheque"), undefined, "F6: sem cheques:unlink_title não há botão");
@@ -2033,7 +2033,7 @@ test("R-P2: resumo 200 incompleto fica indisponível e não publica R$ 0,00", as
     assert.ok(panel, "resumo incompleto produz painel indisponível");
     assert.match(text(panel), /Não foi possível carregar/);
     assert.equal(byLabel(container, "Saldo em caixa:"), undefined, "nenhum indicador monetário falso");
-    assert.doesNotMatch(text(container), /R$\s*0,00/);
+    assert.doesNotMatch(text(container), /R\$\s*0,00/);
   } finally {
     await unmount();
   }
@@ -2046,14 +2046,14 @@ test("R-P2: refresh com resumo incompleto conserva o último resumo válido e ma
     override: (call) => (call.url === "/financial-summary" && incomplete ? json(200, { data: { ...SUMMARY, cash } }) : undefined),
   });
   try {
-    assert.match(text(byLabel(container, "Saldo em caixa:")!), /R$\s12\.850,75/);
+    assert.match(text(byLabel(container, "Saldo em caixa:")!), /R\$\s12\.850,75/);
     incomplete = true;
     const ticks = dom.intervals.filter((interval) => interval.fn && interval.ms === DEFAULT_AUTO_REFRESH_MS);
     assert.equal(ticks.length, 1);
     await act(async () => ticks[0].fn!());
     await settle();
     assert.ok(all(container, (el) => el.getAttribute("data-state") === "stale")[0]);
-    assert.match(text(byLabel(container, "Saldo em caixa:")!), /R$\s12\.850,75/);
+    assert.match(text(byLabel(container, "Saldo em caixa:")!), /R\$\s12\.850,75/);
     assert.equal(all(container, (el) => el.getAttribute("data-state") === "error").length, 0);
   } finally {
     await unmount();
@@ -2135,7 +2135,7 @@ test("F16 desatualizado: a atualização em 2º plano falha → faixa 'Dados des
     await settle();
     assert.ok(all(container, (el) => el.getAttribute("data-state") === "stale")[0], "faixa de dados desatualizados");
     assert.equal(rows(container).length, 2, "o dado anterior continua");
-    assert.match(text(byLabel(container, "Saldo em caixa:")!), /R$\s12\.850,75/);
+    assert.match(text(byLabel(container, "Saldo em caixa:")!), /R\$\s12\.850,75/);
     assert.equal(all(container, (el) => el.getAttribute("data-state") === "error").length, 0, "não troca a tela pelo erro");
   } finally {
     await unmount();
@@ -2174,8 +2174,8 @@ test("[M13-01 01c] o relatório leva o recorte da lista nas três visões com a 
       await press(all(probe.container, (el) => el.localName === "button" && /Relatório e exportação/.test(text(el)))[0]);
       const opened = new URL(lastLocation, "http://x");
       assert.equal(opened.pathname, "/relatorios/financeiro", appearance);
-      assert.equal(opened.searchParams.get("view"), "receivable_open", appearance);
-      assert.equal(opened.searchParams.has("search"), false, appearance);
+      assert.equal(opened.searchParams.has("vista"), false, appearance);
+      assert.equal(opened.searchParams.has("busca"), false, appearance);
       // Só a visão C recorta a lista (vencidos, hoje e 7 dias) sem indicador escolhido.
       // O dia é o de São Paulo: das 21h à meia-noite o relógio UTC do CI já está no dia seguinte.
       const limit = new Date(Date.now() + 7 * 86_400_000).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });

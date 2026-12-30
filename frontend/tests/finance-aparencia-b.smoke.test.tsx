@@ -135,7 +135,7 @@ test("B: seis meses sempre, clicáveis, e o mês sem bucket não vira R$ 0,00", 
   assert.match(months, /clique no mês para filtrar o extrato/);
   assert.equal((months.match(/class="ui-column-bars__column"/g) ?? []).length, 6);
   assert.equal((months.match(/entradas R\$/g) ?? []).length, 1, "só o mês que o servidor retornou tem valor");
-  assert.equal((months.match(/o servidor não retornou lançamentos nesta conta/g) ?? []).length, 5);
+  assert.equal((months.match(/o sistema não apresentou lançamentos nesta conta/g) ?? []).length, 5);
   assert.doesNotMatch(months, /R\$\s0,00/);
   const source = readFileSync(new URL("../src/modules/finance/pages/views/FinanceiroViewB.tsx", import.meta.url), "utf8");
   assert.match(source, /onSelect=\{\(target\) => go\(\{ tab: "ext", accountId: selected\.id, target \}\)\}/);
