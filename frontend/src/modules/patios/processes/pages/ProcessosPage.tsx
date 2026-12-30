@@ -107,7 +107,7 @@ export function ProcessosPage() {
   const today = useMemo(() => new Date(), []);
   // O que estava filtrado volta do endereço (volta da ficha, link direto, voltar do navegador).
   const [initial] = useState(() => readProcessListUrl(searchParams));
-  const [serverSearch] = useState(initial.search);
+  const [serverSearch, setServerSearch] = useState(initial.search);
   const [queueFilter, setQueueFilter] = useState<ImpoundQueueFilter>(initial.queue);
   const [statusFilter, setStatusFilter] = useState<ProcessStatusFilter>(initial.status);
   const [restrictionFilter, setRestrictionFilter] = useState<ProcessRestrictionFilter>(initial.restriction);
@@ -600,6 +600,10 @@ export function ProcessosPage() {
 
   // O filtro de financiados (link do cadastro de financeiras) segue como chip removível, ao lado do foco.
   const extraChips = <>
+    {serverSearch.trim() ? <span className="pat-filtro-chip">
+      {serverSearch}
+      <button type="button" aria-label="Limpar filtro de busca" onClick={() => setServerSearch("")}><X size={11} aria-hidden /></button>
+    </span> : null}
     {financedOnly ? <span className="pat-filtro-chip">
       {financialInstitutionFilter ? `Financiados · ${financialInstitutions.find((item) => item.id === financialInstitutionFilter)?.name ?? "financeira escolhida"}` : "Financiados"}
       <button type="button" aria-label="Limpar o filtro de financiados" onClick={() => { setFinancedOnly(false); setFinancialInstitutionFilter(""); }}><X size={11} aria-hidden /></button>

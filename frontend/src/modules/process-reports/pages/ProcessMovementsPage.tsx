@@ -53,7 +53,6 @@ function ProcessMovements() {
   // O atalho de Processos traz os filtros da lista no endereço; valem só para abrir a tela.
   const [searchParams] = useSearchParams();
   const [initial] = useState(() => movementFiltersFromSearch(searchParams));
-  const [plate, setPlate] = useState("");
   const [group, setGroup] = useState<ProcessGroup | null>(null);
   const [vehicleTypeId, setVehicleTypeId] = useState<string | null>(initial.vehicleTypeId);
   const [period, setPeriod] = useState<ReportPeriod>(() => initial.range ? { ...initialPeriod("auto"), preset: "custom", ...initial.range } : initialPeriod("auto"));
@@ -65,7 +64,7 @@ function ProcessMovements() {
   const [offset, setOffset] = useState(0);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   // Com um bloco escolhido, vale a data do bloco: o serviço não manda `date_type` junto de `group` (o servidor recusa).
-  const filters = useMemo(() => ({ ...place, plate: plate || undefined, group: group ?? undefined, vehicleTypeId: vehicleTypeId ?? undefined, from: period.from, to: period.to, dateType: period.dateType, limit: 50, offset }), [group, offset, period, place, plate, vehicleTypeId]);
+  const filters = useMemo(() => ({ ...place, group: group ?? undefined, vehicleTypeId: vehicleTypeId ?? undefined, from: period.from, to: period.to, dateType: period.dateType, limit: 50, offset }), [group, offset, period, place, vehicleTypeId]);
   const model = useProcessMovements(filters);
   const actions = useReportFileActions("movements", filters, canOutputMovements(permissions));
   const data = model.data ?? EMPTY;
@@ -76,17 +75,17 @@ function ProcessMovements() {
     || Boolean((place.yardId || place.branchId || place.uopId) && !scopeOptions.scopes && !scopeOptions.failed);
   const printLabel = [
     periodLabel(period, group), ...placeChips(place, scopes, parties).map((chip) => chip.label),
-    ...(vehicleTypeId ? [`Tipo: ${vehicleTypeName ?? "selecionado"}`] : []), ...(plate ? [`Placa: ${plate.toUpperCase()}`] : []),
+    ...(vehicleTypeId ? [`Tipo: ${vehicleTypeName ?? "selecionado"}`] : []),
   ].join(" · ");
   const reset = (next: () => void) => { next(); setOffset(0); setExpandedId(null); };
   return (
     <>
       <ProcessMovementsContent
-        status={model.status} data={data} stale={model.stale} reading={model.reading || namesLoading} permissions={permissions} activeGroup={group} selectedVehicleTypeId={vehicleTypeId} selectedVehicleTypeName={vehicleTypeName} expandedId={expandedId} search={plate}
+        status={model.status} data={data} stale={model.stale} reading={model.reading || namesLoading} permissions={permissions} activeGroup={group} selectedVehicleTypeId={vehicleTypeId} selectedVehicleTypeName={vehicleTypeName} expandedId={expandedId}
         period={period} filtersOpen={filtersOpen} onToggleFilters={() => setFiltersOpen((open) => !open)} onPeriod={(next) => reset(() => setPeriod(next))}
         place={place} scopes={scopes} parties={parties} scopesFailed={scopeOptions.failed} onRetryScopes={scopeOptions.retry} onPlace={(next) => reset(() => setPlace(next))}
-        onClearAll={() => reset(() => { setPlace(NO_PLACE); setGroup(null); setVehicleTypeId(null); setPlate(""); setPeriod(initialPeriod("auto")); })}
-        onSearch={(value) => reset(() => setPlate(value))} onGroup={(next) => reset(() => setGroup(next as ProcessGroup | null))} onVehicleType={(id) => reset(() => setVehicleTypeId(id))}
+        onClearAll={() => reset(() => { setPlace(NO_PLACE); setGroup(null); setVehicleTypeId(null); setPeriod(initialPeriod("auto")); })}
+        onGroup={(next) => reset(() => setGroup(next as ProcessGroup | null))} onVehicleType={(id) => reset(() => setVehicleTypeId(id))}
         onExpand={(id) => setExpandedId((current) => current === id ? null : id)} onRetry={() => void model.refresh()} onPage={setOffset}
         exportState={actions.exportState} onExport={(format) => void actions.runExport(format)} printState={actions.printState} onPrint={() => void actions.runPrint(printLabel)}
       />
@@ -97,10 +96,10 @@ function ProcessMovements() {
 
 export function ProcessMovementsContent(props: {
   readonly status: ProcessReportStatus; readonly data: ProcessMovementsReport; readonly stale: boolean; readonly permissions: readonly string[];
-  readonly activeGroup: string | null; readonly selectedVehicleTypeId: string | null; readonly selectedVehicleTypeName?: string | null; readonly expandedId: string | null; readonly search?: string;
+  readonly activeGroup: string | null; readonly selectedVehicleTypeId: string | null; readonly selectedVehicleTypeName?: string | null; readonly expandedId: string | null;
   readonly period: ReportPeriod; readonly filtersOpen?: boolean; readonly onToggleFilters?: () => void; readonly onPeriod?: (period: ReportPeriod) => void; readonly onClearAll?: () => void;
   readonly place?: ReportPlace; readonly scopes?: ReportScopes; readonly parties?: RemovalPartyOptions; readonly scopesFailed?: boolean; readonly onRetryScopes?: () => void; readonly onPlace?: (place: ReportPlace) => void;
-  readonly onSearch?: (value: string) => void; readonly onGroup: (group: string | null) => void; readonly onVehicleType: (id: string | null) => void;
+  readonly onGroup: (group: string | null) => void; readonly onVehicleType: (id: string | null) => void;
   readonly onExpand: (id: string) => void; readonly onRetry: () => void; readonly onPage: (offset: number) => void;
   readonly exportState?: ReportActionState; readonly onExport: (format: "csv" | "xlsx") => void; readonly printState?: ReportActionState; readonly onPrint: () => void;
   /** A lista na tela ainda é a do recorte anterior: Exportar e Imprimir esperam a leitura nova. */
@@ -116,7 +115,6 @@ export function ProcessMovementsContent(props: {
     ...placeChips(place, props.scopes ?? NO_SCOPES, props.parties).map((chip) => ({ ...chip, clear: () => props.onPlace?.({ ...place, [chip.key]: undefined, ...(chip.key === "supplierId" ? { towDriverId: undefined } : {}) }) })),
     ...(props.activeGroup ? [{ key: "group", label: `${GROUPS.find((item) => item.key === props.activeGroup)?.label ?? ""} no período`, clear: () => props.onGroup(null) }] : []),
     ...(props.selectedVehicleTypeId ? [{ key: "type", label: `Tipo: ${props.selectedVehicleTypeName ?? "selecionado"}`, clear: () => props.onVehicleType(null) }] : []),
-    ...(props.search ? [{ key: "plate", label: `Placa: ${props.search.toUpperCase()}`, clear: () => props.onSearch?.("") }] : []),
     ...(!props.activeGroup && props.period.dateType !== "auto" ? [{ key: "date", label: DATE_TYPE_LABELS[props.period.dateType] ?? props.period.dateType, clear: () => props.onPeriod?.({ ...props.period, dateType: "auto" }) }] : []),
   ];
   const actions = (

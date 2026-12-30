@@ -60,7 +60,6 @@ export type OpenNotice =
 // financeira com inclusão rápida (componente do B-LEG-M12-07b).
 // B-FECHA-RECEPCAO-TELA F0: pátios, perfis e tipos vêm de uma leitura só, sob a mesma permissão de abrir; quem não vê
 // preço (Operador de pátio) confirma o item de remoção sugerido sem ver valor nem diária.
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 const sectionTitle: CSSProperties = { gridColumn: "1 / -1", margin: "var(--space-8) 0 0", fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--text-secondary)" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
@@ -428,7 +427,7 @@ export function NovoProcessoModal({
   const timesWarning = removalTimesWarning(form.removalCalledTime, form.removalArrivalTime);
 
   const vehicleStep = (
-    <div className="work-order-form-grid" style={gridStyle}>
+    <div className="work-order-form-grid">
       <h3 style={sectionTitle}>Veículo</h3>
       <div style={fullWidth}>
         <Checkbox label="Bem não identificado (sem placa legível no veículo)" checked={form.unidentified} onChange={(event) => set("unidentified", event.target.checked)} />
@@ -510,7 +509,7 @@ export function NovoProcessoModal({
   );
 
   const originStep = (
-    <div className="work-order-form-grid" style={gridStyle}>
+    <div className="work-order-form-grid">
       <h3 style={sectionTitle}>Quem pediu a remoção</h3>
       <Field
         error={fieldError("profileId")}
