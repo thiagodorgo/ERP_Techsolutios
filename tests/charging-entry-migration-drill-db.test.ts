@@ -29,6 +29,7 @@ test("charging-entry-migration-drill-db", async (t) => {
     assert.deepEqual(constraints.rows, [
       { name: "charge_entry_receipts_actor_fkey", definition: "FOREIGN KEY (tenant_id, actor_user_id) REFERENCES users(tenant_id, id) ON DELETE RESTRICT" },
       { name: "charge_entry_receipts_exemption_check", definition: "CHECK (((exempt AND ((char_length(exemption_reason) >= 5) AND (char_length(exemption_reason) <= 500))) OR ((NOT exempt) AND (exemption_reason IS NULL))))" },
+      { name: "charge_entry_receipts_exemption_shape", definition: "CHECK (((exempt AND (exemption_reason IS NOT NULL) AND ((char_length(exemption_reason) >= 5) AND (char_length(exemption_reason) <= 500))) OR ((NOT exempt) AND (exemption_reason IS NULL))))" },
       { name: "charge_entry_receipts_pkey", definition: "PRIMARY KEY (tenant_id, actor_user_id, client_action_id)" },
       { name: "charge_entry_receipts_process_fkey", definition: "FOREIGN KEY (tenant_id, process_id) REFERENCES impound_processes(tenant_id, id) ON DELETE RESTRICT" },
       { name: "charge_entry_receipts_result_ids_check", definition: "CHECK ((jsonb_typeof(result_charge_ids) = 'array'::text))" },

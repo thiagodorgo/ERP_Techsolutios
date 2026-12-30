@@ -64,6 +64,28 @@ if (!adminUrl) {
     });
   });
 
+  test("P-M03-03C: a isenção gravada no banco exige razão", async () => {
+    const fixture = await seed();
+    const { tenantId, actorUserId, processId } = fixture;
+    const actionId = randomUUID();
+    await assert.rejects(admin.$executeRaw`
+      INSERT INTO charge_entry_receipts
+        (tenant_id, actor_user_id, client_action_id, process_id, request_hash, exempt, exemption_reason, result_charge_ids)
+      VALUES
+        (${tenantId}::uuid, ${actorUserId}::uuid, ${actionId}, ${processId}::uuid, ${"a".repeat(64)}, true, NULL, '[]'::jsonb)
+    `, (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /23514/);
+      assert.match(error.message, /charge_entry_receipts_exemption_shape/);
+      return true;
+    });
+    assert.deepEqual(await counts(processId), { charges: 0, receipts: 0, events: 0 });
+    const valid = await repository.registerEntryComposition({
+      ...draft(fixture), charges: [], exemptionReason: "Isenção autorizada",
+    });
+    assert.equal(valid.receipt.exemptionReason, "Isenção autorizada");
+  });
+
   test("charging-entry-idempotency-db — hash/processo divergente", async () => {
     const fixture = await seed();
     const input = draft(fixture);
