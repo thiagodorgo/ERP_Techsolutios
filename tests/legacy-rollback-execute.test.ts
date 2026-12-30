@@ -179,8 +179,9 @@ test("T5 · leitura da volta usa a sessão e só descreve indisponibilidade ao o
     async readCurrent(tenantId, actorUserId) {
       reads.push([tenantId, actorUserId]);
       return {
+        batchId: scope.importBatchId, rollbackId: scope.rollbackId, actions: ["CAPTURE"],
         state: { phase: "AFTER_OPEN", status: "WRITES_FROZEN", captured: 0, confirmed: 0 },
-        events: [{ kind: "WRITES_FROZEN", when: "2026-12-29T15:44:12Z", decision: null, destinationConfirmed: false }],
+        events: [{ kind: "WRITES_FROZEN", when: "2026-12-29T15:44:12Z", decision: null, factRef: null, destinationConfirmed: false }],
         pending: { code: "legacy_rollback_finance_pending", message: "Aguardando carimbo do Financeiro." },
         operationsUnavailable: true,
       };

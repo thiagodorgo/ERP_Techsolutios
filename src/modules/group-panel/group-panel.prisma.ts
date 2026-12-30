@@ -50,7 +50,7 @@ export function assertMarksOfIdentity(rows: readonly { readonly identity_id: str
 export class PrismaGroupManagerMarksReader implements GroupManagerMarksReader {
   constructor(private readonly client: PrismaClient) {}
 
-  listMarksForActor(actor: GroupPanelActor, transaction?: Prisma.TransactionClient): Promise<readonly GroupManagerMark[]> {
+  listMarksForActor(actor: Pick<GroupPanelActor, "tenantId" | "userId">, transaction?: Prisma.TransactionClient): Promise<readonly GroupManagerMark[]> {
     const readMarks = async (tx: Prisma.TransactionClient) => {
       // O setter fixa o contexto de organização no pátio ATIVO (o do token) e re-resolve a identidade pelo par.
       const identityId = await setIdentityRlsContext(tx, actor);

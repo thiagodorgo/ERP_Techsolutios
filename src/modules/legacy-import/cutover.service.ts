@@ -27,7 +27,8 @@ type EvidenceName = "phase" | "t0" | "write_lock" | "rehearsal_measurement";
 type EvidenceBlocker = `${EvidenceName}_${"missing" | "identity_mismatch"}`;
 type StateBlocker = EvidenceBlocker | "cutover_state_read_failed" | "phase_mismatch"
   | "t0_invalid" | "write_lock_not_held" | "rehearsal_measurement_invalid"
-  | "cutover_origins_identity_mismatch" | "origin_read_failed" | "rehearsal_measurement_execution_mismatch";
+  | "cutover_origins_identity_mismatch" | "origin_read_failed" | "rehearsal_measurement_execution_mismatch"
+  | "financial_gate_blocked";
 
 type StateBlock = { readonly status: "blocked"; readonly reason: StateBlocker };
 type MeasuredState = {

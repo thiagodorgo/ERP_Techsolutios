@@ -21,6 +21,7 @@ import {
 } from "./modules/authority/authority-mobile-session.repository.js";
 import type { AuthorityMyRequestsService } from "./modules/authority/authority-mobile-my-requests.js";
 import type { AuthorityRemovalService } from "./modules/authority/authority-removal.service.js";
+import type { LegacyRollbackEvidence } from "./modules/legacy-import/rollback-authority-prisma.js";
 import type { ScryptParams } from "./modules/authority/authority-password.js";
 import {
   AntiAbuse,
@@ -39,6 +40,8 @@ const AUTHORITY_LOCK_DURATION_MS = 15 * 60 * 1000;
 
 export type ComposeRuntimeAppsDeps = {
   readonly resolveFiscalDocumentService?: CreateAppOptions["resolveFiscalDocumentService"];
+  /** Provas externas da volta (B-LEG-M14-11). Ausente = o passo que depende dela é recusado. */
+  readonly legacyRollbackEvidence?: LegacyRollbackEvidence;
   readonly sessionSecret?: string;
   readonly tenantId?: string;
   readonly logSecret?: string;
@@ -145,17 +148,21 @@ export function composeRuntimeApps(
       return createPrismaLegacyImportRunTarget(prisma, readCutoverApproval ?? readApprovedCutoverLoad);
     },
   } : undefined;
-  // B-LEG-M14-11 · volta antes da abertura — serviço real composto só com persistência Prisma
+  // B-LEG-M14-11 · volta, antes e depois da abertura — serviço real composto só com persistência Prisma
   // (fail-closed: sem Prisma o resolver fica ausente e a rota responde 503). A alçada de plataforma
   // já é guardada pela rota (`platform:legacy-import:run` / `legacy_import:read`).
   const resolveLegacyRollbackService = env.CORE_SAAS_PERSISTENCE === "prisma"
     ? async () => {
-      const [{ prisma }, { createPrismaLegacyRollbackService }, { resolvePrismaAfterOpenFacts }] = await Promise.all([
+      const [{ prisma }, { createPrismaLegacyRollbackService }, { createPrismaLegacyRollbackSources }] = await Promise.all([
         import("./database/prisma.js"),
         import("./modules/legacy-import/rollback-prisma.repository.js"),
-        import("./modules/legacy-import/rollback-fact-sources.js"),
+        import("./modules/legacy-import/rollback-authority-prisma.js"),
       ]);
-      return createPrismaLegacyRollbackService(prisma, undefined, undefined, resolvePrismaAfterOpenFacts);
+      const { revalidate, reopening, afterOpen, intake } = createPrismaLegacyRollbackSources({
+        evidence: deps.legacyRollbackEvidence,
+        maxWorkSeconds: env.LEGACY_M14_ROLLBACK_MAX_WORK_SECONDS,
+      });
+      return createPrismaLegacyRollbackService(prisma, revalidate, reopening, afterOpen, intake);
     }
     : undefined;
   const app = createApp(coreSaasRuntime, {
