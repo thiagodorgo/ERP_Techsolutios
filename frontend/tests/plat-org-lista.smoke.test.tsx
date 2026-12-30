@@ -168,9 +168,10 @@ test("LK4 Usuários totais ordena, publica a ordem e não inventa soma parcial",
   await settle();
   assert.doesNotMatch(text(container), /Ordenado por: usuários/);
   await act(async () => root.render(createElement(MemoryRouter, null,
-    createElement(PlatformTenantsView, { rows: orderedRows.map((row) => row.id === ORGANIZATION_C.id ? { ...row, userCount: null } : row) }),
+    createElement(PlatformTenantsView, { rows: orderedRows.map((row) => row.id === ORGANIZATION_C.id ? { ...row, countsStale: true, userCount: null } : row) }),
   )));
   await settle();
+  assert.match(text(container), /Contagens desatualizadas/);
   assert.match(text(buttonByText(container, "Usuários totais")), /—/);
   await act(async () => root.unmount());
   container.parentNode?.removeChild(container);
