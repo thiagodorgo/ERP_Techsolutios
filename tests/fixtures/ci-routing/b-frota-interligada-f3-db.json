@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-frota-interligada-f3-db.test.ts",
+  "destination": "postgres",
+  "reason": "Teste -db da F3 da frota: pátio do dia, recorte dos abastecimentos, cartão, faturas, baixa agrupada e concorrência; exige DATABASE_URL."
+}

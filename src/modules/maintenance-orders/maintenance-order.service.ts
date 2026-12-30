@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 import { deriveCompetencia } from "../../config/business-time.js";
 
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
-import { assertFleetSourceTitleAccess, reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
+import { assertFleetSourceTitleAccess, newFleetYardAccess, reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
 import {
   confirmReviewedPayable, fleetPayableSnapshot, isFleetPayableReviewPending, parseFleetPayableSelection, requireFleetPayableReview,
 } from "../fleet-finance/fleet-payable-review.js";
@@ -564,7 +564,8 @@ export class MaintenanceOrderService {
           : { ...actualCost, postLateAt: closesOrder ? new Date() : undefined };
         const outcome = await reconcileFleetCostInUnit(finance, actor, {
           ...postingCost, recreateAfterReactivation: !locked.isActive && saved.isActive,
-        }, (title) => assertFleetSourceTitleAccess(title, scope, actor.userId, locked.createdBy));
+        }, (title) => assertFleetSourceTitleAccess(title, scope, actor.userId, locked.createdBy),
+        newFleetYardAccess(scope, () => new MaintenanceOrderError(404, "MAINTENANCE_ORDER_NOT_FOUND", "not_found", "Maintenance order was not found.")));
         const incurredPeriod = deriveCompetencia(actualCost.incurredAt);
         // Reenvio sem mudança não devolve o título: o mês lançado é o da conta que já existe.
         const posted = outcome.kind === "unchanged" ? existing : "title" in outcome && outcome.kind !== "removed" ? outcome.title : undefined;
@@ -1045,7 +1046,7 @@ function maintenancePayableCost(order: MaintenanceOrder, lines: readonly Mainten
   const amount = lines.length === 0 ? order.cost ?? 0 : computeTotals(lines.filter((line) => line.itemType !== "stock")).total;
   const incurredAt = order.completedAt ?? order.createdAt;
   return {
-    sourceType: "maintenance_order", sourceId: order.id, legacy,
+    sourceType: "maintenance_order", sourceId: order.id, vehicleId: order.vehicleId, legacy,
     active: order.isActive, eligible: !order.expenseItemId && order.status === "concluida" && order.completedAt !== undefined,
     amount, partyId: order.supplierId, partyName: order.supplier ?? "Oficina não informada",
     incurredAt, dueDate: incurredAt, description: "Manutenção da frota",

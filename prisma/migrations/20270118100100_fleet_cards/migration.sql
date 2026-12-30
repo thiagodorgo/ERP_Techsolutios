@@ -25,7 +25,7 @@ CREATE TABLE "fleet_cards" (
   "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT "fleet_cards_pkey" PRIMARY KEY ("id"),
   CONSTRAINT "fleet_cards_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
-  CONSTRAINT "fleet_cards_text_check" CHECK (btrim("label") <> '' AND btrim("operator_name") <> '' AND "label_key" = lower(btrim("label"))),
+  CONSTRAINT "fleet_cards_text_check" CHECK (btrim("label") <> '' AND btrim("operator_name") <> '' AND btrim("label_key") <> ''),
   CONSTRAINT "fleet_cards_last_digits_check" CHECK ("last_digits" ~ '^[0-9]{1,4}$'),
   CONSTRAINT "fleet_cards_no_number_check" CHECK (
     length(regexp_replace("label" || ' ' || "operator_name", '[^0-9]', '', 'g')) < 9

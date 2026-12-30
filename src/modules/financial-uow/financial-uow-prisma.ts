@@ -17,6 +17,7 @@ import { PrismaFinancialTitleChangeRepository } from "../financial-titles/financ
 import { PrismaWorkOrderFinancialItemRepository } from "../work-order-financials/work-order-financial-prisma.repository.js";
 import { PrismaCostCenterRepository } from "../registry/financial-classifications/financial-classifications-prisma.repository.js";
 import { PrismaSupplierRepository } from "../suppliers/supplier-prisma.repository.js";
+import { readVehicleBaseYardOnTx } from "../vehicles/vehicle-base-yard-history.js";
 import type { FinancialUnitOfWork, FinancialUowContext } from "./financial-uow.js";
 
 // B-O6R-02 — implementação Prisma da porta de Unit of Work do financeiro: `run` abre UMA transação
@@ -45,6 +46,7 @@ export function createFinancialUowContextForTx(
       const center = await new PrismaCostCenterRepository(tx).findByName(tenantId, name);
       return center?.isActive ? center.id : undefined;
     },
+    vehicleBaseYardOn: (vehicleId, day) => readVehicleBaseYardOnTx(tx, tenantId, vehicleId, day),
     titles: new PrismaFinancialTitleRepository(tx),
     classificationActions: new PrismaClassificationActionRepository(tx),
     validateClassification: async (centerId, originId) => {

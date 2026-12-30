@@ -43,6 +43,7 @@ import { createWorkOrderTimeseriesRouter } from "./modules/work-order-timeseries
 import { createFieldLocationRouter } from "./modules/field-location/index.js";
 import { createGeoRoutingRouter } from "./modules/geo-routing/index.js";
 import { createFieldOpsRealtimeRouter } from "./modules/field-ops-realtime/index.js";
+import { createFleetCardRouter } from "./modules/fleet-cards/fleet-card.routes.js";
 import { createDefaultFuelLogService, createFuelLogRouter } from "./modules/fuel-logs/index.js";
 import { createMaintenanceOrderRouter } from "./modules/maintenance-orders/index.js";
 import { createFineRouter } from "./modules/fines/index.js";
@@ -447,6 +448,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createProviderVehicleRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createTowDriverRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialAccountRouter());
+  // B-FROTA-INTERLIGADA F3 — cartões da frota e as faturas deles.
+  app.use("/api/v1", attachAuthenticatedActor(), createFleetCardRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialTitleRouter());
   // Ω4-4 — Caixa/Extrato + liquidação. Rotas próprias /financial-titles/:id/pay e
   // /financial-accounts/:id/balance não colidem com os routers de título/conta (3 segmentos). Vem DEPOIS.

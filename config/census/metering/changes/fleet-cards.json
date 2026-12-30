@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "fleet-cards",
+  "reason": "Cartões da frota com organização obrigatória e RLS forçada.",
+  "decisionRef": "prisma/migrations/20270118100100_fleet_cards/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "fleet_cards"
+    }
+  ]
+}

@@ -6,6 +6,8 @@ import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-p
 import { lockOpenCashSessionsTx } from "../financial-entries/financial-entry-prisma.repository.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
+import { lockFleetCardInTx } from "../fleet-cards/fleet-card-prisma.repository.js";
+import { readVehicleBaseYardOnTx } from "../vehicles/vehicle-base-yard-history.js";
 import { InventoryService } from "../inventory/inventory.service.js";
 import { runStockTransaction, type StockRetryClock } from "../inventory/stock-retry.js";
 import { PrismaFuelLogRepository } from "./fuel-log-prisma.repository.js";
@@ -42,14 +44,16 @@ export class PrismaFuelLogUnitOfWork implements FuelLogUnitOfWork {
           requireOpenDrawer: async (yardId, accountId) => {
             await lockOpenCashSessionsTx(tx, actor.tenantId, yardId, [accountId], true);
           },
-          readVehicleBaseYard: async (vehicleId) => {
-            const [vehicle] = await tx.$queryRaw<Array<{ base_yard_id: string | null }>>`
-              SELECT base_yard_id FROM vehicles
+          // A trava da viatura segura a troca de base até a conta nascer; o pátio sai do histórico, no dia do gasto.
+          readVehicleBaseYard: async (vehicleId, day) => {
+            await tx.$queryRaw`
+              SELECT id FROM vehicles
               WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${vehicleId}::uuid
               FOR SHARE
             `;
-            return vehicle?.base_yard_id ?? undefined;
+            return readVehicleBaseYardOnTx(tx, actor.tenantId, vehicleId, day);
           },
+          lockFleetCard: (fleetCardId) => lockFleetCardInTx(tx, actor.tenantId, fleetCardId),
         });
       }, this.retryClock);
     } catch (error) {

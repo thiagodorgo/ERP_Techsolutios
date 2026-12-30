@@ -1197,6 +1197,23 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /financial-accounts/:financialAccountId/posting-yards",
   ]),
+  // B-FROTA-INTERLIGADA F3 — a fatura é por pátio; o cadastro do cartão é da empresa inteira.
+  ...area({
+    area: "faturas-do-cartao-da-frota", class: "SEPARA", owner: null,
+    reach: ["financial_titles:read", "financial_payables:read", "financial_receivables:read"],
+    evidence: "tests/b-frota-interligada-f3-db.test.ts",
+  }, [
+    "GET /fleet-cards/invoices",
+    "GET /fleet-cards/invoices/titles",
+  ]),
+  ...area({
+    area: "cartoes-da-frota", class: "DA_ORGANIZACAO", owner: null,
+    reach: ["financial_titles:read", "financial_payables:read", "financial_receivables:read", "fuel_logs:read", "screen:fleet.fuel"],
+    evidence: null,
+  }, [
+    "GET /fleet-cards",
+    "GET /fleet-cards/options",
+  ]),
   ...area({
     area: "financeiro", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
     reach: ANY_SIGNED_IN,
@@ -1210,6 +1227,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     "DELETE /financial-accounts/:financialAccountId",
     "GET /financial-accounts/:financialAccountId/balance",
     "GET /financial-accounts/:financialAccountId/statement",
+    "POST /fleet-cards",
+    "PATCH /fleet-cards/:fleetCardId",
     "GET /financial-titles/next-document",
     "GET /financial-entries",
     "POST /financial-entries",
@@ -1816,6 +1835,16 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /fuel-logs/fleet-consumption",
   ]),
   ...area({
+    area: "abastecimentos-por-patio", class: "SEPARA", owner: null,
+    reach: ["fuel_logs:read", "fuel_logs:update", "screen:fleet.fuel"],
+    evidence: "tests/b-frota-interligada-f3-db.test.ts",
+  }, [
+    "GET /fuel-logs",
+    "GET /fuel-logs/summary",
+    "GET /fuel-logs/:fuelLogId",
+    "PATCH /fuel-logs/:fuelLogId",
+  ]),
+  ...area({
     area: "frota", class: "DA_ORGANIZACAO", owner: null,
     reach: [
       "damages:approve_discount", "damages:create", "damages:read", "damages:update", "fines:create",
@@ -1828,11 +1857,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     ],
     evidence: null,
   }, [
-    "GET /fuel-logs",
-    "GET /fuel-logs/summary",
     "POST /fuel-logs",
-    "GET /fuel-logs/:fuelLogId",
-    "PATCH /fuel-logs/:fuelLogId",
     "GET /maintenance-orders",
     "POST /maintenance-orders",
     "GET /maintenance-orders/odometer-suggestion",

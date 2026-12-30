@@ -1,6 +1,9 @@
 {
   "schemaVersion": 1,
   "rotulos": {
+    "operator_name": "Operadora",
+    "closing_day": "Dia de fechamento",
+    "due_day": "Dia de vencimento",
     "cost_or_budget_due_date": "Custo ou prazo de orçamento",
     "workshop": "Oficina ou prestador",
     "client_action_id": "Identificador da operação",
@@ -1236,6 +1239,24 @@
       ],
       "falta": null,
       "naoCobrados": []
+    },
+    "fleetCard": {
+      "classe": "CADASTRO",
+      "exige": [
+        "label",
+        "operator_name",
+        "closing_day",
+        "due_day"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/fleet-cards/fleet-card.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": "tests/b-frota-interligada-f3.test.ts",
+      "rotas": [
+        "POST /api/v1/fleet-cards"
+      ]
     },
     "fuelLog": {
       "classe": "CADASTRO",

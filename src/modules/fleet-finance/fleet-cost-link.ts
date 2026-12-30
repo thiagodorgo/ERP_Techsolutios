@@ -11,6 +11,13 @@ function costAlreadyPaid(): FinancialTitleError {
   return new FinancialTitleError(409, "FINANCIAL_TITLE_CONFLICT", "fleet_cost_already_paid", "Já foi pago. Peça ao Financeiro para estornar antes.");
 }
 
+/** Conta com pagamento, abatimento ou cheque pendente não muda por correção do gasto: o Financeiro estorna antes. */
+export async function assertFleetTitleUnsettled(ctx: FinancialUowContext, tenantId: string, locked: FinancialTitle): Promise<void> {
+  if (locked.paidAmount > 0 || locked.abatementAmount > 0 ||
+      await ctx.abatements.findActiveByTitle(tenantId, locked.id) ||
+      (await ctx.cheques.findPendingByTitle(tenantId, locked.id)).length > 0) throw costAlreadyPaid();
+}
+
 export function assertFleetSourceTitleAccess(
   title: FinancialTitle,
   scope: EffectiveUserAccessScope | undefined,
@@ -22,12 +29,20 @@ export function assertFleetSourceTitleAccess(
   throw titleNotFoundError();
 }
 
+/** A conta nova cai no pátio que a viatura tinha no dia. Quem não alcança esse pátio recebe o mesmo 404 de quem não vê o gasto. */
+export function newFleetYardAccess(scope: EffectiveUserAccessScope | undefined, notFound: () => Error): (yardId: string) => void {
+  return (yardId) => {
+    if (!canSeeFinancialRow(scope, yardId)) throw notFound();
+  };
+}
+
 /** Concilia o estado desejado usando exclusivamente o contexto da transação da origem. */
 export async function reconcileFleetCostInUnit(
   ctx: FinancialUowContext,
   actor: FleetCostActor,
   cost: FleetCost,
   assertCurrentTitleAccess?: (title: FinancialTitle) => void,
+  assertNewYardAccess?: (yardId: string) => void,
 ): Promise<FleetCostOutcome> {
   const current = await ctx.titles.findActiveBySource(actor.tenantId, cost.sourceType, cost.sourceId, "payable");
   const amount = roundMoney(cost.amount);
@@ -71,9 +86,7 @@ export async function reconcileFleetCostInUnit(
         locked.issueDate.getTime() === next.issueDate.getTime() && locked.competencia === next.competencia) {
       return { kind: "unchanged" };
     }
-    if (locked.paidAmount > 0 || locked.abatementAmount > 0 ||
-        await ctx.abatements.findActiveByTitle(actor.tenantId, locked.id) ||
-        (await ctx.cheques.findPendingByTitle(actor.tenantId, locked.id)).length > 0) throw costAlreadyPaid();
+    await assertFleetTitleUnsettled(ctx, actor.tenantId, locked);
     if (!wanted) {
       const deleted = await ctx.titles.softDelete(actor.tenantId, locked.id, actor.userId);
       if (deleted.outcome !== "deleted") throw costAlreadyPaid();
@@ -93,11 +106,15 @@ export async function reconcileFleetCostInUnit(
     return { kind: "updated", title: result.title };
   }
   if (previous) assertCurrentTitleAccess?.(previous);
+  // O pátio é o do DIA do gasto, mesmo quando a contabilização cai noutro mês. Conta reposta conserva o pátio que tinha.
+  const yardId = previous ? previous.yardId
+    : cost.yardId ?? (cost.vehicleId ? await ctx.vehicleBaseYardOn?.(cost.vehicleId, cost.incurredAt) : undefined);
+  if (!previous && yardId) assertNewYardAccess?.(yardId);
   const title = await ctx.titles.create({
     costCenterId: previous ? previous.costCenterId : await ctx.findActiveCostCenterIdByName?.("Frota"),
     tenantId: actor.tenantId, direction: "payable", partyType: cost.partyId ? "supplier" : "other", partyId: cost.partyId,
     partyName: cost.partyName, description: cost.description, amount, currency: "BRL",
-    issueDate, dueDate: cost.dueDate, status: "open", competencia, sourceType: cost.sourceType, sourceId: cost.sourceId, yardId: previous?.yardId ?? cost.yardId,
+    issueDate, dueDate: cost.dueDate, status: "open", competencia, sourceType: cost.sourceType, sourceId: cost.sourceId, yardId,
     createdBy: actor.userId, updatedBy: actor.userId,
   });
   await ctx.titleChanges.record({ tenantId: actor.tenantId, titleId: title.id, kind: "launched",

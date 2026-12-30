@@ -791,6 +791,22 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/fleet-cards": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/fleet-cards/invoices": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/fleet-cards/invoices/titles": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/fleet-cards/options": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/fuel-logs": {
   "classe": "LEITURA",
   "n": 1
@@ -2355,6 +2371,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/fleet-cards/:fleetCardId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/fuel-logs/:fuelLogId": {
   "classe": "R",
   "n": 1
@@ -3044,6 +3064,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/fiscal/tax-rules": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/fleet-cards": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

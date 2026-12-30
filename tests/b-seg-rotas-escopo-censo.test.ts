@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test, { after, before } from "node:test";
 
-const TETO_LEGADO = 575;
+const TETO_LEGADO = 572;
 
 const SEM_ATOR_FORA_401_403: ReadonlyArray<readonly [string, number, string]> = [];
 const ANEXOS_SEM_ATOR = [
@@ -101,7 +101,6 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
   assert.deepEqual(violacoes.filter((v) => !permitidas.has(v) && v.startsWith("sem-ator-fora-401-403 ")), [], "PATIO/ORGANIZACAO sem ator fora de 401/403");
   const rotasOrganizacaoDoTremV = [
     "GET /api/v1/financial-yard-stamps/batches",
-    "GET /api/v1/fuel-logs/summary",
   ];
   for (const rota of rotasOrganizacaoDoTremV) {
     assert.equal(instantaneo[rota]?.escopo, "ORGANIZACAO", `${rota}: escopo de organização`);
@@ -222,6 +221,13 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "POST /api/v1/impound-processes/legacy-billed-periods/batch",
     // Leituras da Frota, margem e justificativa passam pelo recorte de pátio da fonte.
     "GET /api/v1/fuel-logs/fleet-consumption",
+    // Abastecimentos e faturas do cartão da frota por pátio: tests/b-frota-interligada-f3-db.test.ts.
+    "GET /api/v1/fuel-logs",
+    "GET /api/v1/fuel-logs/summary",
+    "GET /api/v1/fuel-logs/:fuelLogId",
+    "PATCH /api/v1/fuel-logs/:fuelLogId",
+    "GET /api/v1/fleet-cards/invoices",
+    "GET /api/v1/fleet-cards/invoices/titles",
     "GET /api/v1/me/vehicle-margins",
     "GET /api/v1/work-orders/:workOrderId/fleet-cost",
     "POST /api/v1/mobile/checklist-runs/:runId/collection-justification",

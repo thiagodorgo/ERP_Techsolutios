@@ -1,6 +1,8 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import { NO_FINANCIAL_REACH, UUID_RE } from "../financial-entries/financial-yard-scope.js";
 import type {
   CreateFuelLogInput,
   FuelLog,
@@ -39,6 +41,7 @@ export class PrismaFuelLogRepository implements FuelLogRepository {
         station_type: input.stationType,
         payment_mode: input.paymentMode ?? "not_informed",
         payment_due_date: input.paymentDueDate ? new Date(`${input.paymentDueDate}T00:00:00Z`) : null,
+        fleet_card_id: input.fleetCardId ?? null,
         supplier_id: input.supplierId ?? null,
         stock_item_id: input.stockItemId ?? null,
         client_action_id: input.clientActionId ?? null,
@@ -54,7 +57,7 @@ export class PrismaFuelLogRepository implements FuelLogRepository {
   }
 
   async list(input: ListFuelLogsInput): Promise<ListFuelLogsResult> {
-    const where = buildWhere(input);
+    const where = await this.visibleWhere(input.tenantId, input.visibleTo, buildWhere(input));
     const [items, total] = await Promise.all([
       this.client.fuelLog.findMany({
         where,
@@ -73,21 +76,34 @@ export class PrismaFuelLogRepository implements FuelLogRepository {
     };
   }
 
-  async findById(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined> {
+  async findById(tenantId: string, fuelLogId: string, visibleTo?: string): Promise<FuelLog | undefined> {
     const fuelLog = await this.client.fuelLog.findFirst({
-      where: {
-        tenant_id: tenantId,
-        id: fuelLogId,
-      },
+      where: await this.visibleWhere(tenantId, visibleTo, { tenant_id: tenantId, id: fuelLogId }),
     });
 
     return fuelLog ? mapFuelLogRecord(fuelLog) : undefined;
   }
 
+  /**
+   * B-FROTA-INTERLIGADA F3 — cada pátio vê os abastecimentos das suas viaturas, como na lista de viaturas: as do alcance e as
+   * ainda sem base. O que a própria pessoa lançou continua à vista dela. `AND`: a busca já traz o seu próprio `OR`.
+   */
+  private async visibleWhere(tenantId: string, visibleTo: string | undefined, where: Prisma.FuelLogWhereInput): Promise<Prisma.FuelLogWhereInput> {
+    if (visibleTo === undefined) return where;
+    const person = UUID_RE.test(visibleTo);
+    const reach = person ? await readEffectiveReachInTx(this.client as Prisma.TransactionClient, { tenantId, userId: visibleTo }) : NO_FINANCIAL_REACH;
+    if (reach.organizationWide) return where;
+    return { AND: [where, { OR: [
+      { vehicle: { is: { base_yard_id: null } } },
+      { vehicle: { is: { base_yard_id: { in: [...reach.yardIds] } } } },
+      ...(person ? [{ created_by: visibleTo }] : []),
+    ] }] };
+  }
+
   async summarize(input: FuelLogFilters): Promise<FuelLogSummary> {
     const groups = await this.client.fuelLog.groupBy({
       by: ["fueled_at", "vehicle_id", "station", "payment_mode"],
-      where: buildWhere(input),
+      where: await this.visibleWhere(input.tenantId, input.visibleTo, buildWhere(input)),
       _sum: { total_value: true, liters: true },
     });
 
@@ -124,6 +140,7 @@ export class PrismaFuelLogRepository implements FuelLogRepository {
         station_type: input.stationType,
         payment_mode: input.paymentMode,
         payment_due_date: input.paymentDueDate === undefined ? undefined : new Date(`${input.paymentDueDate}T00:00:00Z`),
+        fleet_card_id: nullable(input.fleetCardId),
         supplier_id: nullable(input.supplierId),
         stock_item_id: nullable(input.stockItemId),
         notes: nullable(input.notes),
@@ -175,8 +192,8 @@ export class RlsPrismaFuelLogRepository implements FuelLogRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFuelLogRepository(tx).summarize(input));
   }
 
-  findById(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFuelLogRepository(tx).findById(tenantId, fuelLogId));
+  findById(tenantId: string, fuelLogId: string, visibleTo?: string): Promise<FuelLog | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFuelLogRepository(tx).findById(tenantId, fuelLogId, visibleTo));
   }
 
   findByIdForUpdate(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined> {
@@ -264,6 +281,7 @@ function mapFuelLogRecord(record: {
   readonly station_type: string;
   readonly payment_mode: string;
   readonly payment_due_date: Date | null;
+  readonly fleet_card_id: string | null;
   readonly supplier_id: string | null;
   readonly stock_item_id: string | null;
   readonly client_action_id: string | null;
@@ -290,6 +308,7 @@ function mapFuelLogRecord(record: {
     stationType: (record.station_type as StationType) ?? "external",
     paymentMode: record.payment_mode as FuelPaymentMode,
     paymentDueDate: record.payment_due_date?.toISOString().slice(0, 10),
+    fleetCardId: record.fleet_card_id ?? undefined,
     supplierId: record.supplier_id ?? undefined,
     stockItemId: record.stock_item_id ?? undefined,
     clientActionId: record.client_action_id ?? undefined,

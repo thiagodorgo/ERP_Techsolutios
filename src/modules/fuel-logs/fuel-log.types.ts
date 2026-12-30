@@ -65,6 +65,8 @@ export type FuelLog = {
   readonly stationType: StationType;
   readonly paymentMode?: FuelPaymentMode;
   readonly paymentDueDate?: string;
+  /** B-FROTA-INTERLIGADA F3 — cartão da frota em que a compra caiu. Ausente: outro meio, ou compra no cartão anterior ao cadastro. */
+  readonly fleetCardId?: string;
   readonly supplierId?: string;
   /**
    * Ω4C PR-08b — item de estoque baixado no abastecimento INTERNO (nullable; externo/legado ficam NULL). A baixa
@@ -113,6 +115,8 @@ export type FuelLogFilters = {
   readonly tenantId: string;
   /** B-FROTA-INTERLIGADA F0a — uso interno (o abastecimento gravado por um pedido); a rota não aceita este filtro. */
   readonly clientActionId?: string;
+  /** B-FROTA-INTERLIGADA F3 — quem lê: só entram as viaturas sem base, as dos pátios da pessoa e o que ela mesma lançou. */
+  readonly visibleTo?: string;
   readonly vehicleId?: string;
   readonly station?: string;
   readonly paymentMode?: FuelPaymentMode;
@@ -191,6 +195,8 @@ export type UpdateFuelLogInput = Partial<
   readonly supplierId?: string | null;
   // Ω4C PR-08b — `null` = limpar o item de estoque; `undefined` = manter (a baixa só é editável desbloqueando).
   readonly stockItemId?: string | null;
+  // `null` = a compra deixou de ser no cartão; `undefined` = manter.
+  readonly fleetCardId?: string | null;
 };
 
 export class FuelLogError extends Error {
