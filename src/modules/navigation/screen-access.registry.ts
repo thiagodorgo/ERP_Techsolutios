@@ -296,6 +296,8 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
   ],
   "patios.tariffs": ["GET /api/v1/price-tables/yard-sheets"],
   "reports.financialTitles": [
+    FINANCIAL_ACCOUNT_LIST,
+    COST_CENTER_OPTIONS,
     "GET /api/v1/customers",
     "GET /api/v1/customers/:customerId",
     "GET /api/v1/suppliers",
@@ -328,7 +330,6 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
     "GET /api/v1/financial-entries/reconciliation-policy",
     ARCHIVE_SUMMARY,
   ],
-  "reports.financialTitles": [FINANCIAL_ACCOUNT_LIST, COST_CENTER_OPTIONS],
   "tenant.legacyArchive": [ARCHIVE_SUMMARY],
   "tenant.legacyArchiveAccessLog": [ARCHIVE_SUMMARY],
   "tenant.legacyArchiveMedia": [ARCHIVE_SUMMARY],
@@ -396,6 +397,8 @@ export const SCREEN_ROUTE_ALIASES: Readonly<Record<string, readonly string[]>> =
   // M02-04: a vistoria de saída é parte do dossiê; negar o dossiê nega também este endereço.
   "patios.processDetail": ["/patios/processos/:processId/vistoria-saida/:runId"],
   "tenant.checklistEditor": ["/administrator/checklists/:checklistId"],
+  // A conferência do lote é aberta a partir da Área de espera; negar a tela nega também este endereço.
+  "tenant.legacyHolds": ["/legacy-import/batches/:batchId/reconciliation"],
 };
 
 // No núcleo, a ação é o acesso padrão e só uma negação explícita acrescenta o portão de tela.

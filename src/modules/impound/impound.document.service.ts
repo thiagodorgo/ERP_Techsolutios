@@ -453,7 +453,8 @@ export class ImpoundDocumentService {
           // A reimpressão usa a versão congelada da obrigação pedida, inclusive após correções.
           const origin = frozen.payload.sourceAct as { readonly kind?: unknown; readonly id?: unknown; readonly version?: unknown } | undefined;
           if (!subject || origin?.kind !== "REPAIR_PRESENTATION" || origin.id !== subject.id ||
-              typeof origin.version !== "number" || origin.version < 1 || origin.version > subject.version) {
+              subject.version === undefined || typeof origin.version !== "number" ||
+              origin.version < 1 || origin.version > subject.version) {
             throw presentationChanged();
           }
         }
