@@ -155,7 +155,8 @@ function DispatchesScreen() {
   const activeFilters = [filters.search, filters.operatorUserId, filters.status !== "all", filters.priority !== "all"].filter(Boolean).length;
   const canCreate = can("field_dispatch:create") && !denied;
   const canCancel = can("field_dispatch:cancel");
-  const canStatus = can("field_dispatch:update") || canCancel;
+  const canUpdateStatus = can("field_dispatch:update");
+  const canStatus = canUpdateStatus || canCancel;
   const canReassign = can("field_dispatch:reassign");
   // Acompanhar pede as DUAS leituras: despacho e posição de campo. Sem elas o gesto nem aparece.
   const canTrack = can("field_dispatch:read") && can("field_location:read");
@@ -424,6 +425,7 @@ function DispatchesScreen() {
                         <DispatchStatusActions
                           key={item.id}
                           currentStatus={item.status}
+                          canUpdate={canUpdateStatus}
                           canCancel={canCancel}
                           close={() => closePanel(item.id)}
                           issue={errorFor(`${item.id}:status`)}

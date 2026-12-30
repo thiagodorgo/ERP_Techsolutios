@@ -306,6 +306,8 @@ test("despachos: cada ação aparece com a permissão dela e some sem ela", asyn
       const form = tela.all((el) => el.localName === "section" && el.getAttribute("aria-label") === "Alterar situação")[0]!;
       const cancelar = elements(form, (el) => el.localName === "option" && el.getAttribute("value") === "cancelled").length;
       assert.equal(cancelar, caso.extra[0] === "field_dispatch:cancel" ? 1 : 0, `cancelar: ${caso.extra}`);
+      const atribuir = elements(form, (el) => el.localName === "option" && el.getAttribute("value") === "assigned").length;
+      assert.equal(atribuir, caso.extra[0] === "field_dispatch:update" ? 1 : 0, `atribuir: ${caso.extra}`);
     }
     await tela.fechar();
   }
