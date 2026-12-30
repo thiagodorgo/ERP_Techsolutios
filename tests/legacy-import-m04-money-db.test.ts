@@ -119,7 +119,7 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     changeRow("above-binary-precision", { ct_valor: "90071992547409,93" }),
     row("no-author-proof", "R", true),
   ];
-  rows.patio_split = [{ sourceKey: "split-arquivado", row: { ps_nome_pessoa: null } }];
+  rows.patio_split = [{ sourceKey: "split-arquivado", row: { ps_nome_pessoa: "Referência sintética do split" } }];
   await admin.financialPeriodClose.create({
     data: { ...where, period: "2020-03", status: "closed", closed_by: operator.id, closed_at: new Date() },
   });
@@ -262,7 +262,7 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
   await t.test("T-22/T-31: conta encerrada e split antigo ficam no acervo sem efeito no financeiro", async () => {
     for (const [table, sourceKey, original] of [
       ["contas", "historical", { ct_valor: "125,12" }],
-      ["patio_split", "split-arquivado", { ps_nome_pessoa: null }],
+      ["patio_split", "split-arquivado", { ps_nome_pessoa: "Referência sintética do split" }],
     ] as const) {
       const sourceTable = `m04fin__${table}`;
       const links = await admin.legacyRecordMap.findMany({
