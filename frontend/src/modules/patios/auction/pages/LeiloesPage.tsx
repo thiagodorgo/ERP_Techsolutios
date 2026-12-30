@@ -155,8 +155,8 @@ export function LeiloesPage() {
           if (current !== loadingDetail) return current;
           const seen = new Set(current.lots.map((lot) => lot.id));
           const added = next.items.filter((lot) => !seen.has(lot.id));
-          // Página sem nada novo: não há mais o que ler, o botão sai.
-          return { ...current, lots: [...current.lots, ...added], lotsTotal: added.length > 0 ? next.total : current.lots.length, lotsPage: lotsPage + 1, loadingMore: false };
+          if (added.length === 0) return { ...current, loadingMore: false, moreFailed: true };
+          return { ...current, lots: [...current.lots, ...added], lotsTotal: next.total, lotsPage: lotsPage + 1, loadingMore: false };
         });
       } catch {
         setDetail((current) => (current === loadingDetail ? { ...current, loadingMore: false, moreFailed: true } : current));

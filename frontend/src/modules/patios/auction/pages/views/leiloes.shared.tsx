@@ -492,9 +492,9 @@ function EventLotTable({ eventId, access, detail, lotCount, onMore, onRetry }: E
       {partial ? (
         <div className="pat-ab-detail-actions">
           <button type="button" className="pat-btn" disabled={detail.loadingMore} onClick={onMore}>
-            {detail.loadingMore ? "Carregando…" : "Carregar mais"}
+            {detail.loadingMore ? "Carregando…" : detail.moreFailed ? "Tentar de novo" : "Carregar mais"}
           </button>
-          {detail.moreFailed ? <span className="acao-dica" role="alert">Não foi possível carregar mais veículos. Tente novamente.</span> : null}
+          {detail.moreFailed ? <span className="acao-dica" role="alert">Não foi possível carregar mais veículos.</span> : null}
         </div>
       ) : null}
     </section>

@@ -76,7 +76,7 @@ type Call = { readonly method: string; readonly url: string; readonly body: unkn
 let calls: Call[] = [];
 let listDispatches: (eventId: string) => Response | Promise<Response>;
 let auctioneers: () => Response;
-let lotsResponse: (eventId: string) => Response;
+let lotsResponse: (eventId: string, page: string | null) => Response;
 let action: (call: Call) => Response | Promise<Response>;
 
 function installFetch() {
@@ -93,7 +93,7 @@ function installFetch() {
     if (id && /\/lot-dispatches/.test(url)) return call.method === "GET" ? listDispatches(id) : action(call);
     if (url === "/letter-cadastros/auctioneers") return auctioneers();
     if (url === "/auction-events/summary") return json(200, AUCTION_SUMMARY);
-    if (id && /\/lots(\?|$)/.test(url)) return lotsResponse(id);
+    if (id && /\/lots(\?|$)/.test(url)) return lotsResponse(id, new URLSearchParams(url.split("?")[1]).get("page"));
     if (id) return json(200, eventDetail(id));
     if (/^\/auction-events(\?|$)/.test(url)) return json(200, { items: AUCTION_EVENTS, total: AUCTION_EVENTS.length });
     if (/^\/impound-processes\/auction-funnel/.test(url)) return json(200, AUCTION_FUNNEL);
@@ -232,7 +232,7 @@ test("T-3-VEICULOS-ERRO · a falha da lista aparece e pode ser corrigida", async
 });
 
 test("T-3-VEICULOS-CONTRATO · resposta incompleta não vira lista vazia nem parcial", async () => {
-  for (const payload of [{}, { items: [null], total: 1 }, { items: [], total: -1 }]) {
+  for (const payload of [{}, { items: [null], total: 1 }, { items: [], total: -1 }, { items: [], total: 2 }, { items: [{ id: "lot-1" }], total: 1 }]) {
     await withPage(READ, async (container) => {
       await open(container);
       const section = elements(container, (el) => el.getAttribute("aria-label") === "Veículos do leilão")[0];
@@ -242,6 +242,54 @@ test("T-3-VEICULOS-CONTRATO · resposta incompleta não vira lista vazia nem par
       await press(elements(section, (el) => el.localName === "button" && text(el) === "Tentar de novo")[0]);
       assert.match(text(section), /Fiat Uno/);
     }, () => { lotsResponse = () => json(200, payload); });
+  }
+});
+
+test("T-3-VEICULOS-PAGINA-VAZIA · total positivo exige ao menos uma linha", async () => {
+  const { adaptAuctionLotList } = await import("../src/modules/patios/auction/auction.adapter");
+  assert.throws(() => adaptAuctionLotList({ items: [], total: 2 }), /invalid_auction_lot_list/);
+});
+
+test("T-3-VEICULOS-LINHA-INCOMPLETA · ID só não forma um veículo do lote", async () => {
+  const { adaptAuctionLotList } = await import("../src/modules/patios/auction/auction.adapter");
+  assert.throws(() => adaptAuctionLotList({ items: [{ id: "lot-1" }], total: 1 }), /invalid_auction_lot_row/);
+  assert.throws(() => adaptAuctionLotList({ items: [{ id: "lot-1", status: "PLANNED" }], total: 1 }), /invalid_auction_lot_row/);
+  assert.throws(() => adaptAuctionLotList({ items: [{ id: "lot-1", process_id: "proc-10" }], total: 1 }), /invalid_auction_lot_row/);
+});
+
+test("T-3-VEICULOS-CONTROLES · total zero e linha mascarada continuam válidos", async () => {
+  const { adaptAuctionLotList } = await import("../src/modules/patios/auction/auction.adapter");
+  assert.deepEqual(adaptAuctionLotList({ items: [], total: 0 }), { items: [], total: 0 });
+  const masked = { id: "lot-2", process_id: "proc-99", status: "PLANNED", process_restricted: true, process: null };
+  const { items, total } = adaptAuctionLotList({ items: [masked], total: 1 });
+  assert.equal(total, 1);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].processRestricted, true);
+  assert.equal(items[0].plate, null);
+  assert.equal(items[0].vehicleLabel, null);
+});
+
+test("T-3-VEICULOS-CONTINUAR · página sem item novo conserva a lista e permite tentar a mesma página", async () => {
+  const [first, , last] = eventLots("evt-draft").items as unknown[];
+  for (const pageResponse of [{ items: [], total: 2 }, { items: [], total: 0 }, { items: [first], total: 2 }]) {
+    await withPage(READ, async (container) => {
+      await open(container);
+      const section = elements(container, (el) => el.getAttribute("aria-label") === "Veículos do leilão")[0];
+      assert.match(text(section), /Fiat Uno/);
+      await press(elements(section, (el) => el.localName === "button" && text(el) === "Carregar mais")[0], "Carregar mais");
+      assert.match(text(section), /Não foi possível carregar mais veículos/);
+      assert.match(text(section), /1 de 2 na lista/);
+      assert.match(text(section), /Fiat Uno/);
+
+      lotsResponse = (_id, page) => json(200, { items: page === "2" ? [last] : [first], total: 2 });
+      await press(elements(section, (el) => el.localName === "button" && text(el) === "Tentar de novo")[0], "Tentar de novo");
+      assert.deepEqual(calls.filter(({ url }) => url.includes("/lots?")).map(({ url }) => new URLSearchParams(url.split("?")[1]).get("page")), ["1", "2", "2"]);
+      assert.match(text(section), /Fiat Uno/);
+      assert.match(text(section), /Chevrolet Onix/);
+      assert.doesNotMatch(text(section), /Não foi possível carregar mais veículos|Tentar de novo|Carregar mais/);
+    }, () => {
+      lotsResponse = (_id, page) => json(200, page === "2" ? pageResponse : { items: [first], total: 2 });
+    });
   }
 });
 
