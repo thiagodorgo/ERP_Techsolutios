@@ -11,18 +11,20 @@ import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { listUserOptions, listUsersFromApi } from "../../../users/users.service";
+import type { UserOption } from "../../../users/users.types";
 import { DispatchCard } from "../components/DispatchCard";
 import { DispatchCreateForm } from "../components/DispatchCreateForm";
 import { DispatchDetailPanel, type DispatchPanel } from "../components/DispatchDetailPanel";
 import { DispatchReassignForm } from "../components/DispatchReassignForm";
 import { DispatchStatusActions } from "../components/DispatchStatusActions";
 import { DispatchTrackingPanel, isTrackableDispatch } from "../components/DispatchTrackingPanel";
-import { DispatchesFilters } from "../components/DispatchesFilters";
+import { DispatchesFilters, DispatchesListFilters } from "../components/DispatchesFilters";
 import { RemovalCallsPanel } from "../components/RemovalCallsPanel";
-import { buildInitialDispatchesFilters, calculateDispatchesSummary, filterDispatches } from "../dispatches.adapter";
-import { createDispatch, getDispatchFromApi, reassignDispatch, updateDispatchStatus } from "../dispatches.service";
-import type { DispatchDetail, DispatchListItem, DispatchesFilters as DispatchesFilterState } from "../dispatches.types";
-import { describeDispatchWriteError, groupLabel, inDispatchGroup, type DispatchGroup } from "../dispatches-view.logic";
+import { buildInitialDispatchesFilters, getDispatchPriorityLabel } from "../dispatches.adapter";
+import { createDispatch, getDispatchFromApi, listDispatchesFromApi, reassignDispatch, updateDispatchStatus } from "../dispatches.service";
+import type { DispatchDetail, DispatchesFilters as DispatchesFilterState } from "../dispatches.types";
+import { describeDispatchWriteError, groupLabel, type DispatchGroup } from "../dispatches-view.logic";
 import { useAcceptedRemovals } from "../useAcceptedRemovals";
 import { useDispatchIntentKey } from "../useDispatchIntentKey";
 import { useOperationsDispatches } from "../useOperationsDispatches";
@@ -55,14 +57,15 @@ export function OperationsDispatchesPage() {
 function DispatchesScreen() {
   const [searchParams] = useSearchParams();
   const { activeContext } = useTenantContext();
-  const { can } = usePermissions();
+  const { can, permissions } = usePermissions();
   const initialWorkOrderId = searchParams.get("workOrderId") ?? "";
   const initialOperatorUserId = searchParams.get("operatorUserId") ?? searchParams.get("operatorId") ?? "";
   const [filters, setFilters] = useState<DispatchesFilterState>(() => buildInitialDispatchesFilters(searchParams));
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
   const [group, setGroup] = useState<DispatchGroup>("all");
-  const [showFilters, setShowFilters] = useState(Boolean(filters.search || filters.operatorUserId));
+  const [showFilters, setShowFilters] = useState(false);
+  const [userOptions, setUserOptions] = useState<readonly UserOption[]>([]);
   const [showCreate, setShowCreate] = useState(Boolean(initialWorkOrderId && initialOperatorUserId));
   const [openId, setOpenId] = useState<string | null>(() => searchParams.get("dispatchId"));
   const [panel, setPanel] = useState<DispatchPanel | null>(null);
@@ -72,8 +75,8 @@ function DispatchesScreen() {
   // B-O6R-09 — a chave de repetição por intenção da criação: a nova tentativa depois de um erro reusa a mesma.
   const dispatchIntent = useDispatchIntentKey();
   const callIntent = useDispatchIntentKey();
-  const { items, allItems, pagination, context, loading, denied, failed, stale, lastUpdatedAt, refresh } =
-    useOperationsDispatches(filters, pageSize, (page - 1) * pageSize);
+  const { items, summary, pagination, context, loading, denied, failed, stale, lastUpdatedAt, refresh } =
+    useOperationsDispatches(filters, group, pageSize, (page - 1) * pageSize);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
@@ -82,56 +85,85 @@ function DispatchesScreen() {
   const calls = useAcceptedRemovals(canSeeCalls && !denied);
 
   const known = lastUpdatedAt !== null && !denied;
-  const counts = useMemo(() => {
-    const summary = calculateDispatchesSummary(allItems);
-    return { ...summary, all: summary.total };
-  }, [allItems]);
-  const operatorOptions = useMemo(() => {
-    const options = new Map<string, string>();
-    for (const item of allItems) {
-      if (item.operatorName) options.set(item.operatorUserId, item.operatorName);
-    }
-    return [...options].sort((a, b) => a[1].localeCompare(b[1], "pt-BR"));
-  }, [allItems]);
-  const visible = items.filter((item) => inDispatchGroup(item, group));
-  const paginated = pagination.total > pagination.limit;
+  const counts = summary && { ...summary, all: summary.total };
+  const canReadPriority = permissions.includes("work_orders:read");
+  const canReadUsers = permissions.includes("users.read");
+  useEffect(() => {
+    if (!showFilters || !canReadUsers || denied) return;
+    let active = true;
+    void listUserOptions(context).then((result) => {
+      if (active) setUserOptions(result.items);
+    });
+    return () => { active = false; };
+  }, [showFilters, canReadUsers, denied, context]);
+  const operatorOptions = useMemo(
+    () => canReadUsers ? [...userOptions].sort((a, b) => a.name.localeCompare(b.name, "pt-BR")) : [],
+    [canReadUsers, userOptions],
+  );
   const displayedPage = 1 + Math.floor(pagination.offset / pagination.limit);
   const totalPages = Math.max(1, Math.ceil(pagination.total / pagination.limit));
 
-  function changePage(next: number) {
+  const changePage = useCallback((next: number) => {
     setPage(next);
     setOpenId(null);
     setPanel(null);
     setWriteError(null);
-  }
+  }, []);
+
+  useEffect(() => {
+    if (!loading && known && page > totalPages) changePage(totalPages);
+  }, [loading, known, page, totalPages, changePage]);
 
   function changeFilters(next: DispatchesFilterState) {
     setFilters(next);
     changePage(1);
   }
 
+  function changeGroup(next: DispatchGroup) {
+    setGroup(next);
+    changePage(1);
+  }
+
   const paletteScope = useRef<symbol | null>(null);
   const canSearch = can("field_dispatch:read") && !denied;
+  const paletteSource = useCallback(async (term: string) => {
+    const scope = paletteScope.current;
+    if (!scope) return [];
+    const [result, people] = await Promise.all([
+      listDispatchesFromApi(context, { search: term }, { pagination: { limit: 8, offset: 0 }, enrich: false }),
+      canReadUsers ? listUsersFromApi(context, { search: term, limit: 8 }) : undefined,
+    ]);
+    if (paletteScope.current !== scope) return [];
+    const apply = (query: DispatchesFilterState, id: string | null) => {
+      if (paletteScope.current !== scope) return;
+      setGroup("all");
+      setFilters(query);
+      setPage(1);
+      setOpenId(id);
+      setPanel(null);
+      setWriteError(null);
+    };
+    const findTerm = { ...NO_FILTERS, search: term };
+    const matches = result.items.map((item) => ({
+      id: item.id,
+      label: [item.workOrderCode ?? item.workOrderTitle ?? "Despacho", item.operatorName].filter(Boolean).join(" · "),
+      open: () => apply(findTerm, item.id),
+    }));
+    const byOperator = people?.items.filter((person) => person.name.toLowerCase().includes(term.toLowerCase())).map((person) => ({
+      id: "despachos-operador-" + person.id,
+      label: "Despachos de " + person.name,
+      open: () => apply({ ...NO_FILTERS, operatorUserId: person.id }, null),
+    })) ?? [];
+    return result.source === "fallback" ? [] : [
+      { id: "despachos-buscar", label: "Buscar “" + term + "” em Despachos", open: () => apply(findTerm, null) },
+      ...matches,
+      ...byOperator,
+    ];
+  }, [context, canReadUsers]);
   useEffect(() => {
     paletteScope.current = canSearch ? Symbol() : null;
     return () => { paletteScope.current = null; };
-  }, [canSearch, allItems]);
-  const paletteSource = useCallback((term: string) => {
-    const scope = paletteScope.current;
-    if (!scope) return [];
-    return filterDispatches(allItems, { ...NO_FILTERS, search: term }).map((item: DispatchListItem) => ({
-      id: item.id,
-      label: [item.workOrderCode ?? item.workOrderTitle ?? "Despacho", item.operatorName].filter(Boolean).join(" · "),
-      open: () => {
-        if (paletteScope.current !== scope) return;
-        setGroup("all");
-        setFilters((previous) => ({ ...previous, search: "", priority: "all" }));
-        setOpenId(item.id);
-        setPanel(null);
-        setWriteError(null);
-      },
-    }));
-  }, [allItems]);
+  }, [canSearch, paletteSource]);
   usePaletteSource(canSearch ? paletteSource : null);
   const activeFilters = [filters.search, filters.operatorUserId, filters.status !== "all", filters.priority !== "all"].filter(Boolean).length;
   const canCreate = can("field_dispatch:create") && !denied;
@@ -142,7 +174,7 @@ function DispatchesScreen() {
   const canTrack = can("field_dispatch:read") && can("field_location:read");
 
   // O detalhe é relido ao abrir e sempre que o despacho aberto muda no servidor (`updatedAt` da lista).
-  const openItem = denied ? undefined : allItems.find((item) => item.id === openId);
+  const openItem = denied ? undefined : items.find((item) => item.id === openId);
   const openKey = openItem ? `${openItem.id}|${openItem.updatedAt ?? ""}` : null;
   useEffect(() => {
     const id = openKey?.split("|")[0];
@@ -258,7 +290,7 @@ function DispatchesScreen() {
       ) : (
         <>
           <div className="pat-kpi-row pat-kpi-row--4" aria-live="polite">
-            {CARDS.map((card) => {
+            {CARDS.filter((card) => card.group !== "urgent" || canReadPriority).map((card) => {
               const pressed = group === card.group;
               return (
                 <KpiStatCard
@@ -266,13 +298,13 @@ function DispatchesScreen() {
                   icon={card.icon}
                   iconColor={card.color}
                   iconBg={tint(card.color)}
-                  value={known ? counts[card.group] : "—"}
+                  value={counts?.[card.group] ?? "—"}
                   label={groupLabel(card.group)}
-                  hint={paginated ? `Nesta página · ${card.hint}` : card.hint}
+                  hint={card.hint}
                   tag={pressed ? PRESSED.tag : undefined}
                   border={pressed ? PRESSED.border : undefined}
                   pressed={pressed}
-                  onClick={() => setGroup(pressed ? "all" : card.group)}
+                  onClick={() => changeGroup(pressed ? "all" : card.group)}
                 />
               );
             })}
@@ -282,9 +314,7 @@ function DispatchesScreen() {
             <DispatchesFilters
               filters={filters}
               operatorOptions={operatorOptions}
-              group={group}
-              counts={known ? counts : null}
-              onGroup={setGroup}
+              canReadPriority={canReadPriority}
               onChange={changeFilters}
               onClear={clearFilters}
             />
@@ -323,10 +353,29 @@ function DispatchesScreen() {
             />
           ) : null}
 
-          <FilterChip label={group === "all" ? null : groupLabel(group)} onClear={() => setGroup("all")} />
+          <DispatchesListFilters
+            status={filters.status}
+            group={group}
+            counts={counts}
+            canReadPriority={canReadPriority}
+            onGroup={changeGroup}
+            onStatus={(status) => changeFilters({ ...filters, status })}
+          />
+          <FilterChip label={group === "all" ? null : groupLabel(group)} onClear={() => changeGroup("all")} />
+          <FilterChip label={filters.search || null} clearLabel="Limpar busca" onClear={() => changeFilters({ ...filters, search: "" })} />
+          <FilterChip
+            label={filters.priority === "all" ? null : getDispatchPriorityLabel(filters.priority)}
+            clearLabel="Limpar prioridade"
+            onClear={() => changeFilters({ ...filters, priority: "all" })}
+          />
+          <FilterChip
+            label={filters.operatorUserId ? operatorOptions.find((option) => option.id === filters.operatorUserId)?.name ?? "Operador selecionado" : null}
+            clearLabel="Limpar operador"
+            onClear={() => changeFilters({ ...filters, operatorUserId: "" })}
+          />
           <FilterChip label={filters.workOrderId ? "ordem de serviço escolhida" : null} onClear={() => changeFilters({ ...filters, workOrderId: undefined })} />
 
-          {!known && loading ? (
+          {loading ? (
             <div role="status" aria-label="Carregando os despachos" style={{ display: "grid", gap: "var(--space-12)" }}>
               {[0, 1, 2].map((index) => (
                 <div key={index} className="pat-skel" style={{ height: 138, borderRadius: 12 }} />
@@ -339,7 +388,7 @@ function DispatchesScreen() {
               detail="A consulta falhou. Tente de novo em instantes."
               actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
             />
-          ) : visible.length === 0 ? (
+          ) : items.length === 0 ? (
             <StatePanel
               tone="empty"
               title="Nenhum despacho encontrado"
@@ -352,7 +401,7 @@ function DispatchesScreen() {
             />
           ) : (
             <section aria-label="Lista de despachos" style={{ display: "grid", gap: 13 }}>
-              {visible.map((item) => (
+              {items.map((item) => (
                 <DispatchCard key={item.id} item={item} open={item.id === openId} onToggle={() => toggleDispatch(item.id)}>
                   {item.id === openId ? (
                     <DispatchDetailPanel
@@ -412,8 +461,8 @@ function DispatchesScreen() {
               pageSizeOptions={PAGE_SIZES}
               total={pagination.total}
               totalPages={totalPages}
-              pageStart={allItems.length === 0 ? 0 : pagination.offset + 1}
-              pageEnd={pagination.offset + allItems.length}
+              pageStart={items.length === 0 ? 0 : pagination.offset + 1}
+              pageEnd={pagination.offset + items.length}
               onPageChange={changePage}
               onPageSizeChange={(size) => { setPageSize(size); changePage(1); }}
             />

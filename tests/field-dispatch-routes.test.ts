@@ -133,6 +133,48 @@ test("field dispatch routes block cross-tenant data and require cancel permissio
   });
 });
 
+test("despachos: busca, prioridade, grupo e operador filtram antes da paginação", async () => {
+  await withFieldDispatchApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, seed.managerA, "manager");
+    const dispatches = "/api/v1/operations/dispatches";
+    async function createDispatch(title: string, priority: string, operatorUserId: string) {
+      const order = await requestJson(baseUrl, "/api/v1/work-orders", {
+        method: "POST", headers, body: { title, priority, service_details: { is_vehicle: false } },
+      });
+      assert.equal(order.status, 201);
+      const dispatch = await requestJson(baseUrl, dispatches, {
+        method: "POST", headers, body: { workOrderId: order.body.data.id, operatorUserId },
+      });
+      assert.equal(dispatch.status, 201);
+      return dispatch.body.data.id;
+    }
+
+    const older = await createDispatch("Remoção da Rua do Mercado", "urgent", seed.operatorA2.id);
+    await createDispatch("Remoção da Avenida Central", "medium", seed.operatorA.id);
+    async function list(query: string) {
+      const response = await requestJson(baseUrl, `${dispatches}?limit=1&${query}`, { headers });
+      assert.equal(response.status, 200);
+      return response.body;
+    }
+
+    const result = await list("search=Mercado");
+    assert.equal(result.pagination.total, 1);
+    assert.equal(result.items[0]?.id, older);
+    for (const query of ["priority=urgent", "group=urgent", `operatorUserId=${seed.operatorA2.id}`]) {
+      const filtered = await list(query);
+      assert.equal(filtered.pagination.total, 1, query);
+      assert.equal(filtered.items[0]?.id, older, query);
+    }
+    const empty = await list("group=completed&includeSummary=true");
+    assert.equal(empty.pagination.total, 0);
+    assert.deepEqual(empty.items, []);
+    assert.equal(empty.summary?.assigned, 2);
+    assert.equal(empty.summary?.urgent, 1);
+    const intersection = await list("group=assigned&priority=medium&status=completed");
+    assert.equal(intersection.pagination.total, 0);
+  });
+});
+
 type SeedData = {
   readonly tenantA: Tenant;
   readonly tenantB: Tenant;

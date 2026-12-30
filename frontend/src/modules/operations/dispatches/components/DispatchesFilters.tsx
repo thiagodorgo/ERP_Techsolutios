@@ -2,28 +2,22 @@ import { getDispatchPriorityLabel, getDispatchStatusLabel } from "../dispatches.
 import { DISPATCH_PRIORITIES, DISPATCH_STATUSES, type DispatchesFilters as DispatchesFilterState } from "../dispatches.types";
 import { DISPATCH_GROUPS, type DispatchGroup } from "../dispatches-view.logic";
 
-export function DispatchesFilters({
-  filters,
-  operatorOptions,
-  group,
-  counts,
-  onGroup,
-  onChange,
-  onClear,
+type OperatorOption = { readonly id: string; readonly name: string };
+
+export function DispatchesListFilters({
+  status, group, counts, canReadPriority, onGroup, onStatus,
 }: {
-  readonly filters: DispatchesFilterState;
-  readonly operatorOptions: readonly (readonly [id: string, name: string])[];
+  readonly status: DispatchesFilterState["status"];
   readonly group: DispatchGroup;
-  /** `null` = sem número conhecido (carregando ou erro). */
-  readonly counts: Readonly<Record<DispatchGroup, number>> | null;
+  readonly counts?: Readonly<Record<DispatchGroup, number>>;
+  readonly canReadPriority: boolean;
   readonly onGroup: (group: DispatchGroup) => void;
-  readonly onChange: (filters: DispatchesFilterState) => void;
-  readonly onClear: () => void;
+  readonly onStatus: (status: DispatchesFilterState["status"]) => void;
 }) {
   return (
-    <section id="despachos-filtros" className="pat-filter-card" aria-label="Filtros dos despachos">
-      <div className="pat-os-tabs" role="group" aria-label="Grupo de situação" style={{ flexWrap: "wrap", marginBottom: "var(--space-12)" }}>
-        {DISPATCH_GROUPS.map((entry) => (
+    <div className="pat-filter-card">
+      <div className="pat-os-tabs" role="group" aria-label="Grupo de situação" style={{ flexWrap: "wrap" }}>
+        {DISPATCH_GROUPS.filter((entry) => entry.key !== "urgent" || canReadPriority).map((entry) => (
           <button
             key={entry.key}
             type="button"
@@ -31,41 +25,74 @@ export function DispatchesFilters({
             aria-pressed={group === entry.key}
             onClick={() => onGroup(entry.key)}
           >
-            {`${entry.label} · ${counts ? counts[entry.key] : "—"}`}
+            {entry.label} · {counts?.[entry.key] ?? "—"}
           </button>
         ))}
       </div>
-      <div className="pat-filter-grid">
-        <div className="pat-filter-field">
-          <label htmlFor="despachos-situacao">Situação</label>
-          <select id="despachos-situacao" value={filters.status} onChange={(event) => onChange({ ...filters, status: event.target.value as DispatchesFilterState["status"] })}>
-            <option value="all">Todas</option>
-            {DISPATCH_STATUSES.map((status) => (
-              <option key={status} value={status}>{getDispatchStatusLabel(status)}</option>
-            ))}
-          </select>
-        </div>
-        <div className="pat-filter-field">
-          <label htmlFor="despachos-prioridade">Prioridade</label>
-          <select id="despachos-prioridade" value={filters.priority} onChange={(event) => onChange({ ...filters, priority: event.target.value as DispatchesFilterState["priority"] })}>
-            <option value="all">Todas</option>
-            {DISPATCH_PRIORITIES.map((priority) => (
-              <option key={priority} value={priority}>{getDispatchPriorityLabel(priority)}</option>
-            ))}
-          </select>
-        </div>
-        <div className="pat-filter-field">
-          <label htmlFor="despachos-operador">Operador</label>
-          <select id="despachos-operador" value={filters.operatorUserId} onChange={(event) => onChange({ ...filters, operatorUserId: event.target.value })}>
-            <option value="">Todos</option>
-            {filters.operatorUserId && !operatorOptions.some(([id]) => id === filters.operatorUserId) ? (
-              <option value={filters.operatorUserId}>Operador selecionado</option>
-            ) : null}
-            {operatorOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-          </select>
-        </div>
-        <button type="button" className="pat-btn" onClick={onClear}>Limpar</button>
+      <div className="pat-filter-field">
+        <label htmlFor="despachos-situacao">Situação</label>
+        <select id="despachos-situacao" value={status} onChange={(event) => onStatus(event.target.value as DispatchesFilterState["status"])}>
+          <option value="all">Todas</option>
+          {DISPATCH_STATUSES.map((entry) => <option key={entry} value={entry}>{getDispatchStatusLabel(entry)}</option>)}
+        </select>
       </div>
-    </section>
+    </div>
+  );
+}
+
+export function DispatchesFilters({
+  filters, operatorOptions, canReadPriority, onChange, onClear,
+}: {
+  readonly filters: DispatchesFilterState;
+  readonly operatorOptions: readonly OperatorOption[];
+  readonly canReadPriority: boolean;
+  readonly onChange: (filters: DispatchesFilterState) => void;
+  readonly onClear: () => void;
+}) {
+  return (
+    <form
+      id="despachos-filtros"
+      className="pat-filter-card"
+      aria-label="Filtros dos despachos"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const code = new FormData(event.currentTarget).get("operatorCode");
+        onChange({ ...filters, operatorUserId: typeof code === "string" ? code.trim() : "" });
+      }}
+    >
+      <div className="pat-filter-grid">
+        {canReadPriority ? (
+          <div className="pat-filter-field">
+            <label htmlFor="despachos-prioridade">Prioridade</label>
+            <select id="despachos-prioridade" value={filters.priority} onChange={(event) => onChange({ ...filters, priority: event.target.value as DispatchesFilterState["priority"] })}>
+              <option value="all">Todas</option>
+              {DISPATCH_PRIORITIES.map((priority) => (
+                <option key={priority} value={priority}>{getDispatchPriorityLabel(priority)}</option>
+              ))}
+            </select>
+          </div>
+        ) : null}
+        {operatorOptions.length > 0 ? (
+          <div className="pat-filter-field">
+            <label htmlFor="despachos-operador">Operador</label>
+            <select id="despachos-operador" value={filters.operatorUserId} onChange={(event) => onChange({ ...filters, operatorUserId: event.target.value })}>
+              <option value="">Todos</option>
+              {filters.operatorUserId && !operatorOptions.some((option) => option.id === filters.operatorUserId) ? (
+                <option value={filters.operatorUserId}>Operador selecionado</option>
+              ) : null}
+              {operatorOptions.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </div>
+        ) : null}
+        <div className="pat-filter-field">
+          <label htmlFor="despachos-operador-codigo">Código do operador</label>
+          <input key={filters.operatorUserId} id="despachos-operador-codigo" name="operatorCode" defaultValue={filters.operatorUserId} />
+        </div>
+        <div className="pat-ab-detail-actions">
+          <button type="submit" className="pat-btn pat-btn--primary">Aplicar código</button>
+          <button type="button" className="pat-btn" onClick={onClear}>Limpar</button>
+        </div>
+      </div>
+    </form>
   );
 }

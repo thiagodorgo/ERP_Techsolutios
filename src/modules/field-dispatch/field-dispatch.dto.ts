@@ -33,6 +33,11 @@ export function toFieldDispatchListDto(result: ListFieldDispatchesResult, names?
     items: result.items.map((dispatch) => ({
       id: dispatch.id,
       workOrderId: dispatch.workOrderId,
+      ...(dispatch.workOrder ? {
+        workOrderCode: dispatch.workOrder.code,
+        workOrderTitle: dispatch.workOrder.title,
+        priority: dispatch.workOrder.priority,
+      } : {}),
       operatorUserId: dispatch.operatorUserId,
       operatorName: names?.get(dispatch.operatorUserId) ?? null,
       towVehicleId: dispatch.towVehicleId,
@@ -42,6 +47,7 @@ export function toFieldDispatchListDto(result: ListFieldDispatchesResult, names?
       createdAt: dispatch.createdAt.toISOString(),
       updatedAt: dispatch.updatedAt.toISOString(),
     })),
+    ...(result.summary ? { summary: result.summary } : {}),
     pagination: {
       limit: result.limit,
       offset: result.offset,

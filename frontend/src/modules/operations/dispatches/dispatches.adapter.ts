@@ -42,6 +42,7 @@ export function adaptDispatchesResponse(response: unknown, source: DispatchesDat
   return {
     items,
     pagination: adaptPagination(payload, items.length),
+    summary: adaptSummary(payload?.summary),
     source,
     fallbackReason,
   };
@@ -227,6 +228,20 @@ function adaptDispatchEvent(input: unknown): DispatchEvent | null {
     metadata: readRecord(item.metadata) ?? null,
     createdAt,
   };
+}
+
+function adaptSummary(value: unknown): DispatchesSummary | undefined {
+  const summary = readRecord(value);
+  const total = readNumber(summary, ["total"]);
+  const assigned = readNumber(summary, ["assigned"]);
+  const inRoute = readNumber(summary, ["inRoute"]);
+  const inService = readNumber(summary, ["inService"]);
+  const completed = readNumber(summary, ["completed"]);
+  const cancelled = readNumber(summary, ["cancelled"]);
+  const urgent = readNumber(summary, ["urgent"]);
+  if (total === undefined || assigned === undefined || inRoute === undefined || inService === undefined
+    || completed === undefined || cancelled === undefined || urgent === undefined) return undefined;
+  return { total, assigned, inRoute, inService, completed, cancelled, urgent };
 }
 
 function adaptPagination(payload: Record<string, unknown> | undefined, fallbackTotal: number): DispatchPagination {
