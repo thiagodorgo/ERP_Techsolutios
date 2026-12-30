@@ -66,9 +66,9 @@ const ENTRADAS_G = Object.entries(INSTANTANEO)
   .sort((a, b) => a.chave.localeCompare(b.chave));
 
 // 24 vias anteriores, a decisão do técnico e a etapa offline do despacho; a via da justificativa de
-// coleta/entrega (d15colsrv) junta-se a elas: 27 vias.
-test("laço G — o instantâneo tem as 27 vias de escopo (incluindo decisão e etapa offline do despacho) nas três classes (nunca vazio, nunca a menos)", () => {
-  assert.equal(ENTRADAS_G.length, 27, ENTRADAS_G.map((e) => e.chave).join("\n"));
+// coleta/entrega (d15colsrv) e a assinatura da ciência da vistoria juntam-se a elas: 28 vias.
+test("laço G — o instantâneo tem as 28 vias de escopo (incluindo decisão e etapa offline do despacho) nas três classes (nunca vazio, nunca a menos)", () => {
+  assert.equal(ENTRADAS_G.length, 28, ENTRADAS_G.map((e) => e.chave).join("\n"));
   for (const classe of CLASSES_07CB1) {
     assert.ok(ENTRADAS_G.some((e) => e.classe === classe), `nenhuma entrada ${classe}`);
   }
@@ -376,7 +376,7 @@ test("S-ORDEM — o escopo vem ANTES do parse no REST de vistoria (corpo inváli
     const { seed } = ctx;
     const s = await ctx.semente(seed.tecnicoA);
     const hB = ctx.h(seed.tecnicoB, "field_technician");
-    for (const sufixo of ["", "/attachments", "/markers", "/divergence", "/acknowledgement"]) {
+    for (const sufixo of ["", "/attachments", "/markers", "/divergence", "/acknowledgement", "/acknowledgement-signature"]) {
       const r = await ctx.req(`/api/v1/mobile/checklist-runs/${s.runId}${sufixo}`, {
         method: sufixo === "" ? "PATCH" : "POST",
         headers: hB,

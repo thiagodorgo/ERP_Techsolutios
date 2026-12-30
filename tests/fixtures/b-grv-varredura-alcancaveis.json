@@ -295,6 +295,7 @@
     "POST /api/v1/mobile/checklist-runs/:runId/complete",
     "POST /api/v1/mobile/checklist-runs/:runId/markers",
     "POST /api/v1/mobile/location-consent/revoke",
+    "POST /api/v1/mobile/sync/inventory-actions",
     "POST /api/v1/notifications/:notificationId/archive",
     "POST /api/v1/notifications/:notificationId/read",
     "POST /api/v1/notifications/fleet-alerts/run",
