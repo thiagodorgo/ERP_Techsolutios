@@ -182,7 +182,7 @@ export function TabelasValoresPage() {
     {
       key: "validity",
       header: "Vigência",
-      width: 170,
+      width: narrow ? "32%" : 170,
       sortable: true,
       tabular: true,
       sortValue: (table) => table.validFrom ?? "",
@@ -191,7 +191,7 @@ export function TabelasValoresPage() {
     {
       key: "status",
       header: "Status",
-      width: 112,
+      width: narrow ? "22%" : 112,
       sortable: true,
       sortValue: (table) => getPriceTableStatusLabel(table.status),
       render: (table) => <Chip tone={getPriceTableStatusTone(table.status)}>{getPriceTableStatusLabel(table.status)}</Chip>,
@@ -214,7 +214,7 @@ export function TabelasValoresPage() {
     {
       key: "isActive",
       header: "Ativa",
-      width: 90,
+      width: narrow ? "17%" : 90,
       sortable: true,
       sortValue: (table) => getPriceTableActiveLabel(table.isActive),
       render: (table) => <Chip tone={getPriceTableActiveTone(table.isActive)}>{getPriceTableActiveLabel(table.isActive)}</Chip>,
