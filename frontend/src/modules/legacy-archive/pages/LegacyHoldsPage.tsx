@@ -246,7 +246,7 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
           <div className="legacy-holds-toolbar">
             <div className="pat-os-tabs" role="group" aria-label="Origem da pendência">
               {SOURCES.map(({ key, label }) => (
-                <button type="button" key={key} className="pat-os-tab" aria-pressed={source === key}
+                <button type="button" key={key} className={source === key ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"} aria-pressed={source === key}
                   onClick={() => { setSource(key); setExpandedId(null); }}>
                   {label}
                 </button>
