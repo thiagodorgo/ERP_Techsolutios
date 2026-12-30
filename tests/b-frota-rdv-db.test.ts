@@ -347,7 +347,9 @@ if (!connectionString) {
     const before = await h.footprint(t.tenantId);
     const sendChange = (changes: Partial<typeof payload>, service = h.service) =>
       h.sync(t.tech, [h.itemAction(randomUUID(), reportId, { ...payload, ...changes })], service);
-    await assert.rejects(() => sendChange({ vehicleId: other.vehicleId }), (error: unknown) => isDomainError(error, 404, "not_found"));
+    for (const service of [h.service, h.adminService]) {
+      await assert.rejects(() => sendChange({ vehicleId: other.vehicleId }, service), (error: unknown) => isDomainError(error, 404, "not_found"));
+    }
     await assert.rejects(() => sendChange({ odometerKm: "899" }), (error: unknown) => isDomainError(error, 422, "odometer_regressive"));
     await assert.rejects(() => sendChange({}, h.faultyService("completeMobileActionReceipt")), /falha injetada/);
     assert.deepEqual(await h.footprint(t.tenantId), before);
