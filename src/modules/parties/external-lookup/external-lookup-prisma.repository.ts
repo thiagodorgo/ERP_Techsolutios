@@ -21,6 +21,8 @@ const VEHICLE_CONTEXT_SELECT = { id: true, vehicle_plate: true, yard_id: true, p
 // generoso deixa a serialização decidir; deadlock (40P01) continua caindo na hora, pelo deadlock_timeout do
 // Postgres, independente deste número. Não há lock_timeout local: estourar a trava NÃO é o desfecho esperado.
 const GUARDED_WRITE_TRANSACTION: { readonly maxWait: number; readonly timeout: number } = { maxWait: 60_000, timeout: 120_000 };
+// A reserva acontece ANTES da consulta paga, com a pessoa esperando na tela: nada foi gasto ainda, então o prazo é curto.
+const RESERVE_TRANSACTION: { readonly maxWait: number; readonly timeout: number } = { maxWait: 10_000, timeout: 30_000 };
 
 export class PrismaExternalLookupRepository implements ExternalLookupRepository, ExternalVehicleLookupRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -93,7 +95,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
         RETURNING id::text
       `;
       return { id: reservation!.id, remaining: dailyLimit - used - 1, usageDate };
-    }, GUARDED_WRITE_TRANSACTION); } catch (error) {
+    }, RESERVE_TRANSACTION); } catch (error) {
       if (clientActionId && error instanceof Error && error.message.includes("external_lookup_reservations_client_action_key")) {
         throw new ExternalLookupError(409, "EXTERNAL_LOOKUP_DUPLICATE_ACTION", "duplicate_client_action_id", "The action was already used.");
       }
