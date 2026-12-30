@@ -268,7 +268,7 @@ test("T-15 · CA-13: bloco Sem autorização usa o total do servidor e o filtro 
     assert.match(text(blockOf(page.container, "Sem autorização")!), /130\s*Sem autorização/, "o bloco mostra os 130, não os 100 carregados");
     assert.ok(server.listCalls().some((c) => c.url.includes("authorization=none") && c.url.includes("limit=100")), "o endereço abre a lista já filtrada no servidor");
     assert.equal(propsOf(blockOf(page.container, "Sem autorização")!)["aria-pressed"], true);
-    assert.match(text(page.container), /100 registro\(s\)/, "a janela carregada é a de 100 (a lista pagina no cliente)");
+    assert.match(text(page.container), /100 registros/, "a janela carregada é a de 100 (a lista pagina no cliente)");
   } finally {
     await page.unmount();
   }

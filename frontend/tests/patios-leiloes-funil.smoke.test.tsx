@@ -149,11 +149,11 @@ async function renderPanel(permissions: readonly string[]): Promise<string> {
 }
 
 // ── Leilões /patios/leiloes (B-LEG-M06-01 01c) — cabeçalho padrão + aba "Veículos no funil" ─────────────────────────
-test("leilões: cabeçalho + subtítulo + Filtrar + as 6 etapas do funil (PageHeader, funil vivo)", async () => {
+test("leilões: cabeçalho + subtítulo + busca lateral + as 6 etapas do funil (PageHeader, funil vivo)", async () => {
   const html = await renderLeiloes(["impound:read"], "/patios/leiloes?aba=veiculos");
   assert.match(html, /Leilões/);
   assert.match(html, /Os leilões da organização/);
-  assert.match(html, /Filtrar/);
+  assert.doesNotMatch(html, /leiloes-filtros/, "a busca do funil fica na barra lateral, sem cartão de filtro");
   // As 6 etapas do funil (estáticas; a contagem vem do servidor, "—" sem dado).
   assert.match(html, /Elegíveis/);
   assert.match(html, /Em preparação/);
