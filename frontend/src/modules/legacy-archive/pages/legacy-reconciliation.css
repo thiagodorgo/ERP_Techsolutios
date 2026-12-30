@@ -1,0 +1,48 @@
+.conciliacao-carga .conciliacao-carga__indicadores {
+  max-width: none;
+}
+
+.conciliacao-carga__grafico {
+  padding: 12px 16px;
+}
+
+.conciliacao-carga__grafico h2,
+.conciliacao-carga__titulo-valores {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 14px;
+}
+
+.conciliacao-carga__grafico h2 {
+  margin-bottom: 6px;
+}
+
+.conciliacao-carga__titulo-valores {
+  padding: 12px 16px;
+}
+
+.conciliacao-carga .conciliacao-carga__barra {
+  flex-wrap: wrap;
+}
+
+.conciliacao-carga__barra .pat-os-tabs {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.conciliacao-carga__tabela {
+  overflow-x: auto;
+}
+
+.conciliacao-carga__tabela .pat-ab-table {
+  min-width: 410px;
+  table-layout: auto;
+}
+
+.conciliacao-carga__tabela .pat-ab-table thead th {
+  letter-spacing: normal;
+}
+
+.conciliacao-carga .pat-page-header__actions a {
+  text-decoration: none;
+}

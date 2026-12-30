@@ -1,15 +1,17 @@
-import { AlertTriangle, ClipboardCheck, Files } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
+import { ProportionBars } from "../../../components/charts";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
-import { DetailProp, FilterChip, KpiStatCard, PageHeader, StatePanel, StatePanelAction } from "../../../components/patterns";
-import { Badge, Skeleton } from "../../../components/ui";
+import { DetailProp, KpiStatCard, PageHeader, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
+import { Skeleton } from "../../../components/ui";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { formatErpInstant } from "../legacy-archive.labels";
 import {
   LEGACY_RECONCILIATION_PERMISSIONS, type LegacyReconciliationReport, type MoneyComparison,
 } from "../legacy-reconciliation.service";
 import { useLegacyReconciliation } from "../useLegacyReconciliation";
+import "./legacy-reconciliation.css";
 
 const REASONS: Readonly<Record<string, string>> = {
   par_incompleto: "Faltam vínculos comprovados no sistema antigo",
@@ -45,34 +47,36 @@ type ReportRow = {
   readonly category: "comparison" | "retention";
   readonly pending: number;
   readonly detail: string;
+  readonly total?: number;
 };
 
 function compareSection(id: string, label: string, items: readonly { missingEvidence: boolean; differences: number }[]): ReportRow {
   const missing = items.filter(({ missingEvidence }) => missingEvidence).length;
   const different = items.filter(({ missingEvidence, differences }) => !missingEvidence && differences > 0).length;
   return {
-    id, label, category: "comparison", pending: missing + different,
+    id, label, category: "comparison", pending: missing + different, total: items.length,
     detail: `${items.length} no inventário · ${missing} sem evidência suficiente · ${different} com diferenças`,
   };
 }
 
 const COLUMNS: DenseColumn<ReportRow>[] = [
-  { key: "label", header: "O que foi conferido", render: (row) => <strong>{row.label}</strong> },
+  { key: "label", header: "O que foi conferido", render: (row) => row.label },
   {
     key: "status", header: "Situação", width: 115, render: (row) => (
-      <Badge tone={row.pending > 0 ? "warning" : "success"}>
-        {row.category === "retention" ? "Retido" : row.pending > 0 ? "A conferir" : "Conferido"}
-      </Badge>
+      <StatusPill sm
+        label={row.category === "retention" ? "Retido" : row.pending > 0 ? "A conferir" : "Conferido"}
+        bg={row.pending > 0 ? "var(--tela-aviso-fundo)" : "var(--tela-sucesso-fundo-2)"}
+        fg={row.pending > 0 ? "var(--tela-aviso)" : "var(--color-status-success)"} />
     ),
   },
   { key: "count", header: "Pendências", width: 104, align: "right", tabular: true, render: (row) => row.pending.toLocaleString("pt-BR") },
 ];
 
-function formatCents(text: string): string {
-  if (!/^-?\d+$/.test(text)) return "—";
+function formatCents(text: string, currency: string): string {
+  if (!currency || !/^-?\d+$/.test(text)) return "—";
   const cents = BigInt(text);
   const absolute = cents < 0n ? -cents : cents;
-  return `${cents < 0n ? "−" : ""}${(absolute / 100n).toLocaleString("pt-BR")},${(absolute % 100n).toString().padStart(2, "0")}`;
+  return `${cents < 0n ? "−" : ""}${currency === "BRL" ? "R$" : currency} ${(absolute / 100n).toLocaleString("pt-BR")},${(absolute % 100n).toString().padStart(2, "0")}`;
 }
 
 const STATUS_LABELS: Readonly<Record<string, string>> = {
@@ -80,32 +84,37 @@ const STATUS_LABELS: Readonly<Record<string, string>> = {
   in_dispute: "Em disputa", cancelled: "Cancelado",
 };
 
-function moneyGroup(group: string) {
+function moneyGroup(group: string): { label: string; currency: string } {
+  const unknownGroup = { label: "Valores a conferir", currency: "" };
   try {
     const parts: unknown = JSON.parse(group);
-    if (!Array.isArray(parts) || parts.length !== 5) return "Valores a conferir";
+    if (!Array.isArray(parts) || parts.length !== 5) return unknownGroup;
     const [, month, status, currency, effect] = parts;
     const period = typeof month === "string" && /^\d{4}-\d{2}$/.test(month) ? month.slice(5) + "/" + month.slice(0, 4) : "Período a conferir";
     const state = typeof status === "string" && Object.hasOwn(STATUS_LABELS, status) ? STATUS_LABELS[status] : "Situação a conferir";
-    return [period, effect === "settlement" ? "Baixa" : "Título", state, currency === "BRL" ? "R$" : "Outra moeda"].join(" · ");
+    return { label: [period, effect === "settlement" ? "Baixa" : "Título", state].join(" · "),
+      currency: typeof currency === "string" && /^[A-Z]{3}$/.test(currency) ? currency : "" };
   } catch {
-    return "Valores a conferir";
+    return unknownGroup;
   }
 }
 
 const MONEY_COLUMNS: DenseColumn<MoneyComparison>[] = [
-  { key: "group", header: "Período e situação", render: ({ group }) => moneyGroup(group) },
-  { key: "source", header: "Sistema antigo", align: "right", tabular: true, render: ({ sourceCents }) => formatCents(sourceCents) },
-  { key: "target", header: "Neste sistema", align: "right", tabular: true, render: ({ targetCents }) => formatCents(targetCents) },
-  { key: "difference", header: "Diferença", align: "right", tabular: true, render: ({ differenceCents }) => formatCents(differenceCents) },
+  { key: "group", header: "Período e situação", render: ({ group }) => moneyGroup(group).label },
+  { key: "source", header: "Sistema antigo", align: "right", tabular: true, render: ({ sourceCents, group }) => formatCents(sourceCents, moneyGroup(group).currency) },
+  { key: "target", header: "Neste sistema", align: "right", tabular: true, render: ({ targetCents, group }) => formatCents(targetCents, moneyGroup(group).currency) },
+  { key: "difference", header: "Diferença", align: "right", tabular: true, render: ({ differenceCents, group }) => formatCents(differenceCents, moneyGroup(group).currency) },
 ];
+
+const NAMES = { retention: "Motivos de retenção", comparison: "Registros conferidos", money: "Valores comparados" } as const;
+type ReportFilter = keyof typeof NAMES;
 
 function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
   readonly report: LegacyReconciliationReport;
   readonly canReadFinancial: boolean;
   readonly canSeeHolds: boolean;
 }) {
-  const [filter, setFilter] = useState<ReportRow["category"] | null>(null);
+  const [filter, setFilter] = useState<ReportFilter | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const parity = canReadFinancial ? report.dimensions.parity?.data : undefined;
   const money = canReadFinancial ? report.dimensions.money?.data : undefined;
@@ -118,46 +127,103 @@ function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
     compareSection("entries", "Entradas e saídas", parity.entries),
   ] : [];
   const rows = [...retentionRows, ...comparisonRows].filter((row) => !filter || row.category === filter);
-  const select = (category: ReportRow["category"] | null) => {
-    setFilter(category === filter ? null : category);
+  const indicators = [
+    { key: "retention" as const, value: retentionRows.length, hint: "na área de espera" },
+    ...(parity ? [{ key: "comparison" as const, value: parity.fields.length + parity.entries.length, hint: "campos e operações avaliados" }] : []),
+    ...(money ? [{ key: "money" as const, value: money.totals.length, hint: "grupos de títulos e baixas" }] : []),
+  ];
+  const retained = retentionRows.reduce((sum, row) => sum + row.pending, 0);
+  const charts = [
+    { key: "retention", label: "Registros retidos", value: retained, color: "var(--tela-aviso-marca)" },
+    ...(parity ? [{ key: "comparison", label: "Campos e operações a conferir",
+      value: comparisonRows.reduce((sum, row) => sum + row.pending, 0), color: "var(--tela-info)" }] : []),
+  ].map((item) => ({ ...item, displayValue: item.value.toLocaleString("pt-BR"), value: item.value || null }));
+  const select = (next: ReportFilter | null) => {
+    setFilter(next);
     setExpanded(null);
   };
-  const ready = report.status === "ready";
+  const toggle = (next: ReportFilter) => select(next === filter ? null : next);
+  const toggleDetail = (id: string) => setExpanded(expanded === id ? null : id);
+  const showMoney = money && (!filter || filter === "money");
 
   return (
     <>
-      <div className="pat-page-header__actions">
-        <Badge tone={ready ? "success" : "warning"}>{ready ? "Conciliada" : "Conciliação bloqueada"}</Badge>
-        <span>Conferida em {formatErpInstant(report.generatedAt)}</span>
+      <div className="pat-kpi-row conciliacao-carga__indicadores"
+        style={{ gridTemplateColumns: `repeat(${indicators.length}, minmax(0, 1fr))` }}>
+        {indicators.map(({ key, value, hint }) => (
+          <KpiStatCard key={key} label={NAMES[key]} value={value.toLocaleString("pt-BR")} hint={hint}
+            onClick={() => toggle(key)} pressed={filter === key} />
+        ))}
       </div>
-      <div className="pat-kpi-row pat-kpi-row--3">
-        <KpiStatCard icon={AlertTriangle} label="Motivos de retenção" value={retentionRows.length.toLocaleString("pt-BR")}
-          onClick={retentionRows.length ? () => select("retention") : undefined} pressed={filter === "retention"} />
-        {parity ? <KpiStatCard icon={Files} label="Itens do inventário" value={(parity.fields.length + parity.entries.length).toLocaleString("pt-BR")}
-          onClick={() => select("comparison")} pressed={filter === "comparison"} /> : null}
-        {money ? <KpiStatCard icon={ClipboardCheck} label="Efeitos financeiros apurados" value={money.sourceEffects.toLocaleString("pt-BR")} /> : null}
-      </div>
-      {rows.length > 0 ? (
-        <section className="aparos-card" aria-label="Conferência da carga">
-          {filter ? <FilterChip label={filter === "retention" ? "Retenções" : "Inventário"} onClear={() => select(null)} /> : null}
-          <div>
+      <section className="aparos-card conciliacao-carga__grafico" aria-labelledby="resumo-pendencias">
+        <h2 id="resumo-pendencias">Pendências da carga</h2>
+        <ProportionBars items={charts} ariaLabel="Pendências da carga" pressedKey={filter}
+          onSelect={(key) => toggle(key === "retention" ? "retention" : "comparison")} />
+      </section>
+      <section className="aparos-card" aria-label="Conferência da carga">
+        <div className="pat-os-toolbar conciliacao-carga__barra">
+          <div className="pat-os-tabs" role="group" aria-label="O que mostrar">
+            {[{ key: null, label: "Tudo" }, ...indicators.map(({ key }) => ({ key, label: NAMES[key] }))].map(({ key, label }) => (
+              <button key={label} type="button" aria-pressed={filter === key}
+                className={filter === key ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+                onClick={() => select(key)}>{label}</button>
+            ))}
+          </div>
+        </div>
+        {rows.length > 0 ? (
+          <div className="conciliacao-carga__tabela">
             <DenseTable columns={COLUMNS} rows={rows} keyForRow={({ id }) => id} sort={null} onSort={() => {}}
-              expandedKey={expanded} onRowClick={({ id }) => setExpanded(expanded === id ? null : id)}
+              detailColumnWidth={32} expandedKey={expanded} onRowClick={({ id }) => toggleDetail(id)}
               cellTitle={(row, column) => column === "label" ? row.label : undefined}
               renderDetail={(row) => <div className="pat-ab-detail-content">
-                {row.category === "retention" ? <DetailProp label="Motivo">{row.label}</DetailProp> : null}
-                <DetailProp label="Conferência">{row.detail}</DetailProp>
-                {row.category === "retention" && canSeeHolds ? <Link to="/legacy-import/holds">Abrir área de espera</Link> : null}
+                <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+                  <div className="pat-ab-detail-col">
+                    <DetailProp label={row.category === "retention" ? "Motivo" : "Grupo"}>{row.label}</DetailProp>
+                    <DetailProp label="Conferência">{row.detail}</DetailProp>
+                  </div>
+                  <div className="pat-ab-detail-col">
+                    <DetailProp label={row.category === "retention" ? "Registros retidos" : "Pendências"}>
+                      {row.pending.toLocaleString("pt-BR")}
+                    </DetailProp>
+                    {row.total !== undefined ? <DetailProp label="Total avaliado">{row.total.toLocaleString("pt-BR")}</DetailProp> : null}
+                  </div>
+                </div>
+                {row.category === "retention" && canSeeHolds ? (
+                  <div className="pat-ab-detail-actions">
+                    <Link className="pat-btn" to="/legacy-import/holds"><ArrowUpRight size={14} aria-hidden />Abrir área de espera</Link>
+                  </div>
+                ) : null}
               </div>} />
           </div>
-        </section>
-      ) : <StatePanel tone="empty" title="Nenhum item disponível" detail="O relatório não tem itens de conferência disponíveis para o seu acesso." />}
-      {money?.totals.length ? (
-        <section className="aparos-card" aria-label="Valores comparados">
-          <h2>Valores comparados</h2>
-          <DenseTable columns={MONEY_COLUMNS} rows={money.totals} keyForRow={({ group }) => group} sort={null} onSort={() => {}} />
-        </section>
-      ) : null}
+        ) : filter !== "money" ? <StatePanel embedded tone="empty" title="Nenhum registro nesta seleção" /> : null}
+        {showMoney ? (
+          <>
+            <h2 className="conciliacao-carga__titulo-valores">Valores comparados</h2>
+            {money.totals.length ? (
+              <div className="conciliacao-carga__tabela">
+                <DenseTable columns={MONEY_COLUMNS} rows={money.totals} keyForRow={({ group }) => group} sort={null} onSort={() => {}}
+                  detailColumnWidth={32} expandedKey={expanded} onRowClick={({ group }) => toggleDetail(group)}
+                  cellTitle={({ group }, key) => key === "group" ? moneyGroup(group).label : undefined}
+                  renderDetail={({ group, sourceCents, targetCents, differenceCents }) => {
+                    const { label, currency } = moneyGroup(group);
+                    return (
+                      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+                        <div className="pat-ab-detail-col">
+                          <DetailProp label="Grupo">{label}</DetailProp>
+                          <DetailProp label="Diferença">{formatCents(differenceCents, currency)}</DetailProp>
+                        </div>
+                        <div className="pat-ab-detail-col">
+                          <DetailProp label="Sistema antigo">{formatCents(sourceCents, currency)}</DetailProp>
+                          <DetailProp label="Neste sistema">{formatCents(targetCents, currency)}</DetailProp>
+                        </div>
+                      </div>
+                    );
+                  }} />
+              </div>
+            ) : <StatePanel embedded tone="empty" title="Nenhum valor disponível para comparar" />}
+          </>
+        ) : null}
+      </section>
     </>
   );
 }
@@ -168,9 +234,18 @@ export function LegacyReconciliationPage() {
   const allowed = LEGACY_RECONCILIATION_PERMISSIONS.every((permission) => permissions.includes(permission));
   const { state, refresh } = useLegacyReconciliation(batchId, allowed);
 
+  const report = state.status === "success" ? state.report : null;
+  const ready = report?.status === "ready";
+  const canSeeHolds = permissions.includes("legacy_import:read_holds");
+
   return (
-    <section className="page-stack aparos aparos--a" data-aparencia="A">
-      <PageHeader kicker="MIGRAÇÃO" title="Conciliação da carga" />
+    <section className="page-stack aparos aparos--a conciliacao-carga" data-aparencia="A">
+      <PageHeader kicker="MIGRAÇÃO" title="Conciliação da carga"
+        subtitle={report ? <>
+          {ready ? "Conciliação concluída." : "Conciliação bloqueada. Confira as pendências antes de liberar a carga."}
+          {" "}Conferida em {formatErpInstant(report.generatedAt)}.
+        </> : "Confira os registros migrados do sistema antigo."}
+        actions={report && canSeeHolds ? <Link className="pat-btn" to="/legacy-import/holds">Área de espera</Link> : undefined} />
       {state.status === "loading" ? <div aria-busy="true" aria-label="Carregando relatório"><Skeleton lines={5} /></div> : null}
       {state.status === "not-found" ? <StatePanel tone="not-found" title="Relatório não encontrado" detail="Nenhuma conciliação disponível para esta carga." /> : null}
       {state.status === "empty" ? <StatePanel tone="empty" title="Nenhuma carga selecionada" detail="Abra a conciliação a partir de uma carga na área de espera." /> : null}
@@ -178,7 +253,7 @@ export function LegacyReconciliationPage() {
       {state.status === "error" ? <StatePanel tone="error" title="Não foi possível carregar o relatório" detail="Tente carregar novamente."
         actions={<StatePanelAction label="Tentar novamente" onClick={refresh} />} /> : null}
       {state.status === "success" ? <ReportDetails key={batchId} report={state.report}
-        canReadFinancial={permissions.includes("legacy_archive:read_financial")} canSeeHolds={permissions.includes("legacy_import:read_holds")} /> : null}
+        canReadFinancial={permissions.includes("legacy_archive:read_financial")} canSeeHolds={canSeeHolds} /> : null}
     </section>
   );
 }

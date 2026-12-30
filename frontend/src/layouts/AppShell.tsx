@@ -101,6 +101,10 @@ export function AppShell() {
     "/approvals": { value: pendingApprovals, unit: "pendentes", unitOne: "pendente" },
   };
 
+  const sidebarPath = /^\/legacy-import\/batches\/[^/]+\/reconciliation\/?$/.test(location.pathname)
+    ? "/legacy-archive"
+    : location.pathname;
+
   return (
     <TextSizeFrame textSize={textSize} listDensity={listDensity}>
       <div className="ps-shell">
@@ -108,7 +112,7 @@ export function AppShell() {
           navLabel="Menu principal"
           brand={PATIOSUL_MARCA_CURTA}
           groups={nav}
-          activePath={location.pathname === ACCOUNT_PATH ? ACCOUNT_PATH : activeSidebarPath(nav, location.pathname, location.search)}
+          activePath={location.pathname === ACCOUNT_PATH ? ACCOUNT_PATH : activeSidebarPath(nav, sidebarPath, location.search)}
           counts={counts}
           userName={nickname ?? session?.user?.name}
           photoUrl={photoUrl}
