@@ -47,6 +47,11 @@ export function createFiscalRouter(
   router.post("/fiscal/service-classifications/:classificationId/activate", requirePermission(FISCAL_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => send(response, await controller.activateServiceClassification(request))));
   router.post("/fiscal/tax-rules", requirePermission(FISCAL_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => send(response, await controller.createTaxRule(request))));
   router.post("/fiscal/issuer-settings", requirePermission(FISCAL_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => send(response, await controller.createIssuerSetting(request))));
+  router.post(
+    "/fiscal/cte-sequences",
+    requirePermission(FISCAL_PERMISSIONS.manage),
+    handleAsyncRoute(async (request, response) => send(response, await controller.initializeCteSequence(request))),
+  );
   // B-LEG-M07-02a — NFS-e por encargo do pátio. Path de 5 segmentos: sem colisão com charging
   // (/charges, /charges/statement, /charges/settle) nem release (/release/*); este router monta DEPOIS
   // deles em src/app.ts e antes do catch-all de /api/v1 (ordem conferida no censo san3-18).

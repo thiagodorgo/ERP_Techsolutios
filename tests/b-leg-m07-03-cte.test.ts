@@ -130,3 +130,88 @@ test("T-04 CT-e congela telefone e IE do proprietário CNPJ sem afetar NFS-e", (
   const foreign = { ...role, snapshot: { ...role.snapshot, documentType: "FOREIGN" as const } };
   assert.throws(() => buildRecipientFromRole(foreign, {}), { reason: "foreign_recipient_fiscal_review", statusCode: 422 });
 });
+
+test("T-08 confirma última autorização, audita uma vez e conserva contador no replay", async () => {
+  const { initializeCteSequenceInTx } = await import("../src/modules/fiscal/fiscal-sequence.repository.js");
+  const confirmedAt = new Date("2026-12-30T10:00:00Z");
+  const row = { confirmed_last_number: 41, next_number: 42, initialized_at: confirmedAt };
+  let stored = false;
+  const audits: Array<unknown> = [];
+  const tx = {
+    fiscalSequence: {
+      async createMany({ data }: { data: unknown }) {
+        if (stored) return { count: 0 };
+        assert.deepEqual(data, {
+          tenant_id: key.tenantId, issuer_document: key.issuerDocument,
+          document_type: "CTE", model: 57, series: key.series, environment: key.environment,
+          confirmed_last_number: 41, next_number: 42, confirmed_by: "actor", initialized_at: confirmedAt,
+        });
+        stored = true;
+        return { count: 1 };
+      },
+      async findUniqueOrThrow() { return row; },
+    },
+    auditLog: { async create(input: unknown) { audits.push(input); } },
+  } as unknown as Parameters<typeof initializeCteSequenceInTx>[0];
+  const input = { key, profileId: "profile", actorId: "actor", confirmedLastNumber: 41, now: confirmedAt };
+  assert.deepEqual(await initializeCteSequenceInTx(tx, input), {
+    confirmedLastNumber: 41, nextNumber: 42, initializedAt: confirmedAt, replayed: false,
+  });
+  assert.equal(audits.length, 1);
+  assert.deepEqual(audits[0], { data: {
+    tenant_id: key.tenantId, actor_user_id: "actor", action: "fiscal.cte_sequence.initialized",
+    entity: "fiscal_cte_profile", entity_id: "profile", created_at: confirmedAt,
+    metadata: { confirmedLastNumber: 41 },
+  } });
+  row.next_number = 44;
+  assert.equal((await initializeCteSequenceInTx(tx, input)).nextNumber, 44);
+  await assert.rejects(initializeCteSequenceInTx(tx, { ...input, confirmedLastNumber: 700 }), {
+    statusCode: 409, reason: "cte_sequence_confirmation_conflict",
+  });
+  assert.equal(audits.length, 1);
+});
+
+test("T-08 ignora contador histórico e identidade enviada no corpo", async () => {
+  const { parseCteSequenceBody } = await import("../src/modules/fiscal/fiscal-document.validators.js");
+  const profileId = "00000000-0000-4000-8000-000000000010";
+  assert.deepEqual(parseCteSequenceBody({ profile_id: profileId, confirmed_last_number: 41,
+    issuer_document: "externo", tenant_id: "externo", legacy_counter: 700 }), { profileId, confirmedLastNumber: 41 });
+  assert.throws(() => parseCteSequenceBody({ profile_id: profileId, legacy_counter: 700 }), {
+    statusCode: 422, reason: "cte_last_authorization_invalid",
+  });
+});
+
+test("T-08 exige gestão fiscal e alcance da organização antes de gravar", async () => {
+  const { FiscalService } = await import("../src/modules/fiscal/fiscal.service.js");
+  const { InMemoryFiscalRepository } = await import("../src/modules/fiscal/fiscal.repository.js");
+  const { FiscalError } = await import("../src/modules/fiscal/fiscal.types.js");
+  const { parseCteSequenceBody } = await import("../src/modules/fiscal/fiscal-document.validators.js");
+  const body = { profile_id: "00000000-0000-4000-8000-000000000010", confirmed_last_number: 41 };
+  const actor = { tenantId: key.tenantId, userId: "actor", roles: [], permissions: ["fiscal_config:manage"] };
+  let wholeOrganization = false;
+  const trace: string[] = [];
+  const tx = {} as Prisma.TransactionClient;
+  const service = new FiscalService(new InMemoryFiscalRepository(), undefined, undefined, {
+    async assertOrganizationWide(_actor, activeTx) {
+      assert.equal(activeTx, tx);
+      trace.push("scope");
+      if (!wholeOrganization) throw new FiscalError(403, "FORBIDDEN", "fiscal_scope_forbidden", "Escopo insuficiente.");
+    },
+  }, undefined, undefined, undefined, {
+    async initialize(_actor, raw, authorize) {
+      await authorize(tx);
+      const input = parseCteSequenceBody(raw);
+      trace.push("write");
+      return { confirmedLastNumber: input.confirmedLastNumber, nextNumber: input.confirmedLastNumber + 1,
+        initializedAt: new Date(0), replayed: false };
+    },
+  });
+
+  await assert.rejects(service.initializeCteSequence({ ...actor, permissions: [] }, body), { statusCode: 403 });
+  assert.deepEqual(trace, []);
+  await assert.rejects(service.initializeCteSequence(actor, body), { statusCode: 403 });
+  assert.deepEqual(trace, ["scope"]);
+  wholeOrganization = true;
+  assert.equal((await service.initializeCteSequence(actor, body)).nextNumber, 42);
+  assert.deepEqual(trace, ["scope", "scope", "write"]);
+});

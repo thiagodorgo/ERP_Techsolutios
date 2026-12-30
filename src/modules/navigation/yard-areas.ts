@@ -891,6 +891,12 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /impound-processes/:processId/charges/:chargeId/nfse/eligibility",
   ]),
   ...area({
+    area: "regras-fiscais", class: "DA_ORGANIZACAO", owner: null,
+    reach: ["fiscal_config:manage"], evidence: null,
+  }, [
+    "POST /fiscal/cte-sequences",
+  ]),
+  ...area({
     area: "regras-fiscais", class: "SEPARA", owner: null,
     reach: ["fiscal_config:manage", "fiscal_documents:read"],
     evidence: "tests/b-seg-rotas-fiscal-config-patio-db.test.ts",

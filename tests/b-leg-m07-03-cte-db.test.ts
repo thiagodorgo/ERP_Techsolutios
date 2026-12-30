@@ -10,7 +10,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaCteReservationRepository } from "../src/modules/fiscal/cte-reservation.repository.js";
 import { dispatchNextPendingCte, resolveStalledCteDispatch } from "../src/modules/fiscal/cte-dispatch.jobs.js";
-import { reserveCteNumberInTx } from "../src/modules/fiscal/fiscal-sequence.repository.js";
+import { initializeCteSequenceInTx, PrismaCteSequenceRepository, reserveCteNumberInTx } from "../src/modules/fiscal/fiscal-sequence.repository.js";
 import type { ProcessPartyRole } from "../src/modules/parties/process-party.types.js";
 import { openPrismaKit } from "./helpers/ass-08c3-prisma-kit.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
@@ -120,9 +120,27 @@ test("T-06/T-07/T-08 DB: série exige confirmação, reverte reserva e preserva 
     await assert.rejects(repository.reserve(first.identity, first.steps), { statusCode: 422, reason: "sequence_not_initialized" });
     assert.equal(await owner.fiscalSequence.count({ where: sequenceFilter }), 0);
     assert.equal(await owner.fiscalCteDocument.count({ where: { tenant_id: key.tenantId } }), 0);
-    await owner.fiscalSequence.create({ data: {
-      ...sequenceIdentity, confirmed_last_number: 6, next_number: 7, confirmed_by: userId,
-    } });
+    const profile = await owner.fiscalCteProfile.findFirstOrThrow({ where: { tenant_id: key.tenantId } });
+    const actor = { tenantId: key.tenantId, userId, permissions: ["fiscal_config:manage"], roles: [] };
+    const sequenceInitializer = new PrismaCteSequenceRepository(runtime);
+    await assert.rejects(sequenceInitializer.initialize(actor, {
+      profile_id: profile.id, confirmed_last_number: 6,
+    }, async () => undefined), { statusCode: 422, reason: "cte_sequence_profile_required" });
+    assert.equal(await owner.fiscalSequence.count({ where: sequenceFilter }), 0);
+
+    const now = new Date();
+    const confirm = (number: number) => withTenantRls(runtime, key.tenantId, (tx) =>
+      initializeCteSequenceInTx(tx, {
+        key, profileId: profile.id, actorId: userId, confirmedLastNumber: number, now,
+      }));
+    assert.deepEqual(await confirm(6), { confirmedLastNumber: 6, nextNumber: 7, initializedAt: now, replayed: false });
+    assert.equal((await confirm(6)).replayed, true);
+    await assert.rejects(confirm(700), { statusCode: 409, reason: "cte_sequence_confirmation_conflict" });
+    const audit = await owner.auditLog.findMany({
+      where: { tenant_id: key.tenantId, entity_id: profile.id, action: "fiscal.cte_sequence.initialized" },
+      select: { actor_user_id: true, metadata: true },
+    });
+    assert.deepEqual(audit, [{ actor_user_id: userId, metadata: { confirmedLastNumber: 6 } }]);
     const abort = new Error("Falha simulada após reservar o número");
     let rolledBackNumber: number | undefined;
     await assert.rejects(withTenantRls(runtime, key.tenantId, async (tx) => {

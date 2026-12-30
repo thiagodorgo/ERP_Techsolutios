@@ -22,32 +22,36 @@ export class PrismaCteProfileRepository {
   }
 }
 
+export async function resolveCurrentCteIssuerInTx(tx: Prisma.TransactionClient, tenantId: string, now: Date) {
+  const day = fiscalMembershipDay(now);
+  // TENANT é a identidade fiscal da organização matriz para CT-e (P-03-1).
+  // Mantém a versão encontrada estável até a gravação do rascunho.
+  const identities = await tx.$queryRaw<Array<{ id: string; issuer_document: string; supersedes_setting_id: string | null }>>`
+    SELECT id, issuer_document, supersedes_setting_id FROM tenant_fiscal_settings
+    WHERE tenant_id = ${tenantId}::uuid AND scope_type = 'TENANT' AND economic_group_id IS NULL
+      AND status = 'ACTIVE' AND approved_by IS NOT NULL AND approved_at <= ${now}
+      AND (effective_from IS NULL OR effective_from <= ${day}::date)
+      AND (effective_to IS NULL OR effective_to > ${day}::date)
+    FOR SHARE
+  `;
+  const supersededIds = new Set(identities.map((identity) => identity.supersedes_setting_id));
+  const current = identities.filter((identity) => !supersededIds.has(identity.id));
+  if (current.length > 1) {
+    throw new FiscalError(409, "FISCAL_CONFIGURATION_AMBIGUOUS", "cte_profile_issuer_ambiguous",
+      "Há mais de uma identidade fiscal vigente para a matriz.");
+  }
+  if (current.length === 0) {
+    throw new FiscalError(422, "FISCAL_SETTING_PENDING", "cte_profile_issuer_required",
+      "O perfil CT-e exige uma identidade fiscal vigente e aprovada para a matriz.");
+  }
+  return current[0]!;
+}
+
 class PrismaCteProfileDraftWriter implements CteProfileDraftWriter {
   constructor(private readonly tx: Prisma.TransactionClient) {}
 
   async resolveIssuerSettingId(tenantId: string, now: Date): Promise<string> {
-    const day = fiscalMembershipDay(now);
-    // TENANT é a identidade fiscal da organização matriz para CT-e (P-03-1).
-    // Mantém a versão encontrada estável até a gravação do rascunho.
-    const identities = await this.tx.$queryRaw<Array<{ id: string; supersedes_setting_id: string | null }>>`
-      SELECT id, supersedes_setting_id FROM tenant_fiscal_settings
-      WHERE tenant_id = ${tenantId}::uuid AND scope_type = 'TENANT' AND economic_group_id IS NULL
-        AND status = 'ACTIVE' AND approved_by IS NOT NULL AND approved_at <= ${now}
-        AND (effective_from IS NULL OR effective_from <= ${day}::date)
-        AND (effective_to IS NULL OR effective_to > ${day}::date)
-      FOR SHARE
-    `;
-    const supersededIds = new Set(identities.map((identity) => identity.supersedes_setting_id));
-    const current = identities.filter((identity) => !supersededIds.has(identity.id));
-    if (current.length > 1) {
-      throw new FiscalError(409, "FISCAL_CONFIGURATION_AMBIGUOUS", "cte_profile_issuer_ambiguous",
-        "Há mais de uma identidade fiscal vigente para a matriz.");
-    }
-    if (current.length === 0) {
-      throw new FiscalError(422, "FISCAL_SETTING_PENDING", "cte_profile_issuer_required",
-        "O perfil CT-e exige uma identidade fiscal vigente e aprovada para a matriz.");
-    }
-    return current[0]!.id;
+    return (await resolveCurrentCteIssuerInTx(this.tx, tenantId, now)).id;
   }
 
   async latestVersion(tenantId: string): Promise<number> {

@@ -22,6 +22,25 @@ function parseCteMunicipality(value: unknown, field: "origin" | "destination"): 
   return { city, uf, ibge };
 }
 
+function parseLastAuthorization(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value >= 2_147_483_647) {
+    throw new FiscalDocumentError(422, "INVALID_CTE_REQUEST", "cte_last_authorization_invalid",
+      "Informe o último número autorizado como inteiro válido.");
+  }
+  return value;
+}
+
+export function parseCteSequenceBody(body: unknown) {
+  const raw = body && typeof body === "object" && !Array.isArray(body) ? body as Raw : {};
+  const profileId = raw.profile_id;
+  if (typeof profileId !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(profileId)) {
+    throw new FiscalDocumentError(422, "INVALID_CTE_REQUEST", "cte_sequence_profile_invalid",
+      "Informe o perfil de CT-e.");
+  }
+  const confirmedLastNumber = parseLastAuthorization(raw.confirmed_last_number);
+  return { profileId, confirmedLastNumber };
+}
+
 export function parseCteIssueBody(body: unknown): CTeIssueInput {
   const raw = body && typeof body === "object" && !Array.isArray(body) ? body as Raw : {};
   const role = raw.recipientRole;
