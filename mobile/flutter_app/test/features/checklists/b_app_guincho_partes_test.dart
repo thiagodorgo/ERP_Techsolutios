@@ -2,6 +2,9 @@
 // T2-1 (agrupador), T2-2 (ir e voltar), T2-3 (obrigatória faltando), T2-4
 // (pátio continua em lista), mais veículo da OS, os 3 temas, letra a 200% e
 // alvo de toque. A captura no fim só grava com `ERP_CAPTURAS_DIR`.
+import 'package:erp_techsolutions_mobile/app/router.dart';
+import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
@@ -25,6 +28,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../capturas/captura_helper.dart';
+import '../../support/location_gate_test_support.dart';
 
 const _tenant = 'tenant-partes';
 
@@ -291,6 +295,52 @@ void main() {
         MobileChecklistRunKind.delivery,
       ]);
     });
+  });
+
+  testWidgets('MB-4f: a rota de produção abre a vistoria de coleta aprovada', (
+    tester,
+  ) async {
+    final world = GateWorld(accepted: true);
+    world.auth.complete(gateAuthState());
+    world.bootstrap.complete(_session);
+    final container = ProviderContainer(overrides: [
+      ...world.overrides,
+      ...locationGateOpenOverrides,
+      appEntryKnownProvider.overrideWithValue(true),
+      appWebOnlyProvider.overrideWithValue(false),
+      mobileScreenAccessProvider.overrideWithValue(
+        MobileScreenAccess.fromFields(
+          towAllowed: true,
+          home: 'mobile.workOrders',
+          screens: ['mobile.workOrders', 'mobile.towInspection'],
+        ),
+      ),
+      checklistLocalStoreProvider.overrideWithValue(
+        InMemoryChecklistLocalStore(
+          templates: [_template],
+          schemas: [_schema(_campos)],
+        ),
+      ),
+      syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore([])),
+      workOrderLocalStoreProvider.overrideWithValue(InMemoryWorkOrderLocalStore([_os()])),
+    ]);
+    addTearDown(container.dispose);
+    await container.read(authStateProvider.future);
+    await container.read(bootstrapSessionProvider.future);
+    final router = container.read(appRouterProvider);
+    router.go('/checklists/cl-partes/run?workOrderId=wo-partes');
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp.router(
+        routerConfig: router,
+        theme: ErpMobileTheme.light(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ChecklistColetaTela), findsOneWidget);
+    expect(find.text('Quilometragem'), findsOneWidget);
+    expect(find.textContaining('OS-2891'), findsOneWidget);
   });
 
   group('tela em partes', () {
