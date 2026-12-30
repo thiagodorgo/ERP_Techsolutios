@@ -59,6 +59,28 @@ test("link vale sete dias exatos", async () => {
   assert.equal(await links.openLotLink(issued.envelope, new Date(now.getTime() + sevenDays)), null);
 });
 
+test("T-5-COTA limita a origem antes de abrir o ZIP e repõe a cota pelo relógio", async () => {
+  let now = 0;
+  const fixture = await createPublicFixture("DOWNLOAD", () => now);
+  await fixture.withServer(async (baseUrl) => {
+    const path = `${baseUrl}/portal/v1/auctioneer/links/${fixture.issued.envelope}`;
+    for (let index = 0; index < 30; index++) {
+      assert.equal((await fetch(path)).status, 200);
+    }
+    const blocked = await fetch(`${path}/download`, { method: "POST" });
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.headers.get("cache-control"), "private, no-store");
+    assert.equal(blocked.headers.get("retry-after"), "10");
+    assert.equal(fixture.lookupCount, 30);
+    assert.equal(fixture.downloadCount, 0);
+    now += 10_000;
+    const download = await fetch(`${path}/download`, { method: "POST" });
+    assert.equal(download.status, 200);
+    assert.equal(await download.text(), "zip-bytes");
+    assert.equal(fixture.downloadCount, 1);
+  });
+});
+
 test("GET do link não consome e download sai com cabeçalhos seguros", async () => {
   const fixture = await createPublicFixture("DOWNLOAD");
   await fixture.withServer(async (baseUrl) => {
@@ -124,7 +146,7 @@ test("auditoria e logs do envio não carregam segredo nem PII", async () => {
   });
 });
 
-async function createPublicFixture(kind: "DOWNLOAD" | "CONFIRM") {
+async function createPublicFixture(kind: "DOWNLOAD" | "CONFIRM", rateClock?: () => number) {
   const now = new Date();
   const tokenId = "22222222-2222-4222-8222-222222222222";
   const tenantId = "11111111-1111-4111-8111-111111111111";
@@ -135,9 +157,12 @@ async function createPublicFixture(kind: "DOWNLOAD" | "CONFIRM") {
     dispatch_id: "33333333-3333-4333-8333-333333333333", artifact_ref: "artifact.zip",
     event_id: "44444444-4444-4444-8444-444444444444", version: 1,
   };
-  const state = { downloadCount: 0, confirmCount: 0, confirmedIp: "", audit: [] as string[] };
+  const state = { downloadCount: 0, confirmCount: 0, lookupCount: 0, confirmedIp: "", audit: [] as string[] };
   const repository = {
-    findToken: async (tid: string, lid: string) => tid === tenantId && lid === tokenId ? row : undefined,
+    findToken: async (tid: string, lid: string) => {
+      state.lookupCount++;
+      return tid === tenantId && lid === tokenId ? row : undefined;
+    },
     countDownload: async () => { state.downloadCount += 1; state.audit.push("downloaded"); return true; },
     confirm: async (_tid: string, _lid: string, ip: string) => {
       if (row.used_at) return true;
@@ -152,9 +177,10 @@ async function createPublicFixture(kind: "DOWNLOAD" | "CONFIRM") {
     open: async () => Readable.from(["zip-bytes"]),
     assertPermanentRetention: async () => undefined,
   };
-  const router = createAuctioneerLinkRouter(repository, store);
+  const router = createAuctioneerLinkRouter(repository, store, rateClock);
   return {
     issued, row, audit: state.audit,
+    get lookupCount() { return state.lookupCount; },
     get downloadCount() { return state.downloadCount; },
     get confirmCount() { return state.confirmCount; },
     get confirmedIp() { return state.confirmedIp; },
