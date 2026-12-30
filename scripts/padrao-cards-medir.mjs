@@ -47,6 +47,7 @@ export const ROTAS = [
   ["1E", "seguros", "/fleet/insurance"],
   ["1E", "danos", "/fleet/damages"],
   ["1E", "extrato", "/fleet/statement/11111111-1111-4111-8111-111111111111"],
+  ["1E", "extrato-selecao", "/fleet/statement", { lista: false, cartoes: false }],
   ["2A", "pessoas", "/cadastros/pessoas"],
   ["2A", "duplicadas", "/cadastros/pessoas?vista=duplicadas"],
   ["3A", "quilometragem", "/telemetria/quilometragem", { profissional: true }],

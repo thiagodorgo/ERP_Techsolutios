@@ -1,6 +1,7 @@
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useState } from "react";
 
+import { StatePanel } from "../../../../components/patterns";
 import { Alert, Button, Input, Modal, Select } from "../../../../components/ui";
 import { newClientActionId } from "../../../finance/entries/useFinanceActions";
 import {
@@ -30,8 +31,6 @@ const FIELD_ID: Record<string, string> = {
 };
 
 // Em paisagem (regra do dono): os campos lado a lado e o botão à vista também com aviso aberto e tela baixa (924×540).
-
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 
 function todayLocalDate(): string {
   const now = new Date();
@@ -128,7 +127,9 @@ export function StatementAdjustmentModal({
   return (
     <Modal title="Novo ajuste no extrato" open onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} noValidate>
-        {notice ? (
+        {notice ? notice.tone === "danger" ? (
+          <StatePanel embedded tone="error" title={notice.title} detail={notice.message} />
+        ) : (
           <div role="alert">
             <Alert title={notice.title} tone={notice.tone}>
               {notice.message}
@@ -136,7 +137,7 @@ export function StatementAdjustmentModal({
           </div>
         ) : null}
 
-        <p style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", margin: 0 }}>
+        <p className="pat-statement-style-a3a9b5a1">
           Lançamento manual de <strong>Ajuste</strong> no extrato de <strong>{professionalLabel}</strong>.
         </p>
 
@@ -195,12 +196,12 @@ export function StatementAdjustmentModal({
               helper="As demais parcelas vencem mensalmente."
             />
 
-            <label className="ui-field" style={fullWidth}>
+            <label className="ui-field pat-statement-style-ce2a0497" >
               <span>Descrição *</span>
               <textarea
                 id={FIELD_ID.description}
-                className="ui-input"
-                style={{ minHeight: 64, padding: "var(--space-10)", resize: "vertical" }}
+                className="ui-input pat-statement-style-59579b03"
+
                 rows={2}
                 value={description}
                 maxLength={2000}

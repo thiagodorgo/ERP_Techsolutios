@@ -1,5 +1,4 @@
 import { ArrowDownRight, ArrowUpRight, ListChecks, Plus, Trash2, Wallet } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 
@@ -50,12 +49,10 @@ const TONE_COLOR: Record<string, string> = {
   default: "var(--text-primary)",
 };
 
-const amountCellStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 4, fontVariantNumeric: "tabular-nums", fontWeight: 700 };
 // Quatro cartões por linha enquanto o valor em dinheiro couber inteiro; no painel estreito, dois.
 
 // Painel estreito: só a tabela rola para o lado, sem apagar a coluna de texto (mesmo padrão de Processos e Reboques).
 
-const tableWidthStyle: CSSProperties = { minWidth: 900 };
 
 // Filtro ligado por um cartão, por uma fatia ou por uma barra: um de cada vez, com o mesmo chip.
 type ListFilter =
@@ -413,9 +410,7 @@ export function ExtratoProfissionalPage() {
       ) : null}
 
       {actionError ? (
-        <Alert title="Ação não concluída" tone="danger">
-          {actionError}
-        </Alert>
+        <StatePanel embedded tone="error" title="Ação não concluída" detail={actionError} />
       ) : null}
 
       {refused ? (
@@ -522,7 +517,7 @@ export function ExtratoProfissionalPage() {
             {dense.total > 0 ? (
               <>
                 <div className="pat-service-catalog-table-scroll">
-                  <div style={narrow ? undefined : tableWidthStyle}>
+                  <div className={narrow ? undefined : "pat-statement-wide-table"}>
                     <DenseTable
                       rows={dense.visibleItems}
                       keyForRow={(entry) => entry.id}
@@ -577,7 +572,7 @@ export function ExtratoProfissionalPage() {
 
 function EntryAmount({ entry }: { readonly entry: ProfessionalStatementEntry }) {
   return (
-    <span style={{ ...amountCellStyle, color: TONE_COLOR[getAmountTone(entry.direction)] }}>
+    <span className="pat-statement-amount" style={{ color: TONE_COLOR[getAmountTone(entry.direction)] }}>
       {entry.direction === "credit" ? <ArrowUpRight size={14} aria-hidden /> : <ArrowDownRight size={14} aria-hidden />}
       {formatSignedAmount(entry.amount, entry.direction)}
     </span>
@@ -586,7 +581,7 @@ function EntryAmount({ entry }: { readonly entry: ProfessionalStatementEntry }) 
 
 function EntryBalance({ entry }: { readonly entry: ProfessionalStatementEntry }) {
   return (
-    <strong style={{ color: TONE_COLOR[getBalanceTone(entry.runningBalance)], fontVariantNumeric: "tabular-nums" }}>{formatBalance(entry.runningBalance)}</strong>
+    <strong className="pat-statement-number" style={{ color: TONE_COLOR[getBalanceTone(entry.runningBalance)] }}>{formatBalance(entry.runningBalance)}</strong>
   );
 }
 

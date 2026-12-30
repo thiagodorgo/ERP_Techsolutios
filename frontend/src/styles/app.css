@@ -13633,3 +13633,13 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-damages-muted { color: var(--text-secondary); }
 .pat-damages-form-footer { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-16); }
 .pat-damages-form-footer--split { justify-content: space-between; }
+
+.pat-statement-style-a3a9b5a1 { font-size: var(--text-sm); color: var(--text-secondary); margin: 0; }
+
+.pat-statement-style-ce2a0497 { grid-column: 1 / -1; }
+
+.pat-statement-style-59579b03 { min-height: 64px; padding: var(--space-10); resize: vertical; }
+
+.pat-statement-wide-table { min-width: 900px; }
+.pat-statement-amount { display: inline-flex; align-items: center; gap: var(--space-4); font-variant-numeric: tabular-nums; font-weight: 700; }
+.pat-statement-number { font-variant-numeric: tabular-nums; }
