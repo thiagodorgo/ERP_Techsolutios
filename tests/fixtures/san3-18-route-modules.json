@@ -806,6 +806,7 @@
  "POST /api/v1/impound-processes/:processId/spot/move": "{patios}",
  "POST /api/v1/impound-processes/:processId/transitions": "{patios}",
  "POST /api/v1/impound-processes/:processId/void": "{patios}",
+ "POST /api/v1/impound-processes/:processId/yard-exit-checklist": "{patios}",
  "POST /api/v1/impound-processes/:processId/yard-transfers/:transferId/cancel": "{patios}",
  "POST /api/v1/impound-processes/:processId/yard-transfers/:transferId/receive": "{patios}",
  "POST /api/v1/insurance-policies": "{vehicles}",

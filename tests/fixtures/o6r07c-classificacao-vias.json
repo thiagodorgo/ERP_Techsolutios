@@ -3395,6 +3395,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/yard-exit-checklist": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/yard-transfers/:transferId/cancel": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
