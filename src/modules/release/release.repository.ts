@@ -9,7 +9,7 @@ import {
   CUSTODY_DOCUMENT_TYPES,
 } from "../attachments/attachment.types.js";
 import type { CustodyDocumentMutation } from "../attachments/attachment.repository.js";
-import type { Attachment } from "../attachments/attachment.types.js";
+import type { Attachment, CustodyDocumentType } from "../attachments/attachment.types.js";
 import { selectStoredCustodyDocuments } from "./custody-document-proof.js";
 import { approvalProcessNotFound, documentRequired, releaseDocumentTypeFor, secondPersonRequired } from "./release-approval.js";
 import { custodyDocumentRequirementRule } from "./release-document-requirements.js";
@@ -556,7 +556,9 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       ...this.checks[index],
       satisfied: input.satisfied,
       note: input.note ?? this.checks[index].note,
-      attachmentId: input.attachmentId ?? this.checks[index].attachmentId,
+      ...(input.attachmentId !== undefined
+        ? { attachmentId: input.attachmentId, attachmentAutomatic: false }
+        : {}),
       checkedBy: input.actorId,
       checkedAt: input.satisfied ? input.occurredAt : undefined,
       updatedAt: new Date(),
@@ -636,6 +638,23 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       if (undo.tenantId === tenantId && undo.documentId) inUse.add(undo.documentId); // HISTORY_KEEPS_ITS_DOCUMENT
     }
     return inUse;
+  }
+
+  hasRetainedRequirementAttachment(
+    attachment: Attachment,
+    recalculateType?: CustodyDocumentType,
+  ): boolean {
+    const { id, tenantId, entityId } = attachment;
+    const rule = recalculateType && custodyDocumentRequirementRule(recalculateType);
+    const active = rule && rule.mode !== "none" && this.releases.find(
+      (release) => release.tenantId === tenantId && release.processId === entityId && ACTIVE_STATUSES.has(release.status),
+    );
+    return this.checks.some((check) =>
+      check.tenantId === tenantId && check.attachmentId === id &&
+      !(rule && rule.mode !== "none" && active && check.releaseId === active.id &&
+        check.code === rule.requirementCode && check.attachmentAutomatic === true &&
+        (rule.mode === "satisfies" || !check.satisfied)),
+    );
   }
 
   /** O que não serve a outra saída: só o documento de uma autorização de pé. */
@@ -1166,6 +1185,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     if (index < 0) return;
     const current = this.checks[index];
     if (rule.mode === "evidence" && current.satisfied) return;
+    if (current.attachmentId && current.attachmentAutomatic !== true) return;
     const activeDocument = mutation.activeDocument;
     this.checks[index] = {
       ...current,
@@ -1177,6 +1197,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
           }
         : {}),
       attachmentId: activeDocument?.id,
+      attachmentAutomatic: activeDocument ? true : undefined,
       updatedAt: new Date(),
     };
   }

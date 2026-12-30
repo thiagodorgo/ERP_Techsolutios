@@ -135,7 +135,7 @@ test("saida em memoria: quem, qual documento, duas pessoas e boletim da apreensa
   getMemoryReleaseRepositoryForTests().setLegacyBilledPeriodForTests(w.actor.tenantId, mine, { legacyMapped: false, checkedBy: [w.actor.userId] });
   assert.equal(await said(exit(w, mine, report)), "409 release_second_person_required");
   assert.equal(await said(exit(w, mine, { ...report, same_person_reason: "Só eu no plantão" })), "saiu");
-  await assert.rejects(getMemoryAttachmentRepositoryForTests().deleteAttachment(w.actor.tenantId, report.document_id), (error: unknown) =>
+  await assert.rejects(getMemoryAttachmentRepositoryForTests().requestPurge(w.actor.tenantId, report.document_id), (error: unknown) =>
     (error as { reason?: string }).reason === "attachment_supports_release");
 });
 
