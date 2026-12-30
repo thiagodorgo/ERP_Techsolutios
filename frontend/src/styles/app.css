@@ -3743,6 +3743,43 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   font-weight: 800;
   color: var(--text-strong);
 }
+.fleet-access__topbar {
+  gap: var(--space-8);
+}
+
+.fleet-access__topbar .pat-table__title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  white-space: nowrap;
+}
+
+.fleet-access__filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
+  gap: var(--space-8);
+  flex: 1 1 320px;
+  max-width: 510px;
+  min-width: 0;
+}
+
+.fleet-access__filters .ui-field {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+}
+
+.fleet-access__filters .ui-select select {
+  min-height: 32px;
+  min-width: 0;
+  padding-inline: var(--space-8) 22px;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+.fleet-access__notice {
+  margin-bottom: var(--space-16);
+}
+
 .pat-table__subtitle {
   font-size: 11.5px;
   color: var(--tela-texto-4);
@@ -8111,6 +8148,24 @@ button.opmap-os--atd {
 .pat-ab-detail-val { color: var(--text-strong); min-width: 0; overflow-wrap: anywhere; }
 .pat-ab-detail-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pat-ab-detail-actions a.pat-btn { text-decoration: none; }
+
+.fleet-access__screens {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+  gap: var(--space-6);
+  margin: var(--space-12) 0 0;
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+}
+
+.fleet-access__screens .ui-checkbox {
+  font-weight: 400;
+}
+
+.fleet-access__actions {
+  justify-content: flex-end;
+}
 .pat-nome-patio { font-size: 13px; font-weight: 700; color: var(--text-strong); vertical-align: middle; }
 .pat-patio-tile--sm { display: inline-flex; width: 26px; height: 26px; border-radius: 8px; margin-right: 9px; vertical-align: middle; }
 
@@ -10669,3 +10724,89 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 @media (max-width: 720px) { .pat-form-colunas { grid-template-columns: minmax(0, 1fr); } .pat-form-colunas__dupla { grid-column: auto; } }
 /* detalhe que reflui em janela estreita, sem partir data e texto letra a letra */
 .pat-ab-detail-grid.pat-detalhe-fluido { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+
+.maintenance-create__grid,
+.maintenance-create__budget {
+  display: grid;
+  gap: var(--space-8) var(--space-12);
+  align-items: start;
+}
+
+.maintenance-create__grid {
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr) minmax(0, 1.05fr) minmax(0, 0.85fr);
+}
+
+.maintenance-create__budget {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+}
+
+.maintenance-create__supplier,
+.maintenance-create__supplier-picker,
+.maintenance-create__budget {
+  grid-column: span 2;
+}
+
+.maintenance-create__description {
+  grid-column: 1 / -1;
+}
+
+.maintenance-create__supplier-picker + .maintenance-create__description {
+  grid-column: span 2;
+}
+
+.maintenance-create__budget p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.maintenance-create .ui-field small,
+.maintenance-create__budget p {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.maintenance-create .ui-field > .ui-select {
+  min-width: 0;
+}
+
+.maintenance-create__next {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, 1.75fr));
+  align-items: start;
+  gap: var(--space-8) var(--space-12);
+  margin-top: var(--space-8);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.maintenance-create__next h3 {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+@media (max-width: 760px) {
+  .maintenance-create__grid,
+  .maintenance-create__next {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .maintenance-create__next h3,
+  .maintenance-create__supplier-picker,
+  .maintenance-create__supplier-picker + .maintenance-create__description {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 390px) {
+  .maintenance-create__next {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

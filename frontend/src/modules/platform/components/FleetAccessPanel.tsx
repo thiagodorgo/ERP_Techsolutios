@@ -89,9 +89,9 @@ export function FleetAccessPanel({ tenantId, canManage, enabledModules }: { read
   ].filter((label): label is string => label !== null);
 
   const columns: DenseColumn<FleetAccessPerson>[] = [
-    { key: "name", header: "Pessoa", width: "30%", render: (person) => <strong>{person.name}</strong> },
-    { key: "roles", header: "Perfil", width: "22%", render: rolesText },
-    { key: "screens", header: "Telas liberadas", width: "48%", render: (person) => screensText(person.grantedScreens) },
+    { key: "name", header: "Pessoa", width: "30%", render: (person) => person.name },
+    { key: "roles", header: "Perfil", width: "28%", render: rolesText },
+    { key: "screens", header: "Telas liberadas", width: "42%", render: (person) => screensText(person.grantedScreens) },
   ];
 
   const chip = [filter === "com" ? "Com acesso" : filter === "sem" ? "Sem acesso" : null, screen ? fleetScreenLabel(screen) : null, role ? roleLabel(role) : null]
@@ -146,14 +146,14 @@ export function FleetAccessPanel({ tenantId, canManage, enabledModules }: { read
         </div>
       ) : null}
       {view?.status === "ready" && offModules.length > 0 ? (
-        <div style={{ marginBottom: 12 }}>
+        <div className="fleet-access__notice">
           <Alert tone="warning" title="Módulo desligado nesta organização">
             {offModules.join(" e ")}: a liberação fica guardada e só vale quando o módulo for ligado. Viaturas e o extrato do profissional abrem mesmo assim.
           </Alert>
         </div>
       ) : null}
       {notice ? (
-        <div role="status">
+        <div className="fleet-access__notice" role="status">
           <Alert title="Alteração registrada" tone={view?.status === "ready" ? "info" : "warning"}>
             {notice.operation === "grant" ? "Liberação" : "Revogação"} registrada para {notice.name}. A pessoa precisa entrar de novo no sistema.
             {view?.status !== "ready" ? " Ainda não foi possível conferir as telas liberadas." : null}
@@ -162,26 +162,22 @@ export function FleetAccessPanel({ tenantId, canManage, enabledModules }: { read
         </div>
       ) : null}
       <div className="pat-table">
-        <div className="pat-table__topbar">
+        <div className="pat-table__topbar fleet-access__topbar">
           <span className="pat-table__title"><KeyRound size={15} aria-hidden="true" /> Acesso à Frota</span>
-          {view?.status === "ready" ? <span className="pat-table__count">{rows.length} de {people.length} pessoas</span> : null}
-        </div>
-        {view?.status === "ready" && people.length > 0 ? (
-          <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end", padding: "10px 18px 0" }}>
-            <div style={{ minWidth: 220 }}>
+          {view?.status === "ready" && people.length > 0 ? (
+            <div className="fleet-access__filters">
               <Select label="Tela liberada" value={screen} onChange={(event) => { setScreen(event.target.value); setExpanded(null); }}>
-                <option value="">Qualquer tela</option>
+                <option value="">Todas</option>
                 {FLEET_ACCESS_SCREENS.map((option) => <option key={option.key} value={option.key}>{option.label}</option>)}
               </Select>
-            </div>
-            <div style={{ minWidth: 200 }}>
               <Select label="Perfil" value={role} onChange={(event) => { setRole(event.target.value); setExpanded(null); }}>
                 <option value="">Todos os perfis</option>
                 {roles.map((key) => <option key={key} value={key}>{roleLabel(key)}</option>)}
               </Select>
             </div>
-          </div>
-        ) : null}
+          ) : null}
+          {view?.status === "ready" ? <span className="pat-table__count">{rows.length} de {people.length} pessoas</span> : null}
+        </div>
         <FilterChip label={chip || null} onClear={() => { setFilter(null); setScreen(""); setRole(""); setExpanded(null); }} />
         {body}
       </div>
@@ -233,7 +229,7 @@ function FleetAccessDetail({ person, canManage, onChange }: { readonly person: F
       </div>
       {canManage ? (
         <>
-          <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: "12px 0 0", display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 6 }}>
+          <fieldset className="fleet-access__screens" disabled={busy}>
             <legend style={{ ...HINT, marginBottom: 6 }}>Marque as telas para liberar ou revogar</legend>
             {FLEET_ACCESS_SCREENS.map((screen) => {
               const granted = person.grantedScreens.includes(screen.key);
@@ -262,7 +258,7 @@ function FleetAccessDetail({ person, canManage, onChange }: { readonly person: F
             <input className="ui-input" value={reason} maxLength={500} disabled={busy} onChange={(event) => setReason(event.target.value)} />
           </label>
           {error ? <div role="alert"><Alert tone="danger" title="Não foi possível concluir">{error}</Alert></div> : null}
-          <div className="pat-ab-detail-actions">
+          <div className="pat-ab-detail-actions fleet-access__actions">
             <Button type="button" size="sm" disabled={busy || toGrant.length === 0} onClick={() => void run("grant", toGrant)}>
               Liberar{toGrant.length > 0 ? ` (${toGrant.length})` : ""}
             </Button>
