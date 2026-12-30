@@ -7,6 +7,7 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
 import type { PersistentAuthorizationResolver } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import { CTE_TRANSPORT_PERMISSIONS } from "./cte-transport-route.js";
 import { FiscalController, type FiscalServiceResolver } from "./fiscal.controller.js";
 import { FiscalDocumentController, type FiscalDocumentServiceResolver } from "./fiscal-document.controller.js";
 import { createDefaultFiscalService } from "./fiscal.service.js";
@@ -169,6 +170,21 @@ export function createFiscalRouter(
       response.setHeader("Cache-Control", "private, no-store");
       send(response, await documentController.listCteForProcess(request));
     }),
+  );
+  router.get(
+    "/impound-processes/:processId/cte/transport-confirmation",
+    requirePermission(CTE_TRANSPORT_PERMISSIONS[0]),
+    requirePermission(CTE_TRANSPORT_PERMISSIONS[1]),
+    handleAsyncRoute(async (request, response) => {
+      response.setHeader("Cache-Control", "private, no-store");
+      send(response, await documentController.readCteTransport(request));
+    }),
+  );
+  router.put(
+    "/impound-processes/:processId/cte/transport-confirmation",
+    requirePermission(CTE_TRANSPORT_PERMISSIONS[0]),
+    requirePermission(CTE_TRANSPORT_PERMISSIONS[1]),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.confirmCteTransport(request))),
   );
   router.get(
     "/impound-processes/:processId/fiscal-documents",

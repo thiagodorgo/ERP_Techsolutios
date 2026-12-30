@@ -116,7 +116,11 @@ function resolveFiscalActorScope(scopes: UserAccessScopeReader, actor: FiscalAct
 
 // A troca de concessões usa FOR NO KEY UPDATE na mesma linha do usuário.
 // O chamador já tem a trava do processo. Aqui a ordem é pátio e depois usuário.
-async function lockFiscalActorScope(tx: Prisma.TransactionClient, actor: FiscalActor, yardId?: string): Promise<boolean> {
+export async function lockFiscalActorScope(
+  tx: Prisma.TransactionClient,
+  actor: Pick<FiscalActor, "tenantId" | "userId">,
+  yardId?: string,
+): Promise<boolean> {
   if (!UUID_PATTERN.test(actor.userId)) return false;
   if (yardId) {
     const yards = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM yards WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${yardId}::uuid FOR SHARE`;
