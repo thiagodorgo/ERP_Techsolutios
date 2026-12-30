@@ -9,7 +9,7 @@ import { PrismaPayoutDispatchStore } from "../src/modules/payouts/payout-outbox-
 import { appendPayoutOutboxEventTx } from "../src/modules/payouts/payout-outbox-prisma.repository.js";
 import { releasePayoutHoldTx } from "../src/modules/payouts/payout-hold.service.js";
 import { PrismaPayoutHoldRepository } from "../src/modules/payouts/payout-hold-prisma.repository.js";
-import { createPayoutRefundTx, splitPayoutRefundProportional } from "../src/modules/payouts/payout-refund.service.js";
+import { createPayoutRefundTx, requestPayoutRefundTx, splitPayoutRefundProportional } from "../src/modules/payouts/payout-refund.service.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { seedLedgerCharge } from "./helpers/payout-ledger-seed.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
@@ -60,17 +60,15 @@ async function seedCharge(org: Organization, yardId: string, plate: string, rule
   return { charge, hold, intentId: charge.intent_id };
 }
 
-/** Regra ACTIVE (perfil 50/30/20) com os três sócios confirmados; os holds nascem com
-   * due_recipient_id dos sócios 2 e 3 (27,90 e 18,60). Liberar o hold depende da regra/da conta
-   * NO BANCO (G3), não de snapshot algum vindo do corpo. */
-async function seedReleaseRule(org: Organization, yardId: string) {
+/** Regra ACTIVE (perfil 50/30/20) com retenção para cada conta pendente no momento da cobrança. */
+async function seedReleaseRule(org: Organization, yardId: string, eligiblePartnerIndices: readonly number[] = [0]) {
   return admin.$transaction(async (tx) => {
     const partners: string[] = [];
     for (const index of [0, 1, 2]) {
       partners.push((await tx.payoutRecipient.create({ data: {
         tenant_id: org.tenantId, yard_id: yardId, kind: "YARD", display_name: `Sócio ${index + 1}`, effective_from: start,
         created_by: org.actorId, updated_by: org.actorId,
-        ...(index === 0
+        ...(eligiblePartnerIndices.includes(index)
           ? { status: "ACTIVE", payment_account_ref: `fixture-${index}`, account_confirmed_at: start }
           : { status: "PENDING_ACCOUNT" }),
       } })).id);
@@ -85,7 +83,7 @@ async function seedReleaseRule(org: Organization, yardId: string) {
       tenant_id: org.tenantId, yard_id: yardId, scope: "YARD", profile_id: profile.id, yard_percentage: "100", status: "ACTIVE", version: 1,
       reason: "Fixture de release", confirmed_at: start, confirmed_by: org.actorId, effective_from: start, created_by: org.actorId, updated_by: org.actorId,
     } });
-    return { rule, profile, partners };
+    return { rule, profile, partners, eligiblePartnerIndices };
   });
 }
 
@@ -447,5 +445,50 @@ test("T-11 db · somente a concessão ativa pode finalizar evento, e falta de ev
     const event = await tx.payoutOutboxEvent.findUniqueOrThrow({ where: { id: request.outboxEventId, tenant_id: org.tenantId } });
     const after = await tx.payoutHold.findUniqueOrThrow({ where: { id: hold.id, tenant_id: org.tenantId } });
     assert.deepEqual([event.status, event.attempts, after.status, after.remaining_amount.toFixed(2)], ["FAILED", 2, "DUE", "27.90"]);
+  });
+});
+
+test("T-09 db · duas alocações creditadas, uma retenção e RESIDUAL rateiam o estorno no COMMIT", async () => {
+  const org = await seedOrganization();
+  const yardId = await org.yard("Pátio Norte");
+  const ruled = await seedReleaseRule(org, yardId, [0, 1]);
+  const payment = await seedLedgerCharge(admin, role.client, org, yardId, "CNL5A16", start, businessAt, ruled);
+  await payment.settle(businessAt.toISOString());
+  const expectedParts = await withTenantRls(role.client, org.tenantId, async (tx) => {
+    const charge = await tx.payoutCharge.findUniqueOrThrow({ where: { id: payment.chargeId, tenant_id: org.tenantId } });
+    const parts = await tx.payoutAllocation.findMany({ where: { tenant_id: org.tenantId, charge_id: charge.id } });
+    const receipt = await tx.payoutObligationReceipt.create({ data: {
+      tenant_id: org.tenantId, yard_id: yardId, process_id: charge.process_id, obligation_key: "acervo:titulo-test-multiparte",
+      channel: "NEW", payment_ref: "payment-fixture", kind: "PRIMARY", payout: "RELEASABLE",
+      expected_cents: 10_000n, accumulated_cents: 10_000n, currency: "BRL", confirmed_at: businessAt.toISOString(),
+      evidence_ref: "fixture-oficial", recipient_credits: [],
+    } });
+    for (const part of parts) {
+      await tx.payoutAllocation.update({ where: { id: part.id, tenant_id: org.tenantId }, data: { status: "SENT" } });
+      await tx.payoutSettlement.create({ data: {
+        tenant_id: org.tenantId, allocation_id: part.id, receipt_id: receipt.id, credit_ref: `credit-${part.id}`,
+        credited_amount: part.amount, credited_at: businessAt,
+      } });
+    }
+    const byRecipient = new Map(parts.map((part) => [part.recipient_id, part.id]));
+    return new Map([
+      [byRecipient.get(org.organizationId), "3.50"],
+      [byRecipient.get(ruled.partners[0]!), "23.25"],
+      [byRecipient.get(ruled.partners[1]!), "13.95"],
+    ]);
+  });
+  const refund = await withTenantRls(role.client, org.tenantId, (tx) => requestPayoutRefundTx(tx, {
+    tenantId: org.tenantId, chargeId: payment.chargeId, yardIds: [yardId],
+    refundRef: "estorno-multiparte", reason: "Estorno de 50,00", amountCents: 5_000n, occurredAt: businessAt,
+  }));
+  assert.equal(refund.status, "CREATED");
+  await withTenantRls(role.client, org.tenantId, async (tx) => {
+    const saved = await tx.payoutRefund.findUniqueOrThrow({
+      where: { id: refund.refundId, tenant_id: org.tenantId },
+      include: { parts: true, hold_parts: { include: { hold: true } } },
+    });
+    assert.equal(saved.amount.toFixed(2), "50.00");
+    assert.deepEqual(new Map(saved.parts.map((part) => [part.allocation_id, part.amount.toFixed(2)])), expectedParts);
+    assert.deepEqual(saved.hold_parts.map((part) => [part.amount.toFixed(2), part.hold.remaining_amount.toFixed(2)]), [["9.30", "9.30"]]);
   });
 });
