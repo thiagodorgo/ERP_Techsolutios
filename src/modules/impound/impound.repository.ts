@@ -1882,7 +1882,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   private async settleExitDebt(input: OtherDestinationExitInput, exitId: string): Promise<{ readonly debt: ExitDebt; readonly towIncreaseCents: number }> {
-    const { createDefaultChargeService, getMemoryChargeRepositoryForTests, publicDueCents } = await import("../charging/charge.service.js");
+    const { createDefaultChargeService, getMemoryChargeRepositoryForTests } = await import("../charging/charge.service.js");
     const charges = await createDefaultChargeService();
     const act = { tenantId: input.tenantId, processId: input.processId, actorId: input.actorId };
     const closing = await charges.accrueProcess(input.tenantId, input.processId, input.recordedAt, input.actorId);
@@ -1890,7 +1890,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const mayOwe = leavesOwing(input);
     const tow = await charges.reconcileRemovalToExit({ ...act, releaseId: exitId, occurredAt: input.recordedAt, readOnly: !mayOwe });
     const lines = await getMemoryChargeRepositoryForTests().listCharges(act);
-    const debt = summarizeExitDebt(lines, publicDueCents(lines), false);
+    const debt = summarizeExitDebt(lines, false);
     if (debt.nothingPosted && !mayOwe) throw exitNoChargesPosted();
     const towDue = !mayOwe && tow.deltaCents > 0;
     if ((!debt.isSettled || towDue) && !mayOwe) throw exitDebtsUnsettled();
@@ -1900,12 +1900,12 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
 
   // Na troca a dívida vai junto: não exigir quitação nem reconciliar guincho.
   private async settleTransferDebt(input: StartYardTransferInput): Promise<ExitDebt> {
-    const { createDefaultChargeService, getMemoryChargeRepositoryForTests, publicDueCents } = await import("../charging/charge.service.js");
+    const { createDefaultChargeService, getMemoryChargeRepositoryForTests } = await import("../charging/charge.service.js");
     const charges = await createDefaultChargeService();
     const closing = await charges.accrueProcess(input.tenantId, input.processId, input.recordedAt, input.actorId);
     if (closing.errors > 0) throw exitChargesMissing();
     const lines = await getMemoryChargeRepositoryForTests().listCharges({ tenantId: input.tenantId, processId: input.processId });
-    const debt = summarizeExitDebt(lines, publicDueCents(lines), false);
+    const debt = summarizeExitDebt(lines, false);
     assertConfirmedDebt(input.confirmedDebtAmount, debt.openAmount);
     return debt;
   }

@@ -461,6 +461,34 @@ test("sorteio: o valor depende dos dias, nao da ordem das correcoes", async () =
   }
 });
 
+test("T-G02: desconto respeita o líquido do encargo na guia, prévia e quitação", async () => {
+  const w = await frozen(E14, {});
+  const daily = await w.daily(D(14));
+  const removal = (await w.lines()).find((line) => line.kind === "REMOVAL");
+  assert.ok(removal);
+  const additional = await w.service.createManual(w.who, w.processId, {
+    kind: "ADDITIONAL", unit_amount: "12.50", description: "Serviço adicional",
+  });
+
+  await w.adjust(D(14), -500, "Desconto parcial");
+  const before = await w.lines();
+  for (const [target, discount, maximum] of [
+    [daily, "45.01", /45,00/], [removal, "200.01", /200,00/], [additional, "12.51", /12,50/],
+  ] as const) {
+    await assert.rejects(w.service.createManual(w.who, w.processId, {
+      kind: "ADJUSTMENT", adjustment_of_charge_id: target.id, unit_amount: discount,
+      total_amount: `-${discount}`, description: "Desconto solicitado",
+    }), { statusCode: 422, message: maximum }, target.kind);
+    assert.deepEqual(await w.lines(), before);
+  }
+  assert.equal((await w.guide()).balance, "607.50");
+  assert.equal((await w.preview()).amount, "607.50");
+  const receipt = await w.pay("607.50");
+  assert.equal(receipt.amount, "607.50");
+  assert.equal(receipt.lines.find((line) => line.chargeId === daily.id)?.amount, "45.00");
+  assert.equal(receipt.lines.find((line) => line.chargeId === additional.id)?.amount, "12.50");
+});
+
 test("P-DISPENSA: redução que zera a diária exige descrição e não grava na recusa", async () => {
   const w = await frozen(E14, {});
   const daily = await w.daily(D(14));
@@ -513,6 +541,26 @@ test("P-DIARIA: acréscimo manual não reativa uma diária estornada pelo sistem
   assert.deepEqual(await w.lines(), before);
 });
 
+test("T-G02-histórico: a guia conserva o lançamento, e prévia e quitação recusam o excedente", async () => {
+  const w = await frozen(E14, {});
+  const daily = await w.daily(D(14));
+  const adjustment: ProcessCharge = {
+    ...daily, id: randomUUID(), kind: "ADJUSTMENT", periodSeq: undefined, adjustmentOfChargeId: daily.id,
+    unitAmount: "60.00", totalAmount: "-60.00", description: "Desconto antigo",
+  };
+  (w.repo as unknown as { charges: ProcessCharge[] }).charges.push(adjustment);
+  const before = await w.lines();
+  const statement = toChargeStatementDto(await w.guide());
+  assert.equal(statement.total, "540.00", "total histórico assinado do livro");
+  assert.equal(statement.balance, "550.00", "o excedente não reduz os demais encargos");
+  assert.equal(statement.lines.find((line) => line.id === adjustment.id)?.totalAmount, "-60.00");
+  assert.equal(statement.lines.find((line) => line.id === daily.id)?.paymentNotRequired, true);
+  const refused = { statusCode: 422, reason: "charge_discount_exceeds_net", message: /R\$ 50,00/ };
+  await assert.rejects(w.preview(), refused);
+  await assert.rejects(w.pay("550.00"), refused);
+  assert.deepEqual(await w.lines(), before);
+});
+
 test("P-DIARIA: estorno do sistema e desconto manual não encobrem líquido negativo", async () => {
   const w = await frozen(E14, {});
   const daily = await w.daily(D(14));
@@ -521,11 +569,10 @@ test("P-DIARIA: estorno do sistema e desconto manual não encobrem líquido nega
     description: "Estorno de diária sobre-acumulada (correção da data de entrada)",
     occurredAt: PAY, estornos: [{ dailyChargeId: daily.id, currency: daily.currency }],
   });
-  // Reprodução de livro gravado pela versão antiga, antes da recusa de ajustes na linha estornada.
-  await w.repo.createManualCharge({
-    tenantId: w.tenantId, processId: w.processId, kind: "ADJUSTMENT",
-    quantity: "1.00", unitAmount: "10.00", totalAmount: "-10.00", currency: daily.currency,
-    occurredAt: PAY, adjustmentOfChargeId: daily.id, description: "Desconto antigo",
+  // Livro gravado pela versão antiga, antes da validação do lançamento.
+  (w.repo as unknown as { charges: ProcessCharge[] }).charges.push({
+    ...daily, id: randomUUID(), kind: "ADJUSTMENT", periodSeq: undefined,
+    unitAmount: "10.00", totalAmount: "-10.00", adjustmentOfChargeId: daily.id, description: "Desconto antigo",
   });
   const before = await w.lines();
   await assert.rejects(w.sweep(), { statusCode: 409, reason: "daily_net_negative" });

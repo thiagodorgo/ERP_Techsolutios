@@ -13,7 +13,7 @@ import type {
   SettlementReceiptListItem,
 } from "./charge.types.js";
 import type { SettlementPreview } from "./charge.service.js";
-import { isFreeDaily } from "./charge.repository.js";
+import { chargePayableCents, isExigibleCharge } from "./charge.repository.js";
 
 // Labels PT-BR (neutralidade white-label: "pátio/autoridade/órgão", NUNCA termo de público-alvo/"polícia").
 const KIND_LABELS: Record<ChargeKind, string> = {
@@ -79,7 +79,7 @@ export function toChargeStatementDto(statement: ChargeStatement, authorNames: Re
     currency: statement.currency,
     lines: statement.lines.map((charge) => ({
       ...toProcessChargeDto(charge, authorNames),
-      ...(isFreeDaily(charge, statement.lines) ? { paymentNotRequired: true } : {}),
+      ...(!isExigibleCharge(charge) || chargePayableCents(charge, statement.lines) === 0 ? { paymentNotRequired: true } : {}),
     })),
     subtotals: statement.subtotals.map((entry) => ({
       kind: entry.kind,

@@ -1,3 +1,4 @@
+import { summarizeOpenCharges } from "../charging/charge.repository.js";
 import { parseCsv } from "../../infra/csv.js";
 import { formatCents, parseCents } from "../reports/billing/billing.money.js";
 import { randomUUID } from "node:crypto";
@@ -2207,8 +2208,8 @@ export class AuctionEventService {
 
 const memoryDebtsSettled: AuctionDebtsSettledPort = async (tenantId, processId) => {
   const charges = await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId });
-  const exigible = charges.filter((charge) => charge.kind !== "ADJUSTMENT");
-  return exigible.length > 0 && exigible.every((charge) => charge.settledAt !== undefined);
+  const { exigibleCount, openCount } = summarizeOpenCharges(charges);
+  return exigibleCount > 0 && openCount === 0;
 };
 
 const memoryEventRepository = new InMemoryAuctionEventRepository(

@@ -48,6 +48,8 @@ import {
 import {
   countsInDailyQueue,
   createMemorySettlementUnitRunner,
+  assertSettlementDiscounts,
+  chargePayableCents,
   dailyNetCents,
   dailyUncoveredPeriodSeqs,
   ENTRY_CORRECTION_DAILY_REVERSAL_TEXT,
@@ -57,8 +59,9 @@ import {
   clientActionConflictError,
   InMemoryRemovalUnitRunner,
   isFreeDaily,
-  isFullyReversedDaily,
+  isExigibleCharge,
   isRemovalExitAdjustment,
+  summarizeOpenCharges,
   isSystemDailyReversalText,
   type ChargeRepository,
   type ReconcileRemovalExitInput,
@@ -737,7 +740,7 @@ export class ChargeService {
         const ofKind = lines.filter((line) => line.kind === kind);
         const exigible = kind === "ADJUSTMENT" ? ofKind.filter(isRemovalExitAdjustment) : ofKind;
         const paidCents = exigible.filter((line) => line.settledAt).reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
-        const balanceCents = exigible.filter((line) => !line.settledAt).reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
+        const balanceCents = exigible.filter((line) => !line.settledAt).reduce((acc, line) => acc + chargePayableCents(line, lines), 0);
         return { kind, total: sumMoney(ofKind.map((line) => line.totalAmount)), paid: centsToMoneyString(paidCents), balance: centsToMoneyString(balanceCents) };
       });
     const total = sumMoney(lines.map((line) => line.totalAmount));
@@ -1234,9 +1237,7 @@ export class ChargeService {
     // Moeda do claim = a das linhas EXIGÍVEIS (REMOVAL/DAILY/ADDITIONAL); fallback à 1ª linha ou BRL (ledger vazio).
     const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
     const cascadeOverAccrued = new Set(state.overAccruedDailyIds);
-    const cascadeOpenLines = lines.filter((line) => (line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line)) && !line.settledAt && !cascadeOverAccrued.has(line.id));
-    const cascadeOpenCents = cascadeOpenLines.reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
-    return { claimCents: Math.max(0, cascadeOpenCents), currency };
+    return { claimCents: summarizeOpenCharges(lines, cascadeOverAccrued).dueCents, currency };
   }
 
   // B-PATIO-REC-01 (plano v3 §5.1; achado N8) — o DEVIDO CAPADO ao teto, para a cobrança on-line da taxa de pátio. READ-ONLY:
@@ -1255,18 +1256,12 @@ export class ChargeService {
     const state = computeReleaseChargeState(ctx, lines, now);
     const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
     const overAccrued = new Set(state.overAccruedDailyIds);
-    let dueCents = 0;
-    for (const line of lines) {
-      if (line.kind === "ADJUSTMENT" && !isRemovalExitAdjustment(line)) continue;
-      if (line.settledAt) continue;
-      if (overAccrued.has(line.id)) continue;
-      dueCents += dailyNetCents(line.id, lines);
-    }
+    const { dueCents } = summarizeOpenCharges(lines, overAccrued);
     const hasUnreconciledOverAccrual = state.overAccruedDailyIds.some((id) => dailyNetCents(id, lines) !== 0);
     // Veículo do sistema antigo em conferência: o valor ainda não está fechado, então a cobrança on-line recusa.
     const legacyHold = ctx.legacyHold === true;
     const overAccruedUnreconciled = legacyHold ? true : hasUnreconciledOverAccrual;
-    return { dueCents: Math.max(0, dueCents), overAccruedUnreconciled, currency };
+    return { dueCents, overAccruedUnreconciled, currency };
   }
 
   // B-LEG-M01-03 (conserto SEG-7-12-01 + A-01) — reconciliação das diárias quando a data de entrada é corrigida.
@@ -1625,16 +1620,9 @@ function scanErrorReason(error: unknown): string {
   return error instanceof Error ? error.name : "error";
 }
 
-// TOTAL DEVIDO público (getPublicSummary) e o `balance` da memória (R-8): o MESMO cálculo, um só valor de débito.
-// Σ do líquido das exigíveis ainda não quitadas (cada uma com os ADJUSTMENTs que a apontam), clamp global em 0.
+// A guia e o resumo público consultam o mesmo saldo em aberto da autorização de saída.
 export function publicDueCents(lines: readonly ProcessCharge[]): number {
-  let cents = 0;
-  for (const line of lines) {
-    if (line.kind === "ADJUSTMENT" && !isRemovalExitAdjustment(line)) continue; // ajustes comuns entram via o alvo; reajuste de saída é independente
-    if (line.settledAt) continue; // já quitada → não é devida
-    cents += dailyNetCents(line.id, lines);
-  }
-  return Math.max(0, cents);
+  return summarizeOpenCharges(lines).dueCents;
 }
 
 function centsToMoneyString(cents: number): string {
@@ -1846,13 +1834,10 @@ function settlementAccountProblem(account: FinancialAccountRef | undefined, curr
 export function computeSettleable(state: ReleaseChargeState, lines: readonly ProcessCharge[]): Settleable {
   const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
   const overAccrued = new Set(state.overAccruedDailyIds);
-  const open = lines.filter((line) => (line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line))
-    && line.settledAt === undefined && !isFreeDaily(line, lines));
-  const settleable = open.filter((line) => !overAccrued.has(line.id));
-  // Diária zerada (estornada ou dispensada) não é cobrança: fora do recibo; o ato que cobre tudo só a carimba.
-  const payable = settleable.filter((line) => !isFullyReversedDaily(line, lines)); // REVERSED_NOT_BILLED
-  const netCentsById = new Map(payable.map((line) => [line.id, dailyNetCents(line.id, lines)]));
-  const totalDueCents = Math.max(0, payable.reduce((acc, line) => acc + (netCentsById.get(line.id) ?? 0), 0));
+  const open = lines.filter((line) => isExigibleCharge(line) && line.settledAt === undefined && !isFreeDaily(line, lines));
+  const { openCharges, dueCents: totalDueCents } = summarizeOpenCharges(lines, overAccrued);
+  const payable = openCharges.map(({ charge }) => charge);
+  const netCentsById = new Map(openCharges.map(({ charge, amountCents }) => [charge.id, amountCents]));
   return { currency, open, payable, netCentsById, totalDueCents };
 }
 
@@ -1980,6 +1965,7 @@ async function readSettlementPreviewInUnit(
   if (!accrual) throw processNotFoundError();
   if (accrual.legacyHold) throw legacyHoldSettlementError(); // LEGACY_HOLD_PREVIEW
   const ledger = await unit.charges.listCharges({ tenantId, processId });
+  assertSettlementDiscounts(ledger);
   return {
     state: computeReleaseChargeState(accrual, ledger, settlementStateAsOf(accrual, now)),
     ledger,
@@ -2024,6 +2010,7 @@ export async function prepareSettlementInUnit(
   // O dinheiro entra no caixa aberto agora, e a gaveta não conta o de outro dia. Também depois da repetição.
   if (input.paymentMethod === "cash" && deriveBusinessDate(input.occurredAt) !== input.today) throw settlementCashDateError(); // CASH_ONLY_TODAY
   const ledger = await unit.charges.listCharges({ tenantId, processId });
+  if (input.today !== undefined) assertSettlementDiscounts(ledger);
   const state = computeReleaseChargeState(accrual, ledger, settlementStateAsOf(accrual, input.occurredAt));
   const selection = selectSettlementLines(state, ledger, input.chargeIds, input.amountCents ?? computeSettleable(state, ledger).totalDueCents);
   // Na parcial nada é estornado: a diária sumiria do devido sem estar no recibo. O ato que cobre tudo faz o acerto.

@@ -117,18 +117,9 @@ export class PrismaAuctionSettledWithdrawal {
   }
 
   async areDebtsSettled(tenantId: string, processId: string): Promise<boolean> {
-    const rows = await this.client.$queryRaw<Array<{ exigible_total: number; unsettled_total: number }>>`
-      SELECT
-        COUNT(*)::int AS exigible_total,
-        COUNT(*) FILTER (WHERE settled_at IS NULL)::int AS unsettled_total
-      FROM process_charges
-      WHERE tenant_id = ${tenantId}::uuid
-        AND process_id = ${processId}::uuid
-        AND kind <> 'ADJUSTMENT'
-    `;
-    const row = rows[0];
-    if (!row) return false;
-    return row.exigible_total > 0 && row.unsettled_total === 0;
+    const { readChargeBalanceInUnit } = await import("../charging/charge-locked-reader.js");
+    const { exigibleCount, openCount } = await readChargeBalanceInUnit(this.client, tenantId, processId);
+    return exigibleCount > 0 && openCount === 0;
   }
 
   // Fecha o período aberto (se houver) e devolve true. O CHECK (ended_at >= started_at) é do banco.

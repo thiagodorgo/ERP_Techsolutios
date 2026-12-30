@@ -175,11 +175,11 @@ test("T-10: reimpressão do recibo lê o snapshot e não recalcula após reajust
   );
 });
 
-for (const { name, adjustments, paidCents, itemAmount, credit } of [
-  { name: "sem", adjustments: [], paidCents: 12000, itemAmount: "20.00", credit: null },
-  { name: "menor", adjustments: ["5.01"], paidCents: 11499, itemAmount: "14.99", credit: null },
-  { name: "maior", adjustments: ["30.01"], paidCents: 8999, itemAmount: "0.00", credit: "-10.01" },
-  { name: "dois", adjustments: ["10.01", "10.02"], paidCents: 9997, itemAmount: "0.00", credit: "-0.03" },
+for (const { name, adjustments, paidCents, itemAmount, maximum } of [
+  { name: "sem", adjustments: [], paidCents: 12000, itemAmount: "20.00", maximum: null },
+  { name: "menor", adjustments: ["5.01"], paidCents: 11499, itemAmount: "14.99", maximum: null },
+  { name: "maior", adjustments: ["30.01"], paidCents: 12000, itemAmount: "20.00", maximum: /20,00/ },
+  { name: "dois", adjustments: ["10.01", "10.02"], paidCents: 10999, itemAmount: "9.99", maximum: /9,99/ },
 ]) {
   test(`T-N9-${name}: as linhas do recibo somam o valor pago em centavos`, async () => {
     resetAll();
@@ -193,10 +193,15 @@ for (const { name, adjustments, paidCents, itemAmount, credit } of [
     await service.submitManual(who, processId, {
       kind: "ADDITIONAL", description: "Outro serviço", unit_amount: "100.00",
     }, false);
-    for (const adjustment of adjustments) {
-      await service.submitManual(who, processId, {
+    for (const [index, adjustment] of adjustments.entries()) {
+      const submit = () => service.submitManual(who, processId, {
         kind: "ADJUSTMENT", adjustment_of_charge_id: charge.id, unit_amount: adjustment, total_amount: `-${adjustment}`,
       }, false);
+      if (maximum && index === adjustments.length - 1) {
+        await assert.rejects(submit, { statusCode: 422, reason: "charge_discount_exceeds_net", message: maximum });
+      } else {
+        await submit();
+      }
     }
     const settlement = await service.settle(who, processId, {
       account_id: await seedAccount(tenantId),
@@ -208,7 +213,6 @@ for (const { name, adjustments, paidCents, itemAmount, credit } of [
     const { receipt } = settlement;
     assert.equal(receipt.lines.reduce((sum, line) => sum + Number(line.amount.replace(".", "")), 0), paidCents);
     const expected = [["Serviço", itemAmount], ["Outro serviço", "100.00"]];
-    if (credit) expected.splice(1, 0, ["Ajuste a favor do cliente", credit]);
     assert.deepEqual(receipt.lines.map(({ description, amount }) => [description, amount]), expected);
   });
 }

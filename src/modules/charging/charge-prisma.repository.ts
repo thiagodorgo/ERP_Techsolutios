@@ -33,7 +33,7 @@ import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prism
 import { readLegacyAuctionFacts, readLegacyChargeBasisTx, readLegacyRemovalStateTx } from "../release/release-legacy-billed-period.js";
 import { validateEntryComposition } from "./charge.entry.js";
 import {
-  assertManualDailyAdjustment,
+  assertManualAdjustment,
   assertSystemDailyReversalText,
   buildChargeEventPayload,
   buildSettlementEventPayload,
@@ -384,7 +384,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     if (input.scopeActor) await assertChargeProcessInScopeInTx(this.client as Prisma.TransactionClient, input.scopeActor, locked); // recorte-patio-03r tx-manual
     if (input.kind === "ADJUSTMENT" && moneyToCents(input.totalAmount) !== 0) {
       await assertFiscalRitoInTx(this.client, input.tenantId, input.processId); // D7_MANUAL_NEGATIVE_ADJUSTMENT
-      assertManualDailyAdjustment(input, await this.listCharges(input));
+      assertManualAdjustment(input, await this.listCharges(input));
     }
     // REMOVAL: pré-checa sob o lock (evita o 23505 do partial-unique poluir a tx do append).
     if (input.kind === "REMOVAL") {
