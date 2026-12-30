@@ -11,16 +11,6 @@
     },
     {
       "kind": "add",
-      "key": "L1\tsrc/modules/legacy-import/cutover-financial.ts\t-.createFinancialReadiness\ttx.legacyCutoverState\tlegacyCutoverState.findFirst\tlegacy_cutover_states\tPARAMETRO(tx)\t×1",
-      "reason": "Lê o lote corrente da própria organização, dentro da transação da abertura; só leitura."
-    },
-    {
-      "kind": "add",
-      "key": "L1\tsrc/modules/legacy-import/cutover-financial.ts\t-.createFinancialReadiness\ttx.legacyReconciliationResult\tlegacyReconciliationResult.findFirst\tlegacy_reconciliation_results\tPARAMETRO(tx)\t×1",
-      "reason": "Confere que a conciliação citada na evidência está gravada para a organização e o lote; só leitura."
-    },
-    {
-      "kind": "add",
       "key": "L1\tsrc/modules/legacy-import/carried-parts.ts\t-.readGeography\ttx.geographicCode\tgeographicCode.findMany\tgeographic_codes\tPARAMETRO(tx)\t×1",
       "reason": "Tabela sem lote: lê só os ids vindos do mapa do lote, da própria organização ou do catálogo nacional; exceção aceita, só leitura."
     },
