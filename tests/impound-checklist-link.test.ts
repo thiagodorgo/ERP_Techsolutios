@@ -467,6 +467,20 @@ test("HTTP: vistoria de pátio exige impound:inspect E checklist_runs:create", a
   });
 });
 
+test("T-04W-2 HTTP: a porta web recusa guincheiro e consulta e usa a chave exclusiva da saída", async () => {
+  await withApi(async ({ baseUrl, tenantId }) => {
+    const path = `/api/v1/impound-processes/${randomUUID()}/yard-exit-checklist`;
+    for (const role of ["field_technician", "legacy_consultation"]) {
+      const denied = await post(baseUrl, path, headers(tenantId, role));
+      assert.equal(denied.status, 403, role);
+      assert.equal(denied.body.error.reason, "permission_required", role);
+    }
+    const missing = await post(baseUrl, path, headers(tenantId, "legacy_yard_operator"));
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.error.reason, "process_not_found");
+  });
+});
+
 test("HTTP: GET /impound-processes/:id/checklist-runs exige impound:read E checklist_runs:read (field_dispatcher só tem a 1ª) -> 403", async () => {
   await withApi(async ({ baseUrl, tenantId }) => {
     // A guarda DUPLA (impound:read + checklist_runs:read) segue barrando quem tem só a 1ª. field_dispatcher é

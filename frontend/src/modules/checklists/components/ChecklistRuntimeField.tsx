@@ -34,6 +34,7 @@ export function ChecklistRuntimeField({
   comparison,
   comparisonLoading,
   validationError,
+  recipientName,
   disabled,
   onChange,
   onAttachmentUploaded,
@@ -53,6 +54,7 @@ export function ChecklistRuntimeField({
   readonly comparison?: ChecklistRunComparison | null;
   readonly comparisonLoading?: boolean;
   readonly validationError?: string;
+  readonly recipientName?: string | null;
   readonly disabled?: boolean;
   readonly onChange: (value: unknown) => void;
   readonly onAttachmentUploaded: (attachment: ChecklistAttachment) => void;
@@ -106,6 +108,7 @@ export function ChecklistRuntimeField({
       return <SignatureField
         context={context} runId={runId} componentId={component.id}
         role={component.config.signatureRole} value={value} disabled={disabled}
+        fixedName={component.config.signatureRole === "responsible" ? recipientName : null}
         onChange={onChange} onAttachmentUploaded={onAttachmentUploaded}
       />;
     }
@@ -480,18 +483,20 @@ function ComparisonField({
   );
 }
 
-function SignatureField({ context, runId, componentId, role, value, disabled, onChange, onAttachmentUploaded }: {
+function SignatureField({ context, runId, componentId, role, value, fixedName, disabled, onChange, onAttachmentUploaded }: {
   readonly context: ChecklistApiContext;
   readonly runId?: string;
   readonly componentId: string;
   readonly role: string;
   readonly value: unknown;
+  readonly fixedName?: string | null;
   readonly disabled?: boolean;
   readonly onChange: (value: unknown) => void;
   readonly onAttachmentUploaded: (attachment: ChecklistAttachment) => void;
 }) {
   const signature = isRecord(value) ? value : {};
-  const [name, setName] = useState(typeof signature.name === "string" ? signature.name : "");
+  const [typedName, setName] = useState(typeof signature.name === "string" ? signature.name : "");
+  const name = fixedName ?? typedName;
 
   return (
     <div className="page-stack">
@@ -502,7 +507,7 @@ function SignatureField({ context, runId, componentId, role, value, disabled, on
         <>
           <label className="ui-field">
             <span>Nome de quem assina</span>
-            <input className="ui-input" value={name} onChange={(event) => setName(event.target.value)} />
+            <input className="ui-input" value={name} readOnly={Boolean(fixedName)} onChange={(event) => setName(event.target.value)} />
           </label>
           {name.trim() ? (
             <>

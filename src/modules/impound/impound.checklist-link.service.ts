@@ -240,9 +240,15 @@ export class ImpoundChecklistLinkService {
         );
       }
     }
+    if (startExitOnly && await this.findCurrentYardRun(actor, validProcessId, role)) {
+      throw new ImpoundChecklistLinkError(
+        409, "YARD_CHECKLIST_ALREADY_ACTIVE", "yard_checklist_already_active",
+        "Já existe uma vistoria de saída para esta custódia.",
+      );
+    }
     const { checklistId } = await this.resolveYardTemplate(actor, validProcessId, role);
     const checklists = await this.resolveChecklistService();
-    const current = await this.findCurrentYardRun(actor, validProcessId, role, startExitOnly ? undefined : checklistId);
+    const current = await this.findCurrentYardRun(actor, validProcessId, role, checklistId);
 
     let run: ChecklistRun;
     if (current) {

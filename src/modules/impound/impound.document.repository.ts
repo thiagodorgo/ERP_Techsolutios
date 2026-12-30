@@ -368,7 +368,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
         const print = await buildExitInspectionPrint(process, source, {
           yards: getMemoryYardRepositoryForTests(), branches: getMemoryBranchRepositoryForTests(), checklists,
           retainLogo: (tenantId, branchId, attachmentId) =>
-            stageLogo(tenantId, branchId, attachmentId, ENTRY_INSPECTION_LOGO_RETENTION),
+            stageLogo(tenantId, branchId, attachmentId, EXIT_DOCUMENT_LOGO_RETENTION.EXIT_INSPECTION_TERM),
         });
         return { ...snapshot, issuerDisplayLabel: coreSaasService.getUserForTenant(userId, tenantId).name, documentFields: { ...snapshot.documentFields, print } };
       },

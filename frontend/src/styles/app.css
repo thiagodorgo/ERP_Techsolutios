@@ -10688,6 +10688,8 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-ab-detail-grid.pat-detalhe-fluido { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
 
 .vistoria-saida-impresso { display: grid; gap: 12px; padding: 16px; color: var(--text-strong); background: var(--surface-panel); }
+.vistoria-saida-impresso > header { display: block; }
+.vistoria-saida-impresso__acoes { position: sticky; bottom: 0; justify-content: flex-end; background: var(--surface-panel); }
 .vistoria-saida-impresso h2, .vistoria-saida-impresso h3 { margin: 0 0 8px; }
 .vistoria-saida-impresso dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
 .vistoria-saida-impresso dt { font-weight: 600; }

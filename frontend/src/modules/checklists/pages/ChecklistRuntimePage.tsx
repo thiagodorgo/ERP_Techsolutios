@@ -630,6 +630,7 @@ function ChecklistRuntimeContent() {
             comparisonLoading={comparisonLoading}
             validationErrors={validationErrors}
             saving={saving}
+            recipientName={exit?.recipientName}
             completed={locked || confirmExit}
             readOnly={consulting || confirmExit}
             onAnswerChange={handleAnswerChange}

@@ -731,7 +731,7 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
       const print = await buildExitInspectionPrint(process, source, {
         yards: new PrismaYardRepository(executor), branches: new PrismaBranchRepository(executor), checklists,
         retainLogo: (tenantId, branchId, attachmentId) =>
-          attachments.markRetainedForBranchDocument(tenantId, branchId, attachmentId, ENTRY_INSPECTION_LOGO_RETENTION),
+          attachments.markRetainedForBranchDocument(tenantId, branchId, attachmentId, EXIT_DOCUMENT_LOGO_RETENTION.EXIT_INSPECTION_TERM),
       });
       return { ...snapshot, issuerDisplayLabel: issuer.name, documentFields: { ...snapshot.documentFields, print } };
     },

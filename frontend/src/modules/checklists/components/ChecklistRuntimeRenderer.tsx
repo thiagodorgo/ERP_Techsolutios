@@ -27,6 +27,7 @@ export function ChecklistRuntimeRenderer({
   comparison,
   comparisonLoading,
   validationErrors,
+  recipientName,
   saving,
   completed,
   readOnly,
@@ -46,6 +47,7 @@ export function ChecklistRuntimeRenderer({
   readonly markers: readonly ChecklistMarker[];
   readonly comparison?: ChecklistRunComparison | null;
   readonly comparisonLoading?: boolean;
+  readonly recipientName?: string | null;
   readonly validationErrors?: readonly ChecklistRuntimeValidationError[];
   readonly saving?: boolean;
   readonly completed?: boolean;
@@ -89,6 +91,7 @@ export function ChecklistRuntimeRenderer({
           allAttachments={attachments}
           markers={markers.filter((marker) => marker.componentId === component.id)}
           runStatus={run?.status}
+          recipientName={recipientName}
           comparison={comparison}
           comparisonLoading={comparisonLoading}
           validationError={validationErrorByComponent.get(component.id)}

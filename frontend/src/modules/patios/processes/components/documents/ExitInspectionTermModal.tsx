@@ -108,7 +108,7 @@ function ExitInspectionTermPreview({ term, context }: { readonly term: ExitInspe
           ))}
         </section>
       </article>
-      <div className="pat-ab-detail-actions"><Button type="button" disabled={loading === true} onClick={() => window.print()}>Imprimir</Button></div>
+      <div className="pat-ab-detail-actions vistoria-saida-impresso__acoes"><Button type="button" disabled={loading === true} onClick={() => window.print()}>Imprimir</Button></div>
     </div>
   );
 }

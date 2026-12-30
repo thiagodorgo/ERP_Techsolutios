@@ -248,10 +248,61 @@ async function startExitFixture(t: TestContext) {
   });
 
   return {
-    admin, ctx, request, readRecipientVersion, countRecipientChanges,
+    admin, ctx, baseUrl, request, readRecipientVersion, countRecipientChanges,
     readRecipient, readProof, readReleaseVersion, snapshot, acknowledge,
   };
 }
+
+
+test("T-04W-2 DB: acesso efetivo do Operador fica restrito à saída de seu pátio", async (t) => {
+  const { ctx, baseUrl } = await startExitFixture(t);
+  const process = await admin.impoundProcess.findUniqueOrThrow({
+    where: { id: ctx.processId }, select: { yard_id: true },
+  });
+  assert.ok(process.yard_id);
+  const yard = await admin.yard.findUniqueOrThrow({ where: { id: process.yard_id } });
+  const otherYard = await admin.yard.create({
+    data: { tenant_id: ctx.tenantId, branch_id: yard.branch_id, name: "Outro pátio", address: "Rua de teste", timezone: "America/Sao_Paulo" },
+  });
+  const { signAccessToken } = await import("../src/modules/auth/services/jwt.service.js");
+  const sessionFor = async (key: "legacy_yard_operator" | "field_technician" | "legacy_consultation", yardId: string) => {
+    const user = await admin.user.create({
+      data: { tenant_id: ctx.tenantId, name: "Pessoa de teste", email: `${randomUUID()}@example.invalid`, status: "active" },
+    });
+    const { id: roleId } = await ensureSharedGlobalRole(admin, { key });
+    await admin.userRoleAssignment.create({ data: {
+      tenant_id: ctx.tenantId, user_id: user.id, role_id: roleId,
+    } });
+    await admin.userAccessScope.create({ data: {
+      tenant_id: ctx.tenantId, user_id: user.id, scope_type: "YARD", yard_id: yardId,
+      created_by: ctx.actor.id, updated_by: ctx.actor.id,
+    } });
+    return signAccessToken({ user_id: user.id, tenant_id: ctx.tenantId, email: user.email, roles: [key] });
+  };
+  const own = await sessionFor("legacy_yard_operator", yard.id);
+  const other = await sessionFor("legacy_yard_operator", otherYard.id);
+  const tow = await sessionFor("field_technician", yard.id);
+  const consultation = await sessionFor("legacy_consultation", yard.id);
+  const base = `/api/v1/impound-processes/${ctx.processId}`;
+  const post = (path: string, token: string, body: Record<string, unknown> = {}) =>
+    requestJson(baseUrl, path, { method: "POST", headers: { authorization: `Bearer ${token}` }, body });
+
+  const ownExit = await post(base + "/yard-exit-checklist", own);
+  assert.equal(ownExit.status, 409, JSON.stringify(ownExit.body));
+  assert.equal(ownExit.body.error?.reason, "yard_checklist_already_active");
+  const otherExit = await post(base + "/yard-exit-checklist", other);
+  assert.equal(otherExit.status, 404, JSON.stringify(otherExit.body));
+  assert.equal(otherExit.body.error?.reason, "process_not_found");
+  for (const token of [tow, consultation]) {
+    const denied = await post(base + "/yard-exit-checklist", token);
+    assert.equal(denied.status, 403, JSON.stringify(denied.body));
+    assert.equal(denied.body.error?.reason, "permission_required");
+  }
+  const oldEntry = await post(base + "/checklist-runs", own, { phase: "entry" });
+  assert.equal(oldEntry.status, 403, JSON.stringify(oldEntry.body));
+  const generic = await post("/api/v1/mobile/checklist-runs", own);
+  assert.equal(generic.status, 403, JSON.stringify(generic.body));
+});
 
 test("T-17/T-22 troca de nome pela rota invalida a prova anterior e o consume não grava", async (t) => {
   const { request, readRecipient, readProof, readReleaseVersion, readRecipientVersion, snapshot, acknowledge } =
