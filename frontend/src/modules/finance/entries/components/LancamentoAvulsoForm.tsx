@@ -124,7 +124,7 @@ export function LancamentoAvulsoForm({
 
   return (
     <Modal title="Lançamento avulso" open onClose={onClose} size="lg">
-      <form onSubmit={submit} aria-label="Lançamento avulso" className="financeiro-entry-popup" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12 }}>
+      <form onSubmit={submit} aria-label="Lançamento avulso" className="financeiro-entry-popup" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 17rem), 1fr))", gap: 12 }}>
         <label className="ui-field">
           <span>Direção</span>
           <select className="ui-input" name="direcao" value={direction} disabled={locked} onChange={(event) => setDirection(event.target.value as EntryDirection)}>

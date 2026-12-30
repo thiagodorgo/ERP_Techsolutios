@@ -10092,6 +10092,53 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .sem-patio__blocks-note { align-self: center; font-size: 12px; color: var(--text-secondary); }
 .sem-patio__scroll { overflow-x: auto; }
 .sem-patio__scroll .pat-ab-table { min-width: 760px; }
+.account-statement__scroll {
+  container: account-statement / inline-size;
+}
+
+@media (min-width: 768px) and (max-width: 1000px) {
+  .sem-patio .account-statement__indicators {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container account-statement (max-width: 759px) {
+  .sem-patio__scroll.account-statement__scroll .pat-ab-table {
+    min-width: 0;
+  }
+
+  .account-statement__scroll .pat-ab-table > colgroup > col:first-child {
+    width: 78px !important;
+  }
+
+  .account-statement__scroll .pat-ab-table > colgroup > :is(col:nth-child(5), col:nth-child(6)) {
+    width: clamp(96px, 24cqi, 158px) !important;
+  }
+
+  .account-statement__scroll .pat-ab-table > colgroup > col:last-child {
+    width: 28px !important;
+  }
+
+  /* O meio e a conciliação continuam no detalhe da linha. */
+  .account-statement__scroll .pat-ab-table > colgroup > :is(col:nth-child(3), col:nth-child(4)),
+  .account-statement__scroll .pat-ab-table > thead th:is(:nth-child(3), :nth-child(4)),
+  .account-statement__scroll .pat-ab-row > td:is(:nth-child(3), :nth-child(4)) {
+    display: none;
+  }
+
+  .account-statement__scroll .pat-ab-table > thead th,
+  .account-statement__scroll .pat-ab-row > td {
+    padding-inline: var(--space-8);
+  }
+}
+
+@container account-statement (max-width: 400px) {
+  .account-statement__scroll .pat-ab-table > colgroup > col:nth-child(6),
+  .account-statement__scroll .pat-ab-table > thead th:nth-child(6),
+  .account-statement__scroll .pat-ab-row > td:nth-child(6) {
+    display: none;
+  }
+}
 /* Na tela estreita só a lista rola de lado: o detalhe fica na largura visível e o rodapé quebra a linha. */
 @media (max-width: 1000px) { .sem-patio__scroll { container-type: inline-size; } .sem-patio__scroll .pat-ab-detail-content { position: sticky; left: 0; width: calc(100cqw - 28px); box-sizing: border-box; } .sem-patio .pat-pager { flex-wrap: wrap; } }
 @media (max-width: 720px) { .sem-patio__linked li, .sem-patio .pat-pager__nav { flex-wrap: wrap; } .sem-patio__scroll .pat-ab-detail-grid--2 { grid-template-columns: minmax(0, 1fr); } }
