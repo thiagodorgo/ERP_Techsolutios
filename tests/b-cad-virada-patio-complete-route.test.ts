@@ -20,6 +20,7 @@ test("T-17/T-20 POST complete: critério, cadastro, repetição e alçada antes 
   const yardId = randomUUID();
   const newUserId = randomUUID();
   let userWrites = 0;
+  let offeredCompletion: boolean | undefined;
   let roles: Role[] = ["tenant_admin"];
   let permissions: Permission[] = ["legacy_import:run", "legacy_import:hold_resolve"];
   let delegated = 0;
@@ -49,7 +50,10 @@ test("T-17/T-20 POST complete: critério, cadastro, repetição e alçada antes 
   const service = new LegacyImportIssuesService({
     ...repository,
     async list() { return []; },
-    async listWithSummary() { return { data: [], summary: { total: 0, byCode: [], unidentifiedVehicles: 0, lastLoad: null } }; },
+    async listWithSummary(_tenantId, _filters, scope) {
+      offeredCompletion = scope?.includeCompletion;
+      return { data: [], summary: { total: 0, byCode: [], unidentifiedVehicles: 0, lastLoad: null } };
+    },
     async summary() { return { total: 0, byCode: [], unidentifiedVehicles: 0, lastLoad: null }; },
     async countOpenBlockingIssues() { return 0; },
     async resolveIssue() { throw new Error("resolve genérico chamado"); },
@@ -107,4 +111,13 @@ test("T-17/T-20 POST complete: critério, cadastro, repetição e alçada antes 
     status: 200, body: { data: { userId: newUserId } },
   });
   assert.equal(userWrites, 1);
+
+  const reader = {
+    tenantId, userId, roles: ["tenant_admin"] as const, explicitPermissions: true,
+    permissions: ["legacy_import:read", "legacy_import:read_holds", "legacy_import:run"] as const,
+  };
+  await service.listWithSummary(reader, {});
+  assert.equal(offeredCompletion, undefined, "T-17-permissão: a lista omite completação sem hold_resolve");
+  await service.listWithSummary({ ...reader, permissions: [...reader.permissions, "legacy_import:hold_resolve"] }, {});
+  assert.equal(offeredCompletion, true, "T-17-permissão: a lista oferece completação com o predicado da rota");
 });
