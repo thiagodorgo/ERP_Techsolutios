@@ -39,6 +39,8 @@ import {
   TENANT_ADMIN_ROLE,
   assertOrganizationViewTargetBelowActor,
   assertRoleAssignmentWithinHierarchy,
+  assertRoleSnapshot,
+  hasSameRoleKeys,
   assertSelfChangeAllowed,
   assertScheduledExitAdminCoverage,
   assertTargetBelowActor,
@@ -567,6 +569,8 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         if (!hasRecordedAccessScope(scopes)) throw accessScopeRequiredError();
       }
 
+      assertRoleSnapshot(input.expectedRoles, currentRoles);
+
       // Step 1: update scalar profile fields (name/status) when provided.
       if (input.name !== undefined || input.status !== undefined) {
         await txUsers.updateProfile(input.userId, {
@@ -984,24 +988,6 @@ function mapUserStatus(status: string): UserStatus {
 
 function uniqueStrings(values: ReadonlyArray<string | null | undefined>): string[] {
   return [...new Set(values.filter((value): value is string => Boolean(value)))];
-}
-
-// B-USERS-SEG-DESATIVADO (A6) — os dois conjuntos de chaves de papel são iguais, sem ordem e sem repetição.
-function hasSameRoleKeys(current: readonly string[], next: readonly string[]): boolean {
-  const currentKeys = new Set(current);
-  const nextKeys = new Set(next);
-
-  if (currentKeys.size !== nextKeys.size) {
-    return false;
-  }
-
-  for (const key of currentKeys) {
-    if (!nextKeys.has(key)) {
-      return false;
-    }
-  }
-
-  return true;
 }
 
 function uniqueRoles(values: readonly Role[]): Role[] {

@@ -51,6 +51,10 @@ if (!connectionString) {
     scopes: escopos.map(({ tipo, id }) => ({ scope_type: tipo, ...(id ? { resource_id: id } : {}) })),
   });
 
+  const corpoComLeitura = (previous: readonly Escopo[], ...scopes: readonly Escopo[]) => ({
+    ...corpoDe(...scopes), expected_scopes: corpoDe(...previous).scopes,
+  });
+
   async function chamar(quem: Pick<Pessoa, "headers">, metodo: string, caminho: string, corpo?: Json): Promise<Resposta> {
     const resposta = await fetch(`${h!.baseUrl}/api/v1${caminho}`, {
       method: metodo,
@@ -523,7 +527,7 @@ if (!connectionString) {
         await editar({ name: "Nome novo" });
         await editar({ status: "inactive" });
         await editar({ status: "active" });
-        await editar({ roles: ["viewer"] });
+        await editar({ roles: ["viewer"], expected_roles: ["operator", "viewer"] });
         assert.deepEqual([await gravada(alvo.userId), await perfisDe(alvo.userId)], [{ name: "Nome novo", status: "active" }, ["viewer"]]);
         // A própria pessoa troca o próprio nome e nunca o próprio alcance, com o id escrito de qualquer jeito.
         assert.equal((await chamar(quem, "PATCH", `/users/${quem.userId}`, { name: `Eu ${autor}` })).status, 200);
@@ -546,20 +550,20 @@ if (!connectionString) {
       }
     }
     // Reenviar o mesmo conjunto, em outra ordem e repetido, não é mudar: 200 e nada muda.
-    const reenvio = await semMudar("reenvio", () => chamar(gestorAmplo, "PUT", `/users/${administrador.userId}/access-scope`, corpoDe(emB(), emA(), emB())));
+    const reenvio = await semMudar("reenvio", () => chamar(gestorAmplo, "PUT", `/users/${administrador.userId}/access-scope`, corpoComLeitura([emA(), emB()], emB(), emA(), emB())));
     assert.equal(reenvio.status, 200, reenvio.texto);
     assert.equal(reenvio.corpo.data.scopes.length, 2);
-    assert.equal((await semMudar("sem linha", () => chamar(gestorAmplo, "PUT", `/users/${autores.segundo.userId}/access-scope`, corpoDe()))).status, 200);
+    assert.equal((await semMudar("sem linha", () => chamar(gestorAmplo, "PUT", `/users/${autores.segundo.userId}/access-scope`, corpoComLeitura([])))).status, 200);
 
     // Abaixo dele, muda: o operador e o operador que cuida de acessos.
     for (const perfis of [["legacy_yard_operator"], ["legacy_yard_operator", "legacy_complement_manage_users"]]) {
       const alvo = await conta(`abaixo-${perfis.length}`, perfis, emA());
-      const troca = await chamar(gestorAmplo, "PUT", `/users/${alvo.userId}/access-scope`, corpoDe(emB()));
+      const troca = await chamar(gestorAmplo, "PUT", `/users/${alvo.userId}/access-scope`, corpoComLeitura([emA()], emB()));
       assert.equal(troca.status, 200, troca.texto);
       assert.deepEqual(await linhas(alvo.userId), chaves(emB()));
     }
     // O administrador segue mudando qualquer um.
-    assert.equal((await chamar(autores.amplo, "PUT", `/users/${outroGestor.userId}/access-scope`, corpoDe(emB()))).status, 200);
+    assert.equal((await chamar(autores.amplo, "PUT", `/users/${outroGestor.userId}/access-scope`, corpoComLeitura([emA()], emB()))).status, 200);
   });
 
   test("T-06 somar perfil a superior nao derruba a sessao dele", async () => {
@@ -569,10 +573,10 @@ if (!connectionString) {
     for (const roles of [["legacy_unit_manager", "legacy_consultation"], ["legacy_consultation"]]) {
       await recusada(roles.join("+"), () => chamar(gestorAmplo, "PATCH", `/users/${superior.userId}`, { roles }));
     }
-    const igual = await chamar(gestorAmplo, "PATCH", `/users/${superior.userId}`, { roles: ["legacy_unit_manager"] });
+    const igual = await chamar(gestorAmplo, "PATCH", `/users/${superior.userId}`, { roles: ["legacy_unit_manager"], expected_roles: ["legacy_unit_manager"] });
     assert.equal(igual.status, 200, `reenviar igual não é mudança: ${igual.texto}`);
     assert.equal((await chamar(sessao, "GET", "/me")).status, 200, "a sessão segue viva");
-    assert.equal((await chamar(amplo, "PATCH", `/users/${superior.userId}`, { roles: ["legacy_unit_manager", "legacy_consultation"] })).status, 200);
+    assert.equal((await chamar(amplo, "PATCH", `/users/${superior.userId}`, { roles: ["legacy_unit_manager", "legacy_consultation"], expected_roles: ["legacy_unit_manager"] })).status, 200);
     assert.equal(await sessoesVivas(superior.userId), 0, "controle: somar de verdade encerra a sessão");
   });
 
@@ -580,11 +584,13 @@ if (!connectionString) {
     const { gestorA, gestorAB } = autores;
     const { userId: id } = await conta("equipe-alvo", ["operator", "viewer"], emA(), naEquipe());
     for (const ato of [{ name: "Com equipe", roles: ["operator", "viewer"], status: "active" }, { roles: ["operator"] }, { status: "inactive" }, { status: "active" }]) {
-      const resposta = await chamar(gestorA, "PATCH", `/users/${id}`, ato);
+      const resposta = await chamar(gestorA, "PATCH", `/users/${id}`, {
+        ...ato, ...("roles" in ato ? { expected_roles: await perfisDe(id) } : {}),
+      });
       assert.equal(resposta.status, 200, `${JSON.stringify(ato)}: ${resposta.texto}`);
     }
     // Trocar o pátio mantendo a equipe que ele não tem; dar outra equipe, não.
-    const troca = await chamar(gestorAB, "PUT", `/users/${id}/access-scope`, corpoDe(emB(), naEquipe()));
+    const troca = await chamar(gestorAB, "PUT", `/users/${id}/access-scope`, corpoComLeitura([emA(), naEquipe()], emB(), naEquipe()));
     assert.equal(troca.status, 200, troca.texto);
     assert.deepEqual(await linhas(id), chaves(emB(), naEquipe()));
     const comOutra = corpoDe(emB(), naEquipe(), { tipo: "TEAM", id: outraEquipe });
@@ -598,6 +604,7 @@ if (!connectionString) {
     const edicao = await chamar(segundo, "PATCH", `/users/${segundo.userId}`, {
       name: "Administrador legado renomeado",
       roles: ["tenant_admin"],
+      expected_roles: ["tenant_admin"],
     });
     assert.equal(edicao.status, 200, edicao.texto);
     assert.deepEqual(await linhas(segundo.userId), []);
@@ -606,7 +613,7 @@ if (!connectionString) {
     assert.equal((await chamar(segundo, "PATCH", `/users/${alvo.userId}`, { name: "Pelo segundo" })).status, 200);
     const convite = await chamar(segundo, "POST", `/auth/users/${alvo.userId}/invite`, {});
     assert.ok(![403, 404].includes(convite.status), convite.texto);
-    assert.equal((await chamar(segundo, "PUT", `/users/${alvo.userId}/access-scope`, corpoDe(emA()))).status, 200);
+    assert.equal((await chamar(segundo, "PUT", `/users/${alvo.userId}/access-scope`, corpoComLeitura([emB()], emA()))).status, 200);
     assert.deepEqual(await linhas(alvo.userId), chaves(emA()));
   });
 
@@ -616,19 +623,19 @@ if (!connectionString) {
     const caminho = `/users/${alvo.userId}/access-scope`;
     assert.equal((await gravada(alvo.userId)).status, "active");
 
-    const esvaziar = await chamar(amplo, "PUT", caminho, corpoDe());
+    const esvaziar = await chamar(amplo, "PUT", caminho, corpoComLeitura([emA()]));
     assert.deepEqual(
       [esvaziar.status, motivo(esvaziar), await linhas(alvo.userId)],
       [422, "access_scope_required", chaves(emA())],
       esvaziar.texto,
     );
 
-    const trocar = await chamar(amplo, "PUT", caminho, corpoDe(emB()));
+    const trocar = await chamar(amplo, "PUT", caminho, corpoComLeitura([emA()], emB()));
     assert.equal(trocar.status, 200, trocar.texto);
     assert.deepEqual(await linhas(alvo.userId), chaves(emB()));
 
     const comum = await conta("operador-esvazia-alcance", ["operator"], emA());
-    const esvaziarComum = await chamar(amplo, "PUT", `/users/${comum.userId}/access-scope`, corpoDe());
+    const esvaziarComum = await chamar(amplo, "PUT", `/users/${comum.userId}/access-scope`, corpoComLeitura([emA()]));
     assert.equal(esvaziarComum.status, 200, esvaziarComum.texto);
     assert.deepEqual(await linhas(comum.userId), []);
   });
@@ -649,6 +656,7 @@ if (!connectionString) {
     const promover = () => chamar(autores.amplo, "PATCH", `/users/${alvo.userId}`, {
       name: "Pessoa promovida",
       roles: ["tenant_admin"],
+      expected_roles: ["operator"],
     });
     const antes = await retrato();
     const recusada = await promover();
@@ -950,7 +958,7 @@ if (!connectionString) {
       return { tenantId: orgNova.tenantId, patio: await novoPatio(orgNova.tenantId) };
     };
     const reduzir = (quem: { readonly headers: Record<string, string> }, userId: string, patio: string) =>
-      chamar({ headers: quem.headers }, "PUT", `/users/${userId}/access-scope`, { scopes: [{ scope_type: "YARD", resource_id: patio }] });
+      chamar({ headers: quem.headers }, "PUT", `/users/${userId}/access-scope`, { expected_scopes: [], scopes: [{ scope_type: "YARD", resource_id: patio }] });
 
     await t.test("o único administrador com a empresa inteira não se reduz a um pátio", async () => {
       const { tenantId, patio } = await preparar("unico-admin-t15");

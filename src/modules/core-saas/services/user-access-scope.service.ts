@@ -55,6 +55,7 @@ export interface UserAccessScopeStore extends UserAccessScopeReader {
     // Os perfis da sessão de quem age. Ausentes é fluxo interno, sem régua de cargo. A memória não os usa.
     readonly actorRoles?: readonly string[];
     readonly scopes: readonly UserAccessScopeEntry[];
+    readonly expectedScopes?: readonly UserAccessScopeEntry[] | null;
   }): Promise<readonly PersistedUserAccessScope[]>;
 }
 
@@ -118,6 +119,19 @@ export function toUserAccessScopeEntry(row: PersistedUserAccessScope): UserAcces
   throw new CoreSaasError(422, "USER_ACCESS_SCOPE_INVALID", "scope_type_invalid", "Unsupported scope type.");
 }
 
+// undefined is reserved for internal operations that do not replace an editor's draft.
+function assertScopeSnapshot(
+  expected: readonly UserAccessScopeEntry[] | null | undefined,
+  held: readonly UserAccessScopeEntry[],
+): void {
+  if (expected === null) {
+    throw new CoreSaasError(428, "PRECONDITION_REQUIRED", "user_access_scope_snapshot_required", "Read the access scope before replacing it.");
+  }
+  if (expected !== undefined && !isSameScopeSet(expected, held)) {
+    throw new CoreSaasError(409, "CONFLICT", "user_access_scope_stale", "The access scope changed after it was read.");
+  }
+}
+
 // ── InMemory (dev/test) ────────────────────────────────────────────────────────────────────────────────────────
 type MemoryRow = PersistedUserAccessScope & {
   readonly id: string;
@@ -150,7 +164,13 @@ export class InMemoryUserAccessScopeStore implements UserAccessScopeStore {
     readonly actor?: AuthenticatedActor;
     readonly actorUserId: string;
     readonly scopes: readonly UserAccessScopeEntry[];
+    readonly expectedScopes?: readonly UserAccessScopeEntry[] | null;
   }): Promise<readonly PersistedUserAccessScope[]> {
+    if (input.expectedScopes !== undefined) {
+      // Compare and replace synchronously, without yielding between them.
+      const held = this.rows.filter((row) => row.tenant_id === input.tenantId && row.user_id === input.userId);
+      assertScopeSnapshot(input.expectedScopes, held.map(toUserAccessScopeEntry));
+    }
     for (let index = this.rows.length - 1; index >= 0; index -= 1) {
       const row = this.rows[index];
       if (row && row.tenant_id === input.tenantId && row.user_id === input.userId) this.rows.splice(index, 1);
@@ -263,6 +283,7 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
     readonly actorUserId: string;
     readonly actorRoles?: readonly string[];
     readonly scopes: readonly UserAccessScopeEntry[];
+    readonly expectedScopes?: readonly UserAccessScopeEntry[] | null;
   }): Promise<readonly PersistedUserAccessScope[]> {
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
       // B-DEVADMUNICO-2412 (item 1-2) — a mesma trava da organização do updateUser, ANTES da linha da pessoa: duas
@@ -343,6 +364,7 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
           throw new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "scope_not_available", "O grupo de pátios indicado não está disponível nesta organização.");
         }
       }
+      assertScopeSnapshot(input.expectedScopes, heldEntries);
       if (sameSet) return held;
       const isActiveAdmin = people?.status === "active" && cargo.currentRoles.includes("tenant_admin");
       // O reenvio de uma conta antiga sem linhas já retornou acima.

@@ -165,15 +165,19 @@ if (!connectionString) {
           admin.userPermissionGrant.findMany({ where: targetWhere, orderBy: { id: "asc" } }),
           admin.authSession.findMany({ where: targetWhere, orderBy: { id: "asc" } }),
         ]);
-        return { actor, target, platformActor, grant, branchA, tenantId, snapshot };
+        const targetRoles = [options.self ? "tenant_admin" : "field_technician", ...(options.hasView ? ["organization_view"] : [])];
+        const targetScopes = options.invisible
+          ? [{ scopeType: "BRANCH", resourceId: branchB }]
+          : [{ scopeType: "ORGANIZATION" }];
+        return { actor, target, platformActor, grant, branchA, tenantId, snapshot, targetRoles, targetScopes };
       }
 
       type Fixture = Awaited<ReturnType<typeof fixture>>;
       type Operation = { name: string; method: string; status: number; suffix?: (f: Fixture) => string; body?: (f: Fixture) => unknown; hasView?: boolean };
-      const patch: Operation = { name: "PATCH situação, perfis e nome", method: "PATCH", status: 200, body: () => ({ status: "inactive", roles: ["operator"], name: "Nome alterado" }) };
+      const patch: Operation = { name: "PATCH situação, perfis e nome", method: "PATCH", status: 200, body: (f) => ({ status: "inactive", roles: ["operator"], name: "Nome alterado", expected_roles: f.targetRoles }) };
       const operations: Operation[] = [
         patch,
-        { name: "PUT alcance", method: "PUT", status: 200, suffix: () => "/access-scope", body: (f) => ({ scopes: [{ scopeType: "BRANCH", resourceId: f.branchA }] }) },
+        { name: "PUT alcance", method: "PUT", status: 200, suffix: () => "/access-scope", body: (f) => ({ expected_scopes: f.targetScopes, scopes: [{ scopeType: "BRANCH", resourceId: f.branchA }] }) },
         { name: "POST liberação", method: "POST", status: 200, suffix: () => "/permission-grants", body: () => ({ permission: grantPermission, effect: "deny", reason: "Alteração de teste" }) },
         { name: "DELETE liberação", method: "DELETE", status: 204, suffix: (f) => "/permission-grants/" + f.grant.id, body: () => ({ reason: "Revogação de teste" }) },
         { name: "PUT visão", method: "PUT", status: 200, suffix: () => "/organization-view" },
@@ -242,7 +246,7 @@ if (!connectionString) {
       await t.test("alcance igual mantém as linhas", async () => {
         const f = await fixture("live");
         const before = await f.snapshot();
-        await request({ ...operations[1]!, body: () => ({ scopes: [{ scopeType: "ORGANIZATION" }] }) }, f, f.actor.token, 200);
+        await request({ ...operations[1]!, body: () => ({ expected_scopes: f.targetScopes, scopes: [{ scopeType: "ORGANIZATION" }] }) }, f, f.actor.token, 200);
         assert.deepEqual(await f.snapshot(), before);
       });
     } finally {

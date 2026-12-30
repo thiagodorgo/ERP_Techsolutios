@@ -124,7 +124,7 @@ test("B-SEG-ADMIN-ESCOPO CA-01 em memória: o primeiro administrador nasce com a
       const gravado = await requestJson(baseUrl, path, {
         method: "PUT",
         headers: cabecalhos(tenantId, adminId),
-        body: { scopes: [{ scope_type: "ORGANIZATION" }] },
+        body: { expected_scopes: [], scopes: [{ scope_type: "ORGANIZATION" }] },
       });
       assert.equal(gravado.status, 200, JSON.stringify(gravado.body));
       const lido = await requestJson(baseUrl, path, { headers: cabecalhos(tenantId, adminId) });

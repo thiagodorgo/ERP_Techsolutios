@@ -99,6 +99,7 @@ export type UserCreatePayload = {
 export type UserUpdatePayload = {
   readonly name?: string;
   readonly roles?: string[];
+  readonly expected_roles?: readonly string[];
   readonly status?: UserWritableStatus;
 };
 

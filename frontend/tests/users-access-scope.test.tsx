@@ -175,9 +175,9 @@ test("T-02 escrita de escopo envia PUT com `scope_type`/`resource_id`", async ()
   }) as typeof fetch;
 
   try {
-    const scopes = await updateUserAccessScope({}, "usr-1", [{ scopeType: "BRANCH", resourceId: "b-1" }]);
+    const scopes = await updateUserAccessScope({}, "usr-1", [{ scopeType: "BRANCH", resourceId: "b-1" }], []);
     assert.equal(seenMethod, "PUT");
-    assert.deepEqual(JSON.parse(seenBody ?? "{}"), { scopes: [{ scope_type: "BRANCH", resource_id: "b-1" }] });
+    assert.deepEqual(JSON.parse(seenBody ?? "{}"), { scopes: [{ scope_type: "BRANCH", resource_id: "b-1" }], expected_scopes: [] });
     assert.deepEqual(scopes, [{ scopeType: "BRANCH", resourceId: "b-1" }]);
   } finally {
     globalThis.fetch = original;
@@ -427,7 +427,7 @@ test("T-08b · a edição de alcance envia só o PUT do conjunto e relê o alvo"
       preventDefault() {},
     }));
     assert.deepEqual(writes().map(({ method, url, rawBody }) => [method, url.endsWith("/access-scope"), JSON.parse(rawBody ?? "")]), [
-      ["PUT", true, { scopes: [] }],
+      ["PUT", true, { scopes: [], expected_scopes: original }],
     ]);
     assert.equal(countGets("/access-scope"), 2);
   } finally {
@@ -443,6 +443,92 @@ test("T-09 · a edição de alcance que a tela não pode oferecer fica oculta", 
   try {
     assert.doesNotMatch(text(mounted.container), /Ajustar escopo de acesso/);
     assert.equal(calls.length, 0);
+  } finally {
+    await mounted.unmount();
+  }
+});
+test("J1-1 janela mostra a filial incluída, mantém a marcação local e só grava após novo envio", async () => {
+  const north = { scopeType: "BRANCH", resourceId: "branch-north" };
+  const south = { scopeType: "BRANCH", resourceId: "branch-south" };
+  const savedBody = { data: { scopes: [north, south] } };
+  let submits = 0;
+  serve(
+    (call) => call.method === "GET" && call.url.endsWith("/access-scope")
+      ? { body: submits === 2 ? savedBody : { data: { scopes: submits === 1 ? [north] : [] } } } : undefined,
+    (call) => call.method === "PUT" && call.url.endsWith("/access-scope")
+      ? (++submits === 1 ? { status: 409, reason: "user_access_scope_stale" } : { body: savedBody }) : undefined,
+    on("GET", "/branches", { body: { data: {
+      items: [{ id: north.resourceId, name: "Filial Norte" }, { id: south.resourceId, name: "Filial Sul" }],
+      pagination: { limit: 20, offset: 0, total: 2 },
+    } } }),
+    on("GET", "/yards", { body: LIST_BODY }),
+    on("GET", "/teams", { body: LIST_BODY }),
+    on("GET", "/jurisdiction-profiles", { body: LIST_BODY }),
+  );
+  let saved = false;
+  const mounted = await mount(React.createElement(UserFormModal, {
+    user: TECH, context: CONTEXT, onClose: () => {}, onSaved: () => { saved = true; },
+  }));
+  try {
+    await click(button(mounted.container, /Ajustar escopo de acesso/));
+    await click(button(mounted.container, /Mais opções/));
+    const checkbox = (id: string) => elements(mounted.container, (el) => el.getAttribute("id") === "user-field-scope-branch-" + id)[0];
+    await act(async () => (propsOf(checkbox(south.resourceId)).onChange as () => void)());
+    const [form] = elements(mounted.container, (el) => el.localName === "form");
+    const submit = () => act(async () => (propsOf(form).onSubmit as (e: { preventDefault(): void }) => Promise<void>)({ preventDefault() {} }));
+
+    await submit();
+    assert.match(text(mounted.container), /Incluído: Filial Norte.*Suas marcações foram mantidas/);
+    assert.equal(propsOf(checkbox(south.resourceId)).checked, true);
+    assert.equal(propsOf(checkbox(north.resourceId)).checked, true);
+    assert.equal(submits, 1);
+    assert.equal(saved, false);
+
+    await submit();
+    assert.deepEqual(writes().map(({ rawBody }) => JSON.parse(rawBody ?? "")), [
+      { scopes: [{ scope_type: "BRANCH", resource_id: south.resourceId }], expected_scopes: [] },
+      { scopes: [north, south].map((s) => ({ scope_type: s.scopeType, resource_id: s.resourceId })), expected_scopes: [north] },
+    ]);
+    assert.equal(saved, true);
+  } finally {
+    await mounted.unmount();
+  }
+});
+test("J1-1 janela de perfis conserva a escolha local e a nova concessão", async () => {
+  let submits = 0;
+  const current = { ...TECH, roles: ["field_technician", "manager"] };
+  serve(
+    on("GET", "/users/", { body: { data: current } }),
+    (call) => call.method === "PATCH" && call.url.includes("/users/")
+      ? (++submits === 1
+        ? { status: 409, reason: "user_roles_stale" }
+        : { body: { data: { ...current, roles: [...current.roles, "operator"] } } })
+      : undefined,
+  );
+  const mounted = await mount(React.createElement(UserFormModal, {
+    user: TECH, context: CONTEXT, onClose: () => {}, onSaved: () => {},
+  }));
+  try {
+    const checkbox = (label: string) => {
+      const [row] = elements(mounted.container, (el) => el.localName === "label" && text(el) === label);
+      const [input] = elements(row, (el) => el.localName === "input");
+      return input;
+    };
+    await act(async () => (propsOf(checkbox("Operador Logístico")).onChange as () => void)());
+    const [form] = elements(mounted.container, (el) => el.localName === "form");
+    const submit = () => act(async () => (propsOf(form).onSubmit as (event: { preventDefault(): void }) => Promise<void>)({ preventDefault() {} }));
+
+    await submit();
+    assert.match(text(mounted.container), /Incluído: Gestor Operacional.*Suas marcações foram mantidas/);
+    assert.equal(propsOf(checkbox("Operador Logístico")).checked, true);
+    assert.equal(propsOf(checkbox("Gestor Operacional")).checked, true);
+    assert.equal(submits, 1);
+
+    await submit();
+    assert.deepEqual(writes().map(({ rawBody }) => JSON.parse(rawBody ?? "")), [
+      { roles: ["field_technician", "operator"], expected_roles: TECH.roles },
+      { roles: ["field_technician", "manager", "operator"], expected_roles: current.roles },
+    ]);
   } finally {
     await mounted.unmount();
   }

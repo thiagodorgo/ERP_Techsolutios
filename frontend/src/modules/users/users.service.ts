@@ -257,10 +257,18 @@ export async function getUserAccessScope(context: UsersApiContext, userId: strin
 }
 
 // PUT /users/:userId/access-scope (perm users.manage) → substitui o conjunto inteiro de concessões do alvo. Corpo
-// canônico em snake_case ({ scopes: [{ scope_type, resource_id }] }); a resposta confirmada substitui o estado local.
-export async function updateUserAccessScope(context: UsersApiContext, userId: string, scopes: readonly UserAccessScopeEntry[]): Promise<UserAccessScopeEntry[]> {
+// expected_scopes leva o conjunto lido na abertura; scopes leva o conjunto desejado.
+export async function updateUserAccessScope(
+  context: UsersApiContext,
+  userId: string,
+  scopes: readonly UserAccessScopeEntry[],
+  expectedScopes: readonly UserAccessScopeEntry[],
+): Promise<UserAccessScopeEntry[]> {
   const path = accessScopePath(userId);
-  const body = { scopes: scopes.map((entry) => ({ scope_type: entry.scopeType, resource_id: entry.resourceId })) };
+  const body = {
+    scopes: scopes.map((entry) => ({ scope_type: entry.scopeType, resource_id: entry.resourceId })),
+    expected_scopes: expectedScopes,
+  };
   const payload = await apiData<{ scopes: UserAccessScopeEntry[] }>(path, { ...context, method: "PUT", body });
   return payload.scopes;
 }

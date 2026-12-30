@@ -180,6 +180,7 @@ export type UpdateUserInput = {
   readonly tenantId: string;
   readonly name?: string;
   readonly roles?: readonly string[];
+  readonly expectedRoles?: readonly string[] | null;
   readonly status?: UserStatus;
 };
 

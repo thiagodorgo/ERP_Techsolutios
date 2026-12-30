@@ -3,9 +3,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Alert, Button, Input, Modal, Select } from "../../../components/ui";
 import { formatDocumentBr, normalizeDigits } from "../../../lib/mascaras-br";
+import { ApiError } from "../../../services/api/client";
 import { useUserYardOptions } from "../useUserYardOptions";
 import { GRANT_ACCESS_ACTION_LABEL, USER_ROLE_OPTIONS, interpretUserSubmitError, isEmailInGroupError, preserveOrganizationViewRole, userRoleLabel, validateUser } from "../users.adapter";
-import { canPersistUserAccessScope, createUser, getUserAccessScope, interpretAccessScopeSaveError, initialUserAccessScopes, listUserAccessScopeOptions, sameUserAccessScope, updateUser, updateUserAccessScope } from "../users.service";
+import { canPersistUserAccessScope, createUser, getUserAccessScope, getUserDetails, interpretAccessScopeSaveError, initialUserAccessScopes, listUserAccessScopeOptions, sameUserAccessScope, updateUser, updateUserAccessScope } from "../users.service";
 import type {
   AssignableScopeIds,
   User,
@@ -62,6 +63,51 @@ const roleGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "re
 // Alvo de toque ≥44px (a11y).
 const roleOptionStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", minHeight: 44, cursor: "pointer" };
 
+function scopeKey({ scopeType, resourceId }: UserAccessScopeEntry): string {
+  return JSON.stringify([scopeType, resourceId]);
+}
+
+function changesSince<T>(before: readonly T[], after: readonly T[], key: (value: T) => string) {
+  const beforeKeys = new Set(before.map(key));
+  const afterKeys = new Set(after.map(key));
+  return {
+    added: after.filter((value) => !beforeKeys.has(key(value))),
+    removed: before.filter((value) => !afterKeys.has(key(value))),
+  };
+}
+
+function reapplyChanges<T>(before: readonly T[], draft: readonly T[], current: readonly T[], key: (value: T) => string): T[] {
+  const edits = changesSince(before, draft, key);
+  const removedKeys = new Set(edits.removed.map(key));
+  const currentKeys = new Set(current.map(key));
+  return [
+    ...current.filter((value) => !removedKeys.has(key(value))),
+    ...edits.added.filter((value) => !currentKeys.has(key(value))),
+  ];
+}
+
+function describeChanges<T>(changes: { added: readonly T[]; removed: readonly T[] }, label: (value: T) => string) {
+  function names(values: readonly T[]) {
+    return values.slice(0, 3).map(label).join(", ") + (values.length > 3 ? ` e mais ${values.length - 3}` : "");
+  }
+  return [
+    changes.added.length ? `Incluído: ${names(changes.added)}.` : "",
+    changes.removed.length ? `Retirado: ${names(changes.removed)}.` : "",
+  ].filter(Boolean).join(" ");
+}
+
+const roleKey = (role: string) => role;
+const roleIsEditable = (role: string) => role !== "organization_view";
+const conflictReadFailed = "Houve uma alteração enquanto você editava. Suas marcações foram mantidas. Tente salvar novamente para carregar os dados atuais.";
+
+function ConcurrentEditAlert({ message }: { readonly message: string }) {
+  return (
+    <div role="alert" style={{ marginBottom: "var(--space-8)" }}>
+      <Alert title="Alterações de outra pessoa" tone="warning">{message}</Alert>
+    </div>
+  );
+}
+
 export function UserFormModal({
   user,
   context,
@@ -94,10 +140,13 @@ export function UserFormModal({
   const [name, setName] = useState(user?.name ?? "");
   const [email, setEmail] = useState(user?.email ?? "");
   const [cpf, setCpf] = useState("");
-  const [roles, setRoles] = useState<string[]>(user?.roles.filter((role) => role !== "organization_view") ?? []);
+  const [originalRoles, setOriginalRoles] = useState<readonly string[]>(user?.roles ?? []);
+  const [roles, setRoles] = useState<string[]>(user?.roles.filter(roleIsEditable) ?? []);
   const [status, setStatus] = useState<UserWritableStatus>(user?.status === "inactive" ? "inactive" : "active");
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<UserField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
+  const [scopeConflict, setScopeConflict] = useState<string | null>(null);
+  const [rolesConflict, setRolesConflict] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // O e-mail recusado com `email_in_group` (só ele abre o "Dar acesso"); outra edição do e-mail desarma a oferta.
   const [emailInGroup, setEmailInGroup] = useState<string | null>(null);
@@ -126,6 +175,19 @@ export function UserFormModal({
   // B-USUARIOS-POR-PATIO F2 — a lista de pátios é lida POR INTEIRO, página a página, com busca (D-6). O hook roda
   // independente da carga das demais listas; a fonte dela compõe o `scopeOptionLists.YARD` na hora de renderizar.
   const yardOptions = useUserYardOptions(context, scopeOpen);
+  const scopeOptions = { ...scopeOptionLists, YARD: { source: yardOptions.source, items: yardOptions.yards } };
+
+  function scopeLabel({ scopeType, resourceId }: UserAccessScopeEntry): string {
+    if (scopeType === "ORGANIZATION") return "Empresa inteira";
+    const name = scopeOptions[scopeType]?.items.find(({ id }) => id === resourceId)?.name;
+    switch (scopeType) {
+      case "BRANCH": return name ?? "Filial ou setor sem nome disponível";
+      case "YARD": return name ?? "Pátio sem nome disponível";
+      case "AUTHORITY": return name ?? "Órgão sem nome disponível";
+      case "TEAM": return name ?? "Equipe sem nome disponível";
+      default: return name ?? "Vínculo sem nome disponível";
+    }
+  }
 
   // Opções = papéis canônicos + eventuais papéis já atribuídos ao usuário fora da lista padrão
   // (para não descartá-los silenciosamente ao editar).
@@ -133,11 +195,11 @@ export function UserFormModal({
     const allowed = assignableRoles ? new Set(assignableRoles) : null;
     const options = [...USER_ROLE_OPTIONS].filter((option) => !allowed || allowed.has(option.value));
     // Papel que a pessoa já tem, fora da lista padrão (ou fora do que o ator pode dar), não é descartado silenciosamente.
-    for (const role of (user?.roles ?? []).filter((value) => value !== "organization_view")) {
+    for (const role of originalRoles.filter(roleIsEditable)) {
       if (!options.some((option) => option.value === role)) options.push({ value: role, label: userRoleLabel(role) });
     }
     return options;
-  }, [user, assignableRoles]);
+  }, [originalRoles, assignableRoles]);
 
   function toggleRole(role: string) {
     setRoles((current) => (current.includes(role) ? current.filter((value) => value !== role) : [...current, role]));
@@ -149,6 +211,7 @@ export function UserFormModal({
     if (!scopeOpen || (scopeUserId && !canAdjustScope)) return;
     const controller = new AbortController();
     setAccessScopeLoadState("loading");
+    setScopeConflict(null);
     void (async () => {
       try {
         const [scopes, lists] = await Promise.all([
@@ -187,7 +250,7 @@ export function UserFormModal({
     }
     setSaving(true);
     try {
-      const saved = await updateUserAccessScope(context, userId, accessScopeEntries);
+      const saved = await updateUserAccessScope(context, userId, accessScopeEntries, originalScope);
       if (!mounted.current) return;
       setOriginalScope(saved);
       setAccessScopeEntries(saved);
@@ -205,7 +268,21 @@ export function UserFormModal({
         }
       }
     } catch (error) {
-      if (mounted.current) setServerError(interpretAccessScopeSaveError(error).message);
+      if (!mounted.current) return;
+      if (!(error instanceof ApiError && error.status === 409 && error.reason === "user_access_scope_stale")) {
+        setServerError(interpretAccessScopeSaveError(error).message);
+        return;
+      }
+      try {
+        const current = await getUserAccessScope(context, userId);
+        if (!mounted.current) return;
+        const changes = describeChanges(changesSince(originalScope, current, scopeKey), scopeLabel);
+        setAccessScopeEntries(reapplyChanges(originalScope, accessScopeEntries, current, scopeKey));
+        setOriginalScope(current);
+        setScopeConflict(`${changes} Suas marcações foram mantidas. Confira antes de salvar.`.trim());
+      } catch {
+        if (mounted.current) setScopeConflict(conflictReadFailed);
+      }
     } finally {
       if (mounted.current) setSaving(false);
     }
@@ -241,11 +318,12 @@ export function UserFormModal({
     setSaving(true);
     try {
       if (isEdit && user) {
-        const nextRoles = preserveOrganizationViewRole(draft.roles, user.roles);
+        const nextRoles = preserveOrganizationViewRole(draft.roles, originalRoles);
+        const rolesChanged = nextRoles.length !== originalRoles.length || nextRoles.some((role) => !originalRoles.includes(role));
         const patch: UserUpdatePayload = {
           ...(draft.name !== user.name.trim() ? { name: draft.name } : {}),
           ...(status !== (user.status === "inactive" ? "inactive" : "active") ? { status } : {}),
-          ...(nextRoles.length !== user.roles.length || nextRoles.some((role) => !user.roles.includes(role)) ? { roles: nextRoles } : {}),
+          ...(rolesChanged ? { roles: nextRoles, expected_roles: originalRoles } : {}),
         };
         const updated = Object.keys(patch).length > 0 ? await updateUser(context, user.id, patch) : user;
         if (mounted.current) onSaved(updated ?? undefined);
@@ -261,6 +339,23 @@ export function UserFormModal({
         if (mounted.current) onSaved(created.user ?? undefined, created.temporaryPassword ?? undefined, created.invitationStatus ?? undefined);
       }
     } catch (error) {
+      if (user && error instanceof ApiError && error.status === 409 && error.reason === "user_roles_stale") {
+        try {
+          const current = await getUserDetails(context, user.id);
+          if (!mounted.current) return;
+          if (!current) {
+            setRolesConflict(conflictReadFailed);
+            return;
+          }
+          const changes = describeChanges(changesSince(originalRoles, current.roles, roleKey), userRoleLabel);
+          setRoles(reapplyChanges(originalRoles.filter(roleIsEditable), roles, current.roles.filter(roleIsEditable), roleKey));
+          setOriginalRoles(current.roles);
+          setRolesConflict(`${changes} Suas marcações foram mantidas. Confira antes de salvar.`.trim());
+        } catch {
+          if (mounted.current) setRolesConflict(conflictReadFailed);
+        }
+        return;
+      }
       // 400 invalid_role → sob o campo Papéis; 404 → Alerta. Foca o primeiro campo inválido.
       const feedback = interpretUserSubmitError(error, isEdit ? "update" : "create");
       if (!isEdit && isEmailInGroupError(error)) setEmailInGroup(draft.email);
@@ -291,10 +386,7 @@ export function UserFormModal({
       id={FIELD_ID.scope}
       loadState={accessScopeLoadState}
       value={accessScopeEntries}
-      optionLists={{
-        ...scopeOptionLists,
-        YARD: { source: yardOptions.source, items: yardOptions.yards },
-      }}
+      optionLists={scopeOptions}
       onChange={setAccessScopeEntries}
       onRetry={retryScope}
       error={fieldErrors.scope}
@@ -313,6 +405,7 @@ export function UserFormModal({
         <form onSubmit={handleSubmit} noValidate>
           <p style={hintStyle}>{user?.name}</p>
           {serverError ? <Alert title="Alcance do usuário" tone="danger">{serverError}</Alert> : null}
+          {scopeConflict ? <ConcurrentEditAlert message={scopeConflict} /> : null}
           {scopeField}
           <footer style={footerStyle}>
             <Button type="button" variant="ghost" disabled={saving} onClick={initialScopeOpen ? onClose : () => setScopeOpen(false)}>
@@ -335,6 +428,7 @@ export function UserFormModal({
             {serverError}
           </Alert>
         ) : null}
+        {rolesConflict ? <ConcurrentEditAlert message={rolesConflict} /> : null}
         {emailInGroup && emailInGroup === email.trim() && onRequestAccessGrant ? (
           <div style={grantOfferStyle}>
             <Button type="button" variant="secondary" onClick={() => onRequestAccessGrant({ email: emailInGroup, name: name.trim() })}>
@@ -386,6 +480,7 @@ export function UserFormModal({
                     id={index === 0 ? FIELD_ID.roles : undefined}
                     type="checkbox"
                     checked={roles.includes(option.value)}
+                    disabled={saving}
                     onChange={() => toggleRole(option.value)}
                   />
                   <span>{option.label}</span>

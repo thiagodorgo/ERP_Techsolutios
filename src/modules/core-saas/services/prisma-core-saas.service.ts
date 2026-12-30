@@ -368,6 +368,7 @@ export class PrismaCoreSaasService {
       tenantId: input.tenantId,
       name,
       roles,
+      expectedRoles: input.expectedRoles,
       status,
       actor: actor?.authenticatedActor,
       actorUserId: actor?.userId,

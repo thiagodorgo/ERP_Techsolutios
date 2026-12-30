@@ -354,7 +354,10 @@ export function createUsersRouter(
         // Tenant comes from the authenticated claim; any tenant in the body is ignored.
         tenantId: actor.tenantId,
         ...(typeof body.name === "string" ? { name: readString(body.name) } : {}),
-        ...("roles" in body ? { roles: readStringArray(body.roles) } : {}),
+        ...("roles" in body ? {
+          roles: readStringArray(body.roles),
+          expectedRoles: parseExpectedUserRoles(body.expected_roles),
+        } : {}),
         ...("status" in body ? { status: body.status as UserStatus } : {}),
       };
 
@@ -527,7 +530,11 @@ export function createUsersRouter(
       if (!canManageUserTarget(reach.actorScope, reach.targetScope, reach.sameUser)) {
         throw new CoreSaasError(403, "FORBIDDEN", "target_not_manageable", "The target user is outside the actor's access scope.");
       }
-      const scopes = parseUserAccessScopesPayload((request.body ?? {}) as Record<string, unknown>);
+      const body = (request.body ?? {}) as Record<string, unknown>;
+      const scopes = parseUserAccessScopesPayload(body);
+      const expectedScopes = body.expected_scopes === undefined
+        ? null
+        : parseUserAccessScopesPayload({ scopes: body.expected_scopes });
       const store = await createDefaultUserAccessScopeStore();
       // Manter o que a pessoa já tem não é dar. Aqui é só antecipação: a troca refaz a conta sob a trava.
       const held = (await store.listByUserForTenant(userId, actor.tenantId)).map(toUserAccessScopeEntry);
@@ -536,7 +543,7 @@ export function createUsersRouter(
       }
       const rows = await store.replace({
         tenantId: actor.tenantId, userId, actor: actor.authenticatedActor,
-        actorUserId: actor.userId, actorRoles: actor.roles, scopes,
+        actorUserId: actor.userId, actorRoles: actor.roles, scopes, expectedScopes,
       });
       response.status(200).json({
         data: { userId, scopes: rows.map(toUserAccessScopeEntry) },
@@ -582,4 +589,12 @@ export function createUsersRouter(
   );
 
   return router;
+}
+
+function parseExpectedUserRoles(value: unknown): readonly string[] | null {
+  if (value === undefined) return null;
+  if (!Array.isArray(value) || !value.every((role): role is string => typeof role === "string")) {
+    throw new CoreSaasError(400, "BAD_REQUEST", "user_roles_snapshot_invalid", "The roles snapshot must be an array of role keys.");
+  }
+  return value;
 }

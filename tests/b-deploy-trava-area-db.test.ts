@@ -765,7 +765,7 @@ if (!connectionString) {
       const segundo = await pessoa("segundo-admin-gere", "tenant_admin", []);
       const operador = await cadastrar("operador-b-gerido", "operator", ROLE_PERMISSIONS.operator, { tipo: "YARD", id: b.patio });
       assert.equal((await chamar(segundo, "GET", `/users/${operador.userId}/access-scope`)).status, 200);
-      const troca = await chamar(segundo, "PUT", `/users/${operador.userId}/access-scope`, { scopes: [{ scope_type: "YARD", resource_id: a.patio }] });
+      const troca = await chamar(segundo, "PUT", `/users/${operador.userId}/access-scope`, { expected_scopes: [{ scope_type: "YARD", resource_id: b.patio }], scopes: [{ scope_type: "YARD", resource_id: a.patio }] });
       assert.equal(troca.status, 200, troca.texto);
       assert.ok(![403, 404].includes((await chamar(segundo, "POST", `/auth/users/${operador.userId}/invite`, {})).status));
     });
@@ -840,20 +840,20 @@ if (!connectionString) {
         ["administrador do pátio A", autorA, 422, "access_scope_required"],
         ["gestor de unidade do pátio A", gerente, 403, "target_not_manageable"],
       ] as const) {
-        const resposta = await chamar(quem, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [] });
+        const resposta = await chamar(quem, "PUT", `/users/${alvo.userId}/access-scope`, { expected_scopes: [{ scope_type: "YARD", resource_id: a.patio }], scopes: [] });
         assert.deepEqual([resposta.status, motivo(resposta)], [status, razao], `${nome}: ${resposta.texto}`);
         assert.deepEqual(await linhas(alvo.userId), antes, nome);
         assert.equal(await inteira(alvo.userId), false, nome);
       }
       // A filial antiga no cadastro não substitui o alcance gravado.
       await admin.user.update({ where: { id: alvo.userId }, data: { branch_id: a.filial } });
-      const comFilial = await chamar(autorA, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [] });
+      const comFilial = await chamar(autorA, "PUT", `/users/${alvo.userId}/access-scope`, { expected_scopes: [{ scope_type: "YARD", resource_id: a.patio }], scopes: [] });
       assert.deepEqual([comFilial.status, motivo(comFilial)], [422, "access_scope_required"], comFilial.texto);
       assert.deepEqual(await linhas(alvo.userId), antes);
       // O reenvio do pátio explícito continua aceito.
-      assert.equal((await chamar(autorA, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [{ scope_type: "YARD", resource_id: a.patio }] })).status, 200);
+      assert.equal((await chamar(autorA, "PUT", `/users/${alvo.userId}/access-scope`, { expected_scopes: [{ scope_type: "YARD", resource_id: a.patio }], scopes: [{ scope_type: "YARD", resource_id: a.patio }] })).status, 200);
       assert.deepEqual(await linhas(alvo.userId), antes);
-      const esvaziar = await chamar(amplo, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [] });
+      const esvaziar = await chamar(amplo, "PUT", `/users/${alvo.userId}/access-scope`, { expected_scopes: [{ scope_type: "YARD", resource_id: a.patio }], scopes: [] });
       assert.deepEqual([esvaziar.status, motivo(esvaziar)], [422, "access_scope_required"], esvaziar.texto);
       assert.deepEqual(await linhas(alvo.userId), antes, "o alcance gravado permanece após a recusa ao administrador da empresa inteira");
       assert.equal(await inteira(alvo.userId), false);
@@ -861,14 +861,14 @@ if (!connectionString) {
 
     await t.test("esvaziar o alcance de quem não é administrador passa, a não ser que a filial do cadastro dê mais pátios", async () => {
       const comum = await cadastrar("comum-a", "operator", ROLE_PERMISSIONS.operator, doPatioA);
-      assert.equal((await chamar(autorA, "PUT", `/users/${comum.userId}/access-scope`, { scopes: [] })).status, 200);
+      assert.equal((await chamar(autorA, "PUT", `/users/${comum.userId}/access-scope`, { expected_scopes: [{ scope_type: "YARD", resource_id: a.patio }], scopes: [] })).status, 200);
       assert.deepEqual(await linhas(comum.userId), []);
 
       await admin.yard.create({ data: { tenant_id: org, branch_id: a.filial, name: `Segundo pátio ${tag}`, address: "Rua Dois" } });
       const comFilial = await cadastrar("comum-filial-a", "operator", ROLE_PERMISSIONS.operator, doPatioA);
       await admin.user.update({ where: { id: comFilial.userId }, data: { branch_id: a.filial } });
       const antes = await linhas(comFilial.userId);
-      recusadoPelaRota(await chamar(autorA, "PUT", `/users/${comFilial.userId}/access-scope`, { scopes: [] }), "a filial do cadastro tem dois pátios");
+      recusadoPelaRota(await chamar(autorA, "PUT", `/users/${comFilial.userId}/access-scope`, { expected_scopes: [{ scope_type: "YARD", resource_id: a.patio }], scopes: [] }), "a filial do cadastro tem dois pátios");
       assert.deepEqual(await linhas(comFilial.userId), antes);
     });
 
@@ -886,7 +886,7 @@ if (!connectionString) {
       for (const papel of ["platform_admin", "super_admin"]) {
         const alvo = await pessoa(`filial-${papel.replace("_", "-")}`, papel, FILIAIS, { tipo: "BRANCH", id: a.filial });
         assert.deepEqual([(await editar(alvo, a.filial)).status, (await editar(alvo, b.filial)).status], [200, 404], `${papel} com a filial A`);
-        const esvaziou = await chamar(daFilialA, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [] });
+        const esvaziou = await chamar(daFilialA, "PUT", `/users/${alvo.userId}/access-scope`, { expected_scopes: [{ scope_type: "BRANCH", resource_id: a.filial }], scopes: [] });
         assert.equal(esvaziou.status, 200, esvaziou.texto);
         assert.deepEqual([await linhas(alvo.userId), await inteira(alvo.userId)], [[], false], papel);
         assert.deepEqual([(await editar(alvo, a.filial)).status, (await editar(alvo, b.filial)).status], [404, 404], `${papel} sem alcance`);
@@ -959,7 +959,7 @@ if (!connectionString) {
       }
       assert.deepEqual(await retratoDoAlvo(), antes);
       // Controle: quem vê a empresa inteira rebaixa.
-      assert.equal((await chamar(amplo, "PUT", `/users/${alvo.userId}/access-scope`, { scopes: [{ scope_type: "YARD", resource_id: a.patio }] })).status, 200);
+      assert.equal((await chamar(amplo, "PUT", `/users/${alvo.userId}/access-scope`, { expected_scopes: [], scopes: [{ scope_type: "YARD", resource_id: a.patio }] })).status, 200);
       assert.equal(await inteira(alvo.userId), false);
     });
 
