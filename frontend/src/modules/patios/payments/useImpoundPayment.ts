@@ -14,7 +14,8 @@ type PaymentState = {
   readonly error: ImpoundPaymentReadError | null;
 };
 
-export type PaymentRequery = { readonly busy: boolean; readonly outcome: RequeryOutcome | "unavailable" | null; readonly paymentId?: string };
+type ConsultOutcome = RequeryOutcome | "unavailable" | "access_denied" | "unknown_response";
+export type PaymentRequery = { readonly busy: boolean; readonly outcome: ConsultOutcome | null; readonly paymentId?: string };
 const IDLE_REQUERY: PaymentRequery = { busy: false, outcome: null };
 
 const INITIAL_STATE: PaymentState = { payment: null, history: [], loading: false, loaded: false, error: null };
@@ -86,22 +87,31 @@ export function useImpoundPayment(processId: string, enabled: boolean) {
   const currentConsult = useRef(0);
   const paymentId = state.payment?.id;
   useEffect(() => {
-    currentConsult.current += 1;
     setRequery(IDLE_REQUERY);
-  }, [context, processId]);
+    return () => {
+      currentConsult.current += 1;
+    };
+  }, [context, enabled, processId]);
   const consult = useCallback(async () => {
     if (!enabled || !activeContext || !processId) return;
     const consultId = ++currentConsult.current;
     setRequery({ busy: true, outcome: null });
-    let outcome: RequeryOutcome | "unavailable";
+    let outcome: ConsultOutcome;
     try {
       outcome = (await requeryImpoundPayment(context, processId)).status;
-    } catch {
-      outcome = "unavailable";
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 403) {
+        outcome = "access_denied";
+      } else if (cause instanceof ApiError && cause.status === 503 && cause.reason === "requery_unavailable") {
+        outcome = "unavailable";
+      } else {
+        outcome = "unknown_response";
+      }
     }
     if (currentConsult.current !== consultId) return;
+    if (outcome !== "unavailable" && outcome !== "access_denied") await reload();
+    if (currentConsult.current !== consultId) return;
     setRequery({ busy: false, outcome, paymentId });
-    if (outcome !== "unavailable") await reload();
     return outcome;
   }, [activeContext, context, enabled, paymentId, processId, reload]);
 

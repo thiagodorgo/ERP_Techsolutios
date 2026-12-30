@@ -16,9 +16,11 @@ export const PENDING_NO_CODE_NOTICE = "Cobrança registrada. O código PIX ainda
 // Situações em que o dinheiro pode ter chegado sem o sistema saber: só nelas vale perguntar ao banco.
 const CONSULTABLE: readonly ImpoundPaymentStatus[] = ["pending", "cancel_requested", "cancelled", "expired", "unknown"];
 export const REQUERY_NOTICE = {
-  confirmed: { title: "Pagamento confirmado", tone: "info", message: "O pagamento foi confirmado e a situação do veículo foi relida." },
+  confirmed: { title: "Pagamento confirmado", tone: "info", message: "O pagamento foi confirmado. Confira abaixo se ele já foi aplicado." },
   pending_reconciliation: { title: "Pagamento ainda pendente", tone: "info", message: "O banco ainda não confirmou o pagamento. Consulte de novo em alguns minutos." },
   unavailable: { title: "Consulta indisponível", tone: "warning", message: "Não foi possível consultar o pagamento agora. Nada foi alterado." },
+  access_denied: { title: "Acesso não permitido", tone: "warning", message: "Seu perfil não pode consultar este pagamento." },
+  unknown_response: { title: "Consulta sem resposta", tone: "warning", message: "A resposta da consulta não chegou. Confira a situação atual da cobrança." },
 } as const;
 
 const detailGrid: CSSProperties = {
@@ -173,7 +175,7 @@ export function OnlinePaymentView({
       ) : null}
       {requery?.outcome ? (
         <Alert title={REQUERY_NOTICE[requery.outcome].title} tone={REQUERY_NOTICE[requery.outcome].tone}>
-          {applied ? "Pagamento confirmado e aplicado. A situação do veículo foi relida." : REQUERY_NOTICE[requery.outcome].message}
+          {applied ? "Pagamento confirmado e aplicado." : REQUERY_NOTICE[requery.outcome].message}
         </Alert>
       ) : null}
       {showNoChargeNotice ? (
@@ -203,8 +205,8 @@ export function OnlinePaymentPanel({ processId, onConfirmed }: { readonly proces
   const view = useImpoundPayment(processId, true);
   const { can } = usePermissions();
   const screen = can("screen:impound_online_payment");
-  const allowed = screen && can("impound_payments:requery");
-  const consultInHeader = allowed && view.payment !== null && CONSULTABLE.includes(view.payment.status);
+  const canConsult = screen && can("impound_payments:requery") && view.requery.outcome !== "access_denied";
+  const consultInHeader = canConsult && view.payment !== null && CONSULTABLE.includes(view.payment.status);
   async function consultAndRefresh(): Promise<void> {
     if ((await view.consult()) === "confirmed") onConfirmed?.();
   }
@@ -217,7 +219,7 @@ export function OnlinePaymentPanel({ processId, onConfirmed }: { readonly proces
       payment={view.payment}
       history={view.history}
       canCreate={screen && can("charging:online_payment")}
-      canRequery={allowed && !consultInHeader}
+      canRequery={canConsult && !consultInHeader}
       onChanged={view.reload}
     />
   ) : null;

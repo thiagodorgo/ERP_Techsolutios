@@ -87,7 +87,7 @@ const BOTH = ["impound_payments:read", "screen:impound_online_payment"];
 const requests: { method: string; path: string; body: unknown }[] = [];
 let requeryReply: () => Response = () => json(200, { data: { status: "pending_reconciliation" } });
 
-function server(status: string) {
+function server(status: string | (() => string)) {
   requests.length = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const menuResponse = fixtureMenuResponse(input, init?.method);
@@ -95,7 +95,13 @@ function server(status: string) {
     const path = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x").pathname;
     requests.push({ method: init?.method ?? "GET", path, body: init?.body });
     if (path.endsWith("/online-payment/requery")) return requeryReply();
-    if (path.endsWith("/online-payment")) return json(200, { data: { intent: payment({ status }) } });
+    const currentStatus = typeof status === "string" ? status : status();
+    if (path.endsWith("/online-payment")) {
+      return json(200, { data: { intent: currentStatus === "settled" ? null : payment({ status: currentStatus }) } });
+    }
+    if (path.endsWith("/online-payments") && currentStatus === "settled") {
+      return json(200, { data: [payment({ status: currentStatus, appliedCents: 123456 })] });
+    }
     return json(200, { data: [] });
   }) as typeof fetch;
 }
@@ -132,6 +138,12 @@ test("[M03-06c] pendente, confirmado e indisponível; só a confirmação relê 
   await press(button(view.container, /Consultar pagamento/), "Consultar pagamento");
   assert.match(text(view.container), /O pagamento foi confirmado/);
   assert.equal(dossier, 1);
+
+  requeryReply = () => apiError(403, "permission_required");
+  await press(button(view.container, /Consultar pagamento/), "Consultar pagamento com permissão retirada");
+  assert.match(text(view.container), /Seu perfil não pode consultar este pagamento/);
+  assert.equal(button(view.container, /Consultar pagamento/), undefined);
+  assert.equal(dossier, 1);
   await view.unmount();
 });
 
@@ -141,4 +153,26 @@ test("[M03-06c] cobrança liquidada não oferece consulta", async () => {
   const view = await mount(providers(h(OnlinePaymentPanel, { processId: "proc-a" })));
   assert.equal(button(view.container, /Consultar pagamento/), undefined);
   await view.unmount();
+});
+
+test("[M03-06c] resposta perdida relê a cobrança e não afirma que nada mudou", async () => {
+  seed([...BOTH, "impound_payments:requery"]);
+  let status = "pending";
+  server(() => status);
+  requeryReply = () => {
+    status = "settled";
+    throw new TypeError("Failed to fetch");
+  };
+  const view = await mount(providers(h(OnlinePaymentPanel, { processId: "proc-a" })));
+  try {
+    await press(button(view.container, /Consultar pagamento/), "Consultar pagamento");
+    assert.doesNotMatch(text(view.container), /Nada foi alterado/);
+    assert.match(text(view.container), /A resposta da consulta não chegou/);
+    const postIndex = requests.findIndex((entry) => entry.method === "POST");
+    assert.notEqual(postIndex, -1);
+    assert.ok(requests.slice(postIndex + 1).some((entry) => entry.method === "GET" && entry.path.endsWith("/online-payment")));
+    assert.equal(button(view.container, /Consultar pagamento/), undefined, "a cobrança relida já foi quitada");
+  } finally {
+    await view.unmount();
+  }
 });
