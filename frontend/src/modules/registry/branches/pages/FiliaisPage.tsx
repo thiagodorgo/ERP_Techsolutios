@@ -264,7 +264,7 @@ function FiliaisContent() {
     {
       key: "code",
       header: "Código",
-      width: "72px",
+      width: "14%",
       sortable: true,
       tabular: true,
       sortValue: (branch) => branch.code,
@@ -274,7 +274,7 @@ function FiliaisContent() {
       // t3-01 — coluna CNPJ na lista; sem CNPJ aparece em vermelho.
       key: "cnpj",
       header: "CNPJ",
-      width: "136px",
+      width: "28%",
       sortable: true,
       tabular: true,
       sortValue: (branch) => branch.cnpj ?? "",
@@ -292,7 +292,7 @@ function FiliaisContent() {
     {
       key: "status",
       header: "Situação",
-      width: "112px",
+      width: "23%",
       sortable: true,
       sortValue: (branch) => situationLabel(branch),
       render: renderBranchStatus,
