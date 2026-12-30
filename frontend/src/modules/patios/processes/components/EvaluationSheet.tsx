@@ -268,7 +268,7 @@ function EvaluationDialog({
           </div>
         </div>
       ) : null}
-      {before && values ? <form onSubmit={(event) => void submit(event)} noValidate>
+      {before && values ? <form className="pat-ficha-avaliacao-form" onSubmit={(event) => void submit(event)} noValidate>
         <fieldset className="pat-form-colunas" disabled={reading || sending || stale || Boolean(readError)} style={{ border: 0, margin: "0 0 var(--space-16)", padding: 0 }}>
           <Input label="Quantidade de portas" inputMode="numeric" value={values.door_count} onChange={set("door_count")} />
           <Input label="Ano de fabricação" inputMode="numeric" value={values.manufacture_year} onChange={set("manufacture_year")} />

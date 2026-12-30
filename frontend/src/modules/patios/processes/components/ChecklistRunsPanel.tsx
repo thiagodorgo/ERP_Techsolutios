@@ -942,7 +942,7 @@ export function VistoriasCorrecoesPanel({
   const toggleFilter = (key: VistoriaFilter) => setFilter((current) => (current === key ? null : key));
 
   const columns: DenseColumn<VistoriaRow>[] = [
-    { key: "nome", header: "Vistoria", width: "28%", render: (row) => <b>{row.name}</b> },
+    { key: "nome", header: "Vistoria", width: "28%", render: (row) => row.name },
     { key: "versao", header: "Versão", width: "13%", render: (row) => versionChip(row) },
     { key: "situacao", header: "Situação", width: "22%", render: (row) => <CellChip tone={row.statusTone}>{row.statusLabel}</CellChip> },
     { key: "quando", header: "Quando", tabular: true, width: "13%", render: (row) => shortDateTime(row.when) },
@@ -950,7 +950,7 @@ export function VistoriasCorrecoesPanel({
   ];
 
   const table = (
-    <div style={tableFrame}>
+    <div style={tableFrame} className="pat-vistorias-versoes">
       <FilterChip filter={filter} onClear={() => setFilter(null)} />
       {listed.length === 0 ? (
         <StatePanel tone="empty" embedded title="Nenhuma versão neste filtro" detail="Tire o filtro para ver todas as versões." />
