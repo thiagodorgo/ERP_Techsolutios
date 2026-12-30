@@ -5,7 +5,8 @@ import test from "node:test";
 import express from "express";
 
 import { readXlsx } from "../src/modules/auction/auction-result-xlsx.js";
-import { buildPaymentReceiptReport, PaymentReceiptReportService } from "../src/modules/reports/payment-receipts.service.js";
+import { buildPaymentReceiptReport } from "../src/modules/reports/payment-receipts.report.js";
+import { PaymentReceiptReportService } from "../src/modules/reports/payment-receipts.service.js";
 import type { PaymentReceiptFact, PaymentReceiptHeld, PaymentReceiptQuery, PaymentReceiptSource } from "../src/modules/reports/payment-receipts.types.js";
 import { createReportRouter } from "../src/modules/reports/report.routes.js";
 import type { ReportActor } from "../src/modules/reports/report.types.js";

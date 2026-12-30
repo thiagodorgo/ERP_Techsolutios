@@ -46,3 +46,31 @@ export async function garantirPatioDaDemonstracao(email: string): Promise<void> 
     await prisma.$disconnect();
   }
 }
+
+type BancoDoAlcance = {
+  readonly user: { findMany(args: { where: { email: string }; select: { id: true; tenant_id: true } }): Promise<Array<{ id: string; tenant_id: string }>> };
+  readonly userAccessScope: {
+    createMany(args: {
+      data: Array<{ tenant_id: string; user_id: string; scope_type: string; created_by: string; updated_by: string }>;
+      skipDuplicates: true;
+    }): Promise<unknown>;
+  };
+};
+
+// D-DONO-2312-ADMINISTRADOR-SO-NASCE-COM-CRITERIO — o administrador nasce dizendo o alcance, e a semente cria o da organização
+// demo sem nenhum. Tabela de preços e tarifa gerais exigem a organização inteira GRAVADA (B-SEG-RECORTE-PATIO F02). O preparo
+// grava a linha, uma vez só. Só o estado de teste; nada de seed.
+export async function garantirAlcanceDaDemonstracao(email: string, banco?: BancoDoAlcance): Promise<void> {
+  const proprio = banco ? undefined : createE2ePrisma();
+  const cliente: BancoDoAlcance = banco ?? proprio!;
+
+  try {
+    const users = await cliente.user.findMany({ where: { email }, select: { id: true, tenant_id: true } });
+    await cliente.userAccessScope.createMany({
+      data: users.map(({ id, tenant_id }) => ({ tenant_id, user_id: id, scope_type: "ORGANIZATION", created_by: id, updated_by: id })),
+      skipDuplicates: true,
+    });
+  } finally {
+    await proprio?.$disconnect();
+  }
+}
