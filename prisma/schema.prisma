@@ -10640,6 +10640,8 @@ model ProviderChangeRequest {
   decider User? @relation("ProviderChangeDecider", fields: [tenant_id, decided_by], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "provider_change_requests_decider_fkey")
   decided_at DateTime? @db.Timestamptz(6)
   decision_reason String?
+  confirmer_designation_id String? @db.Uuid
+  confirmer_designation ProviderChangeConfirmer? @relation("ProviderChangeDesignation", fields: [tenant_id, confirmer_designation_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "provider_change_requests_confirmer_designation_fkey")
   updated_at DateTime @default(now()) @db.Timestamptz(6)
 
   // Um pendente por alvo: a unicidade parcial é mantida pela migração SQL.
@@ -10702,6 +10704,7 @@ model ProviderChangeConfirmer {
   designator          User?     @relation("ProviderConfirmerDesignator", fields: [tenant_id, designated_by], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "provider_change_confirmers_designator_fkey")
   revoker             User?     @relation("ProviderConfirmerRevoker", fields: [tenant_id, revoked_by], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "provider_change_confirmers_revoker_fkey")
   designated_group    EconomicGroup? @relation(fields: [designated_group_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  confirmed_requests ProviderChangeRequest[] @relation("ProviderChangeDesignation")
 
   @@unique([tenant_id, id], map: "provider_change_confirmers_tenant_id_key")
   @@index([tenant_id, revoked_at], map: "provider_change_confirmers_tenant_revoked_idx")

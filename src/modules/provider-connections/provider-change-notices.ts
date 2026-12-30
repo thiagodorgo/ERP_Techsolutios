@@ -1,9 +1,10 @@
 import type {
   ProviderApprovalBasis, ProviderChangeOperation, ProviderChangeRequest, ProviderChangeTransaction,
 } from "./provider-change-requests.repository.js";
+import { readValidConfirmerDesignation, reachesProviderChange } from "./provider-authority.js";
 
-type NoticeReader = Pick<ProviderChangeTransaction, "listActiveAdministratorIds">;
-type NoticeWriter = NoticeReader & Pick<ProviderChangeTransaction, "insertNotices">;
+type NoticeReader = Pick<ProviderChangeTransaction, "listConfirmationCandidates" | "readUserManagementReach" | "lockLiveConfirmerDesignation" | "isOrganizationInGroupToday">;
+type NoticeWriter = Pick<ProviderChangeTransaction, "listActiveAdministratorIds" | "insertNotices">;
 type AppliedRequest = ProviderChangeRequest & { readonly approvalBasis: ProviderApprovalBasis; readonly decidedBy: string };
 
 const appliedText: Record<ProviderChangeOperation, string> = {
@@ -15,11 +16,18 @@ const appliedText: Record<ProviderChangeOperation, string> = {
 };
 
 /**
- * Quem pode confirmar o pedido, além do gestor do grupo. Hoje a lista é vazia: a confirmação por outro usuário da
- * organização depende da designação de confirmadores, que é uma etapa própria. A entrega e a leitura usam esta função.
+ * Mesma seleção para entrega e disponibilidade: designação viva, gerir e alcance integral. O gestor conserva a via própria.
  */
-export async function listQualifiedConfirmers(_reader: NoticeReader, _request: ProviderChangeRequest): Promise<string[]> {
+export async function listQualifiedConfirmers(reader: NoticeReader, request: ProviderChangeRequest): Promise<string[]> {
   const requestedRecipientIds: string[] = [];
+  for (const candidate of await reader.listConfirmationCandidates()) {
+    if (candidate.userId === request.proposedBy) continue;
+    const hasLiveDesignation = await readValidConfirmerDesignation(reader, candidate.userId) !== null;
+    const reach = hasLiveDesignation ? await reader.readUserManagementReach(candidate.userId) : null;
+    const canManage = reach !== null && reachesProviderChange(reach, request);
+    const canReceive = hasLiveDesignation && canManage;
+    if (canReceive) requestedRecipientIds.push(candidate.userId);
+  }
   return [...new Set(requestedRecipientIds)].sort();
 }
 

@@ -62,7 +62,7 @@ type Notice = { tenant_id: string; recipient_user_id: string; type: string; idem
 type State = {
   connections: Connection[]; credentials: Credential[]; assignments: Assignment[]; confirmers: Row[]; requests: RequestRow[]; audits: Row[]; platformAudits: Row[]; notices: Notice[];
 };
-type User = { roles: Role[]; tenant?: string; grant?: boolean; yards?: string[]; organizationScope?: boolean; permissions?: Permission[] };
+type User = { roles: Role[]; tenant?: string; status?: string; grant?: boolean; yards?: string[]; organizationScope?: boolean; permissions?: Permission[] };
 
 function seal(connectionId: string, tenant = org): Credential {
   const id = randomUUID();
@@ -103,7 +103,7 @@ async function fixture(t: TestContext) {
     // Vínculos persistidos independentes do contexto de papéis já resolvido pela sessão.
     roleTenants: new Map(Object.entries(users).map(([id, row]) => [id, row.tenant ?? org])),
     afterRequestLock: null as (() => void) | null, beforeAppliedNotice: null as (() => void) | null,
-    failOn: null as RegExp | null, afterAuthorize: null as (() => void) | null, statements: [] as string[],
+    failOn: null as RegExp | null, afterAuthorize: null as (() => void) | null, statements: [] as string[], groupCurrent: true,
   };
   const yards = [{ id: yardA, tenant: org, active: true }, { id: yardB, tenant: org, active: true },
     { id: inactiveYard, tenant: org, active: false }, { id: foreignYard, tenant: otherOrg, active: true }];
@@ -131,7 +131,8 @@ async function fixture(t: TestContext) {
           if (!users[user] || (users[user].tenant ?? org) !== where.tenant_id) return null;
           const assignment = where.role_assignments?.some;
           if (assignment && control.roleTenants.get(user) !== assignment.tenant_id) return null;
-          return { id: user, status: "active" };
+          if ("status" in where && users[user].status === "inactive") return null;
+          return { id: user, status: users[user].status ?? "active" };
         },
         findMany: async ({ where }: { where: { tenant_id: string } }) => Object.entries(users)
           .filter(([, row]) => (row.tenant ?? org) === where.tenant_id && row.roles.includes("tenant_admin")).map(([id]) => ({ id })),
@@ -155,7 +156,7 @@ async function fixture(t: TestContext) {
         control.afterAuthorize?.();
         return recognized ? { id: "marca" } : null;
       } },
-      userPermissionGrant: { findFirst: async () => (users[user]?.grant ? { id: "concessão" } : null) },
+      userPermissionGrant: { findFirst: async ({ where }: { where: { user_id: string } }) => (users[where.user_id]?.grant ? { id: "concessão" } : null) },
       auditLog: { create: async ({ data }: { data: Row }) => {
         if (control.failOn?.test(String(data.action))) throw new Error("falha injetada");
         state.audits.push(data);
@@ -191,6 +192,16 @@ async function fixture(t: TestContext) {
       },
       $queryRaw: async (parts: TemplateStringsArray, ...args: unknown[]) => {
         const { text, values } = run(parts, args);
+        if (text.includes("FROM users") && text.includes("FOR SHARE")) {
+          const principal = users[values[1] as string];
+          return principal && (principal.tenant ?? org) === values[0] && principal.status !== "inactive" ? [{ id: values[1] }] : [];
+        }
+        if (text.includes("FROM provider_change_confirmers")) {
+          return state.confirmers.filter(row => row.tenant_id === values[0] && row.user_id === values[1] && row.revoked_at === null
+            && users[row.user_id as string]?.status !== "inactive")
+            .map(row => ({ id: row.id, designatedGroupId: row.designated_group_id }));
+        }
+        if (text.includes("FROM economic_group_members")) return control.groupCurrent ? [{ id: uuid(90) }] : [];
         if (text.includes("INSERT INTO provider_change_confirmers")) {
           const [tenant_id, user_id, designated_basis, designated_by, designated_group_id, reason] = values;
           if (state.confirmers.some(row => row.tenant_id === tenant_id && row.user_id === user_id && row.revoked_at === null)) return [];
@@ -296,7 +307,7 @@ async function fixture(t: TestContext) {
           if (!row) return 0;
           const decided = values.slice(1, -3);
           Object.assign(row, clearPending, { status, updated_at: control.now });
-          if (decided.length === 3) Object.assign(row, { approval_basis: decided[0], decided_by: decided[1], decision_reason: decided[2], decided_at: control.now });
+          if (decided.length === 4) Object.assign(row, { approval_basis: decided[0], decided_by: decided[1], confirmer_designation_id: decided[2], decision_reason: decided[3], decided_at: control.now });
           if (decided.length === 1) Object.assign(row, { decided_by: decided[0], decided_at: control.now });
           return 1;
         }
@@ -349,7 +360,7 @@ async function fixture(t: TestContext) {
     mock.method(EnvVaultKeyProvider.prototype, "previous", () => vault.previous),
     mock.method(PersistentAuthorizationService.prototype, "resolveForActor", async (actor: { userId: string }) => ({
       source: "persistent_rbac" as const, roles: users[actor.userId].roles,
-      permissions: users[actor.userId].permissions ?? [...resolvePermissionsForRoles(users[actor.userId].roles),
+      permissions: users[actor.userId].status === "inactive" ? [] : users[actor.userId].permissions ?? [...resolvePermissionsForRoles(users[actor.userId].roles),
         ...(users[actor.userId].grant ? ["provider_connections:manage"] as const : [])],
     })),
   ];
@@ -488,10 +499,10 @@ test("F3b quem pede não confirma, e usuário comum não é segunda pessoa indep
   const before = structuredClone(f.state);
   const confirm = (userId: string, hash = created.body.stateHash) => f.confirm(userId, created.body.id, hash);
   assert.deepEqual(outcome(await confirm(admin)), refused(409, "same_actor"));
-  assert.deepEqual(outcome(await confirm(otherAdmin)), refused(409, "confirmer_not_independent"));
+  assert.deepEqual(outcome(await confirm(otherAdmin)), refused(403, "confirmer_not_independent"));
   f.users[delegate].organizationScope = true;
-  assert.deepEqual(outcome(await confirm(delegate)), refused(409, "confirmer_not_independent"));
-  for (const userId of [auditor, operator, mixedRoles]) assert.deepEqual(outcome(await confirm(userId)), refused(403, "forbidden"));
+  assert.deepEqual(outcome(await confirm(delegate)), refused(403, "confirmer_not_independent"));
+  for (const userId of [auditor, operator, mixedRoles]) assert.deepEqual(outcome(await confirm(userId)), refused(403, "permission_required"));
   assert.deepEqual(outcome(await confirm(manager, "0".repeat(64))), refused(409, "hash_mismatch"));
   assert.deepEqual(outcome(await f.confirm(manager, created.body.id, undefined)), refused(409, "hash_mismatch"));
   for (const bad of ["curto", "x".repeat(501), "motivo com " + liveKey("Leak")]) {
@@ -520,7 +531,8 @@ for (const situation of ["sem papel", "com papel só em outra organização"]) {
       await f.cancel(manager, pending.body.id),
     ];
     assert.deepEqual(responses.map(response => response.status), [403, 403, 403, 403]);
-    for (const response of responses) assert.deepEqual(outcome(response), refused(403, "forbidden"));
+    assert.deepEqual(responses.map(outcome), [refused(403, "forbidden"), refused(403, "forbidden"),
+      refused(403, "permission_required"), refused(403, "forbidden")]);
     assert.equal(f.statements.slice(start).some(sql => /provider_change_requests|provider_connection_credentials/.test(sql)), false);
     assert.deepEqual(f.state, before);
   });
@@ -532,7 +544,7 @@ test("G-03: papel retirado após o pedido impede confirmar mesmo com sessão ant
   assert.equal(pending.status, 201);
   const before = structuredClone(f.state);
   f.roleTenants.delete(manager);
-  assert.deepEqual(outcome(await f.confirm(manager, pending.body.id, pending.body.stateHash)), refused(403, "forbidden"));
+  assert.deepEqual(outcome(await f.confirm(manager, pending.body.id, pending.body.stateHash)), refused(403, "permission_required"));
   assert.deepEqual(f.state, before);
 });
 
@@ -542,7 +554,7 @@ test("G-03: papel retirado durante a confirmação é relido na transação", as
   assert.equal(pending.status, 201);
   const before = structuredClone(f.state);
   f.afterAuthorize = () => { f.roleTenants.delete(manager); };
-  assert.deepEqual(outcome(await f.confirm(manager, pending.body.id, pending.body.stateHash)), refused(403, "forbidden"));
+  assert.deepEqual(outcome(await f.confirm(manager, pending.body.id, pending.body.stateHash)), refused(403, "permission_required"));
   assert.deepEqual(f.state, before);
 });
 
@@ -564,7 +576,7 @@ test("F3b a marca retirada durante a espera pela trava derruba a confirmação c
   const created = await f.create(admin, changes.activate);
   const before = structuredClone(f.state);
   f.afterAuthorize = () => { f.managers.delete(manager); };
-  assert.deepEqual(outcome(await f.confirm(manager, created.body.id, created.body.stateHash)), refused(403, "forbidden"));
+  assert.deepEqual(outcome(await f.confirm(manager, created.body.id, created.body.stateHash)), refused(403, "permission_required"));
   assert.deepEqual(f.state, before);
 });
 
@@ -801,7 +813,7 @@ test("F3b lista: campos fechados, disponibilidade só no pendente, filtro e reco
   const all = await f.list(auditor);
   assert.equal(all.cache, "no-store");
   assert.equal(all.body.length, 3);
-  assert.deepEqual(Object.keys(all.body[0]).sort(), ["approvalBasis", "canConfirm", "confirmationAvailability", "connectionId", "credentialKind",
+  assert.deepEqual(Object.keys(all.body[0]).sort(), ["approvalBasis", "canConfirm", "confirmationAvailability", "confirmedVia", "connectionId", "credentialKind",
     "decidedAt", "decidedBy", "decisionReason", "environment", "expiresAt", "id", "kind", "operation", "proposedAt", "proposedBy",
     "reason", "stateHash", "status", "yardIds"]);
   assert.ok(all.body.every((row: Row) => row.confirmationAvailability === "no_confirmer"));
@@ -1050,10 +1062,9 @@ test("T-CDA-02/07: a rota permite designar e revogar ao gestor reconhecido, com 
   f.users[operator].organizationScope = true;
   const pending = await f.create(admin, { operation: "set_default", connectionId: next });
   assert.equal(pending.status, 201);
-  assert.deepEqual(
-    outcome(await f.confirm(operator, pending.body.id, pending.body.stateHash)),
-    refused(409, "confirmer_not_independent"),
-  );
+  assert.deepEqual(outcome(await f.confirm(operator, pending.body.id, pending.body.stateHash)),
+    { status: 200, body: { id: pending.body.id, status: "applied" } });
+  assert.equal(f.state.requests[0].confirmer_designation_id, renewed.body.id);
 });
 
 
@@ -1133,4 +1144,76 @@ test("T-F1 catálogo mascarado é legível pelo delegado e informa apenas o alca
   assert.deepEqual(outcome(await f.call(delegate, "provider-connections", { kind: "payment", environment: "sandbox", provider: "stripe", label: "Conta teste" })), refused(403, "forbidden"));
   assert.deepEqual((await f.call(auditor, "provider-connections?includeAuthority=1")).body.manageYardIds, []);
   assert.equal((await f.call(manager, "provider-connections?includeAuthority=1")).body.manageYardIds, null);
+});
+
+function designateForCdc(f: Fixture, userId = delegate, extra: Row = {}) {
+  const row: Row = { id: randomUUID(), tenant_id: org, user_id: userId, designated_basis: "platform",
+    designated_group_id: null, revoked_at: null, ...extra };
+  f.state.confirmers.push(row);
+  return row;
+}
+
+test("T-CDC-02/19: rota confirma pelo designado e audita a designação em cada ato", async t => {
+  const f = await fixture(t);
+  f.users[delegate].organizationScope = true;
+  const designation = designateForCdc(f);
+  const created = await f.create(admin, changes.setDefault);
+  assert.equal(created.status, 201);
+  assert.deepEqual(f.state.notices.map(n => [n.recipient_user_id, n.type]), [[delegate, "provider_change.requested"]]);
+  const listed = await f.call(delegate, "provider-change-requests?status=pending");
+  assert.equal(listed.body[0].canConfirm, true);
+  assert.deepEqual(outcome(await f.confirm(delegate, created.body.id, created.body.stateHash)), { status: 200, body: { id: created.body.id, status: "applied" } });
+  assertApplied(f, "setDefault");
+  assert.equal(f.state.requests[0].confirmer_designation_id, designation.id);
+  for (const audit of f.state.audits.filter(a => a.action !== "provider_change.requested")) {
+    const metadata = audit.metadata as Row;
+    assert.equal(metadata.confirmedVia, "designated");
+    assert.equal(metadata.confirmerDesignationId, designation.id);
+    assert.equal(metadata.decidedBy, delegate);
+    assert.ok(!JSON.stringify(metadata).includes(liveKey("Old1")));
+  }
+  assert.ok(f.statements.some(sql => sql.includes("FROM provider_change_confirmers") && sql.includes("FOR SHARE")));
+});
+
+for (const situation of ["revogada", "usuário inativo", "grupo encerrado", "sem gerir", "permissão retirada", "outro pátio", "sem designação", "outra organização", "próprio pedido"] as const) {
+  test(`T-CDC rota recusa ${situation}, preserva pedido e oculta botão`, async t => {
+    const f = await fixture(t);
+    f.users[delegate].organizationScope = true;
+    const designation = designateForCdc(f);
+    if (situation === "grupo encerrado") Object.assign(designation, { designated_basis: "group_manager", designated_group_id: uuid(90) });
+    const proposer = situation === "próprio pedido" ? delegate : admin;
+    const change = situation === "outro pátio" ? changes.assign : changes.setDefault;
+    const created = await f.create(proposer, change);
+    assert.equal(created.status, 201);
+    if (situation === "revogada") designation.revoked_at = new Date();
+    // A transação da criação clonou as linhas: muda a linha persistida, como a rota de revogar.
+    if (situation === "revogada") f.state.confirmers[0].revoked_at = new Date();
+    if (situation === "usuário inativo") f.users[delegate].status = "inactive";
+    if (situation === "grupo encerrado") f.groupCurrent = false;
+    if (situation === "sem gerir" || situation === "permissão retirada") f.users[delegate].grant = false;
+    if (situation === "outro pátio") f.users[delegate].organizationScope = false;
+    if (situation === "sem designação") f.state.confirmers.length = 0;
+    if (situation === "outra organização") f.state.confirmers[0].tenant_id = otherOrg;
+    const before = structuredClone(f.state);
+    const expected = situation === "próprio pedido" ? refused(409, "same_actor")
+      : situation === "outro pátio" ? refused(404, "change_request_not_found")
+      : ["sem gerir", "permissão retirada", "usuário inativo"].includes(situation) ? refused(403, "permission_required")
+      : refused(403, "confirmer_not_independent");
+    assert.deepEqual(outcome(await f.confirm(delegate, created.body.id, created.body.stateHash)), expected);
+    assert.deepEqual(f.state, before);
+    const listed = await f.call(delegate, "provider-change-requests?status=pending");
+    if (listed.status === 200) assert.ok(listed.body.every((item: Row) => item.canConfirm === false));
+  });
+}
+
+test("T-CDC-12/16/20: aviso exige designação, gerir e todos os pátios, e exclui o proponente", async t => {
+  const f = await fixture(t);
+  designateForCdc(f);
+  designateForCdc(f, operator);
+  designateForCdc(f, admin);
+  const created = await f.create(admin, changes.assign);
+  assert.equal(created.status, 201);
+  assert.deepEqual(f.state.notices, []);
+  assert.equal((await f.list(admin)).body[0].confirmationAvailability, "no_confirmer");
+  assert.equal(f.state.requests[0].status, "pending");
 });

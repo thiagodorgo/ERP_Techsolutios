@@ -265,7 +265,7 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
     const created = await org.pending(org.changes.assign);
     assert.deepEqual(await org.confirm(org.admin, created), refused(409, "same_actor"));
     for (const common of [org.otherAdmin, olderAdmin, delegate]) {
-      assert.deepEqual(await org.confirm(common, created), refused(409, "confirmer_not_independent"));
+        assert.deepEqual(await org.confirm(common, created), refused(403, "confirmer_not_independent"));
     }
     assert.equal((await org.request(created.id)).status, "pending");
     assert.deepEqual(await org.target(), before);
@@ -309,7 +309,8 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
         await org.confirm(withoutRole, pending),
         await org.call(withoutRole, `/${pending.id}/cancel`, { reason: decision }),
       ];
-      for (const result of responses) assert.deepEqual(result, refused(403, "forbidden"));
+      assert.deepEqual(responses, [refused(403, "forbidden"), refused(403, "forbidden"),
+        refused(403, "permission_required"), refused(403, "forbidden")]);
     };
     await checkDenied();
     const other = await organization();
@@ -319,7 +320,7 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
       where: { tenant_id: org.tenant_id, user_id: org.manager.id },
     });
     assert.equal(removed.count, 1);
-    assert.deepEqual(await org.confirm(org.manager, pending), refused(403, "forbidden"));
+    assert.deepEqual(await org.confirm(org.manager, pending), refused(403, "permission_required"));
     const after = await org.request(pending.id);
     assert.deepEqual([after.status, after.decided_by], ["pending", null]);
     assert.ok(isDeepStrictEqual(secretColumns(after), secretColumns(original)),
@@ -344,7 +345,7 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
       lock.release();
       await lock.done;
     }
-    assert.deepEqual(await answer, refused(403, "forbidden"));
+    assert.deepEqual(await answer, refused(403, "permission_required"));
     assert.equal((await org.request(created.id)).status, "pending");
     assert.deepEqual(await org.target(), before);
   });

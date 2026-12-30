@@ -56,6 +56,7 @@ export function providerChangeRequestView(request: ProviderChangeRequest, availa
     reason: request.reason,
     status: request.status,
     approvalBasis: request.approvalBasis,
+    confirmedVia: request.confirmedVia ?? null,
     proposedBy: request.proposedBy,
     proposedAt: request.proposedAt,
     expiresAt: request.expiresAt,
