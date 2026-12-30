@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m10-06f-webhook-atomicity-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exige o banco migrado: prova que o webhook por conexão grava um recibo global por evento dentro da transação do envelope, que vínculo divergente faz a transação inteira voltar (503 sem efeito) e que intenção sem recurso persistido fica retomável sem efeito financeiro."
+}
