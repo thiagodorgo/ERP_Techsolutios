@@ -320,9 +320,8 @@ export class ImpoundDocumentService {
     return this.repository.runInTransaction(actor.tenantId, async (tx) => {
       await tx.assertEntryScope(actor, validProcessId);
       if (printId !== undefined) {
-        const { document, snapshot } = await this.readStandaloneTransportPrint(tx, actor.tenantId, validProcessId, printId);
-        const { print } = await this.registerPrint(tx, actor, validProcessId, documentType, document, null, false);
-        return { print, snapshot };
+        const { document } = await this.readStandaloneTransportPrint(tx, actor.tenantId, validProcessId, printId);
+        return (await this.registerPrint(tx, actor, validProcessId, documentType, document, null, false)).print;
       }
       const source = await tx.resolveExitDocument(actor, validProcessId, documentType, null);
       const snapshot = { ...source.fields, documentType, party: null, personalData: false } as const;
@@ -334,8 +333,7 @@ export class ImpoundDocumentService {
         payload: exitDocumentSnapshot(validProcessId, { ...source, fields: snapshot }, true),
         issuedBy: actor.userId,
       });
-      const { print } = await this.registerPrint(tx, actor, validProcessId, documentType, document, null, false);
-      return { print, snapshot };
+      return (await this.registerPrint(tx, actor, validProcessId, documentType, document, null, false)).print;
     });
   }
 

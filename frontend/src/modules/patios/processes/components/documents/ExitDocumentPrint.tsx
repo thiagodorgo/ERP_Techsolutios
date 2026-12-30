@@ -6,7 +6,7 @@ import { Alert, Button, Select, Skeleton } from "../../../../../components/ui";
 import { fetchBranchLogoObjectUrl } from "../../../../registry/branches/branches.service";
 import { decodeImageInBrowser, useDecodedLogo, type IssuingLogoState } from "../../../../registry/branches/useIssuingBranch";
 import { EXIT_DOCUMENT_LABELS, isVersionedExitDocument } from "../../exit-documents.adapter";
-import { ExitDocumentError, issueAndPrintExitDocument, registerPrint } from "../../exit-documents.service";
+import { ExitDocumentError, getExitDocument, issueAndPrintExitDocument, registerPrint } from "../../exit-documents.service";
 import type { ExitDocumentIssue, ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "../../exit-documents.types";
 import { formatDateTime } from "../../processes.adapter";
 import { useExitDocumentLoad, useExitDocumentSnapshot } from "../../useExitDocuments";
@@ -108,6 +108,7 @@ function ExitDocumentPrintShell({
   const versioned = documentType !== "TRANSPORT_AUTHORIZATION" || (canVersionTransport && !initialPrintId);
   const { load, retry } = useExitDocumentLoad(context, processId, documentType, versioned, initialPrintId);
   const [standalone, setStandalone] = useState<{ record: ExitDocumentPrintRecord; snapshot: ExitDocumentPayload } | null>(null);
+  const [confirmedStandalone, setConfirmedStandalone] = useState<ExitDocumentPrintRecord | null>(null);
   const [returned, setReturned] = useState<readonly ExitDocumentIssue[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(initialDocumentId);
   const [pendingPrint, setPendingPrint] = useState<ExitDocumentPrintRecord | null>(null);
@@ -158,9 +159,19 @@ function ExitDocumentPrintShell({
         setSelectedId(issued.issue.documentId);
         record = issued.record;
       } else {
-        const printed = await registerPrint(context, processId, documentType, standalone?.record.id ?? initialPrintId);
-        setStandalone(printed);
-        record = printed.record;
+        record = confirmedStandalone ?? await registerPrint(context, processId, documentType, standalone?.record.id ?? initialPrintId);
+        try {
+          const snapshot = await getExitDocument(context, processId, documentType, record.id);
+          if (!snapshot) throw new ExitDocumentError(502, "print_contract_invalid");
+          setStandalone({ record, snapshot });
+          setConfirmedStandalone(null);
+        } catch {
+          setConfirmedStandalone(record);
+          setRegisterError("O registro foi salvo. Tente carregar a folha novamente.");
+          setRegistering(false);
+          busy.current = false;
+          return;
+        }
       }
     } catch (error) {
       busy.current = false;
@@ -244,7 +255,7 @@ function ExitDocumentPrintShell({
           ) : null}
           {registerError ? (
             <div className="exit-document-noprint" role="alert">
-              <Alert title="A impressão não foi registrada" tone="danger">
+              <Alert title={confirmedStandalone ? "Não foi possível carregar a folha" : "A impressão não foi registrada"} tone="danger">
                 {registerError} O documento não foi impresso.
               </Alert>
             </div>

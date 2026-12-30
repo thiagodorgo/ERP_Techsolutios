@@ -60,7 +60,9 @@ export async function getExitDocument(
     const printed = printId === undefined ? "" : `?print_id=${encodeURIComponent(printId)}`;
     const response = await apiRequest<unknown>(`${basePath(processId)}/${exitDocumentSlug(documentType)}${printed}`, context);
     const payload = adaptExitDocument(response);
-    if (!payload) throw new ExitDocumentError(502, "document_contract_invalid");
+    if (!payload || (printId !== undefined && (payload.process.id !== processId || payload.documentType !== documentType))) {
+      throw new ExitDocumentError(502, "document_contract_invalid");
+    }
     return payload;
   } catch (error) {
     rethrow(error);
@@ -73,21 +75,20 @@ export async function registerPrint(
   processId: string,
   documentType: "TRANSPORT_AUTHORIZATION",
   printId?: string,
-): Promise<{ record: ExitDocumentPrintRecord; snapshot: ExitDocumentPayload }> {
+): Promise<ExitDocumentPrintRecord> {
   if (isMockMode()) throw new ExitDocumentError(503, "mock_mode");
   try {
-    const response = await apiRequest<{ snapshot?: unknown }>(`${basePath(processId)}/${exitDocumentSlug(documentType)}/prints`, {
+    const response = await apiRequest<unknown>(`${basePath(processId)}/${exitDocumentSlug(documentType)}/prints`, {
       ...context,
       method: "POST",
       expectedStatus: 201,
       body: printId === undefined ? {} : { print_id: printId },
     });
     const record = adaptPrintRecord(response);
-    const snapshot = adaptExitDocument({ data: response?.snapshot });
-    if (!record || record.processId !== processId || record.documentType !== documentType ||
-        !snapshot || snapshot.process.id !== processId || snapshot.documentType !== documentType ||
-        snapshot.party !== null || snapshot.personalData) throw new ExitDocumentError(502, "print_contract_invalid");
-    return { record, snapshot };
+    if (!record || record.processId !== processId || record.documentType !== documentType) {
+      throw new ExitDocumentError(502, "print_contract_invalid");
+    }
+    return record;
   } catch (error) {
     rethrow(error);
   }

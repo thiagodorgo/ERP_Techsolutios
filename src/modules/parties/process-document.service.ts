@@ -236,7 +236,7 @@ export class ProcessDocumentService {
     processId: string,
     documentType: ExitDocumentType,
     body: Raw,
-  ): Promise<{ record: ProcessDocumentPrint; snapshot: ExitDocumentPayload }> {
+  ): Promise<ProcessDocumentPrint> {
     if (documentType !== "TRANSPORT_AUTHORIZATION") {
       await this.requireProcess(actor, processId);
       throw new PartyError(409, "DOCUMENT_VERSION_REQUIRED", "versioned_document_required",
@@ -245,8 +245,8 @@ export class ProcessDocumentService {
     const process = await this.requireProcess(actor, processId);
     readPartyId(body);
     const printId = body.print_id === undefined ? undefined : uuid(body.print_id, "print_id");
-    const { print, snapshot } = await (await this.standaloneTransportDocuments()).printStandaloneTransport(actor, process.id, printId);
-    return { record: { ...print, documentType }, snapshot };
+    const print = await (await this.standaloneTransportDocuments()).printStandaloneTransport(actor, process.id, printId);
+    return { ...print, documentType };
   }
 
   private async standaloneTransportDocuments(): Promise<StandaloneTransportDocuments> {

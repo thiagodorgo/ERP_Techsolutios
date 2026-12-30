@@ -264,7 +264,7 @@ function installFetch(server: Server) {
       if (reply === 201) {
         const body = JSON.parse(String(init?.body ?? "{}")) as { print_id?: string };
         server.standalonePrints?.push(body);
-        return json(201, { data: record(printMatch[1]), snapshot: body.print_id ? standaloneSnapshot : payloadFor(printMatch[1], server) });
+        return json(201, { data: record(printMatch[1]) });
       }
       return apiError(reply, reply === 409 ? "status_not_allowed" : "document_validation_error");
     }
@@ -669,6 +669,26 @@ test("T04C-AVULSA-DOM aplica o retrato daquela impressão ao abrir a linha do hi
     await press(byAria(view.container, "Imprimir autorização de transporte"), "imprimir retrato guardado");
     assert.deepEqual(standalonePrints, [{ print_id: "print-1" }]);
     assert.match(printedSheets[0] ?? "", /OLD1B23/);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("T04C-AVULSA-LEITURA repete só a leitura quando o registro já voltou com 201", async () => {
+  const standalonePrints: Record<string, unknown>[] = [];
+  installFetch({ document: [200, 500, 200], print: [201], list: [200], standalonePrints });
+  const view = await mount(h(ExitDocumentPrint, { processId: PID, documentType: "TRANSPORT_AUTHORIZATION",
+    context: {}, canVersionTransport: false, onClose: () => {} }));
+  try {
+    await settle();
+    const print = () => byAria(view.container, "Imprimir autorização de transporte");
+    await press(print(), "registrar antes da leitura da folha");
+    assert.deepEqual(standalonePrints, [{}]);
+    assert.equal(printedSheets.length, 0);
+    assert.match(text(view.container), /O registro foi salvo/);
+    await press(print(), "repetir só a leitura da folha");
+    assert.deepEqual(standalonePrints, [{}]);
+    assert.equal(printedSheets.length, 1);
   } finally {
     await view.unmount();
   }

@@ -34,10 +34,6 @@ export function createProcessDocumentRouter(
   return r;
 }
 
-function send(res: Response, result: { status?: number; data?: unknown; meta?: unknown; snapshot?: unknown }) {
-  res.status(result.status ?? 200).json({
-    data: result.data,
-    ...(result.meta === undefined ? {} : { meta: result.meta }),
-    ...(result.snapshot === undefined ? {} : { snapshot: result.snapshot }),
-  });
+function send(res: Response, result: { status?: number; data?: unknown; meta?: unknown }) {
+  res.status(result.status ?? 200).json({ data: result.data, ...(result.meta === undefined ? {} : { meta: result.meta }) });
 }

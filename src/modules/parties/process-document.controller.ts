@@ -30,13 +30,13 @@ export class ProcessDocumentController {
 
   async registerPrint(req: Request) {
     const service = await this.resolve();
-    const { record, snapshot } = await service.registerPrint(
+    const record = await service.registerPrint(
       this.actor(req),
       readRouteParam(req.params.processId),
       parseDocumentType(readRouteParam(req.params.documentType)),
       (req.body ?? {}) as Record<string, unknown>,
     );
-    return { status: 201, data: toPrintRecordDto(record), snapshot: toExitDocumentDto(snapshot) };
+    return { status: 201, data: toPrintRecordDto(record) };
   }
 
   async listPrints(req: Request) {
