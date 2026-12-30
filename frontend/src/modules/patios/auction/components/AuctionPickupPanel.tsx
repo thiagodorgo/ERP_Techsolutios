@@ -20,11 +20,11 @@ type RunAction = (action: () => Promise<void>) => void;
 
 const WINNER_HIMSELF = "winner";
 const MODALITY_LABELS: Record<AuctionPickupModality, string> = { DRIVEN: "Rodando", TOWED: "Rebocado", CARRIER: "Em caminhão ou cegonha" };
-const introStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const stackStyle: CSSProperties = { display: "grid", gap: "var(--space-12)" };
-const actionsStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-8)" };
+
+
+
 const targetStyle: CSSProperties = { minHeight: 44 };
-const searchStyle: CSSProperties = { display: "flex", gap: "var(--space-8)", alignItems: "flex-end" };
+
 
 function describeProblem(error: unknown): Problem {
   if (error instanceof AuctionActionError) {
@@ -267,7 +267,7 @@ function AuthorizationWindow({ current, people, canSearch, needsOwnReason, busy,
         {(Object.keys(MODALITY_LABELS) as AuctionPickupModality[]).map((key) => <option key={key} value={key}>{MODALITY_LABELS[key]}</option>)}
       </Select>
       {canSearch ? (
-        <div className="rp-janela__largo" style={searchStyle}>
+        <div className="rp-janela__largo ondas-auctionpickuppanel-1" >
           <div style={{ flex: 1 }}>
             <Input
               label="Pessoa fora das listas? Busque no cadastro"
@@ -328,7 +328,7 @@ function RecordWindow({ needsOwnReason, summary, busy, problem, onClose, onSubmi
           Antes de confirmar, veja se a liquidação do valor arrematado já foi distribuída. Depois da saída, ela não pode mais ser feita.
         </Alert>
       </div>
-      <label className="ui-checkbox rp-janela__largo" style={targetStyle}>
+      <label className="ui-checkbox rp-janela__largo ondas-auctionpickuppanel-2" >
         <input type="checkbox" data-foco="" checked={checked} onChange={(event) => setChecked(event.target.checked)} />
         <span>Conferi o documento de quem está retirando o veículo.</span>
       </label>
@@ -456,13 +456,13 @@ export function AuctionPickupPanel({ process, auction, activeHold, context, onCh
   return (
     <div ref={panelRef} tabIndex={-1} data-painel="retirada-arrematante">
       <Card title="Retirada pelo arrematante">
-        <div style={stackStyle}>
+        <div className="ondas-auctionpickuppanel-3" >
           {notice ? <div role="status"><Alert title={notice} tone="info">{pickup ? "O veículo saiu do pátio." : "A situação abaixo já está atualizada."}</Alert></div> : null}
 
           {pickup ? (
             <Alert title="Retirado pelo arrematante" tone="info">Saída registrada em {formatDateTime(pickup.pickedUpAt)}.</Alert>
           ) : (
-            <p style={introStyle}>
+            <p className="ondas-auctionpickuppanel-4" >
               <Gavel size={14} aria-hidden style={{ verticalAlign: "-2px", marginRight: 4 }} />
               {authorization ? "Retirada autorizada. " : "Venda consumada. "}
               {canOperate
@@ -486,7 +486,7 @@ export function AuctionPickupPanel({ process, auction, activeHold, context, onCh
           {summary}
 
           {!pickup && (canOperate || canHold) ? (
-            <div style={actionsStyle}>
+            <div className="ondas-auctionpickuppanel-5" >
               {canOperate && !authorization ? (
                 <Button type="button" style={targetStyle} disabled={busy} onClick={(event) => openDialog(event, "authorize")}>
                   <ShieldCheck size={15} aria-hidden /> Autorizar retirada

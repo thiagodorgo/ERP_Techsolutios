@@ -1,8 +1,9 @@
+import { StatePanel } from "../../../../components/patterns";
 import { CheckCircle2, Clock, Recycle } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useState } from "react";
 
-import { Alert, Button, Card, EmptyState, Modal } from "../../../../components/ui";
+import { Alert, Button, Card, Modal } from "../../../../components/ui";
 import { isScrapGateSatisfied, pendingScrapCount } from "../auction.adapter";
 import type { ScrapGatePrecondition } from "../auction.types";
 
@@ -10,10 +11,10 @@ import type { ScrapGatePrecondition } from "../auction.types";
 // (satisfeita) ou pendente âmbar (o que FALTA). Espelho de evaluateScrapEdictGate; o botão "Reciclar a sucata" só
 // habilita com as 3 derivadas satisfeitas — a UI é HINT, o backend RE-VERIFICA sob lock (inclui a cadeia I2) e é a
 // AUTORIDADE (409 → PT-BR + recarrega). A sucata é IRREVERSÍVEL (destrói patrimônio de 3º) → CONFIRMAÇÃO explícita.
-const rowStyle: CSSProperties = { display: "flex", alignItems: "flex-start", gap: 10, padding: "10px 0", borderTop: "1px solid var(--tela-neutro-fundo)" };
-const labelStyle: CSSProperties = { fontSize: 14, fontWeight: 600, color: "var(--text-strong)" };
-const detailStyle: CSSProperties = { fontSize: 12, color: "var(--tela-texto-3)", margin: 0 };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
+
+
+
+
 
 export function ScrapGateChecklist({
   preconditions,
@@ -48,20 +49,20 @@ export function ScrapGateChecklist({
 
       <div role="list">
         {preconditions.map((precondition) => (
-          <div key={precondition.key} style={rowStyle} role="listitem">
+          <div key={precondition.key} className="ondas-scrapgatechecklist-1"  role="listitem">
             {precondition.satisfied ? (
               <CheckCircle2 size={18} aria-hidden color="var(--tela-ok-medio)" style={{ flexShrink: 0, marginTop: 1 }} />
             ) : (
               <Clock size={18} aria-hidden color="var(--tela-aviso)" style={{ flexShrink: 0, marginTop: 1 }} />
             )}
             <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-              <span style={labelStyle}>
+              <span className="ondas-scrapgatechecklist-2" >
                 {precondition.label}
                 <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, color: precondition.satisfied ? "var(--tela-ok-medio)" : "var(--tela-aviso)" }}>
                   {precondition.satisfied ? "OK" : "Pendente"}
                 </span>
               </span>
-              <p style={detailStyle}>{precondition.detail}</p>
+              <p className="ondas-scrapgatechecklist-3" >{precondition.detail}</p>
             </div>
           </div>
         ))}
@@ -82,10 +83,8 @@ export function ScrapGateChecklist({
           </Button>
         </div>
       ) : (
-        <EmptyState
-          title="Somente leitura"
-          detail="Você não tem permissão para reciclar o veículo. As pré-condições acima são exibidas apenas para acompanhamento."
-        />
+        <StatePanel tone="empty" title="Somente leitura"
+          detail="Você não tem permissão para reciclar o veículo. As pré-condições acima são exibidas apenas para acompanhamento." />
       )}
 
       <Modal title="Confirmar reciclagem a sucata" open={confirmOpen} onClose={() => setConfirmOpen(false)}>
@@ -93,7 +92,7 @@ export function ScrapGateChecklist({
           A reciclagem a sucata é <strong>IRREVERSÍVEL</strong>: o veículo deixa de retornar à circulação e segue para
           baixa no Renavam. Confirma reciclar após as 2 rodadas desertas do certame?
         </p>
-        <footer style={footerStyle}>
+        <footer className="ondas-scrapgatechecklist-4" >
           <Button type="button" variant="ghost" onClick={() => setConfirmOpen(false)} disabled={busy}>
             Cancelar
           </Button>

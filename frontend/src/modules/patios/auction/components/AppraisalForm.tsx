@@ -9,8 +9,8 @@ import type { AppraisalInput } from "../auction.types";
 // SIGILO art. 28 — AVALIAÇÃO SIGILOSA (auction:appraise). Este formulário e os campos de valor SÓ são renderizados
 // pelo AuctionPanel quando can("auction:appraise"); o backend guarda a rota com a MESMA permissão e OMITE os valores
 // no DTO de quem não a tem. A UI NUNCA fabrica/infere um valor. Dinheiro normalizado à string canônica "0.00".
-const gridStyle = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 } as const;
-const footerStyle = { display: "flex", justifyContent: "flex-end", marginTop: 12 } as const;
+
+
 
 export function AppraisalForm({
   defaultRound,
@@ -81,12 +81,12 @@ export function AppraisalForm({
       ) : null}
 
       <form onSubmit={handleSubmit} noValidate>
-        <div style={gridStyle}>
+        <div className="ondas-appraisalform-1" >
           <Input label="Rodada *" value={round} onChange={(event) => setRound(event.target.value)} inputMode="numeric" required />
           <Input label="Avaliação (R$)" value={appraisal} onChange={(event) => setAppraisal(event.target.value)} inputMode="decimal" placeholder="0,00" />
           <Input label="Lance mínimo (R$)" value={minBid} onChange={(event) => setMinBid(event.target.value)} inputMode="decimal" placeholder="0,00" />
         </div>
-        <div style={footerStyle}>
+        <div className="ondas-appraisalform-2" >
           <Button type="submit" disabled={busy} aria-label="Registrar avaliação">
             {busy ? "Registrando…" : "Registrar avaliação"}
           </Button>
