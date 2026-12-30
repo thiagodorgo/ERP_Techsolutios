@@ -127,9 +127,12 @@ test("T-15c-T1 etapa, posição e contadores em português; foto abre no visuali
     assert.match(content, /Sem etapa\s*Assinatura/);
     assert.doesNotMatch(content, /segredo|tenant\/|FRONT|PHOTO_02|ENTRY|DOCUMENTS|vef_|ve_qnt|coluna_interna|legacy/);
     assert.ok(urls.some((url) => url.endsWith("/legacy-archive/processes/process-test/media/m1/file")), "imagem pela rota protegida");
-    await click(buttons(view.container, /^Abrir Frente$/)[0]);
-    assert.match(text(body()), /Frente · Entrada/);
-    assert.match(text(body()), /1 de 3/);
+    await click(buttons(view.container, /^Abrir foto: Frente$/)[0]);
+    assert.match(text(body()), /Frente/);
+    assert.match(text(body()), /Foto 1 de 2/);
+    await click(buttons(body(), /^Fechar$/)[0]);
+    await click(buttons(view.container, /^Abrir Assinatura$/)[0]);
+    assert.match(text(body()), /Assinatura · Sem etapa/);
   } finally {
     await view.unmount();
   }
@@ -141,6 +144,7 @@ test("T-15c-T2 não conferido: rótulo do servidor, sem link e sem pedido", asyn
     piece({ id: "p1", availability: "indisponivel", safe_message: "Arquivo indisponível." }),
     piece({ id: "p2", position: "REAR", availability: "ausente" }),
     piece({ id: "p3", kind: "pdf", stage: "DOCUMENTS", position: "PHOTO_01", availability: "indisponivel" }),
+    piece({ id: "p4", kind: "legacy_base64", stage: null, position: null, availability: "indisponivel", safe_message: "Arquivo indisponível." }),
   ];
   const view = await mount();
   try {
@@ -148,8 +152,26 @@ test("T-15c-T2 não conferido: rótulo do servidor, sem link e sem pedido", asyn
     assert.match(content, /Arquivo indisponível\./);
     assert.match(content, /Arquivo ausente/);
     assert.match(content, /Arquivo indisponível/);
+    assert.doesNotMatch(content, /legacy_base64/);
     assert.equal(buttons(view.container, /^Abrir/).length, 0, "sem link");
     assert.equal(urls.filter((url) => url.endsWith("/file")).length, 0, "não conferido não é buscado");
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("as fotos da vistoria antiga ficam na mesma faixa, com a posição e a etapa de cada uma", async () => {
+  reset();
+  pieces = [piece({ id: "entrada" }), piece({ id: "saida", stage: "EXIT", position: "PHOTO_02" })];
+  const view = await mount();
+  try {
+    const tracks = elements(view.container, (el) => el.localName === "ul" && propsOf(el)["aria-label"] === "Fotos da vistoria antiga");
+    assert.equal(tracks.length, 1);
+    assert.match(text(tracks[0]!), /Entrada\s*Frente.*Saída\s*Traseira/);
+    await click(buttons(view.container, /^Abrir foto: Frente$/)[0]);
+    assert.match(text(body()), /Foto 1 de 2/);
+    await click(buttons(body(), /^Próxima$/)[0]);
+    assert.match(text(body()), /Foto 2 de 2/);
   } finally {
     await view.unmount();
   }

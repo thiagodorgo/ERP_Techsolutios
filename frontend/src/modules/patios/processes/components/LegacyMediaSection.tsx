@@ -1,10 +1,13 @@
 import { Download, FileText } from "lucide-react";
 import { useState } from "react";
 
+import { PhotoStrip } from "../../../../components/photo-strip";
 import { Alert, Button, Card, Chip, EmptyState, Modal, Skeleton } from "../../../../components/ui";
 import { VehiclePositionEmpty } from "../../../../components/vehicle-drawing";
+import { useEvidenceSources } from "../../../checklists/components/ChecklistEvidencePhotos";
 import { numberRepeatedLabels, shortPositionLabel } from "../inspection-photos.labels";
 import { isLegacyDocument, LEGACY_MEDIA_STAGE_LABELS, legacyMediaLabel, legacyMediaPath, legacyMediaSide, type LegacyMediaPiece, type LegacyMediaStage } from "../legacy-media.logic";
+import { downloadInspectionPhoto } from "../processes.service";
 import type { ProcessesApiContext } from "../processes.types";
 import { useInspectionPhoto } from "../useInspectionPhoto";
 import { useLegacyMedia } from "../useLegacyMedia";
@@ -65,12 +68,15 @@ export function LegacyMediaSection({ processId, context, shownIds }: { readonly 
   );
 }
 
-/** Miniaturas por etapa, com o visualizador de fotos e o de documentos. Serve à seção e ao detalhe da vistoria antiga. */
+/** A faixa de fotos e os outros arquivos da seção ou do detalhe da vistoria antiga. */
 export function LegacyMediaGroups({ groups, labels, processId, context }: { readonly groups: readonly { readonly stage: LegacyMediaStage; readonly pieces: readonly LegacyMediaPiece[] }[]; readonly labels: ReadonlyMap<string, string>; readonly processId: string; readonly context: ProcessesApiContext }) {
   const [galleryId, setGalleryId] = useState<string | null>(null);
   const [documentId, setDocumentId] = useState<string | null>(null);
+  const [photoAttempt, setPhotoAttempt] = useState(0);
   const shown = groups.flatMap((group) => group.pieces);
-  const gallery: GalleryPhoto[] = shown.filter((piece) => piece.available && !isLegacyDocument(piece)).map((piece) => ({
+  const photos = shown.filter((piece) => piece.kind === "photo");
+  const otherGroups = groups.map(({ stage, pieces }) => ({ stage, pieces: pieces.filter((piece) => piece.kind !== "photo") }));
+  const gallery: GalleryPhoto[] = otherGroups.flatMap((group) => group.pieces).filter((piece) => piece.available && !isLegacyDocument(piece)).map((piece) => ({
     id: piece.id,
     fileUrl: legacyMediaPath(processId, piece.id),
     label: labels.get(piece.id)!,
@@ -82,7 +88,17 @@ export function LegacyMediaGroups({ groups, labels, processId, context }: { read
   const openDocument = shown.find((piece) => piece.id === documentId);
   return (
     <>
-      {groups.map((group) => (
+      {photos.length > 0 ? (
+        <LegacyMediaPhotoStrip
+          key={JSON.stringify([processId, context.tenantId, context.branchId, photoAttempt, photos.map(({ id, available }) => [id, available])])}
+          pieces={photos}
+          labels={labels}
+          processId={processId}
+          context={context}
+          onRetry={() => setPhotoAttempt((attempt) => attempt + 1)}
+        />
+      ) : null}
+      {otherGroups.filter((group) => group.pieces.length > 0).map((group) => (
         <div key={group.stage}>
           <h4>{LEGACY_MEDIA_STAGE_LABELS[group.stage]}</h4>
           <div className="inspection-photos__thumbs">
@@ -98,6 +114,41 @@ export function LegacyMediaGroups({ groups, labels, processId, context }: { read
       ) : null}
       {openDocument ? (
         <DocumentViewer name={`${labels.get(openDocument.id)!} · ${LEGACY_MEDIA_STAGE_LABELS[openDocument.stage]}`} path={legacyMediaPath(processId, openDocument.id)} context={context} onClose={() => setDocumentId(null)} />
+      ) : null}
+    </>
+  );
+}
+
+function LegacyMediaPhotoStrip({ pieces, labels, processId, context, onRetry }: {
+  readonly pieces: readonly LegacyMediaPiece[];
+  readonly labels: ReadonlyMap<string, string>;
+  readonly processId: string;
+  readonly context: ProcessesApiContext;
+  readonly onRetry: () => void;
+}) {
+  const sources = useEvidenceSources(pieces.filter((piece) => piece.available), async (piece) => {
+    const blob = await downloadInspectionPhoto(context, legacyMediaPath(processId, piece.id), AbortSignal.timeout(15_000));
+    return {
+      blob,
+      objectUrl: URL.createObjectURL(blob),
+      fileName: labels.get(piece.id) ?? "Foto",
+      mimeType: blob.type,
+    };
+  });
+  return (
+    <>
+      <PhotoStrip
+        label="Fotos da vistoria antiga"
+        items={pieces.map((piece) => ({
+          id: piece.id,
+          caption: labels.get(piece.id) ?? "Foto",
+          group: LEGACY_MEDIA_STAGE_LABELS[piece.stage],
+          src: piece.available ? sources[piece.id] : null,
+          emptyStatus: piece.available ? "Não foi possível carregar a foto." : piece.pendingLabel,
+        }))}
+      />
+      {pieces.some((piece) => piece.available && sources[piece.id] === null) ? (
+        <Button type="button" size="sm" variant="secondary" onClick={onRetry}>Tentar carregar as fotos de novo</Button>
       ) : null}
     </>
   );
