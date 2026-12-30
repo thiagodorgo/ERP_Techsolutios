@@ -8,10 +8,12 @@ import { toChecklistLinkDto, toChecklistRunSummaryListDto } from "./impound.chec
 import { toChecklistRunDto, toMobileChecklistTemplateDto } from "../checklists/checklist.dto.js";
 import { YARD_VEHICLE_INSPECTION_TYPES } from "../checklists/yard-checklist.types.js";
 import type { YardProcessSummary } from "./impound.checklist-link.repository.js";
-import type {
-  ImpoundChecklistLinkService,
-  YardChecklistAvailability,
-  YardProcessListResult,
+import { ImpoundChecklistLinkError } from "./impound.checklist-link.types.js";
+import {
+  yardPhase,
+  type ImpoundChecklistLinkService,
+  type YardChecklistAvailability,
+  type YardProcessListResult,
 } from "./impound.checklist-link.service.js";
 
 // ── B-LEG-M02-03a · contrato mobile de pátio ──────────────────────────────────────────────────────────────
@@ -162,10 +164,21 @@ export class ImpoundChecklistLinkController {
   }
 
   async startYardExitChecklist(request: Request) {
-    return this.createYardChecklistRun(request, true);
+    return this.createRunForPhase(request, true);
   }
 
-  async createYardChecklistRun(request: Request, startExitOnly = false) {
+  /** Porta geral da vistoria de pátio. A saída tem porta, permissão e pré-requisitos próprios. */
+  async createYardChecklistRun(request: Request) {
+    if (yardPhase((request.body as { phase?: unknown } | undefined)?.phase) === "exit") {
+      throw new ImpoundChecklistLinkError(
+        422, "YARD_EXIT_ROUTE_REQUIRED", "yard_exit_route_required",
+        "Inicie a vistoria de saída pela ação de saída do processo.",
+      );
+    }
+    return this.createRunForPhase(request, false);
+  }
+
+  private async createRunForPhase(request: Request, startExitOnly: boolean) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const run = await service.createYardChecklistRun(
       actor,

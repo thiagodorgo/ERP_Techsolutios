@@ -1584,6 +1584,8 @@ model ChecklistRun {
   tenant_id             String                        @db.Uuid
   template_id           String                        @db.Uuid
   template_version      Int
+  // Forma usada pelas vistorias de custódia. Preenchida antes de alterar o modelo correspondente.
+  template_snapshot     Json?
   related_entity_type   String?
   related_entity_id     String?
   // P0a (mobile checklist sync) — chave durável de idempotência da CRIAÇÃO da run pelo replay offline.

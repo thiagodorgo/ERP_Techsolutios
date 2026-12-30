@@ -6,7 +6,7 @@ import { Alert, Button, Select, Skeleton } from "../../../../../components/ui";
 import { fetchBranchLogoObjectUrl } from "../../../../registry/branches/branches.service";
 import { decodeImageInBrowser, useDecodedLogo, type IssuingLogoState } from "../../../../registry/branches/useIssuingBranch";
 import { EXIT_DOCUMENT_LABELS, exitDocumentIssueKey, isVersionedExitDocument, latestExitDocuments } from "../../exit-documents.adapter";
-import { ExitDocumentError, issueAndPrintExitDocument, registerPrint } from "../../exit-documents.service";
+import { ExitDocumentError, getExitDocument, issueAndPrintExitDocument, registerPrint } from "../../exit-documents.service";
 import type { ExitDocumentIssue, ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "../../exit-documents.types";
 import { formatDateTime } from "../../processes.adapter";
 import { useExitDocumentLoad, useExitDocumentSnapshot } from "../../useExitDocuments";
@@ -106,6 +106,7 @@ type ExitDocumentPrintProps = {
   /** Emissão escolhida no histórico: a janela já abre nela. */
   readonly initialDocumentId?: string | null;
   readonly initialDocumentVersion?: number;
+  readonly initialPrintId?: string;
 };
 
 /** Outra organização, outro processo ou outro documento é outra folha: nada do anterior fica, e a resposta atrasada é descartada. */
@@ -123,9 +124,12 @@ function ExitDocumentPrintShell({
   onPrinted,
   initialDocumentId = null,
   initialDocumentVersion,
+  initialPrintId,
 }: ExitDocumentPrintProps) {
-  const versioned = documentType !== "TRANSPORT_AUTHORIZATION" || canVersionTransport;
-  const { load, retry } = useExitDocumentLoad(context, processId, documentType, versioned);
+  const versioned = documentType !== "TRANSPORT_AUTHORIZATION" || (canVersionTransport && !initialPrintId);
+  const { load, retry } = useExitDocumentLoad(context, processId, documentType, versioned, initialPrintId);
+  const [standalone, setStandalone] = useState<{ record: ExitDocumentPrintRecord; snapshot: ExitDocumentPayload } | null>(null);
+  const [confirmedStandalone, setConfirmedStandalone] = useState<ExitDocumentPrintRecord | null>(null);
   const [returned, setReturned] = useState<readonly ExitDocumentIssue[]>([]);
   const [selectedKey, setSelectedKey] = useState(() => initialDocumentId
     ? exitDocumentIssueKey({ documentId: initialDocumentId, version: initialDocumentVersion })
@@ -142,7 +146,7 @@ function ExitDocumentPrintShell({
   const snapshot = useExitDocumentSnapshot(context, processId, documentType, current && !current.payload ? current.documentId : null, current?.version);
   const payload = load.status !== "ready" || selectedMissing ? null
     : current ? current.payload ?? (snapshot.load.status === "ready" ? snapshot.load.payload : null)
-    : load.payload;
+    : standalone?.snapshot ?? load.payload;
   const logo = useDecodedLogo(context, payload ? logoSource(payload) : null, loadLogo);
   const [registering, setRegistering] = useState(false);
   const [registerError, setRegisterError] = useState<{ message: string; couldHaveRegistered: boolean } | null>(null);
@@ -151,7 +155,7 @@ function ExitDocumentPrintShell({
   // Trava síncrona: dois cliques antes do redesenho não emitem duas vezes.
   const busy = useRef(false);
   const logoSettled = logo.status !== "loading";
-  const mayPrint = current ? payload !== null || documentType === "TRANSPORT_AUTHORIZATION" : payload !== null && canIssueNew;
+  const mayPrint = current ? payload !== null || documentType === "TRANSPORT_AUTHORIZATION" : payload !== null && (canIssueNew || initialPrintId !== undefined || standalone !== null);
   const printReady = load.status === "ready" && mayPrint && logoSettled && !registering && pendingPrint === null;
   const label = EXIT_DOCUMENT_LABELS[documentType];
   const titleId = useId();
@@ -193,7 +197,19 @@ function ExitDocumentPrintShell({
         setSelectedKey(key);
         record = issued.record;
       } else {
-        record = await registerPrint(context, processId, documentType);
+        record = confirmedStandalone ?? await registerPrint(context, processId, documentType, standalone?.record.id ?? initialPrintId);
+        try {
+          const snapshot = await getExitDocument(context, processId, documentType, record.id);
+          if (!snapshot) throw new ExitDocumentError(502, "print_contract_invalid");
+          setStandalone({ record, snapshot });
+          setConfirmedStandalone(null);
+        } catch {
+          setConfirmedStandalone(record);
+          setRegisterError({ message: "O registro foi salvo. Tente carregar a folha novamente.", couldHaveRegistered: false });
+          setRegistering(false);
+          busy.current = false;
+          return;
+        }
       }
     } catch (error) {
       busy.current = false;
@@ -295,12 +311,12 @@ function ExitDocumentPrintShell({
             ) : null}
             {registerError ? (
               <div className="exit-document-noprint" role="alert">
-                <Alert title={registerError.couldHaveRegistered ? "Não foi possível confirmar a impressão" : "A impressão não foi registrada"} tone="danger">
+                <Alert title={confirmedStandalone ? "Não foi possível carregar a folha" : registerError.couldHaveRegistered ? "Não foi possível confirmar a impressão" : "A impressão não foi registrada"} tone="danger">
                   {registerError.couldHaveRegistered ? "Confira a emissão guardada antes de tentar de novo." : registerError.message} O documento não foi impresso.
                 </Alert>
               </div>
             ) : null}
-            {versioned && payload?.print.letterhead.logoAttachmentId && logo.status === "unavailable" ? (
+            {payload?.print.letterhead.logoAttachmentId && logo.status === "unavailable" ? (
               <div className="exit-document-noprint">
                 <Alert title="Não foi possível carregar o logo guardado" tone="warning">
                   O documento pode ser impresso sem o logo.

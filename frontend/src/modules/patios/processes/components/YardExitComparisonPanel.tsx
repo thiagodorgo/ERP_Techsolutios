@@ -13,7 +13,7 @@ import { downloadChecklistAttachment } from "../../../checklists/checklist-attac
 import { getRunOverview, type OverviewPhoto } from "../../../checklists/checklist-overview";
 import { useEvidenceSources } from "../../../checklists/components/ChecklistEvidencePhotos";
 import type { ChecklistApiContext } from "../../../checklists/types";
-import { formatDateTime, getChecklistRunStatusLabel } from "../processes.adapter";
+import { formatDateTime, getChecklistRunStatusLabel, yardExitInspectionAction } from "../processes.adapter";
 import { createYardExitChecklistRun } from "../processes.service";
 import type { ChecklistRunSummaryItem, ProcessesApiContext } from "../processes.types";
 import { useYardExitComparison } from "../useYardExitComparison";
@@ -55,7 +55,10 @@ type ComparisonPanelProps = {
 export function YardExitComparisonPanel({ processId, context, exitRequired, runs, showAction = true }: ComparisonPanelProps) {
   const allowed = ["impound:read", "checklist_runs:read"].every((permission) => context.permissions?.includes(permission));
   const { data, loaded, denied, failed, loadedAt, reload } = useYardExitComparison(context, processId, allowed);
-  const canExecute = showAction && context.permissions?.includes("impound:yard_exit_checklist_execute") === true;
+  const action = runs ? yardExitInspectionAction(processId, runs, context.permissions ?? []) : null;
+  const canExecute = showAction && allowed && context.permissions?.includes("impound:yard_exit_checklist_execute") === true;
+  const canOpen = data?.exitRunId && (!action || (action.kind === "open" && action.runId === data.exitRunId));
+  const canStart = data && !data.exitRunId && data.hasRelease && data.recipientPartyId && (!action || action.kind === "start");
   const nothingToCompare = !data || (!data.entryRunId && !data.exitRunId);
   // Quadro que ninguém pediu não pisca na tela: só entra depois de saber que há vistoria (ou se a leitura falhar).
   if (exitRequired === false && !canExecute && (!allowed || (!denied && !failed && (!loaded || nothingToCompare)))) return null;
@@ -63,7 +66,7 @@ export function YardExitComparisonPanel({ processId, context, exitRequired, runs
   return (
     <Card
       title="Vistoria de saída comparada com a entrada"
-      action={canExecute && !failed && !denied && data?.hasRelease && data.recipientPartyId
+      action={canExecute && !failed && !denied && data && (canOpen || canStart)
         ? <YardExitAction key={JSON.stringify([context.tenantId, context.branchId, processId])} context={context} processId={processId} runId={data.exitRunId} />
         : undefined}
     >

@@ -141,14 +141,11 @@ export function updateChecklistRunFromApi(
   }).then((response) => response.data);
 }
 
-export function completeChecklistRunFromApi(context: ChecklistApiContext, runId: string, observation?: string): Promise<ChecklistRunDetails> {
+export function completeChecklistRunFromApi(context: ChecklistApiContext, runId: string, yardExit?: { readonly observation?: string }): Promise<ChecklistRunDetails> {
   return apiRequest<ApiResponse<ChecklistRunDetails>>(`/mobile/checklist-runs/${encodeURIComponent(runId)}/complete`, {
     ...toRequestOptions(context),
     method: "POST",
-    body: {
-      hasDivergence: false,
-      ...(observation ? { observation } : {}),
-    },
+    body: yardExit ? { ...(yardExit.observation ? { observation: yardExit.observation } : {}) } : { hasDivergence: false },
   }).then((response) => response.data);
 }
 

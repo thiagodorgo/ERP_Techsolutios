@@ -1094,8 +1094,12 @@ test("T-U16 — nenhuma resposta nova carrega tenant, token, path, bucket, stora
     // O registro de impressão não guarda nome, documento nem contato da pessoa (§2.8 / A10).
     const stored = await printsOf(tenantId, process.id);
     assert.equal(stored.length, 1);
+    const { getMemoryImpoundDocumentRepositoryForTests } = await import("../src/modules/impound/impound.document.service.js");
+    const [snapshot] = await getMemoryImpoundDocumentRepositoryForTests().listDocumentsForProcess(tenantId, process.id);
+    assert.ok(snapshot, "o retrato avulso ficou no armazenamento de versões");
     for (const row of stored) {
       assert.doesNotMatch(JSON.stringify(row.partyId), /Condutor/);
+      assert.equal(row.versionedDocumentId, snapshot.id);
       assert.deepEqual(Object.keys(row).sort(), [
         "documentType",
         "id",
@@ -1106,6 +1110,7 @@ test("T-U16 — nenhuma resposta nova carrega tenant, token, path, bucket, stora
         "printedBy",
         "processId",
         "tenantId",
+        "versionedDocumentId",
         "withPersonalData",
       ]);
     }
@@ -1420,5 +1425,33 @@ test("T-JUNTA-01: POST antigo recusa os dois termos, mas conserva a autorizaçã
     const transport = await requestJson(api.baseUrl, `${documentRoute(own.id, "transport-authorization")}/prints`, { method: "POST", who });
     assert.equal(transport.status, 201, JSON.stringify(transport.body));
     assert.equal(await printCount(tenantId, own.id), 1);
+  });
+});
+
+test("T04C-AVULSA: reimprimir a autorização depois de corrigir a placa repete a folha original", async () => {
+  await withApi(async (api) => {
+    const who = admin(api);
+    const tenantId = api.seed.tenantA.id;
+    const process = seedProcess(tenantId, { vehiclePlate: "OLD1B23" });
+    const path = documentRoute(process.id, "transport-authorization");
+    const first = await requestJson(api.baseUrl, path + "/prints", { method: "POST", who });
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    const id = first.body.data.id;
+    const readPrint = (printId: string) => requestJson(api.baseUrl, path + "?print_id=" + printId, { who });
+    const original = await readPrint(id);
+    assert.equal(original.status, 200, JSON.stringify(original.body));
+    assert.equal(original.body.data.process.vehiclePlate, "OLD1B23");
+    assert.equal(original.body.data.party, null);
+    getMemoryImpoundRepositoryForTests().seedProcessForTests({ ...process, vehiclePlate: "NEW4D56" });
+    const current = await requestJson(api.baseUrl, path, { who });
+    assert.equal(current.body.data.process.vehiclePlate, "NEW4D56");
+    assert.deepEqual((await readPrint(id)).body.data, original.body.data);
+    const second = await requestJson(api.baseUrl, path + "/prints", { method: "POST", who, body: { print_id: id } });
+    assert.equal(second.status, 201, JSON.stringify(second.body));
+    assert.notEqual(second.body.data.id, id);
+    assert.deepEqual((await readPrint(second.body.data.id)).body.data, original.body.data);
+    assert.equal(await printCount(tenantId, process.id), 2);
+    const history = await requestJson(api.baseUrl, `/api/v1/impound-processes/${process.id}/exit-documents/prints`, { who });
+    assert.equal(history.body.meta.snapshotPrintIds.length, 2);
   });
 });

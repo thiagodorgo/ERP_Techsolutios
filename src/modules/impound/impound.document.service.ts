@@ -9,6 +9,7 @@ import {
   resolveEffectiveActorAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
+import type { ExitDocumentPayload } from "../parties/process-document.types.js";
 import { DOCUMENT_TYPE_LABELS } from "./impound.document.dto.js";
 import { InMemoryImpoundDocumentRepository, type ImpoundDocumentRepository } from "./impound.document.repository.js";
 import {
@@ -94,6 +95,22 @@ export function canReadAuctionCommitmentTerm(actor: { readonly permissions: read
   );
 }
 
+function exitDocumentSnapshot(
+  processId: string,
+  { fields, sourceVersion }: Awaited<ReturnType<ImpoundDocumentTransaction["resolveExitDocument"]>>,
+  standaloneTransport = false,
+): DocumentPayload {
+  return assertSafeDocumentPayload({
+    schemaVersion: 1,
+    legacyTemplateId: fields.documentType,
+    issuedAt: fields.issuedAt,
+    issuerDisplayLabel: fields.print.issuer.legalName,
+    sourceAct: { kind: "CUSTODY_PROCESS", id: processId, version: sourceVersion },
+    documentFields: fields,
+    ...(standaloneTransport ? { standaloneTransport: true } : {}),
+  });
+}
+
 export class ImpoundDocumentService {
   constructor(
     private readonly repository: ImpoundDocumentRepository,
@@ -107,7 +124,8 @@ export class ImpoundDocumentService {
   // as duas chaves, cada versão entregue é auditada ANTES da entrega.
   async listDocuments(actor: ImpoundActorContext, processId: string): Promise<readonly ImpoundProcessDocument[]> {
     const { processId: validProcessId, inYard } = await this.requireScopedProcess(actor, processId, "process");
-    const rows = await this.repository.listDocumentsForProcess(actor.tenantId, validProcessId);
+    const rows = (await this.repository.listDocumentsForProcess(actor.tenantId, validProcessId))
+      .filter((document) => document.payload.standaloneTransport !== true);
     const documents = inYard ? rows : rows.filter((document) => !isAuctionTermType(document.documentType));
     // B-LEG-M06-06 (06b · retrato) — os DOIS termos do leilão (compromisso e liberação) carregam dado pessoal e
     // valor: mesmo predicado compartilhado e mesma trilha (D-DONO-2712-TERMOS-LEILAO).
@@ -306,6 +324,55 @@ export class ImpoundDocumentService {
 
   // ── B-LEG-M02-12 (12a): emissão + impressão do termo ────────────────────────────────────────────────────
   // FRESH (sem documentId): snapshot v1 derivado do ato no servidor + impressão + log de PII, tudo numa transação.
+  async getStandaloneTransportPrint(actor: ImpoundActorContext, processId: string, printId: string): Promise<ExitDocumentPayload> {
+    const validProcessId = this.standaloneTransportProcessId(actor, processId);
+    return this.repository.runInTransaction(actor.tenantId, async (tx) => {
+      await tx.assertEntryScope(actor, validProcessId);
+      return (await this.readStandaloneTransportPrint(tx, actor.tenantId, validProcessId, printId)).snapshot;
+    });
+  }
+
+  async printStandaloneTransport(actor: ImpoundActorContext, processId: string, printId?: string) {
+    const validProcessId = this.standaloneTransportProcessId(actor, processId);
+    const documentType = "TRANSPORT_AUTHORIZATION";
+    return this.repository.runInTransaction(actor.tenantId, async (tx) => {
+      await tx.assertEntryScope(actor, validProcessId);
+      if (printId !== undefined) {
+        const { document } = await this.readStandaloneTransportPrint(tx, actor.tenantId, validProcessId, printId);
+        return (await this.registerPrint(tx, actor, validProcessId, documentType, document, null, false)).print;
+      }
+      const source = await tx.resolveExitDocument(actor, validProcessId, documentType, null);
+      const snapshot = { ...source.fields, documentType, party: null, personalData: false } as const;
+      const document = await tx.createVersionedDocument({
+        tenantId: actor.tenantId,
+        processId: validProcessId,
+        documentType,
+        title: DOCUMENT_TYPE_LABELS[documentType],
+        payload: exitDocumentSnapshot(validProcessId, { ...source, fields: snapshot }, true),
+        issuedBy: actor.userId,
+      });
+      return (await this.registerPrint(tx, actor, validProcessId, documentType, document, null, false)).print;
+    });
+  }
+
+  private standaloneTransportProcessId(actor: ImpoundActorContext, processId: string): string {
+    if (!actor.permissions.includes("release:process")) {
+      throw new ImpoundDocumentError(403, "FORBIDDEN", "permission_required", "Seu perfil não pode imprimir esta autorização.");
+    }
+    return parseRequiredUuid(processId, "processId");
+  }
+
+  private async readStandaloneTransportPrint(tx: ImpoundDocumentTransaction, tenantId: string, processId: string, printId: string) {
+    const document = await tx.findStandaloneTransportPrint(tenantId, processId, printId);
+    const fields = document?.payload.documentFields as ExitDocumentPayload | undefined;
+    if (!document || document.documentType !== "TRANSPORT_AUTHORIZATION" || document.payload.standaloneTransport !== true ||
+        fields?.documentType !== "TRANSPORT_AUTHORIZATION" || fields.party !== null || fields.personalData !== false) {
+      throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "print_snapshot_not_found",
+        "O retrato desta impressão não está disponível.");
+    }
+    return { document, snapshot: fields };
+  }
+
   // REPRINT: o conteúdo e o vínculo de pessoa vêm da mesma versão congelada.
   async issueAndRegisterDocumentPrint(
     actor: ImpoundActorContext,
@@ -428,14 +495,7 @@ export class ImpoundDocumentService {
         if (source.fields.party) {
           printPerson = { partyId: source.fields.party.id, withPersonalData: source.fields.personalData };
         }
-        payload = assertSafeDocumentPayload({
-          schemaVersion: 1,
-          legacyTemplateId: documentType,
-          issuedAt: source.fields.issuedAt,
-          issuerDisplayLabel: source.fields.print.issuer.legalName,
-          sourceAct: { kind: "CUSTODY_PROCESS", id: validProcessId, version: source.sourceVersion },
-          documentFields: source.fields,
-        });
+        payload = exitDocumentSnapshot(validProcessId, source);
       } else if (expectedPresentationId !== undefined) {
         // A comparação e o retrato saem da mesma leitura, antes de qualquer escrita.
         payload = repairTermPayload(await this.requireSamePresentation(tx, actor.tenantId, validProcessId, expectedPresentationId));
@@ -627,7 +687,7 @@ export class ImpoundDocumentService {
     if (withPersonalData && partyId !== null) {
       await this.logDocumentPersonalAccess(tx, actor, partyId);
     }
-    if (documentType === "TRANSPORT_AUTHORIZATION") {
+    if (documentType === "TRANSPORT_AUTHORIZATION" && partyId !== null) {
       const qrCode = signTransportAuthorizationQrCode(env.PORTAL_LOG_SECRET, print.versionedDocumentId);
       return { document, print, qrCode };
     }

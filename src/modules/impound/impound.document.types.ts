@@ -266,6 +266,7 @@ export type ExitInspectionSnapshot = {
 };
 
 export interface ImpoundDocumentTransaction {
+  findStandaloneTransportPrint(tenantId: string, processId: string, printId: string): Promise<ImpoundProcessDocument | undefined>;
   findLatestByDocumentId(tenantId: string, processId: string, documentId: string): Promise<ImpoundProcessDocument | undefined>;
   findByDocumentIdAndVersion(tenantId: string, processId: string, documentId: string, version: number): Promise<ImpoundProcessDocument | undefined>;
   resolveExitInspection(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<ExitInspectionSnapshot & { issuerDisplayLabel: string }>;
@@ -273,7 +274,7 @@ export interface ImpoundDocumentTransaction {
   readEntryDocumentImage(document: ImpoundProcessDocument, slot: unknown): Promise<import("../attachments/attachment.storage.js").AttachmentDownload | undefined>;
   findRepairPresentationSubject(tenantId: string, processId: string, presentationId?: string): Promise<RepairPresentationDocumentSubject | undefined>;
   resolveEntryInspection(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<{ version: import("./impound.intake.types.js").IntakeInspectionVersion; issuerDisplayLabel: string; print: Awaited<ReturnType<typeof import("./impound.document-entry-print.js").buildEntryInspectionPrint>> }>;
-  resolveExitDocument(actor: import("./impound.types.js").ImpoundActorContext, processId: string, documentType: VersionedExitDocumentType | "TRANSPORT_AUTHORIZATION", partyId?: string): Promise<{
+  resolveExitDocument(actor: import("./impound.types.js").ImpoundActorContext, processId: string, documentType: VersionedExitDocumentType | "TRANSPORT_AUTHORIZATION", partyId?: string | null): Promise<{
     fields: import("../parties/process-document.types.js").ExitDocumentPayload | import("../parties/process-document.service.js").TransportAuthorizationPayload;
     sourceVersion: number;
   }>;

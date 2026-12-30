@@ -422,6 +422,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     kind: "principal",
     permissions: [
       ...YARD_WORK,
+      "impound:yard_exit_checklist_execute", // D-DONO-1812-PERMISSOES-LEGADO: soma o que o Operador faz
       "auction:appraise",
       "auction:pickup",
       "auction:reclaim",

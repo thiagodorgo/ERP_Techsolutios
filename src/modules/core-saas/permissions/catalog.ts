@@ -1159,6 +1159,8 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   // F19 — Configuração fiscal: tela de cadastro pela mesma regra; ler e gravar seguem em fiscal_config:manage, que os três já têm.
   { permission: "screen:tenant.fiscalConfiguration", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
   { permission: "auction:send_lot", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1963" },
+  // D-DONO-1812-PERMISSOES-LEGADO: o administrador da organização cobre o Operador de pátio ausente na saída.
+  { permission: "impound:yard_exit_checklist_execute", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2000" },
   { permission: "damages:approve_discount", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2027" },
   { permission: "purchase_orders:approve", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2193" },
   // D-DONO-2012-ADMIN-TELAS-CADASTRO (decisoes-dono.md:2201-2202, 20/12): "sim, libera para os três administradores".
@@ -1176,6 +1178,9 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
 ];
 
 export const ADMIN_POST_MARK_WITHDRAWN = [
+  // A saída do veículo é ato da organização: a chave para no administrador dela.
+  { permission: "impound:yard_exit_checklist_execute", role: "super_admin", decisionRef: "decisoes-dono.md:2000" },
+  { permission: "impound:yard_exit_checklist_execute", role: "platform_admin", decisionRef: "decisoes-dono.md:2000" },
   // Triagem: as duas chaves são reservadas ao administrador da organização, não à plataforma.
   { permission: "authority_removals:read", role: "super_admin", decisionRef: "decisoes-dono.md:1951" },
   { permission: "authority_removals:receive", role: "super_admin", decisionRef: "decisoes-dono.md:1951" },

@@ -1,5 +1,5 @@
 import { AlertTriangle, CalendarClock, Camera, Car, ChevronDown, FileText, Gauge, History, Link2, Lock, Warehouse, type LucideIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 
 import { KpiStatCard, kpiRowClass } from "../../../../../components/patterns";
@@ -25,42 +25,38 @@ import {
 
 export type DossieSectionId = "restricoes" | "perfil" | "ident" | "custodia" | "vistoria" | "docs" | "liberacao" | "linha";
 
-/** Linha de seção: a mesma marcação do `DenseExpandableRow`, mas o detalhe já aberto fica montado (o rascunho não se perde). */
+/** O detalhe já aberto fica montado para conservar o rascunho. */
 function SectionRow({ id, icon: Icon, label, summary, open, visited, onToggle, children }: { readonly id: DossieSectionId; readonly icon: LucideIcon; readonly label: string; readonly summary: string; readonly open: boolean; readonly visited: boolean; readonly onToggle: () => void; readonly children: ReactNode }) {
-  const opener = useRef<HTMLTableRowElement>(null);
-  const onKeyDown = (event: Pick<KeyboardEvent<HTMLTableRowElement>, "key" | "preventDefault">) => {
-    if (event.key === "Enter" || event.key === " " || (event.key === "Escape" && open)) {
-      event.preventDefault();
-      onToggle();
-    }
-  };
-  const onDetailKeyDown = (event: KeyboardEvent<HTMLTableCellElement>) => {
-    if (event.key !== "Escape" || event.defaultPrevented) return;
+  const opener = useRef<HTMLButtonElement>(null);
+  const detailId = useId();
+  const onEscape = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Escape" || event.defaultPrevented || !open) return;
     event.preventDefault();
     event.stopPropagation();
     opener.current?.focus();
     onToggle();
   };
+
   return (
     <>
-      <tr ref={opener} className="pat-ab-row" tabIndex={0} aria-expanded={open} data-row-key={id} onClick={onToggle} onKeyDown={onKeyDown}>
-        <td className="ficha-secoes__nome" title={label}>
-          <Icon size={15} aria-hidden="true" />
-          {label}
-        </td>
-        <td title={summary}>{summary}</td>
-        <td style={{ textAlign: "right" }}>
-          <span className="pat-chevron-icon" aria-hidden="true">
-            <ChevronDown size={15} />
-          </span>
-        </td>
-      </tr>
+      <button
+        ref={opener}
+        type="button"
+        className="pat-ab-row dossie-secoes__linha"
+        aria-expanded={open}
+        aria-controls={visited ? detailId : undefined}
+        data-row-key={id}
+        onClick={onToggle}
+        onKeyDown={onEscape}
+      >
+        <span className="ficha-secoes__nome" title={label}><Icon size={15} aria-hidden="true" />{label}</span>
+        <span title={summary}>{summary}</span>
+        <span className="pat-chevron-icon" aria-hidden="true"><ChevronDown size={15} /></span>
+      </button>
       {visited ? (
-        <tr className="pat-ab-detail-row" hidden={!open}>
-          <td colSpan={3} className="pat-ab-detail-cell" onKeyDown={onDetailKeyDown}>
-            <div className="page-stack">{children}</div>
-          </td>
-        </tr>
+        <div id={detailId} className="pat-ab-detail-row dossie-secoes__detalhe" hidden={!open} onKeyDown={onEscape}>
+          <div className="page-stack">{children}</div>
+        </div>
       ) : null}
     </>
   );
@@ -188,24 +184,18 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
               {open.size === rows.length ? "Fechar todas" : "Abrir todas"}
             </Button>
           </div>
-          <table className="pat-ab-table">
-            <colgroup>
-              <col style={{ width: "34%" }} />
-              <col />
-              <col style={{ width: 40 }} />
-            </colgroup>
-            <tbody>
-              {rows.map((row) => (
-                <SectionRow key={row.id} id={row.id} icon={row.icon} label={row.label} summary={row.summary} open={open.has(row.id)} visited={visited.has(row.id)} onToggle={() => toggle(row.id)}>
-                  {row.content}
-                </SectionRow>
-              ))}
-            </tbody>
-          </table>
+          <div className="dossie-secoes">
+            {rows.map((row) => (
+              <SectionRow key={row.id} id={row.id} icon={row.icon} label={row.label} summary={row.summary} open={open.has(row.id)} visited={visited.has(row.id)} onToggle={() => toggle(row.id)}>
+                {row.content}
+              </SectionRow>
+            ))}
+          </div>
         </section>
         <aside aria-label="Liberação e integridade" className="dossie-section-summary">
           {releaseBox}
           {sections.integrity}
+          <KpiStatCard icon={Link2} iconColor="var(--color-status-audit)" iconBg="var(--surface-panel-muted)" value={process.custodySeqHead} label="Eventos encadeados" hint="registro de custódia" onClick={() => only("linha")} pressed={isOnly("linha")} />
         </aside>
       </div>
       <details className="processos-more">

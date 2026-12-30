@@ -141,6 +141,8 @@ type Server = {
   print: Reply[];
   list: Reply[];
   listItems?: unknown[];
+  snapshotPrintIds?: string[];
+  standalonePrints?: Record<string, unknown>[];
   logo?: number;
   payload?: Record<string, unknown>;
   /** Retratos persistidos, serializados pelo DTO de produção ao listar. */
@@ -202,13 +204,15 @@ function installFetch(server: Server) {
   issueBodies = [];
   transportRejections = [];
   networkGate = null;
+  const standaloneSnapshot = payloadFor("transport-authorization", server);
+  let standaloneSeq = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const menuResponse = fixtureMenuResponse(input, init?.method);
     if (menuResponse) return menuResponse;
     const method = init?.method ?? "GET";
     const raw = String(input).replace(/^.*\/api\/v1/, "");
     const { pathname: path, search } = new URL(`http://x${raw}`);
-    timeline.push(`${method} ${path}${path.endsWith("/logo") ? search : ""}`);
+    timeline.push(`${method} ${path}${path.endsWith("/logo") || new URLSearchParams(search).has("print_id") ? search : ""}`);
     if (networkGate) await networkGate;
     if (method === "GET" && /^\/branches\/[^/]+\/logo$/.test(path)) {
       if ((server.logo ?? 200) !== 200) return apiError(server.logo!, "logo_error");
@@ -218,7 +222,7 @@ function installFetch(server: Server) {
     if (method === "GET" && path === `${BASE}/prints`) {
       const reply = next(server.list);
       if (reply === "network") throw new TypeError("rede caiu");
-      return reply === 200 ? json(200, { data: server.listItems ?? [], meta: { nextBefore: null } }) : apiError(reply, "list_error");
+      return reply === 200 ? json(200, { data: server.listItems ?? [], meta: { nextBefore: null, snapshotPrintIds: server.snapshotPrintIds ?? [] } }) : apiError(reply, "list_error");
     }
     if (method === "GET" && /^\/attachments\/[^/]+\/download$/.test(path)) {
       return apiError(403, "permission_required");
@@ -263,14 +267,18 @@ function installFetch(server: Server) {
     if (method === "POST" && printMatch) {
       const reply = next(server.print);
       if (reply === "network") throw new TypeError("rede caiu");
-      if (reply === 201) return json(201, { data: record(printMatch[1]) });
+      if (reply === 201) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { print_id?: string };
+        server.standalonePrints?.push(body);
+        return json(201, { data: record(printMatch[1], "avulsa-" + ++standaloneSeq) });
+      }
       return apiError(reply, reply === 409 ? "status_not_allowed" : "document_validation_error");
     }
     const docMatch = /^\/impound-processes\/[^/]+\/exit-documents\/([a-z-]+)$/.exec(path);
     if (method === "GET" && docMatch) {
       const reply = next(server.document);
       if (reply === "network") throw new TypeError("rede caiu");
-      return reply === 200 ? json(200, { data: payloadFor(docMatch[1], server) }) : apiError(reply, "document_error");
+      return reply === 200 ? json(200, { data: new URLSearchParams(search).has("print_id") ? standaloneSnapshot : payloadFor(docMatch[1], server) }) : apiError(reply, "document_error");
     }
     return apiError(404, "rota_nao_prevista_no_teste");
   }) as typeof fetch;
@@ -460,7 +468,7 @@ const ITEMS = [
 
 test("T-F6 linha da lista abre um detalhe", async () => {
   seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]);
-  installFetch({ document: [200], print: [201], list: [200], listItems: ITEMS });
+  installFetch({ document: [200], print: [201], list: [200], listItems: ITEMS, snapshotPrintIds: ["print-1"] });
   const view = await mount(panelView());
   await settle();
   await openPanel(view);
@@ -646,6 +654,53 @@ const TERMOS = [
 ] as const;
 const VIVA = "ABC1D23"; // a placa do cadastro de hoje, na carga da prévia
 const folhaTexto = (root: MiniDomNode) => sheets(root).map((el) => text(el)).join("|");
+
+test("T04C-AVULSA-DOM aplica o retrato daquela impressão ao abrir a linha do histórico", async () => {
+  seed(["impound:read", "release:process"]);
+  const snapshot = JSON.parse(JSON.stringify(FIX.casos.exemplo.payload));
+  snapshot.process.vehiclePlate = "OLD1B23";
+  const standalonePrints: Record<string, unknown>[] = [];
+  const server: Server = { document: [200], print: [201], list: [200], listItems: ITEMS, snapshotPrintIds: ["print-1"], payload: snapshot, standalonePrints };
+  installFetch(server);
+  const live = JSON.parse(JSON.stringify(snapshot));
+  live.process.vehiclePlate = "NEW4D56";
+  server.payload = live;
+  const view = await mount(panelView());
+  try {
+    await settle();
+    await openPanel(view);
+    const [row] = all(view.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row");
+    await press(row, "linha de impressão avulsa");
+    await press(buttonByText(view.container, "Imprimir de novo"), "abrir retrato guardado");
+    assert.match(folhaTexto(view.container), /OLD1B23/);
+    assert.doesNotMatch(folhaTexto(view.container), /NEW4D56/);
+    await press(byAria(view.container, "Imprimir autorização de transporte"), "imprimir retrato guardado");
+    assert.deepEqual(standalonePrints, [{ print_id: "print-1" }]);
+    assert.match(printedSheets[0] ?? "", /OLD1B23/);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("T04C-AVULSA-LEITURA repete só a leitura quando o registro já voltou com 201", async () => {
+  const standalonePrints: Record<string, unknown>[] = [];
+  installFetch({ document: [200, 500, 200], print: [201], list: [200], standalonePrints });
+  const view = await mount(h(ExitDocumentPrint, { processId: PID, documentType: "TRANSPORT_AUTHORIZATION",
+    context: {}, canVersionTransport: false, onClose: () => {} }));
+  try {
+    await settle();
+    const print = () => byAria(view.container, "Imprimir autorização de transporte");
+    await press(print(), "registrar antes da leitura da folha");
+    assert.deepEqual(standalonePrints, [{}]);
+    assert.equal(printedSheets.length, 0);
+    assert.match(text(view.container), /O registro foi salvo/);
+    await press(print(), "repetir só a leitura da folha");
+    assert.deepEqual(standalonePrints, [{}]);
+    assert.equal(printedSheets.length, 1);
+  } finally {
+    await view.unmount();
+  }
+});
 
 test("T-12T-01 emitir imprime o retrato que o servidor guardou, não a prévia", async () => {
   decodeGate = null;
@@ -909,7 +964,8 @@ test("CA-2812-M02-12D release sem chave de tela registra e imprime pela via lega
   seed(["impound:read", "release:process", "parties:screen_authorized_transporters"]);
   decodeGate = null;
   const saved = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-guardado", "ANT1G00", "2026-12-10T15:00:00.000Z");
-  installFetch({ document: [200], print: [201], list: [200], issued: [saved], issue: [403] });
+  const standalonePrints: Record<string, unknown>[] = [];
+  installFetch({ document: [200], print: [201], list: [200], issued: [saved], issue: [403], standalonePrints });
   const view = await mount(panelView());
   try {
     await openPanel(view);
@@ -925,8 +981,11 @@ test("CA-2812-M02-12D release sem chave de tela registra e imprime pela via lega
     assert.deepEqual(timeline.filter((entry) => entry.includes("/transport-authorization") || entry.includes(DOCUMENTS)), [
       `GET ${BASE}/transport-authorization`,
       `POST ${BASE}/transport-authorization/prints`,
+      `GET ${BASE}/transport-authorization?print_id=avulsa-1`,
       `POST ${BASE}/transport-authorization/prints`,
+      `GET ${BASE}/transport-authorization?print_id=avulsa-2`,
     ]);
+    assert.deepEqual(standalonePrints, [{}, { print_id: "avulsa-1" }]);
     assert.equal(byAria(view.container, "Emitir de novo autorização de transporte"), undefined);
     assert.equal(timeline.some((entry) => entry.startsWith("GET /parties/")), false);
     assert.equal(all(view.container, (el) => el.localName === "select").length, 0);

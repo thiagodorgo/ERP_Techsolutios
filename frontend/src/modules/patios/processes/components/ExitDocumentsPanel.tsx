@@ -51,10 +51,12 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
   const [openTermId, setOpenTermId] = useState<string | null>(null);
   const [selectedTerm, setSelectedTerm] = useState<Pick<TermHistoryItem, "documentId" | "version"> | null>(null);
   const [termLimit, setTermLimit] = useState(20);
+  const [sourcePrintId, setSourcePrintId] = useState<string>();
 
   const toggleRow = (id: string) => setOpenPrintId((current) => (current === id ? null : id));
-  const openPrint = (type: ExitDocumentType, term?: Pick<TermHistoryItem, "documentId" | "version">) => {
+  const openPrint = (type: ExitDocumentType, term?: Pick<TermHistoryItem, "documentId" | "version">, printId?: string) => {
     setSelectedTerm(term ?? null);
+    setSourcePrintId(printId);
     setPrinting(type);
   };
   const canReprint = (type: ExitDocumentType, withPersonalData: boolean | null) =>
@@ -218,7 +220,13 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
                         <dd>{record.withPersonalData ? "Sim" : "Não — os campos de pessoa saem em branco"}</dd>
                       </div>
                     </dl>
-                    {!record.term ? (
+                    {record.documentType === "TRANSPORT_AUTHORIZATION" && record.hasSnapshot ? (canIssue ? (
+                      <div style={{ justifySelf: "end" }}>
+                        <Button type="button" variant="secondary" size="sm" onClick={() => openPrint(record.documentType, undefined, record.id)}>
+                          <Printer size={14} aria-hidden /> Imprimir de novo
+                        </Button>
+                      </div>
+                    ) : null) : !record.term ? (
                       <p className="exit-documents-hint">Esta via não guarda uma cópia para reimprimir.</p>
                     ) : canReprint(record.documentType, record.withPersonalData) ? (
                       <div style={{ justifySelf: "end" }}>
@@ -244,9 +252,10 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
       ) : null}
       {printing && canIssue ? (
         <ExitDocumentPrint
-          key={`${printing}:${selectedTerm ? exitDocumentIssueKey(selectedTerm) : ""}:${printing === "TRANSPORT_AUTHORIZATION" && canVersionTransport}`}
+          key={`${printing}:${sourcePrintId ?? (selectedTerm ? exitDocumentIssueKey(selectedTerm) : "")}:${printing === "TRANSPORT_AUTHORIZATION" && canVersionTransport}`}
           initialDocumentId={selectedTerm?.documentId}
           initialDocumentVersion={selectedTerm?.version}
+          initialPrintId={sourcePrintId}
           processId={processId}
           documentType={printing}
           canVersionTransport={canVersionTransport}

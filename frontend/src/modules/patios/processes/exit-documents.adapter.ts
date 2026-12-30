@@ -137,8 +137,10 @@ export function adaptPrintList(response: unknown): ExitDocumentPrintList | null 
   const exitRows = root.data.filter((value) => readType(readRecord(value)?.documentType) !== null);
   const adapted = exitRows.map(adaptRecord);
   if (adapted.some((item) => item === null)) return null;
-  const items = adapted.filter((item): item is ExitDocumentPrintRecord => item !== null);
   const meta = readRecord(root.meta);
+  const snapshotIds = new Set(Array.isArray(meta?.snapshotPrintIds) ? meta.snapshotPrintIds : []);
+  const items = adapted.filter((item): item is ExitDocumentPrintRecord => item !== null)
+    .map((item) => snapshotIds.has(item.id) ? { ...item, hasSnapshot: true } : item);
   const nextBefore = typeof meta?.nextBefore === "string" && meta.nextBefore ? meta.nextBefore : null;
   return { items, nextBefore };
 }

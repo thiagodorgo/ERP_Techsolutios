@@ -470,6 +470,11 @@ test("T-12B-02/09: HTTP recusa saída em andamento e reimprime a versão origina
       label: "Assinatura", type: "signature", order_index: 0, config: { signatureRole: "responsible" },
       validation_rules: {}, visibility_rules: {},
     } });
+    const km = await prisma.checklistTemplateComponent.create({ data: {
+      tenant_id: tenantId, template_id: template.id, component_key: "car.vi_km",
+      label: "Km", type: "number", order_index: 1, config: { sourceColumn: "vi_km" },
+      validation_rules: {}, visibility_rules: {},
+    } });
     async function newRun(observation: string, previousId?: string) {
       const startedAt = new Date("2026-12-15T12:10:00Z");
       const run = await prisma.checklistRun.create({ data: {
@@ -486,6 +491,9 @@ test("T-12B-02/09: HTTP recusa saída em andamento e reimprime a versão origina
       await prisma.checklistRunAnswer.create({ data: {
         tenant_id: tenantId, run_id: run.id, component_id: signature.id,
         value: { status: "refused", role: "responsible", name: party.display_name }, metadata: stamp,
+      } });
+      await prisma.checklistRunAnswer.create({ data: {
+        tenant_id: tenantId, run_id: run.id, component_id: km.id, value: 42000, metadata: {},
       } });
       await prisma.checklistAcknowledgement.create({ data: {
         tenant_id: tenantId, run_id: run.id, acknowledged_by: userId, message: "Ciência",
@@ -530,10 +538,24 @@ test("T-12B-02/09: HTTP recusa saída em andamento e reimprime a versão origina
       assert.deepEqual(original.payload.sourceAct, { kind: "EXIT_CHECKLIST_RUN", id: firstId, version: 1 });
       const secondId = await newRun("Segunda conferência", firstId);
       await complete(secondId);
+      // J2-2: o modelo passa à versão seguinte e muda a origem do campo; a vistoria concluída segue com o retrato dela.
+      const { RlsPrismaChecklistRepository } = await import("../src/modules/checklists/checklist-prisma.repository.js");
+      const edited = await new RlsPrismaChecklistRepository(runtime.client).updateTemplate({
+        tenantId, actorUserId: userId, checklistId: template.id, expectedUpdatedAt: template.updated_at,
+        components: [
+          { componentKey: "assinatura", label: "Assinatura", type: "signature", required: false, config: { signatureRole: "responsible" }, validationRules: {}, visibilityRules: {} },
+          { componentKey: "car.vi_km", label: "Outro campo", type: "number", required: false, config: { sourceColumn: "outro" }, validationRules: {}, visibilityRules: {} },
+        ],
+      });
+      assert.equal(edited?.template.version, template.version + 1);
       const later = await print();
       const laterBody = await later.json();
       assert.equal(later.status, 201, JSON.stringify(laterBody));
       assert.deepEqual(laterBody.data.document.payload.sourceAct, { kind: "EXIT_CHECKLIST_RUN", id: secondId, version: 2 });
+      for (const document of [original, laterBody.data.document]) {
+        const fields = document.payload.documentFields.print.vehicle.fields as { label: string; value: unknown }[];
+        assert.equal(fields.find(({ label }) => label === "Km")?.value, 42000);
+      }
       const reprint = await print({ documentId: original.documentId });
       const reprintBody = await reprint.json();
       assert.equal(reprint.status, 201, JSON.stringify(reprintBody));

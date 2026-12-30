@@ -116,7 +116,7 @@ export async function buildExitInspectionPrint(process: ImpoundProcess, source: 
   const { tenantId } = process;
   const [yard, template, platform] = await Promise.all([
     process.yardId ? readers.yards.findYardById(tenantId, process.yardId) : undefined,
-    readers.checklists.getTemplateForRun(tenantId, source.run.templateId),
+    readers.checklists.getTemplateForRun(tenantId, source.run.templateId, source.run),
     readers.readPlatform(tenantId, process.id),
   ]);
   const branchId = process.branchId ?? yard?.branchId ?? null;

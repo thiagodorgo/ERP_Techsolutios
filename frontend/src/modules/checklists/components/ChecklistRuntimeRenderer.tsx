@@ -97,7 +97,7 @@ export function ChecklistRuntimeRenderer({
           comparison={comparison}
           comparisonLoading={comparisonLoading}
           validationError={validationErrorByComponent.get(component.id)}
-          disabled={completed || viewOnly}
+          disabled={readOnly || completed || viewOnly}
           viewOnly={viewOnly}
           onChange={(value) => onAnswerChange(component.id, value)}
           onAttachmentUploaded={onAttachmentUploaded}
@@ -107,7 +107,7 @@ export function ChecklistRuntimeRenderer({
           onAcknowledgeRun={onAcknowledgeRun}
         />
       ))}
-      {readOnly ? null : (
+      {readOnly || (run?.role === "custody_exit" && run.relatedEntityType === "impound_process") ? null : (
         <div className="checklist-runtime-actions">
           <Button type="button" variant="secondary" onClick={onSave} disabled={saving || completed || !run}>
             <Save size={16} />

@@ -53,15 +53,15 @@ export type ExitDocumentLoad =
   | { readonly status: "error"; readonly message: string };
 
 /** Emissões existentes são selecionadas pelo histórico. A prévia só é carregada com a lista vazia. */
-async function loadExitDocument(context: ExitDocumentsApiContext, processId: string, documentType: ExitDocumentType, versioned: boolean) {
+async function loadExitDocument(context: ExitDocumentsApiContext, processId: string, documentType: ExitDocumentType, versioned: boolean, printId?: string) {
   const issues = versioned ? await listIssuedExitDocuments(context, processId, documentType) : [];
   if (issues.length > 0) return { payload: null, issues };
-  const payload = await getExitDocument(context, processId, documentType);
+  const payload = await getExitDocument(context, processId, documentType, printId);
   return payload ? { payload, issues } : null;
 }
 
 /** A carga de um documento de saída (o que a folha imprime). */
-export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined, processId: string, documentType: ExitDocumentType, versioned: boolean) {
+export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined, processId: string, documentType: ExitDocumentType, versioned: boolean, printId?: string) {
   const [load, setLoad] = useState<ExitDocumentLoad>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
 
@@ -72,7 +72,7 @@ export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined
     }
     let cancelled = false;
     setLoad({ status: "loading" });
-    loadExitDocument(context, processId, documentType, versioned)
+    loadExitDocument(context, processId, documentType, versioned, printId)
       .then((loaded) => {
         if (cancelled) return;
         setLoad(loaded ? { status: "ready", ...loaded } : { status: "error", message: "O documento não está disponível neste ambiente." });
@@ -90,7 +90,7 @@ export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined
     return () => {
       cancelled = true;
     };
-  }, [context, processId, documentType, versioned, attempt]);
+  }, [context, processId, documentType, versioned, printId, attempt]);
 
   const retry = useCallback(() => setAttempt((current) => current + 1), []);
   return { load, retry };

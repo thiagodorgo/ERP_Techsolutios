@@ -350,6 +350,12 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
           checklists: getMemoryChecklistRepositoryForTests(), links: getMemoryImpoundChecklistLinkRepositoryForTests(),
         });
       },
+      findStandaloneTransportPrint: async (tenantId, processId, printId) => {
+        const print = this.prints.find((row) => row.tenantId === tenantId && row.processId === processId &&
+          row.id === printId && row.documentType === "TRANSPORT_AUTHORIZATION" && row.partyId === null);
+        return print && this.rows.find((row) => row.id === print.versionedDocumentId &&
+          row.tenantId === tenantId && row.processId === processId);
+      },
       findLatestByDocumentId: (tenantId, processId, documentId) => this.findLatestByDocumentId(tenantId, processId, documentId),
       findByDocumentIdAndVersion: (tenantId, processId, documentId, version) => this.findByDocumentIdAndVersion(tenantId, processId, documentId, version),
       findRepairPresentationSubject: (tenantId, processId, presentationId) => this.findRepairPresentationSubject(tenantId, processId, presentationId),
@@ -428,7 +434,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
           import("../parties/process-document.service.js"), import("./impound.service.js"),
         ]);
         const service = createMemoryProcessDocumentService();
-        const fields = documentType === "TRANSPORT_AUTHORIZATION"
+        const fields = documentType === "TRANSPORT_AUTHORIZATION" && partyId !== null
           ? await service.resolveTransportAuthorization(actor, processId, partyId)
           : await service.issue(actor, processId, documentType, {}, (tenantId, branchId, attachmentId) =>
             stageLogo(tenantId, branchId, attachmentId, EXIT_DOCUMENT_LOGO_RETENTION[documentType]));
@@ -446,7 +452,15 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
         documents.push(row);
         return row;
       },
-      createPrint: async (input) => { const row = createPrintRecord(input); prints.push(row); return row; },
+      createPrint: async (input) => {
+        const row = createPrintRecord(input);
+        const last = prints.at(-1) ?? this.prints.at(-1);
+        const record = last && row.printedAt <= last.printedAt
+          ? { ...row, printedAt: new Date(last.printedAt.getTime() + 1) }
+          : row;
+        prints.push(record);
+        return record;
+      },
       createPersonalDataAccessLog: async (input) => { logs.push(input); },
       findCommitmentWinnerParty: (tenantId, processId, soldRound) => this.findCommitmentWinnerParty(tenantId, processId, soldRound),
       createActAuditLog: async (input) => { actLogs.push(input); },
@@ -495,6 +509,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
         withPersonalData: print.withPersonalData,
         printedBy: print.printedBy,
         printedAt: print.printedAt,
+        versionedDocumentId: print.versionedDocumentId,
         term: { documentId: version.documentId, version: version.version },
       }];
     });

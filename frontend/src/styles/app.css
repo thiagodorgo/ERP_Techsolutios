@@ -11767,6 +11767,15 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .vistoria-saida-impresso__pagina { display: block; width: min(100%, 595px); margin-inline: auto; background: var(--surface-panel); }
 .vistoria-saida-impresso__observacao { color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 8px; }
 @media screen {
+  .ps-conteudo .exit-inspection-term-window > .ui-overlay--center {
+    position: absolute;
+  }
+
+  .exit-inspection-term-window .ui-modal--lg {
+    min-width: 0;
+    max-width: 100%;
+  }
+
   .vistoria-saida-impresso--a4 { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .vistoria-saida-impresso__pagina { max-height: calc(100dvh - 220px); }
 }
@@ -12571,9 +12580,9 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 @media (max-width: 760px) { .dossie-ficha .pat-kpi-row--5 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .ficha-secoes { padding: 0; overflow: hidden; }
 .ficha-secoes__barra { display: flex; justify-content: flex-end; padding: 6px 10px; border-bottom: 1px solid var(--tela-fio); }
-.ficha-secoes .pat-ab-row td.ficha-secoes__nome { font-weight: 700; color: var(--text-strong); }
+.ficha-secoes .pat-ab-row .ficha-secoes__nome { font-weight: 700; color: var(--text-strong); }
 .ficha-secoes__nome svg { margin-right: 10px; vertical-align: -2px; color: var(--tela-texto-3); }
-.ficha-secoes .pat-ab-detail-cell .ui-card { border: 0; box-shadow: none; background: transparent; padding: 0; margin: 0; }
+.ficha-secoes .dossie-secoes__detalhe .ui-card { border: 0; box-shadow: none; background: transparent; padding: 0; margin: 0; }
 .inspection-photos__comparisons { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x proximity; padding-bottom: 6px; }
 .inspection-photos__comparisons > .inspection-photos__comparison { flex: 0 0 240px; scroll-snap-align: start; align-content: start; }
 /* A regra do X da janela (".ui-modal header button", 36/44 px) pegava também o botão do cabeçalho de um cartão dentro dela e cortava o texto. */
@@ -12721,5 +12730,100 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   .financeiro-lista-titulos .pat-ab-detail-grid,
   .financeiro-lista-lancamentos .pat-ab-detail-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Dossiê: seções da ficha, vistoria de saída e folha de saída. */
+.dossie-secoes__linha {
+  display: grid;
+  grid-template-columns: minmax(0, 34%) minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: var(--space-8);
+  width: 100%;
+  padding-inline: var(--space-12);
+  text-align: start;
+  color: var(--tela-texto-2);
+  appearance: none;
+  border: 0;
+  border-bottom: 1px solid var(--tela-fio);
+  background: var(--surface-panel);
+  font-family: inherit;
+  font-size: var(--text-xs);
+}
+
+.dossie-secoes__linha > span:not(.pat-chevron-icon) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dossie-secoes__detalhe {
+  padding: var(--space-16);
+}
+
+@media (min-width: 924px) {
+  .yard-exit-inspection__comparison .pat-kpi-row--auto {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.yard-exit-inspection__comparison .pat-ab-detail-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.yard-exit-inspection__comparison .pat-ab-detail-col {
+  display: contents;
+}
+
+.yard-exit-inspection__comparison .pat-ab-table td strong {
+  font-weight: normal;
+}
+
+@media (min-width: 924px) and (max-width: 1100px) {
+  .yard-exit-inspection__comparison .pat-kpi {
+    padding-inline: var(--space-8);
+  }
+
+  .yard-exit-inspection__comparison .pat-kpi__value {
+    font-size: var(--text-lg);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+.dossie-ficha [data-exit-documents-panel] .exit-documents-detail > .ui-button {
+  justify-self: start;
+}
+
+@media (max-width: 760px) {
+  .yard-exit-inspection__comparison .pat-ab-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media screen {
+  .dossie-ficha .comparacao-saida .ui-photo-strip__nav {
+    justify-content: flex-end;
+  }
+
+  .dossie-ficha .comparacao-saida .ui-photo-strip > .ui-overlay--center,
+  .dossie-ficha [role="presentation"]:has(> [role="dialog"] [data-exit-folha="autorizacao-transporte"]) {
+    position: absolute !important;
+    background: color-mix(in srgb, var(--color-neutral-900) 50%, transparent) !important;
+  }
+
+  .dossie-ficha [role="dialog"]:has([data-exit-folha="autorizacao-transporte"]) {
+    min-width: min(100%, 54rem);
+  }
+
+  .dossie-ficha [data-exit-print-sheet]:has(> [data-exit-folha="autorizacao-transporte"]) {
+    width: min(100%, 28rem, calc((100dvh - 10rem) * 0.707));
+    margin-inline: auto;
+  }
+}
+
+@media screen and (max-width: 1100px) {
+  .dossie-ficha [data-exit-print-sheet]:has(> [data-exit-folha="autorizacao-transporte"]) {
+    max-width: 21rem;
   }
 }

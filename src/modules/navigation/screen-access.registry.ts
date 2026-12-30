@@ -393,6 +393,8 @@ const screensByRouteTemplate = new Map<string, readonly ScreenAccessEntry[]>();
 
 export const SCREEN_ROUTE_ALIASES: Readonly<Record<string, readonly string[]>> = {
   "operations.checklistRun": ["/operations/checklists/vistoria/:runId"],
+  // M02-04: a vistoria de saída é parte do dossiê; negar o dossiê nega também este endereço.
+  "patios.processDetail": ["/patios/processos/:processId/vistoria-saida/:runId"],
   "tenant.checklistEditor": ["/administrator/checklists/:checklistId"],
 };
 

@@ -111,6 +111,17 @@ function actor(overrides: Partial<WorkOrderActorContext> = {}): WorkOrderActorCo
   return { tenantId: ORG, userId: randomUUID(), role: "manager", roles: ["manager"], permissions, ...overrides } as WorkOrderActorContext;
 }
 
+test("T04C-ROTA-UNICA o painel geral permite consultar a saída sem oferecer o executor genérico", async () => {
+  const w = world();
+  const record = w.details.get(w.runs.custody)!;
+  w.details.set(w.runs.custody, { ...record, run: { ...record.run, role: "custody_exit" } });
+  const service = w.serviceFor();
+  assert.equal((await service.readRunOverview(actor(), w.runs.oldOpen)).canOpen, true);
+  const exit = await service.readRunOverview(actor(), w.runs.custody);
+  assert.equal(exit.runId, w.runs.custody);
+  assert.equal(exit.canOpen, false);
+});
+
 const idsOf = (page: { items: readonly { runId: string }[] }) => page.items.map((item) => item.runId);
 const sameSet = (actual: readonly string[], expected: readonly string[], message?: string) => assert.deepEqual([...actual].sort(), [...expected].sort(), message);
 

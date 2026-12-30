@@ -81,7 +81,8 @@ function ChecklistRuntimeContent() {
   const canRead = permissions.includes("checklist_runs:read");
   const canUpdate = permissions.includes("checklist_runs:update");
   const canCompleteRun = permissions.includes("checklist_runs:complete");
-  const canExecuteYardExit = permissions.includes("impound:yard_exit_checklist_execute");
+  const canExecuteYardExit = ["impound:read", "checklist_runs:read", "impound:yard_exit_checklist_execute"]
+    .every((permission) => permissions.includes(permission));
   const context = useMemo(() => buildChecklistContext(session?.accessToken, activeContext), [activeContext, session?.accessToken]);
   const [exit, setExit] = useState<YardExitComparison | null>(null);
   const [observation, setObservation] = useState("");
@@ -174,11 +175,19 @@ function ChecklistRuntimeContent() {
             if (active) refuse();
             return;
           }
+          if (processId && !canExecuteYardExit) {
+            if (active) refuse();
+            return;
+          }
           const current = await getRunComparison(context, runId);
           initialComparison = current;
+          if (current.run.role === "custody_exit" && !processId) {
+            if (active) refuse();
+            return;
+          }
           const exception = current.run.isCollectionException === true;
           if (processId) {
-            if (!canExecuteYardExit || current.run.role !== "custody_exit" ||
+            if (current.run.role !== "custody_exit" ||
                 current.run.relatedEntityType !== "impound_process" || current.run.relatedEntityId !== processId) {
               if (active) refuse();
               return;
@@ -190,7 +199,15 @@ function ChecklistRuntimeContent() {
             }
           }
           if (!exception && !yardExit && !canCreate) nextGate = "consult";
+          if (yardExit && !current.template) {
+            if (active) {
+              clearScreen();
+              setError("O modelo usado nesta vistoria não está disponível.");
+            }
+            return;
+          }
           rendered = current.template?.components?.length ? current.template : await renderChecklist(context, current.run.templateId);
+          if (yardExit) rendered = { ...rendered, components: rendered.components.filter(({ type }) => type !== "comparison") };
           createdRun = { ...current.run, attachments: current.attachments, markers: current.markers };
           if (exception) {
             recorded = current.run.collectionJustification ?? null;
@@ -271,7 +288,7 @@ function ChecklistRuntimeContent() {
     typeof value === "object" && value !== null && "role" in value && "status" in value &&
     value.role === "responsible" && value.status === "refused");
   const photoComponents = schema?.components.filter(({ type }) => type === "single_choice" || type === "observation") ?? [];
-  const progress = schema ? calculateChecklistRuntimeProgress(schema, answers, attachments, markers) : null;
+  const progress = schema && !exit ? calculateChecklistRuntimeProgress(schema, answers, attachments, markers) : null;
 
   async function handleSave(): Promise<boolean> {
     if (!context || !run || !maySave || saving || answerConflict) return false;
@@ -342,7 +359,20 @@ function ChecklistRuntimeContent() {
     try {
       if (maySave && !(await handleSave())) return;
       if (!mounted.current) return;
-      const details = await completeChecklistRun(context, run.id, exit ? observation.trim() : undefined);
+      if (processId && exit) {
+        const current = await getYardExitComparison(context, processId);
+        if (!mounted.current) return;
+        if (current?.exitRunId !== run.id) {
+          refuse();
+          return;
+        }
+        setExit(current);
+        if (current.state === "comparable" && current.differences.length > 0 && !observation.trim()) {
+          setError("Explique o que mudou entre a entrada e a saída.");
+          return;
+        }
+      }
+      const details = await completeChecklistRun(context, run.id, exit ? { observation: observation.trim() } : undefined);
       if (!mounted.current) return;
       setRun((current) => ({ ...current, ...details.run }));
       setAttachments(details.attachments);
@@ -504,8 +534,8 @@ function ChecklistRuntimeContent() {
   const backPath = processId ? `/patios/processos/${encodeURIComponent(processId)}` : "/operations/checklists";
   const header = (
     <PageHeader
-      kicker="Operação"
-      title={schema?.name ?? "Executar checklist"}
+      kicker={processId ? "Pátios" : "Operação"}
+      title={exit ? "Vistoria de saída" : schema?.name ?? "Executar checklist"}
       subtitle={exit ? (exit.recipientName ? `Quem retira: ${exit.recipientName}` : "A liberação precisa identificar quem retira.") : "Execução web de checklists publicados da organização."}
       actions={
         <Button type="button" variant="secondary" onClick={() => navigate(backPath)}>
@@ -711,7 +741,7 @@ function ChecklistRuntimeContent() {
           {mayComplete ? (
             <Button type="button" onClick={handleComplete} disabled={completing || locked}>
               <CheckCircle2 size={16} />
-              {completing ? "Concluindo..." : "Concluir checklist"}
+              {completing ? "Concluindo..." : exit ? "Concluir vistoria de saída" : "Concluir checklist"}
             </Button>
           ) : null}
         </StickyActionBar>

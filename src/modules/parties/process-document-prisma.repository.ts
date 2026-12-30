@@ -27,6 +27,7 @@ type Row = {
   printed_at: Date;
   term_id?: string | null;
   term_version?: number | null;
+  versioned_document_id: string | null;
 };
 
 function map(row: Row): ProcessDocumentPrint {
@@ -44,6 +45,7 @@ function map(row: Row): ProcessDocumentPrint {
     ...(row.term_id && row.term_version != null
       ? { term: { documentId: row.term_id, version: row.term_version } }
       : {}),
+    versionedDocumentId: row.versioned_document_id,
   };
 }
 
@@ -92,7 +94,7 @@ export class PrismaProcessDocumentPrintRepository implements ProcessDocumentPrin
     // to_char devolve o microssegundo exato e a comparação de linha casa com a ordem da consulta.
     const cursor = input.before;
     const sql = `SELECT p.id, p.tenant_id, p.process_id, p.document_type, p.party_id, p.party_role, p.party_role_id,
-                        p.with_personal_data, p.printed_by, p.printed_at,
+                        p.with_personal_data, p.printed_by, p.printed_at, p.versioned_document_id,
                         d.document_id AS term_id, d.version AS term_version,
                         to_char(p.printed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') || 'Z' AS printed_at_exact
                    FROM process_document_prints p

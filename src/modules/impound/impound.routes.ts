@@ -788,6 +788,8 @@ export function createImpoundRouter(
   router.post(
     "/impound-processes/:processId/yard-exit-checklist",
     requirePermission("impound:yard_exit_checklist_execute"),
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    requirePermission("checklist_runs:read"),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await checklistLinkController.startYardExitChecklist(request));
     }),

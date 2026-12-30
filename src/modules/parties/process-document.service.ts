@@ -3,6 +3,7 @@ import type { BranchRepository } from "../branches/branch.repository.js";
 import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
 import type { UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/user-access-scope.service.js";
+import type { ImpoundDocumentService } from "../impound/impound.document.service.js";
 import type { ImpoundProcess } from "../impound/impound.types.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
@@ -23,9 +24,9 @@ import type { PartyRepository } from "./party.repository.js";
 import { getMemoryPartyRepositoryForTests } from "./party.service.js";
 import { PartyError, type Party, type PartyActor, type PartyDataAccess } from "./party.types.js";
 import { uuid } from "./party.validators.js";
-import { assertDocumentAllowed, buildExitDocumentPayload, formatIssuedDateLong, toPrintRecord } from "./process-document.js";
+import { assertDocumentAllowed, buildExitDocumentPayload, formatIssuedDateLong } from "./process-document.js";
 import { InMemoryProcessDocumentPrintRepository, type ProcessDocumentPrintRepository } from "./process-document.repository.js";
-import { parsePartyId, parsePrintListQuery } from "./process-document.validators.js";
+import { isExitDocumentType, parsePartyId, parsePrintListQuery } from "./process-document.validators.js";
 import {
   EXIT_DOCUMENT_ACCESS_PURPOSE,
   type ExitDocumentParty,
@@ -40,6 +41,7 @@ import { getMemoryProcessPartyRoleRepositoryForTests } from "./process-party.ser
 import type { ProcessPartyRole } from "./process-party.types.js";
 
 type Raw = Record<string, unknown>;
+type StandaloneTransportDocuments = Pick<ImpoundDocumentService, "getStandaloneTransportPrint" | "printStandaloneTransport">;
 type RetainLogo = (tenantId: string, branchId: string, attachmentId: string) => Promise<boolean>;
 
 // B-LEG-M08-06b — leitores do portão e do envelope do impresso. O formato é o de `ReleaseTermReaders`
@@ -53,6 +55,7 @@ export type ExitDocumentReaders = {
   readonly parties: Pick<PartyRepository, "findLegalParty" | "logAccess"> & Partial<Pick<PartyRepository, "findById">>;
   readonly transportAuthorizations?: Pick<ProviderVehicleService, "findCurrentTransportAuthorizations">;
   readonly processParties?: Pick<ProcessPartyRoleRepository, "findActiveByRole">;
+  readonly standaloneTransportDocuments?: () => Promise<StandaloneTransportDocuments>;
 };
 
 export type TransportAuthorizationPayload = Omit<ExitDocumentPayload, "documentType" | "party" | "personalData"> & {
@@ -128,6 +131,11 @@ export class ProcessDocumentService {
     query: Raw,
     retainLogo?: RetainLogo,
   ): Promise<ExitDocumentPayload> {
+    if (documentType === "TRANSPORT_AUTHORIZATION" && query.print_id !== undefined) {
+      const process = await this.requireProcess(actor, processId);
+      const printId = uuid(String(query.print_id), "print_id");
+      return (await this.standaloneTransportDocuments()).getStandaloneTransportPrint(actor, process.id, printId);
+    }
     const resolution = await this.resolve(actor, processId, documentType, query);
     const issuedAt = new Date();
     const print = await this.readPrintEnvelope(actor.tenantId, resolution.process, issuedAt, retainLogo);
@@ -222,8 +230,7 @@ export class ProcessDocumentService {
     return selected;
   }
 
-  // A autorização de transporte continua registrando a impressão por esta rota.
-  // Os termos exigem a emissão versionada, com retrato e impressão na mesma transação.
+  // A autorização avulsa usa o mesmo armazenamento de versão dos termos, com o portão original da rota.
   async registerPrint(
     actor: PartyActor,
     processId: string,
@@ -235,22 +242,17 @@ export class ProcessDocumentService {
       throw new PartyError(409, "DOCUMENT_VERSION_REQUIRED", "versioned_document_required",
         "Emita e imprima este termo pela nova rota de emissão (issue-and-print).");
     }
-    const resolution = await this.resolve(actor, processId, documentType, body);
-    await this.readPrintEnvelope(actor.tenantId, resolution.process, new Date());
-    const record = toPrintRecord({
-      tenantId: actor.tenantId,
-      processId: resolution.process.id,
-      documentType,
-      partyId: resolution.party?.id ?? null,
-      role: resolution.role,
-      withPersonalData: resolution.personal,
-      printedBy: actor.userId,
-    });
-    // NG-1 (junta do PR #828): havendo pessoa, a impressão e a trilha de acesso nascem na MESMA transação.
-    if (resolution.party && resolution.personal) {
-      return this.prints.createWithAccessLog(record, this.personalAccessInput(actor, resolution.party.id));
-    }
-    return this.prints.create(record);
+    const process = await this.requireProcess(actor, processId);
+    readPartyId(body);
+    const printId = body.print_id === undefined ? undefined : uuid(String(body.print_id), "print_id");
+    const print = await (await this.standaloneTransportDocuments()).printStandaloneTransport(actor, process.id, printId);
+    return { ...print, documentType, partyRole: print.partyRole as ProcessDocumentPrint["partyRole"] };
+  }
+
+  private async standaloneTransportDocuments(): Promise<StandaloneTransportDocuments> {
+    if (this.readers?.standaloneTransportDocuments) return this.readers.standaloneTransportDocuments();
+    const { createDefaultImpoundDocumentService } = await import("../impound/impound.document.service.js");
+    return createDefaultImpoundDocumentService();
   }
 
   // GET /impound-processes/:id/exit-documents/prints — só impound:read; a resposta não traz dado
@@ -490,6 +492,10 @@ export async function buildPrismaProcessDocumentService(client: import("@prisma/
       vehicleTypes: termReaders.vehicleTypes,
       parties: termReaders.parties,
       transportAuthorizations: buildPrismaProviderVehicleService(client),
+      standaloneTransportDocuments: async () => {
+        const { buildPrismaImpoundDocumentService } = await import("../impound/impound.document.service.js");
+        return buildPrismaImpoundDocumentService(client);
+      },
     },
     new ImpoundService(impound, undefined, scopeReader),
   );

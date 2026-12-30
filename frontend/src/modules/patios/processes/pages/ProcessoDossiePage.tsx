@@ -33,6 +33,7 @@ import { NotificationsDossierSection } from "../../notifications/components/Noti
 import { ReceivedDocumentsSection } from "../../notifications/components/ReceivedDocumentsSection";
 import { ChecklistRunsPanel } from "../components/ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "../components/CustodyHistoryPanel";
+import { CustodyTrvPanel } from "../components/CustodyTrvPanel";
 import { EncerrarRestricao } from "../components/EncerrarRestricao";
 import { IntegritySeal } from "../components/IntegritySeal";
 import { InspectionSection } from "../components/InspectionSection";
@@ -54,7 +55,7 @@ import { TransicaoFsmPanel } from "../components/TransicaoFsmPanel";
 import { VacateSpotModal } from "../components/VacateSpotModal";
 import { VehicleLookupPanel, VehicleLookupSummary } from "../components/VehicleLookupPanel";
 import { VincularOsModal } from "../components/VincularOsModal";
-import { YardExitComparisonPanel } from "../components/YardExitComparisonPanel";
+import { YardExitInspectionPanel } from "../components/YardExitInspectionPanel";
 import { InTransitPill, YardTransferCard } from "../components/YardTransferCard";
 import { YardTransferArrivalModal } from "../components/YardTransferModals";
 import type { DossieSections, ProcessoDossieViewProps } from "../components/aparencias/processoDossie.shared";
@@ -100,6 +101,8 @@ export function ProcessoDossiePage() {
 function ProcessoDossiePageContent({ processId }: { readonly processId: string | undefined }) {
   const { session } = useAuth();
   const { can, permissions } = usePermissions();
+  const canReadTrv = permissions.includes("impound:read") && permissions.includes("legacy_archive:read_people");
+  const canUploadTrv = permissions.includes("impound:create");
   const menu = useNavigationMenu();
   const location = useLocation();
   const navigation = location.state as {
@@ -245,6 +248,8 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
     loaded: checklistLoaded,
     error: checklistError,
     denied: checklistDenied,
+    read: checklistRead,
+    notFound: checklistNotFound,
     reload: reloadChecklist,
   } = useProcessChecklistRuns(processId, openedChecklist);
   const { items: historyItems, loading: historyLoading, loaded: historyLoaded, error: historyError, reload: reloadHistory } = useCustodyHistory(processId, openedCustody);
@@ -427,12 +432,25 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
               </Card>
             </>
           )}
-          <YardExitComparisonPanel key={process.id} processId={process.id} context={context} exitRequired={releaseRequiresExitInspection(release)} runs={checklistRuns} />
+          <YardExitInspectionPanel
+            processId={process.id}
+            context={context}
+            exitRequired={releaseRequiresExitInspection(release)}
+            runs={checklistRuns}
+            read={checklistRead}
+            denied={checklistDenied || checklistNotFound}
+            error={checklistError}
+            onReload={() => void reloadChecklist()}
+          />
           <LegacyPhotosSection processId={process.id} context={context} />
         </div>
       ),
       documents: (
         <>
+          {canReadTrv || canUploadTrv ? (
+            <CustodyTrvPanel key={JSON.stringify([context.tenantId, context.branchId, process.id])}
+              context={context} processId={process.id} canRead={canReadTrv} canUpload={canUploadTrv} />
+          ) : null}
           {/* B-LEG-M01-08 — Ofícios recebidos (data, descrição, prazo de resposta e arquivo). Ler: impound:read;
               registrar/anular/anexar: impound:notify (o backend é a autoridade). Anular nunca apaga. */}
           <ReceivedDocumentsSection processId={process.id} context={context} canNotify={canNotify} />

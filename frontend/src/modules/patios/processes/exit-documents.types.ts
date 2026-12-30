@@ -67,6 +67,7 @@ export type ExitDocumentPayload = {
 };
 
 export type ExitDocumentPrintRecord = {
+  readonly hasSnapshot?: boolean;
   readonly id: string;
   readonly processId: string;
   readonly documentType: ExitDocumentType;

@@ -18,7 +18,7 @@ const dto = (id: string, name: string, category: string) => ({
   is_required: false, category, work_order_type: "", linked_work_order_type: "", module: "", updated_at: AT,
   items: [{ id: `${id}-c1`, label: "Fotos", type: "photo_upload", required: true, order: 0 }],
 });
-const AVAILABLE = [dto("a1", "Coleta leve", "towing_collection"), dto("a2", "Coleta pesada", "towing_collection"), dto("a3", "Laudo", "technical_evidence")];
+const AVAILABLE = [dto("a1", "Coleta leve", "technical_evidence"), dto("a2", "Coleta pesada", "towing_collection"), dto("a3", "Laudo", "technical_evidence")];
 
 const model = (id: string, name: string, type: string, status: string) => ({
   id, tenantId: "t", name, type, status, version: 1, schema: {}, updatedAt: AT,

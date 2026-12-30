@@ -462,6 +462,15 @@ export class ImpoundChecklistLinkService {
       return { kind: "conflict", reason: yardConflictReasonForStatus(current.status), runId: current.id };
     }
 
+    // A saída nasce só com a permissão dela, também pela fila do aparelho. A trava fica depois do replay e do
+    // conflito: a ação já gravada continua devolvendo o mesmo recibo.
+    if (role === "custody_exit" && !actor.permissions.includes("impound:yard_exit_checklist_execute")) {
+      throw new ImpoundChecklistLinkError(
+        403, "FORBIDDEN", "permission_required",
+        "One of these permissions is required: impound:yard_exit_checklist_execute.",
+      );
+    }
+
     // 3) Criação atômica. Se dois replays da mesma chave chegam juntos, o unique `(tenant_id,
     //    client_run_key)` arbitra: o perdedor recebe `created:false` e o upsert do vínculo não duplica.
     let inserted = false;
@@ -586,9 +595,9 @@ export class ImpoundChecklistLinkService {
     await this.assertYardProcessIsReachable(actor, validProcessId);
 
     // A ChecklistRun referenciada precisa pertencer ao MESMO tenant (404 se não — nunca vaza existência
-    // cross-tenant).
+    // cross-tenant). A vistoria de saída vale só para o processo em que nasceu: ligada a outro, passaria por saída dele.
     const run = await this.repository.findChecklistRun(actor.tenantId, checklistRunId);
-    if (!run) {
+    if (!run || (run.role === "custody_exit" && run.relatedEntityId?.toLowerCase() !== validProcessId.toLowerCase())) {
       throw new ImpoundChecklistLinkError(404, "IMPOUND_CHECKLIST_RUN_NOT_FOUND", "checklist_run_not_found", "Checklist run was not found for this tenant.");
     }
 
@@ -724,10 +733,9 @@ export class ImpoundChecklistLinkService {
       this.toComparisonRun(actor, entryDetails),
       this.toComparisonRun(actor, exitDetails),
     ]);
-    const comparison = compareYardEntryExit({
-      ...(entry ? { entry } : {}),
-      ...(exit ? { exit } : {}),
-    });
+    const comparison = entryDetails && exitDetails && (!entry || !exit)
+      ? { state: "incompatible_models" as const, differences: [] }
+      : compareYardEntryExit({ ...(entry ? { entry } : {}), ...(exit ? { exit } : {}) });
     const hasDivergence = comparison.state === "comparable" && comparison.differences.length > 0;
     const acknowledged = (exitDetails?.acknowledgements.length ?? 0) > 0;
 
@@ -781,13 +789,14 @@ export class ImpoundChecklistLinkService {
     if (!details) return undefined;
     const checklists = await this.resolveChecklistService();
     const comparisonSource = await checklists.getComparison(actor, details.run.id);
+    if (!comparisonSource.template) return undefined;
     const answers = new Map(details.answers.map((answer) => [answer.componentId, answer.value]));
 
     return {
       runId: details.run.id,
       templateId: details.run.templateId,
       templateVersion: details.run.templateVersion,
-      components: (comparisonSource.template?.components ?? []).map((component) => ({
+      components: comparisonSource.template.components.map((component) => ({
         componentKey: component.componentKey,
         label: component.label,
         type: component.type,
