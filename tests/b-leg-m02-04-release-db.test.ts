@@ -112,6 +112,26 @@ if (!connectionString) {
     );
     assert.equal(await dailyCount(admin, ctx), before, "diárias fechadas antes do 409 posterior devem reverter na mesma tx");
   });
+
+  test("T-07c diária de tarifa 0,00 lançada na própria saída: o veículo sai e o RELEASE encadeia depois dela", async () => {
+    const ctx = await seedRelease(admin, "completed", false, false, false, true, "0.00");
+    assert.equal(await dailyCount(admin, ctx), 0, "cenário: a diária ainda não foi lançada");
+    const result = await repo.consumeReleaseAtomic({ ...consumeInput(ctx), closeDailiesInsideTransaction: true });
+    assert.equal(result.release.status, "COMPLETED");
+    const after = await state(admin, ctx);
+    assert.deepEqual([after.processStatus, after.releaseEvents], ["RELEASED", 1]);
+    const dailies = await admin.processCharge.findMany({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId, kind: "DAILY" } });
+    assert.ok(dailies.length > 0, "a diária que faltava foi lançada na saída");
+    assert.ok(dailies.every((line: any) => line.total_amount.toFixed(2) === "0.00"));
+    const events = await admin.custodyEvent.findMany({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId }, orderBy: { seq: "asc" } });
+    assert.deepEqual(events.map((event: any) => event.seq), events.map((_: any, index: number) => index + 1), "sequência sem buraco");
+    for (const [index, event] of events.entries()) if (index > 0) assert.equal(event.prev_hash, events[index - 1].hash);
+    const last = events.at(-1);
+    assert.ok(events.length > 2, "a diária gravou na cadeia antes da saída");
+    assert.equal(last.type, "RELEASE");
+    const process = await admin.impoundProcess.findUniqueOrThrow({ where: { id: ctx.processId } });
+    assert.deepEqual([process.custody_seq_head, process.custody_hash_head], [last.seq, last.hash]);
+  });
 }
 
 async function dailyCount(admin: any, ctx: { tenantId: string; processId: string }) {
@@ -127,7 +147,7 @@ type Seed = {
   frozenAt: Date;
 };
 
-async function seedRelease(admin: any, exitStatus?: string, reopened = false, accrualDue = false, acknowledged = false, withDailyClosing = false): Promise<Seed> {
+async function seedRelease(admin: any, exitStatus?: string, reopened = false, accrualDue = false, acknowledged = false, withDailyClosing = false, dailyPrice = "40.00"): Promise<Seed> {
   const suffix = randomUUID().slice(0, 8);
   const tenant = await admin.tenant.create({ data: { name: `M0204 ${suffix}`, slug: `m0204-${suffix}`, modules: ["impound", "tenant_checklist"] } });
   let dailyServiceCatalogId: string | null = null;
@@ -135,7 +155,7 @@ async function seedRelease(admin: any, exitStatus?: string, reopened = false, ac
     const service = await admin.serviceCatalog.create({ data: { tenant_id: tenant.id, name: `Diária ${suffix}` } });
     dailyServiceCatalogId = service.id;
     const table = await admin.priceTable.create({ data: { tenant_id: tenant.id, name: `Tabela ${suffix}`, currency: "BRL", status: "published", is_active: true } });
-    await admin.tariff.create({ data: { tenant_id: tenant.id, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", billing_mode: "DAILY", unit_price: "40.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
+    await admin.tariff.create({ data: { tenant_id: tenant.id, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", billing_mode: "DAILY", unit_price: dailyPrice, currency: "BRL", origin: "test", status: "active", is_active: true } });
   }
   const enteredAt = new Date(Date.now() - (accrualDue ? 3 * 86_400_000 : withDailyClosing ? 26 * 3_600_000 : 0));
   const frozenAt = new Date();

@@ -1020,7 +1020,8 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     }
     // Efeito atômico: RELEASE na cadeia + status=RELEASED + release COMPLETED + vacate da vaga (MESMA tx).
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "RELEASED" } });
-    const appended = await this.appendEventTx(input.tenantId, input.processId, locked, {
+    const releaseHead = (await this.lockProcess(input.tenantId, input.processId))!; // as diárias lançadas acima avançaram a cadeia
+    const appended = await this.appendEventTx(input.tenantId, input.processId, releaseHead, {
       type: "RELEASE",
       payload: input.eventPayload,
       occurredAt: input.occurredAt,
