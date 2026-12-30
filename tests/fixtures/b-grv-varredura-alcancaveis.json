@@ -288,6 +288,7 @@
     "POST /api/v1/me/sessions/:id/revoke",
     "POST /api/v1/me/sessions/revoke-others",
     "POST /api/v1/mobile/checklist-runs/:runId/acknowledgement",
+    "POST /api/v1/mobile/checklist-runs/:runId/acknowledgement-signature",
     "POST /api/v1/mobile/checklist-runs/:runId/attachments",
     "POST /api/v1/mobile/checklist-runs/:runId/complete",
     "POST /api/v1/mobile/checklist-runs/:runId/markers",

@@ -3695,6 +3695,10 @@
   "classe": "VISTORIA·ESCOPO",
   "n": 1
  },
+ "ROTA POST /api/v1/mobile/checklist-runs/:runId/acknowledgement-signature": {
+  "classe": "VISTORIA·ESCOPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/mobile/checklist-runs/:runId/attachments": {
   "classe": "VISTORIA·ESCOPO",
   "n": 1

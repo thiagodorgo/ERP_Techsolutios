@@ -42,10 +42,7 @@ class _ChecklistAcknowledgementScreenState
 
   bool get _authorized {
     final session = ref.read(bootstrapSessionProvider).asData?.value;
-    return session?.permissions.contains('checklist_runs:acknowledge') ==
-            true ||
-        session?.permissions.contains('impound:yard_exit_checklist_execute') ==
-            true;
+    return session?.permissions.contains('checklist_runs:acknowledge') == true;
   }
 
   bool _submitting = false;
@@ -77,8 +74,9 @@ class _ChecklistAcknowledgementScreenState
       final bytes = await SignatureImage.renderPng(_signature.encode());
       if (!mounted ||
           !_authorized ||
-          !identical(repository, ref.read(checklistRepositoryProvider)))
+          !identical(repository, ref.read(checklistRepositoryProvider))) {
         return;
+      }
       await repository.acknowledge(
         runId: widget.runId,
         signatureBytes: bytes,
@@ -91,7 +89,7 @@ class _ChecklistAcknowledgementScreenState
           _submitting = false;
         });
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Ciência registrada com sucesso.')),
+          const SnackBar(content: Text('Ciência guardada para envio.')),
         );
         context.pop();
       }
@@ -111,6 +109,14 @@ class _ChecklistAcknowledgementScreenState
 
   @override
   Widget build(BuildContext context) {
+    final authorized =
+        ref
+            .watch(bootstrapSessionProvider)
+            .asData
+            ?.value
+            .permissions
+            .contains('checklist_runs:acknowledge') ==
+        true;
     return ErpScaffold(
       title: 'Ciência do responsável',
       body: SingleChildScrollView(
@@ -147,6 +153,7 @@ class _ChecklistAcknowledgementScreenState
             const SizedBox(height: 16),
             TextField(
               controller: _nameCtrl,
+              maxLength: 200,
               decoration: const InputDecoration(
                 labelText: 'Nome do responsável *',
                 border: OutlineInputBorder(),
@@ -156,6 +163,7 @@ class _ChecklistAcknowledgementScreenState
             const SizedBox(height: 12),
             TextField(
               controller: _roleCtrl,
+              maxLength: 100,
               decoration: const InputDecoration(
                 labelText: 'Papel do responsável *',
                 border: OutlineInputBorder(),
@@ -183,7 +191,7 @@ class _ChecklistAcknowledgementScreenState
               onChanged: (v) => setState(() => _confirmed = v ?? false),
             ),
             const SizedBox(height: 24),
-            if (_authorized)
+            if (authorized)
               FilledButton.icon(
                 onPressed: _canSubmit ? _submit : null,
                 icon: const Icon(Icons.check_circle_outline),

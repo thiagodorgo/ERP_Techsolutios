@@ -448,7 +448,7 @@ function validateAndNormalizeMetadata(
     payload.note = note;
   } else {
     payload.file_name = parseSafeFileName(payload.file_name);
-    payload.content_type = parseAllowedContentType(payload.content_type);
+    payload.content_type = parseAllowedContentType(payload.content_type, scope === "work_order" && kind === "photo");
     payload.size_bytes = parseFileSize(payload.size_bytes);
     payload.sha256 = parseRequiredString(payload.sha256, "sha256");
   }
@@ -646,10 +646,10 @@ function parseSafeFileName(value: unknown): string {
   return fileName;
 }
 
-function parseAllowedContentType(value: unknown): string {
+function parseAllowedContentType(value: unknown, allowPdf = false): string {
   const contentType = parseRequiredString(value, "content_type").toLowerCase();
 
-  if (!ALLOWED_EVIDENCE_CONTENT_TYPES.has(contentType)) {
+  if (!ALLOWED_EVIDENCE_CONTENT_TYPES.has(contentType) || (contentType === "application/pdf" && !allowPdf)) {
     throw routeError(400, "BAD_REQUEST", "unsupported_content_type", "content_type must be image/jpeg, image/png or application/pdf.");
   }
 

@@ -213,8 +213,9 @@ class ChecklistAttachmentUploadService {
             ? await _store.loadAcknowledgement(att.runId)
             : null;
         if (att.captureSource == 'acknowledgement_signature' &&
-            acknowledgement == null)
+            acknowledgement == null) {
           continue;
+        }
         final response = await _api.upload(
           ChecklistAttachmentUploadRequest(
             runServerId: runServerId,
@@ -403,8 +404,9 @@ Future<SyncAction?> prepareAcknowledgementSignatureAction(
 ) async {
   final localId = action.payload['local_signature_attachment_id'];
   if (action.type != ChecklistSyncActionTypes.acknowledgementCreate ||
-      localId == null)
+      localId == null) {
     return action;
+  }
   final runId = action.payload['local_run_id'];
   final fieldId = action.payload['signature_field_id'];
   if (runId is! String || fieldId is! String) return null;
@@ -416,8 +418,9 @@ Future<SyncAction?> prepareAcknowledgementSignatureAction(
       .firstOrNull;
   if (signature?.captureSource != 'acknowledgement_signature' ||
       signature?.uploadStatus != SyncStatus.synced ||
-      signature?.serverId == null)
+      signature?.serverId == null) {
     return null;
+  }
   return action.copyWith(
     payload: {
       ...action.payload,

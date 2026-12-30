@@ -1847,7 +1847,7 @@ export class RlsPrismaChecklistRepository implements ChecklistRepository {
     data: CreateChecklistAttachmentInput,
     purpose?: "acknowledgement_signature",
   ): Promise<ChecklistAttachment | null> {
-    return this.withTenant(tenantId, (repository) => repository.createAttachment(tenantId, runId, actorUserId, data));
+    return this.withTenant(tenantId, (repository) => repository.createAttachment(tenantId, runId, actorUserId, data, purpose));
   }
 
   recordAttachmentDownload(tenantId: string, attachment: ChecklistAttachment, grantId: string): Promise<void> {

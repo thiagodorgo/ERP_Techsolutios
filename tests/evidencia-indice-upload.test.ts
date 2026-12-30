@@ -650,21 +650,8 @@ test("U11 — arquivo já stored, reenvio com antivírus infected depois failed 
 
 test("APP-PDF-01 — evidência avulsa PDF usa upload protegido e reenvio idempotente", async () => {
   await withApi(async (api) => {
-    const objects = new Map<string, Buffer>();
-    let saves = 0;
-    const provider = {
-      name: "local" as const,
-      async save(input: any) {
-        const facts = (await import("../src/modules/evidence/upload-gate.js")).assertUploadVerification(input.verification, input.buffer);
-        saves += 1;
-        const key = `${api.seed.tenantA.id}/pdf-evidence.pdf`;
-        objects.set(key, input.buffer);
-        return { storageProvider: "local", storageKey: key, fileUrl: key, fileName: input.safeFileName, mimeType: facts.mimeType, sizeBytes: facts.sizeBytes, checksumSha256: facts.sha256 };
-      },
-      async getObject(input: any) { return objects.get(input.storageKey); },
-      async deleteObject(input: any) { objects.delete(input.storageKey); },
-    };
-    M.upload.configureMobileEvidenceUploadStorageForTests({ provider } as never);
+    const seam = storageSeam(DEFAULT_STORAGE_DIR);
+    M.upload.configureMobileEvidenceUploadStorageForTests({ provider: seam.provider } as never);
     M.upload.configureMobileEvidenceUploadScannerForTests(countingScanner().scanner);
     const workOrderId = await createWorkOrder(api);
     const bytes = Buffer.from("%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n");
@@ -676,9 +663,38 @@ test("APP-PDF-01 — evidência avulsa PDF usa upload protegido e reenvio idempo
     const second = await postUpload(api, api.seed.tenantA, api.seed.adminA.id, "tenant_admin", { evidenceId, clientEvidenceId, bytes, mimeType: "application/pdf" });
     assert.equal(second.status, 201, second.text);
     assert.equal(second.body.file_id, first.body.file_id);
-    assert.equal(saves, 1);
+    assert.equal(seam.saves(), 1);
     const stored = await repository().findByClientEvidenceId(api.seed.tenantA.id, api.seed.adminA.id, clientEvidenceId);
     assert.equal(stored?.mimeType, "application/pdf");
     assert.equal(stored?.sizeBytes, bytes.length);
+    const download = await fetch(`${api.baseUrl}/api/v1/work-orders/${workOrderId}/evidences/${stored?.id}/download`, {
+      headers: headers(api.seed.tenantA, api.seed.adminA),
+    });
+    assert.equal(download.status, 200);
+    assert.equal(download.headers.get("content-type"), "application/pdf");
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), bytes);
+
+  });
+});
+
+
+test("APP-PDF-LIMIT — PDF com exatamente 10 MB é aceito pelo multipart", async () => {
+  await withApi(async (api) => {
+    const seam = storageSeam(DEFAULT_STORAGE_DIR);
+    M.upload.configureMobileEvidenceUploadStorageForTests({ provider: seam.provider } as never);
+    M.upload.configureMobileEvidenceUploadScannerForTests(countingScanner().scanner);
+    const workOrderId = await createWorkOrder(api);
+    const bytes = Buffer.alloc(10 * 1024 * 1024, 32);
+    bytes.write("%PDF-1.7\n");
+    const clientEvidenceId = "app-pdf-limit";
+    const evidenceId = await syncPhoto(api, api.seed.tenantA, api.seed.adminA.id, "tenant_admin", clientEvidenceId, workOrderId, bytes, "application/pdf");
+    const uploaded = await postUpload(api, api.seed.tenantA, api.seed.adminA.id, "tenant_admin", { evidenceId, clientEvidenceId, bytes, mimeType: "application/pdf" });
+    assert.equal(uploaded.status, 201, uploaded.text);
+    assert.equal(uploaded.body.size_bytes, bytes.length);
+    const tooLarge = await postUpload(api, api.seed.tenantA, api.seed.adminA.id, "tenant_admin", {
+      evidenceId, clientEvidenceId, bytes: Buffer.concat([bytes, Buffer.from(" ")]), mimeType: "application/pdf",
+    });
+    assert.equal(tooLarge.status, 413, tooLarge.text);
+    assert.equal(seam.saves(), 1);
   });
 });

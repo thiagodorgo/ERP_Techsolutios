@@ -217,7 +217,9 @@ export async function uploadMobileEvidenceFile(
     throw routeError(400, "BAD_REQUEST", "invalid_sha256", "sha256 must be a lowercase hex SHA-256 digest.");
   }
 
-  if (!EVIDENCE_ALLOWED_MIME_TYPES.has(contentType)) {
+  const allowedMimeTypes = [...EVIDENCE_ALLOWED_MIME_TYPES].filter((mime) => mime !== "application/pdf" ||
+    (record.scope === "work_order" && record.kind === "photo"));
+  if (!allowedMimeTypes.includes(contentType)) {
     recordRejectedEvidenceAudit(actor, evidenceId, clientEvidenceId, "unsupported_content_type", parsed.file.sizeBytes, contentType);
     throw routeError(400, "BAD_REQUEST", "unsupported_content_type", "content_type must be image/jpeg, image/png or application/pdf.");
   }
@@ -254,7 +256,7 @@ export async function uploadMobileEvidenceFile(
     via: "V1",
     buffer: parsed.file.buffer,
     declaredMimeType: contentType,
-    allowedMimeTypes: [...EVIDENCE_ALLOWED_MIME_TYPES],
+    allowedMimeTypes,
     scan: { tenantId: actor.tenantId, evidenceId, clientEvidenceId },
   }).catch((error: unknown) => {
     if (!(error instanceof UploadGateError)) throw error;
@@ -553,7 +555,7 @@ function parseMultipartEvidenceUploadRequest(request: Request): Promise<ParsedUp
       limits: {
         fields: 12,
         files: 1,
-        fileSize: EVIDENCE_MAX_FILE_SIZE_BYTES,
+        fileSize: EVIDENCE_MAX_FILE_SIZE_BYTES + 1,
       },
     });
 
@@ -579,6 +581,11 @@ function parseMultipartEvidenceUploadRequest(request: Request): Promise<ParsedUp
       file.on("data", (chunk: Buffer) => {
         if (terminalError) return;
         sizeBytes += chunk.length;
+        if (sizeBytes > EVIDENCE_MAX_FILE_SIZE_BYTES) {
+          chunks.length = 0;
+          fail(routeError(413, "PAYLOAD_TOO_LARGE", "file_too_large", "File must not exceed 10 MB."));
+          return;
+        }
         chunks.push(chunk);
       });
 

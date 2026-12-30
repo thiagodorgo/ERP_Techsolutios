@@ -81,6 +81,34 @@ void main() {
     expect(encoded['client_evidence_id'], action.clientActionId);
     expect((encoded['payload'] as Map)['content_type'], 'application/pdf');
   });
+  test(
+    'PDF fica restrito à evidência avulsa, assinaturas continuam como imagem',
+    () {
+      for (final type in [
+        EvidenceSyncActionTypes.workOrderSignature,
+        EvidenceSyncActionTypes.fieldPhoto,
+      ]) {
+        final action = SyncAction(
+          clientActionId: 'pdf-not-allowed',
+          tenantId: 'tenant-local-only',
+          type: type,
+          payload: const {
+            'work_order_id': 'wo-1',
+            'file_name': 'documento.pdf',
+            'content_type': 'application/pdf',
+            'size_bytes': 100,
+            'signer_name': 'Responsável',
+          },
+          status: SyncStatus.pending,
+          createdAt: DateTime.utc(2026, 12, 30),
+        );
+        expect(
+          () => const EvidenceSyncCodec().encodeRequest([action]),
+          throwsArgumentError,
+        );
+      }
+    },
+  );
 }
 
 String _batch() => 'batch';
