@@ -65,9 +65,15 @@ com `clientActionId`, `reasonCode` e `reasonNote` por ato.
    a da carga. Vale sempre a última medição.
    A medição compara cada tabela da carga com o acervo e as pendências do lote no banco e relê os fatos da captura e o
    dinheiro que a carga compôs, por grupo e em centavos; nenhum número é digitado. Linha que falta ou centavo diferente
-   mantém a volta pendente. Se o relatório da carga trouxe paridade, fiscal, mídia, geografia ou dinheiro fora dessa régua,
-   a remedição fica indisponível e a volta continua pendente. **Limite aberto:** o portão financeiro só aprova a
-   abertura com dinheiro e paridade no relatório, então uma abertura real cai nesse caso até a remedição cobri-los.
+   mantém a volta pendente. O que nasceu a partir da abertura não entra na linha de base: segue na captura e no saldo.
+   O dinheiro e as notas do relatório da carga são refeitos a partir das linhas do acervo do lote, pelas contas do
+   importador. Cada linha ainda precisa conferir com o selo gravado na carga, que acusa até um centavo trocado entre grupos.
+   **Paridade:** o portão financeiro exige ao menos uma linha, e ela só é relida se o código disser onde está o valor:
+   `<tabela>.<coluna>` para a coluna inteira ou `<tabela>.<coluna>.<chave>` para uma linha. As colunas aceitas são as de
+   dinheiro de `m10_pagamentos` e `m10_estornos`, `conta_corrente.cc_saldo` e `plataforma_valores.pv_valor`.
+   **Sem releitura:** paridade com outro código (inclusive a dos relatórios `m13-07`, que não guarda período nem recorte),
+   extrato M03 por grupo, mídia, geografia e linhas de teste. Nesses casos a volta continua pendente e a resposta traz
+   `legacy_rollback_remeasure_unavailable:<dimensão>`. O ensaio da volta mostra isso antes de abrir.
 
 ### Fontes usadas pelo ERP
 

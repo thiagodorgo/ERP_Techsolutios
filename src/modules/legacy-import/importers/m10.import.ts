@@ -182,7 +182,7 @@ export const LEGACY_M10_MONEY_COLUMNS: Readonly<Record<string, readonly string[]
 };
 export const LEGACY_M10_FISCAL_TABLE = LEGACY_M10_NOTAS_FISCAIS.table;
 
-export type LegacyM10ArchivedRow = { readonly source_key: string; readonly payload: unknown; readonly integrity_sha256: string };
+export type LegacyM10ArchivedRow = { readonly source_key: string; readonly payload: unknown; readonly integrity_sha256: string | null };
 
 /** O selo que a carga gravou na linha ainda confere com o conteúdo dela. */
 export function isLegacyM10RowIntact({ payload, integrity_sha256 }: LegacyM10ArchivedRow): boolean {

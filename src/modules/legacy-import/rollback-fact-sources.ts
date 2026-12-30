@@ -170,7 +170,7 @@ async function rereadCapture(
 
 /** Avisa qual dimensão da carga não tem como ser relida. Sempre devolve "sem medição": nunca aprova. */
 type Unavailable = (dimension: string) => undefined;
-type ArchivedRow = { readonly source_key: string; readonly payload: unknown; readonly integrity_sha256: string };
+type ArchivedRow = { readonly source_key: string; readonly payload: unknown; readonly integrity_sha256: string | null };
 type ArchiveReader = (sourceTable: string) => Promise<readonly ArchivedRow[]>;
 type LegacyRemeasure = Pick<LegacyReconciliationSnapshot, "tables" | "parity">;
 

@@ -80,7 +80,7 @@ const mapRow = (target_model: string, target_id: string, over: Record<string, un
   ({ tenant_id: scope.tenantId, import_batch_id: batchId, target_model, target_id, ...over });
 
 type World = {
-  reports: object[]; records: object[]; issues: object[]; facts: AfterOpenFact[]; sent: object[];
+  reports: object[]; records: { source_table: string }[]; issues: { source_table: string }[]; facts: AfterOpenFact[]; sent: object[];
   maps: object[]; titles: object[]; entries: object[];
 };
 /** Mundo financeiro mínimo: um título pago de 100,00 com a baixa do lote, medido pela carga. */

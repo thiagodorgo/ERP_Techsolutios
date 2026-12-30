@@ -83,6 +83,7 @@ export function readOnlyTenant<T>(url: URL, tenantId: string, work: (tx: Prisma.
   }, { isolationLevel: "RepeatableRead", timeout: 10 * 60_000 });
 }
 
+// Acesso só do ensaio, em banco local descartável: autorização do orquestrador 30/12 15:53.
 export const countTables = (url: URL) => readOnly(url, async (tx) => {
   const [row] = await tx.$queryRaw<[{ tables: number }]>`SELECT count(*)::int AS tables FROM pg_tables WHERE schemaname = 'public'`;
   return row.tables;
@@ -131,7 +132,8 @@ function restoreInto(url: URL, path: string): Promise<string> {
   return feedFile(path, ["pg_restore", "--exit-on-error", "--dbname", DISPOSABLE.restore], postgresEnv(url));
 }
 
-/** Copia um banco inteiro para outro, sem arquivo no disco. Falha de qualquer lado recusa a cópia. */
+/** Copia um banco inteiro para outro, sem arquivo no disco. Falha de qualquer lado recusa a cópia.
+ * O chamador só entrega endereços conferidos por `readLocalDatabase`: autorização do orquestrador 30/12 15:53. */
 export async function copyDatabase(source: URL, target: URL, commands: { readonly dump: EvidenceCommand; readonly restore: EvidenceCommand } = {
   dump: ["pg_dump", "--format=custom"], restore: ["pg_restore", "--exit-on-error", "--dbname", decodeURIComponent(target.pathname).slice(1)],
 }): Promise<void> {

@@ -224,7 +224,8 @@ export function readMaxWorkSeconds(value: string | undefined): number {
   return Number.isSafeInteger(seconds) && seconds >= 60 && seconds <= 86_400 ? seconds : refuse("return_max_work_seconds_required");
 }
 
-/** O retrato de cada uma das outras organizações da cópia, uma leitura filtrada por organização. */
+/** O retrato de cada uma das outras organizações da cópia, uma leitura filtrada por organização.
+ * Listar os identificadores vale só na cópia local do ensaio: autorização do orquestrador 30/12 15:53. */
 export async function readOtherOrganizations(url: URL, tenantId: string): Promise<ReadonlyMap<string, LoadFingerprint>> {
   const others = await readOnly(url, (tx) => tx.tenant.findMany({ where: { id: { not: tenantId } }, select: { id: true }, orderBy: { id: "asc" } }));
   const result = new Map<string, LoadFingerprint>();
