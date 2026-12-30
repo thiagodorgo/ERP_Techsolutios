@@ -73,8 +73,7 @@
       "estado-antigo"
     ],
     "/cadastros/guincheiros": [
-      "estado-antigo",
-      "estilo-local"
+      "estado-antigo"
     ],
     "/cadastros/equipes": [
       "estilo-local"
@@ -360,7 +359,6 @@
     "/platform/billing": 1,
     "/approvals": 3,
     "/approvals/:approvalId": 5,
-    "/cadastros/guincheiros": 1,
     "/cadastros/equipes": 3,
     "/cadastros/servicos": 1,
     "/cadastros/filiais": 5,

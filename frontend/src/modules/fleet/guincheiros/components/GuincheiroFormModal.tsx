@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
@@ -14,7 +14,6 @@ import type { GuincheiroCreatePayload, GuincheiroItem, GuincheiroUpdatePayload, 
 
 // Pop-up em PAISAGEM (D-POPUP-PAISAGEM): centralizado, campos em colunas, rodapé sempre à vista.
 // O guincheiro exige nome, fornecedor e PÁTIO (o servidor recusa 422 `tow_driver_incomplete` sem um deles).
-const fields: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "var(--space-16)", alignItems: "start" };
 
 // Fornecedor e pátio são SELECTs populados pelas listagens irmãs (read). Mesma janela da tela: o backend recebe só o `limit`.
 const STABLE_SUPPLIER_FILTERS: SuppliersFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
@@ -126,7 +125,7 @@ export function GuincheiroFormModal({ guincheiro, context, equipment, onClose, o
             </Alert>
           </div>
         ) : null}
-        <div style={fields}>
+        <div className="pat-reboques-fields">
           <Input id="guincheiro-full-name" label="Nome do guincheiro *" value={fullName} autoComplete="off" onChange={(event) => setFullName(event.target.value)} />
           <Select id="guincheiro-supplier" label="Fornecedor *" value={supplierId} onChange={(event) => chooseSupplier(event.target.value)}>
             <option value="">Escolha o fornecedor</option>
