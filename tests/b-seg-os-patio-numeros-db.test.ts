@@ -232,10 +232,13 @@ if (!connectionString) {
     const trilha = { tenant_id: m.org, action: "approval.approved", entity_id: os };
     const { PrismaNotificationRepository } = await import("../src/modules/notifications/notification-prisma.repository.js");
     const create = PrismaNotificationRepository.prototype.create;
+    let falhasInjetadas = 0;
     PrismaNotificationRepository.prototype.create = async function (input) {
       const aviso = await create.call(this, input);
       if (input.tenantId === m.org && input.idempotencyKey === avisos.idempotency_key) {
-        throw new Error("Falha de teste depois de gravar o aviso");
+        // Queda da infraestrutura depois do INSERT: é a falha que a rota devolve como 500 (um `Error` qualquer vira 400).
+        falhasInjetadas += 1;
+        throw new Error("Connection terminated unexpectedly");
       }
       return aviso;
     };
@@ -244,6 +247,7 @@ if (!connectionString) {
     } finally {
       PrismaNotificationRepository.prototype.create = create;
     }
+    assert.equal(falhasInjetadas, 1, "a falha tem de acontecer depois de o aviso ser gravado, dentro da decisão");
     const registro = await m.h.admin.operationalApproval.findFirstOrThrow({ where: { id, tenant_id: m.org } });
     assert.equal(registro.status, "pending_approval");
     assert.equal(registro.decided_at, null);
