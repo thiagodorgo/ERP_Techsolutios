@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { Prisma } from "@prisma/client";
-import { InMemoryChargeRepository } from "../src/modules/charging/charge.repository.js";
+import { assertTransportDiscountWithinNet, InMemoryChargeRepository } from "../src/modules/charging/charge.repository.js";
+import { parseMoney } from "../src/modules/charging/charge.validators.js";
 import { ChargeService } from "../src/modules/charging/charge.service.js";
 import { InMemoryImpoundRepository } from "../src/modules/impound/impound.repository.js";
 import { readSettledCteLedgerInTx } from "../src/modules/fiscal/cte-reservation.repository.js";
@@ -44,6 +45,29 @@ test("P-03-9 recusa desconto acima do líquido do transporte sem gravar cobranç
   await assert.rejects(adjust("100.01"), { statusCode: 422, reason: "transport_discount_exceeds_net" });
   assert.deepEqual(await state(), afterPartial);
   assert.equal((await adjust("100.00")).totalAmount, "-100.00");
+});
+
+test("T-G2 P-03-9: soma do razão preserva um centavo em valores aceitos pelo parser", () => {
+  const transport = { id: "transporte", kind: "REMOVAL", currency: "BRL", totalAmount: "1.00" } as const;
+  const count = 9010;
+  const magnitude = "9999999999.98";
+  const adjustment = (totalAmount: string) => ({
+    id: randomUUID(), kind: "ADJUSTMENT" as const, adjustmentOfChargeId: transport.id, currency: "BRL",
+    totalAmount: parseMoney(totalAmount, "totalAmount", true),
+  });
+  const lines = [
+    transport, ...Array.from({ length: count }, () => adjustment(magnitude)), adjustment("-0.01"),
+    ...Array.from({ length: count }, () => adjustment(`-${magnitude}`)),
+  ];
+  const exactCents = lines.reduce((sum, line) => sum + BigInt(line.totalAmount.replace(".", "")), 0n);
+  assert.equal(exactCents, 99n);
+  const discount = {
+    ...adjustment("-1.00"), tenantId: randomUUID(), processId: randomUUID(),
+    quantity: "1.00", unitAmount: "1.00", occurredAt: new Date(),
+  };
+  assert.throws(() => assertTransportDiscountWithinNet(discount, lines),
+    { statusCode: 422, reason: "transport_discount_exceeds_net" });
+  assert.doesNotThrow(() => assertTransportDiscountWithinNet({ ...discount, totalAmount: "-0.99" }, lines));
 });
 
 const valid = {

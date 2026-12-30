@@ -103,14 +103,14 @@ export function parseMoney(value: unknown, field: string, allowNegative = false)
   if (!raw || !moneyPattern.test(raw)) {
     throw new ChargeError(400, "CHARGE_INVALID", "invalid_amount", `${field} must be a decimal with up to 2 places.`);
   }
-  const numeric = Number(raw);
-  if (!Number.isFinite(numeric)) {
-    throw new ChargeError(400, "CHARGE_INVALID", "invalid_amount", `${field} must be a finite decimal.`);
-  }
-  if (!allowNegative && numeric < 0) {
+  const negativeSign = raw.startsWith("-");
+  const [whole, fraction = ""] = (negativeSign ? raw.slice(1) : raw).split(".");
+  const amount = `${whole.replace(/^0+(?=[0-9])/, "")}.${fraction.padEnd(2, "0")}`;
+  const negative = negativeSign && amount !== "0.00";
+  if (!allowNegative && negative) {
     throw new ChargeError(400, "CHARGE_INVALID", "negative_amount", `${field} must not be negative.`);
   }
-  return toMoneyString(numeric);
+  return negative ? `-${amount}` : amount;
 }
 
 // Number → "0.00" canônico (2 casas, Decimal(12,2)). Usado p/ tarifa resolvida (number) e para o payload da cadeia.
@@ -125,6 +125,12 @@ export function toMoneyString(value: number): string {
 // reconciliação compara LÍQUIDO=0 por centavo exato, nunca por existência nem por float acumulado.
 export function moneyToCents(value: string): number {
   return Math.round(Number(value) * 100);
+}
+
+// Valor monetário de até duas casas, sem conversão pelo tipo Number.
+export function moneyToExactCents(value: string): bigint {
+  const [whole, fraction = ""] = value.split(".");
+  return BigInt(whole + fraction.padEnd(2, "0"));
 }
 
 // centavos INTEIROS assinados → "0.00" canônico.
