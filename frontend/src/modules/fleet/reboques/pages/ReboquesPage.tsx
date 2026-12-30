@@ -378,9 +378,7 @@ export function ReboquesPage() {
         ) : null}
       />
       {stale ? (
-        <div aria-label="Dados desatualizados">
-          <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} />
-        </div>
+        <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} />
       ) : null}
       <div className="pat-kpi-row pat-kpi-row--4" role="group" aria-label="Cadastro" aria-busy={loading || undefined}>
         <KpiStatCard icon={List} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={error && !items.length ? "—" : counts.all} label="Todos" hint="reboques cadastrados" pressed={!anyFilter} onClick={() => selectSummary("all")} />
