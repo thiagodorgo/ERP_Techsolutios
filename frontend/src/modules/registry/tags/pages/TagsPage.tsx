@@ -1,5 +1,5 @@
 import { CheckCircle2, CircleOff, FileText, Palette, Pencil, Plus } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useMemo, useState } from "react";
 
 import type { DenseColumn } from "../../../../components/dense-list";
@@ -34,16 +34,6 @@ const CARD_FILTERS: Record<CardFilter, { readonly label: string; readonly test: 
   inactive: { label: "Inativas", test: (tag) => !tag.isActive },
   noColor: { label: "Sem cor", test: (tag) => !tag.color },
   noDescription: { label: "Sem descrição", test: (tag) => !tag.description },
-};
-
-const etiquetaCellStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-8)" };
-const swatchStyle: CSSProperties = {
-  width: 12,
-  height: 12,
-  borderRadius: "50%",
-  flexShrink: 0,
-  border: "1px solid var(--border-subtle)",
-  display: "inline-block",
 };
 
 export function TagsPage() {
@@ -111,8 +101,8 @@ export function TagsPage() {
       sortable: true,
       sortValue: (tag) => tag.name,
       render: (tag) => (
-        <span style={etiquetaCellStyle}>
-          {tag.color ? <span aria-hidden style={{ ...swatchStyle, background: tag.color }} /> : null}
+        <span className="pat-tag-label">
+          {tag.color ? <span aria-hidden className="pat-tag-swatch" style={{ backgroundColor: tag.color }} /> : null}
           <strong title={tag.name}>{tag.name}</strong>
         </span>
       ),
@@ -279,8 +269,8 @@ function TagDetail({ tag, onEdit }: { readonly tag: TagItem; readonly onEdit?: (
           </DetailProp>
           <DetailProp label="Cor">
             {tag.color ? (
-              <span style={etiquetaCellStyle}>
-                <span aria-hidden style={{ ...swatchStyle, background: tag.color }} />
+              <span className="pat-tag-label">
+                <span aria-hidden className="pat-tag-swatch" style={{ backgroundColor: tag.color }} />
                 {formatTagColor(tag.color)}
               </span>
             ) : (

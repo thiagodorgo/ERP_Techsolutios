@@ -1,4 +1,4 @@
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal } from "../../../../components/ui";
@@ -13,24 +13,6 @@ const FIELD_ID: Record<string, string> = {
   color: "tag-field-color",
   description: "tag-field-description",
 };
-
-const gridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-  gap: "var(--space-12)",
-};
-
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const colorRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)" };
-const swatchStyle: CSSProperties = {
-  width: 36,
-  height: 36,
-  borderRadius: "var(--radius-md, 8px)",
-  border: "1px solid var(--tela-contorno)",
-  flexShrink: 0,
-};
-const pickerStyle: CSSProperties = { width: 44, height: 36, padding: 0, border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-md, 8px)", background: "none", cursor: "pointer" };
 
 export function TagFormModal({
   tag,
@@ -115,14 +97,14 @@ export function TagFormModal({
           </Alert>
         ) : null}
 
-        <div style={gridStyle}>
-          <div style={fullWidth}>
+        <div className="pat-form-pair">
+          <div className="pat-form-span">
             <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={120} autoComplete="off" helper="Nome único da etiqueta na organização." />
           </div>
 
-          <div style={fullWidth}>
-            <div style={colorRowStyle}>
-              <div style={{ flex: 1 }}>
+          <div className="pat-form-span">
+            <div className="pat-tag-colors">
+              <div className="pat-tag-colors__value">
                 <Field
                   id={FIELD_ID.color}
                   label="Cor"
@@ -134,26 +116,26 @@ export function TagFormModal({
                   helper="Hexadecimal. Ex.: #3B82F6"
                 />
               </div>
-              <label className="ui-field" style={{ width: 44 }} aria-label="Selecionar cor">
-                <span style={{ height: 0, overflow: "hidden" }}>Seletor de cor</span>
+              <label className="ui-field pat-tag-colors__picker" aria-label="Selecionar cor">
+                <span className="pat-tag-colors__caption">Seletor de cor</span>
                 <input
                   type="color"
-                  style={pickerStyle}
+                  className="pat-tag-colors__input"
                   value={pickerValue}
                   aria-label="Seletor de cor"
                   onChange={(event) => setColor(event.target.value)}
                 />
               </label>
-              <span aria-hidden style={{ ...swatchStyle, background: normalizedColor ?? "transparent" }} />
+              <span aria-hidden className="pat-tag-colors__sample" style={{ backgroundColor: normalizedColor ?? "transparent" }} />
             </div>
           </div>
 
-          <label className="ui-field" style={fullWidth}>
+          <label className="ui-field pat-form-span">
             <span>Descrição</span>
             <textarea
               id={FIELD_ID.description}
               className="ui-input"
-              style={{ minHeight: 92, padding: "var(--space-10)", resize: "vertical" }}
+              className="pat-tag-description"
               rows={3}
               value={description}
               maxLength={500}
@@ -169,13 +151,13 @@ export function TagFormModal({
           </label>
 
           {isEdit ? (
-            <div style={fullWidth}>
+            <div className="pat-form-span">
               <Checkbox label="Etiqueta ativa" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
             </div>
           ) : null}
         </div>
 
-        <footer style={footerStyle}>
+        <footer className="pat-form-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
