@@ -368,11 +368,11 @@ export function ReboquesPage() {
         })}
       </div>
       {showExpiryChart && !loading && !error && items.length > 0 ? (
-        <Card title="Vencimentos nos próximos 7 dias" action={<span>só reboques ativos · clique no dia para filtrar</span>}>
+        <Card title="Vencimentos nos próximos 7 dias" action={<span className="pat-os-count">Só reboques ativos · clique no dia para filtrar</span>}>
           <ColumnBars ariaLabel="Vencimentos nos próximos 7 dias" items={expiryColumns} pressedKey={dayFilter} onSelect={selectDay} />
         </Card>
       ) : null}
-      <Card title="Reboques cadastrados" action={<span>{dense.total} registro(s)</span>}>
+      <Card title="Reboques cadastrados" action={<span className="pat-os-count">{dense.total} {dense.total === 1 ? "registro" : "registros"}</span>}>
         <style>{`
           @media (max-width: 1100px) {
             .reboques-table-scroll .pat-ab-table thead th,
