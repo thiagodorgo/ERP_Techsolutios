@@ -87,13 +87,18 @@ export async function fetchBillingServices(filters: BillingFilters, context?: Bi
 
 /** Todas as linhas do recorte, página a página: o papel leva o mesmo conjunto da tela. */
 export async function fetchAllBillingItems(filters: BillingFilters, context?: BillingApiContext): Promise<readonly BillingItem[]> {
+  return (await fetchBillingPrintReport(filters, context)).items;
+}
+
+export async function fetchBillingPrintReport(filters: BillingFilters, context?: BillingApiContext): Promise<BillingReport> {
   const items = new Map<string, BillingItem>();
-  let total: number | undefined;
+  let first: BillingReport | undefined;
   for (let offset = 0; ; offset += SERVICE_PAGE_SIZE) {
     const page = await fetchBillingReport({ ...filters, limit: SERVICE_PAGE_SIZE, offset }, context);
-    total ??= page.total;
-    const expectedPageSize = Math.min(SERVICE_PAGE_SIZE, total - offset);
-    if (page.offset !== offset || page.limit !== SERVICE_PAGE_SIZE || page.total !== total ||
+    first ??= page;
+    const expectedPageSize = Math.min(SERVICE_PAGE_SIZE, first.total - offset);
+    if (page.offset !== offset || page.limit !== SERVICE_PAGE_SIZE || page.total !== first.total ||
+        page.currency !== first.currency || page.totals.total !== first.totals.total || page.totals.days !== first.totals.days ||
         expectedPageSize <= 0 || page.items.length !== expectedPageSize) {
       throw new Error("Conjunto de impressão incompleto ou alterado.");
     }
@@ -101,7 +106,7 @@ export async function fetchAllBillingItems(filters: BillingFilters, context?: Bi
       if (items.has(item.key)) throw new Error("Conjunto de impressão incompleto ou alterado.");
       items.set(item.key, item);
     }
-    if (items.size === total) return [...items.values()];
+    if (items.size === first.total) return { ...first, items: [...items.values()] };
   }
 }
 

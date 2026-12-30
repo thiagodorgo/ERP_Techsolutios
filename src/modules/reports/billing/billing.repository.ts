@@ -293,7 +293,7 @@ async function listMonthlyDailies(tx: Prisma.TransactionClient, where: SourceWhe
   const select = {
     id: true, ref_date: true, process_id: true, total_amount: true,
     currency: true, adjustment_of_charge_id: true, ...chargeDetailsSelect,
-    process: { select: processDetailsSelect },
+    process: { select: { ...processDetailsSelect, vehicle_type: { select: { name: true } } } },
   } as const;
   const rows = await tx.processCharge.findMany({
     where: { ...where, kind: { in: ["DAILY", "ADJUSTMENT"] }, ref_date: { gte: from, lt: to } },
@@ -313,6 +313,7 @@ async function listMonthlyDailies(tx: Prisma.TransactionClient, where: SourceWhe
     const row = byId.get(item.id)!;
     return {
       ...processDetails(row.process), ...chargeDetails(row), date: item.refDate ?? undefined,
+      vehicleTypeName: row.process.vehicle_type?.name ?? null,
       processId: item.processId, amount: item.amount, currency: item.currency, days: item.kind === "DAILY" ? 1 : 0,
     };
   });

@@ -23,8 +23,10 @@ test("T-04b-01/02/03/04/05: diárias congeladas e ajuste no mês da referência"
       const profile = await tx.jurisdictionProfile.create({ data: {
         tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT", release_requirements: [],
       } });
+      const vehicleType = await tx.vehicleType.create({ data: { tenant_id: tenantId, name: "Automóvel", category: "CAR" } });
       const process = await tx.impoundProcess.create({ data: {
         tenant_id: tenantId, profile_id: profile.id, origin_authority: "Autoridade", vehicle_plate: "TST1A23",
+        vehicle_type_id: vehicleType.id,
         status: "ACTIVE_CUSTODY", regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10,
         regime_notice_edict_day: 30, regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15,
         regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
@@ -59,6 +61,9 @@ test("T-04b-01/02/03/04/05: diárias congeladas e ajuste no mês da referência"
     const march = await service.list(actor, parseBillingReportQuery({ view: "monthly_dailies", competence: "2026-03" }));
     assert.equal(february.totals.days, 10);
     assert.equal(february.totals.total, "98.00");
+    assert.equal(february.items[0]?.vehicleTypeName, "Automóvel");
+    assert.deepEqual(february.items[0]?.lines?.filter((line) => line.days === 1).map((line) => line.unitAmount),
+      Array<string>(10).fill("10.00"));
     assert.equal(march.totals.days, 1);
     assert.equal(march.totals.total, "10.00");
     assert.equal(march.series12Months.length, 12);
@@ -72,6 +77,7 @@ test("T-04b-01/02/03/04/05: diárias congeladas e ajuste no mês da referência"
       await withTenantRls(db, tenantId, async (tx) => {
         await tx.processCharge.deleteMany({ where: { tenant_id: tenantId } });
         await tx.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
+        await tx.vehicleType.deleteMany({ where: { tenant_id: tenantId } });
         await tx.jurisdictionProfile.deleteMany({ where: { tenant_id: tenantId } });
         await tx.tariff.deleteMany({ where: { tenant_id: tenantId } });
         await tx.priceTable.deleteMany({ where: { tenant_id: tenantId } });

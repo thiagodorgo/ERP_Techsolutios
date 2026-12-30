@@ -1704,6 +1704,7 @@ o acervo e para portas internas fora das duas telas.
   - `GET /:origem/:id/payable` com título fora do alcance → `{ data: null }`; `DELETE` → `404 title_not_found`; `POST` segue `409
     source_already_launched`, porque a origem é visível.
 - `GET /api/v1/reports/billing?view=services` inclui `data.totals.quantity` somente na visão Serviços.
+- `GET /api/v1/reports/billing?view=monthly_dailies` inclui `vehicleTypeName` no grupo por veículo, vindo do tipo vinculado ao processo. A folha percorre a paginação da lista e exibe os valores unitários congelados de `lines[].unitAmount` das linhas com `days: 1`. Com mais de um unitário, exibe os valores distintos. O rodapé usa os totais do servidor para o conjunto filtrado.
   É um decimal assinado de duas casas, com `"0.00"` no conjunto vazio. No CSV/XLSX desta visão,
   Valor ocupa a coluna M e Quantidade, a N, com o total no resumo.
 

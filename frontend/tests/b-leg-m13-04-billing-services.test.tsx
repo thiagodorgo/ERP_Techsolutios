@@ -313,3 +313,32 @@ test("T-04c-06 não imprime Serviços quando a paginação está incompleta ou m
     });
   }
 });
+
+test("T-04c-06 imprime Diárias do mês com tipo, valor unitário congelado, dias e total do servidor", async () => {
+  billing = (query) => json(payload(query, query.get("view") === "monthly_dailies"
+    ? [
+      { ...ROWS[0]!, vehicleTypeName: "Automóvel", days: 1 },
+      { ...ROWS[0]!, vehicleTypeName: "Automóvel", days: 1, unitAmount: "200.00", amount: "200.00" },
+      { ...ROWS[0]!, vehicleTypeName: "Automóvel", days: 0, unitAmount: "999.00", amount: "-10.00" },
+    ]
+    : ITEM_ROWS));
+  const page = await mount({ url: `${PATH}?visao=diarias&patio=${YARD}` });
+  try {
+    calls = [];
+    await press(button(page.root, /^Imprimir/), "imprimir diárias");
+    assert.ok(calls.some((call) => {
+      const query = queryOf(call);
+      return query.view === "monthly_dailies" && query.limit === "200"
+        && query.yard_id === YARD && query.competence === TODAY.slice(0, 7);
+    }));
+    const doc = elements(dom.doc.body, (el) => el.getAttribute("data-print") === "billing-dailies")[0];
+    assert.ok(doc);
+    assert.deepEqual(all(all(doc, "thead")[0]!, "th").map(plain), ["Entrada", "Saída", "Placa", "Marca", "Modelo", "Tipo Veículo", "Val.Unit.", "Dias", "Val.Total"]);
+    for (const value of ["Automóvel", "150,00", "200,00", "987.654,32"]) assert.ok(plain(doc).includes(value), value);
+    assert.doesNotMatch(plain(doc), /999,00/);
+    assert.equal(prints, 1);
+  } finally {
+    billing = normal;
+    await page.close();
+  }
+});
