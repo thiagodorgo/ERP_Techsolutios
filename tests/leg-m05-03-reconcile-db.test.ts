@@ -426,62 +426,207 @@ test("T-29 · sessão e permissões persistidas nas quatro portas de conferênci
   }
 });
 
-// T-22 (B-LEG-M05-03 CA-13) — a reconsulta e o webhook convergem para os MESMOS fatos gravados, e a
-// falha/timeout da porta de confirmação preserva a pendência: resposta de erro nunca coexiste com
-// estado concluído (nenhum recibo, nenhuma baixa). Mutação de controle: M46 (tratar quitação
-// `pending` como crédito do recebedor) deixa este teste vermelho porque a pendência viraria crédito.
-test("T-22 · reconsulta e webhook convergem; timeout da porta preserva a pendência sem concluir", async () => {
+/** Cobrança on-line (Stripe) de R$ 10,00 + R$ 1,00 de tarifa: R$ 0,70 da organização já enviados e R$ 9,30 retidos. */
+async function seedOnlinePayment(org: Organization) {
+  const mark = randomUUID(), tenantId = org.tenantId, resourceId = `pi_${mark}`, ledgerReference = `pcl_${mark}`;
+  const chargedAt = new Date("2027-02-13T15:00:00Z"), registeredAt = new Date("2027-02-14T15:00:00Z");
+  const yardId = await org.yard("Pátio T-22");
+  const seeded = await withTenantRls(admin, tenantId, async (tx) => {
+    const { id: actorId } = await tx.user.create({ data: { tenant_id: tenantId, name: "Caixa", email: `${mark}@example.invalid` } });
+    const [account] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO financial_accounts (tenant_id, name) VALUES (${tenantId}::uuid, 'Pátio') RETURNING id`;
+    await tx.yard.update({ where: { id: yardId }, data: { financial_account_id: account!.id } });
+    const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)
+      VALUES (${tenantId}::uuid, 'Perfil on-line', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS') RETURNING id`;
+    const [process] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status)
+      VALUES (${tenantId}::uuid, ${profile!.id}::uuid, ${yardId}::uuid, 'Autoridade', true, 'Aguardando vistoria', 'ACTIVE_CUSTODY') RETURNING id`;
+    const [connection] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO payment_connections (tenant_id, provider, scope, methods)
+      VALUES (${tenantId}::uuid, 'stripe', 'organization', ARRAY['pix']) RETURNING id`;
+    await tx.$executeRaw`
+      INSERT INTO provider_connections (id, tenant_id, kind, provider, environment, label, status, created_by)
+      VALUES (${connection!.id}::uuid, ${tenantId}::uuid, 'payment', 'stripe', 'sandbox', 'Stripe teste', 'active', ${actorId}::uuid)`;
+    const [intent] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO impound_payment_intents (tenant_id, process_id, amount, methods, payer_name, payer_document,
+        provider, payment_connection_id, external_charge_id, expires_at, settled_charge_ids, created_by, created_at)
+      VALUES (${tenantId}::uuid, ${process!.id}::uuid, 10, ARRAY['pix'], 'Pagador sintético', '00000000000',
+        'stripe', ${connection!.id}::uuid, ${resourceId}, ${registeredAt}, ARRAY[]::uuid[], ${actorId}::uuid, ${chargedAt}) RETURNING id`;
+    await tx.$executeRaw`
+      INSERT INTO impound_payment_refs (intent_id, tenant_id, provider, payment_connection_id, external_charge_id)
+      VALUES (${intent!.id}::uuid, ${tenantId}::uuid, 'stripe', ${connection!.id}::uuid, ${resourceId})`;
+    await tx.$executeRaw`
+      INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, currency)
+      VALUES (${tenantId}::uuid, ${process!.id}::uuid, 'ADDITIONAL', 1, 10, 10, 'BRL')`;
+    await tx.$executeRaw`
+      INSERT INTO billing_provider_configs (provider, kind) VALUES ('stripe', 'payment') ON CONFLICT (provider) DO NOTHING`;
+    const [tariff] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO billing_provider_tariffs (provider, currency, payment_method, card_region, installment_count,
+        fixed_fee_cents, percentage_rate_micros, calculation_rule, effective_from)
+      VALUES ('stripe', 'BRL', 'pix', 'not_applicable', 0, 100, 0, 'gross_up_minimum_net_v1', clock_timestamp()) RETURNING id`;
+    await tx.$executeRaw`
+      INSERT INTO impound_payment_ledgers (tenant_id, yard_id, intent_id, operation, provider, external_reference, provider_charge_id,
+        service_due_cents, platform_margin_rate_micros, platform_margin_cents, provider_fee_cents, amount_cents,
+        tariff_id, tariff_effective_from, tariff_payment_method, tariff_card_region, tariff_installment_count,
+        tariff_fixed_fee_cents, tariff_percentage_rate_micros, tariff_calculation_rule, charge_business_at,
+        request_fingerprint, created_by)
+      VALUES (${tenantId}::uuid, ${yardId}::uuid, ${intent!.id}::uuid, 'charge:pix', 'stripe', ${ledgerReference}, ${resourceId},
+        1000, 0, 0, 100, 1100, ${tariff!.id}::uuid, ${chargedAt}, 'pix', 'not_applicable', 0, 100, 0,
+        'gross_up_minimum_net_v1', ${chargedAt}, repeat('a', 64), ${actorId}::uuid)`;
+    const charge = await tx.payoutCharge.create({ data: {
+      tenant_id: tenantId, yard_id: yardId, process_id: process!.id, intent_id: intent!.id, rule_business_at: chargedAt,
+      service_due_amount: 10, platform_margin_amount: 0, gross_amount: 10, gateway_fee_amount: 0,
+      tax_invoice_amount: "0.50", tax_municipal_amount: "0.20", distributable_base_amount: "9.30", yard_active: true,
+    } });
+    const part = { tenant_id: tenantId, charge_id: charge.id, process_id: process!.id, intent_id: intent!.id };
+    const allocation = await tx.payoutAllocation.create({ data: {
+      ...part, kind: "RESIDUAL", recipient_id: org.organizationId, amount: "0.70", payment_account_ref: org.organizationAccountRef,
+    } });
+    await tx.payoutHold.create({ data: { ...part, reason: "NO_RULE", amount: "9.30", remaining_amount: "9.30" } });
+    // O repasse já saiu para o recebedor e ainda não tem crédito confirmado.
+    await tx.payoutAllocation.update({ where: { id: allocation.id, tenant_id: tenantId }, data: { status: "SENT" } });
+    return { actorId, processId: process!.id, intentId: intent!.id, chargeId: charge.id, allocationId: allocation.id };
+  });
+  return { ...seeded, yardId, resourceId, ledgerReference, providerChargeId: `ch_${mark}`, chargedAt, registeredAt };
+}
+
+// T-22 (B-LEG-M05-03 CA-13) — o aviso assinado do provedor (dublado) percorre a porta pública, a baixa real e o
+// produtor do recibo; a conferência pela rota converge para os mesmos fatos. Falha da porta de confirmação sai como
+// erro e não muda o banco. M46: quitação da entrada não é crédito do recebedor — a parte enviada continua pendente.
+test("T-22 · aviso do provedor e rota de conferência convergem; erro pela rota preserva a pendência e o crédito pendente", async () => {
+  const [
+    { default: express }, { attachAuthenticatedActor }, { signAccessToken }, { createPayoutRouter },
+    { PrismaSettlementUnitRunner }, { RlsPrismaImpoundPaymentRepository }, { composePatioSettlement },
+    { PrismaWebhookEventRepository }, { withSignedF1Webhook },
+  ] = await Promise.all([
+    import("express"), import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
+    import("../src/modules/auth/services/jwt.service.js"), import("../src/modules/payouts/payout.routes.js"),
+    import("../src/modules/charging/charge-prisma.repository.js"),
+    import("../src/modules/impound-payments/impound-payment-prisma.repository.js"),
+    import("../src/modules/subscription-billing/outbox/channel.runtime.js"),
+    import("../src/modules/subscription-billing/webhooks/webhook-events.prisma.js"),
+    import("./helpers/m05-03-signed-webhook.js"),
+  ]);
   const org = await seedOrganization();
-  const yard = await org.yard("Pátio T-22");
-  const payment = await seedPayment(org, yard, "T22A202");
-  const reader = new RlsPrismaPayoutReconciliationReader(role.client);
-  const writer = new RlsPrismaPayoutReconciliationWriter(role.client);
-  const actor = { tenantId: org.tenantId, userId: randomUUID() };
-  const reachOf = async () => ({
-    organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(),
-    teamIds: new Set<string>(), authorityIds: new Set<string>(),
-  });
-  const obligationKey = `${org.tenantId}:titulo:1`;
-  const ref = `ch_${randomUUID()}`;
-  const officialBody: PayoutReconciliationWriteBody = {
-    provider: "asaas", paymentRef: ref, currency: "BRL", accumulatedCents: 10_000, confirmedAt: paidAt,
-    evidenceRef: "evt_fixture", obligationKey, expectedCents: 10_000, recipientCredits: [], state: "PAID",
-  };
-  let port: "timeout" | "official" = "timeout";
-  const service = new PayoutReconciliationService(reader, reachOf, {
-    findCharge: writer.findCharge.bind(writer),
-    record: writer.record.bind(writer),
-    readOfficial: async () => {
-      if (port === "timeout") throw new Error("fixture: porta esgotada (timeout)");
-      return officialBody;
+  const payment = await seedOnlinePayment(org);
+  const obligationKey = `${org.tenantId}:origem:fixture`;
+  const repo = new RlsPrismaImpoundPaymentRepository(role.client);
+  const resolveReference = repo.resolveImpoundPaymentReference.bind(repo);
+  const events = new PrismaWebhookEventRepository(role.client);
+  const impoundPayments = composePatioSettlement({
+    runner: new PrismaSettlementUnitRunner(role.client), resolveReference, findIntent: repo.findById.bind(repo),
+    now: () => payment.registeredAt,
+    async readPayoutConfirmation(notice) {
+      return {
+        payment: {
+          tenantId: org.tenantId, yardId: payment.yardId, obligationKey, channel: "NEW", paymentRef: payment.providerChargeId,
+          expectedCents: 1100, accumulatedCents: 1100, state: "PAID", confirmedAt: payment.chargedAt.toISOString(),
+          evidenceRef: notice.externalEventId, currency: "BRL", recipientCredits: [],
+        },
+        // Sem cobrança no sistema antigo: o repasse fica liberável, e mesmo assim sem crédito não há baixa de parte.
+        legacyChargePosition: { state: "NO_LEGACY_CHARGE", obligationKey, evidenceRef: "fixture" },
+        legacyConfirmation: { async findBySource() { return undefined; } },
+      };
     },
-  }, role.client);
-
-  const reconsulta = async () => {
-    const facts = await reader.find({ tenantId: org.tenantId }, payment.intentId);
-    assert.ok(facts);
-    return toPayoutReconciliation(facts);
-  };
-  const receiptCount = () => withTenantRls(role.client, org.tenantId, (tx) => tx.payoutObligationReceipt.count());
-
-  await payment.settle(paidAt);
-  assert.equal((await reconsulta()).state, "awaiting_confirmation", "quitado sem recibo permanece pendente");
-
-  // Tempo esgotado da porta: resposta de erro e NENHUMA mudança concluída.
-  await assert.rejects(service.reconcile(actor, payment.intentId, { ...officialBody, provider: undefined }), /porta esgotada/);
-  assert.equal((await reconsulta()).state, "awaiting_confirmation", "o timeout preserva a pendência");
-  assert.equal(await receiptCount(), 0, "a resposta de erro não gravou recibo");
-
-  // O webhook grava o recibo pelo MESMO produtor do retorno manual; a reconsulta passa a enxergá-lo.
-  await saveReceipt(org, payment, { channel: "NEW", paymentRef: ref, obligationKey });
-  const afterWebhook = await reconsulta();
-  assert.equal(afterWebhook.state, "awaiting_credits", "a reconsulta converge para o recibo gravado pelo webhook");
-  assert.deepEqual(afterWebhook.receipts.map((receipt) => receipt.kind), ["PRIMARY"]);
-
-  // O retorno manual reenviado converge (REPLAY) para o MESMO recibo, sem duplicar.
-  port = "official";
-  assert.deepEqual(await service.reconcile(actor, payment.intentId, { ...officialBody, provider: undefined }), {
-    intentId: payment.intentId, recorded: true, state: "replayed", receipt: { kind: "PRIMARY" },
   });
-  assert.equal(await receiptCount(), 1, "a reconsulta/manual não duplicou o recibo");
+
+  let official: PayoutReconciliationWriteBody | "timeout" = "timeout";
+  const writer = new RlsPrismaPayoutReconciliationWriter(role.client);
+  const service = new PayoutReconciliationService(
+    new RlsPrismaPayoutReconciliationReader(role.client),
+    async () => ({ organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() }),
+    {
+      findCharge: writer.findCharge.bind(writer),
+      record: writer.record.bind(writer),
+      readOfficial: async () => {
+        if (official === "timeout") throw new Error("fixture: porta esgotada (timeout)");
+        return official;
+      },
+    },
+    role.client,
+  );
+  const app = express();
+  app.use(express.json());
+  app.use("/api/v1", attachAuthenticatedActor(), createPayoutRouter(
+    undefined, undefined,
+    async () => ({ source: "persistent_rbac", roles: ["finance"], permissions: ["payouts:read", "payouts:reconcile", "screen:finance.payouts"] }),
+    async () => service,
+  ));
+  const token = await signAccessToken({ user_id: payment.actorId, tenant_id: org.tenantId, email: "conferencia@example.invalid", roles: ["finance"] });
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve, reject) => { server.once("listening", resolve); server.once("error", reject); });
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const url = `http://127.0.0.1:${address.port}/api/v1/payouts/reconciliation/${payment.intentId}`;
+    const call = async (data?: object) => {
+      const response = await fetch(url, {
+        method: data ? "POST" : "GET", headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: data ? JSON.stringify(data) : undefined,
+      });
+      const text = await response.text();
+      return { status: response.status, text, body: JSON.parse(text) };
+    };
+    const snapshot = () => withTenantRls(role.client, org.tenantId, async (tx) => ({
+      intent: await tx.impoundPaymentIntent.findMany({ where: { tenant_id: org.tenantId } }),
+      receipts: await tx.payoutObligationReceipt.findMany({ where: { tenant_id: org.tenantId } }),
+      allocations: await tx.payoutAllocation.findMany({ where: { tenant_id: org.tenantId } }),
+      holds: await tx.payoutHold.findMany({ where: { tenant_id: org.tenantId } }),
+      settlements: await tx.$queryRaw<Array<{ allocation_id: string }>>`SELECT allocation_id FROM payout_settlements WHERE tenant_id = ${org.tenantId}::uuid`,
+      outbox: await tx.payoutOutboxEvent.findMany({ where: { tenant_id: org.tenantId } }),
+      audit: await tx.auditLog.findMany({ where: { tenant_id: org.tenantId }, orderBy: { id: "asc" } }),
+    }));
+    const manual: PayoutReconciliationWriteBody = {
+      paymentRef: payment.providerChargeId, currency: "BRL", accumulatedCents: 1100, confirmedAt: payment.chargedAt.toISOString(),
+      evidenceRef: "evt_f1_" + payment.providerChargeId.slice(3), obligationKey, expectedCents: 1100, recipientCredits: [], state: "PAID",
+    };
+    const rejectedByPort = async (label: string) => {
+      const before = await snapshot();
+      official = "timeout";
+      const failed = await call(manual);
+      assert.equal(failed.status, 400, `${label}: ${failed.text}`);
+      assert.ok(!failed.text.includes("porta esgotada") && !failed.text.includes('"recorded"'), label);
+      assert.deepEqual(await snapshot(), before, label);
+    };
+
+    // Antes do aviso: nem o erro da porta nem uma transferência ainda pendente concluem coisa alguma.
+    assert.equal((await call()).body.state, "not_settled");
+    await rejectedByPort("antes do aviso");
+    const untouched = await snapshot();
+    official = { ...manual, provider: "stripe", state: "PENDING" };
+    const pending = await call({ ...manual, state: "PENDING" });
+    assert.deepEqual([pending.status, pending.body.recorded, pending.body.reason], [202, false, "UNVERIFIED_PAYMENT"]);
+    assert.deepEqual(await snapshot(), untouched, "quitação pendente não grava recibo nem crédito");
+
+    await withSignedF1Webhook({ events, resolveImpoundPaymentReference: resolveReference, impoundPayments }, {
+      reference: "patio:" + payment.intentId, resourceId: payment.resourceId, chargeId: payment.providerChargeId,
+      ledgerReference: payment.ledgerReference, paidAt: payment.chargedAt, receivedAt: payment.registeredAt,
+    }, async ({ eventId, post, drain }) => {
+      assert.equal(eventId, manual.evidenceRef);
+      assert.equal(await post(true), 200);
+      assert.equal(await drain(), "settled");
+    });
+
+    const afterNotice = await snapshot();
+    assert.deepEqual(afterNotice.receipts.map(({ channel, kind, payout }) => [channel, kind, payout]), [["NEW", "PRIMARY", "RELEASABLE"]]);
+    const confirmed = await call();
+    assert.equal(confirmed.status, 200);
+    assert.equal(confirmed.body.state, "awaiting_credits");
+    assert.deepEqual(confirmed.body.credits, { parts: 1, settledParts: 0, amount: "0.70", creditedAmount: "0.00", retainedAmount: "9.30" });
+    assert.deepEqual(afterNotice.settlements, [], "M46: a quitação da entrada não é crédito do recebedor");
+    assert.deepEqual(afterNotice.allocations.map(({ id, status }) => [id, status]), [[payment.allocationId, "SENT"]]);
+
+    await rejectedByPort("depois do aviso");
+
+    // A conferência manual com os mesmos fatos converge para o recibo do aviso, sem efeito novo.
+    official = { ...manual, provider: "stripe" };
+    const replay = await call(manual);
+    assert.deepEqual([replay.status, replay.body], [200, { intentId: payment.intentId, recorded: true, state: "replayed", receipt: { kind: "PRIMARY" } }]);
+    assert.deepEqual(await snapshot(), afterNotice);
+    assert.deepEqual((await call()).body, confirmed.body);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
 });
