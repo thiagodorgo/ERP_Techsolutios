@@ -826,7 +826,7 @@ export type ChecklistRunSummaryItem = {
   readonly currentRunId: string | null;         // fim da cadeia (a que vale hoje); null na própria vigente
   readonly historical?: boolean;                // veio do sistema antigo: só consulta, o servidor recusa reabrir
   // d15colsrv (F4) — vistoria de coleta/entrega preenchida pela web: motivo e data, por versão. null = feita no local.
-  readonly collectionJustification?: { readonly reason: string; readonly justifiedBy: string | null; readonly justifiedAt: string } | null;
+  readonly collectionJustification?: { readonly reason: string; readonly justifiedByName: string | null; readonly justifiedAt: string } | null;
 };
 
 // Ω-VID PR-09 — item do Histórico de Custódias: uma passagem do MESMO veículo (identidade) pelo pátio. §allowlist:

@@ -26,10 +26,24 @@ export function usePaletteSource(source: PaletteSource | null): void {
   useEffect(() => (source ? registerPaletteSource(source) : undefined), [source]);
 }
 
-/** Os itens da tela aberta para o texto digitado. Fonte que falha fica de fora, sem derrubar o resto da busca. */
-export async function findPaletteItems(query: string): Promise<PaletteItem[]> {
+export type PaletteSearchResult = {
+  readonly items: PaletteItem[];
+  readonly failed: boolean;
+};
+
+/** Busca os itens da tela aberta e informa se alguma consulta falhou. */
+export async function searchPaletteItems(query: string): Promise<PaletteSearchResult> {
   const term = query.trim();
-  if (term.length < MIN_QUERY) return [];
-  const found = await Promise.allSettled([...sources].map(async (source) => source(term)));
-  return found.flatMap((result) => (result.status === "fulfilled" ? result.value : [])).slice(0, MAX_ITEMS);
+  if (term.length < MIN_QUERY) return { items: [], failed: false };
+  const requested = [...sources];
+  const found = await Promise.allSettled(requested.map(async (source) => source(term)));
+  const current = found.filter((_, index) => sources.has(requested[index]!));
+  return {
+    items: current.flatMap((result) => result.status === "fulfilled" ? result.value : []).slice(0, MAX_ITEMS),
+    failed: current.some((result) => result.status === "rejected"),
+  };
+}
+
+export async function findPaletteItems(query: string): Promise<PaletteItem[]> {
+  return (await searchPaletteItems(query)).items;
 }

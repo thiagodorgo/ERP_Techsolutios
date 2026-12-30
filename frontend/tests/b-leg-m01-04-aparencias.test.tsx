@@ -162,7 +162,7 @@ test("T-15 Processos: desenho único, linhas e ações no detalhe, sem menu de a
     assert.equal(menuItem(first.container, "processos", "Lista"), undefined);
     await press(tableRow(first.container, "proc-1"));
     assert.deepEqual(rowKeys(first.container), ["proc-1", "proc-2"]);
-    assert.deepEqual(detailActions(first.container), ["Abrir ficha do processo", "Mover vaga", "Corrigir dados", "Imprimir QR Code"]);
+    assert.deepEqual(detailActions(first.container), ["Abrir ficha do processo", "Escolher vaga", "Corrigir dados", "Imprimir QR Code"]);
   } finally {
     await first.unmount();
   }
