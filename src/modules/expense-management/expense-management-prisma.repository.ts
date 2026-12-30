@@ -203,7 +203,7 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
         hasReceipt: row.receipts.length > 0,
       })),
       total, limit, offset,
-      ...(counts ? { summary: { submitted: counts[0], approved_manager: counts[1], approved_finance: counts[2] } } : {}),
+      ...(counts ? { summary: { submitted: counts[0], approved_manager: counts[1], approved_finance: counts[2], returned: counts[3], rejected: counts[4] } } : {}),
     };
   }
 

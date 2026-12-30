@@ -228,7 +228,7 @@ test("T-RDV-LISTA — Gastos de campo mostram toda categoria e filtram pela situ
     await fetch(`${baseUrl}/api/v1/expense-reports/${report.id}/submit`, { method: "POST", headers: authHeaders(seed.tenantA, seed.technicianA, "technician") });
     const waiting = await list("&report_status=submitted");
     assert.equal(waiting.body.items.length, 4);
-    assert.deepEqual(waiting.body.summary, { submitted: 4, approved_manager: 0, approved_finance: 0 });
+    assert.deepEqual(waiting.body.summary, { submitted: 4, approved_manager: 0, approved_finance: 0, returned: 0, rejected: 0 });
     assert.equal((await list("&report_status=qualquer")).status, 400);
   });
 });

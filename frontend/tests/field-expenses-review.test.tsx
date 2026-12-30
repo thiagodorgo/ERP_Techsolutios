@@ -25,12 +25,14 @@ const review = (over = {}) => ({
 });
 const server = (state: { review: object; onPost?: (call: Call) => Response }) => (call: Call) => {
   if (call.path === "/expense-reports") {
-    return json(200, { items: [expense(1), expense(2, { category: "damage" })], pagination: { limit: 20, offset: 0, total: 2 }, summary: { submitted: 3, approved_manager: 2, approved_finance: 7 } });
+    return json(200, { items: [expense(1), expense(2, { category: "damage" })], pagination: { limit: 20, offset: 0, total: 2 }, summary: { submitted: 3, approved_manager: 2, approved_finance: 7, returned: 4, rejected: 1 } });
   }
   if (call.path === `/expense-reports/${REPORT}`) return json(200, { data: state.review });
   if (call.method === "POST") return state.onPost?.(call);
   return undefined;
 };
+const byClass = (root: Parameters<typeof elements>[0], name: string) => elements(root, (el) => (el.getAttribute("class") ?? "").split(/\s+/).includes(name));
+const dialogs = (root: Parameters<typeof elements>[0]) => elements(root, (el) => el.getAttribute("role") === "dialog");
 const listCall = () => calls.filter((call) => call.path === "/expense-reports").at(-1)!;
 
 test("cartões e tipos filtram a lista; dano aparece; o servidor recebe a situação", async () => {
@@ -38,6 +40,9 @@ test("cartões e tipos filtram a lista; dano aparece; o servidor recebe a situa�
   assert.match(plain(container), /3Aguardando o gestor/);
   assert.match(plain(container), /2Aguardando o Financeiro/);
   assert.match(plain(container), /7Aprovados pelo Financeiro/);
+  assert.match(plain(container), /4Devolvidos ao autor/);
+  assert.match(plain(container), /1Recusados/);
+  assert.equal(byClass(container, "pat-kpi-row--auto").length, 1, "os cartões usam a grade automática do sistema");
   await press(button(container, /^Aguardando o Financeiro$/));
   assert.equal(listCall().query.get("report_status"), "approved_manager");
   assert.equal(button(container, /^Aguardando o Financeiro$/)!.getAttribute("aria-pressed"), "true");
@@ -65,11 +70,21 @@ test("aprovar pede vencimento e manda uma vez; devolver pede motivo", async () =
 
   await press(button(container, "Aprovar e lançar conta"));
   assert.equal(writes().length, 0, "o primeiro clique só abre o vencimento");
+  const [dialog] = dialogs(container);
+  assert.equal(dialog?.getAttribute("aria-label"), "Aprovar e lançar conta", "a decisão abre numa janela");
+  assert.equal(byClass(container, "ui-modal--landscape").length, 1, "em paisagem");
+  assert.match(plain(dialog), /Pessoa do campo.*Total do relatórioR\$ 170,00.*ReembolsoR\$ 120,00/, "a janela mostra o que está sendo decidido");
+  const [footer] = byClass(container, "ui-modal__footer");
+  assert.ok(footer && button(footer, "Confirmar aprovação"), "o botão fica no rodapé fixo");
+  await press(button(footer, "Voltar"));
+  assert.equal(dialogs(container).length, 0);
+  await press(button(container, "Aprovar e lançar conta"));
   assert.equal(button(container, "Confirmar aprovação")!.hasAttribute("disabled"), true);
   await change(byLabel(container, "Vencimento", "input"), { value: "2027-01-10" });
   await submit(container);
   assert.deepEqual(writes().map(({ path, body }) => [path, body]), [[`/expense-reports/${REPORT}/finance-approval`, { dueDate: "2027-01-10" }]]);
   assert.match(plain(container), /Relatório aprovado/);
+  assert.equal(dialogs(container).length, 0, "a janela fecha quando grava");
   assert.match(plain(container), /Conta a pagarR\$ 120,00, vence em 10\/01\/2027/);
   assert.equal(button(container, "Aprovar e lançar conta"), undefined);
 
@@ -96,6 +111,7 @@ test("só as ações do servidor; recusa vira frase, sem texto cru; sem reembols
   await submit(container);
   assert.equal(writes().at(-1)!.path, `/expense-reports/${REPORT}/manager-approval`);
   assert.match(plain(container), /já foi avaliado por outra pessoa/);
+  assert.match(plain(dialogs(container)[0]), /já foi avaliado por outra pessoa/, "a recusa aparece na própria janela");
   assert.doesNotMatch(plain(container), /corpo cru/);
 
   state.review = review({ reimbursementAmount: 0, advanceAmount: 170, actions: ["approve_finance"] });

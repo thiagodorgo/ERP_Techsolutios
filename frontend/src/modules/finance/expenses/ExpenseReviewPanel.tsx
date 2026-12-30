@@ -1,9 +1,9 @@
 import { Check, CornerUpLeft, X } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 
 import { DetailProp } from "../../../components/patterns";
-import { Input, Skeleton } from "../../../components/ui";
+import { Input, Modal, Skeleton } from "../../../components/ui";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { ApiError } from "../../../services/api/client";
 import type { FinanceApiContext } from "../entries/financial-entries.types";
@@ -19,6 +19,12 @@ const actionCopy: Record<ExpenseReviewAction, { label: string; confirm: string; 
   return: { label: "Devolver ao autor", confirm: "Confirmar devolução", done: "Relatório devolvido ao autor." },
   reject: { label: "Recusar", confirm: "Confirmar recusa", done: "Relatório recusado." },
 };
+function actionHint(action: ExpenseReviewAction, owes: boolean): string {
+  if (action === "return") return "O relatório reabre no celular do autor com este motivo, para corrigir e enviar de novo.";
+  if (action === "reject") return "O relatório é encerrado e não pode ser reenviado.";
+  if (action === "approve_manager") return "Depois da sua aprovação, o Financeiro avalia o relatório.";
+  return owes ? "O reembolso entra em Contas a pagar com este vencimento." : "Não há reembolso a pagar: nenhuma conta será lançada.";
+}
 const decisions: Record<string, string> = { approved: "Aprovado", returned: "Devolvido", rejected: "Recusado" };
 
 const alreadyDecided = "Este relatório já foi avaliado por outra pessoa. Veja a situação atual.";
@@ -50,6 +56,7 @@ export function ExpenseReviewPanel({ context, reportId, onDecided }: {
   readonly onDecided: (message: string) => void;
 }) {
   const { permissions } = usePermissions();
+  const formId = useId();
   const [report, setReport] = useState<ExpenseReportReview | null>(null);
   const [failed, setFailed] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -141,25 +148,7 @@ export function ExpenseReviewPanel({ context, reportId, onDecided }: {
           </li>
         ))}
       </ul>
-      {error ? <div className="ui-alert ui-alert--danger" role="alert">{error}</div> : null}
-      {action ? (
-        <form className="expense-review-form" onSubmit={(event) => void confirm(event)}>
-          <strong>{labelOf(action)}</strong>
-          {needsDueDate ? <Input label="Vencimento" type="date" value={value} onChange={(event) => setValue(event.target.value)} /> : null}
-          {needsReason ? (
-            <label className="ui-field">
-              <span>Motivo (obrigatório)</span>
-              <textarea className="ui-input" rows={2} maxLength={500} value={value} onChange={(event) => setValue(event.target.value)} />
-            </label>
-          ) : null}
-          <div className="pat-ab-detail-actions">
-            <button type="submit" className="pat-btn pat-btn--primary" disabled={busy || ((needsDueDate || needsReason) && !value.trim())}>
-              {busy ? "Gravando…" : actionCopy[action].confirm}
-            </button>
-            <button type="button" className="pat-btn" disabled={busy} onClick={() => choose(null)}>Voltar</button>
-          </div>
-        </form>
-      ) : report.actions.length > 0 ? (
+      {report.actions.length > 0 ? (
         <div className="pat-ab-detail-actions">
           {report.actions.map((key) => {
             const Icon = key === "return" ? CornerUpLeft : key === "reject" ? X : Check;
@@ -170,6 +159,39 @@ export function ExpenseReviewPanel({ context, reportId, onDecided }: {
             );
           })}
         </div>
+      ) : null}
+      {action ? (
+        <Modal title={labelOf(action)} open size="landscape" onClose={busy ? undefined : () => choose(null)}
+          footer={(
+            <>
+              <button type="button" className="pat-btn" disabled={busy} onClick={() => choose(null)}>Voltar</button>
+              <button type="submit" form={formId} className="pat-btn pat-btn--primary"
+                disabled={busy || !report.actions.includes(action) || ((needsDueDate || needsReason) && !value.trim())}>
+                {busy ? "Gravando…" : actionCopy[action].confirm}
+              </button>
+            </>
+          )}>
+          <form id={formId} className="expense-review-form" onSubmit={(event) => void confirm(event)}>
+            <div className="pat-ab-detail-grid pat-detalhe-fluido">
+              <DetailProp label="Autor">{report.employeeName ?? "Não informado"}</DetailProp>
+              <DetailProp label="Período do relatório">{civilDay(report.periodStart)} a {civilDay(report.periodEnd)}</DetailProp>
+              <DetailProp label="Total do relatório">{formatExpenseMoney(report.totalAmount, report.currency)}</DetailProp>
+              <DetailProp label="Adiantamento">{formatExpenseMoney(report.advanceAmount, report.currency)}</DetailProp>
+              <DetailProp label="Reembolso">{formatExpenseMoney(report.reimbursementAmount, report.currency)}</DetailProp>
+            </div>
+            <div>
+              {needsDueDate ? <Input label="Vencimento" type="date" autoFocus value={value} onChange={(event) => setValue(event.target.value)} /> : null}
+              {needsReason ? (
+                <label className="ui-field">
+                  <span>Motivo (obrigatório)</span>
+                  <textarea className="ui-input" rows={4} maxLength={500} autoFocus value={value} onChange={(event) => setValue(event.target.value)} />
+                </label>
+              ) : null}
+              <p>{actionHint(action, owes)}</p>
+              {error ? <div className="ui-alert ui-alert--danger" role="alert">{error}</div> : null}
+            </div>
+          </form>
+        </Modal>
       ) : null}
     </>
   );

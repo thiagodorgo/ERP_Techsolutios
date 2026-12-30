@@ -2,8 +2,8 @@ import { apiBlobRequest, apiRequest } from "../../../services/api/client";
 import type { FinanceApiContext } from "../entries/financial-entries.types";
 
 export type FieldExpenseCategory = "fuel" | "maintenance" | "damage" | "other";
-/** Situações que alguém da empresa acompanha; a quantidade de cada uma vem pronta do servidor. */
-export type FieldExpenseReviewStatus = "submitted" | "approved_manager" | "approved_finance";
+/** SituaÃ§Ãµes que alguÃ©m da empresa acompanha; a quantidade de cada uma vem pronta do servidor. */
+export type FieldExpenseReviewStatus = "submitted" | "approved_manager" | "approved_finance" | "returned" | "rejected";
 
 export type FieldExpense = {
   id: string;
@@ -29,6 +29,7 @@ export type ExpenseReviewAction = "approve_manager" | "approve_finance" | "retur
 
 export type ExpenseReportReview = {
   id: string;
+  employeeName: string | null;
   status: string;
   periodStart: string;
   periodEnd: string;

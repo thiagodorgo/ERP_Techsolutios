@@ -223,7 +223,7 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
     const count = (status: string) => items.filter((item) => item.reportStatus === status).length;
     return {
       ...paginate(input.fieldReportStatus ? items.filter((item) => item.reportStatus === input.fieldReportStatus) : items, input.limit, input.offset),
-      summary: { submitted: count("submitted"), approved_manager: count("approved_manager"), approved_finance: count("approved_finance") },
+      summary: { submitted: count("submitted"), approved_manager: count("approved_manager"), approved_finance: count("approved_finance"), returned: count("returned"), rejected: count("rejected") },
     };
   }
 

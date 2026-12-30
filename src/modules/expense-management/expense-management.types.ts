@@ -182,7 +182,7 @@ export function fieldExpenseCategory(categoryKey: string): FieldExpenseCategory 
 export const FIELD_EXPENSE_ORIGINS: readonly string[] = ["field", "mobile"];
 
 /** Situações que a lista de gastos de campo separa para quem avalia. */
-export const FIELD_EXPENSE_REVIEW_STATUSES = ["submitted", "approved_manager", "approved_finance"] as const;
+export const FIELD_EXPENSE_REVIEW_STATUSES = ["submitted", "approved_manager", "approved_finance", "returned", "rejected"] as const;
 export type FieldExpenseReviewStatus = (typeof FIELD_EXPENSE_REVIEW_STATUSES)[number];
 export type FieldExpenseSummary = Readonly<Record<FieldExpenseReviewStatus, number>>;
 

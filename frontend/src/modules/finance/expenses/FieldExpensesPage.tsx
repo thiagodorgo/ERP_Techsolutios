@@ -1,4 +1,4 @@
-import { ArrowLeft, CircleCheck, Download, UserCheck, Wallet, X } from "lucide-react";
+import { ArrowLeft, Ban, CircleCheck, CornerUpLeft, Download, UserCheck, Wallet, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -17,6 +17,8 @@ const situations: readonly { key: FieldExpenseReviewStatus; label: string; hint:
   { key: "submitted", label: "Aguardando o gestor", hint: "Gastos enviados pelo campo", icon: UserCheck },
   { key: "approved_manager", label: "Aguardando o Financeiro", hint: "Aprovados pelo gestor", icon: Wallet },
   { key: "approved_finance", label: "Aprovados pelo Financeiro", hint: "Reembolso em Contas a pagar", icon: CircleCheck },
+  { key: "returned", label: "Devolvidos ao autor", hint: "Aguardando a correção", icon: CornerUpLeft },
+  { key: "rejected", label: "Recusados", hint: "Encerrados sem reembolso", icon: Ban },
 ];
 const statuses: Record<string, string> = {
   draft: "Rascunho", sync_pending: "Envio pendente", ready_to_submit: "Pronto para envio",
@@ -156,7 +158,7 @@ export function FieldExpensesPage() {
       <PageHeader kicker="Gestão" title="Gastos de campo" subtitle="Despesas lançadas pela equipe de campo, da avaliação à conta do reembolso."
         actions={<Link className="pat-btn" to="/finance"><ArrowLeft size={15} aria-hidden="true" /> Financeiro</Link>} />
       {summary ? (
-        <div className="pat-kpi-row pat-kpi-row--3">
+        <div className="pat-kpi-row pat-kpi-row--auto">
           {situations.map(({ key, label, hint, icon }) => (
             <KpiStatCard key={key} icon={icon} iconColor="var(--color-status-info)" iconBg="var(--surface-panel-muted)"
               value={summary[key]} label={label} hint={hint} pressed={situation?.key === key}
