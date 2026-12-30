@@ -358,3 +358,15 @@ test("A busca lateral abre a lista recortada pelo endereço", async () => {
   assert.doesNotMatch(text(page.container), /Organização B/);
   await page.unmount();
 });
+
+test("A paleta encontra organizações e abre a linha escolhida", async () => {
+  const { getPaletteSources } = await import("../src/components/command-palette/sources");
+  const page = await mountHookPage("background-500");
+  const source = Array.from(getPaletteSources())[0]!;
+  const hits = await source.search("Organização B");
+  assert.deepEqual(hits.map((hit) => hit.label), ["Organização B"]);
+  await act(async () => hits[0]!.open());
+  await settle();
+  assert.equal(elements(page.container, (element) => hasClass(element, "pat-ab-detail-row")).length, 1);
+  await page.unmount();
+});
