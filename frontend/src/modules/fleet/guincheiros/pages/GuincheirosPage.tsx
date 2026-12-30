@@ -147,6 +147,7 @@ export function GuincheirosPage() {
   const foundItem = summarizedItems.find((item) => item.id === foundId);
   const dense = useDenseList({
     items: foundItem ? [foundItem] : summarizedItems,
+    sourceTotal: foundItem ? null : pagination.total,
     columns,
     filter: (source, values) => {
       const query = values.search.toLocaleLowerCase("pt-BR").trim();
@@ -284,7 +285,7 @@ export function GuincheirosPage() {
         <KpiStatCard icon={PauseCircle} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={error && !items.length ? "—" : counts.inactive} label="Inativos" hint="fora de operação" pressed={summaryFilter === "inactive"} onClick={() => selectSummary("inactive")} />
         <KpiStatCard icon={MapPin} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={error && !items.length ? "—" : counts.incomplete} label="Falta completar" hint="sem nome, fornecedor ou pátio" pressed={summaryFilter === "incomplete"} onClick={() => selectSummary("incomplete")} />
       </div>
-      <Card title="Guincheiros cadastrados" action={<span>{dense.total} registro(s)</span>}>
+      <Card title="Guincheiros cadastrados" action={<span>{dense.truncated ? `mostrando os primeiros ${items.length} de ${dense.sourceTotal} — refine a busca` : `${dense.total} registro(s)`}</span>}>
         {listError ? (
           <div role="alert">
             <Alert title="Não foi possível carregar fornecedores ou pátios" tone="danger">

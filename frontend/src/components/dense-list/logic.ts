@@ -4,6 +4,13 @@ import type { DenseColumn, DenseListConfig, DenseListSort, DenseListState, Dense
 // Ordenação/paginação são client-side sobre essa janela carregada.
 export const DENSE_LIST_FETCH_LIMIT = 100;
 
+/** A janela carregada está cortada no teto do servidor quando o total real é maior do que o que veio.
+ *  É o "corta em 100 sem avisar" de P-LISTA-DENSA-LIMITE-100: quem chama o servidor traz o total verdadeiro e,
+ *  se vier mais do que o carregado, a tela avisa em vez de fingir uma lista completa. */
+export function isWindowTruncated(fetchedCount: number, serverTotal: number | null | undefined): boolean {
+  return typeof serverTotal === "number" && serverTotal > fetchedCount;
+}
+
 export const DEFAULT_PAGE_SIZE = 20;
 export const PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
 
