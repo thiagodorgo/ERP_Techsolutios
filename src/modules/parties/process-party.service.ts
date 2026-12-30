@@ -1,10 +1,13 @@
 import { env } from "../../config/env.js";
+import { withTenantRls } from "../../database/rls.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { createMemoryPartyService, getMemoryPartyRepositoryForTests, type PartyService } from "./party.service.js";
 import type { PartyRepository } from "./party.repository.js";
 import { arrays, assertNotifiableAddress, contacts, document, optional, required, uuid } from "./party.validators.js";
 import { InMemoryProcessPartyRoleRepository, type ProcessPartyRoleRepository } from "./process-party.repository.js";
+import { toProcessPartyDto } from "./process-party.dto.js";
+import { PrismaPartyWriteReceipts } from "./party-write-receipt.js";
 import { REGISTERABLE_PROCESS_PARTY_ROLES, type PartyRoleSnapshot, type ProcessPartyRole, type ProcessPartyRoleKind, type SnapshotContact, type SnapshotDocument } from "./process-party.types.js";
 import { PartyError, type Party, type PartyActor } from "./party.types.js";
 import { resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
@@ -12,6 +15,17 @@ import { resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccess
 type Raw = Record<string, unknown>;
 export type ProcessPartyEntry = { readonly role: ProcessPartyRole; readonly party: Party };
 export type ProcessPartyInsight = { readonly partyId: string; readonly erpCount: number; readonly historicalCount: number | null; readonly avgRoleDelayHours: number | null };
+
+type RegistrationRepositories = {
+  roles: ProcessPartyRoleRepository;
+  partyService: PartyService;
+  parties: PartyRepository;
+};
+
+type RunRegistration = <T>(
+  tenantId: string,
+  register: (repositories: RegistrationRepositories) => Promise<T>,
+) => Promise<T>;
 
 export class ProcessPartyService {
   constructor(
@@ -21,6 +35,7 @@ export class ProcessPartyService {
     private readonly impound: Pick<ImpoundRepository, "findProcessById" | "listScopedProcesses">,
     private readonly accessScopes?: UserAccessScopeReader,
     private readonly processGate?: Pick<ImpoundService, "get">,
+    private readonly runRegistration?: RunRegistration,
   ) {}
 
   // GET /impound-processes/:id/parties — papéis + pessoa; máscara no servidor sem parties:read_personal (D5).
@@ -97,8 +112,37 @@ export class ProcessPartyService {
   // cadastro inline; documento válido já conhecido REUTILIZA a pessoa sem modificá-la (RN-PP-039: pagador nunca
   // altera o proprietário). ATTORNEY exige procuração. Papel ativo duplicado → 409 (correção = encerrar + registrar).
   async register(actor: PartyActor, processId: string, body: Raw): Promise<ProcessPartyEntry> {
+    return this.withRegistration(actor, processId, (id, repositories) =>
+      this.registerInScope(actor, id, body, repositories),
+    );
+  }
+
+  registerResponse(actor: PartyActor, processId: string, body: Raw) {
+    return this.withRegistration(actor, processId, (id, repositories) =>
+      repositories.partyService.writeResponse(actor, `process-party:register:${id}`, body, async (_service, payload) => {
+        const entry = await this.registerInScope(actor, id, payload, repositories);
+        return (personal) => toProcessPartyDto(entry, personal);
+      }),
+    );
+  }
+
+  private async withRegistration<T>(
+    actor: PartyActor,
+    processId: string,
+    write: (id: string, repositories: RegistrationRepositories) => Promise<T>,
+  ): Promise<T> {
     const normalizedId = uuid(processId, "processId");
     await this.assertProcessInScope(actor, normalizedId); // segrecorte:F04b:register predicate
+    if (this.runRegistration) return this.runRegistration(actor.tenantId, (repositories) => write(normalizedId, repositories));
+    return write(normalizedId, { roles: this.roles, partyService: this.partyService, parties: this.parties });
+  }
+
+  private async registerInScope(
+    actor: PartyActor,
+    normalizedId: string,
+    body: Raw,
+    { roles, partyService, parties }: RegistrationRepositories,
+  ): Promise<ProcessPartyEntry> {
     const role = parseRole(body.role);
     const source = optional(body.source, "source") ?? "operator";
     const procuracaoReference = optional(body.procuracao_reference ?? body.procuracaoReference, "procuracao_reference");
@@ -108,8 +152,9 @@ export class ProcessPartyService {
     const linkedId = optional(body.party_id ?? body.partyId, "party_id");
     let party: Party;
     let snapshot: PartyRoleSnapshot;
+    let recordedWithCreate = false;
     if (linkedId) {
-      party = await this.partyService.get(actor, uuid(linkedId, "party_id"));
+      party = await partyService.get(actor, uuid(linkedId, "party_id"));
       if (!party.isActive) {
         throw new PartyError(409, "PARTY_INACTIVE", "party_inactive", "An inactive person cannot take a role in a process.");
       }
@@ -133,19 +178,24 @@ export class ProcessPartyService {
       // Reutiliza a pessoa do mesmo documento na MESMA organização, sem alterar nada do cadastro existente.
       // A igualdade é de TIPO DE DOCUMENTO (retrato), não despacho por `type` de ação: comparar pelo campo do
       // retrato evita o falso positivo do censo 07c (analisarTipos trata todo `X.type` como discriminador de lote).
-      const existing = doc.key ? (await this.partyService.list(actor, { document: doc.key })).find((p) => p.documentType === snapshot.documentType) : undefined;
+      const existing = doc.key ? (await partyService.list(actor, { document: doc.key })).find((p) => p.documentType === snapshot.documentType) : undefined;
       // F12: o proprietário é quem será notificado; só quem NASCE aqui precisa do endereço (pessoa já cadastrada segue).
       if (!existing && role === "OWNER") assertNotifiableAddress(contacts(body.contacts));
-      party = existing ?? (await this.partyService.create(actor, { ...body, kind: body.kind ?? "PERSON" }));
+      if (existing) {
+        party = existing;
+      } else {
+        party = await partyService.create(actor, { ...body, kind: body.kind ?? "PERSON" }, "process_party_register");
+        recordedWithCreate = true;
+      }
     }
-    const active = await this.roles.findActiveByParty(actor.tenantId, normalizedId, party.id);
+    const active = await roles.findActiveByParty(actor.tenantId, normalizedId, party.id);
     if (active.some((r) => r.role === role)) {
       throw new PartyError(409, "PARTY_ROLE_CONFLICT", "role_already_active", "This person already has that active role in this process.");
     }
-    const row = await this.roles.create({ tenantId: actor.tenantId, processId: normalizedId, partyId: party.id, role, snapshot, source, actorId: actor.userId });
-    if (actor.permissions.includes("parties:read_personal")) {
-      await this.parties.logAccess({ tenantId: actor.tenantId, partyId: party.id, actorId: actor.userId, fieldClass: "PERSONAL_DATA", purpose: "process_party_register" });
+    if (!recordedWithCreate && actor.permissions.includes("parties:read_personal")) {
+      await parties.logAccess({ tenantId: actor.tenantId, partyId: party.id, actorId: actor.userId, fieldClass: "PERSONAL_DATA", purpose: "process_party_register" });
     }
+    const row = await roles.create({ tenantId: actor.tenantId, processId: normalizedId, partyId: party.id, role, snapshot, source, actorId: actor.userId });
     return { role: row, party };
   }
 
@@ -272,12 +322,29 @@ export async function createDefaultProcessPartyService(): Promise<ProcessPartySe
 }
 
 export async function buildPrismaProcessPartyService(client: import("@prisma/client").PrismaClient): Promise<ProcessPartyService> {
-  const [{ RlsPrismaProcessPartyRoleRepository }, { RlsPrismaPartyRepository }, { PartyService }, { RlsPrismaImpoundRepository }, { RlsUserAccessScopeRepository }] = await Promise.all([
+  const [{ PrismaProcessPartyRoleRepository, RlsPrismaProcessPartyRoleRepository }, { PrismaPartyRepository, RlsPrismaPartyRepository }, { PartyService }, { RlsPrismaImpoundRepository }, { RlsUserAccessScopeRepository }] = await Promise.all([
     import("./process-party-prisma.repository.js"), import("./party-prisma.repository.js"), import("./party.service.js"),
     import("../impound/impound-prisma.repository.js"), import("../core-saas/repositories/user-access-scope.repository.js"),
   ]);
   const scopeReader: UserAccessScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F04b wire
   const impound = new RlsPrismaImpoundRepository(client);
   const parties = new RlsPrismaPartyRepository(client);
-  return new ProcessPartyService(new RlsPrismaProcessPartyRoleRepository(client), new PartyService(parties), parties, impound, scopeReader, new ImpoundService(impound, undefined, scopeReader));
+  const runRegistration: RunRegistration = (tenantId, register) =>
+    withTenantRls(client, tenantId, (tx) => {
+      const parties = new PrismaPartyRepository(tx);
+      return register({
+        roles: new PrismaProcessPartyRoleRepository(tx),
+        partyService: new PartyService(parties, new PrismaPartyWriteReceipts(tx).run),
+        parties,
+      });
+    }, { isolationLevel: "ReadCommitted" });
+  return new ProcessPartyService(
+    new RlsPrismaProcessPartyRoleRepository(client),
+    new PartyService(parties),
+    parties,
+    impound,
+    scopeReader,
+    new ImpoundService(impound, undefined, scopeReader),
+    runRegistration,
+  );
 }

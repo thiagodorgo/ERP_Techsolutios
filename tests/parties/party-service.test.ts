@@ -21,7 +21,7 @@ test("Associação de pessoa jurídica exige autorização de escrita na filial"
   const target = { type: "BRANCH", id: randomUUID() } as const;
   const repository = new InMemoryPartyRepository();
   let mayWrite = false;
-  const service = new PartyService(repository, async (viewer, branchId) => {
+  const service = new PartyService(repository, undefined, undefined, async (viewer, branchId) => {
     assert.equal(viewer, a);
     assert.equal(branchId, target.id);
     if (!mayWrite) throw new BranchError(404, "BRANCH_NOT_FOUND", "not_found", "Branch was not found.");

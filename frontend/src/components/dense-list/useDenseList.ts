@@ -26,21 +26,21 @@ export type UseDenseListOptions<T> = {
   readonly pageSizeOptions?: readonly number[];
 };
 
-// Estado da lista denso: busca/situação/ordenação/página lidos e escritos na URL
-// (useSearchParams) para sobreviver à navegação de volta. Ordenação e paginação
-// são client-side sobre a janela carregada (ver DENSE_LIST_FETCH_LIMIT).
-export function useDenseList<T>(options: UseDenseListOptions<T>) {
-  const { items, columns, filter } = options;
-  const [searchParams, setSearchParams] = useSearchParams();
+type DenseListControlsOptions = Pick<UseDenseListOptions<never>, "defaultSort" | "defaultPageSize" | "pageSizeOptions"> & {
+  readonly sortableKeys: readonly string[];
+};
 
-  const sortableKeys = useMemo(() => columns.filter((col) => col.sortable).map((col) => col.key).join("|"), [columns]);
+// Os controles de URL são os mesmos para listas locais e listas paginadas no servidor.
+export function useDenseListControls(options: DenseListControlsOptions) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { sortableKeys } = options;
 
   // "Itens por página" de Minhas configurações; o que a tela pedir continua mandando.
   const preferredPageSize = usePreferredPageSize();
 
   const config = useMemo<DenseListConfig>(
     () => ({
-      sortableKeys: sortableKeys ? sortableKeys.split("|") : [],
+      sortableKeys,
       defaultSort: options.defaultSort ?? null,
       defaultPageSize: options.defaultPageSize ?? preferredPageSize ?? DEFAULT_PAGE_SIZE,
       pageSizeOptions: options.pageSizeOptions ? [...options.pageSizeOptions] : [...PAGE_SIZE_OPTIONS],
@@ -75,6 +75,22 @@ export function useDenseList<T>(options: UseDenseListOptions<T>) {
     [state.sort, update],
   );
 
+  const searchAcrossStatuses = useCallback((search: string) => update({ search, status: "all", page: 1 }), [update]);
+
+  return {
+    ...state,
+    pageSizeOptions: config.pageSizeOptions,
+    hasActiveFilters: state.search.trim().length > 0 || state.status !== "all",
+    setSearch, setStatus, setPage, setPageSize, toggleSort,
+    searchAcrossStatuses,
+  };
+}
+
+export function useDenseList<T>(options: UseDenseListOptions<T>) {
+  const { items, columns, filter } = options;
+  const keyList = useMemo(() => columns.filter((col) => col.sortable).map((col) => col.key).join("|"), [columns]);
+  const sortableKeys = useMemo(() => keyList ? keyList.split("|") : [], [keyList]);
+  const state = useDenseListControls({ sortableKeys, defaultSort: options.defaultSort, defaultPageSize: options.defaultPageSize, pageSizeOptions: options.pageSizeOptions });
   const filtered = useMemo(
     () => filter(items, { search: state.search, isActive: state.status }),
     [filter, items, state.search, state.status],
@@ -82,25 +98,14 @@ export function useDenseList<T>(options: UseDenseListOptions<T>) {
   const sorted = useMemo(() => sortItems(filtered, columns, state.sort), [filtered, columns, state.sort]);
   const pageResult = useMemo(() => paginate(sorted, state.page, state.pageSize), [sorted, state.page, state.pageSize]);
 
-  const hasActiveFilters = state.search.trim().length > 0 || state.status !== "all";
-
   return {
-    search: state.search,
-    status: state.status,
-    sort: state.sort,
+    ...state,
     page: pageResult.page,
     pageSize: state.pageSize,
-    pageSizeOptions: config.pageSizeOptions,
     visibleItems: pageResult.slice,
     total: pageResult.total,
     totalPages: pageResult.totalPages,
     pageStart: pageResult.pageStart,
     pageEnd: pageResult.pageEnd,
-    hasActiveFilters,
-    setSearch,
-    setStatus,
-    setPage,
-    setPageSize,
-    toggleSort,
   };
 }

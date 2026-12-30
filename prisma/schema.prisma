@@ -575,6 +575,7 @@ model User {
   mobile_action_receipts_actor     MobileActionReceipt[]      @relation("MobileActionReceiptActor")
   mobile_evidences_actor           MobileEvidence[]           @relation("MobileEvidenceActor")
   tow_intake_action_receipts_actor TowIntakeActionReceipt[]   @relation("TowIntakeActionReceiptActor")
+  party_write_receipts             PartyWriteReceipt[]
   party_bank_accounts_proposed     PartyBankAccount[]         @relation("PartyBankAccountProposedBy")
   party_bank_accounts_confirmed    PartyBankAccount[]         @relation("PartyBankAccountConfirmedBy")
   party_bank_account_events_actor  PartyBankAccountEvent[]    @relation("PartyBankAccountEventActor")
@@ -6270,6 +6271,19 @@ model PartyMergeEvent {
 }
 
 // Auditoria minimizada: registra quem abriu e a classe do dado, nunca o valor pessoal.
+model PartyWriteReceipt {
+  tenant_id        String   @db.Uuid
+  actor_user_id    String   @db.Uuid
+  client_action_id String
+  payload_hash     String
+  response         Json?
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+  actor            User     @relation(fields: [tenant_id, actor_user_id], references: [tenant_id, id], onDelete: Cascade, map: "party_write_receipts_actor_fkey")
+
+  @@id([tenant_id, actor_user_id, client_action_id])
+  @@map("party_write_receipts")
+}
+
 model PartyDataAccessLog {
   id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id   String   @db.Uuid

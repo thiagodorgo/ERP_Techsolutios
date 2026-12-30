@@ -1,5 +1,5 @@
 import { AlertTriangle, FileQuestion, MapPinOff, Plus, UserSearch, Users, Workflow } from "lucide-react";
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
@@ -8,6 +8,7 @@ import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, State
 import { Alert, Button, Card, Input, Modal, SearchBar, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { newClientActionId } from "../../../finance/entries/useFinanceActions";
 import { PartyFormModal } from "../components/PartyFormModal";
 import { DuplicadasPage } from "./DuplicadasPage";
 import { listPartyDuplicates, readPartyPersonal, readPartyRegistryPreference, savePartyRegistryPreference, updateParty } from "../parties.service";
@@ -33,7 +34,21 @@ function remember(nextKind:string,nextFilter:PartyRegistryFilter,nextSize=pageSi
 function chooseFilter(next:PartyRegistryFilter){setFilter(current=>current===next?"all":next);setPage(1);remember(kind,filter===next?"all":next);}
 function chooseKind(next:string){setKind(next);setPage(1);remember(next,filter);}
 async function reveal(row:PartyRegistryRow,purpose:string){try{const party=await readPartyPersonal(context,row.party.id,purpose);setFull(current=>({...current,[party.id]:party}));setPurposeFor(null);}catch{setActionError("Não foi possível abrir os dados completos. Verifique a finalidade e tente novamente.");}}
-async function toggleActive(row:PartyRegistryRow){if(!window.confirm(`${row.party.isActive?"Inativar":"Reativar"} ${row.party.displayName}?`))return;try{await updateParty(context,row.party.id,{is_active:!row.party.isActive});await refresh();}catch{setActionError("Não foi possível alterar a situação da pessoa.");}}
+const statusAttempts = useRef(new Map<string, string>());
+async function toggleActive(row: PartyRegistryRow) {
+  if (!window.confirm(`${row.party.isActive ? "Inativar" : "Reativar"} ${row.party.displayName}?`)) return;
+  const attempt = `${row.party.id}:${!row.party.isActive}`;
+  const clientActionId = statusAttempts.current.get(attempt) ?? newClientActionId();
+  statusAttempts.current.set(attempt, clientActionId);
+  try {
+    await updateParty(context, row.party.id, { is_active: !row.party.isActive, client_action_id: clientActionId });
+    statusAttempts.current.delete(attempt);
+    setActionError(null);
+    await refresh();
+  } catch {
+    setActionError("Não foi possível alterar a situação da pessoa.");
+  }
+}
 const columns:readonly DenseColumn<PartyRegistryRow>[]=[{key:"name",header:"Nome / Razão social",render:row=><><strong>{row.party.displayName}</strong>{hasContact(row.party)?null:<span title="Falta: telefone ou e-mail" style={{marginLeft:"var(--space-8)"}}><StatusPill label="Falta completar" bg="var(--ps-aviso-fundo)" fg="var(--ps-aviso)" sm/></span>}</>},{key:"document",header:"Documento",render:row=>row.party.document??"Sem documento"},{key:"kinds",header:"Espécies",render:row=>row.party.kinds.length?row.party.kinds.map(value=>kindLabel[value]??value).join(" · "):"Só em processos"},{key:"city",header:"Cidade / UF",render:row=>locationOf(row.party)},{key:"processes",header:"Processos",tabular:true,render:row=>String(row.processCount)},{key:"status",header:"Situação",render:row=><StatusPill label={row.party.isActive?"Ativa":"Inativa"} bg={row.party.isActive?"var(--ps-ok-fundo)":"var(--surface-panel-muted)"} fg={row.party.isActive?"var(--ps-ok)":"var(--text-secondary)"} sm/>}];
 const canRead=can("parties:read")&&!refused;
 // Sem leitura boa nenhuma: erro. Com leitura boa e falha depois: dados desatualizados.

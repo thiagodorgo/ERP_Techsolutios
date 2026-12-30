@@ -33,6 +33,7 @@ export function toCustomerListDto(result: ListCustomersResult) {
       isActive: customer.isActive,
       createdAt: customer.createdAt.toISOString(),
     })),
+    ...(result.summary ? { summary: result.summary } : {}),
     pagination: {
       limit: result.limit,
       offset: result.offset,

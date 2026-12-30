@@ -14,6 +14,7 @@ import {
 } from "./logic";
 import {
   collectPaletteItems,
+  eligiblePaletteSources,
   getPaletteSources,
   getServerPaletteSources,
   searchPaletteItems,
@@ -35,6 +36,7 @@ export function CommandPaletteView({
   inputRef,
   panelRef,
   repeated,
+  searchStatus,
   onQueryChange,
   onKeyDown,
   onSelect,
@@ -47,6 +49,7 @@ export function CommandPaletteView({
   panelRef?: RefObject<HTMLDivElement | null>;
   /** Nomes que se repetem entre os destinos da pessoa: só eles mostram o módulo embaixo. */
   repeated?: ReadonlySet<string>;
+  searchStatus?: "loading" | "failed" | undefined;
   onQueryChange: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
   onSelect: (destination: CommandDestination) => void;
@@ -73,6 +76,9 @@ export function CommandPaletteView({
         </div>
 
         <div className="command-palette__popup">
+          {searchStatus === "failed" ? (
+            <p className="command-palette__empty" role="alert">Não foi possível pesquisar os itens desta tela. Tente novamente.</p>
+          ) : null}
           {results.length > 0 ? (
             <ul className="command-palette__list" id={LIST_ID} role="listbox" aria-label="Destinos">
               {results.map((destination, index) => (
@@ -148,10 +154,10 @@ export function CommandPalette({
   // A lista visível acompanha a inscrição atual de cada fonte, sem esperar outra consulta.
   const current = found?.query === query && found.context === activeContext ? found.bySource : null;
   const { items, failed } = useMemo(() => collectPaletteItems(current, registered), [current, registered]);
-  const loading = query.trim().length >= 2 && [...registered].some((source) => !current?.has(source));
+  const loading = eligiblePaletteSources(query, registered).some((source) => !current?.has(source));
   const searchState = failed ? "failed" : loading ? "loading" : "idle";
   useEffect(() => {
-    if (!open || registered.size === 0 || query.trim().length < 2) return;
+    if (!open || eligiblePaletteSources(query, registered).length === 0) return;
     let active = true;
     const timer = setTimeout(() => {
       void searchPaletteItems(query, registered).then((bySource) => {
@@ -175,6 +181,7 @@ export function CommandPalette({
   useEffect(() => {
     if (!open) return;
     setQuery("");
+    setFound(null);
     setActiveIndex(0);
     const id = requestAnimationFrame(() => inputRef.current?.focus());
     return () => cancelAnimationFrame(id);

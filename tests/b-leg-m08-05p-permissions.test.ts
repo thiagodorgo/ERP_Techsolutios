@@ -549,6 +549,108 @@ test("T-C14: cadastro no processo registra resposta completa e o negativo sinté
   resetPartyRuntimeForTests(); resetImpoundRuntimeForTests(); resetProcessPartyRuntimeForTests();
 });
 
+test("T-FPARTES-R8 e R5/R6: vínculo e escrita de pessoa exigem registro da resposta completa", async (context) => {
+  await context.test("R8: falha da trilha impede o vínculo e permite repetir o cadastro", async (subtest) => {
+    resetPartyRuntimeForTests();
+    resetImpoundRuntimeForTests();
+    resetProcessPartyRuntimeForTests();
+    const repository = getMemoryPartyRepositoryForTests();
+    const tenantId = randomUUID();
+    const manager = actor(tenantId, "manager");
+    const person = await seed(repository, tenantId, "Pessoa R8");
+    const process = await getMemoryImpoundRepositoryForTests().openFromRemovalAtomic({
+      tenantId, serviceOrderId: randomUUID(), profileId: randomUUID(), originAuthority: "Autoridade",
+      unidentifiedReason: "Vistoria", completedAt: new Date(), actorId: manager.userId,
+    });
+    const append = repository.accesses.push;
+    const restoreAudit = () => { repository.accesses.push = append; };
+    subtest.after(restoreAudit);
+    repository.accesses.push = () => { throw new Error("access log unavailable"); };
+    const service = createMemoryProcessPartyService();
+    const body = { role: "OWNER", party_id: person.id };
+
+    await assert.rejects(service.register(manager, process.id, body), { code: "PARTY_ACCESS_LOG_FAILED" });
+    assert.equal((await getMemoryProcessPartyRoleRepositoryForTests().listByProcess(tenantId, process.id)).length, 0);
+    await assert.rejects(service.register(manager, process.id, {
+      role: "PAYER", display_name: "Pessoa nova de R8", document_type: "NONE",
+      document_absence_reason: "Não apresentado",
+      contacts: [{ kind: "PHONE", phone: "11999990000", source: "operator" }],
+    }), { code: "PARTY_ACCESS_LOG_FAILED" });
+    assert.deepEqual((await repository.list({ tenantId })).map(({ id }) => id), [person.id]);
+    restoreAudit();
+
+    const result = await service.register(manager, process.id, body);
+    assert.equal(result.party.id, person.id);
+    assert.deepEqual(repository.accesses.map(({ partyId, actorId, purpose }) => [partyId, actorId, purpose]),
+      [[person.id, manager.userId, "process_party_register"]]);
+  });
+
+  await context.test("R5/R6: erro da trilha mantém o cadastro anterior e oculta os dados", async (subtest) => {
+    resetPartyRuntimeForTests();
+    const repository = getMemoryPartyRepositoryForTests();
+    const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+    const tenant = core.createTenant({ name: "Organização R5/R6", modules: ["customers"] });
+    const admin = core.createUser({ tenantId: tenant.id, name: "Administração", email: "r5r6@example.invalid", roles: ["tenant_admin"] });
+    const person = await seed(repository, tenant.id, "Cadastro anterior");
+    const server: Server = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/parties`;
+    const headers = { "x-tenant-id": tenant.id, "x-user-id": admin.id, "x-role": "tenant_admin", "content-type": "application/json" };
+    const create = () => fetch(base, {
+      method: "POST", headers, body: JSON.stringify({
+        kind: "PERSON", display_name: "Pessoa criada", document_type: "NONE", document_absence_reason: "Não apresentado",
+        contacts: [{ kind: "PHONE", phone: "11999990000", source: "operator" }],
+      }),
+    });
+    const update = () => fetch(`${base}/${person.id}`, {
+      method: "PATCH", headers, body: JSON.stringify({ display_name: "Cadastro corrigido" }),
+    });
+    const append = repository.accesses.push;
+    const restoreAudit = () => { repository.accesses.push = append; };
+    subtest.after(restoreAudit);
+    repository.accesses.push = () => { throw new Error("access log unavailable"); };
+    try {
+      const responses = [await create(), await update()];
+      assert.deepEqual(responses.map(({ status }) => status), [500, 500]);
+      for (const response of responses) {
+        const payload = await response.text();
+        assert.doesNotMatch(payload, /Pessoa criada|Cadastro corrigido|access log unavailable/);
+        assert.equal(JSON.parse(payload).error.reason, "personal_access_not_recorded");
+      }
+      assert.deepEqual((await repository.list({ tenantId: tenant.id })).map(({ displayName }) => displayName), ["Cadastro anterior"]);
+      restoreAudit();
+
+      const created = await create();
+      assert.equal(created.status, 201);
+      const createdParty = (await created.json()).data;
+      assert.equal(createdParty.displayName, "Pessoa criada");
+      const updated = await update();
+      assert.equal(updated.status, 200);
+      assert.equal((await updated.json()).data.displayName, "Cadastro corrigido");
+      assert.deepEqual(repository.accesses.map(({ partyId, actorId, purpose }) => [partyId, actorId, purpose]), [
+        [createdParty.id, admin.id, "party_create"], [person.id, admin.id, "party_update"],
+      ]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      resetPartyRuntimeForTests();
+    }
+  });
+
+  await context.test("R5/R6: sem permissão para ver dados pessoais, a escrita não registra abertura", async () => {
+    const repository = new InMemoryPartyRepository();
+    const service = new PartyService(repository);
+    const manager = actor(randomUUID(), "manager");
+    const ordinary = { ...manager, permissions: manager.permissions.filter((permission) => permission !== "parties:read_personal") };
+    const body = {
+      kind: "PERSON", display_name: "Cadastro comum", document_type: "NONE", document_absence_reason: "Não apresentado",
+      contacts: [{ kind: "PHONE", phone: "11999990000", source: "operator" }],
+    };
+    const person = await service.create(ordinary, body, "party_create");
+    await service.update(ordinary, person.id, { display_name: "Cadastro editado" }, true);
+    assert.deepEqual(repository.accesses, []);
+  });
+});
+
 test("T-C15: falha no registro impede lista e detalhe de devolver dado pessoal", async () => {
   const target = new InMemoryPartyRepository();
   const tenantId = randomUUID();

@@ -3,7 +3,7 @@ import { useState } from "react";
 
 import { CepField, useCepFill } from "../../../../components/patterns/CepField";
 import { Alert, Button, Checkbox, Input, Modal } from "../../../../components/ui";
-import { normalizeDigits } from "../../../../lib/mascaras-br";
+import { formatPhoneBr, normalizeDigits } from "../../../../lib/mascaras-br";
 import { changedFields } from "../../../../services/api/changedFields";
 import { validateCustomer } from "../customers.adapter";
 import { createCustomer, updateCustomer } from "../customers.service";
@@ -46,7 +46,8 @@ export function CustomerFormModal({
   const isEdit = Boolean(customer);
   const [name, setName] = useState(customer?.name ?? "");
   const [documentValue, setDocumentValue] = useState(customer?.document ?? "");
-  const [phone, setPhone] = useState(customer?.phone ?? "");
+  const initialPhone = formatPhoneBr(customer?.phone);
+  const [phone, setPhone] = useState(initialPhone);
   const [email, setEmail] = useState(customer?.email ?? "");
   const [address, setAddress] = useState(customer?.address ?? "");
   const cepFill = useCepFill();
@@ -63,7 +64,7 @@ export function CustomerFormModal({
     return {
       name: name.trim(),
       document: documentValue.trim() || undefined,
-      phone: phone.trim() || undefined,
+      phone: phone.trim() === initialPhone ? customer?.phone?.trim() || undefined : phone.trim() || undefined,
       email: email.trim() || undefined,
       address: address.trim() || undefined,
       city: city.trim() || undefined,
@@ -236,13 +237,13 @@ function Field({
         maxLength={maxLength}
         inputMode={inputMode}
         autoComplete={autoComplete}
-        helper={helper}
         required={required}
         aria-required={required || undefined}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `${id}-error` : undefined}
+        aria-describedby={[helper ? `${id}-helper` : undefined, error ? `${id}-error` : undefined].filter(Boolean).join(" ") || undefined}
         onChange={(event) => onChange(event.target.value)}
       />
+      {helper ? <small id={`${id}-helper`} style={{ color: "var(--text-secondary)", fontWeight: "normal" }}>{helper}</small> : null}
       {error ? (
         <small className="form-error" id={`${id}-error`}>
           {error}

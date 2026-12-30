@@ -5,14 +5,16 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test, { after } from "node:test";
 
+import type { PrismaClient } from "@prisma/client";
 import express from "express";
 
 import { createPrismaClient } from "../../src/database/pg-connection.js";
 import { RlsPrismaPartyRepository } from "../../src/modules/parties/party-prisma.repository.js";
 import { PartyService } from "../../src/modules/parties/party.service.js";
 import { RlsPrismaProcessPartyRoleRepository } from "../../src/modules/parties/process-party-prisma.repository.js";
+import { PartyAccessLogError } from "../../src/modules/parties/party.types.js";
 import { createProcessPartyRouter } from "../../src/modules/parties/process-party.routes.js";
-import { ProcessPartyService } from "../../src/modules/parties/process-party.service.js";
+import { buildPrismaProcessPartyService, ProcessPartyService } from "../../src/modules/parties/process-party.service.js";
 import { RlsPrismaImpoundRepository } from "../../src/modules/impound/impound-prisma.repository.js";
 import { RlsUserAccessScopeRepository } from "../../src/modules/core-saas/repositories/user-access-scope.repository.js";
 import { createEphemeralRole, type EphemeralRole } from "../helpers/auth-identity-fixture.js";
@@ -257,6 +259,130 @@ if (!connectionString) {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("server address unavailable");
     base = `http://127.0.0.1:${address.port}/api/v1`;
+  });
+
+  test("T-FPARTES-R8-DB: falha no registro de acesso desfaz pessoa e vínculo criados no processo", async () => {
+    const org = await seedOrg("auditoria");
+    const actor = {
+      tenantId: org.tenant, userId: org.userFull, roles: ["manager"] as const,
+      permissions: ["impound:update", "parties:read_personal"] as const,
+    };
+    const appClient = appRole().client;
+    const unavailableAudit = appClient.$extends({
+      query: {
+        partyDataAccessLog: {
+          create: ({ args, query }) => query({ ...args, data: { ...args.data, purpose: "" } }),
+        },
+      },
+    });
+    const broken = await buildPrismaProcessPartyService(unavailableAudit as unknown as PrismaClient);
+    const normal = await buildPrismaProcessPartyService(appClient);
+    const body = {
+      role: "PAYER", display_name: "Pessoa do registro", document_type: "NONE",
+      document_absence_reason: "Não apresentado",
+      contacts: [{ kind: "PHONE", phone: "11999990000", source: "operator" }],
+    };
+    await assert.rejects(broken.register(actor, org.process2, body), (error: unknown) =>
+      error instanceof PartyAccessLogError && /party_data_access_logs_required_chk/.test(String(error.cause)),
+    );
+
+    const people = new RlsPrismaPartyRepository(appClient);
+    const roles = new RlsPrismaProcessPartyRoleRepository(appClient);
+    assert.equal((await people.list({ tenantId: org.tenant, search: body.display_name })).length, 0);
+    assert.equal((await roles.findActiveByRole(org.tenant, org.process2, "PAYER")).length, 0);
+
+    const result = await normal.register(actor, org.process2, body);
+    const logs = await q<{ actor_id: string; purpose: string }>(
+      `SELECT actor_id::text, purpose FROM party_data_access_logs WHERE tenant_id = $1::uuid AND party_id = $2::uuid`,
+      org.tenant, result.party.id,
+    );
+    assert.deepEqual(logs, [{ actor_id: org.userFull, purpose: "process_party_register" }]);
+    assert.equal((await roles.findActiveByRole(org.tenant, org.process2, "PAYER"))[0]?.partyId, result.party.id);
+  });
+
+  test("T-FPARTESB-SIMULTANEOS-DB: rota confirma o mesmo vínculo e desfaz o recibo se a trilha falhar", async () => {
+    const org = await seedOrg("replay");
+    const appClient = appRole().client;
+    const broken = appClient.$extends({
+      query: { partyDataAccessLog: { create: ({ args, query }) => query({ ...args, data: { ...args.data, purpose: "" } }) } },
+    });
+    const previousService = service;
+    const previousPermissions = currentPermissions;
+    const body = {
+      role: "PAYER", display_name: "Pessoa da repetição", document_type: "NONE",
+      document_absence_reason: "Não apresentado", client_action_id: randomUUID(),
+      contacts: [{ kind: "PHONE", phone: "11999990000", source: "operator" }],
+    };
+    const send = async (payload: object) => {
+      const response = await fetch(`${base}/impound-processes/${org.process2}/parties`, {
+        method: "POST", headers: requestHeaders(org, org.userFull), body: JSON.stringify(payload),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    const parties = new RlsPrismaPartyRepository(appClient);
+    const roles = new RlsPrismaProcessPartyRoleRepository(appClient);
+    try {
+      currentPermissions = ["impound:update", "parties:read_personal"];
+      service = await buildPrismaProcessPartyService(broken as unknown as PrismaClient);
+      assert.equal((await send(body)).status, 500);
+      assert.equal((await parties.list({ tenantId: org.tenant, search: body.display_name })).length, 0);
+      assert.equal((await roles.findActiveByRole(org.tenant, org.process2, "PAYER")).length, 0);
+
+      service = await buildPrismaProcessPartyService(appClient);
+      const [first, second] = await Promise.all([send(body), send(body)]);
+      assert.equal(first.status, 201);
+      assert.deepEqual(first, second);
+      assert.equal((await send({ ...body, display_name: "Conteúdo diferente" })).status, 409);
+      assert.equal((await parties.list({ tenantId: org.tenant, search: body.display_name })).length, 1);
+      assert.equal((await roles.findActiveByRole(org.tenant, org.process2, "PAYER")).length, 1);
+      assert.deepEqual(await q<{ purpose: string }>(
+        "SELECT purpose FROM party_data_access_logs WHERE tenant_id = $1::uuid AND party_id = $2::uuid",
+        org.tenant, first.body.data.partyId,
+      ), [{ purpose: "process_party_register" }]);
+    } finally {
+      service = previousService;
+      currentPermissions = previousPermissions;
+    }
+  });
+
+  test("T-FPARTESBB-RETRATO-DB: POST, reenvio e GET devolvem pessoa e retrato com máscara integral", async () => {
+    const org = await seedOrg("short-document");
+    const previousService = service;
+    const previousPermissions = currentPermissions;
+    const path = `/impound-processes/${org.process2}/parties`;
+    const headers = requestHeaders(org, org.userFull);
+    const body = {
+      role: "PAYER", display_name: "Pessoa de teste", document_type: "FOREIGN", document: "72",
+      documents: [{ type: "RG", value: "8", source: "operator" }],
+      contacts: [{ kind: "PHONE", phone: "239", source: "operator" }],
+      procuracao_reference: "27", client_action_id: randomUUID(),
+    };
+    const send = async () => {
+      const response = await fetch(base + path, { method: "POST", headers, body: JSON.stringify(body) });
+      return { status: response.status, body: await response.json() };
+    };
+    try {
+      currentPermissions = ["impound:read", "impound:update"];
+      service = await buildPrismaProcessPartyService(appRole().client);
+      const first = await send();
+      assert.equal(first.status, 201, JSON.stringify(first.body));
+      const { party, snapshot } = first.body.data;
+      for (const data of [party, snapshot]) {
+        assert.equal(data.document, "**");
+        assert.equal(data.documents[0]?.value, "*");
+        assert.equal(data.contacts[0]?.phone, "***");
+      }
+      assert.equal(snapshot.procuracaoReference, "**");
+      assert.deepEqual(await send(), first);
+      const listed = await getJson(path, headers);
+      assert.equal(listed.status, 200);
+      const entry = listed.body?.data?.find((row) => row.id === first.body.data.id);
+      assert.deepEqual(entry?.party, party);
+      assert.deepEqual(entry?.snapshot, snapshot);
+    } finally {
+      service = previousService;
+      currentPermissions = previousPermissions;
+    }
   });
 
   test("insights: contagem escopada por tenant/pátio, histórico NULL e média real", async () => {
