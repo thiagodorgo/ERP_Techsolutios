@@ -111,11 +111,11 @@ if (!connectionString) {
     return processId;
   }
 
-  async function eventWith(org: Org, processId: string): Promise<string> {
+  async function eventWith(org: Org, processId: string, auctionOn: string): Promise<string> {
     const { admin } = await mounted();
     const [event] = await admin.$queryRaw<Array<{ id: string }>>`
       INSERT INTO auction_events (tenant_id, name, auction_on, status, version, client_action_id, created_by, updated_by)
-      VALUES (${org.tenantId}::uuid, 'Leilão Sintético', ${localDateStr(new Date(), "America/Sao_Paulo")}::date, 'DRAFT', 1, gen_random_uuid(), ${org.userId}::uuid, ${org.userId}::uuid) RETURNING id`;
+      VALUES (${org.tenantId}::uuid, 'Leilão Sintético', ${auctionOn}::date, 'DRAFT', 1, gen_random_uuid(), ${org.userId}::uuid, ${org.userId}::uuid) RETURNING id`;
     await admin.$executeRaw`
       INSERT INTO auction_lots (tenant_id, event_id, process_id, status, created_by, updated_by)
       VALUES (${org.tenantId}::uuid, ${event!.id}::uuid, ${processId}::uuid, 'PLANNED', ${org.userId}::uuid, ${org.userId}::uuid)`;
@@ -138,9 +138,10 @@ if (!connectionString) {
     assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
     const org = await newOrg("leilao-valor", yardExtra);
     const processId = await lottedProcess(org);
-    const eventId = await eventWith(org, processId);
+    const auctionOn = localDateStr(new Date(), "America/Sao_Paulo");
+    const eventId = await eventWith(org, processId, auctionOn);
     const base = `/impound-processes/${processId}/auction`;
-    const line = { process_id: processId, outcome: "SOLD", round_number: 1, auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sold_amount: "87612.34", winner_ref: WINNER, sale_note_reference: "NF-SINTETICA-1" };
+    const line = { process_id: processId, outcome: "SOLD", round_number: 1, auction_on: auctionOn, sold_amount: "87612.34", winner_ref: WINNER, sale_note_reference: "NF-SINTETICA-1" };
 
     // 1. Resultado do evento: executa, grava e não recebe o valor, o tenant nem o arrematante cru.
     const recorded = await call(org, "legacy_yard_operator", "POST", `/auction-events/${eventId}/results`, { results: [line] });
