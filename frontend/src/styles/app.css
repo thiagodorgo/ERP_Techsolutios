@@ -9783,7 +9783,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .recepcao__arquivo { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); }
 .recepcao__rodape { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: var(--space-12); padding: var(--space-10) 0 0; border-top: 1px solid var(--border-subtle); background: var(--surface-panel); }
 .recepcao__pendencias { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: var(--space-6); min-width: 0; font-size: var(--text-sm); color: var(--text-secondary); }
-.recepcao__falta { min-height: 32px; max-width: 320px; padding: 0 var(--space-10); overflow: hidden; border: 1px solid var(--border-critical); border-radius: 999px; background: var(--surface-panel); color: var(--color-status-danger); font-size: var(--text-xs); font-weight: 700; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.recepcao__falta { min-height: 32px; max-width: 100%; padding: var(--space-4) var(--space-10); border: 1px solid var(--border-critical); border-radius: 999px; background: var(--surface-panel); color: var(--color-status-danger); font-size: var(--text-xs); font-weight: 700; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 .recepcao__gravacao { flex: none; font-size: var(--text-sm); font-weight: 700; color: var(--text-secondary); }
 .recepcao__gravacao.is-erro { color: var(--color-status-danger); }
 .recepcao__rodape .ui-button { flex: none; min-height: 44px; }
@@ -9795,8 +9795,13 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
   .recepcao__campos { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6) var(--space-10); }
 }
 @media (min-width: 821px) and (max-width: 1100px) {
-  .recepcao__rotulo { min-height: 20px; }
+  .recepcao { gap: var(--space-8); }
   .recepcao__colunas { grid-template-columns: minmax(0, 1fr) minmax(220px, 28%); }
+  .recepcao__campos { row-gap: var(--space-4); }
+  .recepcao__campo { gap: var(--space-2); }
+  .recepcao__rotulo { min-height: 0; }
+  .recepcao__rotulo label { font-size: var(--text-xs); }
+  .recepcao__campo .ui-input { min-height: 34px; padding-block: var(--space-4); }
 }
 @media (max-width: 820px) {
   .recepcao__resumo, .recepcao__colunas { grid-template-columns: minmax(0, 1fr); }
