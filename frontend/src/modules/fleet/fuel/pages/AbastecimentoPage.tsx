@@ -467,7 +467,7 @@ export function AbastecimentoPage() {
         </Card>
       </div>
 
-      <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
         {kpiCards.map((card) => {
           const pressed = card.kind === null ? listFilter === null : listFilter?.kind === card.kind;
           const marked = pressed && card.kind !== null;
@@ -477,7 +477,7 @@ export function AbastecimentoPage() {
               icon={card.icon}
               iconBg={card.iconBg}
               iconColor={card.iconColor}
-              value={noData ? "—" : card.value}
+              value={<span style={{ fontSize: "clamp(var(--text-lg), 2vw, 1em)", overflowWrap: "anywhere" }}>{noData ? "—" : card.value}</span>}
               label={card.label}
               hint={noData ? "sem dado agora" : truncated ? `nos primeiros ${items.length}` : card.hint}
               pressed={pressed}
