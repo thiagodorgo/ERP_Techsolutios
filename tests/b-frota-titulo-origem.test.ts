@@ -48,18 +48,18 @@ function seed(tenantId: string, overrides: Partial<CreateFinancialTitleInput> = 
   });
 }
 
-test("lista comum filtra as quatro origens da Frota antes do offset e mantém a resposta sem filtro", async () => {
+test("lista comum filtra as cinco origens da Frota antes do offset e mantém a resposta sem filtro", async () => {
   const context = actor();
   const service = createMemoryFinancialTitleService();
   const fleet = await Promise.all(fleetSources.map((sourceType) => seed(context.tenantId, { sourceType })));
   const other = await seed(context.tenantId, { sourceType: "other_source" });
   const manual = await seed(context.tenantId);
 
-  const pages = await Promise.all([0, 2, 4].map((offset) =>
+  const pages = await Promise.all([0, 2, 4, 6].map((offset) =>
     service.list(context, { source_group: "fleet", limit: "2", offset: String(offset) }),
   ));
   assert.deepEqual(pages.map(({ total, limit, offset, items }) => [total, limit, offset, items.length]), [
-    [4, 2, 0, 2], [4, 2, 2, 2], [4, 2, 4, 0],
+    [5, 2, 0, 2], [5, 2, 2, 2], [5, 2, 4, 1], [5, 2, 6, 0],
   ]);
   assert.deepEqual(
     pages.flatMap(({ items }) => items.map(({ id }) => id)).sort(),
@@ -68,7 +68,7 @@ test("lista comum filtra as quatro origens da Frota antes do offset e mantém a 
 
   const unfiltered = await service.list(context, { limit: "10" });
   assert.deepEqual(Object.keys(unfiltered).sort(), ["items", "limit", "offset", "total"]);
-  assert.equal(unfiltered.total, 6);
+  assert.equal(unfiltered.total, 7);
   assert.deepEqual(unfiltered.items.map(({ id }) => id).sort(), [...fleet, other, manual].map(({ id }) => id).sort());
 
   const unknown = await service.list(context, { source_group: "unknown" });
