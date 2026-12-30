@@ -114,21 +114,12 @@
     "/finance/repasses": [
       "estilo-local"
     ],
-    "/operations/quotes": [
-      "estilo-local"
-    ],
     "/administrator/subscription": [
       "sem-acesso",
       "desatualizado",
       "vazio",
       "erro",
       "estado-antigo"
-    ],
-    "/work-orders": [
-      "estilo-local"
-    ],
-    "/work-orders/:workOrderId": [
-      "estilo-local"
     ],
     "/logistics": [
       "header-ausente",
@@ -151,10 +142,7 @@
     "/finance": 4,
     "/finance/cheques": 3,
     "/finance/fechamento": 1,
-    "/finance/repasses": 5,
-    "/operations/quotes": 26,
-    "/work-orders": 21,
-    "/work-orders/:workOrderId": 21
+    "/finance/repasses": 5
   },
   "biblioteca": []
 }

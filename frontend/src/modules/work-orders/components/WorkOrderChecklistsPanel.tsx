@@ -632,11 +632,11 @@ function MiniKpi({ icon, bg, color, value, label, pressed, onClick }: { readonly
   return (
     <button
       type="button"
-      className="pat-kpi pat-kpi--clickable"
+      className="pat-kpi pat-kpi--clickable ondas-workorderchecklistspanel-17"
       aria-pressed={pressed}
       aria-label={`${value} ${label} — filtrar`}
       onClick={onClick}
-      style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 14px", ...(pressed ? pressedRing : {}) }}
+      style={{ ...(pressed ? pressedRing : {}) }}
     >
       <span className="pat-kpi__tile" style={{ background: bg, color }}>
         {icon}
@@ -771,8 +771,8 @@ function AppPreview({ workOrder, collection, delivery, dispatched }: { readonly 
         </div>
         {item("Coleta", collection, "O guincheiro segue sem vistoria na retirada.")}
         {item("Entrega", delivery, "O app não mostra a etapa de entrega.")}
-        <div style={{ ...previewItem, ...(comparison ? {} : previewOff) }}>
-          <b style={{ ...previewTitle, ...(comparison ? {} : { color: "var(--tela-texto-4)" }) }}>Comparação do veículo · {comparison ? "ligada" : "desligada"}</b>
+        <div className="ondas-workorderchecklistspanel-18" style={{ ...(comparison ? {} : previewOff) }}>
+          <b className="ondas-workorderchecklistspanel-19" style={{ ...(comparison ? {} : { color: "var(--tela-texto-4)" }) }}>Comparação do veículo · {comparison ? "ligada" : "desligada"}</b>
           <span className="ondas-workorderchecklistspanel-9" >
             {comparison ? "Coleta e entrega usam o mesmo modelo: o app compara o estado do veículo." : "Liga quando a coleta e a entrega usam o mesmo modelo."}
           </span>
@@ -785,9 +785,9 @@ function AppPreview({ workOrder, collection, delivery, dispatched }: { readonly 
   );
 }
 
-const previewItem: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 10, padding: "9px 10px", display: "flex", flexDirection: "column", gap: 4 };
+
 const previewOff: CSSProperties = { background: "var(--tela-neutro-fundo)", border: "1px dashed var(--tela-fio)" };
-const previewTitle: CSSProperties = { fontSize: 11.5, fontWeight: 800, color: "var(--text-strong)" };
+
 
 function capitalize(text: string): string {
   return text ? text[0].toUpperCase() + text.slice(1) : text;

@@ -45,16 +45,16 @@ const MAX_SERVICE_BARS = 6;
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
 
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
+
+
 // A linha da lista tem altura de linha de 40 px; o selo precisa da dele.
-const chipsStyle: CSSProperties = { lineHeight: 1.2 };
-const noteStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
+
+
 // Colunas que quebram antes de espremer o valor na tela estreita.
-const detailGridStyle: CSSProperties = { gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 210px), 1fr))" };
-const touchTarget: CSSProperties = { minHeight: 44 };
-const monoStyle: CSSProperties = { fontFamily: "var(--font-mono, monospace)", fontSize: "var(--text-xs)" };
-const moneyStyle: CSSProperties = { fontVariantNumeric: "tabular-nums", fontWeight: 600 };
+
+
+
+
 
 // Erros do backend viram mensagem clara (o cliente só expõe o status, não o código do corpo — §2.8).
 function messageForQuoteError(err: unknown, fallback: string): string {
@@ -219,9 +219,9 @@ export function OrcamentosPage() {
       sortValue: (quote) => workOrderCode(quote) ?? "",
       render: (quote) =>
         quote.workOrderId ? (
-          workOrderCode(quote) ?? <span style={mutedStyle}>{codeOf(quote.workOrderId) === null ? "Indisponível" : "…"}</span>
+          workOrderCode(quote) ?? <span className="ondas-orcamentos-1" >{codeOf(quote.workOrderId) === null ? "Indisponível" : "…"}</span>
         ) : (
-          <span style={mutedStyle}>Avulso</span>
+          <span className="ondas-orcamentos-1" >Avulso</span>
         ),
     },
     {
@@ -231,7 +231,7 @@ export function OrcamentosPage() {
       sortValue: (quote) => serviceName(quote) ?? quote.serviceCatalogId,
       render: (quote) => (
         <span>
-          {serviceName(quote) ?? <span style={monoStyle}>{shortRef(quote.serviceCatalogId)}</span>}
+          {serviceName(quote) ?? <span className="ondas-orcamentos-2" >{shortRef(quote.serviceCatalogId)}</span>}
         </span>
       ),
     },
@@ -244,7 +244,7 @@ export function OrcamentosPage() {
         quote.customerId ? (
           <span>{customerName(quote) ?? shortRef(quote.customerId)}</span>
         ) : (
-          (quote.ownerName ?? <span style={mutedStyle}>Sem cliente</span>)
+          (quote.ownerName ?? <span className="ondas-orcamentos-1" >Sem cliente</span>)
         ),
     },
     {
@@ -253,7 +253,7 @@ export function OrcamentosPage() {
       sortable: true,
       width: 90,
       sortValue: (quote) => quote.vehiclePlate ?? "",
-      render: (quote) => quote.vehiclePlate ?? <span style={mutedStyle}>Sem placa</span>,
+      render: (quote) => quote.vehiclePlate ?? <span className="ondas-orcamentos-1" >Sem placa</span>,
     },
     {
       key: "frozenTotal",
@@ -263,7 +263,7 @@ export function OrcamentosPage() {
       align: "right",
       tabular: true,
       sortValue: (quote) => quote.frozenTotal,
-      render: (quote) => <span style={moneyStyle}>{formatMoney(quote.frozenTotal, quote.frozenCurrency)}</span>,
+      render: (quote) => <span className="ondas-orcamentos-3" >{formatMoney(quote.frozenTotal, quote.frozenCurrency)}</span>,
     },
     {
       key: "status",
@@ -272,7 +272,7 @@ export function OrcamentosPage() {
       width: 220,
       sortValue: (quote) => getServiceQuoteStatusLabel(quote.status),
       render: (quote) => (
-        <span style={chipsStyle}>
+        <span className="ondas-orcamentos-4" >
           {isIncomplete(quote) ? <><Chip tone="warning">Faltam dados</Chip> </> : null}
           <Chip tone={getServiceQuoteStatusTone(quote.status)}>{getServiceQuoteStatusLabel(quote.status)}</Chip>
         </span>
@@ -415,7 +415,7 @@ export function OrcamentosPage() {
         <Card
           title="Orçamentos por serviço"
           action={
-            <span style={countStyle}>
+            <span className="ondas-orcamentos-5" >
               {byService.length > MAX_SERVICE_BARS ? `os ${MAX_SERVICE_BARS} com mais orçamentos` : null}
               {truncated ? ` nos primeiros ${items.length} de ${total}` : null}
             </span>
@@ -439,7 +439,7 @@ export function OrcamentosPage() {
       <Card
         title="Orçamentos"
         action={
-          <span style={countStyle}>
+          <span className="ondas-orcamentos-5" >
             {dense.total} registro(s)
             {truncated ? ` · janela: primeiros ${items.length} de ${total}` : ""}
           </span>
@@ -590,7 +590,7 @@ function QuoteDetail({
   const draft = quote.status === "draft";
   return (
     <div className="pat-ab-detail-content">
-      <div className="pat-ab-detail-grid" style={detailGridStyle}>
+      <div className="pat-ab-detail-grid ondas-orcamentos-6" >
         <div className="pat-ab-detail-col">
           <DetailProp label="Número">{quote.number ?? "Orçamento sem número"}</DetailProp>
           <DetailProp label="Ordem de serviço">{workOrder}</DetailProp>
@@ -614,29 +614,29 @@ function QuoteDetail({
           <DetailProp label="Origem do preço">{getServiceQuotePriceSourceLabel(quote.priceSource)}</DetailProp>
         </div>
       </div>
-      {isIncomplete(quote) ? <p role="note" style={noteStyle}>{missingFieldsMessage(quote.missingFields)}</p> : null}
+      {isIncomplete(quote) ? <p role="note" className="ondas-orcamentos-7" >{missingFieldsMessage(quote.missingFields)}</p> : null}
       <div className="pat-ab-detail-actions">
         {draft && canApprove ? (
-          <Button type="button" size="sm" style={touchTarget} onClick={() => onOpen("decide")}>
+          <Button type="button" size="sm" className="ui-button ui-button--primary ui-button--sm ondas-orcamentos-8"  onClick={() => onOpen("decide")}>
             <ClipboardCheck size={14} aria-hidden /> Analisar
           </Button>
         ) : null}
         {isIncomplete(quote) && canUpdate ? (
-          <Button type="button" size="sm" variant="secondary" style={touchTarget} onClick={() => onOpen("complete")}>
+          <Button type="button" size="sm" variant="secondary" className="ui-button ui-button--secondary ui-button--sm ondas-orcamentos-8"  onClick={() => onOpen("complete")}>
             <Pencil size={14} aria-hidden /> Completar dados
           </Button>
         ) : null}
         {!draft ? (
-          <Button type="button" size="sm" variant="secondary" style={touchTarget} onClick={() => onOpen("decide")}>
+          <Button type="button" size="sm" variant="secondary" className="ui-button ui-button--secondary ui-button--sm ondas-orcamentos-8"  onClick={() => onOpen("decide")}>
             <Eye size={14} aria-hidden /> Ver
           </Button>
         ) : null}
         {canUpdate && quote.status !== "void" ? (
           <>
-            <Button type="button" size="sm" variant="ghost" style={touchTarget} onClick={onShare}>
+            <Button type="button" size="sm" variant="ghost" className="ui-button ui-button--ghost ui-button--sm ondas-orcamentos-8"  onClick={onShare}>
               <Share2 size={14} aria-hidden /> Compartilhar
             </Button>
-            <Button type="button" size="sm" variant="ghost" style={touchTarget} onClick={onVoid}>
+            <Button type="button" size="sm" variant="ghost" className="ui-button ui-button--ghost ui-button--sm ondas-orcamentos-8"  onClick={onVoid}>
               <Ban size={14} aria-hidden /> Anular
             </Button>
           </>

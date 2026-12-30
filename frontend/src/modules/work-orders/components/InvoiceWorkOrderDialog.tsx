@@ -14,7 +14,7 @@ import { createInvoiceSubmitter, formatMoney, type InvoiceOutcome } from "../wor
 
 export type InvoiceShown = { readonly amount: number | null; readonly count: number };
 const listStyle: CSSProperties = { listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "var(--space-4)" };
-const touchTarget: CSSProperties = { minHeight: 44 };
+
 
 export function InvoiceWorkOrderDialog({
   context,
@@ -81,9 +81,9 @@ export function InvoiceWorkOrderDialog({
   return (
     <Modal title="Faturar ordem de serviço" open onClose={saving ? () => undefined : onClose}>
       <form onSubmit={handleSubmit} noValidate>
-        {subtitle ? <p className="ondas-invoiceworkorderdialog-1" >{subtitle}</p> : null}
+        {subtitle ? <p className="ondas-faturar-os-1" >{subtitle}</p> : null}
 
-        <div className="ondas-invoiceworkorderdialog-2" >
+        <div className="ondas-faturar-os-2" >
           <Alert title="Será criado um título a receber." tone="info">
             Faturar cria um título a receber para o cliente desta OS. Os itens faturados não podem mais ser editados nem excluídos.
           </Alert>
@@ -96,23 +96,23 @@ export function InvoiceWorkOrderDialog({
             </div>
           ) : null}
 
-          <h3 className="ondas-invoiceworkorderdialog-3" >Itens a faturar</h3>
-          <ul className="ondas-invoiceworkorderdialog-4" >
+          <h3 className="ondas-faturar-os-3" >Itens a faturar</h3>
+          <ul className="ondas-faturar-os-4" >
             {pendingItems.map((item) => (
-              <li key={item.id} className="ondas-invoiceworkorderdialog-5" >
+              <li key={item.id} className="ondas-faturar-os-5" >
                 <span>{item.description}</span>
-                <span className="ondas-invoiceworkorderdialog-6" >{formatMoney(item.totalAmount, item.currency)}</span>
+                <span className="ondas-faturar-os-6" >{formatMoney(item.totalAmount, item.currency)}</span>
               </li>
             ))}
           </ul>
 
           {originalAmount !== null ? (
-            <div className="ondas-invoiceworkorderdialog-7" >
+            <div className="ondas-faturar-os-7" >
               <span>Valor do título</span>
-              <span className="ondas-invoiceworkorderdialog-6" >{formatMoney(originalAmount, currency)}</span>
+              <span className="ondas-faturar-os-6" >{formatMoney(originalAmount, currency)}</span>
             </div>
           ) : (
-            <p className="ondas-invoiceworkorderdialog-8" >O valor do título é a soma destes itens, calculada pelo servidor no faturamento.</p>
+            <p className="ondas-faturar-os-8" >O valor do título é a soma destes itens, calculada pelo servidor no faturamento.</p>
           )}
 
           <Input
@@ -126,11 +126,11 @@ export function InvoiceWorkOrderDialog({
           />
         </div>
 
-        <footer className="ondas-invoiceworkorderdialog-9" >
-          <Button type="button" variant="ghost" style={touchTarget} onClick={onClose} disabled={saving}>
+        <footer className="ondas-faturar-os-9" >
+          <Button type="button" variant="ghost" className="ui-button ui-button--ghost ui-button--md ondas-faturar-os-10"  onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
-          <Button type="submit" style={touchTarget} disabled={saving} aria-busy={saving ? "true" : undefined}>
+          <Button type="submit" className="ui-button ui-button--primary ui-button--md ondas-faturar-os-10"  disabled={saving} aria-busy={saving ? "true" : undefined}>
             {saving ? "Faturando…" : retryable ? "Tentar de novo" : "Faturar"}
           </Button>
         </footer>
