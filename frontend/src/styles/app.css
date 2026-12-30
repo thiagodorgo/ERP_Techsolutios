@@ -8541,7 +8541,8 @@ button.opmap-os--atd {
 .pat-ab-row[aria-current="true"] td:first-child { box-shadow: inset 3px 0 0 var(--tela-info); }
 .pat-ab-row td { padding: 0 12px; height: 40px; max-height: 40px; line-height: 40px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; color: var(--tela-texto-2); }
 .expense-review-items { display: grid; gap: 4px; margin: 12px 0; padding: 0; list-style: none; font-size: 12px; color: var(--tela-texto-2); }
-.expense-review-items li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--tela-neutro-fundo); overflow-wrap: anywhere; }
+.expense-review-items li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 96px; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--tela-neutro-fundo); overflow-wrap: anywhere; }
+.expense-review-items strong { text-align: right; }
 .expense-review-form { display: grid; gap: 10px; max-inline-size: 460px; }
 @media (max-width: 1040px) {
   .field-expenses-list {
