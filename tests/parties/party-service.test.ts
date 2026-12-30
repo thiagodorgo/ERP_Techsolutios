@@ -12,3 +12,34 @@ test("endereço exige fonte e CEP de oito dígitos; atualização preserva vigê
 test("leitura comum mascara e abertura integral exige propósito e registra trilha sem valor",async()=>{const service=createMemoryPartyService(),full=actor(randomUUID()),common=actor(full.tenantId,false);try{const p=await service.create(full,body);const masked=toPartyDto(await service.get(common,p.id),false);assert.equal(masked.displayName,"P. S. A.");assert.equal(masked.document,"********725");await assert.rejects(()=>service.getPersonal(full,p.id,""),/purpose/);const opened=await service.getPersonal(full,p.id,"release verification");assert.equal(opened.documentKey,"52998224725");const log=getMemoryPartyRepositoryForTests().accesses[0];assert.equal(log?.partyId,p.id);assert.equal(log?.purpose,"release verification");assert.equal(JSON.stringify(log).includes("52998224725"),false);}finally{resetPartyRuntimeForTests();}});
 test("cadastro operacional pagina, filtra e guarda preferência por usuário e organização",async()=>{const service=createMemoryPartyService(),a=actor(randomUUID()),b=actor(randomUUID());try{await service.create(a,{...body,notes:"conferir endereço"});await service.create(a,{...body,document_type:"NONE",document:undefined,document_absence_reason:"Documento não apresentado",display_name:"Pessoa Sintética Beta",contacts:[contatoEmail()],kinds:["CUSTOMER"]});await service.create(b,body);const result=await service.registry(a,{filter:"no_document",page:1,page_size:10});assert.equal(result.total,1);assert.equal(result.rows[0]?.party.displayName,"Pessoa Sintética Beta");assert.equal(result.summary.active,2);assert.equal(result.summary.noDocument,1);assert.equal(result.summary.noAddress,1);await service.savePreference(a,{kind:"CUSTOMER",filter:"no_address",page_size:50});assert.deepEqual(await service.getPreference(a),{kind:"CUSTOMER",filter:"no_address",pageSize:50});assert.deepEqual(await service.getPreference({...a,userId:randomUUID()}),{});assert.deepEqual(await service.getPreference({...a,tenantId:b.tenantId}),{});}finally{resetPartyRuntimeForTests();}});
 test("alterar documento e espécies preserva o documento anterior",async()=>{const service=createMemoryPartyService(),a=actor(randomUUID());try{const p=await service.create(a,body);const updated=await service.update(a,p.id,{documents:[{type:"RG",value:"112233",source:"operator"}],kinds:["CUSTOMER"],notes:"atualizado"});assert.equal(updated.notes,"atualizado");assert.deepEqual(updated.kinds,["CUSTOMER"]);assert.equal(updated.documents.length,2);assert.ok(updated.documents.find(document=>document.value==="998877")?.validTo);assert.equal(updated.documents.find(document=>document.value==="112233")?.validTo,undefined);}finally{resetPartyRuntimeForTests();}});
+
+test("cadastro recorta o mês UTC antes de contar e paginar", async () => {
+  const service = createMemoryPartyService();
+  const organization = actor(randomUUID());
+  const seed = async (displayName: string, createdAt: string) => {
+    const party = await service.create(organization, {
+      ...body, document_type: "NONE", document: undefined,
+      document_absence_reason: "Documento não apresentado", display_name: displayName,
+    });
+    party.createdAt.setTime(Date.parse(createdAt));
+    return party.id;
+  };
+
+  try {
+    await seed("Pessoa anterior", "2026-05-31T23:59:59.999Z");
+    const start = await seed("Pessoa inicial", "2026-06-01T00:00:00.000Z");
+    const end = await seed("Pessoa final", "2026-06-30T23:59:59.999Z");
+    await seed("Pessoa posterior", "2026-07-01T00:00:00.000Z");
+    const first = await service.registry(organization, { month: "2026-06", page_size: 1 });
+    const second = await service.registry(organization, { month: "2026-06", page_size: 1, page: 2 });
+    assert.equal(first.total, 2);
+    assert.equal(second.total, 2);
+    assert.deepEqual(new Set([...first.rows, ...second.rows].map(({ party }) => party.id)), new Set([start, end]));
+    assert.deepEqual(first.registrationsByMonth, [
+      { month: "2026-05", total: 1 }, { month: "2026-06", total: 2 }, { month: "2026-07", total: 1 },
+    ]);
+    assert.throws(() => service.registry(organization, { month: "2026-13" }), /month is invalid/);
+  } finally {
+    resetPartyRuntimeForTests();
+  }
+});

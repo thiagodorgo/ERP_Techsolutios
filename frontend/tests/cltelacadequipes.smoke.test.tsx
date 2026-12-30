@@ -38,14 +38,16 @@ const party = (id: string, name: string, kinds: string[]) => ({
   id, kind: "PERSON", displayName: name, documentType: "CPF", document: "***.000.000-**", identityConfidence: "CONFIRMED", isActive: true,
   documents: [], contacts: [], kinds, createdAt: AT, updatedAt: AT,
 });
-const people = [party("pe-1", "Pessoa Um", ["CLIENT"]), party("pe-2", "Pessoa Dois", ["SUPPLIER"])];
+const people = [party("pe-1", "Pessoa Um", ["CLIENT"]), { ...party("pe-2", "Pessoa Dois", ["SUPPLIER"]), createdAt: "2026-07-01T00:00:00.000Z" }];
 const registry = (url: URL) => {
   const kind = url.searchParams.get("kind");
   const search = url.searchParams.get("search")?.toLowerCase() ?? "";
+  const month = url.searchParams.get("month");
   const rows = people
+    .filter((item) => !month || item.createdAt.startsWith(month))
     .filter((item) => (!kind || item.kinds.includes(kind)) && item.displayName.toLowerCase().includes(search))
     .map((item) => ({ party: item, processCount: 0, activeProcessCount: 0 }));
-  return { data: { rows, total: rows.length, page: 1, pageSize: 25, summary: { active: 2, noDocument: 0, noAddress: 2, withProcess: 0 }, byKind: { CLIENT: 1, SUPPLIER: 1 }, registrationsByMonth: [{ month: "2026-06", total: 2 }] } };
+  return { data: { rows, total: rows.length, page: 1, pageSize: 25, summary: { active: 2, noDocument: 0, noAddress: 2, withProcess: 0 }, byKind: { CLIENT: 1, SUPPLIER: 1 }, registrationsByMonth: [{ month: "2026-06", total: 1 }, { month: "2026-07", total: 1 }] } };
 };
 
 type Mode = "ok" | "fail" | "hang" | "refused";
@@ -407,6 +409,22 @@ test("P-ONDAS-ACABAMENTO: o mês em Pessoas é exibido em português", async () 
   try {
     assert.match(tela.html(), /junho de 2026/);
     assert.doesNotMatch(tela.html(), />2026-06</);
+  } finally {
+    await tela.fechar();
+  }
+});
+
+test("a barra de mês em Pessoas recorta a lista e o chip limpa o recorte", async () => {
+  const tela = await montar(SCREENS.pessoas!);
+  try {
+    const june = () => tela.bars().find((bar) => bar.getAttribute("data-alvo") === "2026-06");
+    await tela.clicar(june());
+    assert.deepEqual(tela.rows().map((row) => row.getAttribute("data-row-key")), ["pe-1"]);
+    assert.equal(june()?.getAttribute("aria-pressed"), "true");
+    assert.match(tela.chips()[0]?.textContent ?? "", /junho de 2026/);
+    await tela.clicar(tela.all((el) => el.getAttribute("aria-label") === "Limpar filtro")[0]);
+    assert.equal(tela.rows().length, 2);
+    assert.equal(june()?.getAttribute("aria-pressed"), "false");
   } finally {
     await tela.fechar();
   }
