@@ -35,3 +35,18 @@ Inventário inicial de F10b. Cada integração deve observar a política de vira
 | `createChargingAccrueDailyJobHandler` | [charge.jobs.ts](../../src/modules/charging/charge.jobs.ts), rotina que aciona a apropriação de diárias | Pendente. Provar ausência de novo lançamento enquanto a virada bloqueia escrita. |
 
 Revalidar as entradas HTTP, jobs e importadores com o montador, incluindo o executor, a ordem de locks e a prova de recusa antes de efeitos para cada via. Manter a abertura bloqueada até confirmar a cobertura da trava e as provas de volta no mesmo executor.
+
+## Conferência financeira da abertura
+
+Na etapa de abertura, confira o parecer financeiro da mesma organização, do
+mesmo lote e das mesmas versões sob a trava do corte. O serviço exige que o
+leitor injetado devolva `overall: "ready"` e uma lista `blockers` vazia.
+Se aparecer `financial_gate_blocked`, mantenha a escrita fechada. Confira
+com a equipe financeira se o leitor está ligado e se o parecer corresponde
+ao corte em análise. Corrija a pendência na origem e repita a conferência
+do conjunto de provas. Um parecer favorável ainda exige os demais portões,
+o voto da junta e a ordem do dono.
+
+O comando desta versão usa o repositório sem o leitor financeiro. Na etapa
+`opening`, a simulação por essa entrada fica bloqueada até a integração.
+A conferência de um pacote ou recibo isolado não libera a escrita.
