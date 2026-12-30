@@ -180,7 +180,7 @@ function parityIsReproduced(facts: FinancialCutoverFacts): boolean {
   });
 }
 
-/** Cada chave do retrato está em exatamente um destino, e os dois lados declaram as mesmas chaves. */
+/** Cada chave do retrato está em exatamente um destino; o motor já provou que os três destinos dele fecham a origem. */
 function partitionIsExact({ evidence, report }: FinancialCutoverFacts): boolean {
   const { tables } = evidence.destinations;
   const snapshotTables = new Map(evidence.snapshot.tables.map((table) => [table.sourceTable, table]));
@@ -194,7 +194,6 @@ function partitionIsExact({ evidence, report }: FinancialCutoverFacts): boolean 
       const origin = snapshotTables.get(table.sourceTable)!;
       const destinations = [...table.workKeys, ...table.historyKeys, ...table.holdKeys, ...table.structureOnlyKeys];
       return (
-        sameKeys(table.sourceKeys, origin.sourceKeys) &&
         sameKeys(destinations, table.sourceKeys) &&
         sameKeys([...table.workKeys, ...table.historyKeys], origin.preservedKeys) &&
         sameKeys(table.holdKeys, origin.heldKeys) &&

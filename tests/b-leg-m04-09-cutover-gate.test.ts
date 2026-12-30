@@ -36,6 +36,8 @@ function evidence(overrides: Partial<FinancialCutoverEvidence> = {}): FinancialC
   return { ...FIXTURE, ...overrides };
 }
 
+const FIXTURE_ORIGIN = { sourceTable: FIXTURE.snapshot.tables[0]!.sourceTable, sourceKey: "orig-1" };
+
 function evidenceWithSnapshot(
   snapshot: LegacyReconciliationSnapshot,
   overrides: Partial<FinancialCutoverEvidence> = {},
@@ -43,7 +45,7 @@ function evidenceWithSnapshot(
   const report = reconcileLegacySnapshot(snapshot);
   return evidence({
     ...overrides,
-    snapshot,
+    snapshot: snapshot as FinancialCutoverEvidence["snapshot"],
     reconciliationWitness: {
       ...FIXTURE.reconciliationWitness,
       batchId: snapshot.batchId,
@@ -58,6 +60,10 @@ test("T-01: gate verde reusa o motor M14 e devolve ready", () => {
   assert.deepEqual(result.blockers, []);
   assert.equal(result.oldGatewayCalls, 0);
   assert.equal(result.credentialRemoved, true);
+  assert.equal(result.publicRunId, CONTEXT.publicRunId);
+  for (const identifier of ["proc-1", "conta-1", "ben-1", "set-1", "orig-1"]) {
+    assert.ok(!JSON.stringify(result).includes(identifier), identifier);
+  }
   assert.equal(result.sourceRawDataPublished, false);
   assert.equal(result.mechanismApproved, true);
 });
@@ -102,6 +108,7 @@ test("T-14: evidência de grupo que não reconcilia com o total bloqueia", () =>
     moneyGroups: [
       {
         groupRef: "g1",
+        recordClass: "open",
         field: "paid",
         process: "proc-1",
         account: "conta-1",
@@ -134,7 +141,7 @@ test("T-05: dupla receita e colisão de assentamento bloqueiam", () => {
 
 test("T-06: espera sem dono, motivo ou prazo bloqueia", () => {
   const badHold = evidence({
-    holds: [{ reference: "h1", reasonCode: "r1", ownerRef: "", dueAt: "2026-12-30", blocksCutover: true }],
+    holds: [{ ...FIXTURE_ORIGIN, reference: "h1", reasonCode: "r1", ownerRef: "", dueAt: "2026-12-30", blocksCutover: true }],
   });
   assert.ok(evaluateFinancialCutover(badHold, CONTEXT).blockers.includes("HOLD_ACCOUNTABILITY"));
 });
@@ -201,6 +208,8 @@ test("T-12: DTO público é allowlist e determinístico", () => {
   assert.equal(withTenant, false);
   const withPath = isValidFinancialCutoverPublicReport({ ...result, path: "/tmp/x" });
   assert.equal(withPath, false);
+  const hidden = Object.defineProperty({ ...result }, "tenantId", { value: "t-1", enumerable: false });
+  assert.equal(isValidFinancialCutoverPublicReport(hidden), false, "identificador escondido da enumeração");
 
   // A allowlist vale em toda a profundidade, e "ready" não convive com bloqueio nem com dado sem prova.
   const forged: Record<string, unknown> = {
@@ -258,7 +267,7 @@ test("T-13: CLI autenticada publica só o DTO público e recusa execução diret
 
 test("T-16: original sem hash ou não verificado bloqueia o acervo", () => {
   const unverified = evidence({
-    destinations: { ...FIXTURE.destinations, archive: [{ sourceKey: "orig-1", sha256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", verified: false }] },
+    destinations: { ...FIXTURE.destinations, archive: [{ ...FIXTURE_ORIGIN, sha256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", verified: false }] },
   });
   assert.ok(evaluateFinancialCutover(unverified, CONTEXT).blockers.includes("ARCHIVE_COVERAGE"));
 });

@@ -119,6 +119,20 @@ test("G-J1-02: paridade exige a composição do próprio relatório, com o sinal
     }),
     ["CUTOVER_PARITY"],
   );
+  // Aceite e composição invertidos juntos concordam entre si, mas não com o grupo.
+  assertBlockedOnly(
+    cutoverEvidence(paid, acceptEveryDifference, (e) => {
+      const { contributions } = e.parityCompositions[0]!;
+      e.moneyAcceptances[2]!.differenceCents = "-7";
+      contributions[2]!.differenceCents = "-7";
+    }),
+    ["CUTOVER_PARITY", "MONEY_ACCEPTANCE"],
+  );
+  // Relatório que soma um grupo com diferença ainda não aceita.
+  assertBlockedOnly(
+    cutoverEvidence(paid, acceptEveryDifference, (e) => { e.moneyAcceptances.pop(); }),
+    ["CUTOVER_PARITY", "MONEY_ACCEPTANCE"],
+  );
   // Resíduo de um centavo, grupo contado duas vezes e grupo omitido.
   assertBlockedOnly(
     cutoverEvidence(paid, acceptEveryDifference, (e) => { e.snapshot.parity[0]!.sourceCents = "18"; }),
@@ -147,6 +161,7 @@ test("G-J1-03: destino vazio, chave extra, chave repetida ou trocada de destino 
     "chave repetida no mesmo destino": table((t) => { t.workKeys.push("orig-1"); }),
     "chave em dois destinos": table((t) => { t.historyKeys.push("orig-1"); }),
     "chave sem destino": table((t) => { t.workKeys = []; }),
+    "chave declarada na origem sem destino": table((t) => { t.sourceKeys.push("orig-3"); }),
     "chave sobra na origem e no destino": table((t) => { t.sourceKeys.push("orig-3"); t.workKeys.push("orig-3"); }),
     "destino diferente do declarado no retrato": table((t) => { t.workKeys = []; t.holdKeys = ["orig-1"]; }),
     "tabela repetida": cutoverEvidence((e) => { e.destinations.tables.push({ ...e.destinations.tables[0]! }); }),
@@ -156,6 +171,17 @@ test("G-J1-03: destino vazio, chave extra, chave repetida ou trocada de destino 
     const result = evaluate(evidence);
     assert.equal(result.overall, "blocked", name);
     assert.deepEqual(result.blockers, ["DESTINATION_PARTITION"], name);
+  }
+});
+
+test("G-J1-03: chave inventada bloqueia em qualquer um dos destinos", () => {
+  for (const destination of ["workKeys", "historyKeys", "holdKeys", "structureOnlyKeys"] as const) {
+    const evidence = cutoverEvidence((e) => {
+      const [table] = e.destinations.tables;
+      table!.sourceKeys.push("orig-inventada");
+      table![destination].push("orig-inventada");
+    });
+    assert.ok(evaluate(evidence).blockers.includes("DESTINATION_PARTITION"), destination);
   }
 });
 
@@ -212,5 +238,12 @@ test("G-J1-05: data inválida ou inexistente do segundo ensaio bloqueia", () => 
 });
 
 test("G-J1-06: a evidência usada pelo T-D1 passa pela parte pura", () => {
-  assertReady(cutoverEvidenceFor(syntheticReconciliationSnapshot()));
+  const evidence = cutoverEvidenceFor(syntheticReconciliationSnapshot());
+  assertReady(evidence);
+  // O defeito da evidência anterior: a linha retida ficava sem destino declarado.
+  const { tables, archive } = evidence.destinations;
+  assertBlockedOnly(
+    { ...evidence, destinations: { archive, tables: tables.map((table) => ({ ...table, holdKeys: [] })) } },
+    ["DESTINATION_PARTITION"],
+  );
 });
