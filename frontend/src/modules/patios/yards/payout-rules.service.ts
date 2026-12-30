@@ -6,6 +6,7 @@ import type {
   PayoutRecipientStatus,
   PayoutRule,
   PayoutRuleCreatePayload,
+  PayoutRuleExample,
   PayoutRulePart,
   PayoutRuleVersion,
   PendingPayoutRule,
@@ -114,10 +115,26 @@ function adaptRecipient(input: unknown): PayoutRecipient {
 function adaptRule(input: unknown): PayoutRule {
   const item = asRecord(input);
   const recipientId = optionalText(item.recipientId);
-  const common = { id: requiredText(item.id), version: typeof item.version === "number" ? item.version : null, effectiveFrom: optionalText(item.effectiveFrom) };
+  const common = {
+    id: requiredText(item.id), version: typeof item.version === "number" ? item.version : null,
+    effectiveFrom: optionalText(item.effectiveFrom), example: adaptExample(item.example),
+  };
   if (!recipientId && optionalText(item.profileId)) return { ...common, share: { kind: "shared", parts: adaptParts(item.shares) } };
   if (!recipientId || typeof item.percentage !== "string" || !SERVER_PERCENTAGE.test(item.percentage)) return unexpected();
   return { ...common, share: { kind: "single", recipientId, percentage: item.percentage } };
+}
+
+function adaptExample(input: unknown): PayoutRuleExample | null {
+  if (input == null) return null;
+  const row = asRecord(input);
+  if (row.paymentMethod !== "pix" || typeof row.yardPercentage !== "string" || !SERVER_PERCENTAGE.test(row.yardPercentage)) return unexpected();
+  const money = (value: unknown) => typeof value === "string" && /^\d+\.\d{2}$/.test(value) ? value : unexpected();
+  return {
+    paymentMethod: row.paymentMethod, serviceDue: money(row.serviceDue), gatewayFee: money(row.gatewayFee),
+    invoiceTax: money(row.invoiceTax), municipalTax: money(row.municipalTax), distributableBase: money(row.distributableBase),
+    platformMargin: money(row.platformMargin), gross: money(row.gross),
+    yardPercentage: row.yardPercentage, yardAmount: money(row.yardAmount),
+  };
 }
 
 /** Sem as partes na resposta, a regra continua "dividida" e a tela não oferece confirmação. Parte fora do formato é erro. */

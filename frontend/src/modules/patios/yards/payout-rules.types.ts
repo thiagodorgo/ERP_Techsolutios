@@ -18,9 +18,23 @@ export type PayoutRuleShare =
   | { readonly kind: "single"; readonly recipientId: string; readonly percentage: string }
   | { readonly kind: "shared"; readonly parts: readonly PayoutRulePart[] };
 
+export type PayoutRuleExample = {
+  readonly paymentMethod: "pix";
+  readonly serviceDue: string;
+  readonly gatewayFee: string;
+  readonly invoiceTax: string;
+  readonly municipalTax: string;
+  readonly distributableBase: string;
+  readonly platformMargin: string;
+  readonly gross: string;
+  readonly yardPercentage: string;
+  readonly yardAmount: string;
+};
+
 export type PayoutRule = {
   readonly id: string;
   readonly share: PayoutRuleShare;
+  readonly example?: PayoutRuleExample | null;
   readonly version: number | null;
   readonly effectiveFrom: string | null;
 };

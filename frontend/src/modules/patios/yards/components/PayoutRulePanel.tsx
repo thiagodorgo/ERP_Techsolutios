@@ -4,8 +4,9 @@ import { useState } from "react";
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
+import { formatMoney } from "../../charges/charges.adapter";
 import { formatPayoutDay, formatPayoutPercentage } from "../payout-rules.service";
-import type { PayoutRecipient, PayoutRule, PayoutRulePart, PendingPayoutRule } from "../payout-rules.types";
+import type { PayoutRecipient, PayoutRule, PayoutRuleExample, PayoutRulePart, PendingPayoutRule } from "../payout-rules.types";
 import { usePayoutRules } from "../usePayoutRules";
 import type { YardsApiContext } from "../yards.types";
 import { PayoutRuleHistory } from "./PayoutRuleHistory";
@@ -148,6 +149,9 @@ export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canMa
           </p>
         ) : null}
 
+        {rule?.example ? <RuleExample example={rule.example} /> : rule ? (
+          <p className="rp-nota">Exemplo em Pix indisponível para esta regra.</p>
+        ) : null}
         <FilterChip label={FILTER_LABEL[view]} onClear={() => filter("all")} />
         {view === "history" ? <PayoutRuleHistory key={rule?.id ?? "sem-regra"} yardId={yardId} timezone={timezone} context={context} /> : view === "legacy" ? (
           <div className="rp-lista">
@@ -279,6 +283,26 @@ function PendingRuleDetail({ pendingRule, recipients, canManageRules, onConfirm 
         </div>
       ) : null}
     </div>
+  );
+}
+
+function RuleExample({ example }: { readonly example: PayoutRuleExample }) {
+  const amounts = [
+    ["Tarifa do Pix", example.gatewayFee],
+    ["Imposto da nota", example.invoiceTax],
+    ["Imposto do município", example.municipalTax],
+    ["Base do repasse", example.distributableBase],
+    ["Margem da plataforma, cobrada do pagador", example.platformMargin],
+    ["Serviços com a margem", example.gross],
+    [`Parte do pátio (${formatPayoutPercentage(example.yardPercentage)})`, example.yardAmount],
+  ] as const;
+  return (
+    <section className="pat-ab-detail-col" aria-label="Exemplo da regra em vigor">
+      <h3 className="pat-table__title">De cada {formatMoney(example.serviceDue)} em serviços pagos por Pix</h3>
+      <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 170px), 1fr))" }}>
+        {amounts.map(([label, value]) => <DetailProp key={label} label={label}>{formatMoney(value)}</DetailProp>)}
+      </div>
+    </section>
   );
 }
 
