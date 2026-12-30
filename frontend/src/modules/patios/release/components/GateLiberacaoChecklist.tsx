@@ -10,7 +10,7 @@ import type { ReleaseGateKey, ReleaseGatePrecondition, ReleaseSection } from "..
 
 // Em coluna estreita (aparência C da ficha em janela pequena) o motivo sai da linha e fica só no detalhe: sem isso o
 // nome da pré-condição apareceria cortado.
-const COMPACT_WIDTH = 480;
+const COMPACT_WIDTH = 600;
 function useCompact() {
   const ref = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);

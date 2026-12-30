@@ -198,7 +198,7 @@ function cellText(process: ProcessListItem, key: string, yardNameById: ReadonlyM
 }
 
 // Janela menor mostra só as colunas que cabem inteiras; o resto está no detalhe da linha. Larguras em %.
-const NARROW_COLUMNS: Record<string, number> = { vehicle: 30, owner: 28, status: 26, enteredAt: 16 };
+const NARROW_COLUMNS: Record<string, number> = { vehicle: 21, owner: 19, status: 37, enteredAt: 23 };
 const MEDIUM_COLUMNS: Record<string, number> = { vehicle: 14, seal: 11, model: 12, owner: 16, status: 22, enteredAt: 11, yard: 14 };
 
 // A tabela rola dentro do `.ui-table-wrap`; o detalhe acompanha a parte visível.
