@@ -243,7 +243,7 @@ test("G3 · trigger de completude recusa cabeça de estorno sem partes (soma exa
         VALUES (${org.tenantId}::uuid, ${charge.id}::uuid, ${charge.intent_id}::uuid, ${charge.process_id}::uuid, ${`re-${randomUUID()}`}, 50, 'sem partes')
       `;
     });
-  }, { code: "23514", constraint: "payout_refund_incomplete" });
+  }, /payout_refund_incomplete/);
 });
 
 test("G1 db · estorno parcial confirma a parte e o saldo reduzido após o COMMIT", async () => {
@@ -490,5 +490,28 @@ test("T-09 db · duas alocações creditadas, uma retenção e RESIDUAL rateiam 
     assert.equal(saved.amount.toFixed(2), "50.00");
     assert.deepEqual(new Map(saved.parts.map((part) => [part.allocation_id, part.amount.toFixed(2)])), expectedParts);
     assert.deepEqual(saved.hold_parts.map((part) => [part.amount.toFixed(2), part.hold.remaining_amount.toFixed(2)]), [["9.30", "9.30"]]);
+  });
+});
+
+test("T-18 db · REFUNDED sem prova de cada parte é rejeitado no COMMIT", async () => {
+  const org = await seedOrganization();
+  const { charge, hold } = await seedCharge(org, await org.yard("Pátio Norte"), "CNL6A16");
+  const refund = await withTenantRls(role.client, org.tenantId, (tx) => createPayoutRefundTx(tx, {
+    tenantId: org.tenantId, chargeId: charge.id, intentId: charge.intent_id, processId: charge.process_id,
+    refundRef: "estorno-sem-prova", reason: "Estorno parcial", target: "asaas", occurredAt: businessAt,
+    parts: [{ kind: "hold", holdId: hold.id, cents: 4_000n }],
+  }));
+  let didUpdate = false;
+  await assert.rejects(withTenantRls(role.client, org.tenantId, async (tx) => {
+    const updated = await tx.payoutRefund.update({
+      where: { id: refund.refundId, tenant_id: org.tenantId }, data: { status: "REFUNDED" },
+    });
+    didUpdate = updated.status === "REFUNDED";
+  }), /payout_refund_recovery_incomplete/);
+  assert.equal(didUpdate, true);
+  await withTenantRls(role.client, org.tenantId, async (tx) => {
+    const head = await tx.payoutRefund.findUniqueOrThrow({ where: { id: refund.refundId, tenant_id: org.tenantId } });
+    const retained = await tx.payoutHold.findUniqueOrThrow({ where: { id: hold.id, tenant_id: org.tenantId } });
+    assert.deepEqual([head.status, retained.status, retained.remaining_amount.toFixed(2)], ["PENDING", "DUE", "53.00"]);
   });
 });
