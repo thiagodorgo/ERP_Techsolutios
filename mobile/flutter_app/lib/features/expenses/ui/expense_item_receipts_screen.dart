@@ -117,7 +117,8 @@ class _ExpenseItemReceiptsScreenState
           // O arquivo pode já ter saído do aparelho após o envio.
         }
       }
-      if (!mounted || !_reviewStillAllowed(repository, reportId, itemId, receipt.localId)) {
+      if (!mounted ||
+          !_reviewStillAllowed(repository, reportId, itemId, receipt.localId)) {
         return;
       }
       final fields = receipt.ocrExtractedFields ?? const <String, Object?>{};
