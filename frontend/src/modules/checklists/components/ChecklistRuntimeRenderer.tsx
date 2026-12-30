@@ -27,10 +27,10 @@ export function ChecklistRuntimeRenderer({
   comparison,
   comparisonLoading,
   validationErrors,
+  recipientName,
   saving,
   completed,
   readOnly,
-  hideInlineSave,
   onAnswerChange,
   onSave,
   onAttachmentUploaded,
@@ -47,13 +47,12 @@ export function ChecklistRuntimeRenderer({
   readonly markers: readonly ChecklistMarker[];
   readonly comparison?: ChecklistRunComparison | null;
   readonly comparisonLoading?: boolean;
+  readonly recipientName?: string | null;
   readonly validationErrors?: readonly ChecklistRuntimeValidationError[];
   readonly saving?: boolean;
   readonly completed?: boolean;
   /** Só consulta: sem botão de ação. */
   readonly readOnly?: boolean;
-  /** A página já oferece o salvamento na barra de ações. */
-  readonly hideInlineSave?: boolean;
   readonly onAnswerChange: (componentId: string, value: unknown) => void;
   readonly onSave: () => Promise<unknown>;
   readonly onAttachmentUploaded: (attachment: ChecklistAttachment) => void;
@@ -92,11 +91,11 @@ export function ChecklistRuntimeRenderer({
           allAttachments={attachments}
           markers={markers.filter((marker) => marker.componentId === component.id)}
           runStatus={run?.status}
-          yardExit={run?.role === "custody_exit" && run.relatedEntityType === "impound_process"}
+          recipientName={recipientName}
           comparison={comparison}
           comparisonLoading={comparisonLoading}
           validationError={validationErrorByComponent.get(component.id)}
-          disabled={readOnly || completed}
+          disabled={completed}
           onChange={(value) => onAnswerChange(component.id, value)}
           onAttachmentUploaded={onAttachmentUploaded}
           onAddMarker={onAddMarker}
@@ -105,7 +104,7 @@ export function ChecklistRuntimeRenderer({
           onAcknowledgeRun={onAcknowledgeRun}
         />
       ))}
-      {readOnly || hideInlineSave ? null : (
+      {readOnly ? null : (
         <div className="checklist-runtime-actions">
           <Button type="button" variant="secondary" onClick={onSave} disabled={saving || completed || !run}>
             <Save size={16} />

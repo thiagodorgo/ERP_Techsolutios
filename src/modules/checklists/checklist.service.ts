@@ -42,13 +42,14 @@ import type {
   ChecklistTemplate,
   ChecklistTemplateComponent,
 } from "./checklist.types.js";
-import { ChecklistError, isCollectionExceptionRun } from "./checklist.types.js";
+import { allowsCollectionWeb, ChecklistError, isCollectionExceptionRun } from "./checklist.types.js";
 import {
   assertChecklistRunFieldWritable,
   assertChecklistRunMutable,
   assertChecklistRunStatusTransition,
 } from "./checklist.run-lifecycle.js";
 import {
+  COLLECTION_START_KEY_PREFIX,
   ChecklistTemplateInUseError,
   ChecklistTemplateStaleError,
   InMemoryChecklistRepository,
@@ -576,26 +577,34 @@ export class ChecklistService {
     }
 
     // d15colsrv (F2) — criação pública de coleta/entrega: só a gestão com a chave + justificativa, e execução
-    // VAZIA (a justificativa entra antes da primeira resposta). A fase gravada (role) prevalece; criação sem
-    // role classifica pelo tipo publicado do modelo. Para criação EXTERNA (sem role) de fase não-exceção,
+    // VAZIA (a justificativa entra antes da primeira resposta). A criação usa o mesmo predicado da execução.
+    // Para criação EXTERNA (sem role) de fase não-exceção,
     // reexige a chave antiga `checklist_runs:create` (a rota foi alargada para admitir a chave nova). A criação
     // de custódia (role custódia, via impound) é composição interna e não passa pelo gate.
-    if (collectionGate) {
-      const isExceptionCreation = input.role !== undefined
-        ? input.role === "collection" || input.role === "delivery"
-        : template.type === "towing_collection" || template.type === "towing_delivery";
-      if (isExceptionCreation) {
+    const authorizeCreation = (executionTemplateType: ChecklistTemplate["type"]): void => {
+      const exception = isCollectionExceptionRun({ role: input.role, executionTemplateType });
+      if (input.collectionStartActionId && (!collectionGate || !exception)) throw collectionJustificationNotApplicable();
+      if (!collectionGate) return;
+      if (exception) {
         if (input.answers.length > 0) throw collectionExecutionEmptyRunRequired();
         if (!this.canExecuteCollectionException(actor)) throw collectionExecutionPermissionRequired();
         if (!input.collectionJustification?.trim()) throw collectionJustificationRequired();
       } else if (input.role === undefined && !(actor.permissions ?? []).includes("checklist_runs:create")) {
         throw checklistRunActionPermissionRequired("checklist_runs:create");
       }
+    };
+    authorizeCreation(template.type);
+    if (input.clientRunKey?.startsWith(COLLECTION_START_KEY_PREFIX)) {
+      throw new ChecklistError(422, "CHECKLIST_RUN_KEY_INVALID", "checklist_run_key_invalid", "Chave de vistoria inválida.");
     }
-
+    const clientRunKey = input.collectionStartActionId
+      ? `${COLLECTION_START_KEY_PREFIX}${actor.userId}:${input.collectionStartActionId}`
+      : input.clientRunKey;
     const { run, created } = await this.repository.createRun(
       {
         ...input,
+        clientRunKey,
+        authorizeCreation,
         tenantId: actor.tenantId,
         actorUserId: actor.userId,
       },
@@ -659,6 +668,7 @@ export class ChecklistService {
   // do lote (answer/marker/divergence/ack/attachment) usam para referenciar a run recém-criada. tenant-scoped.
   async findRunByClientKey(actor: ActorContext, clientRunKey: string): Promise<ChecklistRun | null> {
     this.assertCustodyScopeConfigured();
+    if (clientRunKey.startsWith(COLLECTION_START_KEY_PREFIX)) return null;
     return this.repository.getRunByClientKey(actor.tenantId, clientRunKey);
   }
 
@@ -906,10 +916,9 @@ export class ChecklistService {
     return details;
   }
 
-  // d15colsrv (F2) — a chave da branch de exceção, sozinha. Não abre as demais fases (custódia/genérica):
-  // o predicado único (rotas/sync/multipart) combina esta chave com a fase da execução.
+  // Rotas e sync sempre fornecem os papéis efetivos. A chave só habilita a exceção quando o perfil é elegível.
   canExecuteCollectionException(actor: ActorContext): boolean {
-    return (actor.permissions ?? []).includes("checklist_runs:execute_collection_exception");
+    return allowsCollectionWeb(actor.roles, actor.permissions);
   }
 
   // d15colsrv (F2, Q3/nota b) — o técnico DE FATO atribuído à OS termina pelo ramo de campo, comprovado pelo
@@ -944,6 +953,12 @@ export class ChecklistService {
     actionPermission: "checklist_runs:update" | "checklist_runs:complete" | "checklist_runs:acknowledge" | "checklist_runs:create",
   ): Promise<void> {
     if (!isCollectionExceptionRun(run)) {
+      if (
+        actionPermission !== "checklist_runs:create" &&
+        run.role === "custody_exit" &&
+        run.relatedEntityType === "impound_process" &&
+        actor.permissions?.includes("impound:yard_exit_checklist_execute")
+      ) return;
       if (!(actor.permissions ?? []).includes(actionPermission)) throw checklistRunActionPermissionRequired(actionPermission);
       return;
     }
@@ -1328,10 +1343,14 @@ export class ChecklistService {
 
   async getComparison(actor: ActorContext, runId: string) {
     const details = await this.assertRunReadScope(actor, runId); // B-WO-LEITURA:vistoria-comparacao
-    const template = await this.repository.getTemplateForRun(actor.tenantId, details.run.templateId);
+    const authorId = details.run.collectionJustifiedBy;
+    const [template, collectionJustifiedByName] = await Promise.all([
+      this.repository.getTemplateForRun(actor.tenantId, details.run.templateId),
+      authorId ? this.repository.findCollectionAuthorName?.(actor.tenantId, authorId) : undefined,
+    ]);
 
     return {
-      run: details.run,
+      run: { ...details.run, collectionJustifiedByName },
       template,
       answers: details.answers,
       markers: details.markers,
@@ -1586,18 +1605,17 @@ export class ChecklistService {
     });
   }
 
-  // Pré-condição comum das escritas de anexo: a run existe no tenant, o ator tem escopo de objeto (07c-b),
-  // AINDA aceita escrita (PR-03) e o campo pertence ao modelo dela. A ordem importa no caminho multipart:
-  // a trava roda ANTES de gravar o binário — vistoria travada ou fora de escopo nunca chega a escrever arquivo.
+  // O multipart usa a mesma autorização antes de ler o arquivo e ao validar o componente antes da gravação.
+  async assertRunAttachmentWrite(actor: ActorContext, runId: string): Promise<ChecklistRun> {
+    const { run } = await this.assertRunMutationScope(actor, runId);
+    await this.assertRunWriteAuthorized(actor, run, "checklist_runs:update");
+    assertChecklistRunFieldWritable(run);
+    return run;
+  }
+
   private async assertRunComponent(actor: ActorContext, runId: string, componentId: string): Promise<ChecklistTemplateComponent> {
-    const details = await this.assertRunMutationScope(actor, runId);
-    // d15colsrv (F2) — o guard de escrita (anexo/marcador) roda antes de gravar o binário: a recusa de
-    // coleta/entrega sem justificativa nunca chega a escrever arquivo.
-    await this.assertRunWriteAuthorized(actor, details.run, "checklist_runs:update");
-
-    assertChecklistRunFieldWritable(details.run);
-
-    const template = await this.repository.getTemplateForRun(actor.tenantId, details.run.templateId);
+    const run = await this.assertRunAttachmentWrite(actor, runId);
+    const template = await this.repository.getTemplateForRun(actor.tenantId, run.templateId);
     const component = template?.components.find((item) => item.id === componentId);
 
     if (!component) {

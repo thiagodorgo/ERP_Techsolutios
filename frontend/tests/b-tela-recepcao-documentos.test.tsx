@@ -46,7 +46,7 @@ function createServer(initial: Json) {
   return server;
 }
 
-async function mount(canTransition = true) {
+async function mount(canReceive = true, canTransition = canReceive) {
   const container = dom.doc.createElement("div");
   dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
@@ -59,6 +59,7 @@ async function mount(canTransition = true) {
         reading: { state: "read", view: null, message: null, refused: false, retry: () => {} },
         canInspect: false,
         canTransition,
+        canReceive,
         onOpen: () => {},
       }),
     ),
@@ -116,6 +117,23 @@ test("conferência anterior: o papel já marcado continua marcado ao confirmar d
   await press(page.container, "Confirmar conferência");
   assert.deepEqual(server.posts, [{ version: 2, paper: ["trv"] }]);
   await page.unmount();
+});
+
+test("a confirmação segue a chave de recepção mesmo sem transição geral", async () => {
+  const server = createServer(viewOf([]));
+  const receiver = await mount(true, false);
+  try {
+    await press(receiver.container, "Confirmar conferência");
+    assert.deepEqual(server.posts, [{ version: 0, paper: [] }]);
+  } finally {
+    await receiver.unmount();
+  }
+  const transitionOnly = await mount(false, true);
+  try {
+    assert.equal(button(transitionOnly.container, "Confirmar conferência").length, 0);
+  } finally {
+    await transitionOnly.unmount();
+  }
 });
 
 test("segunda conferência mantém anexo fora do papel", async () => {

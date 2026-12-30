@@ -106,9 +106,10 @@ function ProcessoDossiePageContent() {
   });
   const [searchParams] = useSearchParams();
 
-  // Escolher vaga lê o mapa do pátio (yard:read): sem essa leitura a janela só daria erro, então a ação não aparece.
-  const canAllocate = can("impound:allocate") && can("yard:read");
+  const canAllocate = can("impound:allocate");
+  const canReadYardMap = can("yard:read");
   const canTransition = can("impound:transition");
+  const canReceive = can("impound:receive");
   const canCreateCharge = can("charging:create") && can("screen:impound_charges");
   const canReadChecklist = can("checklist_runs:read");
   const canUpdate = can("impound:update");
@@ -146,7 +147,9 @@ function ProcessoDossiePageContent() {
   // B-GRV-PROCESSO-ENTRADA-REENVIO (F2) — o anulado como repetido aponta o processo que ficou.
   const duplicateOf = useMemo(() => (process?.status === "CANCELLED" ? deriveDuplicateOf(events) : null), [events, process?.status]);
 
+  const canChooseSpot = canTouchSpot && (!spotUnread || !canReadYardMap);
   const [moveState, setMoveState] = useState<MoveState>(null);
+  useEffect(() => { setMoveState(null); }, [processId, context.tenantId]);
   const [chargeModalOpen, setChargeModalOpen] = useState(false);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [exitModalOpen, setExitModalOpen] = useState(false);
@@ -181,8 +184,11 @@ function ProcessoDossiePageContent() {
       if (section) globalThis.document?.getElementById?.(section === "custodia" ? RECEIPT_ANCHOR : "vistoria-fotos")?.scrollIntoView?.({ block: "start" });
     }
     if (action === "corrigir" && canUpdate && process.status !== "IN_REMOVAL") setEditModalOpen(true);
-    if (action === "mover-vaga" && canTouchSpot && !spotUnread) setMoveState(currentSpot ? { kind: "move", fromSpotId: currentSpot.id } : { kind: "allocate" });
-  }, [process, loading, searchParams, canUpdate, canTouchSpot, currentSpot, spotUnread]);
+    if (action === "mover-vaga" && canChooseSpot) {
+      if (!spotUnread && currentSpot) setMoveState({ kind: "move", fromSpotId: currentSpot.id });
+      else setMoveState({ kind: "allocate" });
+    }
+  }, [process, loading, searchParams, canUpdate, canChooseSpot, currentSpot, spotUnread]);
 
   // Guia de débitos (PR-08b) — hook próprio (auto-refresh; o motor de diárias acumula por job). D-007: mock → vazio.
   const {
@@ -275,11 +281,11 @@ function ProcessoDossiePageContent() {
                     Liberar vaga
                   </Button>
                 </>
-              ) : spotUnread ? null : (
+              ) : canChooseSpot ? (
                 <Button type="button" onClick={() => setMoveState({ kind: "allocate" })}>
                   <Plus size={15} aria-hidden /> Alocar vaga
                 </Button>
-              )
+              ) : null
             ) : null}
             {exitGestures.register ? (
               <Button type="button" variant="secondary" disabled={eventsUnread} title={eventsUnread ? EVENTS_LOCKED : undefined} onClick={() => setExitModalOpen(true)} data-acao="abrir-saida">
@@ -361,6 +367,7 @@ function ProcessoDossiePageContent() {
             reading={inspectionReading}
             canInspect={canInspect}
             canTransition={canTransition}
+            canReceive={canReceive}
             canRegisterPending={process.canRegisterReceptionPending === true}
             onOpen={(target) => setReception({ target, processId: process.id, status: process.status, label: getVehicleLabel(process), detail: [process.vehicleBrand, process.vehicleModel, process.vehicleColor, yardName].filter(Boolean).join(" · ") })}
           />
@@ -420,7 +427,7 @@ function ProcessoDossiePageContent() {
               processId={process.id}
               status={process.status}
               inspectionComplete={inspection?.complete ?? false}
-              canTransition={canTransition}
+              canTransition={canTransition && (process.status !== "RECEPTION" || canReceive)}
               holdActive={activeHold !== null}
               eventsUnread={eventsUnread}
               onRetry={() => void reload(true)}
@@ -650,7 +657,7 @@ function ProcessoDossiePageContent() {
           vehicleDetail={reception.detail}
           status={reception.status}
           context={context}
-          canTransition={canTransition}
+          canTransition={canTransition && canReceive}
           initialTarget={reception.target}
           onClose={() => setReception(null)}
           onChanged={() => {
@@ -690,7 +697,7 @@ function ProcessoDossiePageContent() {
         />
       ) : null}
 
-      {moveState && process && !spotUnread && moveState.kind !== "vacate" ? (
+      {moveState && process && canChooseSpot && (moveState.kind === "allocate" || (moveState.kind === "move" && !spotUnread)) ? (
         <SpotPickerModal
           key={[process.id, moveState.kind, moveState.kind === "move" ? moveState.fromSpotId : ""].join(":")}
           processId={process.id}

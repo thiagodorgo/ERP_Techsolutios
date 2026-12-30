@@ -39,13 +39,13 @@ function requests(t: TestContext, replies: Array<() => Response>) {
   return calls;
 }
 
-test("T04C-01 inicia a saída somente após listar, com somente phase exit no POST", async (t) => {
+test("T04C-01 inicia a saída somente após listar, pela rota exclusiva de saída", async (t) => {
   const calls = requests(t, [list([]), created]);
   assert.deepEqual(await service.createYardExitChecklistRun(context, processId), {
     kind: "created", runId: "exit-1", status: "in_progress",
   });
   const path = "/api/v1/impound-processes/process-1/checklist-runs";
-  assert.deepEqual(calls, [{ method: "GET", path, body: undefined }, { method: "POST", path, body: { phase: "exit" } }]);
+  assert.deepEqual(calls, [{ method: "GET", path, body: undefined }, { method: "POST", path: "/api/v1/impound-processes/process-1/yard-exit-checklist", body: undefined }]);
 });
 
 test("T04C-01 reaproveita a versão vigente ativa, concluída ou com divergência sem reabrir", async (t) => {
@@ -113,7 +113,7 @@ test("T04C-03 apresenta a saída vigente e oculta o início sem as permissões d
   const { yardExitInspectionAction } = await import("../src/modules/patios/processes/processes.adapter");
   const { adaptChecklistRunsResponse } = await import("../src/modules/patios/processes/processes.adapter");
   const read = ["impound:read", "checklist_runs:read"];
-  const manage = [...read, "impound:yard_checklist_create", "checklist_runs:create"];
+  const manage = [...read, "impound:yard_exit_checklist_execute"];
   const runs = adaptChecklistRunsResponse({ items: [
     { ...run, id: "exit-old", supersededByRunId: run.id, currentRunId: run.id },
     { ...run, status: "pending_acknowledgement" },
@@ -137,13 +137,14 @@ test("T04C-06 o painel mostra a ação apenas depois da leitura válida e preser
   const { YardExitInspectionPanel } = await import("../src/modules/patios/processes/components/YardExitInspectionPanel");
   const base: Parameters<typeof YardExitInspectionPanel>[0] = {
     processId, runs: [], read: true, denied: false, error: null, exitRequired: false,
-    context: { permissions: ["impound:read", "checklist_runs:read", "impound:yard_checklist_create", "checklist_runs:create"] },
+    context: { permissions: ["impound:read", "checklist_runs:read", "impound:yard_exit_checklist_execute"] },
     onReload: () => {},
   };
   const render = (props: Partial<typeof base>) => renderToStaticMarkup(createElement(
     MemoryRouter, null, createElement(YardExitInspectionPanel, { ...base, ...props }),
   ));
-  assert.match(render({}), /Iniciar vistoria de saída/);
+  assert.match(render({}), /Carregando a comparação das vistorias/);
+  assert.doesNotMatch(render({}), /Iniciar vistoria de saída/);
   assert.match(render({ read: false }), /Carregando a vistoria de saída/);
   assert.doesNotMatch(render({ read: false }), /Iniciar vistoria de saída/);
   assert.match(render({ denied: true }), /Acesso não permitido/);

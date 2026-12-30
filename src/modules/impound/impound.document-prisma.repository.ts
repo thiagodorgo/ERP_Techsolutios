@@ -686,6 +686,19 @@ function mapDocument(record: {
 function prismaTransactionForwarders(executor: Prisma.TransactionClient): ImpoundDocumentTransaction {
   const repo = new PrismaImpoundDocumentRepository(executor);
   const attachments = new PrismaAttachmentRepository(executor);
+  async function inspectionPrintRepositories() {
+    const [{ PrismaImpoundRepository }, { PrismaYardRepository }, { PrismaBranchRepository }] = await Promise.all([
+      import("./impound-prisma.repository.js"),
+      import("../yard/yard-prisma.repository.js"),
+      import("../branches/branch-prisma.repository.js"),
+    ]);
+    return {
+      impound: new PrismaImpoundRepository(executor),
+      yards: new PrismaYardRepository(executor),
+      branches: new PrismaBranchRepository(executor),
+    };
+  }
+
   const assertEntryScope: ImpoundDocumentTransaction["assertEntryScope"] = async (actor, processId) => {
     const locked = await executor.$queryRawUnsafe<Array<{ yard_id: string | null; profile_id: string | null }>>(
       'SELECT yard_id, profile_id FROM impound_processes WHERE tenant_id = $1::uuid AND id = $2::uuid FOR UPDATE',
@@ -722,21 +735,29 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
       const issuer = await executor.user.findFirstOrThrow({
         where: { tenant_id: tenantId, id: userId }, select: { name: true },
       });
-      return { ...snapshot, issuerDisplayLabel: issuer.name };
+      const [{ impound, yards, branches }, { buildExitInspectionPrint }] = await Promise.all([
+        inspectionPrintRepositories(), import("./impound.document-exit-inspection-print.js"),
+      ]);
+      const process = await impound.findProcessById(tenantId, processId);
+      if (!process || !source) throw new Error("Exit inspection source disappeared during issuance.");
+      const print = await buildExitInspectionPrint(process, source, {
+        yards, branches, checklists,
+        readPlatform: async (tenantId, processId) => (await impound.getOperationalProfile(tenantId, processId))?.removalPlatformType,
+        retainLogo: (tenantId, branchId, attachmentId) =>
+          attachments.markRetainedForBranchDocument(tenantId, branchId, attachmentId, EXIT_DOCUMENT_LOGO_RETENTION.EXIT_INSPECTION_TERM),
+      });
+      return { ...snapshot, issuerDisplayLabel: issuer.name, documentFields: { ...snapshot.documentFields, print } };
     },
     resolveEntryInspection: async (actor, processId) => {
       await assertEntryScope(actor, processId);
       const [
-        { PrismaImpoundRepository }, { buildInspectionVersionSnapshot }, { buildEntryInspectionPrint },
-        { PrismaYardRepository }, { PrismaBranchRepository }, { PrismaImpoundChecklistLinkRepository },
-        { PrismaChecklistRepository },
+        { impound: source, yards, branches }, { buildInspectionVersionSnapshot }, { buildEntryInspectionPrint },
+        { PrismaImpoundChecklistLinkRepository }, { PrismaChecklistRepository },
       ] = await Promise.all([
-        import("./impound-prisma.repository.js"), import("./impound.repository.js"),
-        import("./impound.document-entry-print.js"), import("../yard/yard-prisma.repository.js"),
-        import("../branches/branch-prisma.repository.js"), import("./impound.checklist-link-prisma.repository.js"),
+        inspectionPrintRepositories(), import("./impound.repository.js"),
+        import("./impound.document-entry-print.js"), import("./impound.checklist-link-prisma.repository.js"),
         import("../checklists/checklist-prisma.repository.js"),
       ]);
-      const source = new PrismaImpoundRepository(executor);
       const inspection = await source.findInspectionByProcess(actor.tenantId, processId);
       if (!inspection?.completedAt) {
         const { ImpoundDocumentError } = await import("./impound.document.types.js");
@@ -762,7 +783,7 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
       const process = await source.findProcessById(actor.tenantId, processId);
       if (!process) throw new Error("process disappeared while resolving document");
       const print = await buildEntryInspectionPrint(process, version.snapshot, {
-        yards: new PrismaYardRepository(executor), branches: new PrismaBranchRepository(executor),
+        yards, branches,
         checklistLinks: new PrismaImpoundChecklistLinkRepository(executor),
         checklists: new PrismaChecklistRepository(executor), attachments,
         retainLogo: (tenantId, branchId, attachmentId) =>

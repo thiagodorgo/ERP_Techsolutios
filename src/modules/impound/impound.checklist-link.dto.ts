@@ -26,7 +26,7 @@ export function toChecklistRunSummaryListDto(runs: readonly ChecklistRunSummary[
       collectionJustification: run.collectionJustifiedAt
         ? {
             reason: run.collectionJustification ?? "",
-            justifiedBy: run.collectionJustifiedBy ?? null,
+            justifiedByName: run.collectionJustifiedByName ?? null,
             justifiedAt: run.collectionJustifiedAt.toISOString(),
           }
         : null,

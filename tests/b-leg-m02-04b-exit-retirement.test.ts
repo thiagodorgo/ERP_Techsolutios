@@ -200,6 +200,32 @@ async function createExitHarness(options?: {
   };
 }
 
+test("T-04W-3 saída web conclui com recusa, ciência e versão do retirante", async () => {
+  const h = await createExitHarness({ recipientVersion: 4 });
+  const actor = { ...h.actor, permissions: ["impound:read", "checklist_runs:read", "impound:yard_exit_checklist_execute"] as const };
+  const metadata = { recipientPartyId: h.recipientPartyId, recipientVersion: 4 };
+  const observation = "Pneu dianteiro avariado.";
+  await h.checklists.updateRun(actor, h.exitRunId, { answers: [
+    { componentId: h.estadoComponentId, value: "A", metadata: {} },
+    { componentId: h.signatureComponentId, value: { status: "refused", role: "responsible", name: "Quem Retira" }, metadata },
+  ] });
+  const pending = await h.checklists.completeRun(actor, h.exitRunId, { hasDivergence: true, observation });
+  assert.equal(pending.run.status, "pending_acknowledgement");
+  const result = await h.checklists.acknowledgeRun(actor, h.exitRunId, { message: "Recusa registrada", observation, metadata: {
+    ...metadata, refused: true, refusalReason: "Recusou assinar", witnesses: ["Primeira testemunha", "Segunda testemunha"],
+  } });
+  assert.equal(result.acknowledgement.metadata.recipientVersion, 4);
+  assert.equal(result.run.run.status, "completed_with_divergence");
+  const proof = await h.yard.getYardChecklistComparison(actor, h.processId);
+  assert.equal(proof.exitProofStatus, "satisfied");
+  assert.deepEqual(proof.acknowledgement, {
+    acknowledgedAt: result.acknowledgement.acknowledgedAt.toISOString(),
+    acknowledgedBy: actor.userId,
+    message: "Recusa registrada",
+    observation,
+  });
+});
+
 async function setExitState(h: ExitHarness, runId: string, value: string): Promise<void> {
   await h.checklists.updateRun(h.actor, runId, { answers: [{ componentId: h.estadoComponentId, value, metadata: {} }] });
 }
@@ -478,9 +504,9 @@ test("T-15 ciência do retirante valida identidade recusa coerente e observaçã
 test("T-20 comparação devolve allowlist exata com retirante sem documento", async () => {
   const h = await createExitHarness();
   const view = await h.yard.getYardChecklistComparison(h.actor, h.processId);
-  // E2.8: exatamente os campos da 04a + releaseId, recipientPartyId, recipientName, recipientVersion e
-  // exitProofStatus. Nem um campo a mais (nada de documento, testemunhas, anexos ou tenant).
+  // A 04c acrescenta a ciência ao contrato da 04b-serv. A leitura continua restrita aos campos enumerados.
   assert.deepEqual(Object.keys(view).sort(), [
+    "acknowledgement",
     "acknowledgementStatus",
     "differences",
     "entryRunId",
@@ -494,6 +520,7 @@ test("T-20 comparação devolve allowlist exata com retirante sem documento", as
     "releaseId",
     "state",
   ]);
+  assert.equal(view.acknowledgement, null);
   assert.equal(view.exitProofStatus, "not_final");
   assert.equal(view.recipientPartyId, h.recipientPartyId);
   assert.equal(view.recipientName, "Quem Retira");

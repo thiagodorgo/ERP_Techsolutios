@@ -3,13 +3,13 @@ import { ApiError } from "../../services/api/client";
 // d15colsrv (F4) — vistoria de coleta/entrega feita pela web como EXCEÇÃO (D-DONO-2912-VISTORIA-COLETA-WEB-TRES-REGRAS).
 // O servidor decide em toda porta de escrita; a tela só mostra o que ele permite e explica a recusa em português.
 
-export const COLLECTION_EXCEPTION_PERMISSION = "checklist_runs:execute_collection_exception";
+export { allowsCollectionWeb } from "../../../../src/modules/checklists/checklist.types";
 export const JUSTIFICATION_MIN = 5;
 export const JUSTIFICATION_MAX = 500;
 
 export type CollectionJustification = {
   readonly reason: string;
-  readonly justifiedBy: string | null;
+  readonly justifiedByName: string | null;
   readonly justifiedAt: string;
 };
 
@@ -28,8 +28,30 @@ export function justificationError(reason: string): string | null {
   return null;
 }
 
+/** Persiste só a chave de repetição na aba, inclusive se a resposta do servidor se perder. */
+export function takeCollectionStartAction(key: string): string {
+  const fresh = globalThis.crypto.randomUUID();
+  try {
+    const stored = window.sessionStorage.getItem(key);
+    if (stored && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(stored)) return stored;
+    window.sessionStorage.setItem(key, fresh);
+  } catch {
+    // Navegador sem armazenamento disponível: a tela conserva a chave em memória.
+  }
+  return fresh;
+}
+
+export function clearCollectionStartAction(key: string): void {
+  try {
+    window.sessionStorage.removeItem(key);
+  } catch {
+    // A criação já foi confirmada mesmo quando o armazenamento está indisponível.
+  }
+}
+
 const MESSAGES: Readonly<Record<string, string>> = {
   collection_execution_permission_required: "O seu perfil não preenche coleta nem entrega pela web. Só o Gestor de unidade para cima pode.",
+  collection_start_conflict: "Já existe uma vistoria para este pedido com outros dados. Volte à lista para abri-la.",
   collection_justification_required: "Antes de preencher, informe por que a vistoria não foi feita no local.",
   collection_justification_not_applicable: "Esta vistoria não é de coleta nem de entrega, então não pede justificativa.",
   collection_justification_conflict: "A justificativa desta vistoria já foi registrada com outro texto ou por outra pessoa. A primeira é a que vale.",

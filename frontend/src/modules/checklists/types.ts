@@ -241,6 +241,7 @@ export type ChecklistRun = {
   // d15colsrv (F4) — só a leitura de detalhe (comparação) traz a fase, a exceção e a justificativa.
   role?: string | null;
   isCollectionException?: boolean;
+  phaseUnidentified?: boolean;
   collectionJustification?: CollectionJustification | null;
   status: ChecklistRunStatus;
   startedBy?: string | null;
@@ -268,6 +269,7 @@ export type CreateChecklistRunInput = {
   relatedEntityType?: string;
   relatedEntityId?: string;
   collectionJustification?: string;
+  clientActionId?: string;
   answers?: ChecklistRunAnswer[];
 };
 

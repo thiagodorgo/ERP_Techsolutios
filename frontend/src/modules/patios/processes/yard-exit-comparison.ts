@@ -22,8 +22,16 @@ export type YardExitComparison = {
   readonly exitStatus: string | null;
   readonly differences: readonly YardDifference[];
   readonly acknowledgement: "not_required" | "pending" | "acknowledged";
+  readonly lastAcknowledgement: {
+    readonly acknowledgedAt: string | null;
+    readonly acknowledgedByName: string | null;
+    readonly message: string | null;
+    readonly observation: string | null;
+  } | null;
   readonly hasRelease: boolean;
   readonly recipientName: string | null;
+  readonly recipientPartyId: string | null;
+  readonly recipientVersion: number | null;
   readonly proof: YardExitProofStatus;
 };
 
@@ -43,7 +51,7 @@ export const PROOF_LABELS: Readonly<Record<YardExitProofStatus, string>> = {
 
 export const COMPARISON_NOTES: Readonly<Record<Exclude<YardComparisonState, "comparable">, string>> = {
   missing_entry: "Este processo não tem vistoria de entrada para comparar.",
-  missing_exit: "A vistoria de saída ainda não foi feita. Ela é preenchida no aplicativo.",
+  missing_exit: "A vistoria de saída ainda não foi feita.",
   incompatible_models: "Entrada e saída usaram formulários diferentes: não há comparação item a item.",
 };
 
@@ -68,6 +76,10 @@ export function adaptYardExitComparison(response: unknown): YardExitComparison {
   const state = data?.state;
   const proof = data?.exitProofStatus;
   const acknowledgement = data?.acknowledgementStatus;
+  const rawAcknowledgement = data?.acknowledgement;
+  const last = rawAcknowledgement && typeof rawAcknowledgement === "object" && !Array.isArray(rawAcknowledgement)
+    ? rawAcknowledgement as Record<string, unknown>
+    : null;
   if (
     !data || typeof state !== "string" || !STATES.includes(state) || !Array.isArray(data.differences) ||
     typeof proof !== "string" || !Object.hasOwn(PROOF_LABELS, proof) || typeof acknowledgement !== "string" || !ACKNOWLEDGEMENT.includes(acknowledgement)
@@ -85,8 +97,19 @@ export function adaptYardExitComparison(response: unknown): YardExitComparison {
       return { key: textOrNull(row.componentKey) ?? String(index), label: textOrNull(row.label) ?? "Item da vistoria", entry: answerText(row.entryValue), exit: answerText(row.exitValue) };
     }),
     acknowledgement: acknowledgement as YardExitComparison["acknowledgement"],
+    lastAcknowledgement: last
+      ? {
+        acknowledgedAt: textOrNull(last.acknowledgedAt),
+        acknowledgedByName: textOrNull(last.acknowledgedByName),
+        message: textOrNull(last.message),
+        observation: textOrNull(last.observation),
+      }
+      : null,
     hasRelease: textOrNull(data.releaseId) !== null,
     recipientName: textOrNull(data.recipientName),
+    recipientPartyId: textOrNull(data.recipientPartyId),
+    recipientVersion: typeof data.recipientVersion === "number" && Number.isSafeInteger(data.recipientVersion)
+      ? data.recipientVersion : null,
     proof: proof as YardExitProofStatus,
   };
 }

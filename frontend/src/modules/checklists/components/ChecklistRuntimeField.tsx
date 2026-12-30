@@ -21,7 +21,6 @@ import type {
 import { ChecklistAttachmentList } from "./ChecklistAttachmentList";
 import { ChecklistEvidencePhotos } from "./ChecklistEvidencePhotos";
 import { ChecklistAttachmentUploader } from "./ChecklistAttachmentUploader";
-import { YardExitSignatureField } from "./YardExitSignatureField";
 
 export function ChecklistRuntimeField({
   context,
@@ -32,10 +31,10 @@ export function ChecklistRuntimeField({
   allAttachments,
   markers,
   runStatus,
-  yardExit,
   comparison,
   comparisonLoading,
   validationError,
+  recipientName,
   disabled,
   onChange,
   onAttachmentUploaded,
@@ -52,10 +51,10 @@ export function ChecklistRuntimeField({
   readonly allAttachments: readonly ChecklistAttachment[];
   readonly markers: readonly ChecklistMarker[];
   readonly runStatus?: ChecklistRunStatus;
-  readonly yardExit?: boolean;
   readonly comparison?: ChecklistRunComparison | null;
   readonly comparisonLoading?: boolean;
   readonly validationError?: string;
+  readonly recipientName?: string | null;
   readonly disabled?: boolean;
   readonly onChange: (value: unknown) => void;
   readonly onAttachmentUploaded: (attachment: ChecklistAttachment) => void;
@@ -64,8 +63,6 @@ export function ChecklistRuntimeField({
   readonly onReportDivergence: (componentId: string, observation: string, attachment: ChecklistAttachment) => Promise<void>;
   readonly onAcknowledgeRun: (message: string, observation?: string) => Promise<void>;
 }) {
-  if (yardExit && component.type === "comparison") return null;
-
   const title = `${component.label}${component.required ? " *" : ""}`;
 
   return (
@@ -82,22 +79,6 @@ export function ChecklistRuntimeField({
   );
 
   function renderField() {
-    if (yardExit && typeof component.config.signatureRole === "string") {
-      if (disabled || !runId) {
-        return <EvidenceBlock title="Assinatura" context={context} runId={runId} componentId={component.id} attachments={attachments} disabled onAttachmentUploaded={onAttachmentUploaded} />;
-      }
-      return (
-        <YardExitSignatureField
-          context={context}
-          runId={runId}
-          componentId={component.id}
-          role={component.config.signatureRole}
-          value={value}
-          onChange={onChange}
-          onAttachmentUploaded={onAttachmentUploaded}
-        />
-      );
-    }
     if (component.type === "observation") {
       return (
         <label className="ui-field">
@@ -112,36 +93,24 @@ export function ChecklistRuntimeField({
       );
     }
 
-    if (yardExit && component.type === "single_choice") {
-      const options = Array.isArray(component.config.options)
-        ? component.config.options.filter((option): option is string => typeof option === "string")
-        : [];
-      const configuredLabels = component.config.labels;
-      const labels = configuredLabels && typeof configuredLabels === "object" && !Array.isArray(configuredLabels)
-        ? configuredLabels as Record<string, unknown>
-        : {};
-      const selected = typeof value === "string" && options.includes(value) ? value : "";
-
+    if (component.type === "single_choice") {
+      const options = Array.isArray(component.config.options) ? component.config.options.filter((option): option is string => typeof option === "string") : [];
+      const labels = isRecord(component.config.labels) ? component.config.labels : {};
       return (
-        <Select
-          label={component.label}
-          aria-label={component.label}
-          aria-required={component.required}
-          value={selected}
-          disabled={disabled}
-          onChange={(event) => onChange(event.currentTarget.value)}
-        >
+        <Select label={component.label} value={typeof value === "string" ? value : ""} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
           <option value="">Selecione</option>
-          {options.map((option) => {
-            const label = Object.hasOwn(labels, option) ? labels[option] : undefined;
-            return (
-              <option key={option} value={option}>
-                {typeof label === "string" && label.trim() ? label : option}
-              </option>
-            );
-          })}
+          {options.map((option) => <option key={option} value={option}>{typeof labels[option] === "string" ? String(labels[option]) : option}</option>)}
         </Select>
       );
+    }
+
+    if (component.type === "signature" && typeof component.config.signatureRole === "string") {
+      return <SignatureField
+        context={context} runId={runId} componentId={component.id}
+        role={component.config.signatureRole} value={value} disabled={disabled}
+        fixedName={component.config.signatureRole === "responsible" ? recipientName : null}
+        onChange={onChange} onAttachmentUploaded={onAttachmentUploaded}
+      />;
     }
 
     if (component.type === "vehicle_selector") {
@@ -509,6 +478,52 @@ function ComparisonField({
             {submitting ? "Registrando..." : "Registrar divergência"}
           </Button>
         </div>
+      ) : null}
+    </div>
+  );
+}
+
+function SignatureField({ context, runId, componentId, role, value, fixedName, disabled, onChange, onAttachmentUploaded }: {
+  readonly context: ChecklistApiContext;
+  readonly runId?: string;
+  readonly componentId: string;
+  readonly role: string;
+  readonly value: unknown;
+  readonly fixedName?: string | null;
+  readonly disabled?: boolean;
+  readonly onChange: (value: unknown) => void;
+  readonly onAttachmentUploaded: (attachment: ChecklistAttachment) => void;
+}) {
+  const signature = isRecord(value) ? value : {};
+  const [typedName, setName] = useState(typeof signature.name === "string" ? signature.name : "");
+  const name = fixedName ?? typedName;
+
+  return (
+    <div className="page-stack">
+      {signature.status === "signed" || signature.status === "refused" ? (
+        <p>{signature.status === "signed" ? "Assinatura anexada" : "Recusa registrada"} · {String(signature.name ?? "")}</p>
+      ) : null}
+      {!disabled ? (
+        <>
+          <label className="ui-field">
+            <span>Nome de quem assina</span>
+            <input className="ui-input" value={name} readOnly={Boolean(fixedName)} onChange={(event) => setName(event.target.value)} />
+          </label>
+          {name.trim() ? (
+            <>
+              <ChecklistAttachmentUploader
+                context={context} runId={runId} componentId={componentId}
+                allowedMimeTypes={["image/jpeg", "image/png", "image/webp"]}
+                metadata={{ signatureStatus: "signed", signatureRole: role, signerName: name.trim() }}
+                onUploaded={(attachment) => {
+                  onAttachmentUploaded(attachment);
+                  onChange({ status: "signed", role, name: name.trim(), attachmentId: attachment.id });
+                }}
+              />
+              {role === "responsible" ? <Button type="button" variant="secondary" onClick={() => onChange({ status: "refused", role, name: name.trim() })}>Registrar recusa de assinatura</Button> : null}
+            </>
+          ) : null}
+        </>
       ) : null}
     </div>
   );

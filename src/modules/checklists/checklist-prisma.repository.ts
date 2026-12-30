@@ -66,6 +66,7 @@ import type {
   UpdateTemplateData,
 } from "./checklist.repository.js";
 import {
+  assertCollectionStartReplay,
   checklistReopenActionConflictError,
   checklistReopenFingerprint,
   ChecklistTemplateInUseError,
@@ -548,6 +549,7 @@ export class PrismaChecklistRepository implements ChecklistRepository {
   // tiver escrito — nada persiste (A-03 do plano; T-06 mede pela rota com falha injetada).
   async createRun(data: CreateRunData, template: ChecklistTemplate): Promise<CreateRunResult> {
     const result = await this.insertRunRecord(data, template);
+    if (!result.created) assertCollectionStartReplay(data, result.run);
     // d15colsrv (F2) — a auditoria da justificativa entra NA MESMA transação do INSERT (atomicidade). Só no
     // ramo que REALMENTE inseriu (created:true): o replay idempotente do create não re-audita.
     if (result.created && data.collectionJustification) {
@@ -562,6 +564,7 @@ export class PrismaChecklistRepository implements ChecklistRepository {
     if (!lockedTemplate || lockedTemplate.status !== "published") {
       throw new ChecklistError(409, "CHECKLIST_NOT_PUBLISHED", "checklist_not_published", "Checklist must be published before execution.");
     }
+    data.authorizeCreation?.(lockedTemplate.type);
     const currentTemplate = { ...template, version: lockedTemplate.version, type: lockedTemplate.type };
     // P0a — idempotência durável do replay de `checklist.run_create`. Com client_run_key, pré-checa (atalho
     // feliz) e insere via ON CONFLICT DO NOTHING (não pelo `create`, que abortaria a tx no P2002) — ver
@@ -767,9 +770,9 @@ export class PrismaChecklistRepository implements ChecklistRepository {
   // de verdade é o trigger da migração (T-05/T-07).
   async recordCollectionJustification(data: RecordCollectionJustificationData): Promise<RecordCollectionJustificationResult | null> {
     const locked = await this.client.$queryRaw<
-      Array<{ id: string; collection_justification: string | null; collection_justified_by: string | null; collection_justified_at: Date | null }>
+      Array<{ status: ChecklistRunStatus; collection_justification: string | null; collection_justified_by: string | null; collection_justified_at: Date | null }>
     >`
-      SELECT id, collection_justification, collection_justified_by, collection_justified_at
+      SELECT status, collection_justification, collection_justified_by, collection_justified_at
         FROM checklist_runs
        WHERE tenant_id = ${data.tenantId}::uuid
          AND id = ${data.runId}::uuid
@@ -798,6 +801,7 @@ export class PrismaChecklistRepository implements ChecklistRepository {
       );
     }
 
+    assertChecklistRunFieldWritable(current);
     const updated = await this.client.$queryRaw<unknown[]>`
       UPDATE checklist_runs
          SET collection_justification = ${data.reason},
@@ -1555,6 +1559,13 @@ export class RlsPrismaChecklistRepository implements ChecklistRepository {
 
   getRun(tenantId: string, runId: string): Promise<RepositoryRunDetails | null> {
     return this.withTenant(tenantId, (repository) => repository.getRun(tenantId, runId));
+  }
+
+  async findCollectionAuthorName(tenantId: string, userId: string): Promise<string | undefined> {
+    const author = await withTenantRls(this.prismaClient, tenantId, (tx) =>
+      tx.user.findFirst({ where: { tenant_id: tenantId, id: userId }, select: { name: true } }),
+    );
+    return author?.name ?? undefined;
   }
 
   getCurrentYardExitRun(input: CurrentYardExitRunInput): Promise<RepositoryRunDetails | null> {

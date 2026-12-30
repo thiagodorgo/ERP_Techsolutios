@@ -1419,7 +1419,7 @@ function adaptCollectionJustification(value: unknown): ChecklistRunSummaryItem["
   const reason = record ? readString(record, ["reason"]) : undefined;
   const justifiedAt = record ? readString(record, ["justifiedAt"]) : undefined;
   if (!record || !reason || !justifiedAt) return null;
-  return { reason, justifiedBy: readString(record, ["justifiedBy"]) ?? null, justifiedAt };
+  return { reason, justifiedByName: readString(record, ["justifiedByName"]) ?? null, justifiedAt };
 }
 
 export function adaptYardChecklistComparison(response: unknown): YardChecklistComparison {
@@ -1478,12 +1478,12 @@ export function yardExitInspectionAction(
     return { kind: "invalid" };
   }
 
-  const canOpenRuntime = permissions.includes("checklist_runs:create");
+  const canOpenRuntime = permissions.includes("impound:yard_exit_checklist_execute");
   const run = current[0];
   if (run) {
     return canOpenRuntime ? { kind: "open", runId: run.id, status: run.status } : { kind: "summary", status: run.status };
   }
-  return { kind: canOpenRuntime && permissions.includes("impound:yard_checklist_create") ? "start" : "empty" };
+  return { kind: canOpenRuntime ? "start" : "empty" };
 }
 
 export function selectCurrentYardExitRun(response: unknown, processId: string): ChecklistRunSummaryItem | null {

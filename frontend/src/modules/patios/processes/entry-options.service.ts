@@ -1,5 +1,7 @@
 import { isMockMode } from "../../../config/env";
 import { apiRequest } from "../../../services/api/client";
+import { getVehicleClassLabel } from "../yards/yards.adapter";
+import type { YardTransferOption } from "./processes.types";
 import type { EntryChargePreview, EntryChargePreviewParams, ProcessesApiContext } from "./processes.types";
 
 // B-FECHA-RECEPCAO-TELA F0 — as leituras da abertura do processo sob a mesma chave de quem abre (impound:create): pátios
@@ -36,6 +38,24 @@ export async function getEntryOptions(context: ProcessesApiContext): Promise<Ent
   if (isMockMode()) return { yards: [], profiles: [], vehicleTypes: [] };
   const data = readRecord(readRecord(await apiRequest<unknown>("/impound-processes/entry-options", context)).data);
   return { yards: readOptions(data.yards), profiles: readOptions(data.profiles), vehicleTypes: readOptions(data.vehicleTypes) };
+}
+
+/** Pátios que permitem alocação e, no pátio escolhido, somente vagas livres. */
+export async function getSpotOptions(context: ProcessesApiContext, yardId?: string): Promise<{
+  readonly yards: readonly EntryOption[];
+  readonly spots: YardTransferOption["spots"];
+}> {
+  if (isMockMode()) return { yards: [], spots: [] };
+  const query = yardId ? `?${new URLSearchParams({ yard_id: yardId })}` : "";
+  const response = await apiRequest<unknown>(`/impound-processes/spot-options${query}`, context);
+  const data = readRecord(readRecord(response).data);
+  const spots = readRows(data.spots).map((row) => ({
+    id: readText(row.id),
+    code: readText(row.code),
+    vehicleClassLabel: getVehicleClassLabel(readText(row.vehicleClass)),
+    covered: row.covered === true,
+  })).filter((spot) => spot.id && spot.code);
+  return { yards: readOptions(data.yards), spots };
 }
 
 /**

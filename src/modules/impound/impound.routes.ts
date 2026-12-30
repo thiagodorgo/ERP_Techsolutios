@@ -784,6 +784,13 @@ export function createImpoundRouter(
       );
     }),
   );
+  router.post(
+    "/impound-processes/:processId/yard-exit-checklist",
+    requirePermission("impound:yard_exit_checklist_execute"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await checklistLinkController.startYardExitChecklist(request));
+    }),
+  );
   router.get(
     "/impound-processes/:processId/checklist-runs",
     requirePermission(IMPOUND_PERMISSIONS.read),
