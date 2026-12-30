@@ -2958,7 +2958,11 @@ Rotas tenant-scoped; a organização e o usuário vêm somente do ator autentica
 | GET | `/api/v1/reports/financial-titles/export` | anteriores + `reports:export` | CSV/XLSX da mesma consulta; acima de 10 mil linhas responde 202 com job. |
 | GET | `/api/v1/reports/exports/:exportJobId` | `reports:read` + `reports:money:read` + `reports:export` | Consulta/baixa do job pelo mesmo usuário e organização. |
 
-Filtros: `view`, `date_type=issue|due|payment`, `from`, `to`, `branch_id`, `yard_id`, `limit`, `offset`. Lista e arquivo usam a mesma consulta; o arquivo inclui a linha `TOTAL`. A auditoria não grava `tenant_id`, nome de pessoa, conteúdo de célula ou caminho de armazenamento.
+Lista e exportação aceitam `view=receivable_open|receivable_paid|payable_open|payable_paid`, `from` e `to` juntos, e `date_type`. Vistas em aberto usam `due` por padrão e aceitam `issue`. Vistas quitadas usam `payment`. O período inclui o dia final.
+
+Os filtros comuns são `branch_id`, `yard_id`, `uop_id`, `authority_id`, `party_id`, `document_type_id`, `history_category_id`, `cost_center_id`, `origin_category_id`, `account_id` e `search`. O servidor rejeita `tenant_id` fornecido na consulta. Se filial, pátio, unidade operacional ou delegacia estiverem fora do alcance da pessoa, responde 403 com `scope_forbidden`.
+
+`limit` e `offset` paginam a lista. A contagem e os totais correspondem à seleção inteira. A exportação usa os mesmos filtros, recebe `format=csv|xlsx` e inclui a linha `TOTAL`. A auditoria registra apenas os campos definidos para a exportação e exclui `tenant_id`, nomes de pessoas, conteúdo de células e caminhos de armazenamento.
 
 A resposta de `GET /api/v1/reports/financial-titles` inclui `data.pendingReviewCount`, a quantidade de títulos legados do mesmo recorte que aguardam conferência. Esses títulos ficam fora das linhas e dos totais. A exportação síncrona e a do job incluem uma linha com a quantidade pendente quando ela for maior que zero.
 
