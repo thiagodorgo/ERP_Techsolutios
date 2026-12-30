@@ -392,6 +392,7 @@ if (!databaseUrl) {
       partyName: "Oficina não informada", description: "Manutenção da frota",
     }] }));
     await json(200, call(author, path, "PATCH", { description: "Conserto de pneu traseiro" }));
+    await json(422, call(author, path, "PATCH", { status: "em_execucao" }));
     await json(200, call(author, path, "PATCH", { is_active: false }));
     await json(200, call(author, path, "PATCH", { is_active: true }));
     assert.deepEqual((await json(200, call(author, reviewPath))).items, []);
