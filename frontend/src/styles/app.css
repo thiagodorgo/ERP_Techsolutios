@@ -10613,6 +10613,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .ckl-charts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .ckl-charts > * { min-width: 0; }
 .ckl-muted { margin: 0; font-size: 12.5px; color: var(--tela-texto-3); }
+.ckl-collection-justification .ui-field small { font-weight: 400; }
 .ckl-progress { display: flex; align-items: center; gap: 8px; }
 .ckl-progress .ui-proportion-bar { flex: 1; min-width: 0; }
 .ckl-progress b { font-size: 12px; font-variant-numeric: tabular-nums; }

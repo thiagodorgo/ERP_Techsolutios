@@ -24,6 +24,9 @@ type Opts = {
   phaseUnidentified?: boolean;
   reopened?: boolean;
   justification?: typeof JUSTIFICATION | null;
+  loseResponse?: boolean;
+  userId?: string;
+  tenantId?: string;
   refuse?: { status: number; reason: string };
 };
 
@@ -37,6 +40,7 @@ async function montar(opts: Opts) {
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
     if (method !== "GET") {
       writes.push({ line: `${method} ${url}`, body });
+      if (opts.loseResponse) throw new TypeError("Network error");
       if (opts.refuse) return json({ error: { code: "X", reason: opts.refuse.reason, message: "cru" } }, opts.refuse.status);
       if (url.endsWith("/collection-justification")) recorded = { ...JUSTIFICATION, reason: String(body.reason) };
       if (url.endsWith("/checklist-runs") && body.collectionJustification) recorded = { ...JUSTIFICATION, reason: String(body.collectionJustification) };
@@ -75,9 +79,9 @@ async function montar(opts: Opts) {
   const permissions = [...opts.permissions];
   window.localStorage.clear();
   const session = mockSessionForEmail("gestor.web@techsolutions.example");
-  setStoredSessionPermissions({ ...session, user: { ...session.user, backendRoles: opts.backendRoles } }, permissions);
+  setStoredSessionPermissions({ ...session, user: { ...session.user, id: opts.userId ?? session.user.id, backendRoles: opts.backendRoles } }, permissions);
   window.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify({
-    tenantId: "ten-industrial-01", tenantName: "Organização", tenantStatus: "active", branchId: "fil-sp-01", branchName: "Filial",
+    tenantId: opts.tenantId ?? "ten-industrial-01", tenantName: "Organização", tenantStatus: "active", branchId: "fil-sp-01", branchName: "Filial",
     role: "Gestor Operacional", permissions, enabledModules: ["dashboard", "tenant_checklist"], scope: "branch",
   }));
 
@@ -146,6 +150,8 @@ test("coleta nova: justificativa antes de tudo; curta não grava; depois cria co
   assert.equal(tela.dialog(), undefined);
   assert.match(tela.html(), /Feita pela web/);
   assert.match(tela.html(), /Motivo: Sem sinal no local/);
+  assert.match(tela.html(), /Esta vistoria não tem campos obrigatórios/);
+  assert.doesNotMatch(tela.html(), /100% preenchido/);
   assert.ok(tela.botao("Concluir checklist"));
   await tela.fechar();
 });
@@ -284,5 +290,53 @@ test("a correção mostra seu motivo e a versão anterior sem pedir justificativ
     assert.equal(tela.writes.length, 0);
   } finally {
     await tela.fechar();
+  }
+});
+
+test("coleta nova: recarregar após perder a resposta reaproveita o identificador da criação", async () => {
+  const storage = new Map<string, string>();
+  const original = Object.getOwnPropertyDescriptor(window, "sessionStorage");
+  Object.defineProperty(window, "sessionStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    },
+  });
+  try {
+    const primeira = await montar({ permissions: GESTOR, path: NOVA, loseResponse: true });
+    await primeira.escrever(JUSTIFICATION.reason);
+    await primeira.enviar();
+    const actionId = primeira.writes[0]?.body.clientActionId;
+    await primeira.fechar();
+
+    const otherActionIds = [];
+    for (const scope of [{ userId: "outra-gestora" }, { tenantId: "outra-organizacao" }]) {
+      const outra = await montar({ permissions: GESTOR, path: NOVA, ...scope });
+      await outra.escrever(JUSTIFICATION.reason);
+      await outra.enviar();
+      otherActionIds.push(outra.writes[0]?.body.clientActionId);
+      await outra.fechar();
+    }
+
+    const retomada = await montar({ permissions: GESTOR, path: NOVA });
+    await retomada.escrever(JUSTIFICATION.reason);
+    await retomada.enviar();
+    const replayId = retomada.writes[0]?.body.clientActionId;
+    const concluiu = retomada.html().includes("Feita pela web");
+    await retomada.fechar();
+
+    assert.match(String(actionId), /^[0-9a-f-]{36}$/);
+    assert.equal(replayId, actionId);
+    for (const otherActionId of otherActionIds) {
+      assert.match(String(otherActionId), /^[0-9a-f-]{36}$/);
+      assert.notEqual(otherActionId, actionId);
+    }
+    assert.ok(concluiu);
+    assert.equal(storage.size, 0);
+  } finally {
+    if (original) Object.defineProperty(window, "sessionStorage", original);
+    else Reflect.deleteProperty(window, "sessionStorage");
   }
 });

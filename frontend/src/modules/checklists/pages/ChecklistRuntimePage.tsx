@@ -11,9 +11,11 @@ import { useTenantContext } from "../../../providers/TenantProvider";
 import {
   APP_ONLY_NOTICE,
   allowsCollectionWeb,
+  clearCollectionStartAction,
   collectionErrorMessage,
   collectionReason,
   isCollectionTemplateType,
+  takeCollectionStartAction,
   type CollectionJustification,
 } from "../checklist-collection";
 import { describeChecklistRunLock } from "../checklist-run-lock";
@@ -356,13 +358,16 @@ function ChecklistRuntimeContent() {
         if (!mounted.current) return;
         setAttempt((current) => current + 1);
       } else {
-        const clientActionId = collectionStartAction.current ??= globalThis.crypto.randomUUID();
+        if (!checklistId || !session?.user.id || !context.tenantId) return;
+        const actionKey = `erp.checklists.collection-start:${JSON.stringify([context.tenantId, context.branchId, session.user.id, checklistId])}`;
+        const clientActionId = collectionStartAction.current ??= takeCollectionStartAction(actionKey);
         const created = await createChecklistRun(context, {
-          checklistId: checklistId!, answers: [], collectionJustification: reason, clientActionId,
+          checklistId, answers: [], collectionJustification: reason, clientActionId,
         });
-        // Passa para o endereço da vistoria criada: recarregar a página não cria outra.
+        // Se houve saída antes da resposta, a próxima abertura ainda precisa do mesmo recibo.
         if (!mounted.current) return;
         navigate(`/operations/checklists/vistoria/${encodeURIComponent(created.id)}`, { replace: true });
+        clearCollectionStartAction(actionKey);
       }
     } catch (cause) {
       if (!mounted.current) return;
@@ -474,7 +479,10 @@ function ChecklistRuntimeContent() {
         </Alert>
       ) : null}
 
-      {schema && progress ? (
+      {schema && progress?.requiredTotal === 0 ? (
+        <p className="ckl-muted">Esta vistoria não tem campos obrigatórios. {typeHelpText(schema.type)}</p>
+      ) : null}
+      {schema && progress && progress.requiredTotal > 0 ? (
         <section className="checklist-runtime-progress" aria-label="Progresso de preenchimento">
           <div>
             <strong>{progress.percent}% preenchido</strong>

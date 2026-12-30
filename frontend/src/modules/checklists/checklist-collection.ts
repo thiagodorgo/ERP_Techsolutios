@@ -28,6 +28,27 @@ export function justificationError(reason: string): string | null {
   return null;
 }
 
+/** Persiste só a chave de repetição na aba, inclusive se a resposta do servidor se perder. */
+export function takeCollectionStartAction(key: string): string {
+  const fresh = globalThis.crypto.randomUUID();
+  try {
+    const stored = window.sessionStorage.getItem(key);
+    if (stored && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(stored)) return stored;
+    window.sessionStorage.setItem(key, fresh);
+  } catch {
+    // Navegador sem armazenamento disponível: a tela conserva a chave em memória.
+  }
+  return fresh;
+}
+
+export function clearCollectionStartAction(key: string): void {
+  try {
+    window.sessionStorage.removeItem(key);
+  } catch {
+    // A criação já foi confirmada mesmo quando o armazenamento está indisponível.
+  }
+}
+
 const MESSAGES: Readonly<Record<string, string>> = {
   collection_execution_permission_required: "O seu perfil não preenche coleta nem entrega pela web. Só o Gestor de unidade para cima pode.",
   collection_start_conflict: "Já existe uma vistoria para este pedido com outros dados. Volte à lista para abri-la.",
