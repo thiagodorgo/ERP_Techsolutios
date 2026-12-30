@@ -170,6 +170,8 @@ app.get("/lote/modo/:modo", (request, response) => {
   lotMode = request.params.modo as string;
   response.json({ caminho: `/portal/v1/auctioneer/links/${link.envelope}/download` });
 });
+// Aqui se medem conexões, não o limite por origem da rota pública (30 pedidos): o relógio do limite anda uma hora por pedido.
+let relogioDoLimite = Date.now();
 const lotRouter = createAuctioneerLinkRouter(
   {
     findToken: async () => ({
@@ -196,6 +198,7 @@ const lotRouter = createAuctioneerLinkRouter(
     },
     assertPermanentRetention: async () => undefined,
   },
+  () => (relogioDoLimite += 3_600_000),
 );
 app.use(createPortalApp({ auctioneerRouter: lotRouter }));
 
