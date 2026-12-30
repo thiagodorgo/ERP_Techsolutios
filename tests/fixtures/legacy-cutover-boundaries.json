@@ -1142,7 +1142,6 @@
   "src/modules/provider-connections/provider-change-confirmers.platform.routes.ts router.get \"/tenants/:tenantId/provider-change-confirmers\"",
   "src/modules/provider-connections/provider-change-confirmers.platform.routes.ts router.post \"/tenants/:tenantId/provider-change-confirmers\"",
   "src/modules/provider-connections/provider-change-confirmers.platform.routes.ts router.post \"/tenants/:tenantId/provider-change-confirmers/:confirmerId/revoke\"",
-  "src/modules/provider-connections/provider-change-confirmers.platform.routes.ts router.use(\"/tenants/:tenantId/provider-change-confirmers\", (_req, res, next) => { res.set(\"Cache-Control\", \"no-store\"); next(); });",
   "src/modules/provider-connections/provider-change-confirmers.routes.ts router.get \"/provider-change-confirmers\"",
   "src/modules/provider-connections/provider-change-confirmers.routes.ts router.post \"/provider-change-confirmers\"",
   "src/modules/provider-connections/provider-change-confirmers.routes.ts router.post \"/provider-change-confirmers/:confirmerId/revoke\"",
