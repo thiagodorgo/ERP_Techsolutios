@@ -97,10 +97,10 @@ export async function recordVehicleMarginReversalInTx(tx: Prisma.TransactionClie
   const disputes = await tx.$queryRaw<DisputeEvent[]>`
     SELECT provider_dispute_id AS id, origin_entry_id AS "originId", phase, details, observed_at AS "observedAt"
     FROM vehicle_margin_dispute_events
-    WHERE tenant_id = ${tenantId}::uuid AND origin_entry_id = ANY(ARRAY[
+    WHERE tenant_id = ${tenantId}::uuid AND origin_entry_id IN (
       SELECT id FROM vehicle_margin_ledger_entries
       WHERE tenant_id = ${tenantId}::uuid AND canonical_payment_ref = ${canonical} AND adjustment_of_entry_id IS NULL
-    ])
+    )
   `;
   const terminal = new Set(disputes.filter(row => row.phase === "lost" || row.phase === "won").map(row => row.id));
   const opened = disputes.find(row => row.phase === "open" && !terminal.has(row.id));
