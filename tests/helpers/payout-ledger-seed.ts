@@ -15,6 +15,7 @@ interface RuleSeed {
   profile: { id: string };
   partners: string[];
   eligiblePartnerIndices?: readonly number[];
+  providerSplitRef?: string;
 }
 
 export async function seedLedgerCharge(
@@ -60,7 +61,7 @@ export async function seedLedgerCharge(
       residual,
     ] });
     await tx.payoutHold.createMany({ data: shares.filter(({ index }) => !eligiblePartnerIndices.includes(index)).map(({ id, amount }) => (
-      { ...key, due_recipient_id: id, reason: "PENDING_ACCOUNT", amount, remaining_amount: amount }
+      { ...key, due_recipient_id: id, reason: "PENDING_ACCOUNT", amount, remaining_amount: amount, provider_split_ref: ruled.providerSplitRef }
     )) });
   });
   return { chargeId, intentId: intent.id, settle: (at: string) => admin.impoundPaymentIntent.update({

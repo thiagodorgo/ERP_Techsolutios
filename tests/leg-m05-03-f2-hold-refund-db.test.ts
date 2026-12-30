@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
-import { PrismaPayoutDispatchStore } from "../src/modules/payouts/payout-outbox-dispatch-prisma.repository.js";
+import { createPrismaPayoutOutboxDispatcher, PrismaPayoutDispatchStore } from "../src/modules/payouts/payout-outbox-dispatch-prisma.repository.js";
 import { appendPayoutOutboxEventTx } from "../src/modules/payouts/payout-outbox-prisma.repository.js";
 import { releasePayoutHoldTx } from "../src/modules/payouts/payout-hold.service.js";
 import { PrismaPayoutHoldRepository } from "../src/modules/payouts/payout-hold-prisma.repository.js";
@@ -514,4 +514,91 @@ test("T-18 db · REFUNDED sem prova de cada parte é rejeitado no COMMIT", async
     const retained = await tx.payoutHold.findUniqueOrThrow({ where: { id: hold.id, tenant_id: org.tenantId } });
     assert.deepEqual([head.status, retained.status, retained.remaining_amount.toFixed(2)], ["PENDING", "DUE", "53.00"]);
   });
+});
+
+test("T-13 db · crédito por recebedor fecha a retenção no worker e preserva a RESIDUAL direta", async () => {
+  const org = await seedOrganization();
+  const yardId = await org.yard("Pátio Norte");
+  const ruled = await seedReleaseRule(org, yardId);
+  const splitRef = "split-manager-fixture";
+  const chargeRef = `ch_${randomUUID()}`;
+  const obligationKey = "acervo:titulo-lit-13";
+  const payment = await seedLedgerCharge(admin, role.client, org, yardId, "CNL7A16", start, businessAt, {
+    ...ruled, providerSplitRef: splitRef,
+  });
+  await payment.settle(businessAt.toISOString());
+  const hold = await withTenantRls(role.client, org.tenantId, async (tx) => {
+    const charge = await tx.payoutCharge.findUniqueOrThrow({ where: { id: payment.chargeId, tenant_id: org.tenantId } });
+    await tx.impoundPaymentReceipt.create({ data: {
+      tenant_id: org.tenantId, intent_id: payment.intentId, provider: "asaas", external_charge_id: chargeRef,
+      provider_payment_intent_id: `pi_${chargeRef}`, gross_cents: 10_000n, service_cents: 10_000n,
+      applied_service_cents: 10_000n, provider_paid_at: businessAt,
+    } });
+    await tx.payoutObligationReceipt.create({ data: {
+      tenant_id: org.tenantId, yard_id: yardId, process_id: charge.process_id, obligation_key: obligationKey,
+      channel: "NEW", payment_ref: chargeRef, kind: "PRIMARY", payout: "HELD",
+      expected_cents: 10_000n, accumulated_cents: 10_000n, currency: "BRL", confirmed_at: businessAt.toISOString(),
+      evidence_ref: "fixture-oficial", recipient_credits: [],
+    } });
+    return tx.payoutHold.findFirstOrThrow({ where: { tenant_id: org.tenantId, charge_id: charge.id, due_recipient_id: ruled.partners[1]! } });
+  });
+  await admin.payoutRecipient.update({
+    where: { id: ruled.partners[1]!, tenant_id: org.tenantId },
+    data: { status: "ACTIVE", payment_account_ref: "fixture-1", account_confirmed_at: start },
+  });
+  const request = await withTenantRls(role.client, org.tenantId, (tx) => releasePayoutHoldTx(tx, {
+    tenantId: org.tenantId, holdId: hold.id, target: "asaas",
+    idempotencyKey: "acerto-confirmado", reason: "Pedido de acerto", occurredAt: businessAt,
+  }));
+  assert.equal(request.status, "REQUESTED");
+  if (request.status !== "REQUESTED") throw new Error("Esperava a saída pendente.");
+
+  let now = businessAt;
+  let observedCredit = false;
+  let transfers = 0;
+  const unavailable = () => { throw new Error("chamada não esperada"); };
+  const dispatcher = createPrismaPayoutOutboxDispatcher(role.client, {
+    enabled: true, targets: ["asaas"], clock: () => now,
+    async readLegacyPosition(_tx, scope) {
+      assert.deepEqual(scope, { tenantId: org.tenantId, yardId, obligationKey });
+      return { state: "FINAL_WITHOUT_PARTNER_CREDIT", obligationKey, evidenceRef: "fecho-extrato-fixture" };
+    },
+    resolvePort: () => ({
+      async getSplitStatus(id) {
+        assert.equal(id, chargeRef);
+        return { chargeId: id, status: "paid", parts: [
+          { role: "MANAGER", recipientRef: org.organizationAccountRef, allocationRef: "hold", amountCents: 2_790,
+            creditedCents: 2_790, status: "CREDITED", providerRef: splitRef },
+          ...(observedCredit ? [{
+            role: "YARD", recipientRef: "fixture-1", allocationRef: `payout-release:${request.releaseId}:yard`,
+            amountCents: 2_790, creditedCents: 2_790, status: "CREDITED", providerRef: "transfer-fixture",
+          } as const] : []),
+        ] };
+      },
+      async transferBetweenRecipients(input) {
+        assert.deepEqual(input, {
+          tenantId: org.tenantId, fromRecipientRef: org.organizationAccountRef, toRecipientRef: "fixture-1",
+          amountCents: 2_790, idempotencyKey: `payout-release:${request.releaseId}:yard`,
+        });
+        transfers++;
+        return { status: "PENDING", transferRef: "transfer-fixture" };
+      },
+      refundSplit: unavailable, getRefundStatus: unavailable, getTransferStatus: unavailable,
+    }),
+  });
+  const snapshot = () => withTenantRls(role.client, org.tenantId, async (tx) => {
+    const event = await tx.payoutOutboxEvent.findUniqueOrThrow({ where: { tenant_id: org.tenantId, id: request.outboxEventId } });
+    const after = await tx.payoutHold.findUniqueOrThrow({ where: { tenant_id: org.tenantId, id: hold.id } });
+    const manager = await tx.payoutAllocation.findFirstOrThrow({
+      where: { tenant_id: org.tenantId, charge_id: payment.chargeId, kind: "RESIDUAL" },
+    });
+    return [event.status, after.status, after.remaining_amount.toFixed(2), manager.amount.toFixed(2)];
+  });
+  assert.equal(await dispatcher.dispatchOne(org.tenantId), "PENDING");
+  assert.deepEqual(await snapshot(), ["PENDING", "DUE", "27.90", "7.00"]);
+  observedCredit = true;
+  now = new Date(now.getTime() + 60_000);
+  assert.equal(await dispatcher.dispatchOne(org.tenantId), "SENT");
+  assert.deepEqual(await snapshot(), ["SENT", "RELEASED", "0.00", "7.00"]);
+  assert.equal(transfers, 1);
 });
