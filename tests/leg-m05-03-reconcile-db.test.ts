@@ -1,5 +1,6 @@
 import "dotenv/config";
 
+import type { Prisma } from "@prisma/client";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
@@ -269,11 +270,39 @@ test("T-29 · sessão e permissões persistidas nas quatro portas de conferênci
   const reader = new RlsPrismaPayoutReconciliationReader(role.client);
   const writer = new RlsPrismaPayoutReconciliationWriter(role.client);
   let observed: PayoutReconciliationWriteBody | null = null;
+  let interruptRefund = false;
+  let reducedInTransaction = false;
+  let injectedFailure = false;
+  const refundClient = {
+    $transaction(work: (tx: Prisma.TransactionClient) => Promise<unknown>) {
+      return role.client.$transaction((tx) => {
+        if (!interruptRefund) return work(tx);
+        return work(new Proxy(tx, {
+          get(target, property, receiver) {
+            if (property === "$queryRaw") return async (sql: TemplateStringsArray, ...values: unknown[]) => {
+              const rows = await target.$queryRaw(sql, ...values);
+              if (sql.join("").includes("UPDATE payout_holds")) reducedInTransaction = true;
+              return rows;
+            };
+            if (property === "$executeRaw") return (sql: TemplateStringsArray, ...values: unknown[]) => {
+              if (reducedInTransaction && sql.join("").includes("INSERT INTO payout_refund_parts")) {
+                injectedFailure = true;
+                throw new Error("fixture: segunda parte indisponível");
+              }
+              return target.$executeRaw(sql, ...values);
+            };
+            return Reflect.get(target, property, receiver);
+          },
+        }));
+      });
+    },
+  } as unknown as typeof role.client;
+
   const service = new PayoutReconciliationService(reader, reach, {
     findCharge: writer.findCharge.bind(writer),
     record: writer.record.bind(writer),
     readOfficial: (...args) => observed ? Promise.resolve(observed) : writer.readOfficial(...args),
-  }, role.client);
+  }, refundClient);
   const app = express();
   app.use(express.json());
   app.use("/api/v1", attachAuthenticatedActor(), createPayoutRouter(
@@ -356,6 +385,24 @@ test("T-29 · sessão e permissões persistidas nas quatro portas de conferênci
         VALUES (${org.tenantId}::uuid, ${allocation.id}::uuid, ${ownReceipt}::uuid, 'fixture-credit', 7, ${new Date(paidAt)})
       `;
     });
+
+    const refundSnapshot = () => withTenantRls(role.client, org.tenantId, async (tx) => ({
+      heads: await tx.payoutRefund.count({ where: { tenant_id: org.tenantId } }),
+      holds: await tx.payoutHold.findMany({ where: { tenant_id: org.tenantId, charge_id: own.chargeId } }),
+      allocations: await tx.payoutAllocation.findMany({ where: { tenant_id: org.tenantId, charge_id: own.chargeId } }),
+      holdParts: await tx.payoutHoldRefundPart.count({ where: { tenant_id: org.tenantId } }),
+      refundParts: await tx.payoutRefundPart.count({ where: { tenant_id: org.tenantId } }),
+      outbox: await tx.payoutOutboxEvent.count({ where: { tenant_id: org.tenantId } }),
+    }));
+    const beforeFailure = await refundSnapshot();
+    interruptRefund = true;
+    try {
+      assert.equal((await call("finance", refundPath, refundBody)).status, 500, "T-10: falha na segunda parte");
+      assert.equal(injectedFailure, true, "T-10: a redução da retenção executou antes da falha");
+      assert.deepEqual(await refundSnapshot(), beforeFailure, "T-10: a transação não deixa nenhuma escrita");
+    } finally {
+      interruptRefund = false;
+    }
     const created = await call("finance", refundPath, refundBody);
     assert.equal(created.status, 202);
     assert.deepEqual(await call("finance", refundPath, refundBody), {
