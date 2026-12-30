@@ -1,8 +1,9 @@
 import { deriveCompetencia } from "../../config/business-time.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { canSeeFinancialRow } from "../financial-entries/financial-yard-scope.js";
-import { periodClosedError, titleNotFoundError } from "../financial-titles/financial-title.repository.js";
-import { FinancialTitleError, type FinancialTitle } from "../financial-titles/financial-title.types.js";
+import { centavosToAmount, type InstallmentGrade } from "../financial-titles/financial-title.installments.js";
+import { periodClosedError, sourceAlreadyLaunchedError, titleNotFoundError } from "../financial-titles/financial-title.repository.js";
+import { FinancialTitleError, type FinancialTitle, type FinancialTitleSourceType } from "../financial-titles/financial-title.types.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 import { roundMoney } from "../financial-titles/financial-title.validators.js";
 import type { FleetCost, FleetCostActor, FleetCostOutcome } from "./fleet-cost.types.js";
@@ -117,4 +118,129 @@ async function lockNewFleetCostPosting(ctx: FinancialUowContext, incurredAt: Dat
   }
   await ctx.assertPeriodOpenShared(postingPeriod, periodClosedError);
   return postingAt;
+}
+
+// -----------------------------------------------------------------------------------------------
+// B-FROTA-INTERLIGADA F4-SEGURO (D-DONO-3012-SEGURO-PARCELAS) — AGENDA DE PARCELAS POR ORIGEM.
+// Uma conta a pagar POR PARCELA, UMA VEZ SÓ: cada título nasce identificado no índice de origem pelo
+// source_installment (financial_titles_source_installment_active_key, migration 20270118090000), então
+// dois pedidos simultâneos não dobram a agenda — o segundo colide no índice (P2002 → 409). A soma das
+// parcelas é o valor total em centavos (a grade vem pronta e validada pelo módulo de origem). Tudo numa
+// transação só: mês fechado recusa (422 period_closed) sem gravar nada.
+// -----------------------------------------------------------------------------------------------
+
+/** Lança a agenda: um título por parcela, na competência do fato gerador (ou do mês aberto, se tardio). */
+export async function launchFleetCostScheduleInUnit(
+  ctx: FinancialUowContext,
+  actor: FleetCostActor,
+  cost: FleetCost,
+  grades: readonly InstallmentGrade[],
+): Promise<FinancialTitle[]> {
+  if (grades.length === 0) {
+    throw new FinancialTitleError(400, "FINANCIAL_TITLE_INVALID", "invalid_installments", "A agenda precisa de ao menos uma parcela.");
+  }
+  // Uma vez só: qualquer título ATIVO da origem (único ou parcela) barra o lançamento; relançar exige
+  // retirar antes. Na corrida entre dois pedidos, o índice por parcela é a rede final (P2002 → 409).
+  const page = await ctx.titles.list({
+    tenantId: actor.tenantId, sourceTypes: [cost.sourceType], sourceId: cost.sourceId,
+    direction: "payable", includeDeleted: false, limit: 1, offset: 0,
+  });
+  if (page.total > 0) throw sourceAlreadyLaunchedError();
+
+  // A contabilização é UM chokepoint para a agenda inteira: competência do fato gerador; mês fechado e
+  // obrigação nova entram no mês aberto (o MESMO lockNewFleetCostPosting do título único).
+  let issueDate = cost.incurredAt;
+  if (cost.postLateAt) {
+    issueDate = await lockNewFleetCostPosting(ctx, cost.incurredAt, cost.postLateAt);
+  } else {
+    await ctx.assertPeriodOpenShared(deriveCompetencia(issueDate), periodClosedError);
+  }
+  const competencia = deriveCompetencia(issueDate);
+  const costCenterId = await ctx.findActiveCostCenterIdByName?.("Frota");
+  const titles: FinancialTitle[] = [];
+  for (const grade of grades) {
+    const title = await ctx.titles.create({
+      costCenterId,
+      tenantId: actor.tenantId,
+      direction: "payable",
+      partyType: cost.partyId ? "supplier" : "other",
+      partyId: cost.partyId,
+      partyName: cost.partyName,
+      description: `${cost.description} — parcela ${grade.label}`,
+      amount: centavosToAmount(grade.amountCentavos),
+      currency: "BRL",
+      issueDate,
+      dueDate: grade.dueDate,
+      status: "open",
+      competencia,
+      sourceType: cost.sourceType,
+      sourceId: cost.sourceId,
+      sourceInstallment: grade.number,
+      yardId: cost.yardId,
+      createdBy: actor.userId,
+      updatedBy: actor.userId,
+    });
+    await ctx.titleChanges.record({
+      tenantId: actor.tenantId, titleId: title.id, kind: "launched",
+      changes: { amount: title.amount, dueDate: title.dueDate.toISOString(), sourceInstallment: grade.number },
+      actorUserId: actor.userId,
+    });
+    titles.push(title);
+  }
+  return titles;
+}
+
+/**
+ * Retira a agenda: TODAS as parcelas não pagas, ou NENHUMA (transação única — mês fechado em qualquer
+ * uma recusa tudo, 422 sem retirar nada). PARCELA PAGA NÃO MUDA (D-DONO-3012-SEGURO-PARCELAS): paga,
+ * abatida ou com cheque pendente fica de pé e volta em `kept`. Também retira um título único legado da
+ * origem (sem parcela). `requireRemoval: true` (porta RETIRAR) exige ao menos uma remoção — só parcelas
+ * pagas → 409 fleet_cost_already_paid; `false` (cancelar a origem) tolera não haver o que retirar.
+ */
+export async function removeFleetCostScheduleInUnit(
+  ctx: FinancialUowContext,
+  actor: FleetCostActor,
+  sourceType: FinancialTitleSourceType,
+  sourceId: string,
+  options: { readonly requireRemoval: boolean },
+): Promise<{ readonly removed: FinancialTitle[]; readonly kept: FinancialTitle[] }> {
+  const page = await ctx.titles.list({
+    tenantId: actor.tenantId, sourceTypes: [sourceType], sourceId,
+    direction: "payable", includeDeleted: false, limit: 100, offset: 0,
+  });
+  const actives = [...page.items].sort(
+    (left, right) =>
+      (left.sourceInstallment ?? 0) - (right.sourceInstallment ?? 0) ||
+      (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
+  );
+  if (actives.length === 0) {
+    if (options.requireRemoval) throw titleNotFoundError();
+    return { removed: [], kept: [] };
+  }
+  const removed: FinancialTitle[] = [];
+  const kept: FinancialTitle[] = [];
+  for (const item of actives) {
+    const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, item.id);
+    if (!locked || locked.deletedAt) {
+      throw new FinancialTitleError(409, "FINANCIAL_TITLE_CONFLICT", "title_status_conflict", "A conta mudou; tente novamente.");
+    }
+    if (
+      locked.paidAmount > 0 || locked.abatementAmount > 0 ||
+      (await ctx.abatements.findActiveByTitle(actor.tenantId, locked.id)) ||
+      (await ctx.cheques.findPendingByTitle(actor.tenantId, locked.id)).length > 0
+    ) {
+      kept.push(locked); // parcela paga não muda
+      continue;
+    }
+    await ctx.assertPeriodOpenShared(locked.competencia, periodClosedError);
+    const deleted = await ctx.titles.softDelete(actor.tenantId, locked.id, actor.userId);
+    if (deleted.outcome !== "deleted") throw costAlreadyPaid();
+    await ctx.titleChanges.record({
+      tenantId: actor.tenantId, titleId: locked.id, kind: "deleted",
+      changes: { status: locked.status, amount: locked.amount }, actorUserId: actor.userId,
+    });
+    removed.push(deleted.title);
+  }
+  if (options.requireRemoval && removed.length === 0) throw costAlreadyPaid();
+  return { removed, kept };
 }
