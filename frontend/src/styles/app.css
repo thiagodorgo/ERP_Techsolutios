@@ -9408,6 +9408,51 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .dossie-ficha .page-stack {
   grid-template-columns: minmax(0, 1fr);
 }
+/* Detalhes da consulta veicular e de credenciais. */
+.lookup-properties {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+  gap: 12px 20px;
+  margin: 0;
+}
+.lookup-properties dt { color: var(--text-secondary); font-size: 13px; }
+.lookup-properties dd { margin: 3px 0 0; color: var(--text-strong); overflow-wrap: anywhere; }
+.lookup-comparison { display: grid; gap: 16px; }
+.lookup-latest { margin-block-start: 16px; }
+.lookup-confirm-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  gap: 12px;
+}
+.vehicle-lookup .pat-ab-row td:last-child,
+.credentials-page .pat-ab-row td:last-child { padding-inline: 4px; }
+@media (max-width: 1050px) {
+  .vehicle-lookup .pat-ab-table thead th,
+  .vehicle-lookup .pat-ab-row td,
+  .credentials-page .pat-ab-table thead th,
+  .credentials-page .pat-ab-row td { padding-inline: 8px; }
+  .vehicle-lookup .pat-ab-row td:last-child,
+  .credentials-page .pat-ab-row td:last-child { padding-inline: 4px; }
+}
+.lookup-comparison th, .lookup-comparison td { white-space: normal; overflow-wrap: anywhere; }
+.lookup-comparison th { text-transform: none; letter-spacing: normal; }
+.lookup-comparison-title { color: var(--text-strong); font-size: 13px; font-weight: 700; margin: 0 0 8px; }
+.vehicle-lookup .pat-ab-detail-label { text-transform: none; letter-spacing: normal; }
+.credentials-toolbar { flex-wrap: wrap; }
+.credentials-toolbar .ui-field { display: flex; align-items: center; }
+.credentials-toolbar .pat-table__count { margin-inline-start: auto; }
+.credentials-form-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.credentials-form-fields > :first-child { grid-column: span 2; }
+@media (max-width: 560px) {
+  .credentials-form-fields { grid-template-columns: minmax(0, 1fr); }
+  .credentials-form-fields > :first-child { grid-column: auto; }
+}
+.credentials-form-actions { justify-content: flex-end; margin-top: 16px; }
+
 .dossie-ficha__mesa {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;

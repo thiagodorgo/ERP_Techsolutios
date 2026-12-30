@@ -50,11 +50,34 @@ let credentials: Json[] = [];
 let reading: "ok" | "offline" | "hold" = "ok";
 let gets = 0;
 let writes: string[] = [];
+let partnerAccess = 403;
+let partnerReads = 0;
+let partnerRows: Json[] = [];
+let partnerWrites: Json[] = [];
+const partnerPath = "/external-consultation-credentials";
+const fixtureAccess = "credencial-sintetica-de-uso-unico";
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const menu = fixtureMenuResponse(input, init?.method);
   if (menu) return menu;
   const path = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x").pathname;
+  if (path === partnerPath || path === partnerPath + "/partner-demo/revoke") {
+    if (init?.method !== "POST") {
+      partnerReads++;
+      if (partnerAccess === 0) return new Promise<Response>(() => undefined);
+      return reply(partnerAccess, { data: partnerRows });
+    }
+    const input = JSON.parse(String(init.body)) as Json;
+    partnerWrites.push(input);
+    if (path === partnerPath) {
+      const row = { ...input, id: "partner-demo", status: "Ativa", createdAt: "2026-12-29T14:30:00Z" };
+      partnerRows = [row];
+      return reply(201, { data: { ...row, accessKey: fixtureAccess } });
+    }
+    const row = { ...partnerRows[0], status: "Cancelada", revokeReason: input.reason };
+    partnerRows = [row];
+    return reply(200, { data: row });
+  }
   if (init?.method === "POST") {
     writes.push(path);
     const [, , id, name] = path.split("/");
@@ -71,11 +94,12 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 }) as typeof fetch;
 
 const ALL = ["authority_credentials:manage", "screen:registry.authorityCredentials"];
-async function mount(scene: { permissions?: string[]; credentials?: Json[]; reading?: typeof reading } = {}) {
+async function mount(scene: { permissions?: string[]; credentials?: Json[]; reading?: typeof reading; partnerAccess?: number; backendRole?: string } = {}) {
   const permissions = scene.permissions ?? ALL;
   credentials = scene.credentials ?? []; reading = scene.reading ?? "ok"; gets = 0; writes = []; confirmAnswer = true;
+  partnerAccess = scene.partnerAccess ?? 403; partnerReads = 0; partnerRows = []; partnerWrites = [];
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-a" }, user: { ...mockSession.user, roles: ["tenant_admin"], permissions } } as never);
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-a" }, user: { ...mockSession.user, roles: ["tenant_admin"], backendRoles: scene.backendRole ? [scene.backendRole] : undefined, permissions } } as never);
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-a", tenantName: "Organização Sintética", tenantStatus: "active", branchId: "", branchName: "", role: "Administração", permissions, enabledModules: [], scope: "tenant" }));
   const container = dom.doc.createElement("div");
   dom.doc.body.appendChild(container);
@@ -175,4 +199,73 @@ test("T-E02 — a matrícula, a unidade e a situação vêm da credencial seleci
   } finally {
     await unmount();
   }
+});
+
+test("T-06E-04: administrador autorizado emite, vê o acesso uma vez e cancela credencial de parceiro", async () => {
+  const unmount = await mount({ backendRole: "tenant_admin", partnerAccess: 200 });
+  const change = async (name: string, value: string) => {
+    const field = all((el) => el.localName === "input" && propsOf(el).name === name)[0];
+    assert.ok(field, name);
+    await act(async () => (propsOf(field).onChange as (event: unknown) => void)({ target: { value } }));
+  };
+  const submit = async () => {
+    const form = all((el) => el.localName === "form")[0];
+    assert.ok(form);
+    await act(async () => (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
+    await settle();
+  };
+
+  try {
+    assert.ok(!all(named("Nova credencial de parceiro")).length);
+    await click("Parceiros");
+    await click("Nova credencial de parceiro");
+    await change("partnerName", "Parceiro sintético");
+    await change("partnerCnpj", "11222333000181");
+    await submit();
+    assert.deepEqual(partnerWrites, [{ partnerName: "Parceiro sintético", partnerCnpj: "11222333000181" }]);
+    assert.ok(text(body()).includes(fixtureAccess));
+    await click("Fechar");
+    assert.ok(!text(body()).includes(fixtureAccess));
+
+    says("11.222.333/0001-81");
+    await openRow("Parceiro sintético");
+    says("Criada em");
+    says("29/12/2026");
+    await click("Cancelar credencial");
+    await change("reason", "Fim do credenciamento");
+    await submit();
+    assert.deepEqual(partnerWrites[1], { reason: "Fim do credenciamento" });
+    says("Cancelada");
+    assert.ok(!all(named("Cancelar credencial")).length);
+  } finally {
+    await unmount();
+  }
+});
+
+test("T-06E-04: gestor e administrador com alcance recusado não recebem ações de parceiro", async () => {
+  for (const scene of [{ backendRole: "manager", partnerAccess: 200 }, { backendRole: "tenant_admin", partnerAccess: 403 }]) {
+    const unmount = await mount(scene);
+    try {
+      assert.equal(partnerReads, scene.backendRole === "tenant_admin" ? 1 : 0);
+      assert.ok(!all(named("Parceiros")).length);
+      assert.ok(!all(named("Nova credencial de parceiro")).length);
+      assert.deepEqual(partnerWrites, []);
+    } finally {
+      await unmount();
+    }
+  }
+});
+
+test("T-06E-04: Parceiros só aparece após confirmação do alcance", async () => {
+  const visible = [];
+  for (const partnerAccess of [0, 403, 500, 200]) {
+    const unmount = await mount({ backendRole: "tenant_admin", partnerAccess });
+    try {
+      assert.equal(partnerReads, 1);
+      visible.push(all(named("Parceiros")).length);
+    } finally {
+      await unmount();
+    }
+  }
+  assert.deepEqual(visible, [0, 0, 0, 1]);
 });

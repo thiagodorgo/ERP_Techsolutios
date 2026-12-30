@@ -945,6 +945,7 @@ export type VehicleLookupRestriction = { readonly code: string };
 export type VehicleLookupItem = {
   readonly id: string;
   readonly occurredAt: string;
+  readonly source: string | null;
   readonly status: VehicleLookupStatus;
   readonly failureReason: string | null;
   readonly vehicleApplication: VehicleLookupApplication | null;

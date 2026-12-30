@@ -1,12 +1,13 @@
 import { usePaletteSource } from "../../../../components/command-palette/sources";
-import { Camera, CheckCircle2, MailWarning, MapPin, MapPinOff, PauseCircle, Plus, Send, ShieldX, X } from "lucide-react";
+import { Camera, CheckCircle2, Filter as FilterIcon, MailWarning, MapPin, MapPinOff, PauseCircle, Plus, Send, ShieldX, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, useDenseList } from "../../../../components/dense-list";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Card, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Select, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { availableCredentialActions, credentialAccess, type AuthorityCredentialAccess, type AuthorityCredentialAction } from "../authority-credentials.actions";
 import { agentPhoneLabel, nextPhotoState, unitYardLabel } from "../authority-credentials.adapter";
@@ -14,6 +15,7 @@ import { describeAuthorityCredentialError } from "../authority-credentials.error
 import { reactivate, revoke, sendAccessLink, setAuthorityCredentialPhotoUpload, suspend } from "../authority-credentials.service";
 import type { AuthorityCredentialItem, AuthorityCredentialStatus } from "../authority-credentials.types";
 import { AuthorityCredentialFormModal } from "../components/AuthorityCredentialFormModal";
+import { PartnerCredentialsCard } from "../components/PartnerCredentialsCard";
 import { UnitYardModal } from "../components/UnitYardModal";
 import { useAuthorityCredentials } from "../useAuthorityCredentials";
 
@@ -43,10 +45,26 @@ export function AuthorityCredentialsPage() {
 
 function AuthorityCredentialsView() {
   const { can } = usePermissions();
+  const { session } = useAuth();
   const canManage = can("authority_credentials:manage");
   const { items, loading, error, stale, lastUpdatedAt, refresh, context } = useAuthorityCredentials({ enabled: canManage });
   const [filter, setFilter] = useState<Filter | null>(null);
   const [foundId, setFoundId] = useState<string | null>(null);
+  const [tab, setTab] = useState<"authority" | "partners">("authority");
+  const [confirmedContext, setConfirmedContext] = useState<typeof context | null>(null);
+  const showPartners = useCallback(() => setConfirmedContext(context), [context]);
+  const hidePartners = useCallback(() => {
+    setConfirmedContext(null);
+    setTab("authority");
+  }, []);
+  const canManagePartners = Boolean(context.tenantId && session?.tenant?.id === context.tenantId && session.user.backendRoles?.includes("tenant_admin"));
+  const partnersActive = canManagePartners && confirmedContext === context && tab === "partners";
+  const tabs = canManagePartners && confirmedContext === context ? (
+    <div className="pat-os-tabs" role="tablist" aria-label="Tipo de credencial">
+      <button type="button" className={partnersActive ? "pat-os-tab" : "pat-os-tab pat-os-tab--active"} role="tab" aria-selected={!partnersActive} onClick={() => setTab("authority")}>Autoridades</button>
+      <button type="button" className={partnersActive ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"} role="tab" aria-selected={partnersActive} onClick={() => setTab("partners")}>Parceiros</button>
+    </div>
+  ) : null;
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
@@ -64,8 +82,8 @@ function AuthorityCredentialsView() {
   const filtered = useMemo(() => items.filter((item) => !filter || (filter === "PHOTO" ? item.canUploadPhotos : filter === "NO_YARD" ? isWithoutYard(item) : filter === "AWAITING" ? isAwaitingSend(item) : item.status === filter)), [filter, items]);
   const counts = useMemo(() => ({ ACTIVE: items.filter((item) => item.status === "ACTIVE").length, SUSPENDED: items.filter((item) => item.status === "SUSPENDED").length, REVOKED: items.filter((item) => item.status === "REVOKED").length, PHOTO: items.filter((item) => item.canUploadPhotos).length, NO_YARD: items.filter(isWithoutYard).length, AWAITING: items.filter(isAwaitingSend).length }), [items]);
   const columns: DenseColumn<AuthorityCredentialItem>[] = [
-    { key: "agent", header: "Agente", width: "20%", sortable: true, sortValue: (item) => item.agentName ?? item.username, render: (item) => <span title={item.agentName ?? item.username}>{item.agentName ?? item.username}</span> },
-    { key: "authority", header: "Órgão", width: "18%", sortable: true, sortValue: (item) => item.authorityName, render: (item) => <span title={item.authorityName}>{item.authorityName}</span> },
+    { key: "agent", header: "Agente", width: "18%", sortable: true, sortValue: (item) => item.agentName ?? item.username, render: (item) => <span title={item.agentName ?? item.username}>{item.agentName ?? item.username}</span> },
+    { key: "authority", header: "Órgão", width: "20%", sortable: true, sortValue: (item) => item.authorityName, render: (item) => <span title={item.authorityName}>{item.authorityName}</span> },
     { key: "unit", header: "Unidade", width: "18%", sortable: true, sortValue: (item) => item.authorityUnitName ?? "", render: (item) => <span title={item.authorityUnitName ?? undefined}>{item.authorityUnitName ?? "—"}</span> },
     { key: "access", header: "Acesso", width: "24%", sortable: true, sortValue: (item) => accessLabels[credentialAccess(item)], render: (item) => <CredentialAccess item={item} /> },
     { key: "status", header: "Situação", width: "16%", sortable: true, sortValue: (item) => item.status, render: (item) => <CredentialStatus status={item.status} /> },
@@ -89,7 +107,7 @@ function AuthorityCredentialsView() {
         },
       }));
   }, [dense.setSearch, filtered]);
-  usePaletteSource(canManage && can("screen:registry.authorityCredentials") && !loading && !error ? findCredential : null);
+  usePaletteSource(canManage && can("screen:registry.authorityCredentials") && !partnersActive && !loading && !error ? findCredential : null);
 
   async function runAction(item: AuthorityCredentialItem, action: AuthorityCredentialAction) {
     if (busyId || action === "photoUpload") return;
@@ -118,32 +136,52 @@ function AuthorityCredentialsView() {
 
   if (!canManage) return <section className="page-stack work-orders-page"><PageHeader kicker="Administração" title="Credenciais da autoridade" subtitle="Acesso das autoridades aos serviços do pátio." /><StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode administrar credenciais da autoridade. Peça ao administrador da organização." /></section>;
 
-  return <section className="page-stack work-orders-page">
-    <PageHeader kicker="Administração" title="Credenciais da autoridade" subtitle="Cadastre e administre o acesso de agentes e órgãos." actions={<><Button variant="secondary" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>Filtrar</Button><button type="button" className="pat-btn pat-btn--primary" onClick={() => { setNotice(null); setModalOpen(true); }}><Plus size={15} aria-hidden /> Nova credencial</button></>} />
-    {error && stale ? <div aria-label="Dados desatualizados"><StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /></div> : null}
-    {actionError ? <div role="alert" ref={feedbackRef}><Alert title="Ação não concluída" tone="danger">{actionError}</Alert></div> : null}
-    {notice ? <div role="status" ref={feedbackRef}><Alert title={notice.title}>{notice.detail}</Alert></div> : null}
-    <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
-      <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={unknown ? "—" : counts.ACTIVE} label="Ativas" hint="credenciais em uso" pressed={filter === "ACTIVE"} onClick={() => setFilter(filter === "ACTIVE" ? null : "ACTIVE")} />
-      <KpiStatCard icon={MailWarning} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={unknown ? "—" : counts.AWAITING} label="Aguardando envio" hint="o link ainda não saiu" pressed={filter === "AWAITING"} onClick={() => setFilter(filter === "AWAITING" ? null : "AWAITING")} />
-      <KpiStatCard icon={PauseCircle} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={unknown ? "—" : counts.SUSPENDED} label="Suspensas" hint="podem ser reativadas" pressed={filter === "SUSPENDED"} onClick={() => setFilter(filter === "SUSPENDED" ? null : "SUSPENDED")} />
-      <KpiStatCard icon={ShieldX} iconBg="var(--ps-perigo-fundo)" iconColor="var(--ps-perigo)" value={unknown ? "—" : counts.REVOKED} label="Revogadas" hint="encerradas definitivamente" pressed={filter === "REVOKED"} onClick={() => setFilter(filter === "REVOKED" ? null : "REVOKED")} />
-    </div>
-    {filter ? <div className="pat-filtro-chip-bar"><span className="pat-filtro-chip">{filterLabels[filter]}<button type="button" aria-label={`Limpar o filtro ${filterLabels[filter]}`} onClick={() => setFilter(null)}><X size={11} aria-hidden /></button></span></div> : null}
-    {filtersOpen && <div className="pat-kpi-row pat-kpi-row--2">
-      <KpiStatCard icon={Camera} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={unknown ? "—" : counts.PHOTO} label="Com envio de foto" hint="autorizadas a anexar imagens" pressed={filter === "PHOTO"} onClick={() => setFilter(filter === "PHOTO" ? null : "PHOTO")} />
-      <KpiStatCard icon={MapPinOff} iconBg="var(--ps-perigo-fundo)" iconColor="var(--ps-perigo)" value={unknown ? "—" : counts.NO_YARD} label="Sem pátio" hint="o pedido de remoção é recusado" pressed={filter === "NO_YARD"} onClick={() => setFilter(filter === "NO_YARD" ? null : "NO_YARD")} />
-    </div>}
-    {found || dense.search ? <FilterChip label={found ? found.agentName ?? found.username : dense.search} onClear={() => { setFoundId(null); dense.setSearch(""); setExpandedId(null); }} /> : null}
-    <Card title="Credenciais cadastradas" action={unknown ? undefined : <span>{dense.total} registro(s)</span>}>
-      {loading && items.length === 0 ? <><span className="sr-only">Carregando</span><Skeleton lines={7} /></> : null}
-      {!loading && error && !stale ? <StatePanel embedded tone="error" title="Não foi possível carregar as credenciais" detail={error} actions={<StatePanelAction label="Tentar novamente" onClick={() => void refresh()} />} /> : null}
-      {!loading && !error && dense.total === 0 ? <StatePanel embedded tone="empty" title={filter || dense.search ? "Nenhuma credencial neste filtro" : "Nenhuma credencial cadastrada"} detail={filter || dense.search ? "Tire o filtro ou ajuste a busca." : "Cadastre a primeira credencial com o órgão, a unidade e o pátio que atende."} /> : null}
-      {dense.total > 0 ? <><DenseTable rows={dense.visibleItems} keyForRow={(item) => item.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} onRowClick={(item) => setExpandedId((current) => current === item.id ? null : item.id)} expandedKey={expandedId} renderDetail={(item) => <CredentialDetail item={item} busy={busyId === item.id} onAction={(action) => void runAction(item, action)} onPhoto={() => void togglePhoto(item)} onYard={can("authority_units:update") && item.authorityUnitId ? () => setYardUnit({ id: item.authorityUnitId!, name: item.authorityUnitName ?? "Unidade" }) : undefined} />} /><DenseListPagination page={dense.page} pageSize={dense.pageSize} pageSizeOptions={dense.pageSizeOptions} total={dense.total} totalPages={dense.totalPages} pageStart={dense.pageStart} pageEnd={dense.pageEnd} onPageChange={dense.setPage} onPageSizeChange={dense.setPageSize} /></> : null}
-    </Card>
-    {modalOpen ? <AuthorityCredentialFormModal context={context} canReadYards={can("yard:read")} onClose={() => setModalOpen(false)} onSaved={(credential) => { setModalOpen(false); setExpandedId(credential.id); setNotice({ title: "Credencial cadastrada", detail: linkNotice(credential) }); void refresh(); }} /> : null}
-    {yardUnit ? <UnitYardModal key={yardUnit.id} context={context} unit={yardUnit} canReadYards={can("yard:read")} onClose={() => setYardUnit(null)} onSaved={() => { setYardUnit(null); void refresh(); }} /> : null}
-  </section>;
+  const authorityContent = (
+    <>
+      <PageHeader kicker="Administração" title="Credenciais" subtitle="Cadastre e administre o acesso de agentes e órgãos." actions={<><button type="button" className="pat-btn" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}><FilterIcon size={15} aria-hidden /> Filtrar</button><button type="button" className="pat-btn pat-btn--primary" onClick={() => { setNotice(null); setModalOpen(true); }}><Plus size={15} aria-hidden /> Nova credencial</button></>} />
+      {error && stale ? <div aria-label="Dados desatualizados"><StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /></div> : null}
+      {actionError ? <div role="alert" ref={feedbackRef}><Alert title="Ação não concluída" tone="danger">{actionError}</Alert></div> : null}
+      {notice ? <div role="status" ref={feedbackRef}><Alert title={notice.title}>{notice.detail}</Alert></div> : null}
+      {filtersOpen ? <Card title="Filtros avançados">
+        <div className="pat-kpi-row pat-kpi-row--2" aria-busy={loading || undefined}>
+        <KpiStatCard icon={Camera} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={unknown ? "—" : counts.PHOTO} label="Com envio de foto" hint="autorizadas a anexar imagens" pressed={filter === "PHOTO"} onClick={() => setFilter(filter === "PHOTO" ? null : "PHOTO")} />
+        <KpiStatCard icon={MapPinOff} iconBg="var(--ps-perigo-fundo)" iconColor="var(--ps-perigo)" value={unknown ? "—" : counts.NO_YARD} label="Sem pátio" hint="o pedido de remoção é recusado" pressed={filter === "NO_YARD"} onClick={() => setFilter(filter === "NO_YARD" ? null : "NO_YARD")} />
+        </div>
+      </Card> : null}
+      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
+        <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={unknown ? "—" : counts.ACTIVE} label="Ativas" hint="credenciais em uso" pressed={filter === "ACTIVE"} onClick={() => setFilter(filter === "ACTIVE" ? null : "ACTIVE")} />
+        <KpiStatCard icon={MailWarning} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={unknown ? "—" : counts.AWAITING} label="Aguardando envio" hint="o link ainda não saiu" pressed={filter === "AWAITING"} onClick={() => setFilter(filter === "AWAITING" ? null : "AWAITING")} />
+        <KpiStatCard icon={PauseCircle} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={unknown ? "—" : counts.SUSPENDED} label="Suspensas" hint="podem ser reativadas" pressed={filter === "SUSPENDED"} onClick={() => setFilter(filter === "SUSPENDED" ? null : "SUSPENDED")} />
+        <KpiStatCard icon={ShieldX} iconBg="var(--ps-perigo-fundo)" iconColor="var(--ps-perigo)" value={unknown ? "—" : counts.REVOKED} label="Revogadas" hint="encerradas definitivamente" pressed={filter === "REVOKED"} onClick={() => setFilter(filter === "REVOKED" ? null : "REVOKED")} />
+      </div>
+      {filter ? <div className="pat-filtro-chip-bar"><span className="pat-filtro-chip">{filterLabels[filter]}<button type="button" aria-label={`Limpar o filtro ${filterLabels[filter]}`} onClick={() => setFilter(null)}><X size={11} aria-hidden /></button></span></div> : null}
+      <Card>
+        <div className="pat-table__topbar credentials-toolbar">
+          {tabs}
+          <Select label="Situação" value={filter ?? ""} onChange={(event) => setFilter((event.target.value || null) as Filter | null)}>
+            <option value="">Todas</option>
+            {Object.entries(filterLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </Select>
+          {!unknown ? <span className="pat-table__count">{dense.total} registro(s)</span> : null}
+        </div>
+        {loading && items.length === 0 ? <><span className="sr-only">Carregando</span><Skeleton lines={7} /></> : null}
+        {!loading && error && !stale ? <StatePanel embedded tone="error" title="Não foi possível carregar as credenciais" detail={error} actions={<StatePanelAction label="Tentar novamente" onClick={() => void refresh()} />} /> : null}
+        {!loading && !error && dense.total === 0 ? <StatePanel embedded tone="empty" title={filter || dense.search ? "Nenhuma credencial neste filtro" : "Nenhuma credencial cadastrada"} detail={filter || dense.search ? "Limpe os filtros para ver todas." : "Cadastre a primeira credencial com o órgão, a unidade e o pátio que atende."} /> : null}
+        {dense.total > 0 ? <><DenseTable rows={dense.visibleItems} keyForRow={(item) => item.id} columns={columns} detailColumnWidth={32} sort={dense.sort} onSort={dense.toggleSort} onRowClick={(item) => setExpandedId((current) => current === item.id ? null : item.id)} expandedKey={expandedId} renderDetail={(item) => <CredentialDetail item={item} busy={busyId === item.id} onAction={(action) => void runAction(item, action)} onPhoto={() => void togglePhoto(item)} onYard={can("authority_units:update") && item.authorityUnitId ? () => setYardUnit({ id: item.authorityUnitId!, name: item.authorityUnitName ?? "Unidade" }) : undefined} />} /><DenseListPagination page={dense.page} pageSize={dense.pageSize} pageSizeOptions={dense.pageSizeOptions} total={dense.total} totalPages={dense.totalPages} pageStart={dense.pageStart} pageEnd={dense.pageEnd} onPageChange={dense.setPage} onPageSizeChange={dense.setPageSize} /></> : null}
+      </Card>
+      {modalOpen ? <AuthorityCredentialFormModal context={context} canReadYards={can("yard:read")} onClose={() => setModalOpen(false)} onSaved={(credential) => { setModalOpen(false); setExpandedId(credential.id); setNotice({ title: "Credencial cadastrada", detail: linkNotice(credential) }); void refresh(); }} /> : null}
+      {yardUnit ? <UnitYardModal key={yardUnit.id} context={context} unit={yardUnit} canReadYards={can("yard:read")} onClose={() => setYardUnit(null)} onSaved={() => { setYardUnit(null); void refresh(); }} /> : null}
+    </>
+  );
+
+  return (
+    <section className="page-stack work-orders-page credentials-page">
+      {partnersActive ? null : authorityContent}
+      {canManagePartners ? (
+        <PartnerCredentialsCard key={session?.user.id} context={context} active={partnersActive} tabs={tabs} onReady={showPartners} onDenied={hidePartners} />
+      ) : null}
+    </section>
+  );
 }
 
 function CredentialStatus({ status }: { readonly status: AuthorityCredentialStatus }) {

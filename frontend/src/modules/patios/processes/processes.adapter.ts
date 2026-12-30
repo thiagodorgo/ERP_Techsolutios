@@ -1679,6 +1679,7 @@ function adaptVehicleLookupItem(input: unknown): VehicleLookupItem | null {
     ...(unitCost !== undefined && currency !== undefined ? { unitCost, currency } : {}),
     id,
     occurredAt,
+    source: readString(record, ["source"]) ?? null,
     status,
     failureReason: status === "FAILED" ? (readString(record, ["failureReason"]) ?? null) : null,
     vehicleApplication: found && application && VEHICLE_LOOKUP_APPLICATIONS.includes(application) ? application : null,
@@ -1694,6 +1695,21 @@ export function adaptVehicleLookupPage(response: unknown): { readonly items: Veh
   const data = readRecord(readRecord(response)?.data);
   const items = (readArray(data?.items) ?? []).map(adaptVehicleLookupItem).filter((item): item is VehicleLookupItem => Boolean(item));
   return { items, nextCursor: readString(data, ["nextCursor"]) ?? null };
+}
+
+export function adaptLatestVehicleLookupSummary(response: unknown) {
+  const items = readArray(readRecord(readRecord(response)?.data)?.items);
+  if (!items) throw new Error("Histórico de consulta inválido.");
+  if (!items.length) return null;
+
+  const item = readRecord(items[0]);
+  const occurredAt = readString(item, ["occurredAt"]);
+  if (!occurredAt) throw new Error("Data da consulta inválida.");
+  return {
+    source: readString(item, ["source"]) ?? null,
+    occurredAt,
+    observedAt: readString(item, ["observedAt"]) ?? null,
+  };
 }
 
 /** Resposta do POST (201): o mesmo item do histórico, sem quem consultou (a tela relê o histórico logo depois). */

@@ -108,6 +108,29 @@ montado em **`/portal/v1/owner/*`** (`app.use("/portal/v1/owner", createOwnerPor
 > `src/modules/owner-portal/owner-portal.service.ts`. Existe também um **authority-portal**
 > (PWA credenciado) previsto na mesma família de superfícies isoladas — **(a mapear)** aqui.
 
+#### Consulta de situação para órgãos e parceiros (B-LEG-M10-06e)
+
+`POST /portal/v1/external/vehicle-status` recebe a credencial no cabeçalho `x-consulta-externa-chave`
+e o JSON `{workOrderCode, plate}`. O código é o número exibido da OS, com prefixo e zeros. A placa deve
+corresponder à passagem vinculada àquela OS. A credencial vale até ser cancelada e tem alcance na
+organização configurada no portal. A consulta não recebe organização nem pátio no pedido.
+
+- **200** `{found:true,situation,yardName,enteredAt}` para a passagem identificada. `enteredAt` é a data
+  de entrada no fuso do negócio e `yardName` pode ser nulo.
+- **200** `{found:false}` para placa ausente ou passagem que não corresponde à consulta.
+- **400** `invalid_request` para pedido inválido, **401** `unauthorized` para credencial inválida,
+  **429** `rate_limited` ao atingir a cota e **500** `internal_error` em falha interna.
+
+As respostas usam `Cache-Control: no-store`. A consulta do proprietário e a leitura autenticada da
+etiqueta do veículo têm rotas próprias.
+
+A administração de credenciais usa `GET /api/v1/external-consultation-credentials`,
+`POST /api/v1/external-consultation-credentials` com `{partnerName,partnerCnpj}` e
+`POST /api/v1/external-consultation-credentials/:credentialId/revoke` com `{reason}`.
+Exige sessão da organização, papel `tenant_admin`, permissão `authority_credentials:manage`
+e alcance de toda a organização. A resposta 201 da emissão inclui a chave de acesso uma única
+vez e usa `Cache-Control: no-store`. A listagem e o cancelamento devolvem apenas os dados de gestão.
+
 ### 2.1-bis Ingestão do Traccar — rota de SERVIÇO, **não é API de cliente** (B-TRC-01)
 
 **Contrato:** `traccar_position_ingest@2026-10-11.b-trc-01`. **App Express SEPARADO**

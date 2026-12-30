@@ -1,6 +1,7 @@
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiBlobRequest, apiFormDataRequest, apiRequest } from "../../../services/api/client";
 import {
+  adaptLatestVehicleLookupSummary,
   adaptBranchOptionsResponse,
   adaptChecklistRunsResponse,
   adaptYardChecklistComparison,
@@ -739,6 +740,12 @@ export async function listVehicleLookups(context: ProcessesApiContext, processId
   if (isMockMode()) return [];
   const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/external-vehicle-lookups?limit=${VEHICLE_LOOKUP_PAGE_LIMIT}`, context);
   return adaptVehicleLookupPage(response).items;
+}
+
+export async function getLatestVehicleLookupSummary(context: ProcessesApiContext, processId: string, signal: AbortSignal) {
+  if (isMockMode()) return null;
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/external-vehicle-lookups?limit=1`, { ...context, signal });
+  return adaptLatestVehicleLookupSummary(response);
 }
 
 export async function runVehicleLookup(context: ProcessesApiContext, processId: string, clientActionId: string): Promise<VehicleLookupItem | null> {
