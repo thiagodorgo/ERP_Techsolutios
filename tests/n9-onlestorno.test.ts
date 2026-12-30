@@ -574,7 +574,7 @@ test("G6 CA-6: a reconsulta aceita crédito parcial comprovado e reconhece a par
   const binding = { currency: "brl", payment_intent: pi };
   const capture = { id: "txn_capture", source: ch, amount: 1100, currency: "brl", created: paidAt.getTime() / 1000 };
   const charge = { ...binding, id: ch, paid: true, captured: true, amount_captured: 1100, amount_refunded: 100,
-    disputed: false, balance_transaction: capture, payment_method_details: { type: "pix" } };
+    disputed: true, balance_transaction: capture, payment_method_details: { type: "pix" } };
   const intent = { id: pi, currency: "brl", status: "succeeded", amount: 1100, amount_received: 1100,
     metadata: { external_reference: w.input.reference }, latest_charge: charge };
   const providerDispute = { ...binding, id: dispute.disputeId, charge: ch, status: "won", amount: 1000,
