@@ -115,7 +115,9 @@ test("T-ADB09b — arquivo, trilha agregada e uma trilha individual por propriet
     failLastPersonalWrite = true;
     const failed = await run("pdf");
     assert.deepEqual(failed.result, { status: "failed" });
-    assert.equal((recordingFailure as { code?: string })?.code, "P2003");
+    // d998fb19d (fix(pessoas): registra acesso junto ao cadastro): a falha da trilha de acesso pessoal
+    // chega como o código de domínio; o P2003 do FK fica como causa dentro do produto.
+    assert.equal((recordingFailure as { code?: string })?.code, "PARTY_ACCESS_LOG_FAILED");
     assert.equal(store.get(failed.jobId, actor, "auction_pickups")?.file, undefined);
     assert.equal(await aggregate(failed.jobId), null);
     assert.equal((await personalReads()).length, 2);
