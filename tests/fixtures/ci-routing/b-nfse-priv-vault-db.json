@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-nfse-priv-vault-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere filtros da leitura privada e índice único parcial de credencial vigente no PostgreSQL migrado."
+}
