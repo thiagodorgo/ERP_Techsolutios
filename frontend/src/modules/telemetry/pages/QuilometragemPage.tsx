@@ -186,7 +186,7 @@ function KmResult({
     <>
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--3 telemetry-kpi-row" aria-busy={loading || undefined}>
         <KpiStatCard icon={Gauge} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown(formatKm(sumKm(rows)))} label="Quilometragem no período" hint={hint(`${formatPoints(points)} ponto(s) usado(s)`)} pressed={listFilter === null} onClick={() => applyFilter(null)} />
         <KpiStatCard icon={Route} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={shown(rows.filter((row) => row.kmTotal > 0).length)} label="Dias com deslocamento" hint={hint("com quilometragem registrada")} {...marked(MOVED)} onClick={() => toggleFilter(MOVED)} />
         <KpiStatCard icon={PauseCircle} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={shown(rows.filter((row) => row.kmTotal === 0).length)} label="Dias sem deslocamento" hint={hint("quilometragem zero")} {...marked(STILL)} onClick={() => toggleFilter(STILL)} />

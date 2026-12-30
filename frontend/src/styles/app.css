@@ -6072,6 +6072,10 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   .opmap-page { margin: calc(var(--space-16) * -1); height: calc(100% + var(--space-16) * 2); }
 }
 
+@media (max-height: 599px) {
+  .ps-palco:has(.opmap-page) { min-height: 0; }
+}
+
 .opmap-stage__map {
   position: absolute;
   inset: 0;
@@ -10716,4 +10720,8 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 
 .telemetry-track-results > * {
   min-width: 0;
+}
+
+.telemetry-kpi-row.pat-kpi-row {
+  max-width: none;
 }

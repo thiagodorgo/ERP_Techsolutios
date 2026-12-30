@@ -207,7 +207,7 @@ function AccessResult({
     <>
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--3 telemetry-kpi-row" aria-busy={loading || undefined}>
         <KpiStatCard icon={LogIn} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={shown(rows.filter(isEntry).length)} label="Entradas" hint={hint("conectou ao aplicativo")} {...marked("entradas")} onClick={() => toggleFilter("entradas")} />
         <KpiStatCard icon={LogOut} iconBg="var(--ps-superficie-2)" iconColor="var(--text-secondary)" value={shown(rows.filter((row) => !isEntry(row)).length)} label="Saídas" hint={hint("desconectou do aplicativo")} {...marked("saidas")} onClick={() => toggleFilter("saidas")} />
         <KpiStatCard icon={CalendarDays} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown(dayCounts.size)} label="Dias com acesso" hint={hint("mostra todos os acessos")} pressed={listFilter === null} onClick={() => applyFilter(null)} />

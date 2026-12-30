@@ -225,7 +225,7 @@ function TrackResult({
     <>
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--3 telemetry-kpi-row" aria-busy={loading || undefined}>
         <KpiStatCard icon={MapPin} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown(rows.length)} label="Pontos no período" hint={hint(`precisão média ${formatAccuracy(average)}`)} pressed={listFilter === null} onClick={() => applyFilter(null)} />
         <KpiStatCard icon={Crosshair} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={shown(lessAccurate)} label="Menos precisos que a média" hint={hint("margem de erro acima da média")} {...marked(LESS_ACCURATE)} onClick={() => toggleFilter(LESS_ACCURATE)} />
         <KpiStatCard icon={HelpCircle} iconBg="var(--ps-superficie-2)" iconColor="var(--text-secondary)" value={shown(rows.filter((row) => row.accuracyM === null).length)} label="Sem precisão informada" hint={hint("leitura sem margem de erro")} {...marked(NO_ACCURACY)} onClick={() => toggleFilter(NO_ACCURACY)} />

@@ -195,7 +195,7 @@ function RefusalResult({
     <>
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--3 telemetry-kpi-row" aria-busy={loading || undefined}>
         <KpiStatCard icon={Ban} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown(rows.length)} label="Recusas" hint={hint("mostra todas as recusas")} pressed={listFilter === null} onClick={() => applyFilter(null)} />
         <KpiStatCard icon={MessageCircleQuestion} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={shown(rows.filter((row) => !row.reason).length)} label="Sem motivo informado" hint={hint("o profissional não disse por quê")} {...marked(NO_REASON)} onClick={() => toggleFilter(NO_REASON)} />
         <KpiStatCard icon={ClipboardList} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={shown(rows.filter((row) => row.workOrderRef).length)} label="Com ordem de serviço" hint={hint("ligadas a uma ordem")} {...marked(WITH_ORDER)} onClick={() => toggleFilter(WITH_ORDER)} />
