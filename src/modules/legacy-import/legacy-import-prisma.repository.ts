@@ -1749,7 +1749,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         } },
         select: {
           titles: {
-            where: { ...whereTenant, deleted_at: null }, take: 2,
+            where: { ...whereTenant, deleted_at: null },
             select: {
               id: true, account_id: true, currency: true, status: true, competencia: true, amount: true,
               issue_date: true, due_date: true,
@@ -1766,16 +1766,27 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           },
         },
       });
+      const settlementAction = legacyM04OriginActionId(origin, "settlement");
+      for (const title of launch?.titles ?? []) {
+        if (!FINANCIAL_TITLE_STATUSES.some((status) => status === title.status)) continue;
+        for (const payment of title.financial_entries) {
+          const proven = !payment.reversal_of && payment.client_action_id === settlementAction;
+          target.push({
+            origin, effect: "settlement", account: payment.account_id, status: title.status as FinancialTitleStatus,
+            currency: payment.currency, month: payment.competencia,
+            cents: m04ReportDecimalToCents(payment.amount.toFixed(2)).toString(),
+            direction: proven ? (payment.direction === "in" ? "receivable" : "payable") : "unconfirmed",
+            yard: payment.yard_id ?? undefined, branch: payment.yard?.branch_id ?? undefined,
+          });
+        }
+      }
       const title = launch?.titles.length === 1 ? launch.titles[0] : undefined;
       if (!title?.account_id || !FINANCIAL_TITLE_STATUSES.some((status) => status === title.status)) continue;
       const status = title.status as FinancialTitleStatus;
       const amountCents = m04ReportDecimalToCents(title.amount.toFixed(2)).toString();
       const payments = title.financial_entries;
-      const settlementAction = legacyM04OriginActionId(origin, "settlement");
-      const isOriginPayment = (payment: (typeof payments)[number]) =>
-        !payment.reversal_of && payment.client_action_id === settlementAction;
       const [payment] = payments;
-      const proven = payment && payments.length === 1 && isOriginPayment(payment);
+      const proven = payment && payments.length === 1 && !payment.reversal_of && payment.client_action_id === settlementAction;
       if (!pair && entry.origin.table === "contas") {
         fields.push({
           sourceKey: entry.origin.sourceKey,
@@ -1795,14 +1806,6 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         direction: title.direction, yard: title.yard_id ?? undefined, branch: title.yard?.branch_id ?? undefined,
         process: title.work_order_id ?? undefined,
       });
-      for (const payment of payments) {
-        target.push({
-          origin, effect: "settlement", account: payment.account_id, status, currency: payment.currency,
-          month: payment.competencia, cents: m04ReportDecimalToCents(payment.amount.toFixed(2)).toString(),
-          direction: isOriginPayment(payment) ? (payment.direction === "in" ? "receivable" : "payable") : "unconfirmed",
-          yard: payment.yard_id ?? undefined, branch: payment.yard?.branch_id ?? undefined,
-        });
-      }
     }
     return { source, target, fields };
   }

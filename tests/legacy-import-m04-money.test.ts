@@ -950,17 +950,21 @@ test("T-24/T-23 D: par com conta e contraparte comprovadas prepara um único efe
       competencia: "2020-01", direction: "in", occurred_at: date, reversal_of: null,
       client_action_id: legacyM04OriginActionId(origin, "settlement"),
     };
-    const readLedger = async (projection: typeof paid, prepared: typeof settled, open: boolean, count: number) => {
+    const readLedger = async (projection: typeof paid, prepared: typeof settled, open: boolean, count: number, extraTitle = false) => {
       const payments = Array.from({ length: count }, (_, index) =>
         index === 0 && !open ? recordedPayment : { ...recordedPayment, client_action_id: "inesperada-" + index });
       type LedgerSelection = { select: { titles: { select: { financial_entries: { take?: number } } } } };
       const tx = {
         legacyRecordMap: { findMany: async () => [{ target_id: "banco-01" }] },
         financialAccount: { findFirst: async () => ({ id: "banco-01", currency: "BRL" }) },
-        financialTitleLaunch: { findUnique: async ({ select }: LedgerSelection) => ({ titles: [{
-          ...title, status: open ? "open" : "paid",
-          financial_entries: payments.slice(0, select.titles.select.financial_entries.take),
-        }] }) },
+        financialTitleLaunch: { findUnique: async ({ select }: LedgerSelection) => {
+          const financialEntries = payments.slice(0, select.titles.select.financial_entries.take);
+          const firstTitle = { ...title, status: open ? "open" : "paid", financial_entries: financialEntries };
+          return { titles: extraTitle ? [
+            { ...firstTitle, financial_entries: financialEntries.slice(0, 1) },
+            { ...firstTitle, id: "segundo-titulo", financial_entries: financialEntries.slice(1) },
+          ] : [firstTitle] };
+        } },
       } as unknown as import("@prisma/client").Prisma.TransactionClient;
       const input = { ...projection, ...lotePar, sourceSystem, prepared, importBatchId: tenantPar };
       const repository = new PrismaLegacyImportRepository(tx as unknown as import("@prisma/client").PrismaClient);
@@ -998,5 +1002,13 @@ test("T-24/T-23 D: par com conta e contraparte comprovadas prepara um único efe
       assert.equal(allocated?.importedCents, targetCents);
       assert.equal(allocated?.differenceCents, differenceCents);
     }
+
+    const ambiguous = await readLedger(paid, settled, false, 2, true);
+    const addedPayments = ambiguous.report.totals.find(({ group }) => JSON.parse(group).at(-1) === "settlement");
+    assert.equal(addedPayments?.targetCents, "20000");
+    assert.equal(addedPayments?.targetCount, 2);
+    assert.equal(addedPayments?.differenceCents, "10000");
+    assert.equal(ambiguous.report.status, "blocked");
+    assert.equal(ambiguous.report.originDifferences.length, 2, "falta um titulo inequivoco e sobra uma baixa");
   });
 });

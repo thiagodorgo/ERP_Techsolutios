@@ -902,3 +902,41 @@ test("T-25: duas cargas pela entrada completa disputam o mesmo lote", { timeout:
   assert.equal(after[1], before[1]! + 1);
   assert.equal(after[3], before[3]! + 1);
 });
+
+test("G1: a carga publica no Postgres todas as baixas de uma origem", async (t) => {
+  const { admin, role, repository, service, tenantId, where, operator, input, rows, changeRow, actor } =
+    await createMoneyFixture(t);
+  const project = repository.projectM04Batch.bind(repository);
+  t.mock.method(repository, "projectM04Batch", async (...args: Parameters<typeof project>) => {
+    const batch = await project(...args);
+    const first = await admin.financialEntry.findFirstOrThrow({ where });
+    await admin.financialEntry.create({
+      data: {
+        ...where, account_id: first.account_id, title_id: first.title_id, yard_id: first.yard_id,
+        direction: first.direction, amount: first.amount, currency: first.currency, payment_method: first.payment_method,
+        occurred_at: first.occurred_at, competencia: first.competencia, created_by: first.created_by,
+        client_action_id: "baixa-extra-sintetica",
+      },
+    });
+    return batch;
+  });
+  const batch = await service.run(actor(operator.id), {
+    ...input, sourceSnapshot: "reconciliacao-duas-baixas",
+    m04Projection: {
+      ...input.m04Projection, reconciliation: true,
+      rows: { ...rows, contas: [changeRow("receive", { ct_valor: "100,00", ct_valorpago: "100,00" }, true)], patio_split: [] },
+      manifest: { ...input.m04Projection.manifest, contas: 1, patio_split: 0 },
+    },
+  });
+  const stored = await new PrismaLegacyReconciliationRepository(role.client).list(tenantId, batch.id);
+  const report = stored.find(({ dimension }) => dimension === "money");
+  assert.equal(report?.status, "blocked");
+  const { data } = report?.result as { data: {
+    totals: { group: string; sourceCount: number; targetCount: number;
+      sourceCents: string; targetCents: string; differenceCents: string }[];
+  } };
+  const settlement = data.totals.find(({ group }) => JSON.parse(group).at(-1) === "settlement");
+  assert.deepEqual(settlement && [
+    settlement.sourceCount, settlement.targetCount, settlement.sourceCents, settlement.targetCents, settlement.differenceCents,
+  ], [1, 2, "10000", "20000", "10000"]);
+});
