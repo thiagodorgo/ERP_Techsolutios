@@ -40,7 +40,16 @@ if (!process.env.DATABASE_URL) {
       const yard = await db.yard.create({ data: { tenant_id: tenant.id, branch_id: await insertFilialSql(db, tenant.id), name: "Pátio de teste", address: "Endereço sintético", financial_account_id: account.id, timezone: "America/Sao_Paulo" } });
       const profile = await db.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Perfil de teste", scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", required_photo_sets: [] } });
       const now = new Date();
-      const process = await db.impoundProcess.create({ data: { tenant_id: tenant.id, profile_id: profile.id, yard_id: yard.id, status: "AUCTION_CLOSED", origin_authority: "Autoridade municipal", vehicle_unidentified: false, vehicle_plate: "ABC1D23", entered_at: now, frozen_at: now, custody_seq_head: 0 } });
+      const process = await db.impoundProcess.create({ data: {
+        tenant_id: tenant.id, profile_id: profile.id, yard_id: yard.id, status: "AUCTION_CLOSED",
+        origin_authority: "Autoridade municipal", vehicle_unidentified: false, vehicle_plate: "ABC1D23",
+        entered_at: now, frozen_at: now, custody_seq_head: 0,
+        regime_scope: profile.scope, regime_owner_notif_days: profile.owner_notif_days,
+        regime_notice_edict_day: profile.notice_edict_day, regime_auction_eligible_day: profile.auction_eligible_day,
+        regime_auction_edict_business_days: profile.auction_edict_business_days,
+        regime_daily_model: profile.daily_model, regime_daily_cap: profile.daily_cap,
+        regime_release_requirements: [],
+      } });
       const charge = await db.processCharge.create({ data: { tenant_id: tenant.id, process_id: process.id, kind: "REMOVAL", quantity: "1.00", unit_amount: "1000.00", total_amount: "1000.00", currency: "BRL" } });
       await db.auctionEdict.create({ data: { tenant_id: tenant.id, process_id: process.id, round_number: 1, conduct: "AUCTIONEER", status: "LOTTED" } });
       await db.auctionAttempt.create({ data: { tenant_id: tenant.id, process_id: process.id, round_number: 1, outcome: "SOLD", sold_amount: "5000.00", recorded_by: user.id } });
@@ -89,6 +98,22 @@ if (!process.env.DATABASE_URL) {
       assert.equal((await post()).status, 200);
       assert.equal(await db.financialEntry.count({ where: { tenant_id: tenant.id } }), 1);
       assert.equal((await db.processCharge.findFirstOrThrow({ where: { tenant_id: tenant.id, id: charge.id } })).paid_amount.toFixed(2), "333.33");
+      // gfimleilb -db: o painel mede recorded_at (não receivedAt nem paid_amount atual).
+      const { RlsPatiosDashboardRepository } = await import("../src/modules/patios-dashboard/patios-dashboard-prisma.repository.js");
+      const dashboard = new RlsPatiosDashboardRepository(db);
+      const receiptTimes = () => withTenantRls(db, tenant.id, tx => tx.$queryRaw<Array<{ recorded_at: Date }>>`
+        SELECT recorded_at FROM auction_accounting_receipts
+        WHERE tenant_id=${tenant.id}::uuid AND process_id=${process.id}::uuid ORDER BY recorded_at`);
+      const checkDashboard = async (cutoff: Date, debt: string, pending: number) => {
+        const query = { tenantId: tenant.id, startDate: now.toISOString().slice(0, 10), endDate: now.toISOString().slice(0, 10), start: new Date(now.getTime() - 86400000), endExclusive: new Date(now.getTime() + 86400000), cutoff };
+        const statistics = await dashboard.getStatistics(query);
+        assert.equal(statistics.analyticalList.find(row => row.processId === process.id)?.debts, debt, "gfimleilb dívida no corte");
+        const filtered = await dashboard.getStatistics({ ...query, indicator: "financial_pending" });
+        assert.equal(filtered.analyticalList.length, pending, "gfimleilb pendência no corte");
+      };
+      const [partialReceipt] = await receiptTimes();
+      await checkDashboard(partialReceipt.recorded_at, "1000.00", 1);
+      await checkDashboard(new Date(partialReceipt.recorded_at.getTime() + 1), "666.67", 1);
       await assert.rejects(withTenantRls(db, tenant.id, tx => tx.$executeRaw`UPDATE process_charges SET currency='USD' WHERE tenant_id=${tenant.id}::uuid AND id=${charge.id}::uuid`));
       await db.processCharge.create({ data: { tenant_id: tenant.id, process_id: process.id, kind: "ADJUSTMENT", adjustment_of_charge_id: charge.id, quantity: "1.00", unit_amount: "100.00", total_amount: "100.00", currency: "BRL" } });
       input.client_action_id = randomUUID(); input.statement_reference = "PRESTACAO-COMPLEMENTAR"; input.received_cents = 76667;
@@ -98,9 +123,12 @@ if (!process.env.DATABASE_URL) {
       const fullyPaid = await db.processCharge.findFirstOrThrow({ where: { tenant_id: tenant.id, id: charge.id } });
       assert.equal(fullyPaid.paid_amount.toFixed(2), "1100.00");
       assert.equal(fullyPaid.total_amount.toFixed(2), "1000.00");
+      const [, fullReceipt] = await receiptTimes();
+      await checkDashboard(fullReceipt.recorded_at, "766.67", 1);
+      await checkDashboard(new Date(fullReceipt.recorded_at.getTime() + 1), "0.00", 0);
       assert.equal(await db.financialEntry.count({ where: { tenant_id: tenant.id } }), 2);
       const functions = await db.$queryRaw<Array<{ proname: string; prosrc: string }>>`SELECT proname,prosrc FROM pg_proc WHERE proname='auction_accounting_check_credit' AND pronamespace='public'::regnamespace`;
-      const source = readFileSync(new URL("../prisma/migrations/20270118152000_auction_accounting/migration.sql", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+      const source = readFileSync(new URL("../prisma/migrations/20270118202000_auction_accounting/migration.sql", import.meta.url), "utf8").replace(/\r\n/g, "\n");
       const body = source.split("CREATE FUNCTION auction_accounting_check_credit() RETURNS trigger LANGUAGE plpgsql AS $$\n")[1]?.split("\n$$;")[0];
       assert.ok(body);
       assert.equal(functions.length, 1);

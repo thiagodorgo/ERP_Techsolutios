@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "gfimleilb-t13",
+  "decisionRef": "gfimleilb-2812 item 1",
+  "reason": "O painel lê auction_accounting_receipts no mesmo executor injetado de loadStatisticsFacts, sob withTenantRls, com tenant_id e process_id da cobrança e recorded_at anterior ao corte. O gerador --all classifica o acesso como INJETADO, com instanciação conhecida sob contexto: não introduz chave suspeita no ratchet.",
+  "operations": [],
+  "verifiedAccesses": [
+    {
+      "file": "src/modules/patios-dashboard/patios-dashboard-prisma.repository.ts",
+      "method": "PrismaPatiosDashboardRepository.loadStatisticsFacts",
+      "receiver": "this.client",
+      "operation": "RAW-SQL($queryRaw)",
+      "table": "auction_accounting_receipts",
+      "classification": "INJETADO"
+    }
+  ]
+}
