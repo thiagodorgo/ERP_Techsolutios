@@ -282,11 +282,13 @@ function cellText(row: BillingItem, key: string, list: BillingReport | null): st
   }
 }
 
-function printSubtitle({ filters }: ShellProps, service: string): readonly string[] {
+function printSubtitle({ filters, scopes }: ShellProps, service: string): readonly string[] {
   return [
     "Tipo de veículo: Todos",
     `Serviço: ${service}`,
     `Período selecionado: ${formatDay(filters.from)} até ${formatDay(filters.to)}`,
+    ...(filters.yardId ? [`Pátio: ${nameOf(scopes.yards, filters.yardId)}`] : []),
+    ...(filters.branchId ? [`Filial: ${nameOf(scopes.branches, filters.branchId)}`] : []),
   ];
 }
 

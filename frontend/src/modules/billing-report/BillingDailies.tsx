@@ -110,7 +110,7 @@ export function BillingDailiesContent(props: BillingDailiesContentProps) {
             </div>
           ) : null}
           <ActionAlerts exportState={props.exportState} printState={props.printState} />
-          {props.printReport ? <DailiesPrint report={props.printReport} filters={filters} onDone={props.clearPrint} /> : null}
+          {props.printReport ? <DailiesPrint report={props.printReport} filters={filters} scopes={props.scopes} onDone={props.clearPrint} /> : null}
           {props.stale ? <StaleDataBanner lastUpdatedAt={props.updatedAt} onRetry={props.onRetry} /> : time ? (
             <p style={{ margin: 0, fontSize: 12, color: "var(--text-secondary)" }}>Atualizado às {time} <button type="button" className="pat-link" onClick={props.onRetry}><RefreshCw size={12} aria-hidden="true" /> Atualizar</button></p>
           ) : null}
@@ -175,12 +175,17 @@ const DAILIES_PRINT_HEADERS = [
   "Entrada", "Saída", "Placa", "Marca", "Modelo", "Tipo Veículo", "Val.Unit.", "Dias", "Val.Total",
 ];
 
-function DailiesPrint({ report, filters, onDone }: {
+function DailiesPrint({ report, filters, scopes, onDone }: {
   readonly report: BillingReport;
   readonly filters: BillingFilters;
+  readonly scopes: BillingScopes;
   readonly onDone: () => void;
 }) {
-  const scope = filters.competence ? [`Mês / Ano: ${filters.competence.split("-").reverse().join("/")}`] : [];
+  const scope = [
+    ...(filters.competence ? [`Mês / Ano: ${filters.competence.split("-").reverse().join("/")}`] : []),
+    ...(filters.yardId ? [`Pátio: ${nameOf(scopes.yards, filters.yardId)}`] : []),
+    ...(filters.branchId ? [`Filial: ${nameOf(scopes.branches, filters.branchId)}`] : []),
+  ];
   return (
     <BillingPrintSheet name="billing-dailies" title="Relatório de Faturamento Mensal" filters={scope} yardId={filters.yardId} onDone={onDone}>
         <table>
