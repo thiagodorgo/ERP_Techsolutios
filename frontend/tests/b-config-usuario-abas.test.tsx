@@ -170,6 +170,9 @@ test("Segurança: desconectar aparelhos só depois de confirmar, e a recusa apar
 
     failures = { "/me/sessions/revoke-others": { status: 409, reason: "current_session_unknown" } };
     await click(button(view.container, "Sair dos outros"));
+    assert.match(text(dialog(view.container)), /todos os pátios desta organização/);
+    assert.match(text(dialog(view.container)), /Este aparelho continua conectado/);
+    assert.equal(called("/me/sessions/revoke-others").length, 0);
     await click(buttons(dialog(view.container), "Sair dos outros")[0]);
     assert.match(text(dialog(view.container)), /entre de novo/);
     assert.doesNotMatch(text(view.container), /mensagem crua/);

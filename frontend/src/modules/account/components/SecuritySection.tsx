@@ -216,7 +216,7 @@ export function SecuritySection({ context, scope }: { readonly context: AccountC
 
       {pending?.kind === "others" ? (
         <AccountDialog title="Sair dos outros aparelhos?" onClose={close}>
-          <p>Vale nesta organização. Só este aparelho continua conectado; nos outros, será preciso entrar de novo.</p>
+          <p>Esta ação encerra suas outras sessões em todos os pátios desta organização. Este aparelho continua conectado.</p>
           {confirmError}
           <div className="cfg-janela__acoes">
             <button type="button" className="pat-btn" data-foco="" disabled={busy} onClick={close}>Cancelar</button>
