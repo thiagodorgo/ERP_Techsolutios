@@ -797,9 +797,14 @@ export function ProcessosPage() {
           onClose={() => setModalOpen(false)}
           onCreated={(created, warnings) => {
             setModalOpen(false);
-            setCreateWarnings(warnings);
-            if (created) navigate(createdProcessPhotoTarget(created.id), { state: backState });
-            else void reload();
+            if (created) {
+              navigate(createdProcessPhotoTarget(created.id), {
+                state: { ...backState, creationNotice: { processId: created.id, warnings } },
+              });
+            } else {
+              setCreateWarnings(warnings);
+              void reload();
+            }
           }}
         />
       ) : null}

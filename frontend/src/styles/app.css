@@ -12536,3 +12536,16 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   .dispatch-action-fields { grid-template-columns: minmax(0, 1fr); }
   .dispatch-list-toolbar { flex-wrap: wrap; }
 }
+
+/* Ficha do processo: lista de seções (referência aprovada do dossiê, opção C): linha com ícone, detalhe sem cartão dentro de cartão. */
+@media (max-width: 1100px) { .dossie-ficha .pat-kpi-row--5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .dossie-ficha .pat-kpi-row--5 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.ficha-secoes { padding: 0; overflow: hidden; }
+.ficha-secoes__barra { display: flex; justify-content: flex-end; padding: 6px 10px; border-bottom: 1px solid var(--tela-fio); }
+.ficha-secoes .pat-ab-row td.ficha-secoes__nome { font-weight: 700; color: var(--text-strong); }
+.ficha-secoes__nome svg { margin-right: 10px; vertical-align: -2px; color: var(--tela-texto-3); }
+.ficha-secoes .pat-ab-detail-cell .ui-card { border: 0; box-shadow: none; background: transparent; padding: 0; margin: 0; }
+.inspection-photos__comparisons { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x proximity; padding-bottom: 6px; }
+.inspection-photos__comparisons > .inspection-photos__comparison { flex: 0 0 240px; scroll-snap-align: start; align-content: start; }
+/* A regra do X da janela (".ui-modal header button", 36/44 px) pegava também o botão do cabeçalho de um cartão dentro dela e cortava o texto. */
+.ui-modal .ui-card__header .ui-button { width: auto; height: auto; min-height: 36px; flex-shrink: 0; }

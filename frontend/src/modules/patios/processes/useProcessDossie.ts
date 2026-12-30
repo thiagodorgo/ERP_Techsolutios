@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
@@ -8,6 +8,8 @@ import { fetchReceivedDocuments } from "../notifications/notifications.service";
 import { getRelease } from "../release/release.service";
 import type { ReleaseView } from "../release/release.types";
 import { getYardOccupancy, listYardsFromApi } from "../yards/yards.service";
+import type { InspectionReading } from "./components/RecepcaoPanel";
+import { receptionReadErrorMessage } from "./recepcao.logic";
 import { getInspection, getProcess, listEvents, verifyChain } from "./processes.service";
 import type { CustodyEventItem, InspectionView, ProcessDetail, ProcessesApiContext, VerifyResult } from "./processes.types";
 
@@ -19,6 +21,9 @@ export type CurrentSpot = { readonly id: string; readonly code: string };
 
 const INSPECTION_PART = "a vistoria";
 const EVENTS_PART = "o histórico do processo";
+type OwnInspectionReading = Omit<InspectionReading, "retry">;
+
+const INSPECTION_READING: OwnInspectionReading = { state: "reading", view: null, message: null, refused: false };
 const SPOT_PART = "a vaga do veículo";
 
 export type ProcessDossie = {
@@ -31,6 +36,7 @@ export type ProcessDossie = {
   // B-GRV-TELA-OPERACAO-PATIO (F3) — a vistoria não pôde ser lida (recusa ou falha). `inspection: null` com isto falso é
   // "não existe" (404 do servidor); com isto verdadeiro, não se sabe.
   readonly inspectionUnread: boolean;
+  readonly inspectionReading: InspectionReading;
   /** Leitura concluída da organização, da filial e do processo atuais: sem isto, o dossiê não pode ir para o papel. */
   readonly read: boolean;
   /** Partes que falharam e aparecem vazias ("a linha do tempo"). Falta de acesso não entra: não é falha de leitura. */
@@ -52,8 +58,12 @@ export type ProcessDossie = {
   readonly context: ProcessesApiContext;
 };
 
-function isRefusal(err: unknown): boolean {
-  const status = err && typeof err === "object" && "status" in err ? (err as { status?: number }).status : undefined;
+function statusOf(error: unknown): number | undefined {
+  return error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : undefined;
+}
+
+function isRefusal(error: unknown): boolean {
+  const status = statusOf(error);
   return status === 401 || status === 403;
 }
 
@@ -65,9 +75,9 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
   const [events, setEvents] = useState<CustodyEventItem[]>([]);
   const [eventsUnread, setEventsUnread] = useState(false);
   const [verify, setVerify] = useState<VerifyResult | null>(null);
-  const [inspection, setInspection] = useState<InspectionView>(null);
-  const [inspectionUnread, setInspectionUnread] = useState(false);
-  const readingKey = `${activeContext?.tenantId ?? ""}/${activeContext?.branchId ?? ""}/${processId ?? ""}`;
+  const [inspectionResult, setInspectionResult] = useState<{ key: string; reading: OwnInspectionReading } | null>(null);
+  const readingKey = `${session?.user.id ?? ""}/${activeContext?.tenantId ?? ""}/${activeContext?.branchId ?? ""}/${processId ?? ""}`;
+  const [detailFor, setDetailFor] = useState<string | null>(null);
   const [readFor, setReadFor] = useState<string | null>(null);
   const [unreadParts, setUnreadParts] = useState<readonly string[]>([]);
   const [yardName, setYardName] = useState<string | null>(null);
@@ -112,11 +122,18 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
         if (!detail) {
           setNotFound(true);
           setProcess(null);
+          setDetailFor(null);
           return;
         }
         setProcess(detail);
-        if (partsOf.current !== processId) {
-          partsOf.current = processId;
+        setDetailFor(readingKey);
+        if (spotYard.current !== detail.yardId) {
+          setCurrentSpot(null);
+          setSpotUnread(Boolean(detail.yardId));
+        }
+        if (partsOf.current !== readingKey) {
+          partsOf.current = readingKey;
+          spotYard.current = null;
           setEvents([]);
           setEventsUnread(false);
           setCurrentSpot(null);
@@ -131,7 +148,7 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
         const unread: string[] = [];
         const noteRead = (label: string, ok: boolean) =>
           ok ? clearUnreadPart(page, label) : reportUnreadPart({ page, label, retry: () => void reloadRef.current(true) });
-        const [eventList, verifyResult, inspectionRead] = await Promise.all([
+        const [eventList, verifyResult, inspectionRead, yardsData, occupancy] = await Promise.all([
           listEvents(context, processId).catch((err: unknown) => ({ refused: isRefusal(err) })),
           verifyChain(context, processId).catch((err: unknown) => {
             if (!isRefusal(err)) unread.push("a integridade do registro");
@@ -139,8 +156,10 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
           }),
           getInspection(context, processId).then(
             (view) => ({ ok: true as const, view }),
-            () => ({ ok: false as const }),
+            (error: unknown) => ({ ok: false as const, error }),
           ),
+          detail.yardId ? listYardsFromApi(context, { limit: 100 }).catch(() => null) : null,
+          detail.yardId ? getYardOccupancy(context, detail.yardId).catch((err: unknown) => ({ refused: isRefusal(err) })) : null,
         ]);
         if (late()) return;
         // Falha não é histórico vazio: o já lido fica, e com ele o bloqueio ativo e o formulário em preenchimento.
@@ -151,22 +170,16 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
         noteRead(EVENTS_PART, eventsRead || eventList.refused);
         if (!eventsRead && !eventList.refused) unread.push("a linha do tempo");
         setVerify(verifyResult);
-        setInspectionUnread(!inspectionRead.ok);
         if (inspectionRead.ok) {
-          setInspection(inspectionRead.view);
+          setInspectionResult({ key: readingKey, reading: { state: "read", view: inspectionRead.view, message: null, refused: false } });
         } else {
-          // A vistoria já lida deste processo fica na tela; a que nunca foi lida não vira "não registrada" em silêncio.
-          setInspection((current) => (background ? current : null));
+          const status = statusOf(inspectionRead.error);
+          setInspectionResult({ key: readingKey, reading: { state: "failed", view: null, message: receptionReadErrorMessage(status), refused: isRefusal(inspectionRead.error) } });
         }
         noteRead(INSPECTION_PART, inspectionRead.ok);
 
         // Nome do pátio + vaga atual (join client-side: a vaga onde currentProcessId === este processo).
-        if (detail.yardId) {
-          const [yardsData, occupancy] = await Promise.all([
-            listYardsFromApi(context, { limit: 100 }).catch(() => null),
-            getYardOccupancy(context, detail.yardId).catch((err: unknown) => ({ refused: isRefusal(err) })),
-          ]);
-          if (late()) return;
+        if (detail.yardId && occupancy) {
           if (yardsData?.source === "fallback") unread.push("o pátio");
           setYardName(yardsData?.items.find((yard) => yard.id === detail.yardId)?.name ?? null);
           const spotRead = "items" in occupancy;
@@ -206,15 +219,28 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
 
   reloadRef.current = reload;
 
+  useLayoutEffect(() => () => { request.current += 1; }, [readingKey, enabled]);
   useEffect(() => {
     void reload();
+    return () => { request.current += 1; };
   }, [reload]);
 
   useAutoRefresh(reload, { enabled: Boolean(processId && activeContext && enabled) });
 
   const read = readFor === readingKey && !loading && !error && !denied && !stale;
 
-  return { process, events, eventsUnread, verify, inspection, inspectionUnread, read, unreadParts, yardName, currentSpot, spotUnread, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context };
+  const current = detailFor === readingKey && enabled;
+  const reading = current && inspectionResult?.key === readingKey ? inspectionResult.reading : INSPECTION_READING;
+  const inspectionReading = { ...reading, retry: () => void reload(true) };
+
+  return {
+    process: current ? process : null,
+    events: current ? events : [],
+    eventsUnread, verify: current ? verify : null,
+    inspection: reading.view, inspectionUnread: reading.state === "failed", inspectionReading,
+    read, unreadParts, yardName: current ? yardName : null,
+    currentSpot: current ? currentSpot : null, spotUnread, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context,
+  };
 }
 
 /**

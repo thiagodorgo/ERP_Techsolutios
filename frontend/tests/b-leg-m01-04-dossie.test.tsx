@@ -3,6 +3,7 @@ import test, { after } from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 import { abrirTodas } from "./helpers/abrir-todas";
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 
 // B-LEG-M01-04 (fatia 04b) — a Ficha do processo REAL (contêiner + vistas A/B/C) com a rede dublada no contrato do
 // servidor (`legalRestrictions`, `operationalProfile`, `requiredSets`/`complete` da vistoria, `checks` da liberação).
@@ -49,7 +50,7 @@ after(() => {
 
 const TENANT_ID = "org-ficha";
 const PROCESS_ID = "proc-ficha-1";
-const PERMISSIONS = ["impound:read", "impound:update", "impound:allocate"];
+const PERMISSIONS = ["impound:read", "impound:update", "impound:allocate", "yard:read"];
 const CASE_NUMBER = "0001234-56.2026.8.26.0100";
 
 const restriction = (over: Record<string, unknown>) => ({
@@ -143,6 +144,8 @@ type Net = {
   detailBody: () => unknown;
   release: "open" | "missing";
   documents: number;
+  inspectionMissing?: boolean;
+  occupancyStatus?: number;
   /** Segura a resposta do detalhe até ser solta (para ver o estado de carregamento). */
   gate: Promise<void> | null;
 };
@@ -165,7 +168,7 @@ function installFetch() {
     }
     if (path === `${base}/events`) return json(200, { items: [] });
     if (path === `${base}/verify`) return json(200, { data: { processId: PROCESS_ID, valid: true, eventCount: 7, headHash: "a".repeat(64), brokenAt: null, checkedAt: "2026-10-01T12:00:00.000Z" } });
-    if (path === `${base}/inspection`) return json(200, { data: INSPECTION });
+    if (path === `${base}/inspection`) return net.inspectionMissing ? notFound() : json(200, { data: INSPECTION });
     if (path === `${base}/received-documents`) {
       return json(200, { items: Array.from({ length: net.documents }, (_, index) => ({ id: `doc-${index}`, processId: PROCESS_ID, description: `Ofício ${index + 1}`, receivedOn: "2026-10-05", responseState: "NONE", createdAt: "2026-10-05T12:00:00.000Z", voided: false })) });
     }
@@ -174,6 +177,9 @@ function installFetch() {
     if (path === `${base}/checklist-runs`) return json(200, { items: [] });
     if (path === `${base}/charge-comments`) return json(200, { items: [] });
     if (path === `${base}/notifications`) return json(200, { items: [] });
+    if (path === "/yards/patio-1/occupancy") return net.occupancyStatus === 503
+      ? json(503, { error: { reason: "unavailable" } })
+      : json(200, { data: { summary: {}, items: [{ id: "vaga-1", areaId: "area-1", code: "A01", status: "OCCUPIED", currentProcessId: PROCESS_ID }] } });
     if (path === "/vehicle-types" || path === "/yards") return json(200, { items: [], pagination: { limit: 100, offset: 0, total: 0 } });
     return notFound();
   }) as typeof fetch;
@@ -188,7 +194,7 @@ function seed() {
   );
 }
 
-async function mount(options: { readonly settleAfter?: boolean; readonly closed?: boolean } = {}) {
+async function mount(options: { readonly settleAfter?: boolean; readonly closed?: boolean; readonly entry?: { pathname: string; hash: string; state: unknown } } = {}) {
   seed();
   installFetch();
   dom.intervals.length = 0;
@@ -196,7 +202,7 @@ async function mount(options: { readonly settleAfter?: boolean; readonly closed?
   const root = createRoot(container as unknown as Element);
   await act(async () => {
     root.render(
-      h(MemoryRouter, { initialEntries: [`/patios/processos/${PROCESS_ID}`] },
+      h(MemoryRouter, { initialEntries: [options.entry ?? `/patios/processos/${PROCESS_ID}`] },
         h(AuthProvider, null,
           h(TenantProvider, null,
             h(PermissionProvider, null,
@@ -237,6 +243,8 @@ function resetNet() {
   net.release = "missing";
   net.documents = 2;
   net.gate = null;
+  net.inspectionMissing = false;
+  net.occupancyStatus = 200;
 }
 
 test("T-14 Ficha: restrições com fonte/data, caseNumber só autorizado, estados loading/empty/error/403/stale", async () => {
@@ -411,6 +419,201 @@ test("D1: uma seção por vez; trocar de seção mantém montado o que já foi a
     assert.deepEqual(details().map((el) => el.hasAttribute("hidden")), [true, false], "restrições escondida mas montada; identificação à vista");
     await press(row("restricoes"));
     assert.deepEqual(details().map((el) => el.hasAttribute("hidden")), [false, true]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("T-FDOSSIE-LEITURAS: a abertura da ficha lê a vistoria uma vez, inclusive quando não existe", async () => {
+  resetNet();
+  net.inspectionMissing = true;
+  const mounted = await mount({ closed: true });
+  try {
+    const inspectionReads = calls.filter((call) => call === `/impound-processes/${PROCESS_ID}/inspection`);
+    console.log(`FDOSSIE abertura: ${calls.length} requisições, ${inspectionReads.length} de vistoria`);
+    assert.equal(inspectionReads.length, 1);
+  } finally {
+    await mounted.unmount();
+  }
+});
+
+test("T-FDOSSIE-FOTOS: duas visualizações das mesmas onze fotos fazem onze downloads", async () => {
+  const { useInspectionPhoto } = await import("../src/modules/patios/processes/useInspectionPhoto");
+  const original = globalThis.fetch;
+  const paths = Array.from({ length: 11 }, (_, i) => `/api/v1/impound-processes/${PROCESS_ID}/inspection/photos/foto-${i}/download`);
+  const context = { tenantId: TENANT_ID };
+  const requested: string[] = [];
+  globalThis.fetch = async (input) => {
+    requested.push(String(input));
+    return new Response(new Blob(["foto de teste"], { type: "image/png" }));
+  };
+  function Photo({ path }: { path: string }) {
+    const { state } = useInspectionPhoto(path, context);
+    return h("span", null, state.status);
+  }
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  try {
+    await act(async () => root.render(h("div", null, ...[...paths, ...paths].map((path, index) => h(Photo, { key: index, path })))));
+    await settle();
+    console.log(`FDOSSIE fotos: ${requested.length} downloads de ${new Set(requested).size} fotos`);
+    assert.equal(requested.length, 11);
+    assert.equal(occurrences(text(container), "ready"), 22);
+  } finally {
+    await act(async () => root.unmount());
+    dom.doc.body.removeChild(container);
+    globalThis.fetch = original;
+  }
+});
+
+test("T-FDOSSIE-AVISO: o aviso da criação acompanha o mesmo processo ao abrir as fotos", async () => {
+  resetNet();
+  const state = { creationNotice: { processId: PROCESS_ID, warnings: [{ code: "NO_CURRENT_TARIFF", message: "Sem tarifa vigente." }] } };
+  const mounted = await mount({ closed: true, entry: { pathname: `/patios/processos/${PROCESS_ID}`, hash: "#vistoria-fotos", state } });
+  try {
+    assert.match(text(mounted.container), /A diária não será calculada/);
+    await press(elements(mounted.container, (el) => el.localName === "button" && text(el) === "Fechar aviso")[0]);
+    assert.doesNotMatch(text(mounted.container), /A diária não será calculada/);
+  } finally {
+    await mounted.unmount();
+  }
+});
+
+test("T-FDOSSIE-VIRADA: a fila relê situação e totais à meia-noite pelo relógio informado pelo servidor", async () => {
+  const { usePresentations } = await import("../src/modules/patios/presentations/usePresentations");
+  const oldFetch = globalThis.fetch;
+  const oldTimer = globalThis.setTimeout;
+  const oldClear = globalThis.clearTimeout;
+  seed();
+  let turn: (() => void) | undefined;
+  let afterMidnight = false;
+  const presentation = { id: "apresentacao-1", processId: PROCESS_ID, dueAt: "2026-12-30T02:59:59.999Z", vehicle: { plate: "ABC1D23" } };
+  globalThis.fetch = async (input) => {
+    const params = new URL(String(input), "http://localhost").searchParams;
+    const state = afterMidnight ? "OVERDUE" : "OPEN";
+    const filter = params.get("state");
+    const total = !filter || filter === state ? 1 : 0;
+    return new Response(JSON.stringify({ data: { items: [{ ...presentation, state }], total } }), {
+      headers: { "content-type": "application/json", date: afterMidnight ? "Wed, 30 Dec 2026 03:00:00 GMT" : "Wed, 30 Dec 2026 02:59:59 GMT" },
+    });
+  };
+  globalThis.setTimeout = ((callback: () => void, ms?: number) => {
+    if (ms === 1000 || ms === 86_400_000) {
+      if (ms === 1000) turn = callback;
+      return 321;
+    }
+    return oldTimer(callback, ms);
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id?: ReturnType<typeof setTimeout>) => { if (Number(id) !== 321) oldClear(id); }) as typeof clearTimeout;
+  const host = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(host as unknown as Element);
+  function Queue() {
+    const { list, counts } = usePresentations(null, 1, 25);
+    return h("output", null, `${list.items[0]?.state}/${counts.vencidas}`);
+  }
+  try {
+    await act(async () => root.render(h(AuthProvider, null, h(TenantProvider, null, h(Queue)))));
+    await settle();
+    assert.match(text(host), /OPEN\/0/);
+    assert.ok(turn, "nenhuma leitura foi agendada para a meia-noite");
+    afterMidnight = true;
+    await act(async () => turn!());
+    await settle();
+    assert.match(text(host), /OVERDUE\/1/);
+  } finally {
+    await act(async () => root.unmount());
+    dom.doc.body.removeChild(host);
+    globalThis.fetch = oldFetch;
+    globalThis.setTimeout = oldTimer;
+    globalThis.clearTimeout = oldClear;
+  }
+});
+
+test("T-FDOSSIE-ESTORNO: POST confirmado e atualização da guia durante a renovação da sessão", async () => {
+  const { useStatement } = await import("../src/modules/patios/charges/useStatement");
+  const { reverseSettlement } = await import("../src/modules/patios/release/release.service");
+  const permissions = [...PERMISSIONS, "charging:read", "screen:impound_charges", "charging:reverse_settlement", "screen:impound_settlement"];
+  seed();
+  setStoredAuthSession({ ...mockSession, tenant: { id: TENANT_ID, name: "Organização de teste" }, user: { ...mockSession.user, permissions } });
+  const key = "erp-techsolutions.active-context";
+  dom.storage.set(key, JSON.stringify({ ...JSON.parse(dom.storage.get(key)!), permissions }));
+  const oldFetch = globalThis.fetch;
+  const receiptId = "recibo-1";
+  let reversals = 0;
+  let expiredReads = 0;
+  let refreshedReads = 0;
+  let renewals = 0;
+  let reverseInFicha: () => Promise<void> = async () => undefined;
+  globalThis.fetch = async (input, init) => {
+    const navigation = fixtureMenuResponse(input, init?.method);
+    if (navigation) return navigation;
+    const path = new URL(String(input), "http://localhost").pathname;
+    if (path.endsWith("/auth/refresh")) {
+      renewals++;
+      return json(200, { data: { access_token: "sessao-renovada-de-teste", token_type: "Bearer", expires_in: 3600 } });
+    }
+    if (path.endsWith("/reverse")) {
+      reversals++;
+      return json(201, { data: { id: "estorno-1", settlementId: receiptId, reversedAt: "2026-12-30T12:00:00Z", amount: "50.00", currency: "BRL", reopenedChargeCount: 1 } });
+    }
+    if (path.endsWith("/statement")) {
+      if (reversals && new Headers(init?.headers).get("Authorization") !== "Bearer sessao-renovada-de-teste") {
+        expiredReads++;
+        return json(401, { error: { reason: "invalid_token" } });
+      }
+      if (reversals) refreshedReads++;
+      return json(200, { data: { processId: PROCESS_ID, currency: "BRL", total: "50.00", paidTotal: reversals ? "0.00" : "50.00", balance: reversals ? "50.00" : "0.00", lines: [] } });
+    }
+    return notFound();
+  };
+  const host = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(host as unknown as Element);
+  function Statement() {
+    const { statement, reload } = useStatement(PROCESS_ID);
+    reverseInFicha = async () => {
+      await reverseSettlement({ tenantId: TENANT_ID }, PROCESS_ID, receiptId, { reason: "Estorno de teste", client_action_id: "1a407248-f027-4a28-8ff3-c5aaa1f850a8" });
+      await reload();
+    };
+    return h("output", null, statement ? `${statement.paidTotal}/${statement.balance}` : "Sem leitura");
+  }
+  try {
+    await act(async () => root.render(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(Statement)))))));
+    await settle();
+    assert.equal(text(host), "50.00/0.00");
+    await act(async () => reverseInFicha());
+    await settle();
+    console.log(`FDOSSIE estorno: POST ${reversals}, GET 401 ${expiredReads}, renovação ${renewals}, GET renovado ${refreshedReads}, guia ${text(host)}`);
+    assert.equal(reversals, 1);
+    assert.equal(expiredReads, 1);
+    assert.equal(renewals, 1);
+    assert.ok(refreshedReads >= 1);
+    assert.equal(text(host), "0.00/50.00");
+  } finally {
+    await act(async () => root.unmount());
+    dom.doc.body.removeChild(host);
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test("T-FDOSSIE-VAGA: uma liberação de vaga aberta perde validade quando a conferência falha", async () => {
+  resetNet();
+  net.detailBody = () => detail({ yardId: "patio-1" });
+  const view = await mount({ closed: true });
+  const hasDialog = () => elements(dom.doc.body, (el) => el.getAttribute("role") === "dialog" && /vaga/i.test(text(el))).length > 0;
+  const tick = async () => {
+    await act(async () => { for (const refresh of dom.intervals) refresh.fn?.(); });
+    await settle();
+  };
+  try {
+    await press(elements(view.container, (el) => el.localName === "button" && text(el) === "Liberar vaga")[0]);
+    assert.equal(hasDialog(), true);
+    net.occupancyStatus = 503;
+    await tick();
+    assert.equal(hasDialog(), false);
+    net.occupancyStatus = 200;
+    await tick();
+    assert.equal(hasDialog(), false, "a tentativa antiga não reabre depois de recuperar a leitura");
+    assert.ok(elements(view.container, (el) => el.localName === "button" && text(el) === "Liberar vaga")[0]);
   } finally {
     await view.unmount();
   }

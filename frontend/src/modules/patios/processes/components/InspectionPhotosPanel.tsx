@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { PhotoStrip } from "../../../../components/photo-strip";
 import { Alert, Button, Chip, EmptyState, Modal } from "../../../../components/ui";
 import { VehicleDrawing, VehiclePositionEmpty, vehicleDrawingSide, type VehicleDrawingSide } from "../../../../components/vehicle-drawing";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -39,7 +40,7 @@ import type {
   InspectionView,
   ProcessesApiContext,
 } from "../processes.types";
-import { useInspectionPhoto } from "../useInspectionPhoto";
+import { useInspectionPhoto, useInspectionPhotoSources } from "../useInspectionPhoto";
 
 type PhotoFilter = "all" | "missing" | "duplicate" | "invalidated";
 
@@ -459,21 +460,31 @@ export function InspectionPhotosPanel({
           <h4>Ativação da custódia</h4>
           <p>{view.complete ? "Vistoria e fotos obrigatórias concluídas." : `${data.totalEntryMissing} foto(s) obrigatória(s) de entrada pendente(s).`}</p>
           {data.totalEntryMissing > 0 ? <Button type="button" size="sm" variant="secondary" onClick={goToFirstMissing}>Ir para a primeira pendência</Button> : null}
-          {data.comparisons.length > 0 ? <><h4>Entrada × saída</h4>{data.comparisons.map((item) => (
-            <div className="inspection-photos__comparison" key={item.key}>
-              <strong>{item.label}</strong>
-              {([["Entrada", item.entry], ["Saída", item.exit]] as const).map(([when, photo]) => (
-                <div key={when}>
-                  <span>{when}</span>
-                  {photo
-                    ? <PhotoThumb path={photo.fileUrl} label={`${item.label}, ${when.toLowerCase()}`} side={item.side} context={context} />
-                    : <VehiclePositionEmpty side={item.side} label={`${item.label}, ${when.toLowerCase()}`} showLabel={false} size="sm" />}
-                </div>
-              ))}
-            </div>
-          ))}</> : null}
         </aside>
       </div>
+      {filter === "all" && data.gallery.length > 0 ? (
+        <InspectionPhotoStrip photos={data.gallery} context={context} label={`Fotos: ${FALLBACK_STAGE_LABELS[stage]}`} />
+      ) : null}
+      {data.comparisons.length > 0 ? (
+        <section className="page-stack" aria-label="Comparação de entrada e saída">
+          <h4>Entrada × saída</h4>
+          <div className="inspection-photos__comparisons" tabIndex={0}>
+            {data.comparisons.map((item) => (
+              <div className="inspection-photos__comparison" key={item.key}>
+                <strong>{item.label}</strong>
+                {([["Entrada", item.entry], ["Saída", item.exit]] as const).map(([when, photo]) => (
+                  <div key={when}>
+                    <span>{when}</span>
+                    {photo
+                      ? <PhotoThumb path={photo.fileUrl} label={`${item.label}, ${when.toLowerCase()}`} side={item.side} context={context} />
+                      : <VehiclePositionEmpty side={item.side} label={`${item.label}, ${when.toLowerCase()}`} showLabel={false} size="sm" />}
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       <Modal
         title={`Invalidar ${batchPhotos.length} ${batchPhotos.length === 1 ? "foto" : "fotos"} de ${selectedCodes.size} ${selectedCodes.size === 1 ? "posição" : "posições"}?`}
@@ -751,6 +762,50 @@ export type GalleryPhoto = {
   readonly note: string;
   readonly side: VehicleDrawingSide | null;
 };
+
+type StripPhoto = Pick<GalleryPhoto, "id" | "label" | "stageLabel"> & { readonly fileUrl: string | null };
+
+export function InspectionPhotoStrip({ photos, context, label }: {
+  readonly photos: readonly StripPhoto[];
+  readonly context: ProcessesApiContext;
+  readonly label: string;
+}) {
+  const sources = useInspectionPhotoSources(photos.flatMap((photo) => photo.fileUrl ?? []), context);
+  const items = photos.map((photo) => {
+    const state = photo.fileUrl ? sources.at(photo.fileUrl) : null;
+    const readyImage = state?.status === "ready" && (!state.contentType || state.contentType.startsWith("image/"));
+    const src = readyImage ? state.url : state?.status === "loading" ? undefined : null;
+    return {
+      id: photo.id,
+      caption: photo.label,
+      group: photo.stageLabel,
+      src,
+      emptyStatus: state?.status === "error" ? state.message : state?.status === "ready" ? "Arquivo sem prévia" : undefined,
+    };
+  });
+  const files = photos.flatMap((photo) => {
+    if (!photo.fileUrl) return [];
+    const file = sources.at(photo.fileUrl);
+    return file.status === "ready" && file.contentType && !file.contentType.startsWith("image/")
+      ? [{ id: photo.id, label: photo.label, url: file.url }]
+      : [];
+  });
+  const failed = photos.some((photo) => {
+    const state = photo.fileUrl ? sources.at(photo.fileUrl) : null;
+    return state?.status === "error" && state.retryable;
+  });
+  return (
+    <div className="page-stack">
+      <PhotoStrip items={items} label={label} />
+      {files.length ? (
+        <ul>
+          {files.map((file) => <li key={file.id}><a className="pat-link" href={file.url} download>Baixar {file.label}</a></li>)}
+        </ul>
+      ) : null}
+      {failed ? <div><Button type="button" size="sm" variant="secondary" onClick={sources.retry}>Recarregar fotos</Button></div> : null}
+    </div>
+  );
+}
 
 export function PhotoGallery({ photos, index, context, onIndex, onClose }: { readonly photos: readonly GalleryPhoto[]; readonly index: number; readonly context: ProcessesApiContext; readonly onIndex: (index: number) => void; readonly onClose: () => void }) {
   const photo = photos[index]!;

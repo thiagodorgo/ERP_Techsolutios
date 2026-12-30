@@ -38,7 +38,11 @@ const requiredSetRow: CSSProperties = { display: "flex", alignItems: "center", g
 
 const defaultContext: ProcessesApiContext = {};
 
-export function InspectionSection({ view, context = defaultContext }: { readonly view: InspectionView; readonly context?: ProcessesApiContext }) {
+export function InspectionSection({ view, context = defaultContext, legacyGalleryOnly = false }: {
+  readonly view: InspectionView;
+  readonly context?: ProcessesApiContext;
+  readonly legacyGalleryOnly?: boolean;
+}) {
   if (!view) {
     return (
       <InspectionAbsence>
@@ -83,17 +87,22 @@ export function InspectionSection({ view, context = defaultContext }: { readonly
         </div>
       ) : null}
 
-      <InspectionPhotoSets view={view} context={context} />
+      <InspectionPhotoSets view={view} context={context} legacyGalleryOnly={legacyGalleryOnly} />
     </div>
   );
 }
 
 /** Conjuntos fotográficos exigidos + galeria por conjunto (a mesma marcação de antes, agora reaproveitada pela aba com versões). */
-export function InspectionPhotoSets({ view, context = defaultContext }: { readonly view: NonNullable<InspectionView>; readonly context?: ProcessesApiContext }) {
+export function InspectionPhotoSets({ view, context = defaultContext, legacyGalleryOnly = false }: {
+  readonly view: NonNullable<InspectionView>;
+  readonly context?: ProcessesApiContext;
+  readonly legacyGalleryOnly?: boolean;
+}) {
   const { photos, positions, requiredSets } = view;
   // Agrupa pelo NOME da posição na etapa da foto: o mesmo código existe em mais de uma etapa.
   const groups = new Map<string, InspectionPhotoItem[]>();
   for (const photo of photos) {
+    if (legacyGalleryOnly && photo.stage !== null) continue;
     const label = photoPositionLabel(positions, photo.position ?? photo.set, photo.stage);
     groups.set(label, [...(groups.get(label) ?? []), photo]);
   }
@@ -115,7 +124,7 @@ export function InspectionPhotoSets({ view, context = defaultContext }: { readon
         </div>
       ) : null}
 
-      {groups.size === 0 ? (
+      {groups.size === 0 && legacyGalleryOnly ? null : groups.size === 0 ? (
         <p style={{ ...valueStyle, color: "var(--tela-texto-3)", marginTop: 12 }}>Nenhuma foto de vistoria anexada.</p>
       ) : (
         [...groups].map(([label, items]) => (
