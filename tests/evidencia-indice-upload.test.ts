@@ -672,6 +672,7 @@ test("APP-PDF-01 — evidência avulsa PDF usa upload protegido e reenvio idempo
     });
     assert.equal(download.status, 200);
     assert.equal(download.headers.get("content-type"), "application/pdf");
+    assert.match(download.headers.get("content-disposition") ?? "", /\.pdf(?:"|;|$)/);
     assert.deepEqual(Buffer.from(await download.arrayBuffer()), bytes);
 
   });
