@@ -77,12 +77,12 @@ export function BaixaAgrupadaDistribuir({
     return paymentMethodLabel(line.mode === "outro" ? line.method : common.method);
   };
   const columns: readonly DenseColumn<FinancialTitle>[] = [
-    { key: "parcela", header: "PARCELA", width: "38%", render: titleLabel },
-    { key: "saldo", header: "SALDO", width: "16%", align: "right", tabular: true, render: (title) => formatBRL(title.openBalance) },
-    { key: "meio", header: "COMO PAGA", width: "20%", render: howPaid },
+    { key: "parcela", header: "Parcela", width: "38%", render: titleLabel },
+    { key: "saldo", header: "Saldo", width: "16%", align: "right", tabular: true, render: (title) => formatBRL(title.openBalance) },
+    { key: "meio", header: "Como paga", width: "20%", render: howPaid },
     {
       key: "situacao",
-      header: "SITUAÇÃO",
+      header: "Situação",
       width: "26%",
       render: (title) => {
         const parts = partsFor(title, lineOf(title), common);

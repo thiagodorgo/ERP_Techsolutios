@@ -69,6 +69,21 @@ async function inChunks<T>(list: readonly string[], read: (id: string) => Promis
   return out;
 }
 
+/** A consulta é apenas indicativa. A baixa valida cada conta novamente sob a trava do servidor. */
+export async function hasClosedCashAccount(
+  context: FinanceApiContext, yardId: string, accountIds: readonly string[], signal: AbortSignal,
+): Promise<boolean> {
+  const sessions = await inChunks(accountIds, async (accountId) => {
+    signal.throwIfAborted();
+    const query = new URLSearchParams({ yard_id: yardId, account_id: accountId });
+    const { data } = await apiRequest<{ data: { id: string } | null }>(
+      "/financial-cash-sessions/current?" + query.toString(), { ...context, signal },
+    );
+    return data;
+  });
+  return sessions.some((session) => session === null);
+}
+
 /** Relê as parcelas no servidor. A que sumiu (404) sai da lista; qualquer outra falha sobe. */
 export async function rereadTitles(context: FinanceApiContext, titleIds: readonly string[]): Promise<FinancialTitle[]> {
   const found = await inChunks(titleIds, (id) =>

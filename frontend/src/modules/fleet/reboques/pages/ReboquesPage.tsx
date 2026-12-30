@@ -1,12 +1,13 @@
 import { AlertTriangle, CalendarX, CheckCircle2, Clock, List, PauseCircle, Pencil, Plus, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DENSE_LIST_FETCH_LIMIT, DenseListPagination, DenseTable, useDenseList } from "../../../../components/dense-list";
 import { ColumnBars, type ColumnBarsItem } from "../../../../components/charts";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
@@ -90,6 +91,8 @@ export function ReboquesPage() {
   const yards = useYards(STABLE_YARD_FILTERS);
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const detailId = useRef(expandedId);
+  detailId.current = expandedId;
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ReboqueItem | null>(null);
   const [summaryFilter, setSummaryFilter] = useState<SummaryFilter>("all");
@@ -190,26 +193,26 @@ export function ReboquesPage() {
   );
 
   const columns: DenseColumn<ReboqueItem>[] = [
-    { key: "plate", header: "Placa", width: "96px", sortable: true, sortValue: (item) => item.plate, render: (item) => <strong title={item.plate}>{item.plate}</strong> },
-    { key: "kind", header: "Tipo", width: "64px", sortable: true, sortValue: (item) => getProviderVehicleKindLabel(item.kind), render: (item) => <span title={getProviderVehicleKindLabel(item.kind)}>{getProviderVehicleKindLabel(item.kind)}</span> },
-    { key: "isActive", header: "Situação", width: "72px", sortable: true, sortValue: (item) => (item.isActive ? 1 : 0), render: (item) => <Chip tone={getReboqueStatusTone(item.isActive)}>{getReboqueStatusLabel(item.isActive)}</Chip> },
-    { key: "supplier", header: "Fornecedor", width: "64px", sortable: true, sortValue: (item) => supplierById.get(item.supplierId ?? "") ?? "", render: (item) => <span title={supplierById.get(item.supplierId ?? "")}>{supplierById.get(item.supplierId ?? "") ?? "—"}</span> },
-    { key: "authorizedUntil", header: "Autorizado até", width: "100px", sortable: true, sortValue: (item) => authorizationDay(item.authorizedUntil) ?? "", render: (item) => <span>{formatAuthorizationDay(item.authorizedUntil)}</span> },
-    { key: "authorization", header: "Autorização", width: "142px", sortable: true, sortValue: (item) => getAuthorizationLabel(item.authorizationStatus), render: (item) => (item.isActive ? <Chip tone={getAuthorizationTone(item.authorizationStatus)}>{getAuthorizationLabel(item.authorizationStatus)}</Chip> : <Chip>Inativo</Chip>) },
+    { key: "plate", header: "Placa", width: "68px", sortable: true, sortValue: (item) => item.plate, render: (item) => <strong className="pat-mono" title={item.plate}>{item.plate}</strong> },
+    { key: "kind", header: "Tipo", width: "56px", sortable: true, sortValue: (item) => getProviderVehicleKindLabel(item.kind), render: (item) => <span title={getProviderVehicleKindLabel(item.kind)}>{getProviderVehicleKindLabel(item.kind)}</span> },
+    { key: "isActive", header: "Situação", width: "80px", sortable: true, sortValue: (item) => (item.isActive ? 1 : 0), render: (item) => <Chip tone={getReboqueStatusTone(item.isActive)}>{getReboqueStatusLabel(item.isActive)}</Chip> },
+    { key: "supplier", header: "Fornecedor", width: "96px", sortable: true, sortValue: (item) => supplierById.get(item.supplierId ?? "") ?? "", render: (item) => <span title={supplierById.get(item.supplierId ?? "")}>{supplierById.get(item.supplierId ?? "") ?? "—"}</span> },
+    { key: "authorizedUntil", header: "Autorizado até", width: "118px", sortable: true, sortValue: (item) => authorizationDay(item.authorizedUntil) ?? "", render: (item) => <span>{formatAuthorizationDay(item.authorizedUntil)}</span> },
+    { key: "authorization", header: "Autorização", width: "125px", sortable: true, sortValue: (item) => getAuthorizationLabel(item.authorizationStatus), render: (item) => (item.isActive ? <Chip tone={getAuthorizationTone(item.authorizationStatus)}>{getAuthorizationLabel(item.authorizationStatus)}</Chip> : <Chip>Inativo</Chip>) },
   ];
+
+  const searchLabel = useCallback((item: ReboqueItem) =>
+    [item.plate, getProviderVehicleKindLabel(item.kind), supplierById.get(item.supplierId ?? "")]
+      .filter(Boolean)
+      .join(" · "),
+  [supplierById]);
 
   const dense = useDenseList({
     items: summarizedItems,
     columns,
     filter: (source, values) => {
       const query = values.search.toLocaleLowerCase("pt-BR").trim();
-      return source.filter((item) =>
-        [item.plate, getProviderVehicleKindLabel(item.kind), supplierById.get(item.supplierId ?? "") ?? ""]
-          .filter(Boolean)
-          .join(" ")
-          .toLocaleLowerCase("pt-BR")
-          .includes(query),
-      );
+      return source.filter((item) => searchLabel(item).toLocaleLowerCase("pt-BR").includes(query));
     },
     defaultSort: { key: "plate", dir: "asc" },
   });
@@ -225,14 +228,12 @@ export function ReboquesPage() {
     setModalOpen(true);
   }
 
-  async function loadDetail(item: ReboqueItem): Promise<ReboqueItem> {
-    const cached = details[item.id];
-    if (cached) return cached;
+  async function loadDetail(item: ReboqueItem) {
     const startedIn = tenantRef.current;
     const detail = await getReboque(context, item.id);
-    const resolved = detail ?? item;
-    if (tenantRef.current === startedIn) setDetails((current) => ({ ...current, [item.id]: resolved }));
-    return resolved;
+    if (!detail || tenantRef.current !== startedIn) return null;
+    setDetails((current) => ({ ...current, [item.id]: detail }));
+    return detail;
   }
 
   function refreshAll() {
@@ -286,12 +287,35 @@ export function ReboquesPage() {
 
   async function openEdit(item: ReboqueItem) {
     try {
-      setEditing(await loadDetail(item));
+      const current = await loadDetail(item);
+      if (!current || detailId.current !== item.id) return;
+      setEditing(current);
       setModalOpen(true);
     } catch {
       // Não abre o formulário com uma validade falsa quando o GET único falha.
     }
   }
+
+  const selectSearchResult = useRef<(item: ReboqueItem) => void>(() => undefined);
+  selectSearchResult.current = (item) => {
+    if (!canRead || listError || !summarizedItems.some((row) => row.id === item.id)) return;
+    dense.setSearch(item.plate);
+    if (expandedId !== item.id) void toggleDetail(item);
+  };
+  const paletteSource = useCallback((query: string) => {
+    const term = query.toLocaleLowerCase("pt-BR");
+    return summarizedItems
+      .map((item) => ({ item, label: searchLabel(item) }))
+      .filter(({ label }) => label.toLocaleLowerCase("pt-BR").includes(term))
+      .map(({ item, label }) => ({
+        id: item.id,
+        label,
+        open: () => {
+          if (tenantRef.current === tenantId) selectSearchResult.current(item);
+        },
+      }));
+  }, [searchLabel, summarizedItems, tenantId]);
+  usePaletteSource(canRead && !listLoading && !listError ? paletteSource : null);
 
   if (!canRead) {
     return (
@@ -308,16 +332,11 @@ export function ReboquesPage() {
         kicker="Cadastros"
         title="Reboques"
         subtitle="Frota de guinchos e reboques dos fornecedores."
-        actions={
-          <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar reboques…" />
-            {canCreate ? (
-              <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
-                <Plus size={15} aria-hidden /> Novo reboque
-              </button>
-            ) : null}
-          </>
-        }
+        actions={canCreate ? (
+          <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
+            <Plus size={15} aria-hidden /> Novo reboque
+          </button>
+        ) : null}
       />
       {stale ? (
         <div aria-label="Dados desatualizados">
@@ -349,11 +368,20 @@ export function ReboquesPage() {
         })}
       </div>
       {showExpiryChart && !loading && !error && items.length > 0 ? (
-        <Card title="Vencimentos nos próximos 7 dias" action={<span>só reboques ativos · clique no dia para filtrar</span>}>
+        <Card title="Vencimentos nos próximos 7 dias" action={<span className="pat-os-count">Só reboques ativos · clique no dia para filtrar</span>}>
           <ColumnBars ariaLabel="Vencimentos nos próximos 7 dias" items={expiryColumns} pressedKey={dayFilter} onSelect={selectDay} />
         </Card>
       ) : null}
-      <Card title="Reboques cadastrados" action={<span>{dense.total} registro(s)</span>}>
+      <Card title="Reboques cadastrados" action={<span className="pat-os-count">{dense.total} {dense.total === 1 ? "registro" : "registros"}</span>}>
+        <style>{`
+          @media (max-width: 1100px) {
+            .reboques-table-scroll .pat-ab-table thead th,
+            .reboques-table-scroll .pat-ab-table .pat-ab-row td {
+              padding-inline: var(--space-6);
+            }
+          }
+        `}</style>
+        <FilterChip label={dense.search ? `Busca: ${dense.search}` : null} onClear={() => dense.setSearch("")} />
         <FilterChip label={activeFilterLabel} onClear={() => (authorizationFilter ? selectAuthorization(null) : dayFilter ? selectDay(dayFilter) : selectSummary("all"))} />
         {listLoading && summarizedItems.length === 0 ? (
           <>
@@ -378,6 +406,7 @@ export function ReboquesPage() {
               onSort={dense.toggleSort}
               onRowClick={(item) => void toggleDetail(item)}
               expandedKey={expandedId}
+              detailColumnWidth={27}
               renderDetail={(item) => <ReboqueDetail item={details[item.id] ?? item} supplierName={supplierById.get(item.supplierId ?? "") ?? "—"} yardName={yardById.get(item.yardId ?? "") ?? "—"} owner={<ReboqueOwner partyId={(details[item.id] ?? item).transporterPartyId ?? null} canRead={can("parties:read")} context={context} />} canUpdate={canUpdate} renewing={renewState?.id === item.id && renewState.pending} renewError={renewState?.id === item.id ? renewState.error : null} onRenew={() => void renew(details[item.id] ?? item)} onEdit={() => void openEdit(item)} />}
             />
             </div>
@@ -390,13 +419,14 @@ export function ReboquesPage() {
           reboque={editing}
           context={context}
           onClose={() => setModalOpen(false)}
-          onSaved={() => {
+          onSaved={(saved) => {
+            if (tenantRef.current !== tenantId) return;
             setModalOpen(false);
             setEditing(null);
-            // O detalhe guardado ficou velho: editar de novo sem recarregar abriria a data antiga e a gravaria por cima.
             setDetails({});
             setRenewState(null);
             refreshAll();
+            if (saved && saved.id === detailId.current) void loadDetail(saved).catch(() => undefined);
           }}
         />
       ) : null}
