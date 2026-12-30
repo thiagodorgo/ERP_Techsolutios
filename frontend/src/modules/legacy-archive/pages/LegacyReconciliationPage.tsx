@@ -195,7 +195,7 @@ function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
                 ) : null}
               </div>} />
           </div>
-        ) : filter !== "money" ? <StatePanel embedded tone="empty" title="Nenhum registro nesta seleção" /> : null}
+        ) : filter !== "money" ? <StatePanel embedded tone="empty" title="Nenhum registro nesta seleção" detail="Escolha outra opção na barra da lista." /> : null}
         {showMoney ? (
           <>
             <h2 className="conciliacao-carga__titulo-valores">Valores comparados</h2>
@@ -220,7 +220,7 @@ function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
                     );
                   }} />
               </div>
-            ) : <StatePanel embedded tone="empty" title="Nenhum valor disponível para comparar" />}
+            ) : <StatePanel embedded tone="empty" title="Nenhum valor disponível para comparar" detail="Selecione Tudo para voltar à lista de registros." />}
           </>
         ) : null}
       </section>
