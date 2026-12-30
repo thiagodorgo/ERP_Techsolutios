@@ -17,12 +17,6 @@
       "vazio",
       "lista-sem-detalhe"
     ],
-    "/platform/tenants": [
-      "estilo-local"
-    ],
-    "/platform/tenants/:tenantId": [
-      "estilo-local"
-    ],
     "/relatorios/margem-veiculos": [
       "sem-acesso",
       "desatualizado",
@@ -359,8 +353,6 @@
     ]
   },
   "estiloLocal": {
-    "/platform/tenants": 5,
-    "/platform/tenants/:tenantId": 5,
     "/approvals": 3,
     "/approvals/:approvalId": 5,
     "/cadastros/clientes": 3,
@@ -411,7 +403,7 @@
     "/fleet/statement/:operatorProfileId": 13,
     "/inventory": 53,
     "/inventory/:id": 38,
-    "/users": 36,
+    "/users": 31,
     "/audit": 4,
     "/controle/usuarios/logs": 4,
     "/controle/usuarios/sessoes": 5,
