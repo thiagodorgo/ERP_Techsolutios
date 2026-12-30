@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { signAccessToken } from "../src/modules/auth/index.js";
 import { createHash, randomUUID } from "node:crypto";
 import { readdir, rm } from "node:fs/promises";
 import type { Server } from "node:http";
@@ -485,6 +484,7 @@ async function prepareV2(ctx: UploadApiContext): Promise<UploadTarget> {
   const damageId = await createDamage(ctx);
   const listPath = `/api/v1/attachments?entity_type=damage&entity_id=${damageId}`;
   const { tenantA, adminA } = ctx.seed;
+  const { signAccessToken } = await import("../src/modules/auth/services/jwt.service.js");
   const token = await signAccessToken({ user_id: adminA.id, tenant_id: tenantA.id, email: adminA.email, roles: ["tenant_admin"] });
   const attachmentSession = { authorization: `Bearer ${token}` };
   return {
