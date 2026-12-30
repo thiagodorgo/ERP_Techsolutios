@@ -5,7 +5,7 @@ import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeR
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import type { CutoverIdentity, CutoverOrigins, CutoverReconciliationCounts } from "./cutover-origins.js";
 import { legacyReconciliationIntegrity, reconcileLegacySnapshot } from "./reconciliation.engine.js";
-import { getLegacyReconciliationDimensions, type LegacyBatchReconciliationRows, type LegacyReconciliationRepository } from "./reconciliation.repository.js";
+import { getLegacyReconciliationDimensions, readMeasuredVersion, type LegacyBatchReconciliationRows, type LegacyReconciliationRepository } from "./reconciliation.repository.js";
 import { LEGACY_COMBINED_RECONCILIATION_VERSIONS, provesM10Comparison, M10_PARITY_REPORT_VERSION, type LegacyReconciliationSnapshot, type LegacyReconciliationVersion } from "./reconciliation.types.js";
 
 const LEGACY_BATCH_ISSUE_REPORT_VERSION = "legacy_import_issues@1";
@@ -58,6 +58,8 @@ export class LegacyReconciliationService {
     const rows = batchReports?.rows ?? await this.repository.list(actor.tenantId, batchId);
     const groups = new Map<string, LegacyReconciliationResult[]>();
     for (const row of rows) {
+      // Este relatório é o da carga; a remedição da volta aparece no acompanhamento da volta.
+      if (readMeasuredVersion(row.report_version).measurement > 0) continue;
       if (requestedVersion !== undefined && row.report_version !== requestedVersion) continue;
       const group = groups.get(row.report_version);
       if (group) group.push(row);

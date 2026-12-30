@@ -1,7 +1,7 @@
 import type { LegacyReconciliationResult, Prisma } from "@prisma/client";
 
 import { legacyReconciliationIntegrity } from "./reconciliation.engine.js";
-import { getLegacyReconciliationDimensions } from "./reconciliation.repository.js";
+import { getLegacyReconciliationDimensions, readMeasuredVersion } from "./reconciliation.repository.js";
 import type { LegacyReconciliationReport } from "./reconciliation.types.js";
 import {
   planAfterOpenCapture,
@@ -108,7 +108,8 @@ function rebuildReadyReport(
 ): LegacyReconciliationReport | undefined {
   if (rows.length === 0) return undefined;
   const first = rows[0]!;
-  const dimensions = getLegacyReconciliationDimensions(first.report_version);
+  const { version } = readMeasuredVersion(first.report_version);
+  const dimensions = getLegacyReconciliationDimensions(version);
   if (!dimensions) return undefined;
   const sameDigest = rows.every((row) => row.integrity_sha256 === first.integrity_sha256);
   const complete = dimensions.length === rows.length && dimensions.every((dimension) =>
@@ -121,7 +122,7 @@ function rebuildReadyReport(
     return [row.dimension, result?.data];
   }));
   const unsigned: Record<string, unknown> = {
-    version: first.report_version,
+    version,
     batchId,
     status: "ready",
     ...(Object.fromEntries(dimensions.map((dimension) => [dimension, dataByDimension[dimension]]))),
@@ -145,9 +146,12 @@ async function readRealAfterOpenReconciliation(
   });
   if (rows.length === 0) return undefined;
 
-  // Uma versão completa e pronta basta; agrupamos para não misturar versões.
+  // Uma versão completa e pronta basta; agrupamos para não misturar versões. Se o lote foi remedido,
+  // só vale a última medição: uma anterior pronta não encobre a última com diferença.
+  const latest = Math.max(...rows.map((row) => readMeasuredVersion(row.report_version).measurement));
   const byVersion = new Map<string, LegacyReconciliationResult[]>();
   for (const row of rows) {
+    if (readMeasuredVersion(row.report_version).measurement !== latest) continue;
     const group = byVersion.get(row.report_version);
     if (group) group.push(row);
     else byVersion.set(row.report_version, [row]);

@@ -60,6 +60,7 @@ function drillServices(db: PrismaClient, { tenantId, batchId, people }: DrillTar
         });
         return signedBy(rows, ["PLATFORM_APPROVED", "GROUP_APPROVED", ...(financeRequired ? ["FINANCE_APPROVED" as const] : [])]);
       },
+      async measureReconciliation(capture) { return measuredSnapshot(batchId, capture.factRefs, capture.totalCents); },
       async verifyReentry({ factRef }, destinationRef) { return destinationRef === destinationFor(factRef); },
     }),
     {
@@ -122,14 +123,18 @@ export async function runBeforeOpenDrill<T>(db: PrismaClient, target: DrillTarge
   return { before, after, recoveryMs };
 }
 
-async function saveReconciliation(db: PrismaClient, { tenantId, batchId }: DrillTarget, factRefs: readonly string[], totalCents: number) {
+const measuredSnapshot = (batchId: string, factRefs: readonly string[], totalCents: number) => {
   const total = String(totalCents);
-  const report = reconcileLegacySnapshot({
+  return {
     batchId,
     tables: [{ sourceTable: "synthetic", sourceKeys: [...factRefs], preservedKeys: [...factRefs], heldKeys: [], structureOnlyKeys: [] }],
     money: [], fiscal: [], media: [],
     parity: [{ reportCode: "synthetic_total", sourceCents: total, targetCents: total }],
-  });
+  };
+};
+
+async function saveReconciliation(db: PrismaClient, { tenantId, batchId }: DrillTarget, factRefs: readonly string[], totalCents: number) {
+  const report = reconcileLegacySnapshot(measuredSnapshot(batchId, factRefs, totalCents));
   assert.equal(report.status, "ready");
   await withTenantRls(db, tenantId, (tx: Prisma.TransactionClient) => saveLegacyReconciliationTx(tx, tenantId, null, report));
 }
@@ -139,6 +144,8 @@ async function saveReconciliation(db: PrismaClient, { tenantId, batchId }: Drill
 export async function runAfterOpenDrill<T>(db: PrismaClient, target: DrillTarget, readPreserved: () => Promise<T>) {
   const { tenantId, batchId, people } = target;
   const { cutover, service } = await freezeForLoad(db, target);
+  // A carga grava a conciliação dela antes da abertura, como no produto.
+  await saveReconciliation(db, target, ["carga"], 0);
   await cutover.open(cutoverScope(target));
   assert.deepEqual(await readOperationalState(db, target), { mode: "OPEN", phase: "AFTER_OPEN", batch: "planned" });
   const before = await readPreserved();
@@ -161,18 +168,34 @@ export async function runAfterOpenDrill<T>(db: PrismaClient, target: DrillTarget
   const { capture } = stored;
   const finalize = () => service.executeAfterOpen(...args, { eventType: "FINALIZED" }, act(people.platform, "post_finalize"));
   await assert.rejects(finalize(), { reason: "legacy_rollback_invalid_transition" }, "fato sem destino não conclui");
+  const remeasure = () => service.remeasureReconciliation(...args, people.platform);
+  await assert.rejects(remeasure(), { reason: "legacy_rollback_invalid_transition" }, "fato sem destino não remede");
+  const storedReconciliation = () => withTenantRls(db, tenantId, (tx) => tx.legacyReconciliationResult.findMany({
+    where: { tenant_id: tenantId, import_batch_id: batchId }, orderBy: [{ report_version: "asc" }, { dimension: "asc" }],
+  }));
+  const fromLoad = await storedReconciliation();
   for (const [index, factRef] of capture.factRefs.entries()) {
     await service.executeAfterOpen(
       ...args, { eventType: "REENTRY_CONFIRMED", factRef, destinationRef: destinationFor(factRef) }, act(people.platform, `post_confirm_${index}`),
     );
   }
   await assert.rejects(finalize(), { reason: "legacy_rollback_reconciliation_pending" }, "sem conciliação posterior não conclui");
+  // Regravar a versão da carga não resolve: igual não muda a hora, diferente é recusada.
+  await saveReconciliation(db, target, ["carga"], 0);
+  await assert.rejects(finalize(), { reason: "legacy_rollback_reconciliation_pending" });
+  await assert.rejects(saveReconciliation(db, target, capture.factRefs, capture.totalCents), /reconciliation_integrity_mismatch/);
 
   // A medição tem de ser posterior ao último destino; a espera tira o empate de milissegundo.
   const lastConfirmation = (await ledger()).at(-1)!.source_occurred_at.getTime();
   while (Date.now() <= lastConfirmation) await wait(1);
-  await saveReconciliation(db, target, capture.factRefs, capture.totalCents);
+  assert.equal((await remeasure()).measurement, 1);
+  const again = await remeasure();
+  assert.deepEqual([again.measurement, again.status], [2, "ready"], "remedir de novo cria outra versão");
+  const stored2 = await storedReconciliation();
+  assert.deepEqual(stored2.filter((row) => !row.report_version.includes("#")), fromLoad, "a conciliação da carga fica intacta");
+  assert.equal(stored2.length, fromLoad.length * 3);
   await finalize();
+  await assert.rejects(remeasure(), { reason: "legacy_rollback_invalid_transition" }, "volta concluída não remede");
   assert.equal((await service.readState(...args)).state.status, "FINALIZED");
 
   const reread = await withTenantRls(db, tenantId, async (tx) =>

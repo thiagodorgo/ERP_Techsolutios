@@ -9,6 +9,7 @@ export function createRollbackDrillMemory(tenantId: string, batchId: string, fac
   const batch: Row = { id: batchId, tenant_id: tenantId, state: "planned", dry_run: false, transformer_version: "v2" };
   const events: Row[] = [];
   const reconciliations: Row[] = [];
+  Object.defineProperty(batch, "reconciliation_results", { get: () => reconciliations });
   let state: Row | undefined;
   const matches = (row: Row, where: Row) => Object.entries(where).every(([key, value]) => {
     if (value === undefined) return true;

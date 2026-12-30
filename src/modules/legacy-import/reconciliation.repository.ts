@@ -43,6 +43,20 @@ export function requireLegacyReconciliationDimensions(version: string) {
   return dimensions;
 }
 
+const REMEASUREMENT = /^(.+)#medicao-([1-9]\d{0,5})$/;
+
+/** Uma remedição é gravada ao lado da versão original do relatório, com número próprio. */
+export function remeasuredVersion(version: string, measurement: number): string {
+  if (!Number.isSafeInteger(measurement) || measurement < 1 || measurement > 999_999) throw new Error("reconciliation_version_mismatch");
+  return `${version}#medicao-${measurement}`;
+}
+
+/** Separa a versão do relatório do número da medição; 0 é a gravação original. */
+export function readMeasuredVersion(stored: string): { readonly version: string; readonly measurement: number } {
+  const match = REMEASUREMENT.exec(stored);
+  return match ? { version: match[1]!, measurement: Number(match[2]) } : { version: stored, measurement: 0 };
+}
+
 export function reconciliationDimensionResult(report: LegacyReconciliationReport, dimension: LegacyDimension) {
   return {
     data: report[dimension],

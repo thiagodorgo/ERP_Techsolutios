@@ -10,11 +10,12 @@ import {
 } from "./rollback.repository.js";
 import {
   advanceBeforeOpenReopening, executeAfterOpenRollback, executeBeforeOpenRollback, foldRollbackState, LegacyRollbackConflict,
-  assertAfterOpenApprovals, canRefreshFinanceAfterFreeze, prepareAfterOpenCapture, prepareAfterOpenFinalization,
+  assertAfterOpenApprovals, measureAfterOpenReconciliation, canRefreshFinanceAfterFreeze, prepareAfterOpenCapture, prepareAfterOpenFinalization,
   readStoredAfterOpenCapture, readStoredAfterOpenReconciliation,
   type AfterOpenAction, type AfterOpenResult, type AfterOpenRollbackPorts, type BeforeOpenReopeningAction,
   type RollbackReconciliation, type RollbackCapture, type RollbackScope,
 } from "./rollback.service.js";
+import { saveRemeasuredReconciliationTx } from "./reconciliation-prisma.repository.js";
 import { readCutoverPolicy } from "./cutover-write-gate.js";
 import { validateRollbackClientActionId } from "./rollback.validators.js";
 import { readConfirmedImpoundDispatches } from "./rollback-dispatch-prisma.js";
@@ -100,7 +101,8 @@ export type BeforeOpenReopeningAuthority = {
 };
 
 export type AfterOpenRollbackSources = Pick<
-  AfterOpenRollbackPorts, "revalidateApprovals" | "verifyDrain" | "readFacts" | "verifyReentry" | "readReconciliation"
+  AfterOpenRollbackPorts,
+  "revalidateApprovals" | "verifyDrain" | "readFacts" | "verifyReentry" | "readReconciliation" | "measureReconciliation"
 >;
 
 export type ResolveAfterOpenRollbackSources = (
@@ -312,6 +314,23 @@ function runPrismaRollbackAfterOpen(
   }, { isolationLevel: "ReadCommitted" });
 }
 
+/** Mede e grava a conciliação posterior aos destinos como versão nova, sob a trava exclusiva da virada. */
+function runPrismaRollbackRemeasure(
+  client: PrismaClient, scope: Scope, actorUserId: string, resolve?: ResolveAfterOpenRollbackSources,
+) {
+  return withTenantRls(client, scope.tenantId, async (tx) => {
+    const policy = await readCutoverPolicy(tx, scope.tenantId, "exclusive");
+    if (!resolve) throw rollbackUnavailable();
+    const report = await measureAfterOpenReconciliation({
+      ...resolveAfterOpenReadPorts(tx, scope, actorUserId, resolve),
+      state: policy ? { mode: policy.operational_mode, phase: policy.phase, batchId: policy.import_batch_id, t0: policy.t0 } : null,
+      events: ledgerEvents(await readRollbackEvents(tx, scope)),
+    }, scope);
+    const measurement = await saveRemeasuredReconciliationTx(tx, scope.tenantId, actorUserId, report);
+    return { measurement, status: report.status, integritySha256: report.integritySha256 };
+  }, { isolationLevel: "ReadCommitted" });
+}
+
 function prismaRollbackExecutor(
   tx: Prisma.TransactionClient,
   scope: Scope,
@@ -489,5 +508,7 @@ export function createPrismaLegacyRollbackService(
     executeAfterOpen: (
       tenantId: string, batchId: string, rollbackId: string, action: AfterOpenAction, context: RollbackExecuteContext,
     ) => runPrismaRollbackAfterOpen(client, { tenantId, importBatchId: batchId, rollbackId }, context, action, afterOpen),
+    remeasureReconciliation: (tenantId: string, batchId: string, rollbackId: string, actorUserId: string) =>
+      runPrismaRollbackRemeasure(client, { tenantId, importBatchId: batchId, rollbackId }, actorUserId, afterOpen),
   };
 }
