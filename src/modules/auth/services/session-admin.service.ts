@@ -234,6 +234,10 @@ export function deviceLabelFromUserAgent(userAgent: string | null | undefined): 
     return "Dispositivo desconhecido";
   }
 
+  if (/^Dart\/\S+ \(dart:io\)$/.test(ua)) {
+    return "Aplicativo móvel";
+  }
+
   const browser = /Edg\//.test(ua)
     ? "Edge"
     : /OPR\/|Opera/.test(ua)

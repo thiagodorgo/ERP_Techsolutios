@@ -363,3 +363,8 @@ async function closeServer(server: Server): Promise<void> {
     });
   });
 }
+
+test("CA-F2 aparelho do aplicativo móvel usa rótulo próprio sem exibir a versão", () => {
+  assert.equal(deviceLabelFromUserAgent("Dart/3.13 (dart:io)"), "Aplicativo móvel");
+  assert.equal(deviceLabelFromUserAgent("Mozilla/5.0 (Linux; Android 13) Chrome/119.0 Mobile Safari/537.36"), "Chrome · Android");
+});
