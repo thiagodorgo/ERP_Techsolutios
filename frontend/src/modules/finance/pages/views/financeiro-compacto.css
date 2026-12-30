@@ -94,19 +94,24 @@
 }
 
 @container financeiro-lista (max-width: 440px) {
-  /* A linha mantém nome e saldo ou descrição e valor. Os demais campos ficam no detalhe. */
+  /* A linha mantém nome e saldo ou descrição e valor. Os demais campos ficam no detalhe. As colunas ficam com largura
+     zero, e não removidas: a linha do detalhe ocupa todas elas, e coluna removida voltaria com largura automática. */
   .financeiro-lista-titulos .pat-ab-table > colgroup > :is(:nth-child(1), :nth-child(3), :nth-child(4), :nth-child(6)),
+  .financeiro-lista-lancamentos .pat-ab-table > colgroup > :is(:nth-child(1), :nth-child(3), :nth-child(4), :nth-child(6)) {
+    width: 0 !important;
+  }
+
   .financeiro-lista-titulos .pat-ab-table > thead th:is(:nth-child(1), :nth-child(3), :nth-child(4), :nth-child(6)),
   .financeiro-lista-titulos .pat-ab-row > td:is(:nth-child(1), :nth-child(3), :nth-child(4), :nth-child(6)),
-  .financeiro-lista-lancamentos .pat-ab-table > colgroup > :is(:nth-child(1), :nth-child(3), :nth-child(4), :nth-child(6)),
   .financeiro-lista-lancamentos .pat-ab-table > thead th:is(:nth-child(1), :nth-child(3), :nth-child(4), :nth-child(6)),
   .financeiro-lista-lancamentos .pat-ab-row > td:is(:nth-child(1), :nth-child(3), :nth-child(4), :nth-child(6)) {
-    display: none;
+    padding: 0;
+    visibility: hidden;
   }
 
   .financeiro-lista-titulos .pat-ab-table,
   .financeiro-lista-lancamentos .pat-ab-table {
-    --financeiro-col-valor: 8rem;
+    --financeiro-col-valor: 6.5rem;
   }
 
   .financeiro-lista-titulos .pat-ab-detail-grid,
