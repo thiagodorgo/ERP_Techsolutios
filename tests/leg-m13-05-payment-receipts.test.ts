@@ -209,6 +209,31 @@ test("T-RC-14 as portas exigem as três permissões e a resposta só tem campos 
 });
 
 
+test("T-RC-15 a conta da plataforma é recusada pela identidade nas três portas, mesmo com todas as permissões", async (t) => {
+  const { source, queries, audits } = sourceOf([fact()]);
+  const service = new PaymentReceiptReportService(source, organizationScope);
+  const app = express();
+  app.use("/api/v1", createReportRouter(undefined, undefined, undefined, undefined, undefined, { resolvePaymentReceiptService: async () => service }));
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const root = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/reports/payment-receipts`;
+  const query = `?from=${PERIOD.from}&to=${PERIOD.to}`;
+  const call = (path: string, role: string) => fetch(root + path, { headers: {
+    "x-tenant-id": tenantId, "x-user-id": userId, "x-role": role, "x-permissions": "reports:read,reports:money:read,reports:export",
+  } });
+
+  for (const role of ["super_admin", "platform_admin"]) {
+    for (const path of [query, `/export${query}&format=csv`, `/exports/${randomUUID()}`]) {
+      const refused = await call(path, role);
+      const body = await refused.json() as { error?: { reason?: string } };
+      assert.deepEqual([refused.status, body.error?.reason], [403, "platform_identity_forbidden"], `${role} ${path}`);
+    }
+  }
+  assert.deepEqual([queries.length, audits.length], [0, 0], "a recusa vem antes de qualquer leitura");
+  assert.equal((await call(query, "manager")).status, 200, "com as mesmas permissões, quem é da organização lê");
+});
+
 test("T-RC-PLACA filtros aceitam placa parcial e forma não identificada sem ampliar o contrato", () => {
   assert.deepEqual(parsePaymentReceiptFilters({ ...PERIOD, search: " abc-1d23 ", method: "unknown" }), { ...PERIOD, search: "ABC1D23", method: "unknown" });
   assert.deepEqual(parsePaymentReceiptFilters({ ...PERIOD, search: "abc" }), { ...PERIOD, search: "ABC" });
