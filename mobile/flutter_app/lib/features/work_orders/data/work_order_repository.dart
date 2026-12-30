@@ -143,13 +143,6 @@ const _pendingActionStatuses = <SyncStatus>{
   SyncStatus.conflict,
 };
 
-const _blobStillOnDeviceUploadStatuses = <SyncStatus>{
-  SyncStatus.local,
-  SyncStatus.pending,
-  SyncStatus.failed,
-  SyncStatus.conflict,
-};
-
 class WorkOrderRepository extends ChangeNotifier {
   WorkOrderRepository({
     required BootstrapSession session,
@@ -1304,7 +1297,19 @@ class WorkOrderRepository extends ChangeNotifier {
     required String workOrderLocalId,
     required String evidenceId,
     required String caption,
-  }) => _serial(() async {
+  }) => _serial(
+    () => _submitEvidenceDraftLocked(
+      workOrderLocalId: workOrderLocalId,
+      evidenceId: evidenceId,
+      caption: caption,
+    ),
+  );
+
+  Future<void> _submitEvidenceDraftLocked({
+    required String workOrderLocalId,
+    required String evidenceId,
+    required String caption,
+  }) async {
     final description = caption.trim();
     if (description.isEmpty) throw ArgumentError('Informe a descrição.');
     final (order, evidence) = await _evidenceForEdit(
@@ -1346,7 +1351,7 @@ class WorkOrderRepository extends ChangeNotifier {
       await draft?.clear();
     }
     notifyListeners();
-  });
+  }
 
   Future<(WorkOrder, WorkOrderEvidence)> _evidenceForEdit(
     String workOrderLocalId,
@@ -1375,30 +1380,32 @@ class WorkOrderRepository extends ChangeNotifier {
   }
 
   Future<void> retryEvidence(String workOrderLocalId, String evidenceId) =>
-      _serial(() async {
-        final (_, evidence) = await _evidenceForEdit(
-          workOrderLocalId,
-          evidenceId,
-        );
-        final actions = await _syncQueue.actionsForTenant(evidence.tenantId);
-        final action = actions
-            .where(
-              (item) =>
-                  item.clientActionId == evidenceId &&
-                  item.type == EvidenceSyncActionTypes.workOrderPhoto,
-            )
-            .firstOrNull;
-        if (action?.status == SyncStatus.failed) {
-          await _syncQueue.update(
-            action!.copyWith(
-              status: SyncStatus.pending,
-              retryCount: 0,
-              clearLastErrorCode: true,
-              clearLastSafeError: true,
-            ),
-          );
-        }
-      });
+      _serial(() => _retryEvidenceLocked(workOrderLocalId, evidenceId));
+
+  Future<void> _retryEvidenceLocked(
+    String workOrderLocalId,
+    String evidenceId,
+  ) async {
+    final (_, evidence) = await _evidenceForEdit(workOrderLocalId, evidenceId);
+    final actions = await _syncQueue.actionsForTenant(evidence.tenantId);
+    final action = actions
+        .where(
+          (item) =>
+              item.clientActionId == evidenceId &&
+              item.type == EvidenceSyncActionTypes.workOrderPhoto,
+        )
+        .firstOrNull;
+    if (action?.status == SyncStatus.failed) {
+      await _syncQueue.update(
+        action!.copyWith(
+          status: SyncStatus.pending,
+          retryCount: 0,
+          clearLastErrorCode: true,
+          clearLastSafeError: true,
+        ),
+      );
+    }
+  }
 
   Future<void> _enqueueEvidence(WorkOrder wo, WorkOrderEvidence evidence) =>
       _syncQueue.enqueue(_evidenceAction(wo, evidence));

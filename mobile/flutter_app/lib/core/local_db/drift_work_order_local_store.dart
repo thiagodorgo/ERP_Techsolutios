@@ -255,7 +255,7 @@ class DriftWorkOrderLocalStore implements WorkOrderLocalStore {
   static const _pendingPhoto =
       'SELECT 1 FROM work_order_evidence WHERE work_order_local_id = ? '
       'AND local_blob_ref IS NOT NULL '
-      "AND upload_status IN ('pending', 'failed', 'conflict') "
+      "AND upload_status IN ('local', 'pending', 'failed', 'conflict') "
       "AND (upload_error_code IS NULL OR upload_error_code != 'LOCAL_BLOB_MISSING') "
       'LIMIT 1';
 

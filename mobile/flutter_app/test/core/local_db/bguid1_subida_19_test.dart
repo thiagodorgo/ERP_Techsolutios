@@ -295,7 +295,7 @@ void main() {
 
       final db = AppDatabase(NativeDatabase(File(path)));
       addTearDown(db.close);
-      expect(await _userVersion(db), 28);
+      expect(await _userVersion(db), 30);
       final depois = await _foto(db);
 
       for (final t in _tabelas) {
@@ -312,7 +312,13 @@ void main() {
               expect(nova[coluna], isNull, reason: '$t[$i].$coluna');
             }
           } else {
-            expect(nova.keys.toSet(), velha.keys.toSet(), reason: t);
+            // A 29 acrescenta a descrição da foto; a linha antiga a recebe vazia.
+            final evidencia = t == 'work_order_evidence';
+            expect(nova.keys.toSet(), {
+              ...velha.keys,
+              if (evidencia) 'caption',
+            }, reason: t);
+            if (evidencia) expect(nova['caption'], isNull);
           }
         }
       }
@@ -348,7 +354,10 @@ void main() {
 
       final db = AppDatabase(NativeDatabase(File(path)));
       addTearDown(db.close);
-      expect(await _userVersion(db), 28);
+      expect(await _userVersion(db), 30);
+      for (final foto in antes['work_order_evidence']!) {
+        foto['caption'] = null;
+      }
       expect(await _foto(db), antes);
       final wo1 = (await _foto(db))['work_orders']!.first;
       expect(wo1['destination_address'], 'Rua Destino');
@@ -370,7 +379,7 @@ void main() {
       );
       final db = AppDatabase(NativeDatabase(File(path)));
       addTearDown(db.close);
-      expect(await _userVersion(db), 28);
+      expect(await _userVersion(db), 30);
       final esquema = await _esquema(db);
       for (final c in _sete) {
         expect(esquema, contains('$c:${_seteTipos[c]}'));
@@ -397,7 +406,7 @@ void main() {
         final path = await _semear(dir, nome, version: version, sql: sql);
         final db = AppDatabase(NativeDatabase(File(path)));
         try {
-          expect(await _userVersion(db), 28, reason: nome);
+          expect(await _userVersion(db), 30, reason: nome);
           return await _esquema(db);
         } finally {
           await db.close();

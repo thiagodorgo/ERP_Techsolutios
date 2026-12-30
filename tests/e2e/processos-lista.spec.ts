@@ -124,7 +124,7 @@ test("aceite 008 — veículo liberado há 2 anos é achado no servidor pelo cha
     await expect(resultado).toHaveCount(1);
     await page.getByRole("combobox", { name: "Buscar destino" }).focus();
     await resultado.click();
-    await expect(page.getByText(PLACA_ANTIGA, { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: `${PLACA_ANTIGA} Liberado`, exact: true })).toBeVisible();
     await page.goto("/patios/processos");
   }
 });

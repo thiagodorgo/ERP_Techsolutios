@@ -310,6 +310,28 @@ void main() {
           (await t.store.findEvidence('outra-foto'))?.localBlobRef,
           'outro-arquivo',
         );
+        // Foto ainda em rascunho (sem envio pedido) também segura a OS no aparelho.
+        for (final evidence in await t.store.loadEvidence('os-local')) {
+          await t.store.saveEvidence(
+            evidence.copyWith(uploadStatus: SyncStatus.synced),
+          );
+        }
+        await t.store.saveEvidence(
+          photo.copyWith(
+            localId: 'rascunho',
+            localBlobRef: 'arquivo-rascunho',
+            syncStatus: SyncStatus.local,
+            uploadStatus: SyncStatus.local,
+          ),
+        );
+        await repo.load();
+        expect(await t.store.deleteWorkOrderUnlessPending('os-local'), isFalse);
+        await t.store.deleteWorkOrder('os-local');
+        expect(await t.ids(), ['os-local']);
+        expect(
+          (await t.store.findEvidence('rascunho'))?.localBlobRef,
+          'arquivo-rascunho',
+        );
         for (final evidence in await t.store.loadEvidence('os-local')) {
           await t.store.saveEvidence(
             evidence.copyWith(uploadStatus: SyncStatus.synced),

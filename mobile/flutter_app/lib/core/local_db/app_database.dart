@@ -381,9 +381,11 @@ class AppDatabase extends GeneratedDatabase {
           final columns = await m.database
               .customSelect('PRAGMA table_info(work_order_evidence)')
               .get();
-          if (!columns.any(
-            (column) => column.read<String>('name') == 'caption',
-          )) {
+          // PRAGMA de tabela ausente devolve vazio: sem tabela, nada a completar.
+          if (columns.isNotEmpty &&
+              !columns.any(
+                (column) => column.read<String>('name') == 'caption',
+              )) {
             await m.database.customStatement(
               'ALTER TABLE work_order_evidence ADD COLUMN caption TEXT',
             );
