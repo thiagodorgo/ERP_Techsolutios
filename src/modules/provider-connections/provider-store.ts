@@ -20,43 +20,50 @@ import { createProviderAssignmentsRepository } from "./provider-assignments.repo
 import { ProviderAssignmentsService } from "./provider-assignments.service.js";
 import { changeRequestTransaction, withProviderChangeTransaction } from "./provider-change-requests-prisma.repository.js";
 import { CommittedRefusal, ProviderChangeRequestsService } from "./provider-change-requests.service.js";
+import { confirmerRepository } from "./provider-change-confirmers-prisma.repository.js";
+import type { ConfirmerAuthority } from "./provider-change-confirmers.repository.js";
+import { ProviderChangeConfirmersService } from "./provider-change-confirmers.service.js";
 
 type Actor = { tenantId: string; userId: string; roles: readonly string[]; permissions: readonly string[] };
 type ProviderPermission = "provider_connections:read" | "provider_connections:manage";
 type Tx = Prisma.TransactionClient;
 type Live = { id: string; kind: string; last4: string | null; createdAt: Date };
 
-async function manager(tx: Tx, actor: Actor) {
+async function recognizedGroup(tx: Tx, actor: Actor): Promise<string | null> {
   const day = new Date(todayBusinessDate(new Date()));
   const members = await tx.economicGroupMember.findMany({
     where: { tenant_id: actor.tenantId, valid_from: { lte: day }, OR: [{ valid_to: null }, { valid_to: { gt: day } }],
       group: { deleted_at: null } },
   });
   const [member] = members;
-  if (!member || members.length !== 1) return false;
+  if (!member || members.length !== 1) return null;
   const identityId = await setIdentityRlsContext(tx, actor);
-  if (!identityId) return false;
+  if (!identityId) return null;
   const mark = await tx.economicGroupManager.findFirst({
     where: { identity_id: identityId, group_id: member.group_id, revoked_at: null },
     select: { id: true },
   });
-  return Boolean(mark);
+  return mark ? member.group_id : null;
 }
 
 export class ProviderStore {
   constructor(private readonly client: PrismaClient, private readonly actor: Actor, private readonly keys = new EnvVaultKeyProvider(env)) {}
 
-  private async authorize(tx: Tx, permission: ProviderPermission): Promise<"organization" | "delegated" | "group_manager"> {
+  private findActiveActor(tx: Tx) {
     const actor = this.actor;
-    const user = await tx.user.findFirst({
+    return tx.user.findFirst({
       where: {
         id: actor.userId, tenant_id: actor.tenantId, status: "active",
         role_assignments: { some: { tenant_id: actor.tenantId } },
       },
       select: { id: true },
     });
-    if (!user) rejectWrite("forbidden", 403);
-    if (await manager(tx, actor)) return "group_manager";
+  }
+
+  private async authorize(tx: Tx, permission: ProviderPermission): Promise<"organization" | "delegated" | "group_manager"> {
+    const actor = this.actor;
+    if (!await this.findActiveActor(tx)) rejectWrite("forbidden", 403);
+    if (await recognizedGroup(tx, actor)) return "group_manager";
 
     const eligiblePermissions = (permission === "provider_connections:read"
       ? [permission, "provider_connections:manage"] : [permission]).filter(key => actor.permissions.includes(key));
@@ -86,6 +93,38 @@ export class ProviderStore {
         if (!scope) rejectWrite("forbidden", 403);
       }
       return work(tx);
+    });
+  }
+
+  listConfirmers(status: unknown) {
+    return withTenantRls(this.client, this.actor.tenantId, async tx => {
+      await this.authorize(tx, "provider_connections:read");
+      return new ProviderChangeConfirmersService(confirmerRepository(tx, this.actor.tenantId)).list(status);
+    });
+  }
+
+  designateConfirmer(body: Record<string, unknown>) {
+    return this.runConfirmerWrite((service, authority) => service.designate(authority, body));
+  }
+
+  revokeConfirmer(id: string, body: Record<string, unknown>) {
+    return this.runConfirmerWrite((service, authority) => service.revoke(authority, id, body));
+  }
+
+  private async requireGroupManagerAuthority(tx: Tx): Promise<ConfirmerAuthority> {
+    if (!await this.findActiveActor(tx)) rejectWrite("group_manager_required", 403);
+    const groupId = await recognizedGroup(tx, this.actor);
+    if (!groupId) rejectWrite("group_manager_required", 403);
+    return { basis: "group_manager", groupId, userId: this.actor.userId };
+  }
+
+  private runConfirmerWrite<T>(
+    work: (service: ProviderChangeConfirmersService, authority: ConfirmerAuthority) => Promise<T>,
+  ) {
+    const { tenantId } = this.actor;
+    return withTenantRls(this.client, tenantId, async tx => {
+      const authority = await this.requireGroupManagerAuthority(tx);
+      return work(new ProviderChangeConfirmersService(confirmerRepository(tx, tenantId)), authority);
     });
   }
 

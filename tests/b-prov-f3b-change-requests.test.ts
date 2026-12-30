@@ -5,7 +5,7 @@ import { mock, test, type TestContext } from "node:test";
 import { Prisma } from "@prisma/client";
 import express from "express";
 import { env } from "../src/config/env.js";
-import { resolvePermissionsForRoles, type Role } from "../src/modules/core-saas/permissions/catalog.js";
+import { resolvePermissionsForRoles, type Permission, type Role } from "../src/modules/core-saas/permissions/catalog.js";
 import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
 import { sealProviderCredential, openPendingProviderValue, openProviderCredential, pendingValueMac } from "../src/modules/provider-connections/provider-connections.vault.js";
 import { createProviderRouter } from "../src/modules/provider-connections/provider.routes.js";
@@ -27,6 +27,7 @@ const delegate = uuid(15);
 const operator = uuid(16);
 const mixedRoles = uuid(17);
 const foreignAdmin = uuid(18);
+const platformActor = uuid(19);
 const current = uuid(20);
 const next = uuid(21);
 const draft = uuid(22);
@@ -58,9 +59,9 @@ type Assignment = { id: string; tenant_id: string; yard_id: string; kind: string
 type RequestRow = Row & { id: string; tenant_id: string; status: string; proposed_by: string; client_action_id: string; expires_at: Date; operation: string; connection_id: string | null; credential_kind: string | null };
 type Notice = { tenant_id: string; recipient_user_id: string; type: string; idempotency_key: string; metadata: Row; title: string; message: string; severity: string };
 type State = {
-  connections: Connection[]; credentials: Credential[]; assignments: Assignment[]; requests: RequestRow[]; audits: Row[]; notices: Notice[];
+  connections: Connection[]; credentials: Credential[]; assignments: Assignment[]; confirmers: Row[]; requests: RequestRow[]; audits: Row[]; platformAudits: Row[]; notices: Notice[];
 };
-type User = { roles: Role[]; tenant?: string; grant?: boolean; yards?: string[]; organizationScope?: boolean };
+type User = { roles: Role[]; tenant?: string; grant?: boolean; yards?: string[]; organizationScope?: boolean; permissions?: Permission[] };
 
 function seal(connectionId: string, tenant = org): Credential {
   const id = randomUUID();
@@ -80,7 +81,7 @@ function initialState(): State {
       connection(emptyDraft, { status: "draft" }), connection(foreign, { tenant: otherOrg, status: "draft" }),
     ],
     credentials: [seal(current), seal(next), seal(draft), seal(unverifiable), seal(foreign, otherOrg)],
-    assignments: [], requests: [], audits: [], notices: [],
+    assignments: [], confirmers: [], requests: [], audits: [], platformAudits: [], notices: [],
   };
 }
 
@@ -94,6 +95,7 @@ async function fixture(t: TestContext) {
     [delegate]: { roles: ["operator"], grant: true, yards: [yardA] },
     [mixedRoles]: { roles: ["platform_admin", "operator"] },
     [foreignAdmin]: { roles: ["tenant_admin"], tenant: otherOrg },
+    [platformActor]: { roles: ["super_admin"], tenant: otherOrg },
   };
   const control = {
     state: initialState(), users, managers: new Set([manager, secondManager]), now: new Date("2027-01-10T12:00:00Z"),
@@ -128,7 +130,7 @@ async function fixture(t: TestContext) {
           if (!users[user] || (users[user].tenant ?? org) !== where.tenant_id) return null;
           const assignment = where.role_assignments?.some;
           if (assignment && control.roleTenants.get(user) !== assignment.tenant_id) return null;
-          return { id: user };
+          return { id: user, status: "active" };
         },
         findMany: async ({ where }: { where: { tenant_id: string } }) => Object.entries(users)
           .filter(([, row]) => (row.tenant ?? org) === where.tenant_id && row.roles.includes("tenant_admin")).map(([id]) => ({ id })),
@@ -159,6 +161,18 @@ async function fixture(t: TestContext) {
         state.notices.push(...fresh);
         return { count: fresh.length };
       } },
+      tenant: {
+        findUnique: async ({ where }: { where: { id: string } }) =>
+          where.id === org || where.id === otherOrg ? { id: where.id } : null,
+      },
+      platformAuditLog: { create: async ({ data }: { data: Row }) => { state.platformAudits.push(data); } },
+      providerChangeConfirmer: {
+        findFirst: async ({ where }: { where: { tenant_id: string; id: string } }) =>
+          state.confirmers.find(row => row.tenant_id === where.tenant_id && row.id === where.id),
+        findMany: async ({ where }: { where: { tenant_id: string; revoked_at?: unknown } }) =>
+          state.confirmers.filter(row => row.tenant_id === where.tenant_id &&
+            (where.revoked_at === undefined || (row.revoked_at === null) === (where.revoked_at === null))),
+      },
       yardProviderAssignment: {
         findMany: async ({ where }: { where: { tenant_id: string; kind: string; environment: string; yard_id: { in: string[] } } }) =>
           state.assignments.filter(row => row.tenant_id === where.tenant_id && row.ended_at === null && row.kind === where.kind
@@ -171,6 +185,19 @@ async function fixture(t: TestContext) {
       },
       $queryRaw: async (parts: TemplateStringsArray, ...args: unknown[]) => {
         const { text, values } = run(parts, args);
+        if (text.includes("INSERT INTO provider_change_confirmers")) {
+          const [tenant_id, user_id, designated_basis, designated_by, designated_group_id, reason] = values;
+          if (state.confirmers.some(row => row.tenant_id === tenant_id && row.user_id === user_id && row.revoked_at === null)) return [];
+          const row = { id: randomUUID(), tenant_id, user_id, designated_basis, designated_by, designated_group_id, reason,
+            designated_at: control.now, revoked_at: null, revoked_by: null, revoked_basis: null, revoke_reason: null };
+          state.confirmers.push(row);
+          return [row];
+        }
+        if (text.includes("UPDATE provider_change_confirmers")) {
+          const [revoked_basis, revoked_by, revoke_reason, tenant_id, id] = values;
+          const row = state.confirmers.find(entry => entry.tenant_id === tenant_id && entry.id === id && entry.revoked_at === null);
+          return row ? [Object.assign(row, { revoked_at: control.now, revoked_basis, revoked_by, revoke_reason })] : [];
+        }
         if (text.includes("FROM auth_identity_links")) return [{ identity_id: values[1] }];
         if (text.includes("FROM user_access_scopes")) {
           const principal = users[values[1] as string];
@@ -316,10 +343,11 @@ async function fixture(t: TestContext) {
     mock.method(EnvVaultKeyProvider.prototype, "previous", () => vault.previous),
     mock.method(PersistentAuthorizationService.prototype, "resolveForActor", async (actor: { userId: string }) => ({
       source: "persistent_rbac" as const, roles: users[actor.userId].roles,
-      permissions: [...resolvePermissionsForRoles(users[actor.userId].roles),
+      permissions: users[actor.userId].permissions ?? [...resolvePermissionsForRoles(users[actor.userId].roles),
         ...(users[actor.userId].grant ? ["provider_connections:manage"] as const : [])],
     })),
   ];
+  const { createPlatformRouter } = await import("../src/modules/platform/platform.routes.js");
   const app = express().use(express.json()).use((req, _res, done) => {
     const userId = String(req.headers["x-user"]);
     req.actor = {
@@ -327,7 +355,7 @@ async function fixture(t: TestContext) {
       permissions: resolvePermissionsForRoles(users[userId].roles), authType: req.headers["x-legacy"] ? "legacy_headers" : "jwt", email: "pessoa@example.invalid",
     } as typeof req.actor;
     done();
-  }).use("/api/v1", createProviderRouter());
+  }).use("/api/v1/platform", createPlatformRouter()).use("/api/v1", createProviderRouter());
   const server = app.listen(0, "127.0.0.1");
   t.after(async () => {
     await new Promise<void>(resolve => server.close(() => resolve()));
@@ -346,7 +374,7 @@ async function fixture(t: TestContext) {
       method, headers: { "x-user": userId, "content-type": "application/json", ...headers }, body: JSON.stringify(body),
     });
     const raw = await response.text();
-    return { status: response.status, body: JSON.parse(raw), cache: response.headers.get("cache-control"), raw };
+    return { status: response.status, body: response.headers.get("content-type")?.includes("application/json") ? JSON.parse(raw) : raw, cache: response.headers.get("cache-control"), raw };
   };
   const path = "provider-change-requests";
   return Object.assign(control, {
@@ -942,4 +970,88 @@ test("F3b um pendente por alvo; a rota direta segue recusando a mudança protegi
     }
   }
   assert.deepEqual(target(f.state), before);
+});
+
+
+test("T-CDA-02/07: a rota permite designar e revogar ao gestor reconhecido, com trilha restrita", async t => {
+  const f = await fixture(t);
+  const path = "provider-change-confirmers";
+  const payload = { userId: operator, reason };
+  for (const userId of [admin, auditor, delegate, mixedRoles]) {
+    assert.deepEqual(outcome(await f.call(userId, path, payload)), refused(403, "group_manager_required"));
+  }
+  assert.deepEqual(outcome(await f.call(manager, path, payload, { "x-legacy": "1" })), refused(403, "forbidden"));
+  assert.deepEqual(f.state.audits, []);
+  assert.deepEqual(outcome(await f.call(manager, path, { ...payload, userId: manager })), refused(409, "self_designation"));
+  assert.deepEqual(outcome(await f.call(manager, path, { ...payload, userId: foreignAdmin })), refused(404, "user_not_found"));
+
+  const created = await f.call(manager, path, payload);
+  assert.equal(created.status, 201);
+  assert.equal(created.body.designatedBy, manager);
+  assert.equal(created.body.designatedBasis, "group_manager");
+  assert.equal(created.body.userId, operator);
+  assert.equal(created.body.revokedAt, null);
+  assert.equal(created.cache, "no-store");
+  assert.ok(!("designatedGroupId" in created.body));
+  assert.deepEqual(outcome(await f.call(manager, path, payload)), refused(409, "already_designated"));
+  assert.deepEqual((await f.call(auditor, path)).body, [created.body]);
+
+  const revoke = path + "/" + created.body.id + "/revoke";
+  assert.deepEqual(outcome(await f.call(admin, revoke, { reason: decision })), refused(403, "group_manager_required"));
+  const revoked = await f.call(manager, revoke, { reason: decision });
+  assert.equal(revoked.status, 200);
+  assert.equal(revoked.body.revokedBy, manager);
+  assert.deepEqual(outcome(await f.call(manager, revoke, { reason: decision })), refused(409, "confirmer_not_live"));
+  assert.deepEqual((await f.call(auditor, path + "?status=revoked")).body, [revoked.body]);
+  assert.deepEqual(f.state.audits.map(audit => audit.metadata), [
+    { confirmerId: created.body.id, confirmerUserId: operator, designatedBasis: "group_manager" },
+    { confirmerId: created.body.id, confirmerUserId: operator, revokedBasis: "group_manager" },
+  ]);
+
+  const renewed = await f.call(manager, path, payload);
+  assert.equal(renewed.status, 201);
+  assert.notEqual(renewed.body.id, created.body.id);
+  f.users[operator].grant = true;
+  f.users[operator].organizationScope = true;
+  const pending = await f.create(admin, { operation: "set_default", connectionId: next });
+  assert.equal(pending.status, 201);
+  assert.deepEqual(
+    outcome(await f.confirm(operator, pending.body.id, pending.body.stateHash)),
+    refused(409, "confirmer_not_independent"),
+  );
+});
+
+
+test("T-CDA-02/T-CDB-01: a plataforma designa com autoridade da plataforma e o gestor local pode revogar", async t => {
+  const f = await fixture(t);
+  const collection = "platform/tenants/" + org + "/provider-change-confirmers";
+  const payload = { userId: operator, reason };
+  const refusedWrite = await f.call(admin, collection, payload);
+  assert.equal(refusedWrite.status, 403);
+  assert.equal(refusedWrite.body.error.reason, "platform_permission_required");
+  assert.equal(f.state.confirmers.length, 0);
+
+  const created = await f.call(platformActor, collection, payload);
+  assert.equal(created.status, 201);
+  assert.equal(created.body.designatedBasis, "platform");
+  assert.equal(created.body.designatedBy, null);
+  assert.equal(f.state.confirmers[0].designated_group_id, null);
+  assert.deepEqual(f.state.platformAudits, [{
+    tenant_id: org, actor_user_id: platformActor, action: "provider_change_confirmer.designated",
+    entity: "provider_change_confirmer", entity_id: created.body.id, metadata: {},
+  }]);
+  assert.deepEqual((await f.call(platformActor, collection)).body, [created.body]);
+  const unknown = "platform/tenants/" + uuid(404) + "/provider-change-confirmers";
+  assert.deepEqual(outcome(await f.call(platformActor, unknown, payload)), refused(404, "organization_not_found"));
+
+  f.users[platformActor].permissions = ["platform:tenants:read"];
+  assert.equal((await f.call(platformActor, collection)).status, 200);
+  const readOnlyWrite = await f.call(platformActor, collection, { userId: otherAdmin, reason });
+  assert.equal(readOnlyWrite.status, 403);
+  assert.equal(readOnlyWrite.body.error.reason, "platform_permission_required");
+
+  const revoked = await f.call(manager, "provider-change-confirmers/" + created.body.id + "/revoke", { reason: decision });
+  assert.equal(revoked.status, 200);
+  assert.equal(revoked.body.revokedBasis, "group_manager");
+  assert.equal(f.state.platformAudits.length, 1);
 });

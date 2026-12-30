@@ -41,6 +41,7 @@ export const NUCLEO_API: readonly string[] = [
   "provider-connections",
   "provider-assignments",
   "provider-change-requests",
+  "provider-change-confirmers",
   "health",
   "auth",
   "me",

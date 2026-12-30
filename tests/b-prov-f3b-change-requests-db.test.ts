@@ -54,6 +54,7 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
   Object.assign(env, { CORE_SAAS_PERSISTENCE: "prisma", BILLING_VAULT_KEY: randomBytes(32).toString("base64"), BILLING_VAULT_KEY_VERSION: 1 });
   const vaultKey = new EnvVaultKeyProvider(env).current()!;
   await provisionMigrationGrants(owner, PROVISIONED_GLOBAL_ROLE_KEYS, grantStatements("20261230160100_provider_permissions"));
+  await provisionMigrationGrants(owner, ["super_admin"], grantStatements("20260905000000_plat_permissoes_de_organizacao"));
   const platform = await owner.tenant.upsert({ where: { slug: "platform" }, update: {}, create: { name: "Plataforma", slug: "platform" } });
 
   const databaseUrl = new URL(process.env.DATABASE_URL);
@@ -123,14 +124,14 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
     } });
 
     let baseUrl: Promise<string> | undefined;
-    async function call(who: { token: string }, suffix = "", body?: Row, headers: Row = {}) {
+    async function call(who: { token: string }, suffix = "", body?: Row, headers: Row = {}, collection = path) {
       if (!baseUrl) {
         const server = express().use(express.json())
           .use("/api/v1", attachAuthenticatedActor(), createProviderRouter()).listen(0, "127.0.0.1");
         servers.push(server);
         baseUrl = getBaseUrl(server);
       }
-      return requestJson(await baseUrl, path + suffix, {
+      return requestJson(await baseUrl, collection + suffix, {
         method: body === undefined ? "GET" : "POST", body, headers: { ...headers, authorization: "Bearer " + who.token },
       }) as Promise<{ status: number; body: any }>;
     }
@@ -632,6 +633,82 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
       await twin.call(twin.admin, `/${id}/cancel`, { reason: decision });
     }
     assert.equal(digests[0], digests[1]);
+  });
+
+  await t.test("T-CDA-03/04/05/06/08: designação em sessão persistida conserva uma linha viva e o histórico", async () => {
+    const org = await organization();
+    const other = await organization();
+    const person = await org.person("confirmador", "operator");
+    const collection = "/api/v1/provider-change-confirmers";
+    const designate = (userId: string) => org.call(org.manager, "", { userId, reason }, {}, collection);
+    assert.deepEqual(await designate(org.manager.id), refused(409, "self_designation"));
+    await assert.rejects(db.query(
+      `INSERT INTO provider_change_confirmers (tenant_id, user_id, designated_basis, designated_by, designated_group_id, reason)
+       VALUES ($1::uuid, $2::uuid, 'group_manager', $2::uuid, $3::uuid, $4)`,
+      [org.tenant_id, org.manager.id, org.groupId, reason],
+    ), { code: "23514", constraint: "provider_change_confirmers_not_self_ck" });
+    await assert.rejects(db.query(
+      `INSERT INTO provider_change_confirmers (tenant_id, user_id, designated_basis, designated_by, reason)
+       VALUES ($1::uuid, $2::uuid, 'platform', $3::uuid, $4)`,
+      [org.tenant_id, person.id, org.manager.id, reason],
+    ), { code: "23514", constraint: "provider_change_confirmers_designator_ck" });
+    assert.deepEqual(await designate(other.admin.id), refused(404, "user_not_found"));
+    await owner.user.update({ where: { id: person.id }, data: { status: "inactive" } });
+    assert.deepEqual(await designate(person.id), refused(422, "user_inactive"));
+    await owner.user.update({ where: { id: person.id }, data: { status: "active" } });
+
+    const results = await Promise.all([designate(person.id), designate(person.id)]);
+    assert.deepEqual(results.map(result => result.status).sort(), [201, 409]);
+    const id = results.find(result => result.status === 201)?.body.id;
+    assert.ok(id);
+    assert.deepEqual(await other.call(other.admin, "", undefined, {}, collection), { status: 200, body: [] });
+    const revoke = () => org.call(org.manager, `/${id}/revoke`, { reason: decision }, {}, collection);
+    assert.equal((await revoke()).status, 200);
+    assert.deepEqual(await revoke(), refused(409, "confirmer_not_live"));
+    const renewed = await designate(person.id);
+    assert.equal(renewed.status, 201);
+    assert.notEqual(renewed.body.id, id);
+    const saved = await owner.providerChangeConfirmer.findMany({
+      where: { tenant_id: org.tenant_id, user_id: person.id },
+    });
+    assert.equal(saved.length, 2);
+    assert.equal(saved.find(row => row.id === id)?.revoke_reason, decision);
+    assert.equal(saved.find(row => row.id === renewed.body.id)?.revoked_at, null);
+  });
+
+  await t.test("T-CDB-02/03/04: console registra a trilha e o gestor revoga a designacao da plataforma", async () => {
+    const org = await organization();
+    const home = await organization();
+    const confirmer = await org.person("confirmador", "operator");
+    const platformActor = await home.person("plataforma", "super_admin");
+    const { createPlatformRouter } = await import("../src/modules/platform/platform.routes.js");
+    const server = express().use(express.json()).use("/api/v1/platform", attachAuthenticatedActor(), createPlatformRouter())
+      .listen(0, "127.0.0.1");
+    servers.push(server);
+    const baseUrl = await getBaseUrl(server);
+    const collection = "/api/v1/platform/tenants/" + org.tenant_id + "/provider-change-confirmers";
+    const post = (target: string, body: Row) => requestJson(baseUrl, target, {
+      method: "POST", body, headers: { authorization: "Bearer " + platformActor.token },
+    });
+
+    assert.deepEqual(await post(collection, { userId: home.admin.id, reason }), refused(404, "user_not_found"));
+    const created = await post(collection, { userId: confirmer.id, reason });
+    assert.equal(created.status, 201);
+    const id = (created.body as Row).id;
+    const row = await owner.providerChangeConfirmer.findUniqueOrThrow({ where: { id } });
+    assert.deepEqual([row.designated_basis, row.designated_by, row.designated_group_id], ["platform", null, null]);
+    const events = await owner.platformAuditLog.findMany({ where: { entity: "provider_change_confirmer", entity_id: id } });
+    assert.deepEqual(events.map(event => [event.action, event.actor_user_id, event.tenant_id, event.metadata]),
+      [["provider_change_confirmer.designated", platformActor.id, org.tenant_id, {}]]);
+    assert.deepEqual((await org.audits("provider_change_confirmer.designated")).map(event => [event.actor_user_id, event.metadata]),
+      [[null, { confirmerId: id, confirmerUserId: confirmer.id, designatedBasis: "platform", origin: "platform" }]]);
+    const local = "/api/v1/provider-change-confirmers";
+    assert.equal((await org.call(org.manager, "/" + id + "/revoke", { reason: decision }, {}, local)).status, 200);
+
+    const other = await org.call(org.manager, "", { userId: confirmer.id, reason }, {}, local);
+    assert.equal(other.status, 201);
+    assert.equal((await post(collection + "/" + other.body.id + "/revoke", { reason: decision })).status, 200);
+    assert.equal((await owner.providerChangeConfirmer.findUniqueOrThrow({ where: { id: other.body.id } })).revoked_basis, "platform");
   });
 
   await t.test("T-FDC-34: pedido sem confirmador designado aparece como no_confirmer, sem aviso, e o gestor o confirma", async () => {
