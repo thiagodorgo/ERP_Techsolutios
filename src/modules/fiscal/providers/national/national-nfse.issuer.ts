@@ -25,6 +25,9 @@ import type { NationalNfseHttpClient } from "./national-nfse.http-client.js";
 import { buildSignedDps, type DpsSigningPort } from "./national-nfse.signer.js";
 import { buildNationalDpsXml, type NationalDpsBuildInput } from "./national-nfse.xml.js";
 
+// Reserva de 30 s. O cliente HTTP tem até 15 s para enviar e receber a resposta.
+const CANCEL_PREPARATION_TIMEOUT_MS = 10_000;
+
 type NationalDpsChannel = Pick<NationalDpsBuildInput, "environment" | "applicationVersion" | "issuer"> & {
   readonly nationalTaxCode: string;
   readonly client: NationalNfseHttpClient;
@@ -150,20 +153,36 @@ export class NationalNfseIssuer implements NfseIssuerPort {
       throw new NfseDispatchClosedError();
     }
     const accessKey = request.target.externalId;
-    const assertChannelOpen = this.operationGate();
-    await assertChannelOpen?.();
-    const channel = await this.resolveOriginalIssuer(request.issuer);
-    await assertChannelOpen?.();
-    let signed: string;
+    const operationGate = this.operationGate();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let expired = false;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        expired = true;
+        reject(new NfseDispatchClosedError());
+      }, CANCEL_PREPARATION_TIMEOUT_MS);
+    });
+    const assertChannelOpen = async () => {
+      if (expired) throw new NfseDispatchClosedError();
+      await Promise.race([deadline, operationGate?.()]);
+    };
     try {
-      const unsigned = buildNationalCancellationRequest(accessKey, channel, request.reason, channel.applicationVersion, this.now());
-      signed = await channel.signCancellation(unsigned);
-      assertNationalCancellationRequest(signed, accessKey, channel, request.reason);
-    } catch {
-      throw new NfseDispatchClosedError();
+      await assertChannelOpen();
+      const channel = await Promise.race([deadline, this.resolveOriginalIssuer(request.issuer)]);
+      await assertChannelOpen();
+      let signed: string;
+      try {
+        const unsigned = buildNationalCancellationRequest(accessKey, channel, request.reason, channel.applicationVersion, this.now());
+        signed = await Promise.race([deadline, channel.signCancellation(unsigned)]);
+        assertNationalCancellationRequest(signed, accessKey, channel, request.reason);
+      } catch {
+        throw new NfseDispatchClosedError();
+      }
+      return await new NationalNfseAdapter(channel.client, undefined, assertChannelOpen)
+        .cancel(accessKey, channel, request.reason, signed, request.onConnected);
+    } finally {
+      clearTimeout(timer);
     }
-    return new NationalNfseAdapter(channel.client, undefined, assertChannelOpen)
-      .cancel(accessKey, channel, request.reason, signed, request.onConnected);
   }
 
   async lookupCancel(

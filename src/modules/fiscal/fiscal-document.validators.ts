@@ -199,7 +199,7 @@ export function buildRecipientFromRole(
   const { foreign, missing } = collectRecipientGaps(role);
   if (foreign) {
     throw new FiscalDocumentError(422, "FISCAL_RECIPIENT_PENDING_REVIEW", "foreign_recipient_fiscal_review",
-      cte ? "Foreign recipients require fiscal review before issuing a CT-e." : "Foreign recipients require fiscal review before issuing an NFS-e.");
+      `A emissão de ${cte ? "CT-e" : "NFS-e"} para tomador estrangeiro aguarda orientação fiscal.`);
   }
 
   const { snapshot } = role;
