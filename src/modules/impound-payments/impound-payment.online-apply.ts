@@ -837,7 +837,8 @@ async function recordDirectVehicleReversals(
   if (!record) throw new ReversalBlocked("vehicle_margin_adjustment_unavailable");
   for (const request of requests) {
     const fact = "movementId" in request
-      ? events.find(event => event.providerMovementId === request.movementId && event.state !== "observed")
+      ? events.find((event): event is Exclude<OnlinePaymentMoneyEvent, { state: "observed" }> =>
+        event.providerMovementId === request.movementId && event.state !== "observed")
       : undefined;
     if ("movementId" in request && (!fact || fact.kind === "capture" || fact.kind === "dispute_credit" ||
         request.returnedServiceCents !== fact.serviceCents)) throw new ReversalBlocked("vehicle_margin_movement_unconfirmed");

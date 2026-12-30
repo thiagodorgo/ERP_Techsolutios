@@ -52,7 +52,11 @@ export async function recordVehicleMarginInTx(tx: Prisma.TransactionClient, paym
   const applied = actCents < remaining ? actCents : remaining;
   const cumulative = prior!.service + applied;
   if (applied <= 0n || cumulative > source.service_cents) throw new Error("Applied direct service outside captured guide.");
-  const margin = (2n * source.margin_cents * cumulative + source.service_cents) / (2n * source.service_cents) - prior!.margin;
+  // Cada ato carrega a sua cota inteira (piso) da margem congelada; o ato que esgota o serviço
+  // carrega o resto, para o residual de centavos ficar SEMPRE no último ato e a soma bater exata.
+  const margin = cumulative === source.service_cents
+    ? source.margin_cents - prior!.margin
+    : source.margin_cents * applied / source.service_cents;
   if (margin < 0n) throw new Error("Applied direct margin outside captured guide.");
   // The last act that exhausts the captured service carries the whole processing fee.
   const fee = cumulative === source.service_cents ? source.fee_cents : 0n;

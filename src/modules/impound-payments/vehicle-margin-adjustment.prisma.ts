@@ -94,7 +94,7 @@ async function reconcileLegacyDisputeReturn(
       AND adjustment.adjustment_event_ref = debit.provider_movement_id AND adjustment.paid_at = debit.occurred_at
     WHERE receipt.tenant_id = ${tenantId}::uuid AND receipt.id = ${receiptId}::uuid
       AND receipt.dispute_id = ${request.disputeId} AND receipt.dispute_result = 'lost'
-      AND debit.kind = 'dispute_debit' AND debit.entry_id IS NOT NULL
+      AND debit.kind IN ('dispute_debit', 'refund') AND debit.entry_id IS NOT NULL
       AND debit.provider_movement_id = ${request.movementId} AND debit.occurred_at = ${lossAt}
       AND debit.service_cents = ${request.returnedServiceCents}::bigint
       AND adjustment.adjustment_of_entry_id IS NOT NULL AND adjustment.modality = 'direct_charge_reversal'

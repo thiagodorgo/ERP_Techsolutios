@@ -130,13 +130,14 @@ const captured = {
 };
 
 const partitions = [
-  [10000],
-  [4000, 6000],
-  [3333, 3333, 3334],
-  [1429, 1429, 1429, 1429, 1429, 1429, 1426],
+  { parts: [10000], marginShares: [250n], remainder: 0n },
+  { parts: [4000, 6000], marginShares: [100n, 150n], remainder: 0n },
+  { parts: [3999, 6001], marginShares: [99n, 150n], remainder: 1n },
+  { parts: [3333, 3333, 3334], marginShares: [83n, 83n, 83n], remainder: 1n },
+  { parts: [1429, 1429, 1429, 1429, 1429, 1429, 1426], marginShares: [35n, 35n, 35n, 35n, 35n, 35n, 35n], remainder: 5n },
 ];
-for (const parts of partitions) {
-  test("CA-8/10 · integralização em " + parts.length + " ato(s) fecha D, M, F e bruto", async () => {
+for (const { parts, marginShares, remainder } of partitions) {
+  test(`CA-8/10 · integralização em ${parts.length} ato(s) fecha D, M, F e bruto (${parts.join("/")})`, async () => {
     for (const order of [parts.map((_, index) => index), parts.map((_, index) => index).reverse()]) {
       type Row = { act: number; service: bigint; margin: bigint; fee: bigint; gross: bigint; reversal: boolean };
       const rows: Row[] = [];
@@ -160,17 +161,13 @@ for (const parts of partitions) {
         },
       } as unknown as Prisma.TransactionClient;
       let applied = 0n;
-      let marginApplied = 0n;
       for (const index of order) {
         const payment = { ...ledgerContext, installment: index + 1, appliedCents: parts[index]! };
         await recordVehicleMarginInTx(tx, payment);
         await recordVehicleMarginInTx(tx, payment);
         applied += BigInt(payment.appliedCents);
-        const target = (2n * captured.margin_cents * applied + captured.service_cents) / (2n * captured.service_cents);
         const row = rows.find(row => row.act === payment.installment && !row.reversal)!;
-        assert.equal(row.margin, target - marginApplied, "margem do ato por diferença acumulada");
         assert.equal(row.fee, applied === captured.service_cents ? 100n : 0n, "tarifa só no fechamento");
-        marginApplied = target;
         if (parts.length > 1 && index === order[0]) {
           rows.push({ act: row.act, service: -100n, margin: -3n, fee: 0n, gross: -103n, reversal: true });
         }
@@ -178,6 +175,9 @@ for (const parts of partitions) {
       const sum = (rows: Row[], field: "service" | "margin" | "fee" | "gross") => rows.reduce((total, row) => total + row[field], 0n);
       const originals = rows.filter(row => !row.reversal);
       assert.equal(originals.length, parts.length);
+      const expectedMargins = order.map((index, position) =>
+        marginShares[index]! + (position === order.length - 1 ? remainder : 0n));
+      assert.deepEqual(originals.map(row => row.margin), expectedMargins, "residual da margem só no fechamento");
       assert.deepEqual([sum(originals, "service"), sum(originals, "margin"), sum(originals, "fee"), sum(originals, "gross")],
         [10000n, 250n, 100n, 10350n]);
       if (parts.length > 1) assert.deepEqual([sum(rows, "service"), sum(rows, "margin"), sum(rows, "fee"), sum(rows, "gross")],
@@ -191,7 +191,7 @@ const loss = { kind: "dispute_lost", disputeId: "dp_Exemplo", movementId: "txn_E
 const opening = { kind: "dispute_open", disputeId: loss.disputeId } as const;
 const reversalContext = { ...ledgerContext, occurredAt: new Date("2027-01-03T12:00:00Z") };
 
-function disputeTransaction(legacyDebit?: { movementId: string; margin: bigint }) {
+function disputeTransaction(legacyDebit?: { kind: "refund" | "dispute_debit"; movementId: string; margin: bigint }) {
   type Event = { id: string; originId: string; phase: string; details: unknown; observedAt: Date };
   type Obligation = { amount: bigint; state: string; providerReturned: bigint | null; proof: string | null };
   const events: Event[] = [];
@@ -204,7 +204,11 @@ function disputeTransaction(legacyDebit?: { movementId: string; margin: bigint }
       if (sql.includes("ORDER BY installment")) return [{ id: "original", service: 10000n, margin: 250n }];
       if (sql.includes("SELECT a.service_cents")) return [{ service: 10000n, margin: 250n, method: "credit" }];
       if (sql.includes("JOIN impound_payment_money_events debit")) {
-        return legacyDebit && values.includes(legacyDebit.movementId) ? [{ margin: legacyDebit.margin }] : [];
+        const kindFilter = /debit\.kind\s*(?:=\s*('\w+')|IN\s*\(([^)]+)\))/i.exec(sql);
+        assert.ok(kindFilter, "consulta restringe a espécie do débito confirmado");
+        const acceptedKinds = kindFilter[1] ?? kindFilter[2]!;
+        return legacyDebit && values.includes(legacyDebit.movementId) && acceptedKinds.includes(`'${legacyDebit.kind}'`)
+          ? [{ margin: legacyDebit.margin }] : [];
       }
       if (sql.includes("WITH adjustments")) return [{ moves: [], base: 0n, margin: 0n, observed: 0n }];
       if (sql.includes("FROM vehicle_margin_dispute_events")) return events;
@@ -281,15 +285,17 @@ test("CA-9/10 · perda primeiro e prova antes da abertura são concluídas pela 
   }
 });
 
-test("CA-10 · prova tardia regulariza perda legada vinculada ao débito confirmado", async () => {
-  const { tx, events, ledger, orders } = disputeTransaction({ movementId: loss.movementId, margin: 250n });
-  events.push({ id: loss.disputeId, originId: "original", phase: "lost", details: null, observedAt: reversalContext.occurredAt });
-  ledger.push({ margin: -250n, occurredAt: reversalContext.occurredAt });
-  const proven = { ...loss, feeReturn: { evidence: "prova_legada", feeAlreadyReturnedCents: 12 } };
-  assert.equal(await recordVehicleMarginReversalInTx(tx, { ...reversalContext, request: proven }), "completed");
-  assert.equal(await recordVehicleMarginReversalInTx(tx, { ...reversalContext, request: { ...proven, movementId: "txn_Outro" } }), "review");
-  assert.equal(orders.size, 1);
-  assert.equal(await recordVehicleMarginReversalInTx(tx, { ...reversalContext, request: proven }), "replay");
-  assert.deepEqual([...orders.values()], [{ amount: 250n, state: "ready", providerReturned: 12n, proof: "prova_legada" }]);
-  assert.equal(ledger.length, 1);
-});
+for (const kind of ["dispute_debit", "refund"] as const) {
+  test(`CA-10 · prova tardia regulariza uma vez a perda legada com débito ${kind}`, async () => {
+    const { tx, events, ledger, orders } = disputeTransaction({ kind, movementId: loss.movementId, margin: 250n });
+    events.push({ id: loss.disputeId, originId: "original", phase: "lost", details: null, observedAt: reversalContext.occurredAt });
+    ledger.push({ margin: -250n, occurredAt: reversalContext.occurredAt });
+    const proven = { ...loss, feeReturn: { evidence: "prova_legada", feeAlreadyReturnedCents: 12 } };
+    assert.equal(await recordVehicleMarginReversalInTx(tx, { ...reversalContext, request: proven }), "completed");
+    assert.equal(await recordVehicleMarginReversalInTx(tx, { ...reversalContext, request: { ...proven, movementId: "txn_Outro" } }), "review");
+    assert.equal(orders.size, 1);
+    assert.equal(await recordVehicleMarginReversalInTx(tx, { ...reversalContext, request: proven }), "replay");
+    assert.deepEqual([...orders.values()], [{ amount: 250n, state: "ready", providerReturned: 12n, proof: "prova_legada" }]);
+    assert.equal(ledger.length, 1);
+  });
+}

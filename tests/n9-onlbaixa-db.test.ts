@@ -398,7 +398,8 @@ test("T-9-db · aviso de fee antes e depois da captura confirmada lança um ato 
 });
 
 test("T-10-db · aviso guarda perda antecipada, abertura conclui e prova tardia completa uma única obrigação", async () => {
-  for (const order of ["opening_first", "loss_first", "legacy_loss"] as const) {
+  for (const order of ["opening_first", "loss_first", "legacy_loss", "legacy_refund"] as const) {
+    const legacy = order === "legacy_loss" || order === "legacy_refund";
     const w = await fixture(true);
     const scope = { tenantId: w.tenantId, environment: "test", accountId: w.directAttempt.accountId } as const;
     const inbox = createVehicleConnectInbox(db, async () => [w.tenantId]);
@@ -424,6 +425,10 @@ test("T-10-db · aviso guarda perda antecipada, abertura conclui e prova tardia 
             externalResourceId: charge.intentId, receivedAt: registeredAt, paidCents: 1125, disputed: true,
             disputeId, disputedCents: 1125, disputedAt,
             stripeCharge: { intentId: charge.intentId, chargeId: charge.chargeId, adjustmentPending: false },
+            ...(order === "legacy_refund" && pointer.lost ? {
+              refundedCents: 1125,
+              refunds: [{ refundId: "re_Debito", movementId, amountCents: 1125, refundedAt: disputedAt }],
+            } : {}),
             ...(pointer.lost ? { disputeResult: "lost" as const,
               disputeMovements: [{ kind: "debit" as const, movementId, amountCents: 1125, occurredAt: disputedAt }] } : {}),
           }, margin: pointer.margin,
@@ -444,9 +449,13 @@ test("T-10-db · aviso guarda perda antecipada, abertura conclui e prova tardia 
         SELECT phase FROM vehicle_margin_dispute_events WHERE tenant_id = ${w.tenantId}::uuid
       `), [{ phase: "loss_pending" }]);
       assert.equal(await send("evt_Abertura", "charge.dispute.created", opened), "pending");
-    } else if (order === "legacy_loss") {
+    } else if (legacy) {
       assert.equal(await send("evt_Perda", "charge.dispute.closed", { ...lost, margin: [] }), "processed");
       await withTenantRls(db, w.tenantId, async tx => {
+        assert.deepEqual(await tx.$queryRaw`
+          SELECT kind, service_cents FROM impound_payment_money_events
+          WHERE tenant_id = ${w.tenantId}::uuid AND provider_movement_id = ${movementId} AND entry_id IS NOT NULL
+        `, [{ kind: order === "legacy_refund" ? "refund" : "dispute_debit", service_cents: 1000n }]);
         const legacyAt = new Date(disputedAt);
         await tx.$executeRaw`
           INSERT INTO vehicle_margin_dispute_events (tenant_id, origin_entry_id, provider_dispute_id, phase,
@@ -484,7 +493,7 @@ test("T-10-db · aviso guarda perda antecipada, abertura conclui e prova tardia 
       `), [{ margin_cents: 25n }]);
       assert.equal(await send("evt_Perda", "charge.dispute.closed", lost), "pending");
     }
-    if (order === "legacy_loss") {
+    if (legacy) {
       assert.deepEqual(await ordered(), []);
     } else {
       assert.deepEqual(await ordered(), [{ economic_id: movementId, amount_cents: 25n, dispatch_state: "awaiting_evidence",
@@ -492,7 +501,7 @@ test("T-10-db · aviso guarda perda antecipada, abertura conclui e prova tardia 
       assert.ok((await worker.listPending(scope, null)).some(event => event.id === "evt_Perda"));
     }
     const proven = { lost: true, margin: [{ ...loss, feeReturn: { evidence: "prova_Tardia", feeAlreadyReturnedCents: 25 } }] } as const;
-    for (const id of [order === "legacy_loss" ? "evt_Prova" : "evt_Perda", "evt_Repetida"]) {
+    for (const id of [legacy ? "evt_Prova" : "evt_Perda", "evt_Repetida"]) {
       assert.equal(await send(id, "charge.dispute.closed", proven, 25), "processed");
     }
     assert.deepEqual(await ordered(), [{ economic_id: movementId, amount_cents: 25n, dispatch_state: "satisfied",
