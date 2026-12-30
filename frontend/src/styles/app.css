@@ -536,6 +536,14 @@ button.fleet-cost-bars__row:focus-visible { background: var(--surface-panel-mute
 }
 
 .work-order-tabs-content { min-width: 0; container-type: inline-size; }
+.work-order-general-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: var(--space-16);
+}
+@container (max-width: 540px) {
+  .work-order-general-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .work-order-cost-values .pat-ab-detail-field {
   justify-content: space-between;
   padding-block: var(--space-4);

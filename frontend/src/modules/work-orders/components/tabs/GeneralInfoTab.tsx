@@ -225,7 +225,7 @@ export function GeneralInfoTab({
   if (showChecklistsPanel) {
     // B-GUI-02, aparência A — a ordem da referência: a ficha da OS, o painel das vistorias em largura cheia, e o resto.
     return (
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.4fr) minmax(0, 1fr)", gap: 16 }}>
+      <div className="work-order-general-grid">
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>{infoCard}</div>
         {approvalPanel}
         <div style={{ gridColumn: "1 / -1", minWidth: 0 }}>
@@ -245,7 +245,7 @@ export function GeneralInfoTab({
   }
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.4fr) minmax(0, 1fr)", gap: 16 }}>
+    <div className="work-order-general-grid">
       {/* left */}
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {infoCard}
@@ -333,7 +333,7 @@ function ApprovalPanel({
 
   return (
     <div style={{ ...card, padding: 20, alignSelf: "flex-start" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 4 }}>
         <div style={{ fontSize: 15, fontWeight: 800 }}>Aprovação operacional</div>
         <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 10px", borderRadius: 99, background: statusChip.bg, color: statusChip.color }}>{statusChip.text}</span>
       </div>
