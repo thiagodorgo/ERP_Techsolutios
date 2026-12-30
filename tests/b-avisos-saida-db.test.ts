@@ -318,6 +318,20 @@ if (!connectionString) {
     assert.equal(computeDuePeriods(buildAccrualParams(context, new Date(+returnedAt + MS_PER_DAY))).length, 1);
   });
 
+  test("G2b (banco): a volta de um reparo sem intervalo registrado grava a ausência desde a saída", async () => {
+    const who = people.supervisor;
+    const processId = await vehicle();
+    await releaseForRepair(who, processId, 1);
+    await run(`DELETE FROM impound_daily_suspensions WHERE process_id = $1::uuid AND reason = 'REPAIR_EXIT'`, processId);
+    const [exit] = await query(
+      `SELECT occurred_at FROM custody_events WHERE process_id = $1::uuid AND type = 'STATUS_CHANGE' AND payload->>'to' = 'RELEASED_FOR_REPAIR'`, processId);
+    await ok("volta do reparo", repairReturn(who, processId), 200);
+    const rows = await repairSuspensionsOf(processId);
+    assert.equal(rows.length, 1);
+    assert.equal(+new Date(rows[0].started_at), +new Date(exit.occurred_at));
+    assert.ok(rows[0].ended_at > rows[0].started_at);
+  });
+
   test("J1-1b (banco): a rota de reparo abre e fecha só o seu intervalo diante da suspensão anterior", async () => {
     const who = people.supervisor;
     for (const closeBeforeReturn of [true, false]) {

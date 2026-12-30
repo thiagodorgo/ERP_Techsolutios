@@ -404,6 +404,48 @@ test("G2 · reparo histórico sem evento de saída conserva o saldo enquanto o v
   assert.deepEqual(await charges.listCharges({ tenantId, processId }), before);
 });
 
+for (const billedAway of [0, 2]) {
+  test(`G2b · volta do reparo histórico não cobra a ausência (${billedAway} diárias lançadas fora)`, async (t) => {
+    const departure = new Date("2026-01-31T21:30:00-03:00");
+    t.mock.timers.enable({ apis: ["Date"], now: departure });
+    const tenantId = await reset();
+    const { processId } = await makeActiveProcess(tenantId, { t0: new Date(+departure - 47 * 3_600_000) });
+    const who = actor(tenantId);
+    const release = createMemoryReleaseService();
+    const impound = getMemoryImpoundRepositoryForTests();
+    const charges = getMemoryChargeRepositoryForTests();
+    const engine = createChargeServiceWithResolver(fixedResolver(10));
+    assert.equal((await engine.accrueProcess(tenantId, processId, departure)).accrued, 1);
+    // A versão anterior saía sem registrar a suspensão e podia lançar diária com o veículo fora.
+    const suspend = impound.openDailySuspension;
+    impound.openDailySuspension = async () => false;
+    try {
+      await exitForRepair(release, who, processId, { recipientName: "Responsável pelo reparo" });
+    } finally {
+      impound.openDailySuspension = suspend;
+    }
+    assert.deepEqual(await impound.listDailySuspensions(tenantId, processId), []);
+    t.mock.timers.tick(billedAway * MS_PER_DAY);
+    for (let day = 0; day < billedAway; day += 1) {
+      await charges.accrueDailyCharge({
+        tenantId, processId, periodSeq: day + 2, refDate: `2026-01-${30 + day}`, unitAmount: "10.00", currency: "BRL",
+        occurredAt: new Date(),
+      });
+    }
+    const daily = async () => (await charges.listCharges({ tenantId, processId })).filter(({ kind }) => kind === "DAILY");
+    const before = await daily();
+    assert.equal(before.length, 1 + billedAway);
+    t.mock.timers.tick(5 * MS_PER_DAY);
+    await release.returnFromRepair(who, processId);
+    const returnedAt = Date.now();
+    assert.equal((await engine.accrueProcess(tenantId, processId, new Date(returnedAt))).accrued, 0, "na volta");
+    assert.deepEqual(await daily(), before, "o que já foi lançado não muda");
+    const due = summarizeAccrual(buildAccrualParams((await charges.loadAccrualContext(tenantId, processId))!, new Date(returnedAt)));
+    assert.equal(due.nDue, before.length, "a restituição pode começar");
+    assert.equal((await engine.accrueProcess(tenantId, processId, new Date(returnedAt + MS_PER_DAY))).accrued, 1);
+  });
+}
+
 test("G3 · suspensões históricas sobrepostas contam uma vez e permitem iniciar restituição sem diária", async (t) => {
   const now = new Date("2026-02-01T12:01:00-03:00");
   t.mock.timers.enable({ apis: ["Date"], now });

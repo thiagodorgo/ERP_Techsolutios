@@ -68,7 +68,7 @@ import {
 
 // Deps compostas (release DEPENDE de impound+yard; jamais o contrário). Só os métodos usados — sem acoplar o resto.
 export type ReleaseImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent" | "reenterProcessAtomic">
-  & Partial<Pick<ImpoundRepository, "listLegalRestrictions">>
+  & Partial<Pick<ImpoundRepository, "listLegalRestrictions" | "listEvents">>
   & Pick<InMemoryImpoundRepository, "openDailySuspension" | "closeDailySuspension">
   & Partial<Pick<InMemoryImpoundRepository, "assertNoOpenYardTransfer">>;
 // B-LEG-M01-06a (E3 espelho): findYardById entra no dep para RE-LER o fuso do pátio na rechecagem do consume.
@@ -177,6 +177,14 @@ export function resolveCarrierFromRows(rows: readonly CarrierRow[], now: Date, t
   }
   const authorized = !isAuthorizationExpired(selected.authorizedUntil, now, timezone);
   return { registered: true, authorized, denial: authorized ? null : "authorization_expired", vehicleId: selected.id, authorizedUntil: selected.authorizedUntil };
+}
+
+// Começo da ausência que não foi registrada na saída: a saída ou, se veio depois, a última diária já lançada, para nada
+// do que já foi cobrado mudar.
+export function untrackedRepairAbsenceStart(exitAt: Date | undefined, lastDailyAt: Date | undefined, returnedAt: Date): Date | undefined {
+  if (!exitAt) return undefined;
+  const startedAt = lastDailyAt && lastDailyAt > exitAt ? lastDailyAt : exitAt;
+  return startedAt < returnedAt ? startedAt : undefined;
 }
 
 export function assertCarrierAuthorized(carrier: CarrierResolution): void {
@@ -881,11 +889,26 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
         actorId: input.actorId,
       },
     });
-    await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt, { reason: REPAIR_DAILY_SUSPENSION });
+    const closed = await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt, { reason: REPAIR_DAILY_SUSPENSION });
+    if (!closed) await this.recordUntrackedRepairAbsence(input);
     const returned: ImpoundRelease = { ...release, status: "RETURNED", updatedBy: input.actorId ?? release.updatedBy, updatedAt: new Date() };
     this.releases[index] = returned;
     await this.closePresentationForReturn?.({ tenantId: input.tenantId, releaseId: input.releaseId, presentedAt: input.occurredAt, actorId: input.actorId });
     return { release: returned, checks: this.checksFor(input.tenantId, release.id) };
+  }
+
+  // Espelha o Prisma: a saída sem intervalo registrado ganha o seu na volta.
+  private async recordUntrackedRepairAbsence(input: ReturnFromRepairInput): Promise<void> {
+    const { tenantId, processId } = input;
+    const exit = (await this.impound.listEvents?.(tenantId, processId) ?? [])
+      .filter(({ type, payload }) => type === "STATUS_CHANGE" && (payload as { to?: unknown }).to === "RELEASED_FOR_REPAIR").at(-1);
+    const { getMemoryChargeRepositoryForTests } = await import("../charging/charge.service.js");
+    const lastDaily = (await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId }))
+      .filter(({ kind }) => kind === "DAILY").sort((a, b) => +a.createdAt - +b.createdAt).at(-1);
+    const startedAt = untrackedRepairAbsenceStart(exit?.occurredAt, lastDaily?.createdAt, input.occurredAt);
+    if (!startedAt) return;
+    await this.impound.openDailySuspension(tenantId, processId, startedAt, REPAIR_DAILY_SUSPENSION);
+    await this.impound.closeDailySuspension(tenantId, processId, input.occurredAt, { reason: REPAIR_DAILY_SUSPENSION });
   }
 
   async revertReleaseAtomic(input: RevertReleaseInput): Promise<ReleaseView> {

@@ -18,7 +18,7 @@ import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user
 import { acceptedCustodyDocuments, custodyDocumentProofSelect, legacyCheckByWhere, storedCustodyDocumentWhere, type StoredCustodyDocument } from "./custody-document-proof.js";
 import { approvalProcessNotFound as processNotFound, documentRequired, releaseDocumentTypeFor, secondPersonRequired } from "./release-approval.js";
 import { syncCustodyDocumentReleaseRequirements } from "./release-document-requirements.prisma.js";
-import { activeAuctionLotError, assertCarrierAuthorized, onlineReversalPendingError, resolveCarrierFromRows, type ReleaseRepository } from "./release.repository.js";
+import { activeAuctionLotError, assertCarrierAuthorized, onlineReversalPendingError, resolveCarrierFromRows, untrackedRepairAbsenceStart, type ReleaseRepository } from "./release.repository.js";
 import { REPAIR_DAILY_SUSPENSION } from "../impound/impound.types.js";
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
 import { ALL_CONTENT, RECIPIENT_GROUP, TRANSPORT_GROUP, assertReleaseFresh, planContentWrite, releaseReplacedError } from "./release-version.js";
@@ -1311,10 +1311,11 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (!release || !ACTIVE_STATUSES.includes(release.status) || release.kind !== "FOR_REPAIR") {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_for_repair_not_active", "No active for-repair release exists for this process.");
     }
-    await this.client.impoundDailySuspension.updateMany({
+    const closed = await this.client.impoundDailySuspension.updateMany({
       where: { tenant_id: input.tenantId, process_id: input.processId, ended_at: null, reason: REPAIR_DAILY_SUSPENSION },
       data: { ended_at: input.occurredAt },
     });
+    if (closed.count === 0) await this.recordUntrackedRepairAbsence(input);
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "ACTIVE_CUSTODY" } });
     await this.appendEventTx(input.tenantId, input.processId, locked, {
       type: "STATUS_CHANGE",
@@ -1337,6 +1338,31 @@ export class PrismaReleaseRepository implements ReleaseRepository {
   }
 
   // ── helpers ─────────────────────────────────────────────────────────────────────────────────────────────────
+  // A saída anterior ao registro da suspensão não tem intervalo: sem ele, a volta cobraria de uma vez os dias fora.
+  private async recordUntrackedRepairAbsence(input: ReturnFromRepairInput): Promise<void> {
+    const exit = await this.client.custodyEvent.findFirst({
+      where: {
+        tenant_id: input.tenantId, process_id: input.processId, type: "STATUS_CHANGE",
+        payload: { path: ["to"], equals: "RELEASED_FOR_REPAIR" },
+      },
+      orderBy: { seq: "desc" },
+      select: { occurred_at: true },
+    });
+    const lastDaily = await this.client.processCharge.findFirst({
+      where: { tenant_id: input.tenantId, process_id: input.processId, kind: "DAILY" },
+      orderBy: { created_at: "desc" },
+      select: { created_at: true },
+    });
+    const startedAt = untrackedRepairAbsenceStart(exit?.occurred_at, lastDaily?.created_at, input.occurredAt);
+    if (!startedAt) return;
+    await this.client.impoundDailySuspension.create({
+      data: {
+        tenant_id: input.tenantId, process_id: input.processId, started_at: startedAt, ended_at: input.occurredAt,
+        reason: REPAIR_DAILY_SUSPENSION,
+      },
+    });
+  }
+
   private async lockProcess(tenantId: string, processId: string): Promise<LockedProcessRow | undefined> {
     const rows = await this.client.$queryRaw<LockedProcessRow[]>`
       SELECT status, yard_id, entered_at, frozen_at, custody_seq_head, custody_hash_head
