@@ -29,15 +29,19 @@ import 'package:erp_techsolutions_mobile/core/evidence/evidence_upload.dart';
 import 'package:erp_techsolutions_mobile/core/location/field_location_api.dart';
 import 'package:erp_techsolutions_mobile/core/location/field_location_service.dart';
 import 'package:erp_techsolutions_mobile/core/location/field_location_store.dart';
+import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
 import 'package:erp_techsolutions_mobile/core/network/auth_interceptor.dart';
 import 'package:erp_techsolutions_mobile/core/network/http_client.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/sync/auto_sync_coordinator.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_action_routing.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_reclaim_service.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_stalled_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_api.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_local_store.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_providers.dart';
@@ -387,6 +391,99 @@ void main() {
     expect(api.uploads, ['repair-action']);
     expect(await blobs.load(blob), isNull);
   });
+
+  group('P-APP-RECEPCAO-TENTATIVA-POR-MINUTO — rascunho bloqueado não acorda '
+      'a passada de um minuto', () {
+    Future<AutoSyncCoordinator> enqueueAndReady(
+      ProviderContainer c,
+      SyncStatus status, {
+      int retryCount = 0,
+    }) async {
+      await c
+          .read(syncQueueRepositoryProvider)
+          .enqueue(
+            SyncAction(
+              clientActionId: 'reception-draft',
+              tenantId: _tenant,
+              userId: _sessionA.user.sub,
+              type: WorkOrderSyncActionTypes.create,
+              payload: const {'local_id': 'wo-local-1', 'title': 'Carro'},
+              status: status,
+              createdAt: DateTime.utc(2026, 12, 29),
+              retryCount: retryCount,
+              lastErrorCode: status == SyncStatus.failed
+                  ? syncUnroutableErrorCode
+                  : null,
+              lastSafeError: status == SyncStatus.failed ? 'bloqueado' : null,
+            ),
+          );
+      return _ready(c);
+    }
+
+    test('ação pendente (reenviável) acorda a passada', () async {
+      final calls = <String>[];
+      final c = _coordinator(
+        calls,
+        live: _sessionA,
+        bootstrap: _bootstrap(ownerKey: _keyOfA),
+      );
+      addTearDown(c.dispose);
+      final coordinator = await enqueueAndReady(c, SyncStatus.pending);
+      await coordinator.syncIfPending(positions: false);
+      expect(calls, contains('reclaim'));
+    });
+
+    test('ação que falhou abaixo do teto ainda acorda a passada', () async {
+      final calls = <String>[];
+      final c = _coordinator(
+        calls,
+        live: _sessionA,
+        bootstrap: _bootstrap(ownerKey: _keyOfA),
+      );
+      addTearDown(c.dispose);
+      final coordinator = await enqueueAndReady(
+        c,
+        SyncStatus.failed,
+        retryCount: kSyncMaxRetry - 1,
+      );
+      await coordinator.syncIfPending(positions: false);
+      expect(calls, contains('reclaim'));
+    });
+
+    test(
+      'rascunho bloqueado de vez (failed no teto) NÃO acorda a passada',
+      () async {
+        final calls = <String>[];
+        final c = _coordinator(
+          calls,
+          live: _sessionA,
+          bootstrap: _bootstrap(ownerKey: _keyOfA),
+        );
+        addTearDown(c.dispose);
+        final coordinator = await enqueueAndReady(
+          c,
+          SyncStatus.failed,
+          retryCount: kSyncMaxRetry,
+        );
+        await coordinator.syncIfPending(positions: false);
+        expect(calls, isEmpty);
+      },
+    );
+
+    test('conflito (espera decisão manual) NÃO acorda a passada', () async {
+      final calls = <String>[];
+      final c = _coordinator(
+        calls,
+        live: _sessionA,
+        bootstrap: _bootstrap(ownerKey: _keyOfA),
+      );
+      addTearDown(c.dispose);
+      final coordinator = await enqueueAndReady(c, SyncStatus.conflict);
+      await coordinator.syncIfPending(positions: false);
+      expect(calls, isEmpty);
+    });
+  });
+
   group('T-b — o cliente fica preso à sessão que o criou', () {
     test('T-b igual: com a chave viva igual à guardada, o pedido SAI, com o '
         'token da sessão', () async {
