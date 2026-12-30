@@ -1611,7 +1611,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       }
       const issues = await tx.legacyImportIssue.findMany({
         where: {
-          tenant_id: tenantId, severity: { in: ["blocking", "review"] }, reason: { startsWith: "m04_" },
+          tenant_id: tenantId, reason: { startsWith: "m04_" },
           OR: selected.map(({ sourceTable, ref }) => ({ source_table: sourceTable, source_key_ref: ref })),
           AND: { OR: [{ import_batch_id: input.importBatchId }, { state: "open" }] },
         },

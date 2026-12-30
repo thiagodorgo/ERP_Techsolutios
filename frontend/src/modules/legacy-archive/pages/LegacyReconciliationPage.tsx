@@ -35,6 +35,8 @@ const REASONS: Readonly<Record<string, string>> = {
   documento_invalido: "O documento informado é inválido",
   conta_bancaria_a_confirmar: "A conta bancária precisa ser confirmada",
   conflito_de_cadastro: "O cadastro encontrado tem dados conflitantes",
+  linha_de_teste: "O registro foi marcado como teste no sistema antigo",
+  credencial_de_gateway: "Foram retirados dados de acesso ao provedor de cobrança",
 };
 
 type ReportRow = {
