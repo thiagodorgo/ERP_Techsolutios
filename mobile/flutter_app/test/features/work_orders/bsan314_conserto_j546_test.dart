@@ -851,29 +851,29 @@ void main() {
     });
   });
 
+  for (final tema in AppThemeMode.values) {
+    testWidgets('localização com letra a 200% no tema ${tema.name}', (t) async {
+      t.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      fixarTela(t, const Size(390, 812));
+      await t.pumpWidget(
+        await guinchoApp(GuinchoCenario.of('rota'), theme: temaDe(tema)),
+      );
+      await t.pumpAndSettle();
+      await t.scrollUntilVisible(
+        find.text('Localização operacional'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      expect(find.text('Sem registro'), findsOneWidget);
+      expect(find.text('Abrir mapa'), findsNothing);
+    });
+  }
+
   if (capturasDir != null) {
     for (final tema in AppThemeMode.values) {
-      testWidgets('localização com letra a 200% no tema ${tema.name}', (
-        t,
-      ) async {
-        t.platformDispatcher.textScaleFactorTestValue = 2;
-        addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
-        fixarTela(t, const Size(390, 812));
-        await t.pumpWidget(
-          await guinchoApp(GuinchoCenario.of('rota'), theme: temaDe(tema)),
-        );
-        await t.pumpAndSettle();
-        await t.scrollUntilVisible(
-          find.text('Localização operacional'),
-          200,
-          scrollable: find.byType(Scrollable).first,
-        );
-        await t.pumpAndSettle();
-        expect(t.takeException(), isNull);
-        expect(find.text('Sem registro'), findsOneWidget);
-        expect(find.text('Abrir mapa'), findsNothing);
-      });
-
       testWidgets('execução do guincho sem mapa no tema ${tema.name}', (
         t,
       ) async {

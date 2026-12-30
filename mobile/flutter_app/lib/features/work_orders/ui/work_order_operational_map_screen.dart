@@ -178,15 +178,24 @@ class _OperationalLocationCardState
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                OverflowBar(
+                  spacing: 8,
+                  overflowSpacing: 8,
+                  alignment: MainAxisAlignment.spaceBetween,
+                  overflowAlignment: OverflowBarAlignment.start,
                   children: [
-                    const Icon(Icons.my_location_outlined),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Localização operacional',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.my_location_outlined),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'Localização operacional',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                      ],
                     ),
                     OperationalStatusChip(
                       label: _labelFor(latest?.syncStatus),
