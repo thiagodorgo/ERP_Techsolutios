@@ -113,9 +113,17 @@ void main() {
           MobileChecklistField(
             id: 'km-do-modelo',
             type: MobileChecklistFieldType.number,
-            label: 'Hodômetro',
+            label: 'Hodômetro (km)',
             required: true,
             order: 0,
+          ),
+          MobileChecklistField(
+            id: 'combustivel-do-modelo',
+            type: MobileChecklistFieldType.singleChoice,
+            label: 'Combustível',
+            required: true,
+            order: 1,
+            options: [MobileChecklistFieldOption(value: '1/4', label: '1/4')],
           ),
         ],
       );
@@ -141,14 +149,15 @@ void main() {
       );
       expect(find.byType(TextFormField), findsOneWidget);
       expect(find.text('Não informado'), findsWidgets);
+      expect(find.byType(ChoiceChip), findsNWidgets(5));
       await t.enterText(find.byType(TextFormField), '58421');
       await t.tap(find.text('1/4'));
       expect(answers.map((answer) => answer.fieldId), [
         'km-do-modelo',
-        'collection-fuel-level',
+        'combustivel-do-modelo',
       ]);
       expect(answers.first.numberValue, 58421);
-      expect(answers.last.choiceValue, 'quarter');
+      expect(answers.last.choiceValue, '1/4');
       expect(t.takeException(), isNull);
     },
   );

@@ -93,10 +93,20 @@ class CollectionInstrumentsCard extends StatelessWidget {
     final usesText =
         odometer?.type == MobileChecklistFieldType.text ||
         odometer?.type == MobileChecklistFieldType.observation;
-    final options = fuel?.options;
-    final choices = options != null && options.isNotEmpty
-        ? options
-        : _fuelOptions;
+    final savedOptions = <String, String>{
+      for (final option
+          in fuel?.options ?? const <MobileChecklistFieldOption>[])
+        option.label.trim().toLowerCase(): option.value,
+    };
+    String choiceValue(MobileChecklistFieldOption option) =>
+        savedOptions[option.label.toLowerCase()] ?? option.value;
+    bool isSelected(MobileChecklistFieldOption option) =>
+        selected != null &&
+        [
+          option.value,
+          option.label,
+          choiceValue(option),
+        ].any((value) => value.toLowerCase() == selected.trim().toLowerCase());
 
     return PsCard(
       padding: const EdgeInsets.all(PsMedidas.espaco12),
@@ -142,26 +152,26 @@ class CollectionInstrumentsCard extends StatelessWidget {
             spacing: PsMedidas.espaco8,
             runSpacing: PsMedidas.espaco8,
             children: [
-              for (final option in choices)
+              for (final option in _fuelOptions)
                 ChoiceChip(
                   label: Text(option.label),
                   labelPadding: const EdgeInsets.symmetric(
                     horizontal: PsMedidas.espaco4,
                   ),
-                  selected: selected == option.value,
+                  selected: isSelected(option),
                   materialTapTargetSize: MaterialTapTargetSize.padded,
                   visualDensity: VisualDensity.standard,
                   onSelected: (checked) => onAnswer(
                     MobileChecklistAnswer(
                       fieldId: fuelId,
-                      choiceValue: checked ? option.value : null,
+                      choiceValue: checked ? choiceValue(option) : null,
                       answeredAt: DateTime.now().toUtc(),
                     ),
                   ),
                 ),
             ],
           ),
-          if (selected == null)
+          if (!_fuelOptions.any(isSelected))
             Padding(
               padding: const EdgeInsets.only(top: PsMedidas.espaco8),
               child: Text(
