@@ -106,6 +106,7 @@ export async function requestPayoutRefundTx(
   }
 
   const held = holds.filter((hold) => hold.status === "DUE" && hold.remaining_cents > 0n);
+  if (held.length > 1) throw refundRequiresReview();
   const credited = allocations.filter((allocation) => allocation.remaining_cents > 0n);
   const availableCents = [...held, ...credited].reduce((sum, part) => sum + part.remaining_cents, 0n);
   if (amountCents <= 0n || amountCents > availableCents) {
@@ -119,14 +120,27 @@ export async function requestPayoutRefundTx(
   if (amountCents < availableCents) {
     if (parts.length === 1) {
       parts[0] = { ...parts[0]!, cents: amountCents };
-    } else if (held.length === 1 && credited.length === 1 && credited[0]!.kind === "RESIDUAL") {
-      const { holdRefundCents, residualRefundCents } = splitRefundBeforePayoutRelease({
-        holdRemainingCents: held[0]!.remaining_cents, residualRemainingCents: credited[0]!.remaining_cents, refundCents: amountCents,
-      });
-      parts[0] = { kind: "hold", holdId: held[0]!.id, cents: holdRefundCents };
-      parts[1] = { kind: "allocation", allocationId: credited[0]!.id, cents: residualRefundCents };
     } else {
-      throw new PayoutError(409, "refund_requires_review", "O estorno parcial destas partes precisa de conferência.");
+      const residuals = allocations.filter((allocation) => allocation.kind === "RESIDUAL");
+      const [residual] = residuals;
+      if (residuals.length !== 1 || !residual || residual.remaining_cents < 0n ||
+          credited.some((part) => part.kind === "RULE" && (!part.rule_version || part.rule_version <= 0))) {
+        throw refundRequiresReview();
+      }
+
+      // Each settled allocation already embodies its historical rule version.
+      // Its currently refundable balance and the locked hold determine the weights.
+      const residualIndex = parts.findIndex((part) => part.kind === "allocation" && part.allocationId === residual.id);
+      if (residualIndex >= 0) parts.splice(residualIndex, 1);
+      let apportioned = 0n;
+      for (const [index, part] of parts.entries()) {
+        const cents = (amountCents * part.cents + availableCents / 2n) / availableCents;
+        parts[index] = { ...part, cents };
+        apportioned += cents;
+      }
+      const closingCents = amountCents - apportioned;
+      if (closingCents < 0n || closingCents > residual.remaining_cents) throw refundRequiresReview();
+      parts.push({ kind: "allocation", allocationId: residual.id, cents: closingCents });
     }
   }
   return createPayoutRefundTx(tx, {
@@ -134,6 +148,10 @@ export async function requestPayoutRefundTx(
     refundRef, reason, target: charge.provider, occurredAt,
     parts: parts.filter((part) => part.cents > 0n),
   });
+}
+
+function refundRequiresReview() {
+  return new PayoutError(409, "refund_requires_review", "O estorno destas partes precisa de conferência.");
 }
 
 /**

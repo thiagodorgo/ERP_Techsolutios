@@ -149,3 +149,72 @@ test("T-13 · pedido de acerto de 92,00 com regra 80% grava 73,60 e 18,40 sem re
   assert.match(writes[0]!.sql, /yard_amount, manager_residual_amount/);
   assert.deepEqual(writes[0]!.params.slice(-3), [9_200n, 7_360n, 1_840n]);
 });
+
+test("T-09 · estorno parcial usa as partes creditadas de versões distintas e fecha na RESIDUAL", async () => {
+  const { tx, writes } = partialRefundFixture([
+    { id: "rule-v2", kind: "RULE", rule_version: 2, status: "SETTLED", remaining_cents: 1000n },
+    { id: "rule-v4", kind: "RULE", rule_version: 4, status: "SETTLED", remaining_cents: 2000n },
+    { id: "manager", kind: "RESIDUAL", rule_version: null, status: "SETTLED", remaining_cents: 700n },
+  ], [{ id: "hold", status: "DUE", remaining_cents: 9300n, release_exists: false }]);
+  const { requestPayoutRefundTx } = await import("../src/modules/payouts/payout-refund.service.js");
+  const result = await requestPayoutRefundTx(tx as never, {
+    tenantId: "org", chargeId: "charge", yardIds: null, occurredAt: new Date(0),
+    amountCents: 6501n, refundRef: "request", reason: "Estorno parcial",
+  });
+  assert.equal(result.totalCents, 6501n);
+  assert.deepEqual(new Map(writes.filter(([, id]) => id !== undefined).map(([, id, cents]) => [id, cents])), new Map([
+    ["hold", 4651n], ["rule-v2", 500n], ["rule-v4", 1000n], ["manager", 350n],
+  ]));
+});
+
+test("T-09 · fechamento negativo, RESIDUAL ausente e duas retenções exigem conferência antes da escrita", async () => {
+  const { requestPayoutRefundTx } = await import("../src/modules/payouts/payout-refund.service.js");
+  const rules = ["first", "second"].map((id, index) => ({
+    id, kind: "RULE", rule_version: index + 1, status: "SETTLED", remaining_cents: 4n,
+  }));
+  const residual = { id: "manager", kind: "RESIDUAL", rule_version: null, status: "SETTLED", remaining_cents: 1n };
+  const hold = { id: "hold", status: "DUE", remaining_cents: 4n, release_exists: false };
+  for (const [allocations, holds] of [
+    [[...rules, residual], [hold]],
+    [rules, [hold]],
+    [[residual], [hold, { ...hold, id: "second-hold" }]],
+  ] as const) {
+    const { tx, writes } = partialRefundFixture(allocations, holds);
+    await assert.rejects(requestPayoutRefundTx(tx as never, {
+      tenantId: "org", chargeId: "charge", yardIds: null, occurredAt: new Date(0),
+      amountCents: 2n, refundRef: "request", reason: "Estorno parcial",
+    }), { reason: "refund_requires_review" });
+    assert.deepEqual(writes, []);
+  }
+});
+
+function partialRefundFixture(
+  allocations: readonly { id: string; kind: string; rule_version: number | null; status: string; remaining_cents: bigint }[],
+  holds: readonly { id: string; status: string; remaining_cents: bigint; release_exists: boolean }[],
+) {
+  const writes: unknown[][] = [];
+  const tx = {
+    async $queryRaw(parts: TemplateStringsArray, ...params: unknown[]) {
+      const sql = parts.join("?");
+      if (sql.includes("FOR UPDATE OF c")) return [{ id: "charge", intent_id: "intent", process_id: "process", provider: "stripe", payment_status: "settled" }];
+      if (sql.includes("FROM payout_refunds") || sql.includes("FROM payout_hold_releases")) return [];
+      if (sql.includes("SELECT id FROM payout_holds")) return holds;
+      if (sql.includes("AS release_exists")) return holds;
+      if (sql.includes("FROM payout_allocations")) return allocations;
+      if (sql.includes("INSERT INTO payout_refunds")) {
+        writes.push(["head"]);
+        return [{ id: "refund" }];
+      }
+      if (sql.includes("FOR UPDATE OF h")) return [{ id: "hold", charge_id: "charge", status: "DUE", remaining_cents: holds[0]!.remaining_cents }];
+      if (sql.includes("UPDATE payout_holds")) return [{ remaining_cents: holds[0]!.remaining_cents - BigInt(params[0] as bigint) }];
+      if (sql.includes("INSERT INTO payout_outbox_events")) return [{ id: "refund-event" }];
+      throw new Error(sql);
+    },
+    async $executeRaw(parts: TemplateStringsArray, ...params: unknown[]) {
+      if (!parts.join("?").includes("INSERT INTO payout_")) throw new Error(parts.join("?"));
+      writes.push(params.slice(1));
+      return 1;
+    },
+  };
+  return { tx, writes };
+}

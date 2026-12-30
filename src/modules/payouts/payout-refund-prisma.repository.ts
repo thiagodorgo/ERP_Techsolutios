@@ -46,8 +46,8 @@ export class PrismaPayoutRefundRepository {
   }
 
   async readLockedAllocations(tenantId: string, chargeId: string) {
-    return this.tx.$queryRaw<Array<{ id: string; kind: string; status: string; remaining_cents: bigint }>>`
-      SELECT a.id, a.kind, a.status,
+    return this.tx.$queryRaw<Array<{ id: string; kind: string; status: string; rule_version: number | null; remaining_cents: bigint }>>`
+      SELECT a.id, a.kind, a.status, a.rule_version,
         ((COALESCE(s.credited_amount, 0) - COALESCE(refunds.amount, 0)) * 100)::bigint AS remaining_cents
       FROM payout_allocations a
       LEFT JOIN payout_settlements s ON s.tenant_id = a.tenant_id AND s.allocation_id = a.id
