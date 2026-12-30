@@ -145,21 +145,45 @@ test("LD1/LD2 · leilão sem lance depois do lote grava DESERTED, retorna ao pá
 
 test("T-LOTE-DESERTO · o resultado sem lance encerra o lote do evento", async () => {
   const ctx = await seedLotted(1, true);
-  assert.ok(ctx.lot);
+  const initialLot = ctx.lot;
+  assert.ok(initialLot);
   await withApp(async (baseUrl) => {
     const response = await call(baseUrl, pathFor(ctx.processId), ctx.tenantId, {
       round_number: 1, custody_seq: ctx.custodySeq,
     });
     assert.equal(response.status, 200);
   });
-  const lot = await ctx.auction.getLotById(ctx.tenantId, ctx.lot.eventId, ctx.lot.id);
+  const lot = await ctx.auction.getLotById(ctx.tenantId, initialLot.eventId, initialLot.id);
   assert.equal(lot?.status, "CANCELLED");
   assert.equal(lot.closeReason, "DESERTED");
   assert.ok(lot.closedAt instanceof Date);
-  assert.equal(await ctx.auction.findActiveLotInEvent(ctx.tenantId, ctx.lot.eventId, { lotId: ctx.lot.id }), undefined);
+  assert.equal(await ctx.auction.findActiveLotInEvent(ctx.tenantId, initialLot.eventId, { lotId: initialLot.id }), undefined);
+  await assert.rejects(
+    () => ctx.events.addLot(ctx.tenantId, initialLot.eventId, ctx.processId, ctx.actorId, "CONSERVED", null),
+    (error: unknown) => (error as { reason?: string }).reason === "lot_already_closed_in_event",
+  );
   const { event } = await ctx.events.create(ctx.tenantId, ctx.actorId, randomUUID(), ctx.eventFields);
   const added = await ctx.events.addLot(ctx.tenantId, event.id, ctx.processId, ctx.actorId, "CONSERVED", null);
   assert.equal(added.created, true);
+});
+
+test("T-LOTE-DESERTO-ANTES · fecha o lote vinculado ao edital quando o processo ainda está elegível", async () => {
+  const ctx = await seedEligible();
+  const events = getMemoryAuctionEventRepositoryForTests();
+  const actorId = randomUUID();
+  const { event } = await events.create(ctx.tenantId, actorId, randomUUID(), {
+    name: "Leilão de teste", branchId: null, auctionOn: new Date("2026-01-10"), edictOn: new Date("2026-01-02"),
+    classification: "CONSERVED", legacyClassificationLabel: null,
+  });
+  const { lot } = await events.addLot(ctx.tenantId, event.id, ctx.processId, actorId, "CONSERVED", null);
+  await ctx.auction.registerEdictAtomic({ ...ctx.base, actorId, eventId: event.id, roundNumber: 1,
+    classification: "CONSERVED", edictReference: "EDITAL-1", publishedAt: new Date("2026-01-02"), businessDays: 15, occurredAt: lot.createdAt });
+  const result = await ctx.auction.recordAttemptAtomic({
+    ...ctx.base, actorId, roundNumber: 1, expectedFrom: "AUCTION_ELIGIBLE", occurredAt: lot.createdAt,
+  });
+  assert.equal(result.attempt.outcome, "DESERTED");
+  assert.equal((await ctx.auction.getLotById(ctx.tenantId, event.id, lot.id))?.closeReason, "DESERTED");
+  assert.equal(await events.hasActiveLot(ctx.tenantId, ctx.processId), false);
 });
 
 test("T-RETIRADA-MEMORIA · se a transição recusa, a suspensão e o lote continuam abertos", async (t) => {

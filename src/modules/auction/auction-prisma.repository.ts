@@ -2349,8 +2349,15 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
       if (await new PrismaAuctionRepository(tx).areDebtsSettled(tenantId, processId)) {
         throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", "Process debts are already settled.");
       }
-      const existing = await tx.auctionLot.findFirst({ where: { tenant_id: tenantId, event_id: eventId, process_id: processId, status: "PLANNED", withdrawn_at: null } });
-      if (existing) return { lot: lotFromDb(existing), created: false };
+      const existing = await tx.auctionLot.findFirst({
+        where: { tenant_id: tenantId, event_id: eventId, process_id: processId,
+          OR: [{ status: "PLANNED", withdrawn_at: null }, { closed_at: { not: null } }] },
+        orderBy: [{ status: "desc" }, { created_at: "desc" }],
+      });
+      if (existing?.status === "PLANNED") return { lot: lotFromDb(existing), created: false };
+      if (existing) {
+        throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_closed_in_event", "Process already has a closed lot in this event.");
+      }
       const other = await tx.auctionLot.findFirst({ where: { tenant_id: tenantId, process_id: processId, status: "PLANNED", withdrawn_at: null } });
       if (other) throw new AuctionError(409, "AUCTION_CONFLICT", "process_already_lotted", "Process already has an active lot.");
       requireNewAuctionLotClassification([processId], { classification, legacyLabel });
@@ -2572,7 +2579,7 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
       const base: AuctionEventListQuery = { search: "", sort: "auction_on", order: "asc", offset: 0, limit: Number.MAX_SAFE_INTEGER, includeCancelled: false, today: query.today };
       const eventScope = auctionEventScopeWhere(scope.events);
-      const lotScope = { status: "PLANNED", withdrawn_at: null, ...auctionLotScopeWhere(tenantId, scope.processes) };
+      const lotScope = { OR: [{ status: "PLANNED" }, { close_reason: "DESERTED" }], withdrawn_at: null, ...auctionLotScopeWhere(tenantId, scope.processes) };
       const whereFor = (extra: Partial<AuctionEventListQuery>) => ({
         AND: [buildAuctionEventWhere(tenantId, { ...base, ...extra }), eventScope],
       });

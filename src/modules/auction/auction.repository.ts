@@ -358,6 +358,9 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     await this.assertTransferClear(tenantId, processId);
     const existing = this.lots.find((row) => row.tenantId === tenantId && row.eventId === eventId && row.processId === processId && row.status === "PLANNED" && !row.withdrawnAt);
     if (existing) return { lot: existing, created: false };
+    if (this.lots.some((row) => row.tenantId === tenantId && row.eventId === eventId && row.processId === processId && row.closedAt)) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_closed_in_event", "Process already has a closed lot in this event.");
+    }
     if (this.lots.some((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED" && !row.withdrawnAt)) throw new AuctionError(409, "AUCTION_CONFLICT", "process_already_lotted", "Process already has an active lot.");
     requireNewAuctionLotClassification([processId], { classification, legacyLabel });
     const now = new Date();
@@ -473,7 +476,7 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
       const withdrawn = this.lots.some((r) => r.tenantId === tenantId && r.eventId === eventId
         && r.processId === pid && Boolean(r.withdrawnAt || r.closedAt));
       if (withdrawn) {
-        throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_closed_in_event", `Process ${pid} has a withdrawn lot in this event.`);
+        throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_closed_in_event", `Process ${pid} has a closed lot in this event.`);
       }
       const other = this.lots.find((r) => r.tenantId === tenantId && r.processId === pid && r.status === "PLANNED" && !r.withdrawnAt);
       if (other) throw new AuctionError(409, "AUCTION_CONFLICT", "process_already_lotted", `Process ${pid} already has an active lot.`);
@@ -561,7 +564,9 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     const eventIsVisible = (row: AuctionEventRecord) => canReadBranchResource(scope.events, row.branchId);
     const lotCounts = new Map<string, number>();
     for (const lot of await this.visibleLots(tenantId, undefined, scope.processes)) {
-      if (lot.status === "PLANNED" && !lot.withdrawnAt) lotCounts.set(lot.eventId, (lotCounts.get(lot.eventId) ?? 0) + 1);
+      if ((lot.status === "PLANNED" || lot.closeReason === "DESERTED") && !lot.withdrawnAt) {
+        lotCounts.set(lot.eventId, (lotCounts.get(lot.eventId) ?? 0) + 1);
+      }
     }
     const countLots = (id: string) => lotCounts.get(id) ?? 0;
     const countRows = (extra: Partial<AuctionEventListQuery>) =>
