@@ -572,10 +572,9 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           scope: { tenantId, processId: scoped.processId },
         });
         if (!resolved) return undefined;
-        await assertIssueMunicipality(scoped.nationalMunicipality, resolved);
-        if (!write) return undefined;
-
         const provider = await this.resolveReservationProvider(tx, tenantId, yard.id);
+        if (!provider) await assertIssueMunicipality(scoped.nationalMunicipality, resolved);
+        if (!write) return undefined;
         const documents = await tx.fiscalDocument.findMany({
           where: { tenant_id: tenantId, charge_id: scoped.chargeId, document_type: FISCAL_DOCUMENT_TYPE },
           select: { id: true, status: true, created_at: true, archived_at: true },
