@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { DenseTable } from "../../../../components/dense-list";
 import { DetailProp, KpiStatCard, StaleDataBanner, StatusPill, FilterChip } from "../../../../components/patterns";
 import { EmptyState, Modal, Skeleton } from "../../../../components/ui";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useFinanceApiContext } from "../../accounts/useFinancialAccounts";
 import { useServerRead } from "../../useServerRead";
@@ -32,9 +33,10 @@ function CteStatusPill({ row }: { readonly row: CteRow }) {
 
 export function CteProcessPanel({ processId, yardId }: { readonly processId: string; readonly yardId: string | null }) {
   const { context, ready } = useFinanceApiContext();
+  const { session } = useAuth();
   const { can } = usePermissions();
   if (!can(FISCAL_READ_PERMISSION)) return null;
-  const scope = JSON.stringify([context.tenantId, processId, yardId]);
+  const scope = JSON.stringify([session?.user.id, context.tenantId, context.branchId, context.role, context.permissions, processId, yardId]);
   return <CteProcessContent key={scope} scope={scope} processId={processId} context={context} ready={ready}
     canCancel={can("fiscal_documents:cancel")} />;
 }
