@@ -12,6 +12,7 @@ import { parseNotificationEdictMonth } from "../impound/impound.notification-edi
 import { NotificationEdictController, type NotificationEdictServiceResolver } from "./notification-edict.controller.js";
 import { ProcessReportController, type ProcessReportServiceResolver } from "./report.process.controller.js";
 import { assertProcessSheetRead } from "./report.process-sheet.access.js";
+import type { ProcessSheetReport } from "./report.process-sheet.js";
 import { ReportController, type ReportServiceResolver } from "./report.controller.js";
 import { ReleaseQueueReport } from "./report.release-queue.js";
 import { parseJobId } from "./report.validators.js";
@@ -42,6 +43,7 @@ const processMovementExportAccess: RequestHandler = (request, response, next) =>
 };
 
 type ReportRouterOptions = {
+  readonly processSheet?: ProcessSheetReport;
   readonly resolveAuthorization?: PersistentAuthorizationResolver;
   readonly resolveCoreSaasService?: typeof createCoreSaasService;
   readonly resolvePaymentReceiptService?: PaymentReceiptServiceResolver;
@@ -57,10 +59,11 @@ export function createReportRouter(
     resolveAuthorization,
     resolveCoreSaasService = createCoreSaasService,
     resolvePaymentReceiptService,
+    processSheet,
   }: ReportRouterOptions = {},
 ): Router {
   const router = Router();
-  const controller = new ProcessReportController(resolveProcessService);
+  const controller = new ProcessReportController(resolveProcessService, processSheet);
   const reportController = new ReportController(resolveService);
   const releaseQueue = new ReleaseQueueReport(undefined, resolveService);
   const edictController = new NotificationEdictController(resolveEdictService);

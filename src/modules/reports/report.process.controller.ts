@@ -8,8 +8,10 @@ import { ProcessSheetReport } from "./report.process-sheet.js";
 export type ProcessReportServiceResolver = () => Promise<ProcessReportService>;
 
 export class ProcessReportController {
-  private readonly sheet = new ProcessSheetReport();
-  constructor(private readonly resolveService: ProcessReportServiceResolver = createDefaultProcessReportService) {}
+  constructor(
+    private readonly resolveService: ProcessReportServiceResolver = createDefaultProcessReportService,
+    private readonly sheet = new ProcessSheetReport(),
+  ) {}
 
   async processMovements(request: Request) {
     const service = await this.resolveService();

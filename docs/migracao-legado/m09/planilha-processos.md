@@ -26,3 +26,5 @@ A regressão também abre o XLSX gerado e confere o DF-e na coluna N como texto,
 Mapa de processo sem original histórico correspondente também recusa a geração. A consulta mantém o mapa por LEFT JOIN e verifica a presença da chave histórica antes de interpretar o número nulo. Isso distingue fonte ausente de original presente sem DF-e, sem outra tabela ou acesso T13.
 
 A regra de exportação é conferida percorrendo todos os papéis de `ROLE_PERMISSIONS`: super_admin, tenant_admin, manager, platform_admin e os sete perfis principais legados. Os demais recebem 403 na geração e no download de job pronto, e não veem Gerar Excel. As chaves obrigatórias são revalidadas nas duas portas; a leitura da lista e a concessão fiscal do DF-e permanecem independentes.
+
+O teste HTTP da fila usa o roteador, o controlador, o gerador e o armazenamento de jobs reais em memória, com execução controlada sem espera temporal. Confere 202 enquanto pendente, 200 com as 14 colunas após o preparo e 403 no download de um job existente para todos os papéis sem a concessão. A composição aceita uma instância de `ProcessSheetReport`, mantendo a instância padrão quando omitida.
