@@ -1,3 +1,5 @@
+import { formatCents } from "../reports/billing/billing.money.js";
+import { calculateStripeGrossUp, type StripeGrossUpInput } from "../subscription-billing/providers/provider-tariff.service.js";
 import { allocatePayoutCents, percentageToScaled } from "./payout.service.js";
 import { PayoutError } from "./payout.types.js";
 import type { PayoutAllocation, PayoutCalculationInput, PayoutHold, PayoutPlan } from "./payout-allocation.types.js";
@@ -10,7 +12,9 @@ function payoutInvalid(reason: string): PayoutError {
 function roundHalfUp(cents: bigint, rate: bigint): bigint {
   return (cents * rate + HUNDRED_PERCENT / 2n) / HUNDRED_PERCENT;
 }
-function amounts(input: PayoutCalculationInput) {
+type AmountInputs = Pick<PayoutCalculationInput, "serviceDueCents" | "gatewayFeeCents" | "invoiceRate" | "municipalRate" | "platformMarginRate">;
+
+function amounts(input: AmountInputs) {
   const { serviceDueCents, gatewayFeeCents } = input;
   if (typeof serviceDueCents !== "bigint" || typeof gatewayFeeCents !== "bigint" || serviceDueCents < 0n || gatewayFeeCents < 0n) {
     throw payoutInvalid("invalid_amount");
@@ -26,6 +30,34 @@ function amounts(input: PayoutCalculationInput) {
   if (distributableBaseCents < 0) throw payoutInvalid("negative_base");
   return { serviceDueCents, gatewayFeeCents, invoiceTaxCents, municipalTaxCents, platformMarginCents, grossCents, distributableBaseCents };
 }
+/** Illustrative Pix calculation over the effective rule and configured tariff, without a payment. */
+export function calculateYardPayoutExample(
+  rates: Pick<AmountInputs, "invoiceRate" | "municipalRate" | "platformMarginRate">,
+  tariff: Pick<StripeGrossUpInput, "fixedFeeCents" | "percentageRateMicros">,
+  yardPercentage: string,
+) {
+  const serviceDueCents = 10_000n;
+  const platformMarginCents = roundHalfUp(serviceDueCents, percentageToScaled(rates.platformMarginRate));
+  const { providerFeeCents } = calculateStripeGrossUp({
+    ...tariff,
+    serviceDueCents: Number(serviceDueCents),
+    platformMarginCents: Number(platformMarginCents),
+  });
+  const plan = amounts({ ...rates, serviceDueCents, gatewayFeeCents: BigInt(providerFeeCents) });
+  return {
+    paymentMethod: "pix" as const,
+    serviceDue: formatCents(serviceDueCents),
+    gatewayFee: formatCents(plan.gatewayFeeCents),
+    invoiceTax: formatCents(plan.invoiceTaxCents),
+    municipalTax: formatCents(plan.municipalTaxCents),
+    distributableBase: formatCents(plan.distributableBaseCents),
+    platformMargin: formatCents(plan.platformMarginCents),
+    gross: formatCents(plan.grossCents),
+    yardPercentage,
+    yardAmount: formatCents(roundHalfUp(plan.distributableBaseCents, percentageToScaled(yardPercentage))),
+  };
+}
+
 function hold(dueRecipientId: string | null, cents: bigint, reason: PayoutHold["reason"]): PayoutHold {
   return { dueRecipientId, amountCents: cents, remainingCents: cents, reason, status: "DUE" };
 }
