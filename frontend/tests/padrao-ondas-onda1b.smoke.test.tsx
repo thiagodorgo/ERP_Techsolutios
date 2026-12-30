@@ -307,3 +307,20 @@ test("profissionais: código do usuário só no detalhe sem nome; número da hab
   assert.equal(leitura.botao("Editar"), undefined);
   await leitura.fechar();
 });
+
+test("sidebar das ondas: profissionais abre o resultado sem campo próprio", async () => {
+  const { act } = await import("react");
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const tela = await montar("profissionais");
+  try {
+    assert.equal(tela.all((el) => el.localName === "input" && (el.getAttribute("placeholder") ?? "").startsWith("Buscar")).length, 0);
+    const found = await findPaletteItems("Beta");
+    assert.deepEqual(found.map((item) => item.id), ["op-2"]);
+    await act(async () => found[0]!.open());
+    assert.equal(tela.rows().find((row) => row.getAttribute("data-row-key") === "op-2")?.getAttribute("aria-expanded"), "true");
+    assert.ok(tela.byClass("pat-filtro-chip").length > 0);
+  } finally { await tela.fechar(); }
+  const denied = await montar("profissionais", { permissions: [] });
+  try { assert.deepEqual(await findPaletteItems("Beta"), []); }
+  finally { await denied.fechar(); }
+});

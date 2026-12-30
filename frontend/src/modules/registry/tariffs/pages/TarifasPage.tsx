@@ -2,10 +2,11 @@ import { CircleCheck, CircleOff, Pencil, Plus, Tags, TriangleAlert } from "lucid
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Button, Card, Chip, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -197,6 +198,18 @@ export function TarifasPage() {
     [pendingOnly],
   );
   const dense = useDenseList<TariffItem>({ items, columns, filter: denseFilter, defaultSort: { key: "unitPrice", dir: "asc" } });
+
+  // A busca da sidebar usa a mesma janela, ordenação e filtros da lista; a escolha abre o detalhe.
+  const { firstSearchPage, setSearch } = dense;
+  const findInSidebar = useCallback((search: string) => firstSearchPage(search).map((item) => ({
+    id: item.id,
+    label: [(item.serviceCatalogId ? references.serviceLabelById.get(item.serviceCatalogId) : "Todos os serviços") ?? "Serviço sem descrição", formatUnitPrice(item.unitPrice, item.currency), item.origin].filter(Boolean).join(" · "),
+    open: () => {
+      setSearch(search);
+      setExpandedId(item.id);
+    },
+  })), [firstSearchPage, setSearch, references.serviceLabelById]);
+  usePaletteSource(can("tariffs:read") && !refused && source === "api" && !loading ? findInSidebar : null);
   const visibleColumns = narrow ? columns.filter((column) => !SECONDARY_COLUMNS.has(column.key)) : columns;
 
   // O cartão conta o que aparece ao clicar nele: mesma busca e mesma tabela.
@@ -227,7 +240,6 @@ export function TarifasPage() {
       actions={
         refused ? undefined : (
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, origem, moeda ou regra…" />
             {canCreate ? (
               <Button type="button" onClick={openCreate}>
                 <Plus size={16} aria-hidden /> Nova tarifa
@@ -286,6 +298,7 @@ export function TarifasPage() {
         }
       >
         <FilterChip label={cardFilter === "all" ? null : CARD_FILTER_LABEL[cardFilter]} onClear={() => applyCardFilter("all")} />
+      <FilterChip label={dense.search.trim() ? `Busca: ${dense.search.trim()}` : null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
 
         <div style={filterRowStyle}>
           <span style={filterLabelStyle}>Tabela de Valores</span>

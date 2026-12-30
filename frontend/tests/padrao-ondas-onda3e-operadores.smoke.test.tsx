@@ -112,3 +112,47 @@ test("operadores: vazio, erro e sem acesso à localização em painel de estado"
   assert.equal(negado.byClass("pat-kpi").length, 0);
   await negado.fechar();
 });
+
+test("sidebar das ondas: operadores abre o resultado sem campo próprio", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const tela = await montar();
+  try {
+    assert.equal(elements(doc.body, (el) => el.localName === "input" && el.getAttribute("type") === "search").length, 0);
+    const found = await findPaletteItems("Pessoa de Campo 2");
+    assert.equal(found.length, 1);
+    await act(async () => found[0]!.open());
+    assert.equal(tela.rows().length, 1);
+    assert.ok(tela.byClass("pat-ab-detail-row")[0]?.textContent.includes("Pessoa de Campo 2"));
+    assert.ok(tela.byClass("pat-filtro-chip").length > 0);
+  } finally { await tela.fechar(); }
+  const denied = await montar({ permissions: [] });
+  try { assert.deepEqual(await findPaletteItems("Pessoa de Campo 2"), []); }
+  finally { await denied.fechar(); }
+});
+
+test("operadores: cartões, gráfico e lista nessa ordem; barra filtra e segundo clique limpa", async () => {
+  const tela = await montar();
+  try {
+    const groups = elements(doc.body, (el) => /\bpat-kpi-row\b/.test(el.getAttribute("class") ?? "") || el.getAttribute("aria-label") === "Quantidade de operadores por situação" || el.getAttribute("class") === "pat-ab-table");
+    assert.deepEqual(groups.map((el) => el.localName === "table" ? "lista" : el.getAttribute("aria-label") ? "gráfico" : "cartões"), ["cartões", "gráfico", "lista"]);
+    const bars = elements(doc.body, (el) => el.localName === "button" && el.getAttribute("data-alvo") === "engaged");
+    assert.equal(bars.length, 1);
+    await tela.clicar(bars[0]);
+    assert.equal(tela.rows().length, 1);
+    assert.equal(bars[0]!.getAttribute("aria-pressed"), "true");
+    assert.ok(tela.byClass("pat-filtro-chip").length > 0);
+    await tela.clicar(bars[0]);
+    assert.equal(tela.rows().length, 3);
+    assert.equal(bars[0]!.getAttribute("aria-pressed"), "false");
+  } finally { await tela.fechar(); }
+});
+
+test("operadores: sem leitura das posições esconde dados e exportação", async () => {
+  const tela = await montar({ permissions: ["field_dispatch:read"] });
+  try {
+    assert.equal(tela.state("forbidden"), 1);
+    assert.equal(tela.rows().length, 0);
+    assert.equal(tela.botao("Exportar CSV"), undefined);
+    assert.equal(elements(doc.body, (el) => el.getAttribute("aria-label") === "Quantidade de operadores por situação").length, 0);
+  } finally { await tela.fechar(); }
+});

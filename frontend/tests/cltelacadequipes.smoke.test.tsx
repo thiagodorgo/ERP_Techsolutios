@@ -379,6 +379,7 @@ for (const [nome, botao] of [["equipes", "Desativar"], ["financeiras", "Inativar
 }
 
 for (const [nome, query, id] of [
+  ["tipos", "Moto urbana", "tv-2"],
   ["financeiras", "Banco Dois", "bk-2"],
   ["equipes", "Equipe Gama", "eq-3"],
   ["filiais", "NRT", "fi-2"],

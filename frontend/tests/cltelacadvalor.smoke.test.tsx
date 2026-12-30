@@ -308,3 +308,23 @@ test("tela estreita: saem as colunas secundárias e o valor fica", async () => {
     win.matchMedia = previous;
   }
 });
+
+for (const [screen, query, id] of [["tables", "Tabela Beta", "tab-2"], ["tariffs", "Origem sintética", "tar-2"], ["quotes", "ABC1D23", "orc-2"]] as const) {
+  test("sidebar das ondas: " + screen + " abre o resultado sem campo próprio", async () => {
+    const { act } = await import("react");
+    const { findPaletteItems } = await import("../src/components/command-palette/sources");
+    const tela = await montar(screen);
+    try {
+      assert.equal(tela.all((el) => el.localName === "input" && (el.getAttribute("placeholder") ?? "").startsWith("Buscar")).length, 0);
+      const found = await findPaletteItems(query);
+      const target = found.find((item) => item.id === id);
+      assert.ok(target, "a busca lateral encontra a linha");
+      await act(async () => target.open());
+      assert.equal(tela.row(id)?.getAttribute("aria-expanded"), "true");
+      assert.ok(tela.byClass("pat-filtro-chip").length > 0);
+    } finally { await tela.fechar(); }
+    const denied = await montar(screen, { permissions: [] });
+    try { assert.deepEqual(await findPaletteItems(query), []); }
+    finally { await denied.fechar(); }
+  });
+}

@@ -411,3 +411,27 @@ for (const { screen, prefix, other, value } of EDITS) {
     }
   });
 }
+
+// D-BUSCA-PADRAO: a busca do cadastro usa a barra lateral e abre a linha encontrada.
+for (const screen of SCREENS) {
+  test("sidebar das ondas: " + screen.label + " encontra e abre sem busca própria", async () => {
+    const { findPaletteItems } = await import("../src/components/command-palette/sources");
+    const view = await mount(screen);
+    try {
+      assert.equal(elements(view.container, (el) => el.localName === "input" && (el.getAttribute("type") === "search" || (el.getAttribute("placeholder") ?? "").startsWith("Buscar"))).length, 0);
+      const target = screen.data[screen.data.length - 1]!;
+      const found = await findPaletteItems(target.name);
+      assert.equal(found.length, 1, "a busca da sidebar encontra o cadastro carregado");
+      assert.equal(found[0]!.id, target.id);
+      await act(async () => found[0]!.open());
+      await settle();
+      assert.equal(rows(view.container).length, 1);
+      assert.ok(text(details(view.container)[0]!).includes(target.name), "a escolha abre o detalhe certo");
+      assert.ok(text(view.container).includes("Filtro:"), "o recorte da busca fica visível e removível");
+    } finally { await view.unmount(); }
+    assert.deepEqual(await findPaletteItems(screen.data[0]!.name), [], "sair da tela retira a fonte");
+    const denied = await mount(screen, { permissions: [] });
+    try { assert.deepEqual(await findPaletteItems(screen.data[0]!.name), []); }
+    finally { await denied.unmount(); }
+  });
+}
