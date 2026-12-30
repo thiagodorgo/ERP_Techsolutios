@@ -51,4 +51,3 @@ test("Perfis de acesso usa os dois indicadores de leitura agregada", () => {
   const unavailable = renderToStaticMarkup(<AccessProfilesView model={{ ...model, state: { ...model.state, usage: undefined } }} />);
   assert.equal((unavailable.match(/data-row-key=/g) ?? []).length, 2, "a ausência da leitura desliga o filtro anterior");
 });
-

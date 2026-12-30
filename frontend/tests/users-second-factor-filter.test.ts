@@ -13,4 +13,3 @@ test("O filtro Sem segundo fator deixa de fora a situação desconhecida", () =>
   assert.deepEqual(items.filter((user) => adapter.matchesSecondFactorFilter(user, true)).map(({ id }) => id), ["pendente"]);
   assert.deepEqual(items.filter((user) => adapter.matchesSecondFactorFilter(user, false)).map(({ id }) => id), ["ativo", "pendente", "desconhecido"]);
 });
-

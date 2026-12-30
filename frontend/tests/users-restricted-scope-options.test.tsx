@@ -33,4 +33,3 @@ test("O editor restrito oferece só os vínculos que a sessão pode conceder", (
   assert.match(create, /Pátio Central/);
   assert.doesNotMatch(create, /Filial Central|Equipe Central|Órgão Regional/);
 });
-

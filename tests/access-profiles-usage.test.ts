@@ -51,4 +51,3 @@ test("Perfis de acesso recebe ajustes ativos e classificações do acervo", asyn
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
-

@@ -42,4 +42,3 @@ test("Usuários informa a situação do segundo fator para quem pode gerir", asy
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
-
