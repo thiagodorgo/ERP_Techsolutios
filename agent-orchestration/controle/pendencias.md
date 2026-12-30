@@ -3433,6 +3433,11 @@ foram exigidas por junta-5 unânime (Ω5P PR-17b) — o achado Ω6R não as igno
 enquanto o pipeline dividir processo com o ERP**.
 
 **Bloqueia:** feature no portal do proprietário e mudanças transversais do cliente web de dados.
+- **dono:** B-O6R-10 (entrega eportao-2812)
+- **CA-X4-10-POLL:** `frontend/tests/d1nrefreshsemfila.test.tsx` (T-RF-1/2) cobre uma recarga periódica por vez, reinstalação do timer e retomada após sucesso ou falha. M-RF-1 retira a guarda de pendência.
+- **CA-X4-10-ORDEM:** o mesmo arquivo (T-RF-ABORT/ORDEM) cobre sinal nas quatro leituras, cancelamento por filtro, contexto e desmontagem, e chegada tardia de resposta ou erro. M-RF-ORDEM retira a guarda de publicação.
+- **CA-X4-10-FOTO:** `tests/owner-portal-photo-worker.test.ts` (T-OP-FOTO e T-OP-FOTO-NASCE) cobre o filho compilável com `npm run build`, prazo, vaga em `close`, falha ao nascer e a foto reduzida. M-OP-FOTO e os controles de `exit` e ambiente exercitam a vida do filho. `tests/owner-portal-photos.test.ts` preserva a regressão da resposta pública.
+- **Aceite no GitHub:** o passo `Verify isolated owner photos and measure API under photo load` do job `docker` usa a imagem `erp-techsolutions-api:ci-smoke`, confere a foto de `dist/` e publica p99 e pico de RSS do pai mais filhos com e sem três imagens de 40 milhões de pixels. O montador registra a saída do passo e os testes nominais verdes antes de mudar o status.
 - status: ABERTA — 2 P1.
 
 ## P-O6R-B11 (2026-08-14) — `fix/mobile-work-order-contracts` — Ω6R-QUA-004, QUA-005 (2 P1) — **BLOQUEIA mobile (PR-08)**
