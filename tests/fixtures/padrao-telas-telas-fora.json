@@ -390,8 +390,8 @@
     "/work-orders": 133,
     "/work-orders/new": 16,
     "/work-orders/:workOrderId": 131,
-    "/notifications": 8,
-    "/controle/notificacoes": 11
+    "/notifications": 1,
+    "/controle/notificacoes": 1
   },
   "biblioteca": []
 }

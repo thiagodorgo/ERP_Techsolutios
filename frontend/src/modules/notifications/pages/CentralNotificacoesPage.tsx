@@ -1,5 +1,4 @@
 import { Ban, CalendarClock, List, Plus, Send, Trash2 } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ProportionBars } from "../../../components/charts/ProportionBars";
@@ -46,9 +45,6 @@ const STATUS_FILTER_OPTIONS: readonly { readonly value: CentralScheduledNotifica
 
 const NOOP_SORT = () => {};
 
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const actionsStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
-const titleRowStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-8)" };
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
 // Teto do servidor por consulta.
@@ -122,7 +118,7 @@ export function CentralNotificacoesView({
       header: "Título",
       width: "23%",
       render: (item) => (
-        <span style={titleRowStyle}>
+        <span className="pat-tag-label">
           <strong>{item.title || "—"}</strong>
           {item.mine ? <Chip tone="info">Você</Chip> : null}
         </span>
@@ -188,7 +184,7 @@ export function CentralNotificacoesView({
   );
 
   const filters = (
-    <div style={actionsStyle}>
+    <div className="pat-fuel-filter-row">
       <Select
         label="Situação"
         value={statusFilter}
@@ -287,7 +283,7 @@ export function CentralNotificacoesView({
         title="Notificações agendadas"
         action={
           noData ? undefined : (
-            <span style={countStyle}>
+            <span className="pat-vehicles-count">
               {visible.length} notificação(ões){truncated ? ` · nos primeiros ${items.length}` : ""}
               {isRefreshing ? " · atualizando…" : ""}
             </span>

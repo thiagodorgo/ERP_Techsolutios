@@ -26,38 +26,11 @@ import type {
 // Modal com SEÇÕES tituladas (Quando · Conteúdo · Destinatários). §2.8: picker só nome/id. Feedback inline por
 // Alert (o design system não tem toast).
 
-const sectionStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-10)" };
-const sectionTitleStyle: CSSProperties = {
-  fontSize: "var(--text-xs)",
-  fontWeight: 700,
-  textTransform: "uppercase",
-  letterSpacing: "0.04em",
-  color: "var(--text-secondary)",
-  margin: 0,
-  display: "flex",
-  alignItems: "center",
-  gap: "var(--space-6)",
-};
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "var(--space-12)" };
-const formStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-16)", padding: "var(--space-4) 0" };
-const hintStyle: CSSProperties = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", margin: 0 };
-const pickerStyle: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: "var(--space-8)",
-  maxHeight: "220px",
-  overflowY: "auto",
-  border: "1px solid var(--border-subtle)",
-  borderRadius: "var(--radius-8)",
-  padding: "var(--space-12)",
-  background: "var(--surface-panel)",
-};
-const actionsStyle: CSSProperties = { display: "flex", gap: "var(--space-8)", justifyContent: "flex-end", flexWrap: "wrap" };
 const textareaStyle: CSSProperties = { resize: "vertical", minHeight: "84px" };
 
 function SectionTitle({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
-    <h3 style={sectionTitleStyle}>
+    <h3 className="pat-notifications-section-title">
       {icon}
       {children}
     </h3>
@@ -116,7 +89,7 @@ export function CreateNotificationForm({
 
   return (
     <form
-      style={formStyle}
+      className="pat-notifications-form"
       onSubmit={(event) => {
         event.preventDefault();
         onSubmit();
@@ -134,9 +107,9 @@ export function CreateNotificationForm({
       ) : null}
 
       {/* Seção 1 — Quando */}
-      <section style={sectionStyle}>
+      <section className="pat-notifications-section">
         <SectionTitle icon={<CalendarClock size={14} aria-hidden />}>Quando</SectionTitle>
-        <div style={gridStyle}>
+        <div className="pat-damages-field-grid">
           <Input
             label="Data e Hora *"
             type="datetime-local"
@@ -151,11 +124,11 @@ export function CreateNotificationForm({
             ))}
           </Select>
         </div>
-        <p style={hintStyle}>A antecedência gera um lembrete antes da data e hora escolhidas.</p>
+        <p className="pat-notifications-hint">A antecedência gera um lembrete antes da data e hora escolhidas.</p>
       </section>
 
       {/* Seção 2 — Conteúdo */}
-      <section style={sectionStyle}>
+      <section className="pat-notifications-section">
         <SectionTitle icon={<Send size={14} aria-hidden />}>Conteúdo</SectionTitle>
         <label className="ui-field">
           <span>Título *</span>
@@ -182,7 +155,7 @@ export function CreateNotificationForm({
       </section>
 
       {/* Seção 3 — Destinatários */}
-      <section style={sectionStyle}>
+      <section className="pat-notifications-section">
         <SectionTitle icon={<Users size={14} aria-hidden />}>Destinatários</SectionTitle>
         <Select
           label="Tipo *"
@@ -197,7 +170,7 @@ export function CreateNotificationForm({
         </Select>
 
         {visibility === "custom" ? (
-          <div style={pickerStyle} role="group" aria-label="Selecionar destinatários">
+          <div className="pat-notifications-picker" role="group" aria-label="Selecionar destinatários">
             {recipientsUnavailable ? (
               <Alert title="Destinatários indisponíveis" tone="warning">
                 Não foi possível carregar os usuários da organização agora. Tente novamente mais tarde.
@@ -218,10 +191,10 @@ export function CreateNotificationForm({
             )}
           </div>
         ) : null}
-        {selectedHint ? <p style={hintStyle}>{selectedHint}</p> : null}
+        {selectedHint ? <p className="pat-notifications-hint">{selectedHint}</p> : null}
       </section>
 
-      <div style={actionsStyle}>
+      <div className="pat-notifications-actions">
         <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
           Cancelar
         </Button>
