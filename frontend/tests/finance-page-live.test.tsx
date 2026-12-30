@@ -301,7 +301,7 @@ console.error = (...args: unknown[]) => {
 
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter, useLocation } = await import("react-router-dom");
+const { MemoryRouter, Outlet, Route, Routes, useLocation } = await import("react-router-dom");
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
 const { useFinancialTitles } = await import("../src/modules/finance/titles/useFinancialTitles");
 const { useEntriesAggregate } = await import("../src/modules/finance/entries/useEntriesAggregate");
@@ -613,7 +613,9 @@ function LocationProbe({ children }: { readonly children?: React.ReactNode }) {
   return location.pathname.startsWith("/relatorios") ? null : h(React.Fragment, null, children);
 }
 
-async function mount(options: { permissions?: readonly string[]; role?: string; url?: string; override?: Override; guard?: boolean; appearance?: "A" | "B" | "C"; sameTenant?: boolean } = {}) {
+const FINANCIAL_REPORT_PATH = "/relatorios/financeiro";
+
+async function mount(options: { permissions?: readonly string[]; role?: string; url?: string; override?: Override; guard?: boolean; appearance?: "A" | "B" | "C"; sameTenant?: boolean; reportMenu?: "visible" } = {}) {
   seed(options.permissions ?? FINANCE, options.role);
   // O menu só é pedido quando a sessão é da mesma organização do contexto.
   if (options.sameTenant) setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant!, id: TENANT_ID }, user: { ...mockSession.user, roles: [(options.role ?? "Financeiro") as never], permissions: [...(options.permissions ?? FINANCE)] } });
@@ -624,8 +626,15 @@ async function mount(options: { permissions?: readonly string[]; role?: string; 
   const root = createRoot(container as unknown as Element);
   const guarded = options.guard ? h(PermissionGuard, { permissions: ["financial_entries:read", "finance:read"] }, h(FinanceiroPage)) : h(FinanceiroPage);
   const page = h(LocationProbe, null, guarded);
+  const menu = {
+    governedPaths: [FINANCIAL_REPORT_PATH],
+    items: options.reportMenu === "visible" ? [{ path: FINANCIAL_REPORT_PATH, status: "implemented" }] : [],
+    enabledModules: ["finance"],
+  };
+  const context = { reportSession: { menu, permissions: options.permissions ?? FINANCE }, navigationLoading: false };
+  const route = options.reportMenu ? h(Routes, null, h(Route, { element: h(Outlet, { context }) }, h(Route, { path: "*", element: page }))) : page;
   await act(async () => {
-    root.render(h(MemoryRouter, { initialEntries: [options.url ?? "/finance"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, page)))));
+    root.render(h(MemoryRouter, { initialEntries: [options.url ?? "/finance"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, route)))));
   });
   await settle();
   return {
@@ -2148,13 +2157,13 @@ test("F16 desatualizado: a atualização em 2º plano falha → faixa 'Dados des
 });
 
 test("[M13-01 01c] o Financeiro abre o relatório com os filtros da aba, só para quem vê relatório de dinheiro", async () => {
-  const without = await mount({ url: "/finance?aba=rec" });
+  const without = await mount({ url: "/finance?aba=rec", reportMenu: "visible" });
   try {
     assert.equal(elements(without.container, (el) => el.localName === "button" && /Relatório e exportação/.test(text(el))).length, 0);
   } finally {
     await without.unmount();
   }
-  const probe = await mount({ url: "/finance?aba=rec", permissions: [...FINANCE, "reports:read", "reports:money:read"] });
+  const probe = await mount({ url: "/finance?aba=rec", permissions: [...FINANCE, "reports:read", "reports:money:read"], reportMenu: "visible" });
   try {
     const found = elements(probe.container, (el) => el.localName === "button" && /Relatório e exportação/.test(text(el)));
     assert.equal(found.length, 1);
@@ -2171,7 +2180,7 @@ test("[M13-01 01c] o relatório leva a busca aplicada e o recorte da lista nas t
     ? json(200, { data: [{ id: "finance", label: "Financeiro", path: "/finance", scope: "tenant" }], metadata: { governedPaths: [], allowedScreenPermissions: FINANCE_SCREENS } })
     : undefined;
   for (const appearance of ["A", "B", "C"] as const) {
-    const probe = await mount({ appearance, url: "/finance?aba=rec", permissions, override: menu, sameTenant: true });
+    const probe = await mount({ appearance, url: "/finance?aba=rec", permissions, override: menu, sameTenant: true, reportMenu: "visible" });
     try {
       assert.equal(pageRoot(probe.container)?.getAttribute("data-aparencia"), appearance);
       const box = all(probe.container, (el) => el.localName === "input" && /pat-os-search/.test(el.parentNode && "getAttribute" in el.parentNode ? ((el.parentNode as MiniElement).getAttribute("class") ?? "") : ""))[0];

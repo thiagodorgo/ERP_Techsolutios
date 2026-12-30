@@ -1,4 +1,4 @@
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useLayoutEffect } from "react";
 
 // D-BUSCA-PADRAO — a tela aberta entrega à busca da barra lateral os itens dela (um gancho único, reutilizável). A fonte
 // só usa leituras que a própria tela já faz, então permissão, organização e pátio continuam os do servidor.
@@ -12,33 +12,35 @@ export type PaletteItem = {
 
 export type PaletteSource = (query: string) => readonly PaletteItem[] | Promise<readonly PaletteItem[]>;
 
-const sources = new Set<{ readonly search: PaletteSource }>();
+type Registration = { readonly search: PaletteSource };
+type Registrations = ReadonlySet<Registration>;
+const emptySources: Registrations = new Set();
+let sources = emptySources;
 const listeners = new Set<() => void>();
-let revision = 0;
 const MIN_QUERY = 2;
 const MAX_ITEMS = 8;
 
-export function registerPaletteSource(source: PaletteSource): () => void {
-  const registration = { search: source };
-  sources.add(registration);
-  announceSourceChange();
-  return () => {
-    if (sources.delete(registration)) announceSourceChange();
-  };
-}
+export const getPaletteSources = (): Registrations => sources;
+export const getServerPaletteSources = (): Registrations => emptySources;
 
-function announceSourceChange(): void {
-  revision++;
-  listeners.forEach((listener) => listener());
-}
-
-function subscribeToSources(listener: () => void): () => void {
+export function subscribePaletteSources(listener: () => void): () => void {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 }
 
-export function usePaletteSourceRevision(): number {
-  return useSyncExternalStore(subscribeToSources, () => revision, () => 0);
+function setSources(next: Registrations): void {
+  sources = next;
+  for (const listener of listeners) listener();
+}
+
+export function registerPaletteSource(source: PaletteSource): () => void {
+  // Uma reinscrição tem identidade própria, mesmo que reutilize o callback anterior.
+  const registration = { search: source };
+  setSources(new Set([...sources, registration]));
+  return () => {
+    const next = new Set(sources);
+    if (next.delete(registration)) setSources(next);
+  };
 }
 
 /** Registra enquanto a tela está montada. `source` precisa ser estável (`useCallback`); `null` não registra. */
@@ -46,31 +48,33 @@ export function usePaletteSource(source: PaletteSource | null): void {
   useLayoutEffect(() => (source ? registerPaletteSource(source) : undefined), [source]);
 }
 
-export type PaletteSearchResult = {
-  readonly items: PaletteItem[];
-  readonly failed: boolean;
-};
+export type PaletteSearchResult = ReadonlyMap<Registration, PromiseSettledResult<readonly PaletteItem[]>>;
 
-/** Busca os itens da tela aberta e informa se alguma consulta falhou. */
-export async function searchPaletteItems(query: string): Promise<PaletteSearchResult> {
+/** Consulta as fontes da tela e conserva a origem de cada resposta, inclusive das falhas. */
+export async function searchPaletteItems(query: string, registered = sources): Promise<PaletteSearchResult> {
   const term = query.trim();
-  if (term.length < MIN_QUERY) return { items: [], failed: false };
-  const requested = [...sources];
+  if (term.length < MIN_QUERY) return new Map();
+  const requested = [...registered].filter((source) => sources.has(source));
   const found = await Promise.allSettled(requested.map(async ({ search }) => search(term)));
-  const current = found.filter((_, index) => sources.has(requested[index]!));
+  return new Map(requested.flatMap((source, index) =>
+    sources.has(source) ? [[source, found[index]!] as const] : [],
+  ));
+}
+
+export function collectPaletteItems(found: PaletteSearchResult | null, registered = sources) {
+  const current = [...registered].flatMap((source) => {
+    const result = found?.get(source);
+    return result ? [{ source, result }] : [];
+  });
   return {
-    items: found.flatMap((result, index) => {
-      const registration = requested[index]!;
-      if (!sources.has(registration) || result.status !== "fulfilled") return [];
-      return result.value.map((item) => ({
-        ...item,
-        open: () => { if (sources.has(registration)) item.open(); },
-      }));
-    }).slice(0, MAX_ITEMS),
-    failed: current.some((result) => result.status === "rejected"),
+    // O registro só abre enquanto a tela que o ofereceu continua inscrita.
+    items: current.flatMap(({ source, result }) => result.status === "fulfilled"
+      ? result.value.map((item) => ({ ...item, open: () => { if (sources.has(source)) item.open(); } }))
+      : []).slice(0, MAX_ITEMS),
+    failed: current.some(({ result }) => result.status === "rejected"),
   };
 }
 
 export async function findPaletteItems(query: string): Promise<PaletteItem[]> {
-  return (await searchPaletteItems(query)).items;
+  return collectPaletteItems(await searchPaletteItems(query)).items;
 }

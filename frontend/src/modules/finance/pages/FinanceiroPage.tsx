@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
 
 import { StatePanel } from "../../../components/patterns";
 import { Alert, Modal } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
-import { YARD_CASH_PATH, canAccessYardCash } from "../../../layouts/appSidebarNav";
+import { YARD_CASH_PATH, canAccessMoneyReports, canAccessYardCash } from "../../../layouts/appSidebarNav";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../appearance";
+import { canAccessGovernedMenuPath, type ReportNavigationOutletContext } from "../../navigation/report-navigation.access";
 import { ExpenseManagementModal } from "../expenses/ExpenseManagementModal";
 import { NovaContaModal } from "../accounts/components/NovaContaModal";
 import { AccountStatementPage } from "../accounts/AccountStatementPage";
@@ -19,7 +20,7 @@ import { useFinancialSummary } from "../dashboard/useFinancialSummary";
 import { canOpenFinanceSubscreen, FINANCE_SUBSCREENS, FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../screen-access";
 import { saoPauloDay } from "../../../lib/sao-paulo-day";
 import { useFinancialCategories } from "../classifications/useFinancialCategories";
-import { financialReportLink } from "./financeiro.report-link";
+import { FINANCIAL_REPORT_LINK_ROUTE, financialReportLink } from "./financeiro.report-link";
 import { BaixaForm } from "../entries/components/BaixaForm";
 import { ConciliarForm } from "../entries/components/ConciliarForm";
 import { EditTitleForm } from "../entries/components/EditTitleForm";
@@ -103,6 +104,7 @@ export function FinanceiroPage() {
 function FinanceiroTabs() {
   const location = useLocation();
   const navigate = useNavigate();
+  const navigation = useOutletContext<ReportNavigationOutletContext | null>();
   const { session } = useAuth();
   const { can, permissions, screenAccessLoading } = usePermissions();
   const { appearance: preferredAppearance } = useScreenAppearance("financeiro");
@@ -503,7 +505,7 @@ function FinanceiroTabs() {
     ...(PROJECTED_CASH_FLOW_PERMISSIONS.every((permission) => can(permission)) ? [{ to: "/finance?aba=projecao", label: "Fluxo projetado" }] : []),
     ...(canOpenFinanceSubscreen(permissions, "archive") ? [{ to: "/finance?aba=arquivo", label: "Financeiro antigo" }] : []),
   ];
-  const atalhos = <FinanceiroAtalhos board={cashBoard} onCash={openCash} links={shortcutLinks} onNewPayable={canCreatePayable && access.readAccounts ? () => setNewPayableOpen(true) : undefined} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} />;
+  const atalhos = <FinanceiroAtalhos inHeader={appearance === "A"} board={cashBoard} onCash={openCash} links={shortcutLinks} onNewPayable={canCreatePayable && access.readAccounts ? () => setNewPayableOpen(true) : undefined} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} />;
   // B-LEG-M13-01 (01c) — o atalho do relatório só existe nas abas de títulos que o perfil lê.
   const reportTab = viewState.tab === "rec" && access.readReceivables ? ("rec" as const) : viewState.tab === "pag" && access.readPayables ? ("pag" as const) : null;
 
@@ -553,7 +555,8 @@ function FinanceiroTabs() {
     onNewAccount: () => setNewAccountOpen(true),
     onNewEntry: () => setNewEntryOpen(true),
     onExpenses: canOpenExpenses ? () => setExpensesOpen(true) : undefined,
-    report: reportTab && can("reports:read") && can("reports:money:read")
+    report: reportTab && canAccessMoneyReports(permissions) && navigation && !navigation.navigationLoading
+      && canAccessGovernedMenuPath(navigation.reportSession.menu, FINANCIAL_REPORT_LINK_ROUTE)
       ? {
           link: (search, recorte) => financialReportLink({
             tab: reportTab, target: viewState.target ?? recorte ?? null, search, ...titleFilters,

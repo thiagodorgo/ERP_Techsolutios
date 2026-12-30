@@ -242,7 +242,6 @@ export function FinanceiroViewA({
   const toggleRow = (key: string) => setOpenKey((current) => (current === key ? null : key));
 
   const header = (
-    <>
     <PageHeader
       kicker="FINANCEIRO"
       title="Baixas, contas e conciliação"
@@ -264,11 +263,10 @@ export function FinanceiroViewA({
               Nova conta
             </button>
           ) : null}
+          {model.shortcuts}
         </>
       }
     />
-    {model.shortcuts}
-    </>
   );
 
   if (model.failed) {
