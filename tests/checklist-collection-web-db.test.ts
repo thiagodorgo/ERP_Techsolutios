@@ -7,7 +7,7 @@ import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 const connection = process.env.DATABASE_URL;
 
-test("T-01/T-03: Supervisor consulta a coleta genérica e a API recusa alterações sem gravar", { skip: !connection }, async () => {
+test("T-01/T-02/T-03/T-05/T-08: a coleta genérica exige a justificativa nas escritas e a projeta no detalhe", { skip: !connection }, async () => {
   await withPostgresChecklistApi(connection!, async ({ baseUrl, client, headers, tenantId }) => {
     const model = await requestJson(baseUrl, "/api/v1/tenant/checklists", {
       method: "POST",
@@ -65,8 +65,43 @@ test("T-01/T-03: Supervisor consulta a coleta genérica e a API recusa alteraç�
       assert.deepEqual([denied.status, denied.body.error?.reason], [403, "collection_execution_permission_required"]);
     }
     assert.equal(observed.body.data.run.isCollectionException, true);
-    const missing = await requestJson(baseUrl, path, { headers: manager, method: "PATCH", body: patch });
-    assert.deepEqual([missing.status, missing.body.error?.reason], [409, "collection_justification_required"]);
+    const componentId = published.body.data.components[0].id;
+    for (const [method, route, body] of [
+      ["PATCH", path, { ...patch, collectionJustification: "Motivo enviado no campo errado." }],
+      ["PATCH", path, { status: "cancelled" }],
+      ["POST", `${path}/complete`, { hasDivergence: false }],
+      ["POST", `${path}/markers`, { componentId, markerType: "damage", x: 0.5, y: 0.5 }],
+      ["POST", `${path}/attachments`, { componentId, fileUrl: "/vistoria/foto.jpg" }],
+      ["POST", `${path}/divergence`, { componentId, observation: "Avaria na frente", fileUrl: "/vistoria/foto.jpg" }],
+      ["POST", `${path}/acknowledgement`, { message: "Ciência registrada" }],
+    ] as const) {
+      const missing = await requestJson(baseUrl, route, { headers: manager, method, body });
+      assert.deepEqual([missing.status, missing.body.error?.reason], [409, "collection_justification_required"], `${method} ${route}`);
+    }
+
+    const form = new FormData();
+    form.append("componentId", componentId);
+    const upload = await fetch(`${baseUrl}${path}/attachments`, { method: "POST", headers: manager, body: form });
+    assert.deepEqual([upload.status, (await upload.json()).error?.reason], [409, "collection_justification_required"]);
+
+    const sync = await requestJson(baseUrl, "/api/v1/mobile/sync/checklist-actions", {
+      method: "POST", headers: manager,
+      body: {
+        client_batch_id: randomUUID(),
+        actions: ["checklist.item_answer", "checklist.item_note"].map((type) => ({
+          client_action_id: randomUUID(),
+          type,
+          local_created_at: "2026-12-29T12:00:00.000Z",
+          payload: { run_id: run.id, component_id: componentId, value: "Sem avarias", note: "Checagem inicial" },
+        })),
+      },
+    });
+    assert.equal(sync.status, 200);
+    assert.equal(sync.body.data.summary.accepted, 0);
+    assert.deepEqual(
+      sync.body.data.rejected.map(({ error }: { error: { reason: string } }) => error.reason),
+      ["collection_justification_required", "collection_justification_required"],
+    );
     assert.deepEqual(await client.checklistRun.findUnique({ where: { id: run.id } }), run);
     assert.equal(await client.checklistRunAnswer.count({ where: { tenant_id: tenantId, run_id: run.id } }), 0);
 

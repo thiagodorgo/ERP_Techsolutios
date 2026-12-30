@@ -1600,18 +1600,17 @@ export class ChecklistService {
     });
   }
 
-  // Pré-condição comum das escritas de anexo: a run existe no tenant, o ator tem escopo de objeto (07c-b),
-  // AINDA aceita escrita (PR-03) e o campo pertence ao modelo dela. A ordem importa no caminho multipart:
-  // a trava roda ANTES de gravar o binário — vistoria travada ou fora de escopo nunca chega a escrever arquivo.
+  // O multipart usa a mesma autorização antes de ler o arquivo e ao validar o componente antes da gravação.
+  async assertRunAttachmentWrite(actor: ActorContext, runId: string): Promise<ChecklistRun> {
+    const { run } = await this.assertRunMutationScope(actor, runId);
+    await this.assertRunWriteAuthorized(actor, run, "checklist_runs:update");
+    assertChecklistRunFieldWritable(run);
+    return run;
+  }
+
   private async assertRunComponent(actor: ActorContext, runId: string, componentId: string): Promise<ChecklistTemplateComponent> {
-    const details = await this.assertRunMutationScope(actor, runId);
-    // d15colsrv (F2) — o guard de escrita (anexo/marcador) roda antes de gravar o binário: a recusa de
-    // coleta/entrega sem justificativa nunca chega a escrever arquivo.
-    await this.assertRunWriteAuthorized(actor, details.run, "checklist_runs:update");
-
-    assertChecklistRunFieldWritable(details.run);
-
-    const template = await this.repository.getTemplateForRun(actor.tenantId, details.run.templateId);
+    const run = await this.assertRunAttachmentWrite(actor, runId);
+    const template = await this.repository.getTemplateForRun(actor.tenantId, run.templateId);
     const component = template?.components.find((item) => item.id === componentId);
 
     if (!component) {
