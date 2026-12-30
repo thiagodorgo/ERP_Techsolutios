@@ -1317,7 +1317,7 @@ export class AuctionService {
       if (error instanceof AuctionError && error.reason === "process_not_found") throw auctionLotNotFound();
       throw error;
     });
-    if (lot.withdrawnAt) {
+    if (lot.withdrawnAt || lot.closedAt) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_withdrawn", "This lot was already withdrawn.");
     }
     // Venda efetiva: SOLD sem NO_PAYMENT superador → 409

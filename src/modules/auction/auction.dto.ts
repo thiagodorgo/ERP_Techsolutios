@@ -40,6 +40,8 @@ export function toAuctionLotDto(lot: AuctionLotRecord) {
     lot_number: lot.lotNumber ?? null,
     withdrawn_at: lot.withdrawnAt ? lot.withdrawnAt.toISOString() : null,
     withdraw_reason: lot.withdrawReason ?? null,
+    close_reason: lot.closeReason ?? null,
+    closed_at: lot.closedAt?.toISOString() ?? null,
     created_at: lot.createdAt.toISOString(), updated_at: lot.updatedAt.toISOString() };
 }
 

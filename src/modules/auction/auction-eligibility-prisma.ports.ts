@@ -84,8 +84,9 @@ async function readCandidatePage(
       where: { ...selectProcesses, OR: [
         { status: "PLANNED", withdrawn_at: null },
         { event_id: eventId, withdrawn_at: { not: null } },
+        { event_id: eventId, closed_at: { not: null } },
       ] },
-      select: { process_id: true, event_id: true, withdrawn_at: true },
+      select: { process_id: true, event_id: true, withdrawn_at: true, closed_at: true },
     }),
   ]);
   const notificationsByProcess = groupRows(notifications, (row) => row.processId);
@@ -139,7 +140,7 @@ async function readCandidatePage(
         removalPosted: charge?.removal_posted === true || (oldPeriod !== undefined && legacyRemovalState(oldPeriod) === "settled_in_legacy"),
       });
     const lotsForProcess = lotByProcess.get(item.id) ?? [];
-    const activeLot = lotsForProcess.find((lot) => lot.withdrawn_at === null);
+    const activeLot = lotsForProcess.find((lot) => lot.withdrawn_at === null && lot.closed_at === null);
     return {
       processId: item.id,
       status: item.status,
@@ -163,7 +164,7 @@ async function readCandidatePage(
       hasActiveRelease: releasing.has(item.id),
       debtsSettled: charge?.settled ?? false,
       eventLots: eventId === undefined ? undefined : {
-        activeEventId: activeLot?.event_id, withdrawn: lotsForProcess.some((lot) => lot.withdrawn_at !== null),
+        activeEventId: activeLot?.event_id, withdrawn: lotsForProcess.some((lot) => lot.withdrawn_at !== null || lot.closed_at !== null),
       },
     };
   });

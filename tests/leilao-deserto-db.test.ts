@@ -62,9 +62,20 @@ if (!connectionString) {
         const hash = computeEventHash({ prevHash, seq: 1, type: "STATUS_CHANGE", payload, occurredAt, actorId: null });
         await tx.custodyEvent.create({ data: { tenant_id: tenant.id, process_id: process.id, seq: 1, type: "STATUS_CHANGE", payload, occurred_at: occurredAt, prev_hash: prevHash, hash } });
         await tx.impoundProcess.update({ where: { id: process.id }, data: { custody_seq_head: 1, custody_hash_head: hash } });
-        await tx.auctionEdict.create({ data: { tenant_id: tenant.id, process_id: process.id, round_number: 1, classification: "CONSERVED", appraisal_amount: "10000.00", min_bid_amount: "5000.00", edict_reference: "EDITAL-1", published_at: occurredAt, business_days: 15, status: "LOTTED" } });
+        const actorId = randomUUID();
+        const eventData = {
+          tenant_id: tenant.id, name: "Leilão de teste", auction_on: new Date("2026-01-10"),
+          classification: "CONSERVED", created_by: actorId, updated_by: actorId,
+        };
+        const event = await tx.auctionEvent.create({ data: { ...eventData, client_action_id: randomUUID() } });
+        const nextEvent = await tx.auctionEvent.create({ data: { ...eventData, client_action_id: randomUUID() } });
+        const lot = await tx.auctionLot.create({ data: {
+          tenant_id: tenant.id, event_id: event.id, process_id: process.id, lot_number: "001",
+          classification: "CONSERVED", created_at: occurredAt, created_by: actorId, updated_by: actorId,
+        } });
+        await tx.auctionEdict.create({ data: { tenant_id: tenant.id, process_id: process.id, event_id: event.id, round_number: 1, classification: "CONSERVED", appraisal_amount: "10000.00", min_bid_amount: "5000.00", edict_reference: "EDITAL-1", published_at: occurredAt, business_days: 15, status: "LOTTED" } });
         await tx.impoundDailySuspension.create({ data: { tenant_id: tenant.id, process_id: process.id, started_at: occurredAt, reason: "AUCTION" } });
-        return { processId: process.id };
+        return { processId: process.id, lotId: lot.id, nextEventId: nextEvent.id, actorId };
       });
       const repo = new RlsPrismaAuctionRepository(client);
       await assert.rejects(
@@ -89,11 +100,22 @@ if (!connectionString) {
         openPeriods: await tx.impoundDailySuspension.count({ where: { tenant_id: tenant.id, process_id: seeded.processId, ended_at: null } }),
         suspension: await tx.impoundDailySuspension.findFirst({ where: { tenant_id: tenant.id, process_id: seeded.processId } }),
         events: await tx.custodyEvent.findMany({ where: { tenant_id: tenant.id, process_id: seeded.processId }, orderBy: { seq: "asc" } }),
+        lot: await tx.auctionLot.findUnique({ where: { id: seeded.lotId } }),
       }));
       assert.deepEqual(
         { status: snapshot.status, outcome: snapshot.attempts.at(-1)?.outcome, openPeriods: measured.openPeriods, endedAtMs: measured.suspension?.ended_at?.getTime(), sweepAtAct: sweepAtAct.accrued, seq: measured.process?.custody_seq_head, reasons: measured.events.slice(-2).map((event) => (event.payload as { reason?: string }).reason ?? event.type) },
         { status: "ACTIVE_CUSTODY", outcome: "DESERTED", openPeriods: 0, endedAtMs: actAt.getTime(), sweepAtAct: 0, seq: 3, reasons: ["AUCTION_CLOSED", "deserted_after_lot"] },
       );
+      assert.equal(measured.lot?.status, "CANCELLED");
+      assert.equal(measured.lot.close_reason, "DESERTED");
+      assert.equal(measured.lot.closed_at?.getTime(), actAt.getTime());
+      const secondLot = await withTenantRls(client, tenant.id, (tx) => tx.auctionLot.create({
+        data: {
+          tenant_id: tenant.id, event_id: seeded.nextEventId, process_id: seeded.processId,
+          lot_number: "001", classification: "CONSERVED", created_by: seeded.actorId, updated_by: seeded.actorId,
+        },
+      }));
+      assert.equal(secondLot.status, "PLANNED");
       await assert.rejects(
         () => repo.desertAfterLotAtomic({ tenantId: tenant.id, processId: seeded.processId, expectedFrom: "LOTTED", roundNumber: 1, expectedCustodySeq: 1, occurredAt: new Date() }),
         (error: unknown) => (error as { reason?: string }).reason === "concurrent_custody_append",
