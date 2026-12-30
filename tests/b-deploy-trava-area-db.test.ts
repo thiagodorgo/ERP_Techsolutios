@@ -331,7 +331,25 @@ if (!connectionString) {
     ]);
     // Emitir a chave de aviso do provedor é ato da organização inteira, como o resto das credenciais externas.
     assert.equal(fechadas.filter((linha) => linha.method === "POST" && linha.pattern === "/provider-connections/:connectionId/webhook-key").length, 1);
-    assert.equal(fechadas.length, 135, "130 rotas anteriores, a revisão de valores do seguro, as duas da volta da virada e as duas da regularização da venda importada");
+    const rotasAd = [
+      ["GET /legacy-import/rollback/current", "importacao-do-antigo"],
+      ["POST /legacy-import/batches/:batchId/rollback/requests", "importacao-do-antigo"],
+      ["POST /legacy-import/batches/:batchId/rollback/:rollbackId/approvals", "importacao-do-antigo"],
+      ["POST /legacy-import/batches/:batchId/rollback/:rollbackId/authorize-legacy-reopen", "importacao-do-antigo"],
+      ["POST /legacy-import/batches/:batchId/rollback/:rollbackId/confirm-legacy-reopen", "importacao-do-antigo"],
+      ["POST /legacy-import/batches/:batchId/rollback/:rollbackId/finalize-before-open", "importacao-do-antigo"],
+      ["POST /legacy-import/batches/:batchId/rollback/:rollbackId/freeze-after-open", "importacao-do-antigo"],
+      ["POST /legacy-import/batches/:batchId/rollback/:rollbackId/capture-after-open", "importacao-do-antigo"],
+      ["POST /legacy-import/batches/:batchId/rollback/:rollbackId/events/:eventId/confirm-reentry", "importacao-do-antigo"],
+      ["POST /legacy-import/batches/:batchId/rollback/:rollbackId/finalize-after-open", "importacao-do-antigo"],
+      ["GET /provider-change-confirmers", "provedores-de-pagamento-e-nota"],
+      ["POST /provider-change-confirmers", "provedores-de-pagamento-e-nota"],
+      ["POST /provider-change-confirmers/:confirmerId/revoke", "provedores-de-pagamento-e-nota"],
+    ] as const;
+    assert.equal(fechadas.length, 148);
+    for (const [rota, area] of rotasAd) {
+      assert.deepEqual(fechadas.filter((linha) => `${linha.method} ${linha.pattern}` === rota).map((linha) => linha.area), [area], rota);
+    }
 
     await t.test("toda rota trancada dá a mesma recusa a pátio, filial e sem pátio, exista ou não o recurso, e nada é gravado", async () => {
       const antes = await retrato();
