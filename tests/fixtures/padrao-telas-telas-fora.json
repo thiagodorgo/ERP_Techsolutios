@@ -164,9 +164,6 @@
     "/fleet/insurance": [
       "estilo-local"
     ],
-    "/fleet/damages": [
-      "estilo-local"
-    ],
     "/fleet/statement": [
       "estilo-local"
     ],
@@ -317,7 +314,6 @@
     "/fleet/maintenance": 23,
     "/fleet/fines": 8,
     "/fleet/insurance": 8,
-    "/fleet/damages": 7,
     "/fleet/statement": 2,
     "/fleet/statement/:operatorProfileId": 2,
     "/inventory": 15,

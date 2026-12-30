@@ -1,5 +1,6 @@
+import { StatePanel } from "../../../../components/patterns";
 import { ImagePlus, Printer } from "lucide-react";
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useEffect, useState } from "react";
 
 import type { PrintReading } from "../../../../components/patterns";
@@ -58,11 +59,6 @@ const FIELD_ID: Record<string, string> = {
   responsibleFirstDueDate: "damage-field-responsible-first-due",
 };
 
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const footerSplitStyle: CSSProperties = { ...footerStyle, justifyContent: "space-between" };
-
-const sectionTitleStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 700, margin: 0 };
 
 // ISO/date -> valor de <input type="date"> (YYYY-MM-DD).
 function toDateInputValue(iso: string | null | undefined): string {
@@ -321,13 +317,11 @@ export function DamageFormModal({
     <Modal title={isEdit ? "Editar dano" : "Registrar dano"} open onClose={onClose}>
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
-          <Alert title="Não foi possível salvar" tone="danger">
-            {serverError}
-          </Alert>
+          <StatePanel embedded tone="error" title="Não foi possível salvar" detail={serverError} />
         ) : null}
 
         {isEdit && damage ? (
-          <div style={{ ...fullWidth, marginBottom: "var(--space-12)" }}>
+          <div className="pat-damages-style-03af0656">
             <span className="pat-maintenance-muted">Situação atual</span>
             <div className="pat-maintenance-read-only-row">
               <Chip tone={getDamageStatusTone(damage.status)}>{getDamageStatusLabel(damage.status)}</Chip>
@@ -341,7 +335,7 @@ export function DamageFormModal({
 
         {/* ── Seção 1: Identificação do dano ─────────────────────────────────── */}
         <section aria-label="Identificação do dano">
-          <h4 style={{ ...sectionTitleStyle, marginBottom: "var(--space-10)" }}>Identificação do dano</h4>
+          <h4 className="pat-damages-style-54fde3ec">Identificação do dano</h4>
           <div className="pat-form-pair">
             <div>
               <Select
@@ -469,13 +463,13 @@ export function DamageFormModal({
               helper="Identificação/patrimônio do objeto."
             />
 
-            <div style={fullWidth}>
+            <div className="pat-damages-style-ce2a0497">
               <label className="ui-field">
                 <span>Descrição *</span>
                 <textarea
                   id={FIELD_ID.descricao}
-                  className="ui-input"
-                  style={{ minHeight: 96, padding: "var(--space-10)", resize: "vertical" }}
+                  className="ui-input pat-damages-style-d3076efc"
+
                   rows={4}
                   value={descricao}
                   maxLength={2000}
@@ -497,7 +491,7 @@ export function DamageFormModal({
 
         {/* ── Seção 2: Motorista ──────────────────────────────────────────────── */}
         <section className="pat-fines-section" aria-label="Motorista do dano">
-          <h4 style={sectionTitleStyle}>Motorista</h4>
+          <h4 className="pat-damages-style-2ca7b8f4">Motorista</h4>
           <div>
             <Select
               id={FIELD_ID.responsibleOperatorProfileId}
@@ -540,7 +534,7 @@ export function DamageFormModal({
 
         {/* ── Seção 3: Custos e desconto ─────────────────────────────────────── */}
         <section className="pat-fines-section" aria-label="Custos e desconto">
-          <h4 style={sectionTitleStyle}>Custos e desconto</h4>
+          <h4 className="pat-damages-style-2ca7b8f4">Custos e desconto</h4>
 
           {locked ? (
             <Alert title="Desconto já lançado no extrato do profissional" tone="warning">
@@ -617,13 +611,13 @@ export function DamageFormModal({
 
         {/* ── Seção 4: Análise interna (uso interno — NUNCA impressa) ─────────── */}
         <section className="pat-fines-section" aria-label="Análise interna do dano">
-          <h4 style={sectionTitleStyle}>Análise interna</h4>
+          <h4 className="pat-damages-style-2ca7b8f4">Análise interna</h4>
           <label className="ui-field">
             <span>Análise interna</span>
             <textarea
               id={FIELD_ID.analiseInterna}
-              className="ui-input"
-              style={{ minHeight: 84, padding: "var(--space-10)", resize: "vertical" }}
+              className="ui-input pat-damages-style-63f1cdf4"
+
               rows={3}
               value={analiseInterna}
               maxLength={5000}
@@ -639,13 +633,13 @@ export function DamageFormModal({
           </p>
         ) : null}
 
-        <footer style={isEdit ? footerSplitStyle : footerStyle}>
+        <footer className={isEdit ? "pat-damages-form-footer pat-damages-form-footer--split" : "pat-damages-form-footer"}>
           {isEdit && damage ? (
             <Button type="button" variant="secondary" onClick={() => setPrintOpen(true)} aria-label={`Imprimir dano da viatura ${vehicleLabel}`}>
               <Printer size={16} aria-hidden /> Imprimir dano
             </Button>
           ) : null}
-          <div style={{ display: "flex", gap: "var(--space-8)" }}>
+          <div className="pat-damages-style-d9076083">
             <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
               Cancelar
             </Button>

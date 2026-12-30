@@ -1,8 +1,8 @@
 import { Archive, ArchiveRestore, CheckCircle2, ChevronDown, ClipboardList, Eye, Pencil, Plus, Scale, ShieldAlert, Wrench } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { useDenseListPalette } from "../../../../components/dense-list/useDenseListPalette";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
@@ -66,20 +66,6 @@ const STATUS_TABS: readonly { value: DamageStatusFilter; label: string }[] = [
 
 const SITUACAO_FILTER_LABEL: Record<DamageStatus, string> = { registrado: "Registrados", em_tratativa: "Em tratativa", resolvido: "Resolvidos" };
 
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
-
-const bannerStyle: CSSProperties = { display: "flex", justifyContent: "space-between", gap: "var(--space-8)", alignItems: "center" };
-
-const menuItemStyle: CSSProperties = {
-  textAlign: "left",
-  padding: "var(--space-6) var(--space-8)",
-  borderRadius: "var(--radius-4)",
-  border: "none",
-  background: "transparent",
-  color: "var(--text-primary)",
-  font: "inherit",
-  cursor: "pointer",
-};
 
 /** Fundo do ícone do bloco a partir do token de status (sem hex: catraca de cores). */
 function tint(token: string): string {
@@ -282,7 +268,7 @@ export function DanosPage() {
       sortable: true,
       width: "13%",
       sortValue: (damage) => (damage.workOrderId ? workOrderById.get(damage.workOrderId)?.code ?? "" : ""),
-      render: (damage) => (damage.workOrderId ? workOrderById.get(damage.workOrderId)?.code ?? "OS vinculada" : <span style={mutedStyle}>—</span>),
+      render: (damage) => (damage.workOrderId ? workOrderById.get(damage.workOrderId)?.code ?? "OS vinculada" : <span className="pat-damages-style-4ea6d59d">—</span>),
     },
     {
       key: "driver",
@@ -290,7 +276,7 @@ export function DanosPage() {
       sortable: true,
       width: "15%",
       sortValue: (damage) => driverLabel(damage),
-      render: (damage) => <span style={damage.discountStatus === "no_driver" ? mutedStyle : undefined}>{driverLabel(damage)}</span>,
+      render: (damage) => <span className={damage.discountStatus === "no_driver" ? "pat-damages-muted" : undefined}>{driverLabel(damage)}</span>,
     },
     {
       key: "data",
@@ -318,7 +304,7 @@ export function DanosPage() {
       width: "18%",
       sortValue: (damage) => getDamageDiscountLabel(damage.discountStatus),
       render: (damage) =>
-        damage.discountStatus === "legacy" ? <span style={mutedStyle}>—</span> : <Chip tone={getDamageDiscountTone(damage.discountStatus)}>{getDamageDiscountLabel(damage.discountStatus)}</Chip>,
+        damage.discountStatus === "legacy" ? <span className="pat-damages-style-4ea6d59d">—</span> : <Chip tone={getDamageDiscountTone(damage.discountStatus)}>{getDamageDiscountLabel(damage.discountStatus)}</Chip>,
     },
   ];
 
@@ -358,6 +344,13 @@ export function DanosPage() {
     damage => setOpenKey(damage.id),
   );
   const kpiBase = useMemo(() => baseFilter(items, { search: dense.search, isActive: dense.status }), [baseFilter, items, dense.search, dense.status]);
+  const severityCounts = useMemo(() => {
+    const records = filterDamages(items, { search: dense.search, isActive: dense.status, vehicleId: vehicleFilter || undefined, resolveVehicleName, resolveWorkOrderCode });
+    return DAMAGE_GRAVIDADE_OPTIONS.map((option) => {
+      const count = records.filter((damage) => damage.gravidade === option.value).length;
+      return { key: option.value, label: option.label, value: count, displayValue: count.toLocaleString("pt-BR"), color: "var(--color-status-info)" };
+    });
+  }, [items, dense.search, dense.status, vehicleFilter, resolveVehicleName, resolveWorkOrderCode]);
   const listed = useMemo(() => denseFilter(items, { search: dense.search, isActive: dense.status }), [denseFilter, items, dense.search, dense.status]);
   const awaiting = countDamagesByDiscountFilter(kpiBase, "aguardando");
   const countBy = (status: DamageStatus) => kpiBase.filter((damage) => damage.status === status).length;
@@ -408,7 +401,7 @@ export function DanosPage() {
       {header}
 
       {message ? (
-        <div role={message.tone === "error" ? "alert" : "status"} className={message.tone === "error" ? "pat-banner pat-banner--error" : "pat-banner pat-banner--info"} style={bannerStyle}>
+        <div role={message.tone === "error" ? "alert" : "status"} className={[message.tone === "error" ? "pat-banner pat-banner--error" : "pat-banner pat-banner--info", "pat-damages-style-9bfbf976"].filter(Boolean).join(" ")} >
           <span>{message.text}</span>
           <button type="button" className="pat-link" onClick={() => setMessage(null)}>
             Fechar
@@ -417,7 +410,7 @@ export function DanosPage() {
       ) : null}
       {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--5">
+      <div className="pat-kpi-row pat-kpi-row--4">
         <KpiStatCard
           icon={ShieldAlert}
           iconColor="var(--color-core-primary)"
@@ -428,18 +421,6 @@ export function DanosPage() {
           pressed={!statusFilter && !discountFilter}
           onClick={() => setParams({ situacao: "", desconto: "" })}
           ariaLabel={`Total de danos: ${kpiBase.length} — ver todos`}
-        />
-        <KpiStatCard
-          icon={Scale}
-          iconColor="var(--color-status-warning)"
-          iconBg={tint("var(--color-status-warning)")}
-          value={awaiting.toLocaleString("pt-BR")}
-          label="Aguardando decisão"
-          hint="cobrar ou não do motorista"
-          border={awaiting > 0 ? "var(--color-status-warning)" : undefined}
-          pressed={discountFilter === "aguardando"}
-          onClick={() => pick({ desconto: "aguardando" })}
-          ariaLabel={`Aguardando decisão: ${awaiting} — filtrar a lista`}
         />
         <KpiStatCard
           icon={ClipboardList}
@@ -476,6 +457,14 @@ export function DanosPage() {
         />
       </div>
 
+      {items.length > 0 && !failedWithoutData ? (
+        <div className="pat-damages-summary">
+          <Card title="Danos por gravidade">
+            <ProportionBars ariaLabel="Danos por gravidade" items={severityCounts} pressedKey={gravidadeFilter || null} onSelect={(key) => setParams({ gravidade: gravidadeFilter === key ? "" : key })} />
+          </Card>
+        </div>
+      ) : null}
+
       <div className="pat-damages-cost-strip" aria-label="Custos da seleção">
         <span>Na seleção:</span>
         <span>
@@ -487,6 +476,9 @@ export function DanosPage() {
       </div>
 
       <div className="pat-damages-filter-row">
+        <Button type="button" size="sm" variant={discountFilter === "aguardando" ? "primary" : "secondary"} aria-label={`Aguardando decisão: ${awaiting} — filtrar a lista`} aria-pressed={discountFilter === "aguardando"} onClick={() => pick({ desconto: "aguardando" })}>
+          <Scale size={14} aria-hidden /> Aguardando decisão ({awaiting.toLocaleString("pt-BR")})
+        </Button>
         <div className="pat-teams-filter-row">
           {STATUS_TABS.map((tab) => (
             <Button key={tab.value} type="button" size="sm" variant={dense.status === tab.value ? "primary" : "ghost"} aria-pressed={dense.status === tab.value} onClick={() => dense.setStatus(tab.value)}>
@@ -530,6 +522,7 @@ export function DanosPage() {
       >
         <FilterChip label={dense.search || null} onClear={() => { dense.setSearch(""); setOpenKey(null); }} />
         <FilterChip label={activeFilterLabel} clearLabel="Limpar o filtro da lista" onClear={() => setParams({ situacao: "", desconto: "" })} />
+         <FilterChip label={gravidadeFilter ? `Gravidade: ${DAMAGE_GRAVIDADE_OPTIONS.find((option) => option.value === gravidadeFilter)?.label ?? gravidadeFilter}` : null} onClear={() => setParams({ gravidade: "" })} />
 
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
 
@@ -730,7 +723,7 @@ function DamageRowDetail({
               onDecided={onDecided}
             />
           ) : loadFailed ? (
-            <p role="alert" style={mutedStyle}>
+            <p role="alert" className="pat-damages-style-4ea6d59d">
               Não foi possível carregar a decisão do desconto deste dano. Feche e abra a linha de novo.
             </p>
           ) : (
@@ -820,8 +813,8 @@ function StatusTransitionMenu({
                 ref={index === 0 ? firstItemRef : undefined}
                 type="button"
                 role="menuitem"
-                className="ui-menu-item"
-                style={menuItemStyle}
+                className="ui-menu-item pat-damages-style-cad05242"
+
                 onClick={() => {
                   setOpen(false);
                   onPick(transition);

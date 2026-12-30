@@ -13595,3 +13595,41 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 
 .pat-fines-form-footer { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-16); }
 .pat-fines-form-footer--split { justify-content: space-between; }
+
+.pat-damages-style-bf13fc95 { font-size: var(--text-sm); color: var(--text-secondary); }
+
+.pat-damages-style-fe391589 { font-size: var(--text-sm); color: var(--text-secondary); margin-top: var(--space-8); }
+
+.pat-damages-style-f9e9eeac { margin-top: var(--space-12); }
+
+.pat-damages-style-a39c4531 { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-16); }
+
+.pat-damages-style-a3a9b5a1 { font-size: var(--text-sm); color: var(--text-secondary); margin: 0; }
+
+.pat-damages-style-2a45cb65 { font-size: var(--text-sm); color: var(--text-secondary); margin: 0; margin-top: 0; }
+
+.pat-damages-style-28bf467e { margin-top: var(--space-8); }
+
+.pat-damages-style-03af0656 { grid-column: 1 / -1; margin-bottom: var(--space-12); }
+
+.pat-damages-style-54fde3ec { font-size: var(--text-sm); font-weight: 700; margin: 0; margin-bottom: var(--space-10); }
+
+.pat-damages-style-ce2a0497 { grid-column: 1 / -1; }
+
+.pat-damages-style-d3076efc { min-height: 96px; padding: var(--space-10); resize: vertical; }
+
+.pat-damages-style-2ca7b8f4 { font-size: var(--text-sm); font-weight: 700; margin: 0; }
+
+.pat-damages-style-63f1cdf4 { min-height: 84px; padding: var(--space-10); resize: vertical; }
+
+.pat-damages-style-d9076083 { display: flex; gap: var(--space-8); }
+
+.pat-damages-style-4ea6d59d { color: var(--text-secondary); }
+
+.pat-damages-style-9bfbf976 { display: flex; justify-content: space-between; gap: var(--space-8); align-items: center; }
+
+.pat-damages-style-cad05242 { text-align: left; padding: var(--space-6) var(--space-8); border-radius: var(--radius-4); border: none; background: transparent; color: var(--text-primary); font: inherit; cursor: pointer; }
+
+.pat-damages-muted { color: var(--text-secondary); }
+.pat-damages-form-footer { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-16); }
+.pat-damages-form-footer--split { justify-content: space-between; }
