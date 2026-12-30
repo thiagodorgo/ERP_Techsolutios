@@ -116,8 +116,14 @@ test("T-04W-1 e T-04W-2: a vistoria web inicia sem a chave genérica e reaprovei
   assert.equal(saved.answers[0]?.value, "A");
   const completed = await checklists.completeRun(actor, exit.id, { hasDivergence: false });
   assert.equal(completed.run.status, "completed");
+  await assert.rejects(
+    () => yard.createYardChecklistRun(setup, processId, { phase: "exit" }, { startExitOnly: true }),
+    { statusCode: 409, reason: "yard_checklist_already_active" },
+    "o início web deve preservar a vistoria até para quem pode reabrir pela operação explícita",
+  );
   await assert.rejects(start, { statusCode: 409, reason: "yard_checklist_already_active" });
   assert.equal((await checklists.getRun(actor, exit.id)).run.status, "completed");
+  assert.equal((await yard.getYardChecklistComparison(actor, processId)).exitRunId, exit.id);
 });
 
 test("T-02 preserva SNA km combustível assinatura e recusa com duas testemunhas", () => {
