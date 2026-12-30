@@ -259,8 +259,9 @@ export function registerExitTests(group: "fluxos" | "disputas") {
     const org = options.org ?? a;
     const state = options.status ?? "ACTIVE_CUSTODY";
     const processId = await one(
-      `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, status, entered_at, origin_authority, incident_report_number, authority_case_number)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, 'Órgão', $7, $8) RETURNING id`,
+      // A quitação de balcão (recibo v2) exige identificação completa: proprietário, placa, modelo e cor.
+      `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, vehicle_model, vehicle_color, owner_name, status, entered_at, origin_authority, incident_report_number, authority_case_number)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'Modelo', 'Cinza', 'Proprietario Teste', $5, $6, 'Órgão', $7, $8) RETURNING id`,
       org.tenantId, options.profile ?? org.profile, options.yard ?? org.yardX, `SAI${String(++plates).padStart(4, "0")}`, state,
       state === "IN_REMOVAL" ? null : new Date(Date.now() - (options.days ?? 0) * DAY - HOUR), options.seizure?.report ?? null, options.seizure?.authority ?? null);
     if (options.removal === null) return processId;
