@@ -45,6 +45,26 @@
       "reason": "Prova do recibo antigo: lida pela organização e pelo processo na mesma transação da conferência."
     },
     {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-fact-sources.ts\t-.remeasureLotMoney\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Volta do lote: lê os vínculos de títulos e baixas do lote pela organização; só leitura, na transação da volta. Autorizado pelo orquestrador em 30/12 (4 chaves lidas em 88185ab32), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-fact-sources.ts\t-.remeasureLotMoney\ttx.financialTitle\tfinancialTitle.findMany\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "Volta do lote: relê os títulos do lote pela organização para remedir o dinheiro; só leitura, na transação da volta. Autorizado pelo orquestrador em 30/12 (4 chaves lidas em 88185ab32), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-fact-sources.ts\t-.remeasureLotMoney\ttx.financialEntry\tfinancialEntry.findMany\tfinancial_entries\tPARAMETRO(tx)\t×3",
+      "reason": "Volta do lote: relê as baixas do lote e os estornos delas pela organização; só leitura, na transação da volta. Autorizado pelo orquestrador em 30/12 (4 chaves lidas em 88185ab32), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-result-difference-prisma.repository.ts\tnew YardTransferReader(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaAuctionSettledWithdrawal(tx) PARAMETRO(tx))\t×2",
+      "reason": "Trava de saída na correção de resultado: lê a troca de pátio aberta por organização e processo, na transação da correção. Autorizado pelo orquestrador em 30/12 (4 chaves lidas em 88185ab32), por delegação do dono de 26/12."
+    },
+    {
       "kind": "remove",
       "key": "L2\tsrc/modules/fiscal/cte-transport-route.repository.ts\tnew PrismaCteTransportRouteRepository(tx)\tPARAMETRO(tx)\t×1",
       "reason": "O repositório do trajeto do CT-e agora nasce dentro da transação da própria organização; a chave antiga deixa de existir."
