@@ -624,7 +624,7 @@ if (!connectionString) {
 
     assert.equal(waiting, 2, "os dois recebimentos esperaram a trava FOR UPDATE do pedido");
     const outcomes = await both;
-    const fulfilled = outcomes.filter((outcome): outcome is PromiseFulfilledResult<unknown> => outcome.status === "fulfilled");
+    const fulfilled = outcomes.filter((outcome) => outcome.status === "fulfilled");
     const rejected = outcomes.filter((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected");
     assert.equal(fulfilled.length, 1, JSON.stringify(outcomes.map((outcome) => outcome.status)));
     assert.equal(rejected.length, 1, "a soma 6+6>10 derruba exatamente o segundo");
