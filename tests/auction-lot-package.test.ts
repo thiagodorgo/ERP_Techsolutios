@@ -6,6 +6,25 @@ import { buildLotPackage } from "../src/modules/auction/auction-lot-package.js";
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
 
+test("prévia do pacote lista apenas os lotes que realmente ficaram sem foto", async () => {
+  const destination = new PassThrough();
+  destination.resume();
+  const result = await buildLotPackage({
+    eventPublicId: "EVT-001",
+    vehicles: [
+      { publicId: "vehicle1", data: { lotNumber: "001" }, photoRefs: ["a"] },
+      { publicId: "vehicle2", data: { lotNumber: "002" }, photoRefs: [], legacyProcessId: "com-foto" },
+      { publicId: "vehicle3", data: { lotNumber: "003", plate: "ABC1D23", model: "Modelo exemplo", chassis: "restrito" }, photoRefs: [], legacyProcessId: "sem-foto" },
+    ],
+  }, async () => JPEG, destination, async function* (processId) {
+    if (processId === "com-foto") yield JPEG;
+  });
+  assert.deepEqual(result.lotsWithoutPhotos, ["003"]);
+  assert.deepEqual(result.vehiclesWithoutPhotos, [
+    { lotNumber: "003", plate: "ABC1D23", model: "Modelo exemplo" },
+  ]);
+});
+
 test("pacote do lote tem árvore exata e índice sem dado proibido", async () => {
   const destination = new PassThrough();
   const chunks: Buffer[] = [];
@@ -115,6 +134,8 @@ test("F2 T-02/T-03: pacote real com fotos padronizadas EXIF/1600, índice, limit
   );
 
   const zipBuffer = Buffer.concat(chunks);
+  assert.equal(result.lotsWithoutPhotos, null, "um veículo sem número não vira confirmação de que todos têm foto");
+  assert.equal(result.vehiclesWithoutPhotos, null);
   assert.equal(result.bytes, zipBuffer.length);
   assert.equal(result.sha256, createHash("sha256").update(zipBuffer).digest("hex"));
   const entries = zipEntries(zipBuffer);

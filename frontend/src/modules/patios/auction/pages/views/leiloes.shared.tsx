@@ -244,10 +244,31 @@ export function LeiloesToolbar({ model }: { readonly model: LeiloesViewModel }) 
           </button>
         ))}
       </div>
+      {model.tab === "ativos" && !noAccess ? (
+        <label className="leiloes-lista__situacao">
+          Situação
+          <select
+            value={model.filter?.filters.situation ?? ""}
+            onChange={(event) => {
+              const situation = AUCTION_LIST_SITUATIONS.find(({ value }) => value === event.target.value);
+              model.onFilter(situation ? { key: situation.key, label: situation.label, filters: { situation: situation.value } } : null);
+            }}
+          >
+            <option value="">Todas</option>
+            {AUCTION_LIST_SITUATIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+      ) : null}
       <span className="pat-table__count">{model.loading ? "…" : count}</span>
     </div>
   );
 }
+
+const AUCTION_LIST_SITUATIONS = [
+  { value: "draft", key: "prep", label: "Em preparação" },
+  { value: "published", key: "pub", label: "Lote preparado" },
+  { value: "passed", key: "data-passou", label: "Data já passou" },
+] as const;
 
 // =============================== Chip do filtro ativo ===============================
 
@@ -284,28 +305,31 @@ export function eventColumns(model: LeiloesViewModel): DenseColumn<AuctionEventL
         );
       },
     },
-    { key: "nome", header: "NOME", sortable: true, sortValue: (item) => item.name, render: (item) => <strong title={item.name}>{item.name}</strong> },
+    {
+      key: "nome", header: "Nome", sortable: true, sortValue: (item) => item.name,
+      render: (item) => <span className="leiloes-lista__nome">{item.name}</span>,
+    },
     {
       key: "auctionOn",
-      header: "DATA DO LEILÃO",
-      width: 164,
+      header: "Data do leilão",
+      width: "16%",
       sortable: true,
       tabular: true,
       sortValue: (item) => item.auctionOn,
       render: (item) => {
         const rel = relativeDate(item, today);
         return (
-          <span>
-            <span className="pat-mono">{formatDateBr(item.auctionOn)}</span>
-            {rel ? <span style={{ marginLeft: 6, color: NEUTRAL_FG, fontSize: "var(--text-xs)" }}>{rel}</span> : null}
+          <span title={rel ? `${formatDateBr(item.auctionOn)} · ${rel}` : undefined}>
+            {formatDateBr(item.auctionOn)}
+            {rel ? <span className="leiloes-lista__data-relativa">{rel}</span> : null}
           </span>
         );
       },
     },
-    { key: "classificacao", header: "CLASSIFICAÇÃO", width: 160, render: (item) => <ClassificationChip item={item} /> },
-    { key: "situacao", header: "SITUAÇÃO", width: 148, render: (item) => <SituationChip item={item} today={today} /> },
-    { key: "filial", header: "FILIAL", width: 108, render: (item) => item.branchName ?? <span style={{ color: NEUTRAL_FG }}>—</span> },
-    { key: "veiculos", header: "VEÍCULOS", width: 92, align: "right", tabular: true, render: (item) => <strong>{formatCountDash(item.lotCount)}</strong> },
+    { key: "classificacao", header: "Classificação", width: "15%", render: (item) => <ClassificationChip item={item} /> },
+    { key: "situacao", header: "Situação", width: "24%", render: (item) => <SituationChip item={item} today={today} /> },
+    { key: "filial", header: "Filial", width: "9%", render: (item) => item.branchName ?? <span style={{ color: NEUTRAL_FG }}>—</span> },
+    { key: "veiculos", header: "Veículos", width: 64, align: "right", tabular: true, render: (item) => formatCountDash(item.lotCount) },
   ];
 }
 
@@ -430,12 +454,12 @@ function EventLotTable({ eventId, access, detail, lotCount, onMore }: EventLotTa
       <table className="leiloes-lote__table">
         <thead>
           <tr>
-            <th>PLACA</th>
-            <th>VEÍCULO</th>
-            <th>TIPO</th>
-            <th>ENTRADA</th>
-            <th>CLASSE NO LOTE</th>
-            <th>ALERTA</th>
+            <th>Placa</th>
+            <th>Veículo</th>
+            <th>Tipo</th>
+            <th>Entrada</th>
+            <th>Classe no lote</th>
+            <th>Alerta</th>
           </tr>
         </thead>
         <tbody>
@@ -493,12 +517,10 @@ function LotRow({ lot, expanded, onToggle }: { readonly lot: AuctionLotRow; read
       onKeyDown={onToggle ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onToggle(); } } : undefined}
       style={onToggle ? { cursor: "pointer" } : undefined}
     >
-      <td>
-        <strong className="pat-mono">{lot.plate ?? "—"}</strong>
-      </td>
+      <td>{lot.plate ?? "—"}</td>
       <td title={lot.vehicleLabel ?? undefined}>{lot.vehicleLabel ?? "—"}</td>
       <td>{lot.vehicleTypeName ?? "—"}</td>
-      <td className="pat-mono">{formatDateBr(lot.enteredAt)}</td>
+      <td>{formatDateBr(lot.enteredAt)}</td>
       <td>{lot.classificationLabel ?? <span style={{ color: NEUTRAL_FG }}>A definir</span>}</td>
       <td>{withdrawnNote ? <span style={{ color: NEUTRAL_FG }}>{withdrawnNote}</span> : lot.restrictionAlerts.length > 0 ? <span style={{ color: TOKEN.escalated }} title={lot.restrictionAlerts.join(" · ")}>{lot.restrictionAlerts.join(" · ")}</span> : <span style={{ color: NEUTRAL_FG }}>Nada registrado</span>}</td>
     </tr>

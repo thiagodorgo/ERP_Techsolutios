@@ -2,7 +2,7 @@ import type { AuctioneerOption, LotDispatch, LotDispatchActions, LotDispatchStat
 
 type RawRecord = Record<string, unknown>;
 
-const STATUSES: readonly LotDispatchStatus[] = ["PREPARING", "READY", "SENDING", "SENT", "EXPIRED", "CONFIRMED", "FAILED"];
+const STATUSES: readonly LotDispatchStatus[] = ["PREPARING", "READY", "SENDING", "SENT", "EXPIRED", "CONFIRMED", "FAILED", "SUPERSEDED"];
 
 const record = (value: unknown): RawRecord => (value && typeof value === "object" && !Array.isArray(value) ? (value as RawRecord) : {});
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
@@ -19,6 +19,12 @@ export function adaptLotDispatchList(response: unknown): readonly LotDispatch[] 
     const id = text(raw.id);
     if (!id) return [];
     const status = STATUSES.find((known) => known === raw.status) ?? "UNKNOWN";
+    const attempts = Array.isArray(raw.attempts) ? raw.attempts.map(record) : [];
+    const lastSent = attempts.reverse().find((attempt) => attempt.status === "SENT" && text(attempt.completedAt));
+    const missingPhotos = raw.lotsWithoutPhotos;
+    const lotNumbers = Array.isArray(missingPhotos) && missingPhotos.every((lot) => typeof lot === "string" && /^\d{1,20}$/.test(lot))
+      ? missingPhotos : null;
+    const vehicles = Array.isArray(raw.vehiclesWithoutPhotos) ? raw.vehiclesWithoutPhotos.map(record) : null;
     return [
       {
         id,
@@ -28,6 +34,14 @@ export function adaptLotDispatchList(response: unknown): readonly LotDispatch[] 
         itemCount: typeof raw.itemCount === "number" ? raw.itemCount : null,
         createdAt: text(raw.createdAt),
         updatedAt: text(raw.updatedAt),
+        lastSentAt: text(lastSent?.completedAt),
+        downloadedAt: text(raw.downloadedAt),
+        confirmedAt: text(raw.confirmedAt),
+        lotsWithoutPhotos: lotNumbers,
+        vehiclesWithoutPhotos: lotNumbers && vehicles && vehicles.length === lotNumbers.length
+          && vehicles.every((vehicle, index) => vehicle.lotNumber === lotNumbers[index])
+          ? vehicles.map((vehicle, index) => ({ lotNumber: lotNumbers[index], plate: text(vehicle.plate), model: text(vehicle.model) }))
+          : null,
         prepareError: text(raw.prepareError),
       },
     ];
@@ -45,12 +59,12 @@ export function adaptAuctioneerOptions(response: unknown): readonly AuctioneerOp
 }
 
 /**
- * Um leilão tem no máximo UM envio ativo (tudo o que não falhou). Só depois de uma falha dá para montar outro pacote;
+ * Um leilão tem no máximo um envio ativo. Envios que falharam ou foram substituídos ficam no histórico;
  * a falha no e-mail ainda tem pacote e pode ser reenviada, a falha ao montar não tem.
  */
 export function lotDispatchActions(dispatches: readonly LotDispatch[]): LotDispatchActions {
-  const active = dispatches.find((item) => item.status !== "FAILED") ?? null;
-  const current = active ?? dispatches[0] ?? null;
+  const active = dispatches.find((item) => item.status !== "FAILED" && item.status !== "SUPERSEDED") ?? null;
+  const current = active ?? dispatches.find((item) => item.status === "FAILED") ?? null;
   return {
     current,
     canPrepare: active === null,
@@ -81,6 +95,8 @@ export function lotDispatchStatusView(item: LotDispatch): { readonly label: stri
       return { label: "Prazo vencido", tone: "warning", note: "O prazo para o leiloeiro confirmar o recebimento venceu." };
     case "CONFIRMED":
       return { label: "Recebimento confirmado", tone: "success", note: "O leiloeiro confirmou o recebimento pelo link do e-mail." };
+    case "SUPERSEDED":
+      return { label: "Substituído", tone: "info", note: "Outro pacote substituiu este lote." };
     case "FAILED":
       if (item.prepareError === "lot_prepare_scope_changed") {
         return { label: "Falha ao montar", tone: "danger", note: "Quem montou este lote não acompanha mais todos os veículos dele. Quem acompanha todos precisa montar de novo." };
