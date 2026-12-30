@@ -181,7 +181,17 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
         assert.equal(response.status, 200, entityType);
         assert.deepEqual(Buffer.from(await response.arrayBuffer()), PNG_BYTES, entityType);
         assert.equal(removal.mock.callCount(), before, entityType);
+        if (!fiscal) {
+          await admin.attachment.update({ where: { id: file.id }, data: { metadata: {} } });
+          assert.equal((await call("DELETE", `/${file.id}`)).status, 204, entityType);
+          assert.ok((await row(file.id)).purge_requested_at, entityType);
+          assert.equal((await row(file.id)).deleted_at, null, entityType);
+          assert.equal(await repository.findById(tenant.id, file.id), undefined, entityType);
+          assert.ok(attachments.has(file.storage_key!), entityType);
+          assert.equal(removal.mock.callCount(), before, entityType);
+        }
       }
+      await sweepPendingAttachmentPurges(tenant.id, repository);
     });
 
     await t.test("T-ANX-DB-04 custódia: documento marcado deixa de cumprir a exigência na mesma transação", async () => {
