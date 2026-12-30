@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import type { Prisma } from "@prisma/client";
+import { PrismaPayoutObligationRepository } from "../src/modules/payouts/payout-obligation-prisma.repository.js";
 import { PrismaPayoutSettlementRepository } from "../src/modules/payouts/payout-settlement-prisma.repository.js";
 import type { LegacyObligationConfirmationPort } from "../src/modules/payouts/payout-legacy-confirmation.port.js";
 import type {
@@ -120,6 +121,29 @@ const binding: PayoutCreditBinding = {
   ...obligation, processId: "fixture-process", intentId: "fixture-intent", provider: "stripe",
   paymentRef: newPayment.paymentRef, account: { scope: "organization", connectionId: "fixture-connection" },
 };
+test("T-07/M54 · a trava da obrigação é a mesma em processos diferentes e antecede a trava da linha", async () => {
+  const calls: unknown[][] = [];
+  const tx = {
+    async $executeRaw(_sql: TemplateStringsArray, key: string) {
+      calls.push(["obligation", key]);
+      return 1;
+    },
+    async $queryRaw(_sql: TemplateStringsArray, tenantId: string, processId: string) {
+      calls.push(["process", tenantId, processId]);
+      return [{ tenant_id: tenantId, status: "OPEN", yard_id: obligation.yardId }];
+    },
+  } as unknown as Prisma.TransactionClient;
+
+  for (const processId of ["process-old", "process-new"]) {
+    assert.equal(await new PrismaPayoutObligationRepository(tx, processId).lockObligation(obligation), true);
+  }
+  const key = `legacy_obligation:${obligation.tenantId}:${obligation.obligationKey}`;
+  assert.deepEqual(calls, [
+    ["obligation", key], ["process", obligation.tenantId, "process-old"],
+    ["obligation", key], ["process", obligation.tenantId, "process-new"],
+  ]);
+});
+
 test("T-PLAT-04: o esperado da baixa é o total do livro (com tarifa); o repasse conserva o bruto sem margem interna", async () => {
   const money = (value: string) => ({ toFixed: () => value });
   const tx = {
