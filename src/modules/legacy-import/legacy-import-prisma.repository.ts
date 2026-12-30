@@ -475,6 +475,17 @@ function m03CatalogTerm(payload: Readonly<Record<string, unknown>>, column: "it_
   return new Prisma.Decimal(cents).div(100);
 }
 
+// J3-02 (CA-13): só o recibo (batchReceipt) traz a cobertura diária comprovada — entryDay e billedThrough.
+// Usada pelo ponto de gravação da conferência para distinguir "o total é o mesmo, mas há mais diárias quitadas".
+function readBatchReceiptCoverage(raw: unknown): { entryDay: string; billedThrough: string } | null {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const proof = (raw as Record<string, unknown>).batchReceipt;
+  if (proof === null || typeof proof !== "object" || Array.isArray(proof)) return null;
+  const fields = proof as Record<string, unknown>;
+  if (typeof fields.entryDay !== "string" || typeof fields.billedThrough !== "string") return null;
+  return { entryDay: fields.entryDay, billedThrough: fields.billedThrough };
+}
+
 const HELD_TERM_TEMPLATE_REASONS = {
   term_template_branch_shared: "A filial recebe mais de uma empresa do sistema antigo: escolha o modelo do termo no cadastro da filial.",
   term_template_company_unmapped: "A empresa do modelo da Polícia Rodoviária Federal não tem filial definida.",
@@ -2444,7 +2455,16 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           // Mesmo em zero, só a prova de que nada foi cobrado permite esse aceite em lote.
           const zeroProofChanged = previousAmount === "0.00" && currentAmount === "0.00"
             && hasNothingBilledProof(saved.payload) !== hasNothingBilledProof(payload);
-          if (sameEvidenceSource && (previousAmount !== currentAmount || zeroProofChanged)) {
+          const amountChanged = previousAmount !== currentAmount;
+          // J3-02 (CA-13): recarga que mantém o total mas amplia a cobertura (mais diárias quitadas) é prova nova.
+          // Um dia comprovadamente pago nunca volta a ser devido; só o CRESCIMENTO vira nova versão — recuo de
+          // dias pagos continua indo para a conferência manual (mismatch).
+          const previousCoverage = readBatchReceiptCoverage(saved.payload);
+          const currentCoverage = readBatchReceiptCoverage(payload);
+          const coverageGrew = previousCoverage !== null && currentCoverage !== null
+            && previousCoverage.entryDay === currentCoverage.entryDay
+            && currentCoverage.billedThrough > previousCoverage.billedThrough;
+          if (sameEvidenceSource && (amountChanged || zeroProofChanged || coverageGrew)) {
             const processId = mapped.get(sourceKey)![0]!;
             // A decisão e a recarga usam a mesma trava antes de comparar o hash gravado.
             await tx.$queryRaw`SELECT id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid FOR UPDATE`;
@@ -2456,7 +2476,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
               },
             });
             if (updated.count === 1) {
-              if (previousAmount !== undefined) await tx.$executeRaw`
+              // O valor anterior só é marcado quando o VALOR mudou (ou a prova de zero trocou); ampliar a
+              // cobertura com o mesmo total não é correção de valor e não pede revisão do montante.
+              if (previousAmount !== undefined && (amountChanged || zeroProofChanged)) await tx.$executeRaw`
                 UPDATE legacy_billed_period_checks
                 SET previous_evidence_settled_amount = ${previousAmount}::numeric
                 WHERE tenant_id = ${tenantId}::uuid AND previous_evidence_settled_amount IS NULL

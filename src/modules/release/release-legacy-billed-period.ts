@@ -178,9 +178,10 @@ async function readLegacyReceiptThroughTx(
   const receipt = (payload as Record<string, unknown>).batchReceipt;
   if (receipt === null || typeof receipt !== "object" || Array.isArray(receipt)) return null;
   const fields = receipt as Record<string, unknown>;
-  // Recibo em zero não prova pagamento: não serve de piso.
+  // Recibo em zero não prova pagamento: não serve de piso. Um valor positivo menor que R$ 1 (ex.: cinco diárias
+  // quitadas por R$ 0,95) prova pagamento do mesmo jeito; o mínimo de R$ 1 não pode apagar prova de dia pago (J3-01).
   if (typeof fields.settledAmount === "string" && fields.settledAmount !== "0.00"
-      && /^(?:[1-9]\d{0,11})\.\d{2}$/.test(fields.settledAmount) && typeof fields.billedThrough === "string") {
+      && /^(?:0|[1-9]\d{0,11})\.\d{2}$/.test(fields.settledAmount) && typeof fields.billedThrough === "string") {
     return parseLegacyPaidOn(fields.billedThrough);
   }
   return null;

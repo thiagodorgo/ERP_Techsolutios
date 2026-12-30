@@ -264,3 +264,37 @@ test("CA-13 recarga parcial: três de cinco diárias quitadas saem da base, as d
   await flow.load("partial", "c");
   assert.deepEqual(await flow.dueDays(), before.slice(3), "carga parcial preserva os dias comprovados");
 });
+
+test("CA-13 J3-01: recibo positivo menor que R$ 1 retira cinco períodos pagos", async () => {
+  const flow = setup();
+  await flow.load("no-rows");
+  await flow.load({ unit: "0.19", total: "0.95" }, "b");
+  const current = flow.decide();
+  assert.ok(current.accepted);
+  assert.equal(current.settledAmount, "0.95");
+  const through = flow.current().payload.batchReceipt as { billedThrough: string };
+  assert.equal(through.billedThrough, "2026-06-14");
+  const overlap = (await flow.dueDays()).filter((day) => day <= through.billedThrough);
+  assert.deepEqual(overlap, [], JSON.stringify({ settledAmount: current.settledAmount, through, overlap }));
+});
+
+test("CA-13 J3-02: recibo com o mesmo total e dois dias pagos a mais atualiza a cobertura", async () => {
+  const flow = setup();
+  await flow.load("no-rows");
+  await flow.load({ unit: "20.00", total: "60.00", dailyCount: 3, paidOn: "2026-06-13" }, "b");
+  const prior = flow.current();
+  const firstDue = (await flow.dueDays())[0];
+  assert.equal(firstDue, "2026-06-13");
+  const next = { unit: "12.00", total: "60.00" };
+  const independent = setup();
+  await independent.load(next, "c");
+  const proof = independent.current().payload.batchReceipt as { billedThrough: string };
+  assert.equal(proof.billedThrough, "2026-06-14");
+  const reloadError = await flow.load(next, "c").then(() => null, (error: Error) => error.message);
+  const snapshot = flow.current();
+  await flow.load(next, "c");
+  assert.deepEqual(flow.current(), snapshot, "a mesma recarga repetida não tem segundo efeito");
+  const overlap = (await flow.dueDays()).filter((day) => day <= proof.billedThrough);
+  const actual = { reloadError, updatedHash: prior.integrity_sha256 !== flow.current().integrity_sha256, overlap };
+  assert.deepEqual(actual, { reloadError: null, updatedHash: true, overlap: [] });
+});
