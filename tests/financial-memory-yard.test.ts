@@ -50,4 +50,3 @@ test("P-1209-MEMORIA-SEM-PATIO: contas e extrato padrão seguem o pátio do ator
     await scopes.replace({ tenantId: actor.tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [] });
   }
 });
-

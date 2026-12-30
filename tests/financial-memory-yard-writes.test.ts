@@ -30,4 +30,3 @@ test("P-1209 memória: edição de vínculos preserva o pátio fora do recorte",
     await scopes.replace({ tenantId: actor.tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [] });
   }
 });
-

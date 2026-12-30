@@ -66,4 +66,3 @@ export const memoryFinancialYardAccess: FinancialYardAccess = {
     return accountReachFromYards(linked, stamped, scope.yardIds);
   },
 };
-
