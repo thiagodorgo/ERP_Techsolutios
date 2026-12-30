@@ -26,6 +26,7 @@ export type PurchaseOrderItem = {
   readonly part_number: string | null;
   readonly quantity: string;
   readonly unit_value: string;
+  readonly remaining_quantity?: string;
 };
 
 export type PurchaseOrder = {

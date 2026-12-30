@@ -38,7 +38,12 @@ export class PurchaseOrderService {
   }
   async get(actor: PurchaseOrderActorContext, orderId: string): Promise<PurchaseOrder> {
     const id = parseRequiredUuid(orderId, "purchaseOrderId"); const scope = await this.scopeOf(actor);
-    return this.repository.withTenant(actor.tenantId, async (store) => syncDecision(store, await findScoped(store, actor, scope, id)));
+    return this.repository.withTenant(actor.tenantId, async (store) => {
+      const order = await syncDecision(store, await findScoped(store, actor, scope, id));
+      if (!actor.permissions.includes("purchase_orders:receive") || !["approved", "ordered", "received"].includes(order.status)) return order;
+      const balances = await store.readReceiptBalances(order);
+      return { ...order, items: order.items.map((item) => ({ ...item, remaining_quantity: balances.get(item.id) })) };
+    });
   }
   async update(actor: PurchaseOrderActorContext, orderId: string, body: RawRecord): Promise<PurchaseOrder> {
     const id = parseRequiredUuid(orderId, "purchaseOrderId");

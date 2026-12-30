@@ -44,6 +44,24 @@ test("[CA-05] recebimento recusa pedido sem aprovação durável (409 purchase_o
   );
 });
 
+test("[CA-05] cancelar pedido aprovado impede novo recebimento", async (t) => {
+  resetApprovalRuntimeForTests();
+  const orders = new InMemoryPurchaseOrderRepository();
+  t.after(() => orders.reset());
+  const tenantId = randomUUID();
+  const order = await seededOrder(orders, tenantId);
+  const approval = await orders.requestApproval({ tenantId, entityType: "purchase_order", entityId: order.id, requestedByUserId: order.requested_by, pendingReason: "Pedido." });
+  await createMemoryApprovalService().approve(FINANCE(tenantId) as never, approval.id, {});
+  await orders.transition({ tenantId, id: order.id, from: ["draft"], to: "approved", approvalId: approval.id, at: new Date() });
+  await orders.transition({ tenantId, id: order.id, from: ["approved"], to: "canceled", at: new Date() });
+
+  await assert.rejects(
+    () => doReceive(orders, tenantId, order.id, randomUUID(), [{ orderItemId: order.items[0]!.id, quantity: "1.000" }]),
+    (error: unknown) => error instanceof PurchaseOrderError && error.reason === "purchase_order_not_approved",
+  );
+  assert.equal((await orders.findById(tenantId, order.id))?.status, "canceled");
+});
+
 test("[CA-05] recebimento aceito gera valor do título = Σ quantidade × unitário e replay não duplica", async (t) => {
   resetApprovalRuntimeForTests();
   const approvals = createMemoryApprovalService();

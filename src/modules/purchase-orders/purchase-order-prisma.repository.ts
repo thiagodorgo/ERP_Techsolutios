@@ -37,14 +37,25 @@ class PrismaPurchaseOrderStore implements PurchaseOrderStore {
   }
   requestApproval(input: RequestOperationalApprovalInput): Promise<OperationalApproval> { return new PrismaApprovalRepository(this.client).request(input); }
   async readApprovalStatus(tenantId: string, approvalId: string): Promise<ApprovalStatus | undefined> { return (await this.client.operationalApproval.findFirst({ where: { tenant_id: tenantId, id: approvalId }, select: { status: true } }))?.status as ApprovalStatus | undefined; }
+  async readReceiptBalances(order: PurchaseOrder): Promise<ReadonlyMap<string, string>> {
+    return calculatePurchaseReceiptBalance(order.items, await this.readPriorReceiptLines(order.tenant_id, order.id), []);
+  }
+
+  private async readPriorReceiptLines(tenantId: string, orderId: string) {
+    const lines = await this.client.purchaseOrderReceiptItem.findMany({
+      where: { tenant_id: tenantId, receipt: { purchase_order_id: orderId } },
+      select: { purchase_order_item_id: true, quantity: true },
+    });
+    return lines.map((line) => ({ orderItemId: line.purchase_order_item_id, quantity: line.quantity.toFixed(3) }));
+  }
   // B-FROTA-COMPRAS fatia (c) — recebimento parcial com NF. Este store já roda DENTRO de withTenantRls
   // (uma única transação): usa o tx para tudo, sem transação própria nem Prisma raiz. A origem da conta a pagar
   // é `purchase_order_receipt`; a entrada de estoque é `purchase_order_receipt_item` (índice
   // stock_movements_source_active_key garante UMA entrada por item no banco).
   async receive(input: ReceivePurchaseOrderInput): Promise<PurchaseOrderReceipt> {
     const tx = this.client;
-    const locked = await tx.$queryRaw<Array<{ id: string; supplier_id: string; supplier_name: string | null; yard_id: string | null }>>`
-      SELECT id, supplier_id, supplier_name, yard_id FROM purchase_orders
+    const locked = await tx.$queryRaw<Array<{ id: string; supplier_id: string; supplier_name: string | null; yard_id: string | null; status: string }>>`
+      SELECT id, supplier_id, supplier_name, yard_id, status FROM purchase_orders
       WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.orderId}::uuid FOR UPDATE`;
     if (locked.length === 0) throw purchaseOrderNotFound();
     const order = locked[0];
@@ -60,12 +71,12 @@ class PrismaPurchaseOrderStore implements PurchaseOrderStore {
       const title = await tx.financialTitle.findFirst({ where: { tenant_id: input.tenantId, source_type: "purchase_order_receipt", source_id: existing.id }, select: { id: true, amount: true } });
       return mapReceipt(existing, true, title?.id ?? null, title?.amount.toFixed(2) ?? "0.00");
     }
+    if (order.status === "canceled") throw purchaseOrderNotApproved();
 
     const orderItems = await tx.purchaseOrderItem.findMany({ where: { tenant_id: input.tenantId, purchase_order_id: input.orderId } });
-    const prior = await tx.purchaseOrderReceiptItem.findMany({ where: { tenant_id: input.tenantId, receipt: { purchase_order_id: input.orderId } }, select: { purchase_order_item_id: true, quantity: true } });
     calculatePurchaseReceiptBalance(
       orderItems.map((item) => ({ id: item.id, quantity: item.quantity.toFixed(3) })),
-      prior.map((line) => ({ orderItemId: line.purchase_order_item_id, quantity: line.quantity.toFixed(3) })),
+      await this.readPriorReceiptLines(input.tenantId, input.orderId),
       input.items,
     );
 

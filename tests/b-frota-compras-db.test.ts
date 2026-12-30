@@ -501,6 +501,7 @@ if (!connectionString) {
     const { order, itemId } = await w.approveStockOrder("10", "10.00");
     const receiver = await w.actor("manager");
     const clientActionId = randomUUID();
+    assert.equal((await w.orders.get(receiver, order.id)).items[0]?.remaining_quantity, "10.000");
 
     const first = await w.orders.receive(receiver, order.id, w.body(itemId, "6", clientActionId));
     const countsAfterFirst = await receiptCounts(w.tenantId);
@@ -515,6 +516,9 @@ if (!connectionString) {
     assert.deepEqual(second.items.map((line) => line.quantity), first.items.map((line) => line.quantity));
     assert.deepEqual(await receiptCounts(w.tenantId), countsAfterFirst, "zero escrita nova no replay");
     assert.deepEqual(countsAfterFirst, { receipts: 1, receiptItems: 1, movements: 1, titles: 1 });
+    assert.equal((await w.orders.get(receiver, order.id)).items[0]?.remaining_quantity, "4.000");
+    const reader = { ...receiver, permissions: ["purchase_orders:read"] as const };
+    assert.equal((await w.orders.get(reader, order.id)).items[0]?.remaining_quantity, undefined);
 
     // E-FIX-C-02 — entrada positiva, custódia base, custo unitário do item e origem POR ITEM do recebimento.
     const [movement] = await admin.$queryRawUnsafe<Array<{ type: string; qty: string; cost: string; custody: string; source_type: string; source_id: string }>>(
@@ -526,6 +530,23 @@ if (!connectionString) {
       type: "entrada", qty: "6.000000", cost: "10.000000", custody: "base",
       source_type: "purchase_order_receipt_item", source_id: first.items[0]!.id,
     });
+  });
+
+  test("[CA-05] pedido cancelado após aprovação não altera recebimento, estoque ou contas", async () => {
+    const w = await receiptWorld();
+    const { order, itemId } = await w.approveStockOrder();
+    const receiver = await w.actor("manager");
+    const canceled = await w.orders.update(receiver, order.id, { status: "canceled" });
+    const before = await receiptCounts(w.tenantId);
+    assert.equal(canceled.status, "canceled");
+
+    await assert.rejects(() => w.orders.receive(receiver, order.id, w.body(itemId, "1")),
+      (error: unknown) => error instanceof PurchaseOrderError && error.statusCode === 409 && error.reason === "purchase_order_not_approved");
+
+    const after = await w.orders.get(receiver, order.id);
+    assert.equal(after.status, "canceled");
+    assert.equal(after.updated_at.toISOString(), canceled.updated_at.toISOString());
+    assert.deepEqual(await receiptCounts(w.tenantId), before);
   });
 
   test("T-05c · [CA-05] dois recebimentos concorrentes não ultrapassam a quantidade pedida", async () => {

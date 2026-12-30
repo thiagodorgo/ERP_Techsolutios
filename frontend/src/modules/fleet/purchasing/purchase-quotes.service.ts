@@ -1,10 +1,12 @@
 import { apiRequest } from "../../../services/api/client";
+import type { DraftPurchase, PurchaseDraftPayload } from "./purchase-draft.types";
 import type { PurchaseOrderContext } from "./purchase-orders.service";
 
 export type QuoteLinkStatus = "active" | "used" | "revoked" | "expired";
-export type PurchaseQuoteRow = {
-  id: string; title: string; supplierName: string | null; status: string; total: string | null;
-  items: readonly { id: string; description: string; quantity: string; unitValue: string | null }[];
+export type PurchaseQuoteRow = DraftPurchase & {
+  status: string;
+  total: string | null;
+  canDecide?: boolean;
   shareLink?: { status: QuoteLinkStatus; expiresAt: string } | null;
   /** Quem não vê o custo não pode emitir o link (o servidor recusa). */
   costsVisible?: boolean;
@@ -20,6 +22,20 @@ export async function listPurchaseQuotes(context: PurchaseOrderContext): Promise
 export async function getPurchaseQuote(context: PurchaseOrderContext, id: string): Promise<PurchaseQuoteRow> {
   return unwrap<PurchaseQuoteRow>(await apiRequest<unknown>(quotePath(id), context));
 }
+
+export async function savePurchaseQuote(context: PurchaseOrderContext, body: PurchaseDraftPayload, id?: string): Promise<PurchaseQuoteRow> {
+  const response = await apiRequest<unknown>(id ? quotePath(id) : "/purchase-quotes", { ...context, method: id ? "PATCH" : "POST", body });
+  return unwrap<PurchaseQuoteRow>(response);
+}
+
+export async function setPurchaseQuoteStatus(context: PurchaseOrderContext, id: string, status: "submitted" | "void"): Promise<void> {
+  await apiRequest(quotePath(id), { ...context, method: "PATCH", body: { status } });
+}
+
+export async function decidePurchaseQuote(context: PurchaseOrderContext, id: string, decision: "approve" | "reject", reason?: string): Promise<void> {
+  await apiRequest(quotePath(id, `/${decision}`), { ...context, method: "POST", body: reason ? { reason } : {} });
+}
+
 
 /** O código do link só vem nesta resposta: não dá para ler de novo depois. */
 export async function issueQuoteLink(context: PurchaseOrderContext, id: string): Promise<string> {

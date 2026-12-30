@@ -1,4 +1,4 @@
-import { Check, CheckCircle2, FilePlus2, Pencil, PencilLine, Send, ShieldX, X, XCircle } from "lucide-react";
+import { Check, CheckCircle2, FilePlus2, PackageCheck, Pencil, PencilLine, Send, ShieldX, X, XCircle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { DenseListPagination, DenseTable, useDenseList, type DenseColumn, type DenseListSort } from "../../../../components/dense-list";
@@ -9,13 +9,15 @@ import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { canPurchaseOrderAction, PURCHASE_ORDER_PERMISSIONS } from "../permissions";
-import { changePurchaseOrder, decidePurchaseOrder, listPurchaseOrders, type PurchaseOrderContext, type PurchaseOrderRow } from "../purchase-orders.service";
+import { canReceiveOrder, changePurchaseOrder, decidePurchaseOrder, getPurchaseOrder, listPurchaseOrders, savePurchaseOrder, type PurchaseOrderContext, type PurchaseOrderRow } from "../purchase-orders.service";
 import { moneyLabel, orderTotalLabel } from "../total";
 import { PurchaseQuotesPanel } from "./PurchaseQuotesPanel";
+import { PurchaseDraftModal } from "./PurchaseDraftModal";
+import { PurchaseReceiptModal } from "./PurchaseReceiptModal";
 
 const STATUS_LABEL: Readonly<Record<string, string>> = { draft: "Rascunho", submitted: "Aguardando aprovação", approved: "Aprovado", rejected: "Rejeitado", ordered: "Pedido feito", received: "Recebido", canceled: "Cancelado", cancelled: "Cancelado" };
 
-type OrderAction = "edit" | "submit" | "approve" | "reject" | "order";
+type OrderAction = "edit" | "submit" | "approve" | "reject" | "order" | "receive";
 
 const columns: DenseColumn<PurchaseOrderRow>[] = [
   { key: "title", header: "Pedido", width: "30%", sortable: true, sortValue: (order) => order.title, render: (order) => <strong title={order.title}>{order.title}</strong> },
@@ -25,19 +27,34 @@ const columns: DenseColumn<PurchaseOrderRow>[] = [
   { key: "status", header: "Situação", width: "20%", sortable: true, sortValue: (order) => STATUS_LABEL[order.status] ?? "", render: (order) => <Chip>{STATUS_LABEL[order.status] ?? "Em andamento"}</Chip> },
 ];
 
-export function PurchaseOrdersContent({ items, permissions, busyId, onAction, expandedId = null, onToggle, sort = null, onSort }: { items: readonly PurchaseOrderRow[]; permissions: readonly string[]; busyId?: string | null; onAction?: (id: string, action: OrderAction) => void; expandedId?: string | null; onToggle?: (id: string) => void; sort?: DenseListSort | null; onSort?: (key: string) => void }) {
+export function PurchaseOrdersContent({ items, permissions, busyId, onAction, expandedId = null, detail, onToggle, sort = null, onSort }: {
+  items: readonly PurchaseOrderRow[];
+  permissions: readonly string[];
+  busyId?: string | null;
+  onAction?: (id: string, action: OrderAction) => void;
+  expandedId?: string | null;
+  detail?: PurchaseOrderRow | null;
+  onToggle?: (id: string) => void;
+  sort?: DenseListSort | null;
+  onSort?: (key: string) => void;
+}) {
   if (!items.length) return <EmptyState title="Nenhum pedido de compra" detail="Crie um pedido para iniciar o fluxo de aprovação." />;
   const canUpdate = canPurchaseOrderAction(permissions, PURCHASE_ORDER_PERMISSIONS.update);
   const canApprove = canPurchaseOrderAction(permissions, PURCHASE_ORDER_PERMISSIONS.approve);
-  return <DenseTable rows={items} keyForRow={(order) => order.id} columns={columns} sort={sort} onSort={onSort ?? (() => undefined)} onRowClick={(order) => onToggle?.(order.id)} expandedKey={expandedId} renderDetail={(order) => <div className="pat-ab-detail-content">
+  const canReceive = canPurchaseOrderAction(permissions, PURCHASE_ORDER_PERMISSIONS.receive);
+  return <DenseTable rows={items} keyForRow={(order) => order.id} columns={columns} sort={sort} onSort={onSort ?? (() => undefined)} onRowClick={(order) => onToggle?.(order.id)} expandedKey={expandedId} renderDetail={(listed) => {
+    const order = detail?.id === listed.id ? detail : listed;
+    return <div className="pat-ab-detail-content">
     {order.items.map((item) => <div key={item.id} className="pat-ab-detail-field"><span className="pat-ab-detail-label">{item.description}</span><span className="pat-ab-detail-val">{item.quantity} × {moneyLabel(item.unitValue)}</span></div>)}
     <div className="pat-ab-detail-field"><span className="pat-ab-detail-label">Total</span><span className="pat-ab-detail-val">{orderTotalLabel(order.items)}</span></div>
     <div className="pat-ab-detail-actions">
       {canUpdate && order.status === "draft" ? <><Button size="sm" variant="secondary" onClick={() => onAction?.(order.id, "edit")} disabled={busyId === order.id}><Pencil size={14} aria-hidden /> Editar</Button><Button size="sm" onClick={() => onAction?.(order.id, "submit")} disabled={busyId === order.id}><FilePlus2 size={14} aria-hidden /> Enviar</Button></> : null}
       {canApprove && order.status === "submitted" ? <><Button size="sm" onClick={() => onAction?.(order.id, "approve")} disabled={busyId === order.id}><Check size={14} aria-hidden /> Aprovar</Button><Button size="sm" variant="danger" onClick={() => onAction?.(order.id, "reject")} disabled={busyId === order.id}><X size={14} aria-hidden /> Rejeitar</Button></> : null}
       {canUpdate && order.status === "approved" ? <Button size="sm" onClick={() => onAction?.(order.id, "order")} disabled={busyId === order.id}>Marcar como pedido</Button> : null}
+      {canReceive && canReceiveOrder(order) ? <Button size="sm" onClick={() => onAction?.(order.id, "receive")} disabled={busyId === order.id}><PackageCheck size={14} aria-hidden /> Receber</Button> : null}
     </div>
-  </div>} />;
+    </div>;
+  }} />;
 }
 
 const INDICATORS = [
@@ -50,18 +67,66 @@ const INDICATORS = [
 ] as const;
 
 export function PurchaseOrdersPage() {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  return <PurchaseOrdersScreen key={`${activeContext?.tenantId}|${activeContext?.branchId}|${session?.user.id}`} />;
+}
+
+function PurchaseOrdersScreen() {
   const { session } = useAuth(); const { activeContext } = useTenantContext(); const { permissions } = usePermissions();
   const [items, setItems] = useState<PurchaseOrderRow[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState<string | null>(null); const [busyId, setBusyId] = useState<string | null>(null); const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const context = useMemo<PurchaseOrderContext>(() => ({ token: session?.accessToken, tenantId: activeContext?.tenantId, branchId: activeContext?.branchId, role: activeContext?.role, permissions: activeContext?.permissions ? [...activeContext.permissions] : undefined }), [activeContext, session?.accessToken]);
   const canRead = canPurchaseOrderAction(permissions, PURCHASE_ORDER_PERMISSIONS.read);
   const refresh = useCallback(async () => { if (!canRead) { setLoading(false); return; } setLoading(true); setError(null); try { setItems(await listPurchaseOrders(context)); setLastUpdatedAt(new Date().toISOString()); } catch { setError("Não foi possível consultar os pedidos de compra."); } finally { setLoading(false); } }, [canRead, context]);
   useEffect(() => { void refresh(); }, [refresh]);
-  const onAction = useCallback(async (id: string, action: OrderAction) => { if (action === "edit") return; setBusyId(id); setError(null); try { if (action === "approve" || action === "reject") await decidePurchaseOrder(context, id, action, action === "reject" ? "Recusado pela análise" : undefined); else await changePurchaseOrder(context, id, action === "submit" ? "submitted" : "ordered"); await refresh(); } catch { setError("Não foi possível concluir a ação no pedido."); } finally { setBusyId(null); } }, [context, refresh]);
-  const createAction = canPurchaseOrderAction(permissions, PURCHASE_ORDER_PERMISSIONS.create) ? <Button><FilePlus2 size={18} /> Novo pedido</Button> : undefined;
   const [filter, setFilter] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<PurchaseOrderRow | null>(null);
+  const [detailAttempt, setDetailAttempt] = useState(0);
+  const [detailError, setDetailError] = useState(false);
+  const [receiving, setReceiving] = useState<PurchaseOrderRow | null>(null);
+  const [draft, setDraft] = useState<{ current: PurchaseOrderRow | null } | null>(null);
+  const [receiptNotice, setReceiptNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<"orders" | "quotes">("orders");
   const canReadQuotes = permissions.includes("purchase_quotes:read");
+  const canReceive = permissions.includes(PURCHASE_ORDER_PERMISSIONS.receive);
+  const canCreate = permissions.includes(PURCHASE_ORDER_PERMISSIONS.create) && permissions.includes("suppliers:read") && permissions.includes("yard:read");
+  const createAction = canCreate ? <Button onClick={() => setDraft({ current: null })}><FilePlus2 size={18} aria-hidden /> Novo pedido</Button> : undefined;
+  useEffect(() => {
+    if (!expandedId || !canRead || tab !== "orders") return;
+    let current = true;
+    setDetail(null);
+    setDetailError(false);
+    void getPurchaseOrder(context, expandedId).then(
+      (order) => { if (current) setDetail(order); },
+      () => { if (current) setDetailError(true); },
+    );
+    return () => { current = false; };
+  }, [canRead, context, detailAttempt, expandedId, tab]);
+
+  async function onAction(id: string, action: OrderAction) {
+    if (action === "edit") {
+      if (detail?.id === id && detail.status === "draft") setDraft({ current: detail });
+      return;
+    }
+    if (action === "receive") {
+      if (canReceive && detail?.id === id && canReceiveOrder(detail)) setReceiving(detail);
+      return;
+    }
+    setBusyId(id);
+    setError(null);
+    try {
+      if (action === "approve" || action === "reject") await decidePurchaseOrder(context, id, action, action === "reject" ? "Recusado pela análise" : undefined);
+      else await changePurchaseOrder(context, id, action === "submit" ? "submitted" : "ordered");
+      setDetail(null);
+      setDetailAttempt((attempt) => attempt + 1);
+      await refresh();
+    } catch {
+      setError("Não foi possível concluir a ação no pedido.");
+    } finally {
+      setBusyId(null);
+    }
+  }
   const filtered = useMemo(() => items.filter((order) => !filter || order.status === filter), [filter, items]);
   const dense = useDenseList({ items: filtered, columns, defaultSort: { key: "title", dir: "asc" }, filter: (source, values) => { const query = values.search.toLocaleLowerCase("pt-BR").trim(); return source.filter((order) => `${order.title} ${order.supplierName ?? ""}`.toLocaleLowerCase("pt-BR").includes(query)); } });
   // Trocar de organização fecha o detalhe e tira o filtro.
@@ -74,10 +139,31 @@ export function PurchaseOrdersPage() {
     <div className="pat-kpi-row pat-kpi-row--patios">{INDICATORS.map((card) => <KpiStatCard key={card.status} icon={card.icon} iconBg={card.bg} iconColor={card.color} value={items.filter((order) => order.status === card.status).length} label={card.label} pressed={filter === card.status} onClick={() => setFilter(filter === card.status ? null : card.status)} />)}</div>
     {filter ? <div className="pat-filtro-chip-bar"><span className="pat-filtro-chip">{STATUS_LABEL[filter]}<button type="button" aria-label="Limpar o filtro" onClick={() => setFilter(null)}><X size={11} aria-hidden /></button></span></div> : null}
     <Card title="Pedidos">
-      {dense.total === 0 ? <StatePanel embedded tone="empty" title="Nenhum pedido neste filtro" detail="Tire o filtro para ver todos." /> : <><PurchaseOrdersContent items={dense.visibleItems} permissions={permissions} busyId={busyId} onAction={onAction} expandedId={expandedId} onToggle={(id) => setExpandedId((current) => (current === id ? null : id))} sort={dense.sort} onSort={dense.toggleSort} /><DenseListPagination page={dense.page} pageSize={dense.pageSize} pageSizeOptions={dense.pageSizeOptions} total={dense.total} totalPages={dense.totalPages} pageStart={dense.pageStart} pageEnd={dense.pageEnd} onPageChange={dense.setPage} onPageSizeChange={dense.setPageSize} /></>}
+      {expandedId && detailError ? <StatePanel embedded tone="error" title="Não foi possível consultar o pedido" actions={<StatePanelAction label="Tentar novamente" onClick={() => setDetailAttempt((attempt) => attempt + 1)} />} /> : null}
+      {expandedId && !detail && !detailError ? <p role="status">Consultando o pedido…</p> : null}
+      {dense.total === 0 ? <StatePanel embedded tone="empty" title="Nenhum pedido neste filtro" detail="Tire o filtro para ver todos." /> : <><PurchaseOrdersContent items={dense.visibleItems} permissions={permissions} busyId={busyId} onAction={onAction} expandedId={expandedId} detail={detail} onToggle={(id) => { setDetail(null); setExpandedId((current) => current === id ? null : id); }} sort={dense.sort} onSort={dense.toggleSort} /><DenseListPagination page={dense.page} pageSize={dense.pageSize} pageSizeOptions={dense.pageSizeOptions} total={dense.total} totalPages={dense.totalPages} pageStart={dense.pageStart} pageEnd={dense.pageEnd} onPageChange={dense.setPage} onPageSizeChange={dense.setPageSize} /></>}
     </Card>
   </>;
   const tabs = canReadQuotes ? <div className="pat-os-tabs" role="tablist" aria-label="Compras" style={{ alignSelf: "flex-start" }}>{([["orders", "Pedidos"], ["quotes", "Cotações"]] as const).map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"} onClick={() => setTab(key)}>{label}</button>)}</div> : null;
-  if (tab === "quotes" && canReadQuotes) return <section className="page-stack" aria-label="Pedidos de compra"><PageHeader kicker="FROTA" title="Cotações de compra" subtitle="Cotações e envio do link ao fornecedor." />{tabs}<PurchaseQuotesPanel key={activeContext?.tenantId} context={context} canShare={permissions.includes("purchase_quotes:share")} /></section>;
-  return <section className="page-stack" aria-label="Pedidos de compra"><PageHeader kicker="FROTA" title="Pedidos de compra" subtitle="Criação, aprovação e acompanhamento dos pedidos da frota." actions={createAction} />{tabs}{error && items.length > 0 ? <><StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /><Alert title="Ação não concluída" tone="danger">{error}</Alert></> : null}{items.length === 0 && !loading && !error && canRead ? <StatePanel tone="empty" title="Nenhum pedido de compra" detail="Crie um pedido para iniciar o fluxo de aprovação." actions={createAction ? <StatePanelAction label="Novo pedido" onClick={() => undefined} /> : undefined} /> : body}</section>;
+  if (tab === "quotes" && canReadQuotes) return <section className="page-stack" aria-label="Cotações de compra"><PageHeader kicker="FROTA" title="Cotações de compra" />{tabs}<PurchaseQuotesPanel key={activeContext?.tenantId} context={context} permissions={permissions} canShare={permissions.includes("purchase_quotes:share")} /></section>;
+  return <section className="page-stack" aria-label="Pedidos de compra"><PageHeader kicker="FROTA" title="Pedidos de compra" actions={createAction} />{tabs}{error && items.length > 0 ? <><StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /><Alert title="Ação não concluída" tone="danger">{error}</Alert></> : null}{items.length === 0 && !loading && !error && canRead ? <StatePanel tone="empty" title="Nenhum pedido de compra" detail="Crie um pedido para iniciar o fluxo de aprovação." /> : body}
+    {draft ? <PurchaseDraftModal current={draft.current} kind="order" context={context} permissions={permissions}
+      onClose={() => setDraft(null)} onSave={async (payload) => {
+        const saved = await savePurchaseOrder(context, payload, draft.current?.id);
+        setDraft(null);
+        setDetail(null);
+        setExpandedId(saved.id);
+        setDetailAttempt((attempt) => attempt + 1);
+        void refresh();
+      }} /> : null}
+    {receiptNotice ? <div role="status"><Alert title="Recebimento registrado">{receiptNotice}</Alert></div> : null}
+    {receiving && canReceive ? <PurchaseReceiptModal key={receiving.id} order={receiving} context={context} onClose={() => setReceiving(null)} onSaved={(receipt) => {
+      const amountVisible = receipt.titleAmount !== null && permissions.includes("financial_titles:read");
+      setReceiptNotice(receipt.titleId ? (amountVisible ? `Conta a pagar de ${moneyLabel(receipt.titleAmount)} gerada.` : "Conta a pagar gerada.") : "As quantidades recebidas foram registradas.");
+      setReceiving(null);
+      setDetail(null);
+      setDetailAttempt((attempt) => attempt + 1);
+      void refresh();
+    }} /> : null}
+  </section>;
 }

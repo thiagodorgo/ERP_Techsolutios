@@ -24,6 +24,7 @@ export type PurchaseQuoteShareLink = {
 
 export type PurchaseQuoteDetail = PurchaseQuote & {
   readonly shareLink?: PurchaseQuoteShareLink | null;
+  readonly canDecide?: boolean;
 };
 
 export type PurchaseQuoteActorContext = {
