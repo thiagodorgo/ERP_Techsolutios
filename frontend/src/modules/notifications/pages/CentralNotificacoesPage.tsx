@@ -479,7 +479,7 @@ function CentralScheduledNotifications({ context }: { context: ReturnType<typeof
     }
   }
 
-  if (!context && !forbidden) {
+  if (!context && canCreate && !forbidden) {
     return <StatePanel tone="error" title="Contexto indisponível" detail="Selecione uma organização ativa antes de gerir as notificações." />;
   }
 
