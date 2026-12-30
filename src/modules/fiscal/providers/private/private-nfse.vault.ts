@@ -87,3 +87,8 @@ export function createVaultPrivateNfseRuntime(options: {
     readSecret: async (selection, kind) => (await read(selection, kind)).reveal(),
   });
 }
+
+/** Preserve the supplied national port exactly while the private channel is disabled. */
+export function composeVaultPrivateNfseIssuer(options: Parameters<typeof createVaultPrivateNfseRuntime>[0]) {
+  return options.enabled === true ? createVaultPrivateNfseRuntime(options) : options.national;
+}

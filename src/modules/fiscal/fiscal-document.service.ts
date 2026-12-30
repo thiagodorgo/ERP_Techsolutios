@@ -4,6 +4,9 @@
 // resposta do dono (plano §11): estrangeiro ⇒ 422 revisão fiscal; nenhum grant novo (rota fail-closed pela
 // permissão). O vínculo explícito do encargo determina a classificação. O emissor de produção permanece FECHADO.
 import { env } from "../../config/env.js";
+import { composeVaultPrivateNfseIssuer } from "./providers/private/private-nfse.vault.js";
+import { createPrivateNfseTransport } from "./providers/private/private-nfse.http.js";
+import { EnvVaultKeyProvider } from "../subscription-billing/vault/vault-keys.js";
 import { assertPrivateNfseDocumentBinding, isPrivateNfseProvider, privateNfseBinding } from "./providers/private/private-nfse.selection.js";
 import { handlePrivateNfseWebhook } from "./providers/private/private-nfse.webhook.js";
 import type { NfseWebhookRequest, PrivateNfseBinding } from "./providers/private/private-nfse.contract.js";
@@ -977,12 +980,17 @@ export async function createPrismaFiscalDocumentService(
   nationalMunicipality?: NationalMunicipalityEvidence | null,
 ): Promise<FiscalDocumentService> {
   const [{ prisma }, fiscal] = await Promise.all([import("../../database/prisma.js"), createDefaultFiscalService()]);
+  const runtimeIssuer = composeVaultPrivateNfseIssuer({
+    client: prisma, national: issuer, enabled: env.NFSE_PRIVATE_PROVIDERS_ENABLED,
+    keys: new EnvVaultKeyProvider(env),
+    transport: createPrivateNfseTransport({ enabled: env.NFSE_PRIVATE_PROVIDERS_ENABLED }),
+  });
   return new FiscalDocumentService(
     new PrismaFiscalDocumentRepository(prisma),
     fiscal,
     new RlsPrismaProcessPartyRoleRepository(prisma),
     new PrismaFiscalYardAuthorizer(prisma),
-    issuer,
+    runtimeIssuer,
     new PrismaFiscalDocumentActionRepository(prisma),
     new FiscalPersonalYardScope(new RlsUserAccessScopeRepository(prisma)),
     new PrismaFiscalOrgAuthorizer(prisma),
