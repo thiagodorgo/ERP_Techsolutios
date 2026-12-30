@@ -385,7 +385,16 @@ test("J1-F4B-01 PostgreSQL | DPS reservada sem código entra no worker e confirm
     assert.equal(untouched.dispatchLeaseUntil, null);
   } finally {
     try {
-      for (const tenant of tenants) await sweepTenant(db, tenant, []);
+      for (const tenant of tenants) {
+        // A nota confirmada deixa trilha e ocupação imutáveis: a limpeza da organização sintética as tira primeiro.
+        await db.$transaction(async (tx) => {
+          await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
+          for (const table of ["fiscal_document_events", "fiscal_charge_uses", "fiscal_open_occupancy"]) {
+            await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenant);
+          }
+        });
+        await sweepTenant(db, tenant, []);
+      }
     } finally {
       await db.$disconnect();
     }

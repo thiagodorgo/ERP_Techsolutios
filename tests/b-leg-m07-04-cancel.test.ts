@@ -50,8 +50,9 @@ test("T-03 cancel NFS-e — motivo e intento duráveis antes da porta", async ()
   let calls = 0;
   const issuer = {
     issue: async () => ({ kind: "unknown" }), lookup: async () => ({ found: false }),
-    cancel: async (request: { issuer: { issuerSettingId: string }; reason: string; stableKey: string }) => {
+    cancel: async (request: { issuer: { issuerSettingId: string }; reason: string; stableKey: string; onConnected?: () => void }) => {
       calls++;
+      request.onConnected?.();
       assert.equal(request.reason, "Pedido do titular");
       assert.match(request.stableKey, /^nfse-cancel-/);
       assert.equal(request.issuer.issuerSettingId, originalIssuerId);
@@ -95,7 +96,7 @@ test("T-16 cancelamento exige despacho externo real e admite nota externa", asyn
   let calls = 0;
   const issuer = {
     issue: async () => ({ kind: "unknown" }), lookup: async () => ({ found: false }),
-    cancel: async () => { calls++; return { kind: "accepted" }; },
+    cancel: async ({ onConnected }) => { calls++; onConnected?.(); return { kind: "accepted" }; },
   } as NfseIssuerPort;
   const pending = await fixture(issuer, true);
   await assert.rejects(pending.service.cancel(pending.actor, pending.documentId, {

@@ -58,12 +58,13 @@ test("carga e retomada verificam novamente a aprovação a cada unidade", async 
   assert.equal(writes, 1);
 });
 
-test("o caminho HTTP da carga também é recusado enquanto não há concessão de ingresso", async () => {
+test("na virada, só a porta exata da carga chega ao alvo, que confere lote, fase e aprovação; vizinhas são recusadas", async () => {
   const port = { async begin() { return undefined; }, async complete() {} };
   const handler = createCutoverHttpGuard(port);
   for (const [tenantId, method, path, result] of [
-    ["org", "POST", "/legacy-import/run", "blocked"],
-    ["other", "POST", "/legacy-import/run", "blocked"],
+    // A carga exata segue para o alvo: acquireLeaseForBatch recusa fase, lote ou aprovação errados (casos acima).
+    ["org", "POST", "/legacy-import/run", "next"],
+    ["other", "POST", "/legacy-import/run", "next"],
     ["org", "PATCH", "/legacy-import/run", "blocked"],
     ["org", "POST", "/legacy-import/run/other", "blocked"],
   ] as const) {
