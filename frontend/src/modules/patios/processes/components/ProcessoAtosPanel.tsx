@@ -18,16 +18,6 @@ import {
 import type { ActiveHold, ImpoundStatus, ProcessDetail, ProcessesApiContext, ProcessListItem, ReentryReason } from "../processes.types";
 import { ActionsLockedNotice } from "./ActionsLockedNotice";
 
-// B-LEG-M01-05 (fatia 05c, D4) — "Atos do processo": os atos que a 05a e a 05b entregaram no servidor (bloquear,
-// levantar o bloqueio, anular e reentrar), num painel único no espaço da transição de estado, igual nas 3 aparências.
-// Cada cartão só existe com a chave e no estado certo (oculto, nunca desabilitado). `impound:hold` e `impound:void`
-// nasceram bloqueadas para os administradores no servidor: são lidas LITERAIS na sessão (o `can()` devolve verdadeiro
-// ao administrador de plataforma). O servidor é a autoridade: a recusa dele vira frase de negócio no próprio cartão.
-const actBox: CSSProperties = { border: "1px solid var(--border-subtle)", borderRadius: 10, padding: 14, display: "flex", flexDirection: "column", gap: 8 };
-const headRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8 };
-const checkRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8, minHeight: 44, fontSize: 14, color: "var(--text-primary)", cursor: "pointer" };
-const descStyle: CSSProperties = { fontSize: 13, color: "var(--text-secondary)", margin: 0 };
-
 const HOLDABLE_STATUSES: readonly ImpoundStatus[] = ["RECEPTION", "ACTIVE_CUSTODY", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED"];
 const VOID_BLOCKED_STATUSES: readonly ImpoundStatus[] = ["RELEASED", "AUCTION_CLOSED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "CLOSED", "CANCELLED"];
 const REENTRY_STATUSES: readonly ImpoundStatus[] = ["RELEASED", "TRANSFERRED_OUT", "RELEASED_BY_COURT"];
@@ -45,8 +35,8 @@ type Run = (kind: ActKind, act: () => Promise<void>, options?: { readonly reload
 
 function ActBox({ kind, icon: Icon, title, tone, children }: { readonly kind: ActKind; readonly icon: LucideIcon; readonly title: string; readonly tone: "primary" | "danger"; readonly children: ReactNode }) {
   return (
-    <div style={actBox} data-ato={kind}>
-      <div style={headRow}>
+    <div className="ondas-processoatospanel-1"  data-ato={kind}>
+      <div className="ondas-processoatospanel-2" >
         <Icon size={16} aria-hidden color={tone === "danger" ? "var(--color-status-danger)" : "var(--color-status-info)"} />
         <strong style={{ fontSize: 14, color: "var(--text-primary)" }}>{title}</strong>
       </div>
@@ -77,7 +67,7 @@ function HoldCard({ status, busy, run, onHold }: { readonly status: ImpoundStatu
   const [foundation, setFoundation] = useState("");
   return (
     <ActBox kind="hold" icon={Lock} title="Bloquear processo" tone="danger">
-      <p style={descStyle}>
+      <p className="ondas-processoatospanel-3" >
         {status === "AUCTION_CLOSED"
           ? "A venda fica como está; a retirada fica bloqueada até o levantamento."
           : "O processo fica bloqueado e volta a esta etapa quando o bloqueio for levantado."}
@@ -103,7 +93,7 @@ function ReleaseHoldCard({ activeHold, busy, run, onRelease }: { readonly active
   const [documentReference, setDocumentReference] = useState("");
   return (
     <ActBox kind="release" icon={Unlock} title="Levantar bloqueio" tone="primary">
-      <p style={descStyle}>
+      <p className="ondas-processoatospanel-3" >
         Bloqueado desde {formatDate(activeHold.since)}; volta para {getStatusLabel(activeHold.originStatus)}.
       </p>
       <label className="ui-field" htmlFor="ato-levantar-motivo">
@@ -174,21 +164,21 @@ function VoidCard({ process, context, canMarkRepeated, busy, run, onVoid }: {
   };
   return (
     <ActBox kind="void" icon={Ban} title="Anular processo" tone="danger">
-      <p style={descStyle}>O registro e a trilha continuam consultáveis; o processo sai das filas.</p>
+      <p className="ondas-processoatospanel-3" >O registro e a trilha continuam consultáveis; o processo sai das filas.</p>
       <label className="ui-field" htmlFor="ato-anular-motivo">
         <span>Motivo da anulação *</span>
         <textarea id="ato-anular-motivo" className="ui-input" value={reason} onChange={(event) => setReason(event.target.value)} rows={3} maxLength={2000} required aria-required="true" placeholder="Por que o processo está sendo anulado." />
       </label>
       {canMarkRepeated ? (
-        <label style={checkRow} htmlFor="ato-anular-repetido">
+        <label className="ondas-processoatospanel-4"  htmlFor="ato-anular-repetido">
           <input id="ato-anular-repetido" type="checkbox" checked={repeated} onChange={(event) => choose({ repeated: event.target.checked, originalId: "" })} />
           <span>É repetido de outro processo</span>
         </label>
       ) : null}
-      {marked && options.state === "loading" ? <p role="status" style={descStyle}>Procurando os processos abertos deste veículo no pátio…</p> : null}
+      {marked && options.state === "loading" ? <p role="status" className="ondas-processoatospanel-3" >Procurando os processos abertos deste veículo no pátio…</p> : null}
       {marked && options.state === "failed" ? <Alert title="Não foi possível listar os processos" tone="warning">Desmarque e marque de novo para tentar outra vez.</Alert> : null}
       {marked && options.state === "ready" && options.items.length === 0 ? (
-        <p role="status" style={descStyle}>Não há outro processo aberto deste veículo neste pátio.</p>
+        <p role="status" className="ondas-processoatospanel-3" >Não há outro processo aberto deste veículo neste pátio.</p>
       ) : null}
       {marked && options.items.length > 0 ? (
         <>
@@ -203,7 +193,7 @@ function VoidCard({ process, context, canMarkRepeated, busy, run, onVoid }: {
               ))}
             </select>
           </label>
-          <p style={descStyle}>As cobranças em aberto deste processo são zeradas com um ajuste, sem apagar nada. A vaga passa para o processo que fica, se ele ainda não tiver uma.</p>
+          <p className="ondas-processoatospanel-3" >As cobranças em aberto deste processo são zeradas com um ajuste, sem apagar nada. A vaga passa para o processo que fica, se ele ainda não tiver uma.</p>
         </>
       ) : null}
       <SubmitRow
@@ -223,7 +213,7 @@ function ReentryCard({ busy, run, onReenter }: { readonly busy: Busy; readonly r
   const [clientActionId] = useState(newImpoundActionId);
   return (
     <ActBox kind="reentry" icon={LogIn} title="Reentrar no pátio" tone="primary">
-      <p style={descStyle}>Abre um processo novo, ligado a este; a entrada fica no dia seguinte à saída.</p>
+      <p className="ondas-processoatospanel-3" >Abre um processo novo, ligado a este; a entrada fica no dia seguinte à saída.</p>
       <label className="ui-field" htmlFor="ato-reentrada-motivo">
         <span>Motivo *</span>
         <select id="ato-reentrada-motivo" className="ui-input" value={reason} onChange={(event) => setReason(event.target.value as ReentryReason | "")} required aria-required="true">
@@ -345,7 +335,7 @@ export function ProcessoAtosPanel({
           ) : null}
           {showReentry && returnProcessId ? (
             <ActBox kind="reentry" icon={LogIn} title="Veículo de volta ao pátio" tone="primary">
-              <p style={descStyle}>
+              <p className="ondas-processoatospanel-3" >
                 Este veículo já voltou depois desta saída.{" "}
                 <Link to={`/patios/processos/${encodeURIComponent(returnProcessId)}`} style={{ color: "var(--color-status-info)", textDecoration: "underline" }} data-acao="abrir-processo-de-retorno">
                   Abrir o processo de retorno

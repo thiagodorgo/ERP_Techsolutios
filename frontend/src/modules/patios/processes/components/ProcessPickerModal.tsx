@@ -7,11 +7,6 @@ import { getVehicleLabel } from "../processes.adapter";
 import { allocateSpot, listProcessesFromApi } from "../processes.service";
 import type { ProcessesApiContext, ProcessListItem } from "../processes.types";
 
-// Alocação a partir do MAPA (spot-centric): escolhe qual processo colocar na vaga LIVRE selecionada → POST /:id/spot.
-// A UI oferta os processos do tenant; o backend enforce o estado válido (409 se já estacionado / 422 se estado
-// não permite). `excludeProcessIds` esconde os já estacionados no pátio atual (redução de conflito óbvio).
-const footerStyle = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" } as const;
-
 export function ProcessPickerModal({
   spotId,
   spotCode,
@@ -90,7 +85,7 @@ export function ProcessPickerModal({
           <p style={{ fontSize: 13, color: "var(--tela-texto-3)", marginTop: 8 }}>Nenhum processo disponível para alocação neste momento.</p>
         ) : null}
 
-        <footer style={footerStyle}>
+        <footer className="ondas-processpickermodal-1" >
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

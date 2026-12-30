@@ -14,14 +14,8 @@ import type { ReleaseApiContext } from "../release.types";
 const REFERENCE_MAX = 120;
 const REASON_MAX = 500;
 const NO_ANSWER = "A resposta do servidor não chegou. O que você escreveu continua aqui: tente de novo. Se a revogação já tiver sido registrada, ela não se repete.";
-
-const columns: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 320px), 1fr))", gap: "var(--space-24)", alignItems: "start" };
-const summary: CSSProperties = { border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-8)", padding: "var(--space-16)", fontSize: "var(--text-sm)" };
-const list: CSSProperties = { margin: "var(--space-8) 0 0", paddingLeft: "var(--space-20)", color: "var(--text-secondary)" };
-const fields: CSSProperties = { display: "grid", gap: "var(--space-12)" };
 const footer: CSSProperties = { position: "sticky", bottom: 0, display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)", background: "var(--surface-panel)" };
 const linkStyle: CSSProperties = { color: "var(--color-status-info)", fontWeight: 700, textDecoration: "underline" };
-const block: CSSProperties = { marginTop: "var(--space-12)" };
 
 export function RevogarSaida({
   processId,
@@ -54,7 +48,7 @@ export function RevogarSaida({
   const target = opened ?? returnProcessId;
   if (target) {
     return (
-      <div role="status" style={block} data-retorno="">
+      <div role="status" className="ondas-revogarsaida-1"  data-retorno="">
         <Alert title={opened ? "Saída revogada" : "Este veículo tem um processo de retorno"} tone="info">
           {opened
             ? "O processo de retorno foi aberto e espera a chegada do veículo. "
@@ -69,7 +63,7 @@ export function RevogarSaida({
   if (!canRevoke) return null;
   if (isApprovalAuthor) {
     return (
-      <p role="status" style={block}>
+      <p role="status" className="ondas-revogarsaida-1" >
         {exitRevocationErrorMessage("release_authority_self_revert")}
       </p>
     );
@@ -102,7 +96,7 @@ export function RevogarSaida({
   }
 
   return (
-    <div style={block}>
+    <div className="ondas-revogarsaida-1" >
       <Button
         type="button"
         variant="secondary"
@@ -123,17 +117,17 @@ export function RevogarSaida({
               </Alert>
             </div>
           ) : null}
-          <div style={columns}>
-            <div style={summary}>
+          <div className="ondas-revogarsaida-2" >
+            <div className="ondas-revogarsaida-3" >
               <strong>O que acontece com {vehicle}</strong>
-              <ul style={list}>
+              <ul className="ondas-revogarsaida-4" >
                 <li>O dinheiro já pago continua registrado. Nada é devolvido nem cobrado de novo.</li>
                 <li>A saída original fica no histórico, com a data e quem retirou.</li>
                 <li>Nasce um processo de retorno, ligado a este, que espera a chegada do veículo.</li>
                 <li>A diária do retorno só conta depois que o veículo chegar ao pátio.</li>
               </ul>
             </div>
-            <div style={fields}>
+            <div className="ondas-revogarsaida-5" >
               <label className="ui-field" htmlFor="exit-revoke-reference">
                 <span>Documento que revoga a saída (ofício, processo) *</span>
                 <input
@@ -164,7 +158,7 @@ export function RevogarSaida({
               </label>
             </div>
           </div>
-          <footer style={footer}>
+          <footer className="ondas-revogarsaida-6" >
             <Button type="button" variant="ghost" onClick={close} disabled={busy} style={{ minHeight: 44 }}>
               Voltar
             </Button>

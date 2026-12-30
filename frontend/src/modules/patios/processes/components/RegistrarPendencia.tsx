@@ -5,10 +5,6 @@ import { ApiError } from "../../../../services/api/client";
 import { recordReceptionPending } from "../processes.service";
 import type { ProcessesApiContext } from "../processes.types";
 
-// FP-7 — recusa ou pendência do recebimento, na etapa de conferência. Grava só o motivo: o veículo continua em
-// recepção. O servidor decide se pode (permissão, pátio, situação e quem fez a entrega).
-const footerStyle = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" } as const;
-
 function failureText(error: unknown): string {
   const reason = error instanceof ApiError ? error.reason : undefined;
   const status = error instanceof ApiError ? error.status : undefined;
@@ -72,7 +68,7 @@ export function RegistrarPendencia({ processId, context }: { readonly processId:
           <span>Motivo (obrigatório)</span>
           <textarea className="ui-input" rows={3} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />
         </label>
-        <footer style={footerStyle}>
+        <footer className="ondas-registrarpendencia-1" >
           <Button type="button" variant="ghost" onClick={() => setOpen(false)} disabled={saving}>
             Cancelar
           </Button>

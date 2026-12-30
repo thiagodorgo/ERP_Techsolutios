@@ -1,3 +1,4 @@
+import { FilterChip } from "../../../../components/patterns";
 import { CheckCircle2, ClipboardList, Clock, History, RefreshCw, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -8,7 +9,7 @@ import type { DenseColumn } from "../../../../components/dense-list";
 import { KpiStatCard } from "../../../../components/patterns/KpiStatCard";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
-import { Alert, Button, Card, Chip, EmptyState, Modal, Select, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Modal, Select, Skeleton } from "../../../../components/ui";
 import { formatDateTime, getChecklistRunStatusLabel, getChecklistRunStatusTone } from "../processes.adapter";
 import type { ChecklistRunSummaryItem, InspectionVersionItem } from "../processes.types";
 import { CorrectionReasonField } from "./CorrectionReasonField";
@@ -26,15 +27,6 @@ import {
   type CorrectionSubmitResult,
 } from "./InspectionSection";
 import { signatureSentence } from "../recepcao.logic";
-
-// Ω-VID PR-08 — aba "Checklist do Guincho" do dossiê. Componente PURO (presentational): recebe os runs já adaptados
-// + estados. O guincheiro PREENCHE no mobile; aqui é SÓ LEITURA (D-decisão do dono: "na web só visualização").
-// Consome o AUTO-link criado na criação do processo (PR-05) via GET /impound-processes/:id/checklist-runs (guarda
-// DUPLA impound:read + checklist_runs:read no backend). §allowlist: NUNCA renderiza templateId/relatedEntityId cru
-// (UUID) — o resumo é ESTREITO por desenho (P-IMPOUND-CHK-VISIBILITY); identifica pela versão do formulário + estado.
-const legendStyle: CSSProperties = { fontSize: 11, color: "var(--tela-texto-3)" };
-const primaryStyle: CSSProperties = { fontSize: 14, color: "var(--text-strong)", fontWeight: 600 };
-const numCell: CSSProperties = { whiteSpace: "nowrap" };
 
 // B-SAN3-11 (ciclo 2, D-C2-4) — os links de versão usam o idioma de link da casa (`.pat-link`: cor, peso, hover e foco
 // visível) e NÃO navegam: o clique procura a linha-alvo DENTRO da própria tabela (escopo pelo `ref`, nunca o documento —
@@ -98,10 +90,8 @@ export function ChecklistRunsPanel({
   return (
     <Card title="Checklist do guincho">
       {denied ? (
-        <EmptyState
-          title="Sem acesso aos checklists do guincho"
-          detail="Você não tem permissão para consultar os checklists preenchidos em campo neste processo de custódia."
-        />
+        <StatePanel tone="forbidden" title="Sem acesso aos checklists do guincho"
+          detail="Você não tem permissão para consultar os checklists preenchidos em campo neste processo de custódia." />
       ) : loading && !hasRuns ? (
         <Skeleton lines={4} />
       ) : error && !hasRuns ? (
@@ -112,10 +102,8 @@ export function ChecklistRunsPanel({
           </Button>
         </Alert>
       ) : !hasRuns ? (
-        <EmptyState
-          title="Nenhum checklist do guincho vinculado"
-          detail="Quando o despacho gera a ordem de serviço com um checklist, o vínculo aparece aqui automaticamente. O guincheiro preenche em campo pelo aplicativo; esta tela apenas acompanha o preenchimento."
-        />
+        <StatePanel tone="empty" title="Nenhum checklist do guincho vinculado"
+          detail="Quando o despacho gera a ordem de serviço com um checklist, o vínculo aparece aqui automaticamente. O guincheiro preenche em campo pelo aplicativo; esta tela apenas acompanha o preenchimento." />
       ) : (
         <>
           {/* Ω-VID PR-08 (junta, BAIXA) — falha de auto-refresh em segundo plano NÃO apaga a tabela já carregada:
@@ -128,7 +116,7 @@ export function ChecklistRunsPanel({
               </Button>
             </Alert>
           ) : null}
-          <p style={{ ...legendStyle, marginBottom: 10 }}>
+          <p className="ondas-checklistrunspanel-1" >
             Preenchido em campo pelo guincheiro (aplicativo). Esta é a visão de acompanhamento — somente leitura.{" "}
             Vistoria reaberta gera uma nova versão; a anterior fica preservada e marcada como substituída.
           </p>
@@ -138,8 +126,8 @@ export function ChecklistRunsPanel({
                 <tr>
                   <th>Checklist</th>
                   <th>Situação</th>
-                  <th style={numCell}>Iniciado</th>
-                  <th style={numCell}>Concluído</th>
+                  <th className="ondas-checklistrunspanel-2" >Iniciado</th>
+                  <th className="ondas-checklistrunspanel-2" >Concluído</th>
                 </tr>
               </thead>
               <tbody>
@@ -155,15 +143,15 @@ export function ChecklistRunsPanel({
                         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                           {/* Ω-VID PR-08 (junta, MÉDIA) — identidade real da linha pelo NOME do formulário; fallback ao
                               rótulo genérico só quando o backend não resolve o nome. */}
-                          <span style={primaryStyle}>{run.templateName ?? "Checklist do guincho"}</span>
-                          <small style={legendStyle}>{`${showStage ? `${runStageLabel(run.role)} · ` : ""}Formulário v${run.templateVersion}`}</small>
-                          {run.collectionInstruments ? <small style={legendStyle}>
+                          <span className="ondas-checklistrunspanel-3" >{run.templateName ?? "Checklist do guincho"}</span>
+                          <small className="ondas-checklistrunspanel-4" >{`${showStage ? `${runStageLabel(run.role)} · ` : ""}Formulário v${run.templateVersion}`}</small>
+                          {run.collectionInstruments ? <small className="ondas-checklistrunspanel-4" >
                             Hodômetro: {formatCollectionOdometer(run.collectionInstruments.odometerKm)}
                             {" · "}Combustível: {formatCollectionFuel(run.collectionInstruments.fuelLevel)}
                           </small> : null}
                           {run.collectionJustification ? <WebCollectionSeal justification={run.collectionJustification} /> : null}
                           {isSuperseded && currentInList && (
-                            <small style={legendStyle}>
+                            <small className="ondas-checklistrunspanel-4" >
                               {`Versão vigente: ${currentInList.templateName ?? "Checklist do guincho"} · Formulário v${currentInList.templateVersion} · iniciada em ${formatDateTime(currentInList.startedAt)}`}{" "}
                               <a
                                 className="pat-link"
@@ -175,10 +163,10 @@ export function ChecklistRunsPanel({
                             </small>
                           )}
                           {isSuperseded && !currentInList && (
-                            <small style={legendStyle}>A versão vigente desta vistoria não está vinculada a este dossiê.</small>
+                            <small className="ondas-checklistrunspanel-4" >A versão vigente desta vistoria não está vinculada a este dossiê.</small>
                           )}
                           {isReopenedCurrent && (
-                            <small style={legendStyle}>
+                            <small className="ondas-checklistrunspanel-4" >
                               Versão atual — substitui uma vistoria anterior.{" "}
                               {previousInList && (
                                 <a
@@ -198,14 +186,14 @@ export function ChecklistRunsPanel({
                           <>
                             <Chip tone="default">Versão substituída</Chip>
                             <br />
-                            <small style={legendStyle}>{`Situação na época: ${getChecklistRunStatusLabel(run.status)}`}</small>
+                            <small className="ondas-checklistrunspanel-4" >{`Situação na época: ${getChecklistRunStatusLabel(run.status)}`}</small>
                           </>
                         ) : (
                           <Chip tone={getChecklistRunStatusTone(run.status)}>{getChecklistRunStatusLabel(run.status)}</Chip>
                         )}
                       </td>
-                      <td style={numCell}>{formatDateTime(run.startedAt)}</td>
-                      <td style={numCell}>{run.completedAt ? formatDateTime(run.completedAt) : "—"}</td>
+                      <td className="ondas-checklistrunspanel-2" >{formatDateTime(run.startedAt)}</td>
+                      <td className="ondas-checklistrunspanel-2" >{run.completedAt ? formatDateTime(run.completedAt) : "—"}</td>
                     </tr>
                   );
                 })}
@@ -420,24 +408,6 @@ export function vistoriaIndicators(rows: readonly VistoriaRow[], now: Date = new
   ];
 }
 
-const tableFrame: CSSProperties = { border: "1px solid var(--border-subtle)", borderRadius: 12, overflow: "hidden", background: "var(--surface-panel)" };
-const panelStack: CSSProperties = { display: "flex", flexDirection: "column", gap: 14 };
-const smallLegend: CSSProperties = { fontSize: 12, color: "var(--color-status-draft)" };
-
-function FilterChip({ filter, onClear }: { readonly filter: VistoriaFilter | null; readonly onClear: () => void }) {
-  if (!filter) return null;
-  return (
-    <div className="pat-filtro-chip-bar">
-      <span className="pat-filtro-chip" data-filtro-ativo={filter}>
-        {`Filtro: ${FILTER_NAMES[filter]}`}
-        <button type="button" aria-label="Limpar filtro" onClick={onClear}>
-          <X size={11} aria-hidden />
-        </button>
-      </span>
-    </div>
-  );
-}
-
 /** Quem preencheu a versão: a justificativa gravada é a prova de que foi pela web. */
 function filledBy(run: ChecklistRunSummaryItem | null): string {
   return run?.collectionJustification ? "Pela web" : "Guincheiro (aplicativo)";
@@ -452,13 +422,9 @@ function Prop({ label, children }: { readonly label: string; readonly children: 
   );
 }
 
-// A linha `.pat-ab-row` tem `line-height: 40px` (uma altura só); o selo dentro dela volta à altura de selo, como o
-// `.pat-pill` já faz em app.css (`.pat-ab-row td .pat-pill { line-height: 1.2 }`).
-const cellChipWrap: CSSProperties = { display: "inline-block", lineHeight: 1.2, verticalAlign: "middle", maxWidth: "100%" };
-
 function CellChip({ tone, children }: { readonly tone: ChipTone; readonly children: ReactNode }) {
   return (
-    <span style={cellChipWrap}>
+    <span className="ondas-checklistrunspanel-5" >
       <Chip tone={tone}>{children}</Chip>
     </span>
   );
@@ -713,7 +679,7 @@ function ComparisonDetail({ row, chain, rows, actions, showAssessment }: {
     }
     body = (
       <>
-        <p style={{ ...smallLegend, margin: 0 }}>{signatureSentence(row.inspection.laudo.signatureStatus)}</p>
+        <p className="ondas-checklistrunspanel-6" >{signatureSentence(row.inspection.laudo.signatureStatus)}</p>
         {body}
       </>
     );
@@ -735,9 +701,9 @@ function ComparisonDetail({ row, chain, rows, actions, showAssessment }: {
           </div>
         </div>
         {previous?.run ? (
-          <p style={{ ...smallLegend, margin: 0 }}>{`Versão anterior: v${previous.version}, concluída em ${formatDateTime(previous.run.completedAt)}. As respostas dela ficam intactas.`}</p>
+          <p className="ondas-checklistrunspanel-6" >{`Versão anterior: v${previous.version}, concluída em ${formatDateTime(previous.run.completedAt)}. As respostas dela ficam intactas.`}</p>
         ) : null}
-        {row.awaiting ? <p style={{ ...smallLegend, margin: 0 }}>A comparação item a item aparece quando o guincheiro concluir a nova versão.</p> : null}
+        {row.awaiting ? <p className="ondas-checklistrunspanel-6" >A comparação item a item aparece quando o guincheiro concluir a nova versão.</p> : null}
       </>
     );
   }
@@ -752,7 +718,7 @@ function ComparisonDetail({ row, chain, rows, actions, showAssessment }: {
       ) : null}
       {body}
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <span style={{ ...smallLegend, marginRight: "auto" }}>A versão anterior nunca é apagada nem editada.</span>
+        <span className="ondas-checklistrunspanel-7" >A versão anterior nunca é apagada nem editada.</span>
         {actions}
       </div>
     </div>
@@ -799,7 +765,7 @@ export function VersionLanes({ rows, selectedKey, onSelect, now }: { readonly ro
     <section className="ui-card" aria-label="Linha das versões">
       <header className="ui-card__header">
         <h2>Linha das versões</h2>
-        <span style={smallLegend}>clique numa versão para comparar com a anterior</span>
+        <span className="ondas-checklistrunspanel-8" >clique numa versão para comparar com a anterior</span>
       </header>
       <svg viewBox={`0 0 1090 ${height}`} width="100%" preserveAspectRatio="xMinYMid meet" role="group" aria-label="Versões de cada vistoria ao longo do tempo">
         {ticks.map((day) => {
@@ -865,7 +831,7 @@ export function VersionLanes({ rows, selectedKey, onSelect, now }: { readonly ro
           );
         })}
       </svg>
-      <div style={{ display: "flex", gap: 16, flexWrap: "wrap", ...smallLegend, marginTop: 6 }}>
+      <div className="ondas-checklistrunspanel-9" >
         <span>● Original (cinza)</span>
         <span style={{ color: "var(--color-status-success)" }}>● Correção concluída</span>
         <span style={{ color: "var(--color-status-warning)" }}>○ Aguardando o guincheiro</span>
@@ -887,7 +853,7 @@ function CorrectionSteps({ row, now }: { readonly row: VistoriaRow; readonly now
     <section className="ui-card" aria-label="Correção em andamento">
       <header className="ui-card__header">
         <h2>Correção em andamento</h2>
-        <span style={smallLegend}>{row.name}</span>
+        <span className="ondas-checklistrunspanel-8" >{row.name}</span>
       </header>
       <div className="erp-timeline">
         {steps.map((step) => (
@@ -955,8 +921,8 @@ export function VistoriasCorrecoesPanel({
   ];
 
   const table = (
-    <div style={tableFrame} className="pat-vistorias-versoes">
-      <FilterChip filter={filter} onClear={() => setFilter(null)} />
+    <div  className="pat-vistorias-versoes ondas-checklistrunspanel-10">
+      <FilterChip label={filter ? FILTER_NAMES[filter] : null} onClear={() => setFilter(null)} />
       {listed.length === 0 ? (
         <StatePanel tone="empty" embedded title="Nenhuma versão neste filtro" detail="Tire o filtro para ver todas as versões." />
       ) : (
@@ -979,7 +945,7 @@ export function VistoriasCorrecoesPanel({
   );
 
   return (
-    <div style={panelStack} data-painel="vistorias-correcoes">
+    <div className="ondas-checklistrunspanel-11"  data-painel="vistorias-correcoes">
       {error ? <StaleDataBanner lastUpdatedAt={loadedAt} onRetry={onRetry} /> : null}
       {!canReopen && !canCorrect ? (
         <Alert title="Só consulta">Você pode consultar as vistorias e as versões anteriores. Reabrir um checklist do guincho é da gestão do pátio, e corrigir a vistoria de recepção é de quem faz a vistoria no pátio.</Alert>

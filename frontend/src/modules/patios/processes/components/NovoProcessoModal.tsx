@@ -1,7 +1,8 @@
+import { StatePanel } from "../../../../components/patterns";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { Alert, Badge, Button, Checkbox, EmptyState, ErrorState, Input, Modal, Select, Skeleton, StepList, Tabs } from "../../../../components/ui";
+import { Alert, Badge, Button, Checkbox, Input, Modal, Select, Skeleton, StepList, Tabs } from "../../../../components/ui";
 import { AddressFields, type AddressValue } from "../../../../components/patterns/AddressFields";
 import { ApiError, type ApiErrorProcess } from "../../../../services/api/client";
 import { formatMoney } from "../../charges/charges.adapter";
@@ -398,7 +399,7 @@ export function NovoProcessoModal({
   if (optionsState === "error") {
     return (
       <ProcessFormModal title="Novo processo" onClose={onClose}>
-        <ErrorState title="Não foi possível carregar os pátios e os perfis" detail="O que você já digitou está guardado neste navegador e volta quando a leitura der certo." />
+        <StatePanel tone="error" title="Não foi possível carregar os pátios e os perfis" detail="O que você já digitou está guardado neste navegador e volta quando a leitura der certo." />
         <footer className="novo-processo-footer">
           <Button type="button" variant="ghost" onClick={onClose}>Fechar</Button>
           <Button type="button" onClick={() => setOptionsNonce((value) => value + 1)}>Tentar de novo</Button>
@@ -409,7 +410,7 @@ export function NovoProcessoModal({
   if (optionsState === "ready" && yards.length === 0) {
     return (
       <ProcessFormModal title="Novo processo" onClose={onClose}>
-        <EmptyState title="Nenhum pátio liberado para o seu acesso" detail="Peça ao administrador." />
+        <StatePanel tone="empty" title="Nenhum pátio liberado para o seu acesso" detail="Peça ao administrador." />
         <footer className="novo-processo-footer">
           <Button type="button" variant="ghost" onClick={onClose}>Fechar</Button>
         </footer>
@@ -877,7 +878,7 @@ export function EntryChargeItemsSection({
       ) : null;
     if (preview.items.length === 0 && !preview.daily) {
       const emptyDetail = showValues ? "Os itens podem ser lançados depois, na aba de cobrança." : "O processo pode ser salvo sem itens.";
-      body = <EmptyState title="Nenhum item sugerido para este perfil e tipo de veículo" detail={warnings.join(" ") || emptyDetail} />;
+      body = <StatePanel tone="empty" title="Nenhum item sugerido para este perfil e tipo de veículo" detail={warnings.join(" ") || emptyDetail} />;
     } else if (!showValues) {
       body = (
         <>

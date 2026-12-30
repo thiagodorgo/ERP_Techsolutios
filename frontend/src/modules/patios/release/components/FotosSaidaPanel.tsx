@@ -1,7 +1,8 @@
+import { StatePanel } from "../../../../components/patterns";
 import { Camera, ChevronDown, XCircle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
-import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Skeleton } from "../../../../components/ui";
 import { VehicleDrawing, VehiclePositionEmpty, vehicleDrawingSide, type VehicleDrawingSide } from "../../../../components/vehicle-drawing";
 import type { Appearance } from "../../../appearance";
 import { canUploadInspectionPhotoStage, PhotoThumb } from "../../processes/components/InspectionPhotosPanel";
@@ -54,15 +55,6 @@ type FotosSaidaHandlers = {
 
 type UploadInspectionPhoto = typeof uploadInspectionPhoto;
 type InvalidateInspectionPhoto = typeof invalidateInspectionPhoto;
-const panelBody: CSSProperties = { display: "flex", flexDirection: "column", gap: 12 };
-const grid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: 12 };
-const list: CSSProperties = { display: "flex", flexDirection: "column", gap: 8 };
-const split: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: 12 };
-const card: CSSProperties = { border: "1px solid var(--ps-fio)", borderRadius: 10, padding: 12, minWidth: 0 };
-const touchButton: CSSProperties = { minHeight: 44, width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, textAlign: "left" };
-const photoButton: CSSProperties = { ...touchButton, alignItems: "flex-end", border: 0, background: "transparent", padding: "8px 0", cursor: "pointer" };
-const preview: CSSProperties = { width: "100%", maxHeight: 240, objectFit: "contain", borderRadius: 8, background: "var(--ps-superficie-2)" };
-const actions: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "end", gap: 8, marginTop: 10 };
 
 export function groupExitPhotos(view: InspectionView): ExitPhotoRow[] {
   if (!view) return [];
@@ -302,17 +294,17 @@ export function FotosSaidaPanelView({
 
   return (
     <Card title="Fotos de saída">
-      <div data-aparencia={appearance} style={panelBody}>
+      <div data-aparencia={appearance} className="ondas-fotossaidapanel-1" >
         <p style={{ margin: 0, color: "var(--ps-texto-mudo)" }}>Registre a condição do veículo na retirada. Estas fotos não bloqueiam a liberação.</p>
         {state.stale ? <Alert title="Dados desatualizados" tone="warning">A última atualização falhou. Os dados anteriores continuam visíveis. <Button type="button" size="sm" variant="secondary" onClick={handlers.onRetry}>Atualizar</Button></Alert> : null}
         {state.actionError ? <Alert title="A ação não foi concluída" tone="danger">{state.actionError}</Alert> : null}
-        {photoCount === 0 ? <EmptyState title="Nenhuma foto de saída registrada" detail="Escolha uma posição para adicionar a primeira foto da retirada." /> : null}
+        {photoCount === 0 ? <StatePanel tone="empty" title="Nenhuma foto de saída registrada" detail="Escolha uma posição para adicionar a primeira foto da retirada." /> : null}
 
-        {state.rows.length > 0 && appearance === "A" ? <div style={grid}>{state.rows.map(renderRow)}</div> : null}
-        {state.rows.length > 0 && appearance === "B" ? <div style={list}>{state.rows.map(renderRow)}</div> : null}
+        {state.rows.length > 0 && appearance === "A" ? <div className="ondas-fotossaidapanel-2" >{state.rows.map(renderRow)}</div> : null}
+        {state.rows.length > 0 && appearance === "B" ? <div className="ondas-fotossaidapanel-3" >{state.rows.map(renderRow)}</div> : null}
         {state.rows.length > 0 && appearance === "C" ? (
-          <div style={split}>
-            <div style={list} aria-label="Posições das fotos de saída">
+          <div className="ondas-fotossaidapanel-2" >
+            <div className="ondas-fotossaidapanel-3"  aria-label="Posições das fotos de saída">
               {state.rows.map((row) => (
                 <Button key={row.position.code} type="button" variant={row.position.code === selected?.position.code ? "primary" : "secondary"} onClick={() => handlers.onSelectPosition(row.position.code)}>
                   {row.position.label} · {row.photos.length}
@@ -324,7 +316,7 @@ export function FotosSaidaPanelView({
         ) : null}
 
         {state.canUpload && state.rows.length > 0 ? (
-          <div style={{ ...card, ...actions }}>
+          <div className="ondas-fotossaidapanel-4" >
             <label className="ui-field" style={{ flex: "1 1 230px" }}>
               <span>Adicionar foto de saída</span>
               <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => handlers.onChooseFile(event.currentTarget.files?.[0] ?? null)} />
@@ -369,11 +361,11 @@ function ExitPhotoPosition({
     return (
       <article
         data-appearance-b-row="true"
-        style={{ ...card, padding: 0, border: 0, boxShadow: "inset 0 0 0 1px var(--ps-fio)", overflow: "hidden" }}
+        className="ondas-fotossaidapanel-5"
       >
         <button
           type="button"
-          style={{ ...touchButton, height: 44, maxHeight: 44, padding: "0 12px", border: 0, background: "transparent", cursor: photo ? "pointer" : "default" }}
+          className="ondas-fotossaidapanel-6" style={{ cursor: photo ? "pointer" : "default" }}
           aria-expanded={photo ? open : undefined}
           disabled={!photo}
           onClick={() => photo && handlers.onTogglePhoto(photo.id)}
@@ -387,11 +379,11 @@ function ExitPhotoPosition({
           {photo ? <ChevronDown size={16} aria-hidden /> : side ? <VehicleDrawing side={side} /> : null}
         </button>
         {photo && open ? (
-          <div style={{ ...panelBody, borderTop: "1px solid var(--ps-fio)", padding: 12 }}>
+          <div className="ondas-fotossaidapanel-7" >
             <PhotoPreview photo={photo} label={row.position.label} side={side} context={context} />
             {state.canInvalidate ? (
               invalidating ? (
-                <div style={panelBody}>
+                <div className="ondas-fotossaidapanel-1" >
                   <label className="ui-field">
                     <span>Motivo da invalidação</span>
                     <input className="ui-input" value={state.invalidationReason} onChange={(event) => handlers.onInvalidationReasonChange(event.currentTarget.value)} />
@@ -409,7 +401,7 @@ function ExitPhotoPosition({
   }
 
   return (
-    <article style={{ ...card, padding: 12 }}>
+    <article className="ondas-fotossaidapanel-8" >
       <header>
         <strong title={row.position.label}>{row.position.label}</strong>
         {row.photos.length > 0 || !side ? <p style={{ margin: "2px 0 0", fontSize: 13, color: "var(--ps-texto-mudo)" }}>{count}</p> : null}
@@ -420,7 +412,7 @@ function ExitPhotoPosition({
         const invalidating = state.invalidationPhotoId === photo.id;
         return (
           <div key={photo.id} style={{ marginTop: 8 }}>
-            <button type="button" style={photoButton} aria-expanded={open} onClick={() => handlers.onTogglePhoto(photo.id)}>
+            <button type="button" className="ondas-fotossaidapanel-9"  aria-expanded={open} onClick={() => handlers.onTogglePhoto(photo.id)}>
               <span className="exit-photo__open">
                 {open ? null : <PhotoThumb path={photo.fileUrl} label={shortPositionLabel(row.position.label)} side={side} context={context} />}
                 <small>{formatDateTime(photo.createdAt)} · {photo.uploadedByName ?? "Autor não identificado"}</small>
@@ -428,11 +420,11 @@ function ExitPhotoPosition({
               <ChevronDown size={16} aria-hidden />
             </button>
             {open ? (
-              <div style={panelBody}>
+              <div className="ondas-fotossaidapanel-1" >
                 <PhotoPreview photo={photo} label={row.position.label} side={side} context={context} />
                 {state.canInvalidate ? (
                   invalidating ? (
-                    <div style={panelBody}>
+                    <div className="ondas-fotossaidapanel-1" >
                       <label className="ui-field">
                         <span>Motivo da invalidação</span>
                         <input className="ui-input" value={state.invalidationReason} onChange={(event) => handlers.onInvalidationReasonChange(event.currentTarget.value)} />
@@ -464,7 +456,7 @@ function PhotoPreview({ photo, label, side, context }: { readonly photo: Inspect
     );
   }
   if (photo.fileUrl.toLowerCase().includes(".pdf")) return <a href={state.url} target="_blank" rel="noreferrer">Abrir documento da foto</a>;
-  return <img src={state.url} alt={`Foto de saída: ${shortPositionLabel(label)}`} style={preview} />;
+  return <img src={state.url} alt={`Foto de saída: ${shortPositionLabel(label)}`} className="ondas-fotossaidapanel-10"  />;
 }
 
 export default FotosSaidaPanel;

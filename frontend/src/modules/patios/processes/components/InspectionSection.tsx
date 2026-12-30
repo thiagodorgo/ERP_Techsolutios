@@ -1,8 +1,9 @@
+import { StatePanel } from "../../../../components/patterns";
 import { CheckCircle2, Circle } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useState } from "react";
 
-import { Alert, Button, Chip, EmptyState, Modal } from "../../../../components/ui";
+import { Alert, Button, Chip, Modal } from "../../../../components/ui";
 import { formatDateTime } from "../processes.adapter";
 import type {
   InspectionCorrectionField,
@@ -22,19 +23,7 @@ import { CORRECTION_REASON_MAX, CORRECTION_REASON_MIN, CorrectionReasonField } f
 
 export { CORRECTION_REASON_MAX, CORRECTION_REASON_MIN };
 import { InspectionAbsence } from "./RecepcaoPanel";
-
-// Vistoria de recepção (LEITURA — art. 14 §1º). Dados do laudo + galeria de fotos AGRUPADA por conjunto (set) +
-// selo de completude (requiredSets/complete). §2.8: fileUrl é o único link de mídia (console autenticado). Sem
-// vistoria → EmptyState honesto. Edição (PUT) é o PR-08c (não acionável aqui).
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 };
 const fieldStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: 2 };
-const labelStyle: CSSProperties = { fontSize: 11, color: "var(--tela-texto-3)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".03em" };
-const valueStyle: CSSProperties = { fontSize: 14, color: "var(--text-strong)" };
-const setTitle: CSSProperties = { fontSize: 13, fontWeight: 800, color: "var(--text-strong)", margin: "14px 0 8px" };
-const galleryStyle: CSSProperties = { display: "flex", gap: 10, flexWrap: "wrap" };
-const thumbStyle: CSSProperties = { width: 120, height: 90, objectFit: "cover", borderRadius: 8, border: "1px solid var(--tela-fio)", background: "var(--tela-neutro-fundo)" };
-const completeRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 12 };
-const requiredSetRow: CSSProperties = { display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--tela-texto)" };
 
 const defaultContext: ProcessesApiContext = {};
 
@@ -46,10 +35,8 @@ export function InspectionSection({ view, context = defaultContext, legacyGaller
   if (!view) {
     return (
       <InspectionAbsence>
-        <EmptyState
-          title="Vistoria de recepção ainda não registrada"
-          detail="Quando a vistoria de entrada for lançada (estado do veículo, objetos, equipamentos e conjuntos fotográficos), ela aparece aqui."
-        />
+        <StatePanel tone="empty" title="Vistoria de recepção ainda não registrada"
+          detail="Quando a vistoria de entrada for lançada (estado do veículo, objetos, equipamentos e conjuntos fotográficos), ela aparece aqui." />
       </InspectionAbsence>
     );
   }
@@ -58,7 +45,7 @@ export function InspectionSection({ view, context = defaultContext, legacyGaller
 
   return (
     <div>
-      <div style={completeRow}>
+      <div className="ondas-inspectionsection-1" >
         <Chip tone={complete ? "success" : "warning"}>
           {complete ? <CheckCircle2 size={13} aria-hidden /> : <Circle size={13} aria-hidden />}{" "}
           {complete ? "Vistoria completa" : "Vistoria incompleta"}
@@ -69,7 +56,7 @@ export function InspectionSection({ view, context = defaultContext, legacyGaller
         <span style={{ fontSize: 12, color: "var(--tela-texto-3)" }}>Registrada em {formatDateTime(inspection.inspectedAt)}</span>
       </div>
 
-      <div style={gridStyle}>
+      <div className="ondas-inspectionsection-2" >
         <Field label="Agente da vistoria" value={inspection.agentName} />
         <Field label="Lataria" value={inspection.bodyworkState} />
         <Field label="Pintura" value={inspection.paintState} />
@@ -81,9 +68,9 @@ export function InspectionSection({ view, context = defaultContext, legacyGaller
       </div>
 
       {inspection.observations ? (
-        <div style={{ ...fieldStyle, marginTop: 12 }}>
-          <span style={labelStyle}>Observações</span>
-          <span style={valueStyle}>{inspection.observations}</span>
+        <div className="ondas-inspectionsection-3" >
+          <span className="ondas-inspectionsection-4" >Observações</span>
+          <span className="ondas-inspectionsection-5" >{inspection.observations}</span>
         </div>
       ) : null}
 
@@ -111,10 +98,10 @@ export function InspectionPhotoSets({ view, context = defaultContext, legacyGall
     <>
       {requiredSets.length > 0 ? (
         <div style={{ marginTop: 14 }}>
-          <span style={labelStyle}>Conjuntos fotográficos exigidos</span>
+          <span className="ondas-inspectionsection-4" >Conjuntos fotográficos exigidos</span>
           <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 6 }}>
             {requiredSets.map((set) => (
-              <div key={set} style={requiredSetRow}>
+              <div key={set} className="ondas-inspectionsection-6" >
                 {setsWithPhotos.has(set) ? <CheckCircle2 size={14} color="var(--tela-ok-marca)" aria-hidden /> : <Circle size={14} color="var(--tela-aviso-marca)" aria-hidden />}
                 <span>{photoPositionLabel(positions, set)}</span>
                 <span style={{ color: "var(--tela-texto-4)" }}>{setsWithPhotos.has(set) ? "registrado" : "pendente"}</span>
@@ -125,12 +112,12 @@ export function InspectionPhotoSets({ view, context = defaultContext, legacyGall
       ) : null}
 
       {groups.size === 0 && legacyGalleryOnly ? null : groups.size === 0 ? (
-        <p style={{ ...valueStyle, color: "var(--tela-texto-3)", marginTop: 12 }}>Nenhuma foto de vistoria anexada.</p>
+        <p className="ondas-inspectionsection-7" >Nenhuma foto de vistoria anexada.</p>
       ) : (
         [...groups].map(([label, items]) => (
           <div key={label}>
-            <div style={setTitle}>{`${label} · ${items.length} ${items.length === 1 ? "foto" : "fotos"}`}</div>
-            <div style={galleryStyle}>
+            <div className="ondas-inspectionsection-8" >{`${label} · ${items.length} ${items.length === 1 ? "foto" : "fotos"}`}</div>
+            <div className="ondas-inspectionsection-9" >
               {items.map((photo) => (
                 <InspectionPhoto key={photo.id} photo={photo} label={label} context={context} />
               ))}
@@ -148,16 +135,16 @@ function InspectionPhoto({ photo, label, context }: { readonly photo: Inspection
   if (state.status === "error") return <div role="alert">{state.message} <Button variant="secondary" onClick={retry}>Tentar novamente</Button></div>;
   return (
     <a href={state.url} target="_blank" rel="noreferrer" aria-label={`Abrir foto: ${label}`}>
-      <img src={state.url} alt={`Foto da vistoria: ${label}`} style={thumbStyle} loading="lazy" />
+      <img src={state.url} alt={`Foto da vistoria: ${label}`} className="ondas-inspectionsection-10"  loading="lazy" />
     </a>
   );
 }
 
 function Field({ label, value }: { readonly label: string; readonly value: string | null }) {
   return (
-    <div style={fieldStyle}>
-      <span style={labelStyle}>{label}</span>
-      <span style={valueStyle}>{value?.trim() ? value : "—"}</span>
+    <div className="ondas-inspectionsection-11" >
+      <span className="ondas-inspectionsection-4" >{label}</span>
+      <span className="ondas-inspectionsection-5" >{value?.trim() ? value : "—"}</span>
     </div>
   );
 }
@@ -299,11 +286,7 @@ export function inspectionVersionAct(version: InspectionVersionItem): string {
 
 /** O resultado de um envio de correção (vistoria ou checklist): o diálogo decide o que mostrar sem perder o preenchimento. */
 export type CorrectionSubmitResult = { readonly ok: true } | { readonly ok: false; readonly stale: boolean; readonly message: string };
-
-const corrigidoTag: CSSProperties = { marginLeft: 6, fontSize: 10, fontWeight: 800, color: "var(--color-status-warning)", background: "color-mix(in srgb, var(--color-status-warning) 18%, var(--surface-panel))", borderRadius: 99, padding: "1px 6px", textTransform: "none", letterSpacing: 0 };
-const antesStyle: CSSProperties = { fontSize: 12, color: "var(--color-status-draft)" };
 const changedField: CSSProperties = { ...fieldStyle, background: "color-mix(in srgb, var(--color-status-warning) 10%, var(--surface-panel))", borderRadius: 8, padding: "6px 8px", margin: "-6px -8px" };
-const legendStyle: CSSProperties = { fontSize: 12, color: "var(--color-status-draft)" };
 
 /** O laudo de uma versão; com a anterior, marca o campo corrigido e mostra o "antes". */
 export function InspectionLaudoGrid({ version, previous, showAssessment = false }: {
@@ -313,21 +296,21 @@ export function InspectionLaudoGrid({ version, previous, showAssessment = false 
 }) {
   const changed = new Set(changedLaudoFields(version, previous, showAssessment));
   return (
-    <div style={gridStyle} data-laudo-versao={version.version}>
+    <div className="ondas-inspectionsection-2"  data-laudo-versao={version.version}>
       {inspectionLaudoFields(showAssessment).map((field) => {
         const isChanged = changed.has(field.key);
         const value = laudoText(version.laudo, field.key);
         return (
           <div key={field.key} style={isChanged ? changedField : fieldStyle}>
-            <span style={labelStyle}>
+            <span className="ondas-inspectionsection-4" >
               {field.label}
-              {isChanged ? <em style={corrigidoTag}>corrigido</em> : null}
+              {isChanged ? <em className="ondas-inspectionsection-12" >corrigido</em> : null}
             </span>
-            <span style={valueStyle} title={value}>
+            <span className="ondas-inspectionsection-5"  title={value}>
               {value}
             </span>
             {isChanged && previous ? (
-              <small style={antesStyle} title={laudoText(previous.laudo, field.key)}>
+              <small className="ondas-inspectionsection-13"  title={laudoText(previous.laudo, field.key)}>
                 antes: <s>{laudoText(previous.laudo, field.key)}</s>
               </small>
             ) : null}
@@ -363,10 +346,6 @@ export function correctionChanges(values: CorrectionValues, laudo: InspectionLau
   }
   return changes;
 }
-
-const formGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12, margin: "12px 0" };
-const dialogText: CSSProperties = { fontSize: 13, color: "var(--text-primary)", margin: "0 0 10px", lineHeight: 1.5 };
-const dialogFooter: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8, marginTop: 14, flexWrap: "wrap" };
 
 /**
  * Diálogo "Corrigir a vistoria de recepção": o laudo vigente já preenchido, o motivo obrigatório e o envio com a versão
@@ -438,11 +417,11 @@ export function InspectionCorrectionDialog({
           </div>
         </div>
       ) : null}
-      <p style={dialogText}>
+      <p className="ondas-inspectionsection-14" >
         Você está corrigindo a <b>{`versão ${current.version}`}</b> (vigente). Ela continua consultável depois da correção, e a nova versão leva o seu motivo. Placa, lacre e
         assinatura não se corrigem aqui.
       </p>
-      <div style={formGrid}>
+      <div className="ondas-inspectionsection-15" >
         {INSPECTION_CORRECTION_FIELDS.map((field) => (
           <label key={field.key} className="ui-field" style={field.wide ? { gridColumn: "1 / -1" } : undefined}>
             <span>{field.label}</span>
@@ -463,8 +442,8 @@ export function InspectionCorrectionDialog({
           </Alert>
         </div>
       ) : null}
-      <div style={dialogFooter}>
-        <span style={{ ...legendStyle, marginRight: "auto" }}>
+      <div className="ondas-inspectionsection-16" >
+        <span className="ondas-inspectionsection-17" >
           {changedCount === 0 ? "Nenhum campo alterado ainda." : `${changedCount} ${changedCount === 1 ? "campo alterado" : "campos alterados"}.`}
         </span>
         <Button type="button" variant="secondary" onClick={onClose}>

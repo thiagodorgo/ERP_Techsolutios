@@ -1,10 +1,11 @@
+import { StatePanel } from "../../../../components/patterns";
 import { ArrowRight, CheckCircle2, Clock, ShieldCheck } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useRef, useState } from "react";
 
 import { DenseExpandableRow } from "../../../../components/dense-list";
 import { FilterChip } from "../../../../components/patterns";
-import { Alert, Button, Card, EmptyState } from "../../../../components/ui";
+import { Alert, Button, Card } from "../../../../components/ui";
 import { isConsumeEnabled, isGatePending, pendingGateCount } from "../release.adapter";
 import type { ReleaseGateKey, ReleaseGatePrecondition, ReleaseSection } from "../release.types";
 
@@ -73,7 +74,7 @@ export function GateLiberacaoChecklist({
       <FilterChip label={onlyPending ? "só pendentes" : null} onClear={() => onClearFilter?.()} />
 
       {visible.length === 0 ? (
-        <EmptyState title="Nenhuma pendência" detail={enabled ? "Todas as pré-condições estão atendidas." : HIDDEN_AMOUNTS_TEXT} />
+        <StatePanel tone="empty" title="Nenhuma pendência" detail={enabled ? "Todas as pré-condições estão atendidas." : HIDDEN_AMOUNTS_TEXT} />
       ) : (
         <table className="pat-ab-table" aria-label="Pré-condições da liberação">
           <colgroup>
@@ -154,10 +155,8 @@ export function GateLiberacaoChecklist({
         ) : null}
       </div>
       {canConsume ? null : (
-        <EmptyState
-          title="Somente leitura"
-          detail="Você não tem permissão para concluir a liberação. As pré-condições acima são exibidas apenas para acompanhamento."
-        />
+        <StatePanel tone="empty" title="Somente leitura"
+          detail="Você não tem permissão para concluir a liberação. As pré-condições acima são exibidas apenas para acompanhamento." />
       )}
     </Card>
   );

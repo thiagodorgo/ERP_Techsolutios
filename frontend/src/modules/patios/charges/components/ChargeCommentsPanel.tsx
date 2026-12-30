@@ -1,6 +1,7 @@
+import { StatePanel } from "../../../../components/patterns";
 import { useState } from "react";
 
-import { Alert, Button, Card, Checkbox, EmptyState, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Checkbox, Skeleton } from "../../../../components/ui";
 import { formatDateTime } from "../charges.adapter";
 import type { ChargeCommentView } from "../charges.types";
 
@@ -15,10 +16,10 @@ export function ChargeCommentsPanel({ comments, loading, error, saving, canRead,
   readonly onCreate: (body: string, alert: boolean) => Promise<boolean>;
 }) {
   return <Card title="Observações da cobrança">
-    {!canRead ? <EmptyState title="Sem acesso às observações" detail="Você não tem permissão para consultar esta seção." /> : <>
+    {!canRead ? <StatePanel tone="forbidden" title="Sem acesso às observações" detail="Você não tem permissão para consultar esta seção." /> : <>
       {loading && comments.length === 0 ? <Skeleton lines={3} /> : null}
       {error ? <Alert title="Observações indisponíveis" tone="warning">{error} <Button type="button" size="sm" onClick={onRetry}>Tentar novamente</Button></Alert> : null}
-      {!loading && comments.length === 0 ? <EmptyState title="Nenhuma observação" detail="As observações registradas aparecem aqui." /> : null}
+      {!loading && comments.length === 0 ? <StatePanel tone="empty" title="Nenhuma observação" detail="As observações registradas aparecem aqui." /> : null}
       <ul>{comments.map((comment) => <li key={comment.id}>
         <strong>{comment.authorName}</strong> · <time dateTime={comment.createdAt}>{formatDateTime(comment.createdAt)}</time>
         {comment.alert ? <span role="status"> · Alerta</span> : null}

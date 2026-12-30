@@ -1,7 +1,8 @@
+import { StatePanel } from "../../../../components/patterns";
 import type { CSSProperties, FormEvent, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 
-import { Alert, Button, Checkbox, EmptyState, ErrorState, Input, Modal, Select } from "../../../../components/ui";
+import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { getEntryOptions, type EntryOptions } from "../entry-options.service";
 import { describeProcessCreateFailure, validateProcessCreate } from "../processes.adapter";
@@ -10,11 +11,6 @@ import { newImpoundActionId } from "../processes.service";
 import type { ProcessCreateField, ProcessCreatePayload, ProcessesApiContext } from "../processes.types";
 import { createSimplePreentry } from "../service-order-link.service";
 import { OpenNoticeAlert, type OpenNotice } from "./NovoProcessoModal";
-
-// B-LEG-M10-03 (03c) — pré-entrada simples: os dados mínimos do veículo que está a caminho, numa janela só, em paisagem. O
-// processo nasce "Em remoção", sem cobrança e sem OS; a recepção e o vínculo com a OS vêm depois, na ficha. Os campos, o
-// rascunho e os avisos de reenvio são os mesmos do "Novo processo"; a chave do envio não muda numa queda de rede.
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-12)" };
 
 export function preentryDraftKey(tenantId: string | undefined, userId?: string): string {
   return `${processDraftKey(tenantId, userId)}:pre-entrada`;
@@ -143,11 +139,11 @@ export function PreEntradaModal({
       <Modal title="Pré-entrada" open onClose={onClose} size="lg">
         <div className="pre-entrada">
           {optionsState === "error" ? (
-            <div role="alert"><ErrorState title="Não foi possível carregar os pátios e os perfis" detail="O que você já digitou está guardado neste navegador." /></div>
+            <div role="alert"><StatePanel tone="error" title="Não foi possível carregar os pátios e os perfis" detail="O que você já digitou está guardado neste navegador." /></div>
           ) : (
-            <EmptyState title="Nenhum pátio liberado para o seu acesso" detail="Peça ao administrador." />
+            <StatePanel tone="empty" title="Nenhum pátio liberado para o seu acesso" detail="Peça ao administrador." />
           )}
-          <footer style={footerStyle}>
+          <footer className="ondas-preentradamodal-1" >
             <Button type="button" variant="ghost" onClick={onClose}>Fechar</Button>
             {optionsState === "error" ? <Button type="button" onClick={() => setOptionsNonce((value) => value + 1)}>Tentar novamente</Button> : null}
           </footer>
@@ -203,7 +199,7 @@ export function PreEntradaModal({
             <OpenNoticeAlert notice={notice} saving={saving} onOpenProcess={canOpenProcess ? onOpenProcess : undefined} onSendAsNew={sendAsNew} onConfirm={() => undefined} />
           </div>
         ) : null}
-        <footer className="exit-process-footer" style={footerStyle}>
+        <footer className="exit-process-footer ondas-preentradamodal-1" >
           <Button type="button" variant="ghost" onClick={cancel} disabled={saving}>Cancelar</Button>
           <Button type="submit" disabled={saving || loading}>{saving ? "Salvando…" : "Salvar pré-entrada"}</Button>
         </footer>

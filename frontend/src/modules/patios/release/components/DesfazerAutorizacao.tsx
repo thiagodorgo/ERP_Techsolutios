@@ -10,12 +10,7 @@ import type { UndoApprovalInput } from "../release.types";
 // saiu. Só a autorização cai. A tela pede o motivo; quem pode e até quando é o servidor que decide.
 const REASON_MIN_LETTERS = 3;
 const REASON_MAX = 500;
-
-const columns: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 320px), 1fr))", gap: "var(--space-24)", alignItems: "start" };
-const summary: CSSProperties = { border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-8)", padding: "var(--space-16)", fontSize: "var(--text-sm)" };
-const list: CSSProperties = { margin: "var(--space-8) 0 0", paddingLeft: "var(--space-20)", color: "var(--text-secondary)" };
 const footer: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const muted: CSSProperties = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", margin: "var(--space-4) 0 0" };
 
 export function DesfazerAutorizacao({
   approvedAt,
@@ -60,10 +55,10 @@ export function DesfazerAutorizacao({
       </Button>
       <Modal title="Desfazer a autorização da saída" open={open} onClose={() => setClientActionId(null)} size="lg">
         {refusal}
-        <div style={columns}>
-          <div style={summary}>
+        <div className="ondas-desfazerautorizacao-1" >
+          <div className="ondas-desfazerautorizacao-2" >
             <strong>Autorização registrada em {formatDateTime(approvedAt)}</strong>
-            <ul style={list}>
+            <ul className="ondas-desfazerautorizacao-3" >
               <li>O veículo não sai até alguém autorizar de novo.</li>
               <li>Quem retira, transporte e pagamento ficam como estão.</li>
               <li>O documento continua guardado e pode ser escolhido outra vez.</li>
@@ -86,10 +81,10 @@ export function DesfazerAutorizacao({
                 placeholder="Ex.: o ofício anexado é de outro veículo."
               />
             </label>
-            <p style={muted}>O motivo fica na linha do tempo do veículo, junto com o seu nome.</p>
+            <p className="ondas-desfazerautorizacao-4" >O motivo fica na linha do tempo do veículo, junto com o seu nome.</p>
           </div>
         </div>
-        <footer style={footer}>
+        <footer className="ondas-desfazerautorizacao-5" >
           <Button type="button" variant="ghost" onClick={() => setClientActionId(null)} disabled={busy} style={{ minHeight: 44 }}>
             Voltar
           </Button>

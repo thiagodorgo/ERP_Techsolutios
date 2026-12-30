@@ -1,18 +1,11 @@
+import { StatePanel } from "../../../../components/patterns";
 import type { CSSProperties } from "react";
 import { useState } from "react";
 
-import { Alert, Button, Card, EmptyState } from "../../../../components/ui";
+import { Alert, Button, Card } from "../../../../components/ui";
 import { actionsFrom, isTransitionSubmitEnabled, transitionProcess, TransitionError, type FsmAction } from "../fsm";
 import type { ImpoundStatus, ProcessesApiContext } from "../processes.types";
 import { ActionsLockedNotice } from "./ActionsLockedNotice";
-
-// (6) Painel de transições da FSM — exibe botão SÓ para as arestas HABILITADAS a partir do estado atual (descritor
-// estático `FSM_ACTIONS`, espelho de ENABLED_EDGES). A UI molda/valida (I3, reason); o backend é a AUTORIDADE
-// (re-checa a vistoria real e o fundamento) e devolve 409 defensivo → transitionErrorMessage traduz para PT-BR.
-const actionBox: CSSProperties = { border: "1px solid var(--tela-fio)", borderRadius: 10, padding: 14, display: "flex", flexDirection: "column", gap: 8 };
-const headRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8 };
-const hintStyle: CSSProperties = { fontSize: 12, color: "var(--tela-aviso)", background: "var(--tela-aviso-fundo)", border: "1px solid var(--tela-aviso-borda)", borderRadius: 6, padding: "6px 10px" };
-const descStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", margin: 0 };
 
 export function TransicaoFsmPanel({
   processId,
@@ -62,18 +55,14 @@ export function TransicaoFsmPanel({
   return (
     <Card title="Transição de estado">
       {!canTransition ? (
-        <EmptyState
-          title="Somente leitura"
-          detail="Você não tem permissão para alterar o estado deste processo de custódia."
-        />
+        <StatePanel tone="empty" title="Somente leitura"
+          detail="Você não tem permissão para alterar o estado deste processo de custódia." />
       ) : actions.length === 0 ? (
         holdActive ? (
-          <EmptyState title="Bloqueio ativo" detail="Use Levantar bloqueio, em Atos do processo." />
+          <StatePanel tone="empty" title="Bloqueio ativo" detail="Use Levantar bloqueio, em Atos do processo." />
         ) : (
-          <EmptyState
-            title="Nenhuma transição disponível"
-            detail="Não há ação de custódia habilitada a partir do estado atual do processo."
-          />
+          <StatePanel tone="empty" title="Nenhuma transição disponível"
+            detail="Não há ação de custódia habilitada a partir do estado atual do processo." />
         )
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -91,14 +80,14 @@ export function TransicaoFsmPanel({
             const enabled = isTransitionSubmitEnabled(action, { reason, inspectionComplete });
             const reasonFieldId = `fsm-reason-${action.to}`;
             return (
-              <div key={action.to} style={actionBox}>
-                <div style={headRow}>
+              <div key={action.to} className="ondas-transicaofsmpanel-1" >
+                <div className="ondas-transicaofsmpanel-2" >
                   <Icon size={16} aria-hidden color={action.tone === "danger" ? "var(--tela-perigo-marca)" : "var(--tela-info)"} />
                   <strong style={{ fontSize: 14, color: "var(--text-strong)" }}>{action.label}</strong>
                 </div>
-                <p style={descStyle}>{action.description}</p>
+                <p className="ondas-transicaofsmpanel-3" >{action.description}</p>
 
-                {inspectionBlocked ? <p style={hintStyle}>Conclua a vistoria de recepção para habilitar esta ação.</p> : null}
+                {inspectionBlocked ? <p className="ondas-transicaofsmpanel-4" >Conclua a vistoria de recepção para habilitar esta ação.</p> : null}
 
                 {action.reasonRequired ? (
                   <label className="ui-field" htmlFor={reasonFieldId}>

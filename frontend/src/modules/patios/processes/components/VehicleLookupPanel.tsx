@@ -157,14 +157,11 @@ const RESULT_COLOR: Readonly<Record<VehicleLookupItem["status"], string>> = { FO
 function Resultado({ item }: { readonly item: VehicleLookupItem }) {
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-      <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: "50%", background: RESULT_COLOR[item.status] }} />
+      <span aria-hidden="true" className="ondas-vehiclelookuppanel-1" style={{ background: RESULT_COLOR[item.status] }} />
       {resultadoTexto(item)}
     </span>
   );
 }
-
-const neutralText: CSSProperties = { margin: 0, display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.5 };
-const subTitle: CSSProperties = { fontSize: 11, fontWeight: 800, letterSpacing: 0.4, textTransform: "uppercase", color: "var(--text-muted)", margin: "0 0 8px" };
 const noticeBox = (tone: "info" | "danger" | "success"): CSSProperties => ({
   display: "flex",
   gap: 8,
@@ -339,7 +336,7 @@ function Comparacao({ process, item }: { readonly process: ProcessDetail; readon
           </tbody>
         </table>
       </div>
-      <p style={{ ...neutralText, marginTop: 8, fontSize: 12 }}>
+      <p className="ondas-vehiclelookuppanel-2" >
         <Info size={13} aria-hidden="true" /> <span>A consulta só preenche campo vazio. Para trocar o que já está na ficha, use Corrigir dados.</span>
       </p>
     </>
@@ -347,14 +344,14 @@ function Comparacao({ process, item }: { readonly process: ProcessDetail; readon
 }
 
 function Restricoes({ item }: { readonly item: VehicleLookupItem | null }) {
-  if (!item) return <p style={neutralText}><Info size={14} aria-hidden="true" /> <span>Restrições da base: não consultadas.</span></p>;
+  if (!item) return <p className="ondas-vehiclelookuppanel-3" ><Info size={14} aria-hidden="true" /> <span>Restrições da base: não consultadas.</span></p>;
   if (item.status !== "FOUND" || !item.restrictions) {
-    return <p style={neutralText}><Info size={14} aria-hidden="true" /> <span>A consulta de {formatarDataHora(item.occurredAt)} não trouxe dados do veículo. Restrições da base: não informadas.</span></p>;
+    return <p className="ondas-vehiclelookuppanel-3" ><Info size={14} aria-hidden="true" /> <span>A consulta de {formatarDataHora(item.occurredAt)} não trouxe dados do veículo. Restrições da base: não informadas.</span></p>;
   }
   const codes = codigosRestricao(item.restrictions);
   if (!codes.length) {
     return (
-      <p style={neutralText}>
+      <p className="ondas-vehiclelookuppanel-3" >
         <Info size={14} aria-hidden="true" /> <span>{fraseListaVazia(dataDaBase(item))} Isso não quer dizer que o veículo esteja livre de restrição: confira os órgãos antes de liberar.</span>
       </p>
     );
@@ -371,7 +368,7 @@ function Restricoes({ item }: { readonly item: VehicleLookupItem | null }) {
           </li>
         ))}
       </ul>
-      <p style={{ ...neutralText, marginTop: 8, fontSize: 12 }}>
+      <p className="ondas-vehiclelookuppanel-2" >
         <Info size={13} aria-hidden="true" /> <span>Informadas pela base em {dataDaBase(item)}. É alerta: não entra sozinha em Restrições legais e não muda a situação do processo.</span>
       </p>
     </>
@@ -392,7 +389,7 @@ function Ultima({ process, items }: { readonly process: ProcessDetail; readonly 
     );
   }
   const header = (
-    <p style={{ ...neutralText, marginBottom: 10 }}>
+    <p className="ondas-vehiclelookuppanel-4" >
       <Clock size={14} aria-hidden="true" />
       <span>
         Última consulta: <b>consultado em {formatarDataHora(last.occurredAt)}</b>
@@ -423,7 +420,7 @@ function Ultima({ process, items }: { readonly process: ProcessDetail; readonly 
         </div>
         {found ? (
           <div style={{ marginTop: 12 }}>
-            <div style={subTitle}>Restrições da última consulta encontrada · {formatarDataHora(found.occurredAt)}</div>
+            <div className="ondas-vehiclelookuppanel-5" >Restrições da última consulta encontrada · {formatarDataHora(found.occurredAt)}</div>
             <Restricoes item={found} />
           </div>
         ) : null}
@@ -593,18 +590,18 @@ function ConfirmModal({ plate, remaining, lastAt, onCancel, onConfirm }: { reado
       <Modal title={`Consultar a placa ${plate ?? ""}?`} open onClose={onCancel} size="lg">
         <div className="lookup-confirm-fields">
           <div style={info}>
-            <span style={subTitle}>Seu saldo</span>
+            <span className="ondas-vehiclelookuppanel-5" >Seu saldo</span>
             <b>{remaining === null ? "Usa 1 consulta do seu limite de hoje" : `Usa 1 das ${remaining} consultas que restam hoje`}</b>
             <small style={{ color: "var(--text-muted)" }}>consome 1 consulta do seu limite diário</small>
           </div>
           <div style={info}>
-            <span style={subTitle}>O que muda na ficha</span>
+            <span className="ondas-vehiclelookuppanel-5" >O que muda na ficha</span>
             <b>Só os campos vazios são preenchidos</b>
             <small style={{ color: "var(--text-muted)" }}>o que já está escrito não muda</small>
           </div>
           {lastAt ? (
             <div style={info}>
-              <span style={subTitle}>Consulta anterior</span>
+              <span className="ondas-vehiclelookuppanel-5" >Consulta anterior</span>
               <span>Este processo já foi consultado em {formatarDataHora(lastAt)}. Uma nova consulta consome outra consulta do seu limite.</span>
             </div>
           ) : null}

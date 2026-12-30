@@ -6,12 +6,6 @@ import { Alert, Badge, Button, Card } from "../../../../components/ui";
 import { formatDateTime } from "../../processes/processes.adapter";
 import type { ForRepairInput, ReleaseDto } from "../release.types";
 
-// Saída para reparo (CTB art. 271 §2º / Res. 1025 art. 23 §1º). 3 modos: preparar (monta o dossiê FOR_REPAIR),
-// efetivar (dispara a saída ACTIVE_CUSTODY→RELEASED_FOR_REPAIR) e retornar (RELEASED_FOR_REPAIR→ACTIVE_CUSTODY).
-// D-M02-1: a saída suspende as diárias. O aviso destaca prazos de reapresentação vencidos.
-const warnBox: CSSProperties = { fontSize: 12, color: "var(--tela-aviso)", background: "var(--tela-aviso-fundo)", border: "1px solid var(--tela-aviso-borda)", borderRadius: 6, padding: "8px 10px", margin: "0 0 12px" };
-const infoRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--tela-texto-2)", marginBottom: 10 };
-
 export function ReparoPanel({
   mode,
   release,
@@ -45,13 +39,13 @@ export function ReparoPanel({
       ) : null}
 
       {blockedReason && mode !== "return" ? (
-        <p role="status" style={warnBox}>{blockedReason}</p>
+        <p role="status" className="ondas-reparopanel-1" >{blockedReason}</p>
       ) : null}
 
-      <p style={warnBox}>As diárias ficam suspensas enquanto o veículo estiver fora do pátio para reparo.</p>
+      <p className="ondas-reparopanel-1" >As diárias ficam suspensas enquanto o veículo estiver fora do pátio para reparo.</p>
 
       {release?.repairDeadline ? (
-        <div style={infoRow}>
+        <div className="ondas-reparopanel-2" >
           <Clock size={15} aria-hidden color={release.repairOverdue ? "var(--tela-aviso)" : "var(--tela-info)"} />
           <span>Prazo de reparo até {formatDateTime(release.repairDeadline)}.</span>
           {release.repairOverdue ? <Badge tone="warning">Prazo estourado</Badge> : null}

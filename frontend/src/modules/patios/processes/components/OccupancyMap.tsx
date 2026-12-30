@@ -16,13 +16,6 @@ import type { YardSpotItem } from "../../yards/yards.types";
 
 type ProcessSummary = Pick<ProcessListItem, "id" | "vehiclePlate" | "vehicleUnidentified" | "statusLabel">;
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))", gap: 12 };
-const tileBase: CSSProperties = { border: "1px solid", borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 8, minHeight: 96 };
-const codeRow: CSSProperties = { display: "flex", alignItems: "center", gap: 6, fontWeight: 800, color: "var(--text-strong)" };
-const mutedStyle: CSSProperties = { fontSize: 12, color: "var(--tela-texto-3)" };
-const dossieTriggerStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 4, color: "var(--tela-info)", fontWeight: 700, fontSize: 13, background: "none", border: "none", padding: 0, cursor: "pointer", textAlign: "left" };
-const actionRow: CSSProperties = { display: "flex", gap: 6, flexWrap: "wrap", marginTop: "auto" };
-
 const TONE: Record<string, { bg: string; border: string }> = {
   FREE: { bg: "var(--tela-ok-fundo)", border: "var(--tela-ok-borda)" },
   OCCUPIED: { bg: "var(--tela-aviso-fundo)", border: "var(--tela-aviso-borda)" },
@@ -52,35 +45,35 @@ export function OccupancyMap({
 }) {
   const showEdit = canEdit && Boolean(onEdit);
   return (
-    <div style={gridStyle}>
+    <div className="ondas-occupancymap-1" >
       {spots.map((spot) => {
         const tone = TONE[spot.status] ?? TONE.FREE;
         const process = spot.currentProcessId ? resolveProcess(spot.currentProcessId) : undefined;
         return (
-          <div key={spot.id} style={{ ...tileBase, background: tone.bg, borderColor: tone.border }}>
-            <div style={codeRow}>
+          <div key={spot.id} className="ondas-occupancymap-2" style={{ background: tone.bg, borderColor: tone.border }}>
+            <div className="ondas-occupancymap-3" >
               {spot.status === "BLOCKED" ? <Ban size={14} aria-hidden /> : spot.status === "OCCUPIED" ? <Lock size={14} aria-hidden /> : <ShieldCheck size={14} aria-hidden />}
               <span>{spot.code}</span>
-              <span style={{ ...mutedStyle, fontWeight: 600 }}>· {spot.statusLabel}</span>
+              <span className="ondas-occupancymap-4" >· {spot.statusLabel}</span>
             </div>
 
             {spot.status === "OCCUPIED" && spot.currentProcessId ? (
               <div>
                 {onOpenDossie ? (
-                  <button type="button" style={dossieTriggerStyle} onClick={() => onOpenDossie(spot.currentProcessId as string)} aria-label="Abrir o dossiê do veículo desta vaga">
+                  <button type="button" className="ondas-occupancymap-5"  onClick={() => onOpenDossie(spot.currentProcessId as string)} aria-label="Abrir o dossiê do veículo desta vaga">
                     {process ? getVehicleLabel(process) : "Abrir dossiê"} <FileText size={13} aria-hidden />
                   </button>
                 ) : (
-                  <span style={{ ...dossieTriggerStyle, cursor: "default" }}>{process ? getVehicleLabel(process) : "Ocupada"}</span>
+                  <span className="ondas-occupancymap-6" >{process ? getVehicleLabel(process) : "Ocupada"}</span>
                 )}
-                {process ? <div style={mutedStyle}>{process.statusLabel}</div> : null}
+                {process ? <div className="ondas-occupancymap-7" >{process.statusLabel}</div> : null}
               </div>
             ) : (
-              <div style={mutedStyle}>{spot.vehicleClassLabel}{spot.covered ? " · Coberta" : ""}</div>
+              <div className="ondas-occupancymap-7" >{spot.vehicleClassLabel}{spot.covered ? " · Coberta" : ""}</div>
             )}
 
             {canAllocate || showEdit ? (
-              <div style={actionRow}>
+              <div className="ondas-occupancymap-8" >
                 {canAllocate && spot.status === "FREE" && onAllocate ? (
                   <Button type="button" size="sm" variant="secondary" onClick={() => onAllocate(spot)} aria-label={`Alocar um processo na vaga ${spot.code}`}>
                     <Plus size={13} aria-hidden /> Alocar

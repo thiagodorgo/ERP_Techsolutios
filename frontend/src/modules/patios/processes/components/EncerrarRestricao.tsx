@@ -6,10 +6,6 @@ import { closeLegalRestriction, ImpoundActionError } from "../processes.service"
 import type { ProcessDetail, ProcessesApiContext } from "../processes.types";
 import { activeRestrictions } from "./aparencias/processoDossie.shared";
 
-// P-RENAJUD-BAIXA-SEM-TELA — encerrar uma restrição legal da ficha (PATCH, `impound:update`), com data e motivo. O
-// servidor decide se pode; a tela só esconde o botão de quem não tem a permissão.
-const footerStyle = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" } as const;
-
 /** `AAAA-MM-DD` no calendário de quem está usando. */
 function localDay(value: Date): string {
   return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
@@ -95,7 +91,7 @@ export function EncerrarRestricao({
           <span>Motivo do encerramento (obrigatório)</span>
           <textarea className="ui-input" rows={3} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />
         </label>
-        <footer style={footerStyle}>
+        <footer className="ondas-encerrarrestricao-1" >
           <Button type="button" variant="ghost" onClick={() => setOpen(false)} disabled={saving}>
             Cancelar
           </Button>

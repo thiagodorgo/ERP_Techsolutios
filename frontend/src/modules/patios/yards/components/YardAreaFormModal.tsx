@@ -20,9 +20,6 @@ const VEHICLE_CLASS_OPTIONS: readonly { value: YardVehicleClass; label: string }
   { value: "TRUCK", label: "Caminhão / Pesado" },
 ];
 
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const fieldStackStyle: CSSProperties = { display: "grid", gap: "var(--space-12)" };
-
 export function YardAreaFormModal({
   yardId,
   area,
@@ -103,7 +100,7 @@ export function YardAreaFormModal({
           </Alert>
         ) : null}
 
-        <div style={fieldStackStyle}>
+        <div className="ondas-yardareaformmodal-1" >
           <div>
             <Input
               id="yard-area-field-name"
@@ -155,7 +152,7 @@ export function YardAreaFormModal({
           <Checkbox label="Área coberta" checked={covered} onChange={(event) => setCovered(event.target.checked)} />
         </div>
 
-        <footer style={footerStyle}>
+        <footer className="ondas-yardareaformmodal-2" >
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

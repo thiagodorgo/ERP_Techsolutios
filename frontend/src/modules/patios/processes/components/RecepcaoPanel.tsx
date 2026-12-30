@@ -1,10 +1,11 @@
+import { StatePanel } from "../../../../components/patterns";
 import { EntryInspectionPrintAction } from "./documents/EntryInspectionPrintAction";
 import { Camera, CheckCircle2, ClipboardCheck, ShieldCheck } from "lucide-react";
 import type { ReactNode } from "react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { KpiStatCard } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, EmptyState, Modal, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Modal, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { EVALUATION_PERMISSION } from "../evaluation.logic";
 import { TransitionError, transitionProcess } from "../fsm";
@@ -240,7 +241,7 @@ function EntryDocuments({ processId, context, canConfirm }: { readonly processId
         </div>
       ) : null}
       {load.status === "ready" && (!data || data.items.length === 0) ? (
-        <EmptyState title="Nenhum documento a conferir" detail="Não há documentos de entrada para este veículo neste ambiente." />
+        <StatePanel tone="empty" title="Nenhum documento a conferir" detail="Não há documentos de entrada para este veículo neste ambiente." />
       ) : null}
       {data && data.items.length > 0 ? (
         <>

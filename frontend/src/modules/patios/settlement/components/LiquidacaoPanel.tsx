@@ -1,9 +1,10 @@
+import { StatePanel } from "../../../../components/patterns";
 import { Coins, FileText, Scale } from "lucide-react";
 import type { CSSProperties, FormEvent } from "react";
 import { useMemo, useState } from "react";
 
 import type { PrintReading } from "../../../../components/patterns";
-import { Alert, Button, Card, EmptyState, Input, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Input, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { normalizeMoneyInput } from "../../charges/charges.adapter";
 import { useAuction } from "../../auction/useAuction";
@@ -15,14 +16,6 @@ import { useSettlement } from "../useSettlement";
 import { CascataTable } from "./CascataTable";
 import { ComprovanteLeilao } from "./ComprovanteLeilao";
 import { SaldoCiclo } from "./SaldoCiclo";
-
-// Ω5P PR-15b — painel de LIQUIDAÇÃO em cascata §6º (inserido no dossiê após o leilão, aditivo/merge-safe). Orquestra
-// por process.status × existência de liquidação: AUCTION_CLOSED sem liquidação → distribuir a cascata; com liquidação
-// → cascata (<CascataTable> com Σ=arremate) + ciclo do saldo (<SaldoCiclo>) + comprovante (<ComprovanteLeilao>). A UI
-// é HINT — o backend é a AUTORIDADE (cascata I7, ciclo do saldo §12, hash-chain). HONESTIDADE DE DINHEIRO: a UI NUNCA
-// calcula dinheiro; só exibe o que o backend gravou. §2.8/white-label: sem tenant_id; refs mascaradas; "liquidação/
-// cascata/credores/multas/tributos/saldo ao proprietário/Funset", NUNCA "polícia".
-const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", margin: "0 0 10px" };
 
 export function LiquidacaoPanel({
   process,
@@ -95,7 +88,7 @@ export function LiquidacaoPanel({
   if (denied) {
     return (
       <Card title="Liquidação">
-        <EmptyState title="Sem acesso à liquidação" detail="Você não tem permissão para consultar a liquidação deste processo de custódia." />
+        <StatePanel tone="forbidden" title="Sem acesso à liquidação" detail="Você não tem permissão para consultar a liquidação deste processo de custódia." />
       </Card>
     );
   }
@@ -131,7 +124,7 @@ export function LiquidacaoPanel({
     if (auctionError || !certame) return <Card title="Liquidação"><Alert tone="warning" title="Venda indisponível">Não foi possível identificar a venda vigente.</Alert></Card>;
     return (
       <Card title="Liquidação">
-        <p style={introStyle}>
+        <p className="ondas-liquidacaopanel-1" >
           <Scale size={14} aria-hidden style={{ verticalAlign: "-2px", marginRight: 4 }} /> Venda consumada. Distribua o
           valor arrematado na ordem legal do §6º. O arremate é apurado da venda efetiva e a remoção/estada (item I) é
           computada — não são digitados aqui.
@@ -139,7 +132,7 @@ export function LiquidacaoPanel({
         {canTransition ? (
           <DistribuicaoForm hammerDisplay={certame?.soldAmount ?? null} busy={busy} error={actionError} onDistribute={handleDistribute} />
         ) : (
-          <EmptyState title="Somente leitura" detail="Você não tem permissão para distribuir a liquidação deste processo." />
+          <StatePanel tone="empty" title="Somente leitura" detail="Você não tem permissão para distribuir a liquidação deste processo." />
         )}
       </Card>
     );
@@ -187,10 +180,6 @@ const TIER_FIELDS = [
 ] as const;
 
 type TierKey = (typeof TIER_FIELDS)[number]["key"];
-
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 };
-const readonlyBox: CSSProperties = { display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", background: "var(--surface-panel-muted)", border: "1px solid var(--tela-fio)", borderRadius: 8, marginBottom: 12 };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 function DistribuicaoForm({
   hammerDisplay,
@@ -253,7 +242,7 @@ function DistribuicaoForm({
         </Alert>
       ) : null}
 
-      <div style={readonlyBox}>
+      <div className="ondas-liquidacaopanel-2" >
         <Coins size={16} aria-hidden color="var(--tela-info)" />
         <span style={{ fontSize: 13, color: "var(--tela-texto)" }}>
           Valor arrematado (apurado da venda efetiva): <strong>{hammerDisplay ? formatMoney(hammerDisplay) : "definido pelo servidor"}</strong>. Remoção e estada (item I): computada pelo sistema.
@@ -261,7 +250,7 @@ function DistribuicaoForm({
       </div>
 
       <form onSubmit={handleReview} noValidate>
-        <div style={gridStyle}>
+        <div className="ondas-liquidacaopanel-3" >
           {TIER_FIELDS.map((field) => (
             <Input
               key={field.key}
@@ -277,7 +266,7 @@ function DistribuicaoForm({
           Deixe em branco os níveis sem reclamação. A cascata paga na ordem legal §6º até esgotar o arremate; o resíduo é
           o saldo ao proprietário.
         </p>
-        <div style={footerStyle}>
+        <div className="ondas-liquidacaopanel-4" >
           <Button type="submit" disabled={busy} aria-label="Distribuir liquidação em cascata">
             <Scale size={15} aria-hidden /> {busy ? "Distribuindo…" : "Distribuir liquidação (cascata §6º)"}
           </Button>
@@ -297,7 +286,7 @@ function DistribuicaoForm({
               Confirma a distribuição do valor arrematado na cascata §6º? A soma das alocações é garantida igual ao
               arremate pelo servidor (invariante I7). A distribuição é registrada uma única vez.
             </p>
-            <footer style={footerStyle}>
+            <footer className="ondas-liquidacaopanel-4" >
               <Button type="button" variant="ghost" onClick={() => setConfirmOpen(false)} disabled={busy}>
                 Cancelar
               </Button>
@@ -315,7 +304,7 @@ function DistribuicaoForm({
 function LegacySaleNotice({ hasAmount }: { readonly hasAmount: boolean }) {
   return (
     <Card title="Liquidação">
-      <p style={introStyle}>
+      <p className="ondas-liquidacaopanel-1" >
         {hasAmount
           ? "Venda feita no sistema antigo. O valor foi recebido lá e não é repartido aqui."
           : "Venda feita no sistema antigo, sem valor informado. Nada é repartido aqui."}

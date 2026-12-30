@@ -60,13 +60,6 @@ const FIELD_ID: Record<string, string> = {
   financialAccountId: "yard-field-financial-account",
 };
 
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-
-const helperStyle: CSSProperties = { display: "block", marginTop: 4, color: "var(--text-secondary)", fontSize: "var(--text-xs)" };
-// As ações (e a pergunta da conta dividida) ficam sempre à vista: só os campos rolam.
-const actionsStyle: CSSProperties = { position: "sticky", bottom: 0, zIndex: 1, background: "var(--surface-panel)", paddingTop: "var(--space-8)" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-8)" };
-
 function textOrEmpty(value: string | null | undefined): string {
   return value ?? "";
 }
@@ -323,7 +316,7 @@ export function YardFormModal({
             error={fieldErrors.yardGroupId}
           />
           {showYardTermTemplate ? (
-            <div style={fullWidth}>
+            <div className="ondas-yardformmodal-1" >
               <Select
                 id={FIELD_ID.termTemplate}
                 label="Modelo do termo de liberação"
@@ -346,9 +339,9 @@ export function YardFormModal({
               ) : null}
             </div>
           ) : (
-            <small style={{ ...helperStyle, ...fullWidth }}>O modelo do termo vem da filial deste pátio.</small>
+            <small className="ondas-yardformmodal-2" >O modelo do termo vem da filial deste pátio.</small>
           )}
-          <div style={fullWidth}>
+          <div className="ondas-yardformmodal-1" >
             <Field id={FIELD_ID.address} label="Endereço" required value={address} onChange={setAddress} error={fieldErrors.address} maxLength={240} autoComplete="off" helper="Ex.: Av. das Indústrias, 1000" />
           </div>
           <div className="pat-yards-section">Obrigatório para o pátio funcionar</div>
@@ -398,7 +391,7 @@ export function YardFormModal({
                 </option>
               ))}
             </Select>
-            <small style={helperStyle}>Base do cálculo de diárias.</small>
+            <small className="ondas-yardformmodal-3" >Base do cálculo de diárias.</small>
             {fieldErrors.timezone ? (
               <small className="form-error" id={`${FIELD_ID.timezone}-error`}>
                 {fieldErrors.timezone}
@@ -408,7 +401,7 @@ export function YardFormModal({
           <Field id={FIELD_ID.capacityHint} label="Capacidade prevista" value={capacityHint} onChange={setCapacityHint} error={fieldErrors.capacityHint} maxLength={7} inputMode="numeric" helper="Referência (a capacidade real é a soma das vagas)." />
 
           {accountNotice ? (
-            <div style={fullWidth} role="status">
+            <div className="ondas-yardformmodal-1"  role="status">
               <Alert title="Atenção ao recebimento" tone="warning">
                 {accountNotice}
               </Alert>
@@ -472,18 +465,18 @@ export function YardFormModal({
           <Field id={FIELD_ID.longitude} label="Longitude" value={longitude} onChange={setLongitude} error={fieldErrors.longitude} maxLength={13} inputMode="decimal" autoComplete="off" helper="Entre -180 e 180." />
 
           {isEdit ? (
-            <div style={fullWidth}>
+            <div className="ondas-yardformmodal-1" >
               <Checkbox label="Pátio ativo" checked={active} onChange={(event) => setActive(event.target.checked)} />
             </div>
           ) : null}
         </div>
 
         {sharedQuestion ? (
-          <div role="alert" style={actionsStyle}>
+          <div role="alert" className="ondas-yardformmodal-4" >
             <Alert title="Conta já usada" tone="warning">
               {sharedQuestion}
             </Alert>
-            <footer style={footerStyle}>
+            <footer className="ondas-yardformmodal-5" >
               <Button type="button" variant="ghost" onClick={() => setSharedQuestion(null)}>
                 Voltar
               </Button>
@@ -493,7 +486,7 @@ export function YardFormModal({
             </footer>
           </div>
         ) : (
-          <footer style={{ ...actionsStyle, ...footerStyle }}>
+          <footer className="ondas-yardformmodal-6" >
             <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
               Cancelar
             </Button>
@@ -616,7 +609,7 @@ function BranchSelect({
           </option>
         ))}
       </Select>
-      <small style={helperStyle}>{helper}</small>
+      <small className="ondas-yardformmodal-3" >{helper}</small>
       {status === "error" ? (
         <Button type="button" variant="ghost" onClick={onRetry}>
           Tentar de novo
@@ -674,7 +667,7 @@ function GroupSelect({
           </option>
         ))}
       </Select>
-      <small style={helperStyle}>{loading ? "Carregando grupos…" : "Grupo a que o pátio pertence."}</small>
+      <small className="ondas-yardformmodal-3" >{loading ? "Carregando grupos…" : "Grupo a que o pátio pertence."}</small>
       {loadError ? (
         <small className="form-error" role="alert">
           {loadError}
@@ -739,8 +732,8 @@ function AccountSelect({
           </option>
         ))}
       </Select>
-      <small style={helperStyle}>{state}</small>
-      <small style={helperStyle}>Sem conta ativa o pátio não abre caixa</small>
+      <small className="ondas-yardformmodal-3" >{state}</small>
+      <small className="ondas-yardformmodal-3" >Sem conta ativa o pátio não abre caixa</small>
       {status === "error" ? (
         <Button type="button" variant="ghost" onClick={onRetry}>
           Tentar de novo
@@ -793,7 +786,7 @@ function LinkSelect({
           </option>
         ))}
       </Select>
-      <small style={helperStyle}>{loading ? "Carregando opções…" : helper}</small>
+      <small className="ondas-yardformmodal-3" >{loading ? "Carregando opções…" : helper}</small>
       {error ? (
         <small className="form-error" id={`${id}-error`}>
           {error}

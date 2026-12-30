@@ -84,10 +84,6 @@ function transportOf(release: Pick<ReleaseDto, "transportMode" | "carrierPlate">
   if (!release.transportMode) return "";
   return release.transportMode === "THIRD_PARTY" ? `${TRANSPORT_MODE_LABELS.THIRD_PARTY} · ${normalizeCarrierPlate(release.carrierPlate)}` : TRANSPORT_MODE_LABELS.CONVENIADO;
 }
-
-const optionRow: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-20)", border: 0, padding: 0, margin: 0 };
-const option: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-8)", minHeight: 38, fontSize: "var(--text-sm)", cursor: "pointer" };
-const actions: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "end", gap: "var(--space-8)" };
 const note: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 
 function StateBox({ tone, title, children }: { readonly tone: "ok" | "perigo" | "aviso"; readonly title: string; readonly children?: ReactNode }) {
@@ -105,10 +101,6 @@ function StateBox({ tone, title, children }: { readonly tone: "ok" | "perigo" | 
 
 /** `now` nulo = dado que esta pessoa não pode ver: a janela diz que mudou, sem valor nem máscara. */
 export type ServerChange = { readonly key: string; readonly label: string; readonly now: string | null; readonly mine?: string };
-
-const changeGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: "var(--space-8)", margin: 0 };
-const changeBox: CSSProperties = { minWidth: 0, padding: "var(--space-8) var(--space-10)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-8)", fontSize: "var(--text-sm)" };
-const changeValue: CSSProperties = { margin: 0, overflowWrap: "anywhere" };
 
 /**
  * O servidor recusou porque estes dados mudaram depois de lidos: mostra o que está gravado e o que a pessoa informou, e só
@@ -144,23 +136,23 @@ export function MudouNoServidor({
     >
       <Modal title="Estes dados mudaram depois que você abriu a tela" open onClose={onClose} size="lg">
         <div style={{ display: "grid", gap: "var(--space-12)" }}>
-          <p role="alert" style={{ ...note, color: "var(--text-primary)" }}>
+          <p role="alert" className="ondas-transporteliberacao-1" >
             {items === null
               ? "Não foi possível ler o que está gravado agora. Nada foi gravado e o que você informou continua aqui."
               : (text ?? "Nada foi gravado agora. Se gravar o que você informou, o resto fica como está.")}
           </p>
           {items && items.length > 0 ? (
-            <dl style={changeGrid}>
+            <dl className="ondas-transporteliberacao-2" >
               {items.map((item) => (
-                <div key={item.key} style={changeBox} data-campo-mudou={item.key}>
+                <div key={item.key} className="ondas-transporteliberacao-3"  data-campo-mudou={item.key}>
                   <dt style={{ fontWeight: 700 }}>{item.label}</dt>
-                  <dd style={changeValue}>{item.now === null ? "Foi alterado depois que você abriu a tela." : `Gravado agora: ${item.now || "não informado"}`}</dd>
-                  {item.mine ? <dd style={{ ...changeValue, color: "var(--text-secondary)" }}>{`Você informou: ${item.mine}`}</dd> : null}
+                  <dd className="ondas-transporteliberacao-4" >{item.now === null ? "Foi alterado depois que você abriu a tela." : `Gravado agora: ${item.now || "não informado"}`}</dd>
+                  {item.mine ? <dd className="ondas-transporteliberacao-5" >{`Você informou: ${item.mine}`}</dd> : null}
                 </div>
               ))}
             </dl>
           ) : null}
-          <div className="exit-process-footer" style={{ ...actions, justifyContent: "flex-end" }}>
+          <div className="exit-process-footer ondas-transporteliberacao-6" >
             {items === null ? (
               <Button type="button" autoFocus disabled={busy} onClick={onRetry} style={{ minHeight: 44 }}>
                 <RefreshCw size={14} aria-hidden /> {busy ? "Lendo…" : "Tentar novamente"}
@@ -301,10 +293,10 @@ export function TransporteLiberacao({
 
         {editable ? (
           <>
-            <fieldset style={optionRow}>
+            <fieldset className="ondas-transporteliberacao-7" >
               <legend className="sr-only">Como o veículo sai</legend>
               {(Object.keys(TRANSPORT_MODE_LABELS) as TransportMode[]).map((value) => (
-                <label key={value} style={option}>
+                <label key={value} className="ondas-transporteliberacao-8" >
                   <input type="radio" name="release-transport-mode" value={value} checked={mode === value} disabled={busy} onChange={() => edit({ mode: value })} />
                   {TRANSPORT_MODE_LABELS[value]}
                 </label>
@@ -334,7 +326,7 @@ export function TransporteLiberacao({
                   <small id="release-carrier-plate-help">{plateIncomplete ? "A placa tem 7 letras e números." : "O reboque é conferido assim que a placa fica completa."}</small>
                 </label>
 
-                {carrierState === "checking" ? <p style={note} role="status">Conferindo o reboque…</p> : null}
+                {carrierState === "checking" ? <p className="ondas-transporteliberacao-9"  role="status">Conferindo o reboque…</p> : null}
                 {carrierState === "authorized" ? <StateBox tone="ok" title="Reboque autorizado">{`Autorizado até ${formatAuthorizationDay(authorizedUntil)}.`}</StateBox> : null}
                 {carrierState === "unverified" ? (
                   <StateBox tone="aviso" title={CARRIER_UNVERIFIED_MESSAGE}>
@@ -349,7 +341,7 @@ export function TransporteLiberacao({
                       Com este reboque a liberação não conclui. Resolva aqui mesmo:
                     </StateBox>
                     {carrierState === "not_registered" ? (
-                      <p style={note}>
+                      <p className="ondas-transporteliberacao-9" >
                         O reboque não está no cadastro ou está inativo.{" "}
                         {can("provider_vehicles:create") ? (
                           <Link className="pat-link" to="/cadastros/reboques">
@@ -368,9 +360,9 @@ export function TransporteLiberacao({
                         onChangedElsewhere={() => recheckCarrier(plate)}
                       />
                     ) : (
-                      <p style={note}>{CARRIER_HELP_TEXT}</p>
+                      <p className="ondas-transporteliberacao-9" >{CARRIER_HELP_TEXT}</p>
                     )}
-                    <div style={actions}>
+                    <div className="ondas-transporteliberacao-10" >
                       <Button
                         type="button"
                         variant="secondary"
@@ -402,15 +394,15 @@ export function TransporteLiberacao({
               />
             ) : null}
 
-            <div style={{ ...actions, justifyContent: "flex-end", alignItems: "center" }}>
-              {dirty ? <span style={note}>Alteração ainda não salva.</span> : null}
+            <div className="ondas-transporteliberacao-11" >
+              {dirty ? <span className="ondas-transporteliberacao-9" >Alteração ainda não salva.</span> : null}
               <Button type="button" onClick={() => void save()} disabled={!canSave} aria-label="Salvar transporte">
                 <Truck size={15} aria-hidden /> {busy ? "Salvando…" : "Salvar transporte"}
               </Button>
             </div>
           </>
         ) : (
-          <p style={note}>
+          <p className="ondas-transporteliberacao-9" >
             {summary ?? `${TRANSPORT_NOT_INFORMED}.`}
             {readOnly ? " O veículo já saiu: o transporte não muda mais." : ""}
           </p>
@@ -457,7 +449,7 @@ function InformarValidade({ context, plate, onSaved, onChangedElsewhere }: { rea
     };
   }, [plate, attempt]);
 
-  if (found.status === "loading") return <p style={note} role="status">Procurando o cadastro do reboque…</p>;
+  if (found.status === "loading") return <p className="ondas-transporteliberacao-9"  role="status">Procurando o cadastro do reboque…</p>;
   if (found.status === "error") {
     return (
       <StateBox tone="aviso" title="Não foi possível consultar o cadastro de Reboques">
@@ -471,7 +463,7 @@ function InformarValidade({ context, plate, onSaved, onChangedElsewhere }: { rea
     );
   }
   // O reboque existe, mas é de um prestador que esta pessoa não vê.
-  if (found.items.length === 0) return <p style={note}>{CARRIER_HELP_TEXT}</p>;
+  if (found.items.length === 0) return <p className="ondas-transporteliberacao-9" >{CARRIER_HELP_TEXT}</p>;
 
   const chosenId = found.items.length === 1 ? found.items[0].id : vehicleId;
 
@@ -510,17 +502,17 @@ function InformarValidade({ context, plate, onSaved, onChangedElsewhere }: { rea
   return (
     <div style={{ display: "grid", gap: "var(--space-8)" }} data-informar-validade="">
       {found.items.length > 1 ? (
-        <fieldset style={{ ...optionRow, gap: "var(--space-4) var(--space-20)" }}>
-          <legend style={{ ...note, fontWeight: 700 }}>Há mais de um cadastro com esta placa. Qual deles?</legend>
+        <fieldset className="ondas-transporteliberacao-12" >
+          <legend className="ondas-transporteliberacao-13" >Há mais de um cadastro com esta placa. Qual deles?</legend>
           {found.items.map((item) => (
-            <label key={item.id} style={option}>
+            <label key={item.id} className="ondas-transporteliberacao-8" >
               <input type="radio" name="release-carrier-vehicle" value={item.id} checked={chosenId === item.id} onChange={() => setVehicleId(item.id)} />
               {`${getProviderVehicleKindLabel(item.kind)} · ${item.authorizedUntil ? `autorizado até ${formatAuthorizationDay(item.authorizedUntil)}` : "sem data"}`}
             </label>
           ))}
         </fieldset>
       ) : null}
-      <div style={actions}>
+      <div className="ondas-transporteliberacao-10" >
         <label className="ui-field" htmlFor="release-carrier-until">
           <span>Autorizado até *</span>
           <input id="release-carrier-until" className="ui-input" type="date" value={date} disabled={saving} onChange={(event) => setDate(event.target.value)} />
@@ -530,7 +522,7 @@ function InformarValidade({ context, plate, onSaved, onChangedElsewhere }: { rea
         </Button>
       </div>
       {error ? (
-        <p style={{ ...note, color: "var(--ps-perigo)" }} role="alert">
+        <p className="ondas-transporteliberacao-14"  role="alert">
           {error}
         </p>
       ) : null}

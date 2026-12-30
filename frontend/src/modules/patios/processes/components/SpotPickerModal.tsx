@@ -8,11 +8,6 @@ import { allocateSpot, moveSpot } from "../processes.service";
 import { YARD_TRANSFER_IN_TRANSIT_MESSAGE } from "../yard-transfer.messages";
 import type { ProcessesApiContext, YardTransferOption } from "../processes.types";
 
-// Movimentação de vaga (impound:allocate) a partir do DOSSIÊ (process-centric): escolhe pátio + vaga LIVRE.
-// mode="allocate" → POST /:id/spot; mode="move" → POST /:id/spot/move (backend classifica intra vs cross-pátio).
-// A UI só molda/valida a escolha; a atomicidade (I1) e as regras (409/422) vivem no backend.
-const footerStyle = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" } as const;
-
 export function SpotPickerSelectors({
   yards,
   yardId,
@@ -251,7 +246,7 @@ export function SpotPickerModal({
           <p style={{ fontSize: 13, color: "var(--tela-texto-3)", marginTop: 8 }}>Nenhuma vaga livre neste pátio. Escolha outro pátio ou libere uma vaga.</p>
         ) : null}
 
-        <footer style={footerStyle}>
+        <footer className="ondas-spotpickermodal-1" >
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
