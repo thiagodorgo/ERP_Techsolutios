@@ -163,9 +163,9 @@ function ClientesScreen() {
 
   const columns: DenseColumn<Customer>[] = [
     { key: "name", header: "Nome", sortable: true, render: (customer) => customer.name },
-    { key: "document", header: "Documento", width: "24%", tabular: true, render: (customer) => customer.document ?? "—" },
-    { key: "phone", header: "Telefone", width: "20%", tabular: true, render: (customer) => formatPhoneBr(customer.phone) || "—" },
-    { key: "location", header: "Cidade/UF", width: "16%", sortable: true, render: (customer) => formatCustomerLocation(customer) },
+    { key: "document", header: "Documento", width: "22%", tabular: true, render: (customer) => customer.document ?? "—" },
+    { key: "phone", header: "Telefone", width: "18%", tabular: true, render: (customer) => formatPhoneBr(customer.phone) || "—" },
+    { key: "location", header: "Cidade/UF", width: "14%", sortable: true, render: (customer) => formatCustomerLocation(customer) },
     {
       key: "status",
       header: "Situação",

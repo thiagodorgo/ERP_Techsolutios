@@ -13115,3 +13115,11 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-tag-colors__input { width: 44px; padding: 0; background: none; cursor: pointer; }
 .pat-tag-colors__sample { width: 36px; flex-shrink: 0; border-color: var(--tela-contorno); }
 .pat-tag-description { min-height: 92px; padding: var(--space-10); resize: vertical; }
+
+.pat-customer-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(200px, 22%)), 1fr));
+  gap: var(--space-12);
+}
+.pat-customer-notes { min-height: 56px; padding: var(--space-10); resize: vertical; }
+.pat-customer-helper { color: var(--text-secondary); font-weight: normal; }
