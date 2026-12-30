@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:erp_techsolutions_mobile/features/campo/ui/evidencia_assinatura_telas.dart';
@@ -12,10 +13,25 @@ import 'captura_helper.dart';
 void main() {
   final skip = capturasDir == null;
   const fotoRecibo = String.fromEnvironment('ERP_CAPTURA_FOTO_RECIBO');
+  final fotoExemplo = fotoRecibo.isEmpty ? null : FileImage(File(fotoRecibo));
   setUpAll(() async {
     if (skip) return;
     await loadRoboto();
     await loadMaterialIcons();
+    if (fotoExemplo != null) {
+      final stream = fotoExemplo.resolve(ImageConfiguration.empty);
+      final carregada = Completer<void>();
+      final listener = ImageStreamListener((imagem, _) {
+        imagem.dispose();
+        carregada.complete();
+      }, onError: (erro, pilha) => carregada.completeError(erro, pilha));
+      stream.addListener(listener);
+      try {
+        await carregada.future.timeout(const Duration(seconds: 15));
+      } finally {
+        stream.removeListener(listener);
+      }
+    }
   });
 
   for (final modo in AppThemeMode.values) {
@@ -108,7 +124,7 @@ void main() {
             valor: const CampoLido(valor: '84,90'),
             data: const CampoLido(valor: '29/12/2026'),
             estabelecimento: const CampoLido(valor: '99 Cents Only Stores'),
-            foto: fotoRecibo.isEmpty ? null : FileImage(File(fotoRecibo)),
+            foto: fotoExemplo,
             onConcluir: (_, _, _) {},
           ),
         ),
@@ -133,14 +149,6 @@ void main() {
               ),
             ),
           );
-          if (nome == 'recibo' && fotoRecibo.isNotEmpty) {
-            final context = tester.element(
-              find.byType(RevisarLeituraReciboTela),
-            );
-            await tester.runAsync(
-              () => precacheImage(FileImage(File(fotoRecibo)), context),
-            );
-          }
           await tester.pumpAndSettle();
           if (nome == 'assinatura') {
             expect(
