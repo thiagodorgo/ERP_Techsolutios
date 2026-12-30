@@ -82,6 +82,7 @@ function ExitInspectionTermPreview({ term, context }: { readonly term: ExitInspe
           <h3>Dados da Vistoria</h3>
           <p>Legenda: S = Sim | N = Não | A = Avariado</p>
           <TermFields fields={term.inspection} />
+          {term.observation ? <p className="vistoria-saida-impresso__observacao">{term.observation}</p> : null}
         </section>
         <section>
           <h3>Fotos</h3>

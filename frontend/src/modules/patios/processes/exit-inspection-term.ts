@@ -43,6 +43,16 @@ const number = (value: unknown) => typeof value === "number" && Number.isFinite(
 const fields = (value: unknown): Field[] => list(value).flatMap(({ label, value: content, x, y, valueX }) =>
   typeof label === "string" ? [{ label, value: typeof content === "number" ? content : text(content), x: number(x), y: number(y), valueX: number(valueX) }] : []);
 
+function historicalAnswer(value: unknown): string | number | null {
+  if (typeof value === "boolean") return value ? "Sim" : "Não";
+  if (typeof value === "number") return value;
+  if (Array.isArray(value)) {
+    const answers = value.map(historicalAnswer).filter((answer) => answer !== null);
+    return answers.length > 0 ? answers.join(", ") : null;
+  }
+  return text(value);
+}
+
 export function adaptExitInspectionTerm(response: unknown): ExitInspectionTerm | null {
   const document = record(record(record(response).data).document);
   const payload = record(document.payload);
@@ -71,10 +81,10 @@ export function adaptExitInspectionTerm(response: unknown): ExitInspectionTerm |
     vehicle: fields(record(print.vehicle).fields),
     inspection: text(print.title) ? fields(record(print.inspection).fields) : list(saved.items).map(({ value }, index) => ({
       label: `Item ${index + 1}`,
-      value: typeof value === "number" ? value : text(value),
+      value: historicalAnswer(value),
     })),
-    observation: text(record(print.inspection).observation),
-    photos: list(print.photos ?? saved.photos).slice(0, 11).map(({ label, attachmentId, page, x, y, width, height }, index) => ({
+    observation: text(print.title) ? text(record(print.inspection).observation) : text(record(saved.acknowledgement).observation),
+    photos: list(print.photos ?? saved.photos).map(({ label, attachmentId, page, x, y, width, height }, index) => ({
       label: text(label) ?? `Foto ${index + 1}`, attachmentId: text(attachmentId),
       page: number(page), x: number(x), y: number(y), width: number(width), height: number(height),
     })),
