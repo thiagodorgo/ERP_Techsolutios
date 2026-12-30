@@ -243,12 +243,12 @@ test("T35 censo de testes rejeita asserção de literal em cópia", () => {
 // B-ASS-10c-OPERACAO: a tela "Cobrança" (`/platform/billing`) entra LIGADA no menu PRINCIPAL; as contagens sobem 1.
 test("T36 inventário classifica todas as rotas e mantém só cinco ligadas no menu", () => {
   const output = run("san3-06b-telas-de-plataforma.mjs");
-  assert.match(output, /rotas \/platform em App\.tsx = 12/);
+  assert.match(output, /rotas \/platform em App\.tsx = 13/);
   assert.match(output, /itens PLATFORM_NAV = 5/);
-  assert.match(output, /LIGADA = 8/); // com "Minhas configurações", que não é item de menu
+  assert.match(output, /LIGADA = 9/); // com "Minhas configurações" e o acompanhamento da volta, que não são itens de menu
   assert.match(output, /PARADA-HONESTA = 4/);
   assert.match(output, /SEM-FONTE = 0/);
-  for (const route of ["overview", "tenants", "cloud-billing", "billing", "health"]) assert.match(output, new RegExp(`/platform/${route}[^\\n]+LIGADA`));
+  for (const route of ["overview", "tenants", "cloud-billing", "billing", "health", "legacy-cutover"]) assert.match(output, new RegExp(`/platform/${route}[^\\n]+LIGADA`));
 });
 
 test("T37 inventário fica vermelho com parada no menu ou tela sem fonte", () => {

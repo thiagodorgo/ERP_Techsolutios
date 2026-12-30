@@ -2,6 +2,7 @@ import { CalendarClock, Send, Users } from "lucide-react";
 import type { CSSProperties, ReactNode, Ref } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { StatePanel } from "../../../components/patterns";
 import { Alert, Button, Checkbox, EmptyState, Input, Modal, Select, Skeleton } from "../../../components/ui";
 import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 import type { NotificationApiContext } from "../notification.types";
@@ -177,14 +178,11 @@ export function CreateNotificationForm({
           />
         </label>
         {feedback ? (
-          <Alert title={feedback.tone === "success" ? "Tudo certo" : "Ação não concluída"} tone={feedback.tone === "success" ? "info" : "danger"}>
-            {feedback.message}
-          </Alert>
+          feedback.tone === "success" ? <Alert title="Tudo certo" tone="info">{feedback.message}</Alert>
+            : <StatePanel embedded tone="error" title="Ação não concluída" detail={feedback.message} />
         ) : null}
         {fieldError ? (
-          <Alert title="Revise os campos" tone="warning">
-            {fieldError}
-          </Alert>
+          <StatePanel embedded tone="error" title="Revise os campos" detail={fieldError} />
         ) : null}
       </section>
 

@@ -28,7 +28,7 @@ const app = sf("frontend/src/App.tsx");
 const appText = app.getFullText();
 const componentFiles = new Map();
 for (const match of appText.matchAll(
-  /const\s+(Platform[A-Za-z]+Page)\s*=\s*lazy\(\(\)\s*=>\s*\n?\s*import\("([^"]+)"\)/g,
+  /const\s+([A-Z][A-Za-z]+Page)\s*=\s*lazy\(\(\)\s*=>\s*\n?\s*import\("([^"]+)"\)/g,
 )) {
   componentFiles.set(match[1], `frontend/src/${match[2].replace(/^\.\//, "")}.tsx`);
 }
@@ -47,10 +47,10 @@ function visitApp(node) {
       const routeElement = attribute(element, "element");
       if (routePath && routeElement && text(routePath.initializer, app).startsWith("/platform")) {
         const inner = routeElement.initializer.getText(app);
-        const permissions = [...inner.matchAll(/"(platform:[a-z-]+:[a-z_]+)"/g)].map(
+        const permissions = [...inner.matchAll(/"((?:platform:[a-z-]+|legacy_import):[a-z_]+)"/g)].map(
           (match) => match[1],
         );
-        const component = (inner.match(/<(Platform[A-Za-z]+Page)/) ?? [])[1] ?? "?";
+        const component = (inner.match(/<([A-Z][A-Za-z]+Page)/) ?? [])[1] ?? "?";
         routes.push({
           path: text(routePath.initializer, app),
           guard: permissions,
