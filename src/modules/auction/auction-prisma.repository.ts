@@ -572,7 +572,8 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       where: { tenant_id_id: { tenant_id: input.tenantId, id: input.processId } },
       data: { status: "DIRECT_RECYCLING", frozen_at: unrecoverableFrozenAt },
     });
-    await this.appendEventTx(input.tenantId, input.processId, locked, {
+    const recyclingHead = (await this.lockProcess(input.tenantId, input.processId))!; // as diárias lançadas acima avançaram a cadeia
+    await this.appendEventTx(input.tenantId, input.processId, recyclingHead, {
       type: "STATUS_CHANGE",
       payload: { from: input.expectedFrom, to: "DIRECT_RECYCLING", reason: "unrecoverable_direct", legalBasis, authorityReference: maskEdictReference(typeof input.legalAct.authorityReference === "string" ? input.legalAct.authorityReference : undefined) },
       occurredAt: input.occurredAt,
