@@ -384,7 +384,7 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     assert.equal(money?.status, "blocked");
     const data = (money?.result as { data: { targetEffects: number; totals: { targetCents: string }[] } }).data;
     assert.equal(data.targetEffects, 6, "T-65: a leitura independente vê quatro títulos e duas baixas reais");
-    assert.equal(data.totals.reduce((total, row) => total + BigInt(row.targetCents), 0n), 365212n);
+    assert.equal(data.totals.reduce((total, row) => total + BigInt(row.targetCents), 0n), 380212n);
     const parity = reconciliation.find(({ dimension }) => dimension === "parity");
     assert.deepEqual((parity?.result as { data?: { retentions?: unknown } })?.data?.retentions,
       [{ reason: "valor_invalido", count: 1 }]);

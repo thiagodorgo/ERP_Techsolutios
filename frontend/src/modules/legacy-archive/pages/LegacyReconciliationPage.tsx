@@ -57,13 +57,13 @@ function compareSection(id: string, label: string, items: readonly { missingEvid
 const COLUMNS: DenseColumn<ReportRow>[] = [
   { key: "label", header: "O que foi conferido", render: (row) => <strong>{row.label}</strong> },
   {
-    key: "status", header: "Situação", render: (row) => (
+    key: "status", header: "Situação", width: 115, render: (row) => (
       <Badge tone={row.pending > 0 ? "warning" : "success"}>
         {row.category === "retention" ? "Retido" : row.pending > 0 ? "A conferir" : "Conferido"}
       </Badge>
     ),
   },
-  { key: "count", header: "Quantidade a conferir", render: (row) => row.pending.toLocaleString("pt-BR") },
+  { key: "count", header: "Pendências", width: 104, align: "right", tabular: true, render: (row) => row.pending.toLocaleString("pt-BR") },
 ];
 
 function formatCents(text: string): string {
@@ -93,9 +93,9 @@ function moneyGroup(group: string) {
 
 const MONEY_COLUMNS: DenseColumn<MoneyComparison>[] = [
   { key: "group", header: "Período e situação", render: ({ group }) => moneyGroup(group) },
-  { key: "source", header: "Sistema antigo", render: ({ sourceCents }) => formatCents(sourceCents) },
-  { key: "target", header: "Neste sistema", render: ({ targetCents }) => formatCents(targetCents) },
-  { key: "difference", header: "Diferença", render: ({ differenceCents }) => formatCents(differenceCents) },
+  { key: "source", header: "Sistema antigo", align: "right", tabular: true, render: ({ sourceCents }) => formatCents(sourceCents) },
+  { key: "target", header: "Neste sistema", align: "right", tabular: true, render: ({ targetCents }) => formatCents(targetCents) },
+  { key: "difference", header: "Diferença", align: "right", tabular: true, render: ({ differenceCents }) => formatCents(differenceCents) },
 ];
 
 function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
@@ -138,17 +138,21 @@ function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
       {rows.length > 0 ? (
         <section className="aparos-card" aria-label="Conferência da carga">
           {filter ? <FilterChip label={filter === "retention" ? "Retenções" : "Inventário"} onClear={() => select(null)} /> : null}
-          <DenseTable columns={COLUMNS} rows={rows} keyForRow={({ id }) => id} sort={null} onSort={() => {}}
-            expandedKey={expanded} onRowClick={({ id }) => setExpanded(expanded === id ? null : id)}
-            renderDetail={(row) => <div className="pat-ab-detail-content">
-              <DetailProp label="Conferência">{row.detail}</DetailProp>
-              {row.category === "retention" && canSeeHolds ? <Link to="/legacy-import/holds">Abrir área de espera</Link> : null}
-            </div>} />
+          <div>
+            <DenseTable columns={COLUMNS} rows={rows} keyForRow={({ id }) => id} sort={null} onSort={() => {}}
+              expandedKey={expanded} onRowClick={({ id }) => setExpanded(expanded === id ? null : id)}
+              cellTitle={(row, column) => column === "label" ? row.label : undefined}
+              renderDetail={(row) => <div className="pat-ab-detail-content">
+                {row.category === "retention" ? <DetailProp label="Motivo">{row.label}</DetailProp> : null}
+                <DetailProp label="Conferência">{row.detail}</DetailProp>
+                {row.category === "retention" && canSeeHolds ? <Link to="/legacy-import/holds">Abrir área de espera</Link> : null}
+              </div>} />
+          </div>
         </section>
       ) : <StatePanel tone="empty" title="Nenhum item disponível" detail="O relatório não tem itens de conferência disponíveis para o seu acesso." />}
       {money?.totals.length ? (
-        <section className="aparos-card" aria-label="Valores conciliados">
-          <h2>Valores conciliados</h2>
+        <section className="aparos-card" aria-label="Valores comparados">
+          <h2>Valores comparados</h2>
           <DenseTable columns={MONEY_COLUMNS} rows={money.totals} keyForRow={({ group }) => group} sort={null} onSort={() => {}} />
         </section>
       ) : null}
