@@ -1,3 +1,4 @@
+import { StatePanel } from "../../../../components/patterns/StatePanel";
 import { Printer, Undo2 } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -426,23 +427,23 @@ export function ReciboQuitacao({
           </div>
         ) : null}
         {load.status === "forbidden" ? (
-          <Alert title="Acesso não permitido" tone="warning">
+          <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail={<>
             O seu perfil não pode abrir o recibo deste veículo.
-          </Alert>
+          </>} />
         ) : null}
         {load.status === "missing" ? (
-          <Alert title="Recibo não encontrado" tone="warning">
+          <StatePanel embedded tone="not-found" title="Recibo não encontrado" detail={<>
             Este recibo não está disponível para você.
-          </Alert>
+          </>} />
         ) : null}
         {load.status === "error" ? (
           <div role="alert">
-            <Alert title="Não foi possível abrir o recibo" tone="danger">
+            <StatePanel embedded tone="error" title="Não foi possível abrir o recibo" detail={<>
               Os dados do recibo não chegaram.{" "}
               <Button type="button" size="sm" variant="secondary" onClick={() => setAttempt((current) => current + 1)}>
                 Tentar de novo
               </Button>
-            </Alert>
+            </>} />
           </div>
         ) : null}
         {receipt ? (

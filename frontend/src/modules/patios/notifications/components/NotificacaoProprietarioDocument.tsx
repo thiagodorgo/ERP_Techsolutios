@@ -1,8 +1,9 @@
+import { StatePanel } from "../../../../components/patterns/StatePanel";
 import { Printer, X } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useState } from "react";
 
-import { Alert, Button, Modal, Skeleton } from "../../../../components/ui";
+import { Button, Modal, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { decodeImageInBrowser } from "../../../../lib/imagem-decodificada";
 import { revokeAttachmentUrl } from "../../../attachments/attachments.service";
@@ -372,17 +373,17 @@ export function NotificacaoProprietarioPrint({
         <div style={body}>
           {load.status === "loading" ? <Skeleton lines={6} /> : null}
           {load.status === "forbidden" ? (
-            <Alert title="Acesso não permitido" tone="warning">
+            <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail={<>
               O seu perfil não pode ver os dados deste veículo.
-            </Alert>
+            </>} />
           ) : null}
           {load.status === "error" ? (
-            <Alert title="Não foi possível montar a notificação" tone="danger">
+            <StatePanel embedded tone="error" title="Não foi possível montar a notificação" detail={<>
               <span>Não foi possível carregar os dados do veículo. </span>
               <button type="button" className="pat-btn" onClick={() => setAttempt((value) => value + 1)}>
                 Tentar de novo
               </button>
-            </Alert>
+            </>} />
           ) : null}
           {load.status === "ready" ? (
             <NotificacaoProprietarioDocument
@@ -541,7 +542,7 @@ export function CartaEnvioPrint({
           ) : null}
           {!loading && failed ? (
             <div role="alert">
-              <Alert title="Não foi possível abrir os dados da carta" tone="danger">
+              <StatePanel embedded tone="error" title="Não foi possível abrir os dados da carta" detail={<>
                 {letterLoad.status === "error" ? letterLoad.message : "Não foi possível carregar os dados do veículo."}{" "}
                 {letterLoad.status === "error" && letterLoad.needsSeal ? (
                   <form onSubmit={(event) => {
@@ -561,7 +562,7 @@ export function CartaEnvioPrint({
                     Tentar de novo
                   </button>
                 )}
-              </Alert>
+              </>} />
             </div>
           ) : null}
           {letter && processLoad.status === "ready" ? <CartaProprietarioDocument letter={letter} process={processLoad.process} sealUrl={letterLoad.status === "ready" ? letterLoad.sealUrl : undefined} /> : null}

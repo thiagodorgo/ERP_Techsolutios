@@ -163,7 +163,6 @@ export function CustomerFormModal({
             <span>Observações</span>
             <textarea
               id={FIELD_ID.notes}
-              className="ui-input"
               className="pat-customer-notes"
               rows={2}
               value={notes}

@@ -1,3 +1,4 @@
+import { STATE_PANEL_LABELS } from "../../../components/patterns/statePanelLabels";
 import { Check, Clipboard, ExternalLink, RefreshCw, Search } from "lucide-react";
 import { useState, type CSSProperties, type ReactNode } from "react";
 
@@ -20,7 +21,7 @@ export const REQUERY_NOTICE = {
   confirmed: { title: "Pagamento confirmado", tone: "info", message: "O pagamento foi confirmado. Confira abaixo se ele já foi aplicado." },
   pending_reconciliation: { title: "Pagamento ainda pendente", tone: "info", message: "O banco ainda não confirmou o pagamento. Consulte de novo em alguns minutos." },
   unavailable: { title: "Consulta indisponível", tone: "warning", message: "Não foi possível consultar o pagamento agora. Nada foi alterado." },
-  access_denied: { title: "Acesso não permitido", tone: "warning", message: "Seu perfil não pode consultar este pagamento." },
+  access_denied: { title: STATE_PANEL_LABELS.forbidden, tone: "warning", message: "Seu perfil não pode consultar este pagamento." },
   unknown_response: { title: "Consulta sem resposta", tone: "warning", message: "A resposta da consulta não chegou." },
 } as const;
 const value: CSSProperties = { color: "var(--text-strong)", fontSize: 14, fontWeight: 700, margin: 0, overflowWrap: "anywhere" };

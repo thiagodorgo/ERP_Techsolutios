@@ -180,8 +180,9 @@ export function ExitIndicatorRow({ queue, indicators, counts, focus, onFocus, on
     </div>
     {extra.length ? <div className="pat-processes-extra-filters">
       {extra.map((indicator) => {
+        if (indicator.key === "termPending" || indicator.key === "newPassage") return <span key={indicator.key}>{indicator.key === "termPending" ? TERM_PENDING_LABEL : NEW_PASSAGE_LABEL} · —</span>;
         const label = EXIT_INDICATOR_LABELS[queue][indicator.key] ?? indicator.key;
-        if (disabled || indicator.key === "termPending" || indicator.key === "newPassage") return <span key={indicator.key}>{label} · —</span>;
+        if (disabled) return <span key={indicator.key}>{label} · —</span>;
         const filters = exitIndicatorFilters(queue, indicator.key, today) ?? {};
         return <button key={indicator.key} type="button" className="pat-btn" aria-pressed={focus?.key === indicator.key} onClick={() => onFocus({ key: indicator.key, label, filters })}>{label} · {formatCount(counts[indicator.key])}</button>;
       })}

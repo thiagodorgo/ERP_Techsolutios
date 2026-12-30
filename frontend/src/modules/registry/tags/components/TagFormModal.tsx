@@ -134,7 +134,6 @@ export function TagFormModal({
             <span>Descrição</span>
             <textarea
               id={FIELD_ID.description}
-              className="ui-input"
               className="pat-tag-description"
               rows={3}
               value={description}

@@ -72,29 +72,8 @@
     "/relatorios/autoridade-mensal": [
       "estilo-local"
     ],
-    "/patios/patios/:yardId": [
-      "estado-antigo"
-    ],
-    "/patios/processos": [
-      "estado-antigo"
-    ],
-    "/patios/processos/:processId": [
-      "estado-antigo"
-    ],
-    "/patios/caixa": [
-      "estado-antigo"
-    ],
-    "/patios/notificacoes": [
-      "estado-antigo"
-    ],
-    "/patios/apresentacoes": [
-      "estado-antigo"
-    ],
     "/patios/leiloes": [
       "acoes-na-linha"
-    ],
-    "/inventory/:id": [
-      "estado-antigo"
     ],
     "/finance": [
       "componente-local",

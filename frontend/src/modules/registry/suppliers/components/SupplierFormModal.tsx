@@ -318,7 +318,6 @@ export function SupplierFormModal({
             <span>Observações</span>
             <textarea
               id={FIELD_ID.notes}
-              className="ui-input"
               className="pat-tag-description"
               rows={3}
               value={notes}

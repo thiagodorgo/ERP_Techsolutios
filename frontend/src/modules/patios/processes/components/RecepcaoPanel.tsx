@@ -1,3 +1,4 @@
+import { STATE_PANEL_LABELS } from "../../../../components/patterns/statePanelLabels";
 import { StatePanel } from "../../../../components/patterns";
 import { EntryInspectionPrintAction } from "./documents/EntryInspectionPrintAction";
 import { Camera, CheckCircle2, ClipboardCheck, ShieldCheck } from "lucide-react";
@@ -195,7 +196,7 @@ function EntryDocuments({ processId, context, canConfirm }: { readonly processId
       } else if (reason === "reception_required") {
         setNotice({ title: "Conferência não registrada", text: "O veículo não está mais em recepção. Atualize a página." });
       } else if (errorStatus(error) === 403) {
-        setNotice({ title: "Acesso não permitido", text: "O seu perfil não pode confirmar a conferência." });
+        setNotice({ title: STATE_PANEL_LABELS.forbidden, text: "O seu perfil não pode confirmar a conferência." });
       } else {
         setNotice({ title: "Conferência não registrada", text: "Não foi possível confirmar a conferência. Sua marcação continua aqui; tente de novo." });
       }
