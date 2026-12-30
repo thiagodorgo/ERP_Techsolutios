@@ -1,3 +1,5 @@
+import type { IssuingLetterhead } from "../../registry/branches/branches.types";
+
 export type PresentationState = "OPEN" | "OVERDUE" | "NOTIFIED" | "PRESENTED" | "VOIDED";
 export type PresentationNotificationStatus = "DUE" | "ISSUED" | "WAIVED" | "FAILED";
 export type PresentationChannel = "POSTAL" | "SNE" | "EDICT" | "IN_PERSON";
@@ -11,6 +13,12 @@ export type PresentationCounts = Readonly<Record<PresentationTarget, number>>;
 export type PresentationEventKind = "CREATED" | "IMPORTED" | "CORRECTED" | "NOTIFIED" | "PRESENTED" | "VOIDED";
 export type PresentationEvent = { readonly kind: PresentationEventKind; readonly at: string | null; readonly reason: string | null; readonly dueAt: string | null; readonly version: number | null; readonly proofId: string | null; readonly authorName?: string; /** "importado do sistema antigo", quando o servidor diz; ausente no registro feito no sistema. */ readonly originLabel?: string };
 export type RepairPhoto = { readonly id: string; readonly fileUrl: string; readonly createdAt: string | null; readonly uploadedByName: string | null };
-export type RepairTerm = { readonly documentId: string; readonly presentationId: string | null; readonly presentationVersion: number | null; readonly dueAt: string; readonly presentedAt: string | null; readonly issuedAt: string };
+export type RepairTermPrintSnapshot = {
+  readonly vehicle: PresentationVehicle;
+  readonly issuer: Pick<IssuingLetterhead, "displayName" | "cnpj" | "phone" | "address"> | null;
+  readonly originLabel: string | null;
+};
+
+export type RepairTerm = { readonly printSnapshot?: RepairTermPrintSnapshot; readonly documentId: string; readonly presentationId: string | null; readonly presentationVersion: number | null; readonly dueAt: string; readonly presentedAt: string | null; readonly issuedAt: string };
 export type LoadStatus = "loading" | "ready" | "error" | "forbidden";
 export type PresentationsApiContext = { readonly token?: string; readonly tenantId?: string; readonly branchId?: string; readonly role?: string; readonly permissions?: string[] };

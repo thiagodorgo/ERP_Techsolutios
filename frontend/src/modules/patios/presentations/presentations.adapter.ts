@@ -209,8 +209,30 @@ export function adaptRepairTerm(value: unknown): RepairTerm | null {
   const own = source?.kind === "REPAIR_PRESENTATION";
   return {
     documentId, issuedAt, dueAt, presentedAt: text(payload?.presentedAt),
+    ...adaptRepairTermPrintSnapshot(payload?.printSnapshot),
     presentationId: own ? text(source.id) : null,
     presentationVersion: own && typeof source.version === "number" ? source.version : null,
+  };
+}
+
+function adaptRepairTermPrintSnapshot(value: unknown): Pick<RepairTerm, "printSnapshot"> {
+  const snapshot = asRecord(value);
+  if (!snapshot || !asRecord(snapshot.vehicle)) return {};
+  const issuer = asRecord(snapshot.issuer);
+  const address = asRecord(issuer?.address);
+  const displayName = text(issuer?.displayName);
+  return {
+    printSnapshot: {
+      vehicle: vehicleOf(snapshot.vehicle),
+      issuer: displayName ? {
+        displayName, cnpj: text(issuer?.cnpj), phone: text(issuer?.phone),
+        address: {
+          postalCode: text(address?.postalCode), street: text(address?.street), number: text(address?.number),
+          district: text(address?.district), city: text(address?.city), state: text(address?.state),
+        },
+      } : null,
+      originLabel: text(snapshot.originLabel),
+    },
   };
 }
 

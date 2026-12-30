@@ -1,3 +1,5 @@
+import type { IssuingLetterhead } from "./impound.types.js";
+
 // B-LEG-M01-07 — Atos versionados do processo de custódia (termo de liberação e termo de compromisso do
 // arrematante; recibo de pagamento adiado para a quitação — M03-04). Tabela NOVA "impound_process_documents" (migration 20261130000000). Cada versão é
 // IMUTÁVEL: correção = nova versão com reason obrigatório; reimprimir lê a versão congelada. document_type é
@@ -121,7 +123,19 @@ export type AuctionReleaseAct = {
   readonly pickedUpAt: Date;
 };
 
+type RepairPresentationPrintSnapshot = {
+  readonly vehicle: {
+    readonly plate: string | null;
+    readonly brand: string | null;
+    readonly model: string | null;
+    readonly color: string | null;
+  };
+  readonly issuer: Pick<IssuingLetterhead, "displayName" | "cnpj" | "phone" | "address"> | null;
+  readonly originLabel: string | null;
+};
+
 export type RepairPresentationDocumentSubject = {
+  readonly printSnapshot?: RepairPresentationPrintSnapshot;
   readonly id?: string;
   readonly version?: number;
   readonly dueAt: Date;

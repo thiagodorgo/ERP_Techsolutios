@@ -206,7 +206,14 @@ test("T-F08: falha na leitura da origem e reimpressão de obrigação anterior",
         }, document] });
       }
       if (method === "POST" && url.pathname.endsWith("/issue-and-print")) {
-        return json(201, { data: { document, print: { id: "impressao" } } });
+        return json(201, { data: {
+          document: { ...document, payload: { ...document.payload, printSnapshot: {
+            vehicle: { plate: "XYZ2B22", brand: "Marca anterior", model: "Modelo anterior", color: "Verde" },
+            issuer: { displayName: "Filial da primeira emissão", address: { city: "Cidade original", state: "SP" } },
+            originLabel: "importado do sistema antigo",
+          } } },
+          print: { id: "impressao" },
+        } });
       }
       return json(200, { data: { versions: [], acts: [] } });
     };
@@ -230,6 +237,12 @@ test("T-F08: falha na leitura da origem e reimpressão de obrigação anterior",
       assert.deepEqual(writes().map((call) => call.body), [{ presentation_id: "apr-1", documentId: "termo-anterior" }]);
       assert.equal(prints, 1);
       assert.match(text(mounted.container), /Prazo de apresentação:.*10\/12\/2026/);
+      const printedSheet = elements(mounted.container, (el) => el.hasAttribute("data-repair-term-sheet"))[0];
+      assert.ok(printedSheet);
+      assert.match(text(printedSheet), /XYZ2B22.*Marca anterior.*Modelo anterior/);
+      assert.match(text(printedSheet), /Filial da primeira .*Cidade original/);
+      assert.match(text(printedSheet), /importado do sistema antigo/);
+      assert.doesNotMatch(text(printedSheet), /AAA1A11/);
     } finally {
       await mounted.unmount();
       if (originalPrint) Object.defineProperty(dom.win, "print", originalPrint);

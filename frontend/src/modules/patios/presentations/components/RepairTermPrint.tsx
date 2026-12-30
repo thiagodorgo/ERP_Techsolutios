@@ -13,7 +13,7 @@ import type { PresentationItem, PresentationsApiContext, RepairTerm } from "../p
 
 // Termo de reapresentação (REPAIR_PRESENTATION_TERM): o mesmo caminho dos outros documentos do processo
 // (casca de `ExitDocumentPrint`). O papel só sai DEPOIS de o servidor guardar ou registrar a impressão, com o que ele
-// devolveu. Prazo e apresentação vêm do termo guardado; o veículo, da obrigação.
+// devolveu. Emissões novas guardam os dados da folha; as anteriores podem ter apenas prazo e apresentação.
 const overlay: CSSProperties = { position: "fixed", inset: 0, background: "var(--tela-veu-leve)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: 24, overflow: "auto", zIndex: 60 };
 const sheet: CSSProperties = { background: "var(--surface-panel)", borderRadius: 12, width: "min(1080px, 100%)" };
 const header: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", padding: "16px 20px", borderBottom: "1px solid var(--border-subtle)" };
@@ -31,7 +31,10 @@ const PRINT_STYLE = `@page { size: A4; margin: 0; }
 }`;
 
 export function RepairTermSheet({ item, term, letterhead, originLabel }: { readonly item: PresentationItem; readonly term: RepairTerm | null; readonly letterhead: IssuingLetterheadState; readonly originLabel?: string | null }) {
-  const issuer = letterhead.status === "ready" ? letterhead.letterhead : null;
+  const frozen = term?.printSnapshot;
+  const issuer = frozen ? frozen.issuer : letterhead.status === "ready" ? letterhead.letterhead : null;
+  const vehicle = frozen?.vehicle ?? item.vehicle;
+  const origin = frozen ? frozen.originLabel : originLabel;
   const dueAt = term ? term.dueAt : item.dueAt;
   const presentedAt = term ? term.presentedAt : item.presentedAt;
   return (
@@ -44,12 +47,12 @@ export function RepairTermSheet({ item, term, letterhead, originLabel }: { reado
       ) : null}
       <h2 style={{ fontSize: 17, textAlign: "center", margin: 0 }}>Termo de reapresentação após reparo</h2>
       <div>
-        <div><strong>Placa:</strong> {item.vehicle.plate ?? "sem placa"}</div>
-        <div><strong>Veículo:</strong> {presentationVehicleLabel(item.vehicle)}</div>
+        <div><strong>Placa:</strong> {vehicle.plate ?? "sem placa"}</div>
+        <div><strong>Veículo:</strong> {presentationVehicleLabel(vehicle)}</div>
         <div><strong>Prazo de apresentação:</strong> {formatInstantDate(dueAt)}</div>
         <div><strong>Apresentado em:</strong> {presentedAt ? formatInstantDateTime(presentedAt) : "ainda não apresentado"}</div>
         {term ? <div><strong>Termo emitido em:</strong> {formatInstantDateTime(term.issuedAt)}</div> : null}
-        {originLabel ? <div><strong>Origem do registro:</strong> {originLabel}</div> : null}
+        {origin ? <div><strong>Origem do registro:</strong> {origin}</div> : null}
       </div>
       <div style={signature}>Responsável pelo veículo</div>
     </div>
@@ -97,6 +100,8 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
 
   const settled = isIssuingLetterheadSettled(letterhead);
   const term = load.status === "ready" ? load.term : null;
+  const vehicle = term?.printSnapshot?.vehicle ?? item.vehicle;
+  const origin = term?.printSnapshot ? term.printSnapshot.originLabel : load.status === "ready" ? load.originLabel : null;
   const ready = load.status === "ready" && settled && !busy && !pendingPrint;
 
   useEffect(() => {
@@ -171,7 +176,7 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
                 {term ? "A folha repete o prazo guardado nessa emissão." : "Ao emitir, o prazo e a apresentação ficam guardados no termo."}
               </Alert>
             ) : null}
-            {letterhead.status === "unavailable" ? <Alert title="Cabeçalho da empresa indisponível" tone="warning">O termo sai sem o cabeçalho.</Alert> : null}
+            {letterhead.status === "unavailable" && !term?.printSnapshot ? <Alert title="Cabeçalho da empresa indisponível" tone="warning">Confira o cabeçalho na prévia de impressão.</Alert> : null}
           </div>
           {load.status === "ready" && load.terms.length > 0 ? (
             <label className="ui-field repair-term-noprint">
@@ -197,10 +202,10 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
             <div style={termColumns}>
               <div className="pat-ab-detail-col repair-term-noprint">
                 <h3 style={{ fontSize: 14, margin: "0 0 8px" }}>Dados do termo</h3>
-                <DetailProp label="Placa">{item.vehicle.plate ?? "sem placa"}</DetailProp>
-                <DetailProp label="Veículo">{presentationVehicleLabel(item.vehicle)}</DetailProp>
+                <DetailProp label="Placa">{vehicle.plate ?? "sem placa"}</DetailProp>
+                <DetailProp label="Veículo">{presentationVehicleLabel(vehicle)}</DetailProp>
                 <DetailProp label="Prazo de apresentação">{formatInstantDate(term ? term.dueAt : item.dueAt)}</DetailProp>
-                {load.originLabel ? <DetailProp label="Origem">{load.originLabel}</DetailProp> : null}
+                {origin ? <DetailProp label="Origem">{origin}</DetailProp> : null}
               </div>
               <RepairTermSheet item={item} term={term} letterhead={letterhead} originLabel={load.originLabel} />
             </div>

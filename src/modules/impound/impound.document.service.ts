@@ -746,6 +746,7 @@ function repairTermPayload(presentation: RepairPresentationDocumentSubject): Doc
     dueAt: presentation.dueAt.toISOString(),
     presentedAt: presentation.presentedAt?.toISOString() ?? null,
     ...(presentation.historicalActs?.length ? { historicalActs: presentation.historicalActs } : {}),
+    ...(presentation.printSnapshot ? { printSnapshot: presentation.printSnapshot } : {}),
     // De qual obrigação, e de qual versão dela, este retrato saiu. Não vai para o papel.
     ...(presentation.id ? { sourceAct: { kind: "REPAIR_PRESENTATION", id: presentation.id, version: presentation.version } } : {}),
   });

@@ -510,7 +510,7 @@ type EmissionApiContext = {
 
 type ReleaseSubject = { recipientName: string; releasedAt: Date; settledTotal: string; recipientPartyId?: string };
 type SaleSubject = { winnerRef: string; soldAmount: string; roundNumber: number; saleNoteReference?: string };
-type PresentationSubject = { id?: string; version?: number; dueAt: Date; presentedAt?: Date };
+type PresentationSubject = import("../src/modules/impound/impound.document.types.js").RepairPresentationDocumentSubject;
 type JudicialSubject = {
   yardName?: string;
   courtCaseNumber: string;
@@ -725,23 +725,65 @@ test("J1-TERMO-PRAZO-CORRIGIDO", async () => {
     const dueAt = new Date("2026-12-10T10:00:00.000Z");
     const after = new Date("2026-12-20T10:00:00.000Z");
     const print = (body: Record<string, unknown>) => ctx.issueAndPrint(processId, "REPAIR_PRESENTATION_TERM", body);
+    const vehicle = { plate: "ABC1D23", brand: "Marca original", model: "Modelo original", color: null };
+    const issuer = { displayName: "Filial original", cnpj: null, phone: null,
+      address: { street: null, number: null, district: null, city: "Cidade original", state: "SP", postalCode: null } };
+    const printSnapshot = { vehicle, issuer, originLabel: "importado do sistema antigo" };
     ctx.registerProcess(processId);
-    ctx.registerPresentation(processId, { id, version: 1, dueAt });
+    ctx.registerPresentation(processId, { id, version: 1, dueAt, printSnapshot });
     const first = await print({ presentation_id: id });
+    assert.deepEqual(first.data.document.payload.printSnapshot, printSnapshot);
     const documentId = first.data.document.documentId;
     const same = await print({ presentation_id: id, documentId });
     assert.equal(same.data.document.payload.dueAt, dueAt.toISOString());
-    ctx.registerPresentation(processId, { id, version: 2, dueAt: after });
+    ctx.registerPresentation(processId, { id, version: 2, dueAt: after, printSnapshot: {
+      ...printSnapshot, vehicle: { ...vehicle, color: "Verde" }, issuer: null,
+    } });
     try {
       const repeated = await print({ presentation_id: id, documentId });
       assert.deepEqual(repeated.data.document.payload, first.data.document.payload);
       const updated = await print({ presentation_id: id });
       assert.notEqual(updated.data.document.documentId, documentId);
       assert.equal(updated.data.document.payload.dueAt, after.toISOString());
+      assert.deepEqual(updated.data.document.payload.printSnapshot, {
+        ...printSnapshot, vehicle: { ...vehicle, color: "Verde" }, issuer: null,
+      });
     } catch (error) {
       const { statusCode, reason } = error as { statusCode?: number; reason?: string };
       console.log("TERMO", JSON.stringify({ statusCode, reason, prazoPersistido: first.data.document.payload.dueAt, prazoCorrigido: after, prints: ctx.counts.prints() }));
       throw error;
     }
   });
+});
+
+
+test("J1-TERMO-RETRATO: a emissão usa o veículo da versão e o cabeçalho da filial", async () => {
+  const { PrismaImpoundDocumentRepository } = await import("../src/modules/impound/impound.document-prisma.repository.js");
+  const date = new Date("2026-12-20T10:00:00Z");
+  const reads: unknown[] = [];
+  const client = {
+    impoundPresentation: { findFirst: async () => ({
+      id: "obrigacao", version: 2, due_at: date, presented_at: null, origin: "LEGACY_IMPORT",
+      process: { yard_id: "patio", vehicle_plate: "VEL1A23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Preto" },
+    }) },
+    impoundPresentationVersion: { findFirst: async ({ where }: { where: unknown }) => {
+      reads.push(where);
+      return { snapshot: { vehiclePlate: "NOV1B23", vehicleColor: null } };
+    } },
+    yard: { findFirst: async () => ({ branch_id: "filial" }) },
+    branch: { findFirst: async () => ({
+      name: "Filial", trade_name: "  Nome da filial  ", cnpj: null, phone: null, postal_code: null,
+      letterhead_geometry: null, street: null, number: null, district: null, city: "Cidade", state: "SP",
+    }) },
+  } as unknown as import("@prisma/client").Prisma.TransactionClient;
+  const repo = new PrismaImpoundDocumentRepository(client);
+  const subject = await repo.findRepairPresentationSubject("org", "processo");
+  assert.deepEqual(subject?.printSnapshot, {
+    vehicle: { plate: "NOV1B23", brand: "Marca", model: "Modelo", color: null },
+    issuer: { displayName: "Nome da filial", cnpj: null, phone: null,
+      address: { postalCode: null, street: null, number: null, district: null, city: "Cidade", state: "SP" } },
+    originLabel: "importado do sistema antigo",
+  });
+  assert.equal((await repo.findRepairPresentationSubject("org", "processo", "obrigacao"))?.printSnapshot, undefined);
+  assert.deepEqual(reads, [{ tenant_id: "org", process_id: "processo", presentation_id: "obrigacao", version: 2 }]);
 });
