@@ -101,7 +101,7 @@ export function LegacyHoldsTable({
   readonly renderAudit?: (issue: LegacyImportIssue) => ReactNode;
 }) {
   const columns: DenseColumn<LegacyImportIssue>[] = [
-    { key: "sourceTable", header: "Origem", render: (issue) => legacyHoldSourceLabel(issue.sourceTable) },
+    { key: "sourceTable", header: "Origem", width: "15%", render: (issue) => legacyHoldSourceLabel(issue.sourceTable) },
     {
       key: "issueCode",
       header: "Ocorrência",
@@ -114,6 +114,7 @@ export function LegacyHoldsTable({
     {
       key: "severity",
       header: "Gravidade",
+      width: "16%",
       render: (issue) => (
         <Badge tone={issue.severity === "blocking" ? "danger" : issue.severity === "review" ? "warning" : "info"}>
           {LEGACY_HOLD_SEVERITY_LABELS[issue.severity]}
@@ -123,6 +124,7 @@ export function LegacyHoldsTable({
     {
       key: "state",
       header: "Situação",
+      width: "21%",
       render: (issue) => (
         <Badge tone={issue.state === "open" ? "warning" : "success"}>{LEGACY_HOLD_STATE_LABELS[issue.state]}</Badge>
       ),
@@ -134,6 +136,7 @@ export function LegacyHoldsTable({
       columns={columns}
       rows={issues}
       keyForRow={(issue) => issue.id}
+      detailColumnWidth={32}
       sort={null}
       onSort={() => {}}
       onRowClick={onToggle}

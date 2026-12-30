@@ -33,6 +33,13 @@ import { SCREEN_PERMISSIONS } from "./views/legacy-archive.view-model";
 
 type CardFilter = "open" | "blocking" | "review" | "decided";
 
+const SOURCES = [
+  { key: "all", label: "Todas" },
+  { key: "patios", label: "Pátios" },
+  { key: "usuarios", label: "Usuários" },
+  { key: "others", label: "Outras origens" },
+] as const;
+
 // Cada cartão conta o que a lista carregada já tem e, clicado, filtra por essa mesma regra.
 const CARDS = [
   { key: "open", label: "Abertas", icon: Inbox, color: "var(--color-status-info)", bg: "var(--surface-panel-muted)", match: (issue: LegacyImportIssue) => issue.state === "open" },
@@ -73,6 +80,7 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
   const [message, setMessage] = useState<string | null>(null);
   const [archive, setArchive] = useState<{ readonly issue: LegacyImportIssue; readonly lookup: LegacyArchiveRecordLookup | null } | null>(null);
   const [filter, setFilter] = useState<CardFilter | null>(null);
+  const [source, setSource] = useState<typeof SOURCES[number]["key"]>("all");
 
   // §7 — a releitura falhou depois de uma leitura boa da mesma organização: a lista continua, com o aviso de atraso.
   // Acesso negado (403) nunca reaproveita o que havia na tela.
@@ -89,9 +97,14 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
 
   const rows = useMemo(() => {
     const match = CARDS.find((card) => card.key === filter)?.match;
-    const shown = match ? issues.filter(match) : issues;
+    const shown = issues.filter((issue) => {
+      const matchesSource = source === "all" || (source === "others"
+        ? issue.sourceTable !== "patios" && issue.sourceTable !== "usuarios"
+        : issue.sourceTable === source);
+      return matchesSource && (!match || match(issue));
+    });
     return [...shown.filter((issue) => issue.state === "open"), ...shown.filter((issue) => issue.state !== "open")];
-  }, [issues, filter]);
+  }, [issues, filter, source]);
 
   // O mesmo predicado da rota do servidor (`GET /legacy-archive/records/:recordId`): a chave do módulo e a chave da
   // tela da origem. Sem tela para a origem, sem leitura — o vínculo não aparece (sem permissão, não aparece).
@@ -229,8 +242,16 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
       {ready && issues.length === 0 ? <StatePanel tone="empty" title="Nenhuma pendência" detail={activeIssueCode !== null ? "Nenhuma pendência com este motivo no alcance da sua consulta." : "Nenhum item aguarda decisão humana neste lote."} /> : null}
 
       {ready && issues.length > 0 ? (
-        <>
+        <div className="legacy-holds-list">
           <div className="legacy-holds-toolbar">
+            <div className="pat-os-tabs" role="group" aria-label="Origem da pendência">
+              {SOURCES.map(({ key, label }) => (
+                <button type="button" key={key} className="pat-os-tab" aria-pressed={source === key}
+                  onClick={() => { setSource(key); setExpandedId(null); }}>
+                  {label}
+                </button>
+              ))}
+            </div>
             <label>
               Situação
               <select className="ui-input" value={filter ?? ""} onChange={(event) => {
@@ -260,7 +281,7 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
                 : "Sem autor registrado") : undefined}
             />
           )}
-        </>
+        </div>
       ) : null}
 
       {completion && completion.owner === context && canCompleteHolds && !forbidden ? (
