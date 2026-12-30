@@ -337,7 +337,7 @@ export async function buildPrismaProcessPartyService(client: import("@prisma/cli
         partyService: new PartyService(parties, new PrismaPartyWriteReceipts(tx).run),
         parties,
       });
-    });
+    }, { isolationLevel: "ReadCommitted" });
   return new ProcessPartyService(
     new RlsPrismaProcessPartyRoleRepository(client),
     new PartyService(parties),

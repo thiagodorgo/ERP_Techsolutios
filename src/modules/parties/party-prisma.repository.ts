@@ -61,9 +61,14 @@ export async function createPrismaPartyService(): Promise<PartyService> {
   return buildPrismaPartyService(prisma);
 }
 
-function buildPrismaPartyService(client: PrismaClient): PartyService {
+export function buildPrismaPartyService(client: PrismaClient): PartyService {
   return new PartyService(new RlsPrismaPartyRepository(client), undefined, (tenantId, execute) =>
-    withTenantRls(client, tenantId, (tx) => execute(new PartyService(new PrismaPartyRepository(tx)), new PrismaPartyWriteReceipts(tx).run)),
+    withTenantRls(
+      client,
+      tenantId,
+      (tx) => execute(new PartyService(new PrismaPartyRepository(tx)), new PrismaPartyWriteReceipts(tx).run),
+      { isolationLevel: "ReadCommitted" },
+    ),
   );
 }
 

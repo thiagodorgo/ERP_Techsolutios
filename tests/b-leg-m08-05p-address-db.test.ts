@@ -12,7 +12,8 @@ import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { PartyAddressService } from "../src/modules/parties/party-address.service.js";
 import { withPersonalReadLog } from "../src/modules/parties/party-personal-read-log.js";
-import { RlsPrismaPartyRepository } from "../src/modules/parties/party-prisma.repository.js";
+import { toPartyDto } from "../src/modules/parties/party.dto.js";
+import { buildPrismaPartyService, RlsPrismaPartyRepository } from "../src/modules/parties/party-prisma.repository.js";
 import type { PartyRepository } from "../src/modules/parties/party.repository.js";
 import { PartyService } from "../src/modules/parties/party.service.js";
 import { PartyAccessLogError, PartyError, type PartyActor } from "../src/modules/parties/party.types.js";
@@ -66,7 +67,13 @@ if (!connectionString) {
     const prismaCli = createRequire(path.join(ROOT, "package.json")).resolve("prisma/build/index.js");
     execFileSync(process.execPath, [prismaCli, "migrate", "deploy"], { cwd: ROOT, env: { ...process.env, DATABASE_URL: target.toString() }, stdio: "pipe", timeout: 900_000 });
     db = createPrismaClient(target.toString());
-    role = await createEphemeralRole(db, target.toString());
+    role = await createEphemeralRole(db, target.toString(), (connection) => {
+      const url = new URL(connection);
+      const options = url.searchParams.get("options");
+      // Exercita o recibo mesmo quando o padrão da sessão seria um snapshot fixo.
+      url.searchParams.set("options", [options, "-c default_transaction_isolation=serializable"].filter(Boolean).join(" "));
+      return createPrismaClient(url.toString());
+    });
     repository = new RlsPrismaPartyRepository(role.client);
   });
 
@@ -154,6 +161,47 @@ if (!connectionString) {
       { actor_id: manager.userId, party_id: created.id, purpose: "party_create" },
       { actor_id: manager.userId, party_id: seeded.id, purpose: "party_update" },
     ]);
+  });
+
+  test("T-FPARTESB-R5-R6-RECIBO-DB: reenvios concorrentes compartilham o resultado e a trilha", async () => {
+    const tenantId = await tenant();
+    assert.ok(role);
+    const userId = randomUUID();
+    await db.$executeRawUnsafe(
+      "INSERT INTO users(id, tenant_id, name, email, status) VALUES ($1::uuid,$2::uuid,$3,$4,'ACTIVE')",
+      userId, tenantId, "Pessoa responsável", userId + "@example.invalid",
+    );
+    const manager = { ...actor(tenantId), userId };
+    const service = buildPrismaPartyService(role.client);
+    const body = {
+      kind: "PERSON", display_name: "Pessoa com recibo", document_type: "NONE",
+      document_absence_reason: "Não apresentado", client_action_id: randomUUID(),
+      contacts: [{ kind: "PHONE", phone: "11999990000", source: "operator" }],
+    };
+    const create = () => service.writeResponse(manager, "party:create", body, async (scoped, payload) => {
+      const party = await scoped.create(manager, payload, "party_create");
+      return (personal) => toPartyDto(party, personal);
+    });
+
+    const [created, repeatedCreate] = await Promise.all([create(), create()]);
+    assert.deepEqual(repeatedCreate, created);
+    const patch = { display_name: "Nome corrigido", client_action_id: randomUUID() };
+    const update = (input: typeof patch) => service.writeResponse(manager, "party:update:" + created.id, input, async (scoped, payload) => {
+      const party = await scoped.update(manager, created.id, payload, true);
+      return (personal) => toPartyDto(party, personal);
+    });
+    const [updated, repeatedUpdate] = await Promise.all([update(patch), update(patch)]);
+    assert.equal(updated.displayName, "Nome corrigido");
+    assert.deepEqual(repeatedUpdate, updated);
+    await assert.rejects(update({ ...patch, display_name: "Conteúdo diferente" }), { statusCode: 409 });
+    assert.deepEqual(await create(), created, "o recibo de criação conserva o retrato original");
+    assert.equal((await repository.list({ tenantId })).length, 1);
+
+    const logs = await db.$queryRawUnsafe(
+      "SELECT purpose FROM party_data_access_logs WHERE tenant_id = $1::uuid ORDER BY purpose",
+      tenantId,
+    );
+    assert.deepEqual(logs, [{ purpose: "party_create" }, { purpose: "party_update" }]);
   });
 
   test("T-AD3: leitura pessoal Prisma registra antes de devolver; leitura mascarável não registra", async () => {
