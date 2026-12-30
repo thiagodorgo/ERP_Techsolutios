@@ -30,11 +30,15 @@ test("T-11 · relatório read-only oculta dinheiro sem a permissão corresponden
   const report: VehicleMarginReport = {
     rows: [{ month: "2026-12", yardId: "p1", yardName: "Pátio Centro", count: 5,
       receivedCents: 12345, estimatedMarginCents: 308, charged: false }],
+    directRows: [{ receiptRef: "recibo-1", month: "2026-12", yardId: "p1", yardName: "Pátio Centro",
+      serviceCents: 10000, processingFeeCents: 100, ratePercent: "2.500000", originalMarginCents: 250, adjustmentCents: -50, receivedMarginCents: 200, state: "received" }],
   };
   const view = (showValues: boolean) => renderToStaticMarkup(<VehicleMarginalReport report={report}
     organization="Empresa Exemplo" showValues={showValues} />);
   assert.match(view(true), /R\$\s123,45/);
   assert.match(view(true), /Não cobrada/);
+  assert.match(view(true), /Margem Stripe/);
+  assert.match(view(true), /R\$\s2,00/);
   assert.match(view(false), /Pátio Centro/);
-  assert.doesNotMatch(view(false), /R\$|Margem estimada|Novo percentual/);
+  assert.doesNotMatch(view(false), /R\$|Margem estimada|Margem Stripe|Novo percentual/);
 });

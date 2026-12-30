@@ -33,7 +33,24 @@ export type VehicleMarginReportRow = Readonly<{
   charged: false;
 }>;
 
-export type VehicleMarginReport = Readonly<{ rows: readonly VehicleMarginReportRow[] }>;
+export type VehicleDirectMarginReportRow = Readonly<{
+  receiptRef: string;
+  month: string;
+  yardId: string;
+  yardName: string;
+  serviceCents: number;
+  processingFeeCents: number | null;
+  ratePercent: string;
+  originalMarginCents: number;
+  adjustmentCents: number;
+  receivedMarginCents: number;
+  state: "reconciling" | "received" | "disputed";
+}>;
+
+export type VehicleMarginReport = Readonly<{
+  rows: readonly VehicleMarginReportRow[];
+  directRows?: readonly VehicleDirectMarginReportRow[];
+}>;
 
 const configurationPath = (tenantId: string, environment: VehicleEnvironment) =>
   `/platform/tenants/${encodeURIComponent(tenantId)}/vehicle-connect/${environment}`;
