@@ -23,6 +23,8 @@ export type LegacyReconciliationReport = {
 type Comparison = { readonly missingEvidence: boolean; readonly differences: number };
 export type MoneyComparison = {
   readonly group: string;
+  readonly sourceCount?: number;
+  readonly targetCount?: number;
   readonly sourceCents: string;
   readonly targetCents: string;
   readonly differenceCents: string;

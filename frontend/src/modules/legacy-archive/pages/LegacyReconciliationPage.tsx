@@ -129,10 +129,24 @@ function moneyGroup(group: string): { label: string; currency: string } {
 
 const MONEY_COLUMNS: DenseColumn<MoneyComparison>[] = [
   { key: "group", header: "Período e situação", render: ({ group }) => moneyGroup(group).label },
-  { key: "source", header: "Sistema antigo", width: 112, align: "right", tabular: true, render: ({ sourceCents, group }) => formatCents(sourceCents, moneyGroup(group).currency) },
-  { key: "target", header: "Neste sistema", width: 112, align: "right", tabular: true, render: ({ targetCents, group }) => formatCents(targetCents, moneyGroup(group).currency) },
+  {
+    key: "source", header: "Qtd. e valor antigos", width: 132, align: "right", tabular: true,
+    render: ({ sourceCount, sourceCents, group }) => formatMoneySide(sourceCount, sourceCents, group),
+  },
+  {
+    key: "target", header: "Qtd. e valor atuais", width: 132, align: "right", tabular: true,
+    render: ({ targetCount, targetCents, group }) => formatMoneySide(targetCount, targetCents, group),
+  },
   { key: "difference", header: "Diferença", width: 112, align: "right", tabular: true, render: ({ differenceCents, group }) => formatCents(differenceCents, moneyGroup(group).currency) },
 ];
+
+function formatCount(count: number | undefined): string {
+  return count?.toLocaleString("pt-BR") ?? "—";
+}
+
+function formatMoneySide(count: number | undefined, cents: string, group: string): string {
+  return `${formatCount(count)} · ${formatCents(cents, moneyGroup(group).currency)}`;
+}
 
 const NAMES = { retention: "Motivos de retenção", comparison: "Registros conferidos", money: "Valores comparados" } as const;
 type ReportFilter = keyof typeof NAMES;
@@ -251,9 +265,9 @@ function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
             {money.totals.length ? (
               <div className="conciliacao-carga__tabela">
                 <DenseTable columns={MONEY_COLUMNS} rows={money.totals} keyForRow={({ group }) => group} sort={null} onSort={() => {}}
-                  detailColumnWidth={32} expandedKey={expanded} onRowClick={({ group }) => toggleDetail(group)}
+                  expandedKey={expanded} onRowClick={({ group }) => toggleDetail(group)}
                   cellTitle={({ group }, key) => key === "group" ? moneyGroup(group).label : undefined}
-                  renderDetail={({ group, sourceCents, targetCents, differenceCents }) => {
+                  renderDetail={({ group, sourceCount, targetCount, sourceCents, targetCents, differenceCents }) => {
                     const { label, currency } = moneyGroup(group);
                     return (
                       <div className="pat-ab-detail-content">
@@ -264,7 +278,9 @@ function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
                           </div>
                           <div className="pat-ab-detail-col">
                             <DetailProp label="Sistema antigo">{formatCents(sourceCents, currency)}</DetailProp>
+                            <DetailProp label="Quantidade no sistema antigo">{formatCount(sourceCount)}</DetailProp>
                             <DetailProp label="Neste sistema">{formatCents(targetCents, currency)}</DetailProp>
+                            <DetailProp label="Quantidade neste sistema">{formatCount(targetCount)}</DetailProp>
                           </div>
                         </div>
                       </div>
