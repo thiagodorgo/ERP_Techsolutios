@@ -13123,3 +13123,11 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 }
 .pat-customer-notes { min-height: 56px; padding: var(--space-10); resize: vertical; }
 .pat-customer-helper { color: var(--text-secondary); font-weight: normal; }
+
+.pat-supplier-scopes,
+.pat-supplier-options { display: flex; flex-direction: column; gap: var(--space-4); }
+.pat-supplier-scopes { border: none; padding: 0; margin: 0; min-width: 0; }
+.pat-supplier-options { margin-top: var(--space-4); }
+.pat-supplier-heading,
+.pat-supplier-hint { font-size: var(--text-xs); color: var(--text-secondary); }
+.pat-supplier-heading { font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 0; }

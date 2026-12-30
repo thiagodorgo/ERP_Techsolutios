@@ -99,9 +99,6 @@
       "estado-antigo",
       "estilo-local"
     ],
-    "/cadastros/fornecedores": [
-      "estilo-local"
-    ],
     "/cadastros/classificacoes-financeiras": [
       "estado-antigo",
       "estilo-local"
@@ -388,7 +385,6 @@
     "/cadastros/tarifas": 10,
     "/cadastros/filiais": 14,
     "/cadastros/credenciais-autoridade": 3,
-    "/cadastros/fornecedores": 7,
     "/cadastros/classificacoes-financeiras": 4,
     "/relatorios/entradas-saidas": 3,
     "/relatorios/remocoes": 3,
