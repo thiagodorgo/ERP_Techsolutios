@@ -499,3 +499,40 @@ test("T-RAP-CONSOLE-03 oculta o envio de reparo quando a sessão pode somente co
     await view.unmount();
   }
 });
+
+test("T-RAP-ESC: a galeria consome Escape antes das camadas externas", async () => {
+  const container = dom.doc.createElement("div");
+  dom.doc.body.appendChild(container);
+  const root = createRoot(container as unknown as Element);
+  const Gallery = panelModule.PhotoGallery;
+  function OpenGallery() {
+    const [open, setOpen] = React.useState(true);
+    return open ? React.createElement(Gallery, {
+      photos: [{
+        id: "entry-front",
+        fileUrl: "/api/v1/impound-processes/process-test/inspection/photos/entry-front/download",
+        label: "Frente",
+        stageLabel: "Entrada",
+        note: "Foto de teste",
+        side: null,
+      }],
+      index: 0,
+      context: {},
+      onIndex: () => undefined,
+      onClose: () => setOpen(false),
+    }) : null;
+  }
+  try {
+    await act(async () => root.render(React.createElement(OpenGallery)));
+    const dialogs = () => elements(container, (element) => element.getAttribute("role") === "dialog");
+    assert.equal(dialogs().length, 1);
+    const escape = new Event("keydown", { cancelable: true });
+    Object.defineProperty(escape, "key", { value: "Escape" });
+    await act(async () => { window.dispatchEvent(escape); });
+    assert.equal(dialogs().length, 0);
+    assert.ok(escape.defaultPrevented, "as camadas externas não devem tratar o mesmo Escape");
+  } finally {
+    await act(async () => root.unmount());
+    dom.doc.body.removeChild(container);
+  }
+});
