@@ -15,7 +15,7 @@ import { LEGACY_M05_PRESENTATION_SOURCE_TABLE } from "./importers/m05.presentati
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import {
-  legacyIssueKeyRef, reconcileLegacyImportCounters, reconcileLegacyImportCountsByType,
+  LegacyImportCountMismatchError, legacyIssueKeyRef, reconcileLegacyImportCounters, reconcileLegacyImportCountsByType,
   type LegacyImportRowOutcome,
 } from "./legacy-import-issues.service.js";
 import { m08CounterDelta, readM08Checkpoint } from "./legacy-import.types.js";

@@ -120,6 +120,13 @@ test("T-19: ensaio usa a leitura de destinos atual e contabiliza a pendencia sem
   assert.deepEqual(writes, []);
 });
 
+test("T-19: leitura incompleta recusa a contagem do ensaio", async () => {
+  const { repository, runner, writes } = harness();
+  Object.assign(repository, { async previewCutoverUsers() { return []; } });
+  await assert.rejects(runner.preview(input), { reason: "legacy_import_count_mismatch", sourceTable: "usuarios" });
+  assert.deepEqual(writes, []);
+});
+
 test("T-19: pre-visualizacao Prisma le revisao e email sem travar ou escrever", async () => {
   const { repository, runner, writes } = harness();
   const reads: string[] = [];
