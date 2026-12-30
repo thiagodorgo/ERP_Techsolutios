@@ -437,6 +437,12 @@ export interface LegacyImportRepository {
     input: ProjectLegacyYardsInput,
     lease: LegacyImportLeaseIdentity,
   ): Promise<ReadonlyMap<string, string | null>>;
+  /** Consulta os desfechos dos usuários pela ordem recebida, sem gravar. */
+  previewCutoverUsers?(
+    tenantId: string,
+    decisions: readonly import("./legacy-user-reconciliation.js").LegacyUserDecision[],
+    batchId?: string,
+  ): Promise<readonly LegacyCutoverUserOutcome[]>;
   /** Aplica o desfecho F10d com a mesma lease da carga e devolve o que de fato foi persistido. */
   persistCutoverUser?(
     tenantId: string,

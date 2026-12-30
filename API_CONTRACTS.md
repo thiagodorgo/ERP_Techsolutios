@@ -2890,6 +2890,9 @@ A fonte financeira `conferencia_evidencia@1`, na tela `yard`, entrega `signals`,
   - `dryRun: true` não grava e retorna `{ data: { dryRun: true, targetYardLegacyId, tables } }`.
     Em `patios`, cada item de `holds` traz `sourceTable`, `sourceKey`, `field` (primeiro campo faltante) e
     `fields` (todos os campos faltantes, na ordem da validação).
+    Em `usuarios`, a prévia consulta vínculos, e-mails cadastrados e decisões de revisão na organização.
+    Na retomada, também consulta o desfecho registrado para a origem no lote. A espera retorna uma
+    referência opaca e o motivo, sem expor a ficha do usuário.
   - `dryRun: false` retorna `{ data: { dryRun: false, targetYardLegacyId, batchId, state, rowsRead, rowsWritten,
     rowsHeld, rowsSkippedStructureOnly } }`, com as contagens em texto.
   - Recusas: 400 `legacy_import_run_body_invalid`, `legacy_import_yard_target_invalid`, `legacy_import_dry_run_invalid`

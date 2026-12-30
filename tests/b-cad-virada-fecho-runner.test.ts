@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { LegacyImportBatch } from "@prisma/client";
+import type { LegacyImportBatch, PrismaClient } from "@prisma/client";
 
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import type { LegacyImportRepository } from "../src/modules/legacy-import/legacy-import.types.js";
 import { LEGACY_USER_COLUMNS, type LegacyUserRow } from "../src/modules/legacy-import/legacy-user-reconciliation.js";
+import { PrismaLegacyUserReconciliationRepository } from "../src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.js";
 import { syntheticLegacyProfileMap } from "./helpers/legacy-permission-map-fixture.js";
 
 const tenantId = "00000000-0000-4000-8000-000000000001";
@@ -81,7 +82,7 @@ function harness(swapped = false) {
       return batch;
     },
   } satisfies Partial<LegacyImportRepository>;
-  return { runner: new LegacyImportBatchRunner(repository as LegacyImportRepository), writes, batch: () => batch };
+  return { repository, runner: new LegacyImportBatchRunner(repository as LegacyImportRepository), writes, batch: () => batch };
 }
 
 test("T-19: ensaio projeta pátio e usuários do recorte sem escrever", async () => {
@@ -94,6 +95,73 @@ test("T-19: ensaio projeta pátio e usuários do recorte sem escrever", async ()
   ]);
   assert.match(JSON.stringify(preview[1]!.holds), /email_invalid/);
   assert.doesNotMatch(JSON.stringify(preview), /@|Pessoa sintética/);
+  assert.deepEqual(writes, []);
+});
+
+test("T-19: ensaio usa a leitura de destinos atual e contabiliza a pendencia sem gravar", async () => {
+  const { repository, runner, writes } = harness();
+  const reads: string[][] = [];
+  Object.assign(repository, {
+    async previewCutoverUsers(tenant: string, decisions: readonly { sourceKey: string }[]) {
+      assert.equal(tenant, tenantId);
+      reads.push(decisions.map(({ sourceKey }) => sourceKey));
+      return [
+        { kind: "held", reason: "email_conflicts_with_current_user" },
+        { kind: "held", reason: "email_invalid" },
+      ];
+    },
+  });
+  const preview = await runner.preview(input);
+  const users = preview.find(({ sourceTable }) => sourceTable === "usuarios");
+  assert.deepEqual(reads, [["41", "42"]]);
+  assert.equal(users?.holdCount, 2);
+  assert.match(JSON.stringify(users?.holds), /email_conflicts_with_current_user/);
+  assert.doesNotMatch(JSON.stringify(users), /@|Pessoa sint/);
+  assert.deepEqual(writes, []);
+});
+
+test("T-19: pre-visualizacao Prisma le revisao e email sem travar ou escrever", async () => {
+  const { repository, runner, writes } = harness();
+  const reads: string[] = [];
+  let pendingReview = false;
+  const tx = {
+    async $executeRaw(_query: TemplateStringsArray, organization: string) {
+      assert.equal(organization, tenantId);
+      reads.push("contexto");
+    },
+    async $queryRaw(query: TemplateStringsArray, ...parameters: readonly unknown[]) {
+      assert.doesNotMatch([query.join(" "), ...parameters.map((part) => String((part as { sql?: string } | null)?.sql ?? ""))].join(" "), /FOR UPDATE/);
+      reads.push("revisão");
+      return pendingReview ? [{
+        id: "revisao", import_batch_id: batchId, reason: "authority_requires_individual_review",
+        source_key_ref: "outra-origem-da-mesma-ficha", state: "open", decisions: [],
+      }] : [];
+    },
+    legacyUserReconciliation: { async findFirst() { return null; } },
+    legacyRecordMap: { async findFirst() { return null; } },
+    user: {
+      async findUnique() { return null; },
+      async findFirst({ where }: { where: { tenant_id: string; email: string } }) {
+        reads.push("e-mail");
+        assert.deepEqual(where, { tenant_id: tenantId, email: "pessoa@example.invalid" });
+        return { id: "conta-existente" };
+      },
+    },
+  };
+  const client = {
+    async $transaction(work: (executor: typeof tx) => unknown) { return work(tx); },
+  } as unknown as PrismaClient;
+  const prismaReader = new PrismaLegacyUserReconciliationRepository(client);
+  Object.assign(repository, { previewCutoverUsers: prismaReader.previewCutoverUsers.bind(prismaReader) });
+
+  const collision = await runner.preview(input);
+  assert.match(JSON.stringify(collision[1]?.holds), /email_conflicts_with_current_user/);
+  assert.deepEqual(reads, ["contexto", "revisão", "e-mail", "revisão"]);
+  pendingReview = true;
+  reads.length = 0;
+  const review = await runner.preview(input);
+  assert.match(JSON.stringify(review[1]?.holds), /authority_requires_individual_review/);
+  assert.deepEqual(reads, ["contexto", "revisão", "revisão"]);
   assert.deepEqual(writes, []);
 });
 

@@ -1565,23 +1565,30 @@ async function previewLegacyUsers(
 ) {
   const sourceTable = "usuarios";
   const decisions = await projectLegacyUserDecisions(repository, input, users, projectedYards);
-  const projections = decisions.map(({ decision }) => ({
-    sourceKey: decision.sourceKey,
-    outcome: decideCutoverUser({
-      origin: decision, targetUserId: decision.sourceKey, existingUserId: null,
-      emailOwnerId: null, previousHoldReason: null,
-    }),
-  }));
+  const outcomes: readonly LegacyCutoverUserOutcome[] = repository.previewCutoverUsers
+    ? await repository.previewCutoverUsers(input.tenantId, decisions.map(({ decision }) => decision), input.existingBatchId)
+    : decisions.map(({ decision }) => {
+      const outcome = decideCutoverUser({
+        origin: decision, targetUserId: decision.sourceKey, existingUserId: null,
+        emailOwnerId: null, previousHoldReason: null,
+      });
+      if (outcome.kind === "hold" || outcome.kind === "authority_review") {
+        return { kind: "held", reason: outcome.reason };
+      }
+      return { kind: outcome.kind === "archive" ? "archived" : "entered", reason: decision.reason };
+    });
+  if (outcomes.length !== decisions.length) throw new LegacyImportCountMismatchError(sourceTable);
+  const projections = decisions.map(({ decision }, index) => ({ sourceKey: decision.sourceKey, outcome: outcomes[index]! }));
   const holds = projections.flatMap(({ sourceKey, outcome }) =>
-    outcome.kind === "hold" || outcome.kind === "authority_review"
+    outcome.kind === "held"
       ? [{ sourceKeyRef: legacyIssueKeyRef(input.sourceSystem, sourceTable, sourceKey), reason: outcome.reason }]
       : []);
-  const wouldArchiveCount = projections.filter(({ outcome }) => outcome.kind === "archive").length;
+  const wouldArchiveCount = outcomes.filter(({ kind }) => kind === "archived").length;
   const [counts] = reconcileLegacyImportCountsByType(
     [{ sourceTable, sourceKeys: users.sourceKeys }],
     projections.map(({ sourceKey, outcome }) => ({
       sourceTable, sourceKey,
-      disposition: outcome.kind === "hold" || outcome.kind === "authority_review" ? "held" : "entered",
+      disposition: outcome.kind === "held" ? "held" : "entered",
     })),
   );
   return { ...counts!, wouldCreateCount: counts!.wouldCreateCount - wouldArchiveCount, wouldArchiveCount, holds };

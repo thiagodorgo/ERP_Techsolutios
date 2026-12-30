@@ -2076,6 +2076,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     });
   }
 
+  previewCutoverUsers: NonNullable<LegacyImportRepository["previewCutoverUsers"]> = (tenantId, decisions, batchId) =>
+    new PrismaLegacyUserReconciliationRepository(this.client).previewCutoverUsers(tenantId, decisions, batchId);
+
   persistCutoverUser: NonNullable<LegacyImportRepository["persistCutoverUser"]> = (tenantId, input, lease) => {
     if (lease.batchId !== input.importBatchId) throw new LegacyImportLeaseLostError();
     return new PrismaLegacyUserReconciliationRepository(this.client).persist(tenantId, input, {

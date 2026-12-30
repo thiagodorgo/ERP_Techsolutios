@@ -111,6 +111,17 @@ test("T-19-db · CA-F10-5: prévia conserva as tabelas e divergência por tipo d
   assert.deepEqual(await readDomain(), domainBefore);
   assert.deepEqual(await readControl(), controlBefore);
 
+  const collisionTables = tables.map((table) => table.name === "usuarios"
+    ? { ...table, rows: [user("41", actor.email), user("42", "invalid")] }
+    : table);
+  const collision = await runner.preview({ ...input, tables: collisionTables });
+  const collisionUsers = collision.find(({ sourceTable }) => sourceTable === "usuarios");
+  assert.equal(collisionUsers?.holdCount, 2);
+  assert.match(JSON.stringify(collisionUsers?.holds), /email_conflicts_with_current_user/);
+  assert.ok(!JSON.stringify(collision).includes(actor.email));
+  assert.deepEqual(await readDomain(), domainBefore);
+  assert.deepEqual(await readControl(), controlBefore);
+
   const readOutcomes = repository.readYardArchiveOutcomes;
   repository.readYardArchiveOutcomes = async (...args) => (await readOutcomes(...args)).map((outcome) =>
     ({ ...outcome, sourceTable: "patios" }));
@@ -138,6 +149,13 @@ test("T-19-db · CA-F10-5: prévia conserva as tabelas e divergência por tipo d
   assert.ok(afterFailure.issues.some(({ source_key_ref, issue_code, state }) =>
     source_key_ref === legacyIssueKeyRef("patio_legacy", "usuarios", "42") &&
     issue_code === "hold_missing_criteria" && state === "open"));
+
+  const controlAfterFailure = await readControl();
+  const resumedPreview = await runner.preview({ ...input, existingBatchId: failed.id });
+  const resumedUsers = resumedPreview.find(({ sourceTable }) => sourceTable === "usuarios");
+  assert.equal(resumedUsers?.holdCount, 1);
+  assert.deepEqual(await readDomain(), afterFailure);
+  assert.deepEqual(await readControl(), controlAfterFailure);
 
   const done = await runner.run({ ...input, existingBatchId: failed.id });
   assert.equal(done.id, failed.id);
