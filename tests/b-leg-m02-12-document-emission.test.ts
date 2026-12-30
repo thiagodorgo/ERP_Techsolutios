@@ -480,8 +480,9 @@ test("B-LEG-M05-08a T-A09: reimprime o termo de obrigação anterior com os camp
 
     // Prazo corrigido: a obrigação é a mesma, mas o termo guardado é o do prazo antigo.
     ctx.registerPresentation(processId, { id: atual, version: 2, dueAt: new Date("2026-12-20T10:00:00.000Z") });
-    await recusada({ presentation_id: atual, documentId: termoAtual.documentId });
-    assert.deepEqual([ctx.counts.versions(), ctx.counts.prints()], [2, 4]);
+    const anteriorAoPrazoCorrigido = await emitir({ presentation_id: atual, documentId: termoAtual.documentId });
+    assert.deepEqual(anteriorAoPrazoCorrigido.data.document, termoAtual);
+    assert.deepEqual([ctx.counts.versions(), ctx.counts.prints()], [2, 5]);
   });
 });
 
@@ -717,3 +718,30 @@ async function getBaseUrl(server: Server): Promise<string> {
 async function closeServer(server: Server): Promise<void> {
   await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
 }
+test("J1-TERMO-PRAZO-CORRIGIDO", async () => {
+  await withEmissionController(async (ctx) => {
+    const processId = randomUUID();
+    const id = randomUUID();
+    const dueAt = new Date("2026-12-10T10:00:00.000Z");
+    const after = new Date("2026-12-20T10:00:00.000Z");
+    const print = (body: Record<string, unknown>) => ctx.issueAndPrint(processId, "REPAIR_PRESENTATION_TERM", body);
+    ctx.registerProcess(processId);
+    ctx.registerPresentation(processId, { id, version: 1, dueAt });
+    const first = await print({ presentation_id: id });
+    const documentId = first.data.document.documentId;
+    const same = await print({ presentation_id: id, documentId });
+    assert.equal(same.data.document.payload.dueAt, dueAt.toISOString());
+    ctx.registerPresentation(processId, { id, version: 2, dueAt: after });
+    try {
+      const repeated = await print({ presentation_id: id, documentId });
+      assert.deepEqual(repeated.data.document.payload, first.data.document.payload);
+      const updated = await print({ presentation_id: id });
+      assert.notEqual(updated.data.document.documentId, documentId);
+      assert.equal(updated.data.document.payload.dueAt, after.toISOString());
+    } catch (error) {
+      const { statusCode, reason } = error as { statusCode?: number; reason?: string };
+      console.log("TERMO", JSON.stringify({ statusCode, reason, prazoPersistido: first.data.document.payload.dueAt, prazoCorrigido: after, prints: ctx.counts.prints() }));
+      throw error;
+    }
+  });
+});

@@ -10,9 +10,12 @@ export async function fetchPresentations(context: PresentationsApiContext, query
 
 export async function completePresentation(
   context: PresentationsApiContext, processId: string, presentationId: string,
-  evidence: { readonly occurredAt: string; readonly reason: string; readonly proofId: string },
+  evidence: { readonly occurredAt: string; readonly reason: string; readonly proofId: string; readonly expectedVersion: number },
 ): Promise<void> {
-  await apiRequest<unknown>(`/impound-processes/${processId}/presentations/${presentationId}/complete`, { ...context, method: "POST", body: evidence });
+  const { expectedVersion, ...fields } = evidence;
+  await apiRequest<unknown>(`${presentationPath(processId, presentationId)}/complete`, {
+    ...context, method: "POST", body: { ...fields, expected_version: expectedVersion },
+  });
 }
 
 // F2 — corrigir o prazo: o corpo é snake_case e leva a versão lida quando o formulário abriu (trava otimista).
@@ -42,9 +45,12 @@ export async function fetchPresentationDetail(context: PresentationsApiContext, 
 
 export async function voidPresentation(
   context: PresentationsApiContext, processId: string, presentationId: string,
-  evidence: { readonly occurredAt: string; readonly reason: string; readonly proofId: string },
+  evidence: { readonly occurredAt: string; readonly reason: string; readonly proofId: string; readonly expectedVersion: number },
 ): Promise<void> {
-  await apiRequest<unknown>(`${presentationPath(processId, presentationId)}/void`, { ...context, method: "POST", body: evidence });
+  const { expectedVersion, ...fields } = evidence;
+  await apiRequest<unknown>(`${presentationPath(processId, presentationId)}/void`, {
+    ...context, method: "POST", body: { ...fields, expected_version: expectedVersion },
+  });
 }
 
 export async function fetchPresentationHistory(context: PresentationsApiContext, processId: string, presentationId: string): Promise<readonly PresentationEvent[]> {

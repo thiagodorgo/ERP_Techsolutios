@@ -365,10 +365,10 @@ export class ImpoundDocumentService {
         if (documentType === "ENTRY_INSPECTION_TERM") await tx.assertEntryScope(actor, validProcessId);
         if (expectedPresentationId !== undefined) {
           const subject = await tx.findRepairPresentationSubject(actor.tenantId, validProcessId, expectedPresentationId);
-          // O retrato congelado tem de pertencer à obrigação pedida e à versão atual dela.
+          // A reimpressão usa a versão congelada da obrigação pedida, inclusive após correções.
           const origin = frozen.payload.sourceAct as { readonly kind?: unknown; readonly id?: unknown; readonly version?: unknown } | undefined;
           if (!subject || origin?.kind !== "REPAIR_PRESENTATION" || origin.id !== subject.id ||
-              typeof origin.version !== "number" || origin.version !== subject.version) {
+              typeof origin.version !== "number" || origin.version < 1 || origin.version > subject.version) {
             throw presentationChanged();
           }
         }

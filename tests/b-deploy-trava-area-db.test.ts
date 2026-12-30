@@ -446,7 +446,7 @@ if (!connectionString) {
         provas.set(local.processo, prova.id);
       }
       const criar = (local: Local) => chamar(quem, "POST", `/impound-processes/${local.processo}/presentations`);
-      const anular = (local: Local) => chamar(quem, "POST", `/impound-processes/${local.processo}/presentations/${local.apresentacao}/void`, { reason: "Correção de registro", proofId: provas.get(local.processo), occurredAt: new Date().toISOString() });
+      const anular = (local: Local) => chamar(quem, "POST", `/impound-processes/${local.processo}/presentations/${local.apresentacao}/void`, { reason: "Correção de registro", proofId: provas.get(local.processo), expected_version: 1, occurredAt: new Date().toISOString() });
       assert.equal((await criar(b)).status, 404);
       assert.equal((await anular(b)).status, 404);
       const criada = await criar(a);

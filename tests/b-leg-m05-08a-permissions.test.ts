@@ -325,13 +325,13 @@ test("M05-08a T-E14-02: baixa exige comprovante da obrigação e o histórico T-
   for (const body of [
     { occurredAt },
     { occurredAt, reason: " ", proofId: proof.id },
-    { occurredAt, reason: "Veículo conferido", proofId: unrelated.id },
-    { occurredAt: "2026-11-31T11:00:00Z", reason: "Veículo conferido", proofId: proof.id },
+    { occurredAt, reason: "Veículo conferido", proofId: unrelated.id, expected_version: 1 },
+    { occurredAt: "2026-11-31T11:00:00Z", reason: "Veículo conferido", proofId: proof.id, expected_version: 1 },
   ]) {
     assert.equal((await call("POST", complete, headers, body)).status, 400);
     assert.equal((await getMemoryPresentationRepositoryForTests().findById(tenantId, processId, id))?.presentedAt, undefined);
   }
-  const result = await call("POST", complete, headers, { occurredAt, reason: " Veículo conferido ", proofId: proof.id });
+  const result = await call("POST", complete, headers, { occurredAt, reason: " Veículo conferido ", proofId: proof.id, expected_version: 1 });
   assert.equal(result.status, 200);
   assert.equal(result.json.data.presentedAt, "2026-12-26T11:00:00.000Z");
   const history = await call("GET", `${base(processId)}/${id}/history`, headers);
@@ -384,3 +384,34 @@ test("M05-08a T-A05: as duas entradas emitem uma vez e alimentam o histórico T-
     assert.equal(events.filter(event => event.type === "NOTIFICATION" && (event.payload as { event: string }).event === "issued").length, 1);
   }
 });
+
+for (const action of ["complete", "void"] as const) {
+  test(`J1-ATOS-VERSAO: ${action} exige a versão lida e preserva o estado na recusa`, async () => {
+    const { tenantId, processId } = scene();
+    const headers = headersFor(tenantId, "manager");
+    const created = await call("POST", base(processId), headers, {});
+    assert.equal(created.status, 201);
+    const { id, version } = created.json.data;
+    assert.equal(version, 1);
+    const path = `${base(processId)}/${id}`;
+    const corrected = await call("PATCH", path, headers, {
+      due_at: new Date(Date.now() + 2 * 86400000).toISOString(), reason: "Prazo confirmado no termo", expected_version: version,
+    });
+    assert.equal(corrected.status, 200);
+    assert.equal(corrected.json.data.version, 2);
+    const { presentationAct } = await import("./helpers/presentation-proof.js");
+    const evidence = await presentationAct(tenantId, id);
+    const before = await call("GET", path + "/history", headers);
+    const stale = await call("POST", path + "/" + action, headers, evidence);
+    assert.equal(stale.status, 409);
+    assert.equal(stale.json.error.reason, "presentation_version_conflict");
+    assert.deepEqual((await call("GET", path + "/history", headers)).json, before.json);
+    assert.deepEqual((await call("GET", path, headers)).json.data, corrected.json.data);
+
+    const current = await call("POST", path + "/" + action, headers, { ...evidence, expected_version: 2 });
+    assert.equal(current.status, 200);
+    const history = await call("GET", path + "/history", headers);
+    assert.equal(history.json.data.acts.at(-1).proofId, evidence.proofId);
+    assert.equal(history.json.data.acts.at(-1).kind, action === "complete" ? "PRESENTED" : "VOIDED");
+  });
+}

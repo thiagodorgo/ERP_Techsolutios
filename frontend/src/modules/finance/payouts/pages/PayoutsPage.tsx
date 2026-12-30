@@ -1,7 +1,9 @@
 import { Landmark, Lock, RefreshCw } from "lucide-react";
-import React, { useMemo, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { usePaletteSource } from "../../../../components/command-palette/sources";
+import { canAccessPayouts } from "../../../../layouts/appSidebarNav";
 import { ColumnBars } from "../../../../components/charts/DayBars";
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
 import { formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../../../components/patterns";
@@ -15,7 +17,7 @@ import { ActiveFilterChips, FiltersButton, ProcessReportStyles } from "../../../
 import { FilterSelect } from "../../../stock-custody/pages/StockCustodyPage";
 import { PayoutRowDetail } from "../components/PayoutRowDetail";
 import { HOLD_LABEL, methodLabel, MONTH_PARTS, monthLabel, paidDay, recipientLabel, STATUS_LABEL, STATUS_TONE, VIEW_LABEL } from "../payouts.labels";
-import { filtersFromSearch, searchFromFilters } from "../payouts.service";
+import { fetchPayouts, filtersFromSearch, normalizePlate, searchFromFilters } from "../payouts.service";
 import type { PayoutDetailState, PayoutFilters, PayoutList, PayoutRow, PayoutsStatus, PayoutSummary, PayoutView } from "../payouts.types";
 import { usePayoutDetail, usePayouts } from "../usePayouts";
 
@@ -30,11 +32,29 @@ export function PayoutsPage() {
   const model = usePayouts(filters);
   const opened = model.list?.items.find((row) => row.id === expandedId)?.payoutId ?? null;
   const { detail, retry } = usePayoutDetail(opened, model.context);
-  const go = (next: PayoutFilters) => { setExpandedId(null); setParams(searchFromFilters(next), { replace: true }); };
+  const go = useCallback((next: PayoutFilters) => {
+    setExpandedId(null);
+    setParams(searchFromFilters(next), { replace: true });
+  }, [setParams]);
   // B-LEG-M05-10 (F2) — a aba do histórico só existe para quem pode ler o acervo financeiro.
   const archive = canReadLegacyPayouts(permissions)
     ? { active: params.get("aba") === "antigo", panel: <LegacyPayoutHistoryPanel />, onSelect: (id: string) => { setExpandedId(null); setParams(id === "antigo" ? new URLSearchParams({ aba: "antigo" }) : new URLSearchParams(), { replace: true }); } }
     : undefined;
+  const { context } = model;
+  const searchPlate = useCallback(async (query: string) => {
+    const plate = normalizePlate(query);
+    if (plate.length < 2) return [];
+    const next = { ...filters, plate, page: 1 };
+    const { total, totalAmount } = await fetchPayouts(next, context);
+    if (total === 0) return [];
+    const count = plural(total, ["parte", "partes"]);
+    return [{
+      id: `repasses-placa-${plate}`,
+      label: `Repasses · ${plate} · ${count}${totalAmount === undefined ? "" : ` · ${formatMoney(totalAmount)}`}`,
+      open: () => go(next),
+    }];
+  }, [filters, context, go]);
+  usePaletteSource(!canAccessPayouts(permissions) || model.status === "forbidden" || archive?.active ? null : searchPlate);
   return (
     <PayoutsContent
       archive={archive}
@@ -241,7 +261,7 @@ function PayoutsList(props: PayoutsContentProps) {
             />
           </div>
           <TablePager
-            pageSize={list.pageSize} pageSizeOptions={[list.pageSize]} onPageSize={() => undefined} rangeLabel={`${integer(first + 1)}–${integer(first + list.items.length)} de ${integer(list.total)}`}
+            pageSize={list.pageSize} pageSizeOptions={[list.pageSize]} onPageSize={() => undefined} rangeLabel={`${integer(first + 1)}–${integer(first + list.items.length)} de ${integer(list.total)}${filters.plate && list.totalAmount !== undefined ? ` · Total: ${formatMoney(list.totalAmount)}` : ""}`}
             canPrev={list.page > 1} canNext={first + list.items.length < list.total} onPrev={() => props.onPage(list.page - 1)} onNext={() => props.onPage(list.page + 1)}
           />
         </>

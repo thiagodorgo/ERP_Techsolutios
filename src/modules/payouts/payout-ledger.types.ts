@@ -108,7 +108,7 @@ export type PayoutLedgerSummary = {
 };
 
 export interface PayoutLedgerReader {
-  list(reach: PayoutLedgerReach, filter: PayoutLedgerFilter, now: Date): Promise<{ readonly rows: PayoutLedgerRow[]; readonly total: number }>;
+  list(reach: PayoutLedgerReach, filter: PayoutLedgerFilter, now: Date): Promise<{ readonly rows: PayoutLedgerRow[]; readonly total: number; readonly totalAmount: string }>;
   summary(reach: PayoutLedgerReach, now: Date): Promise<PayoutLedgerSummary>;
   find(reach: PayoutLedgerReach, payoutId: string): Promise<PayoutLedgerDetail | null>;
 }
@@ -116,7 +116,7 @@ export interface PayoutLedgerReader {
 /** Sem banco não há livro: a leitura responde vazia. */
 export class EmptyPayoutLedgerReader implements PayoutLedgerReader {
   async list() {
-    return { rows: [], total: 0 };
+    return { rows: [], total: 0, totalAmount: "0.00" };
   }
 
   async summary(): Promise<PayoutLedgerSummary> {

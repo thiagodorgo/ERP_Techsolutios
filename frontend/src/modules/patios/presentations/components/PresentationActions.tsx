@@ -24,7 +24,7 @@ const REASON_MAX = 500;
 
 // O servidor não tem chave de repetição nestas rotas: quem impede o ato dobrado é o estado. Se o reenvio é recusado
 // como já feito, o histórico diz se foi este mesmo pedido (mesmo comprovante, ou mesmo prazo e motivo).
-type Evidence = { readonly occurredAt: string; readonly reason: string; readonly proofId: string };
+type Evidence = Parameters<typeof completePresentation>[3];
 
 async function sendAct(
   send: typeof completePresentation, kind: "PRESENTED" | "VOIDED", context: PresentationsApiContext, item: PresentationItem, evidence: Evidence,
@@ -76,25 +76,72 @@ function ErrorNotice({ message }: { readonly message: string | null }) {
   ) : null;
 }
 
+function useClosureVersion(item: PresentationItem, context: PresentationsApiContext) {
+  const [version, setVersion] = useState(item.version);
+  const [latest, setLatest] = useState<Awaited<ReturnType<typeof fetchPresentationDetail>> | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [readFailed, setReadFailed] = useState(false);
+  const mounted = useMounted();
+
+  async function refresh() {
+    setVersion(null);
+    setChecking(true);
+    setReadFailed(false);
+    try {
+      const detail = await fetchPresentationDetail(context, item.processId, item.id);
+      if (!mounted.current) return;
+      setLatest(detail);
+      setVersion(isOpenPresentation(detail) ? detail.version : null);
+    } catch {
+      if (mounted.current) setReadFailed(true);
+    } finally {
+      if (mounted.current) setChecking(false);
+    }
+  }
+
+  return { version, latest, checking, readFailed, refresh };
+}
+
+function isOpenPresentation(item: PresentationItem): boolean {
+  return item.state === "OPEN" || item.state === "OVERDUE" || item.state === "NOTIFIED";
+}
+
+function ClosureVersionNotice({ latest, checking, readFailed, refresh }: ReturnType<typeof useClosureVersion>) {
+  if (checking) return <p role="status">Consultando a versão atual…</p>;
+  if (readFailed) return <button type="button" className="pat-btn" onClick={() => void refresh()}>Consultar a versão atual</button>;
+  if (!latest) return null;
+  return (
+    <p role="status">
+      Versão {latest.version} · Prazo atual: {formatInstantDate(latest.dueAt)}.
+      {" "}{isOpenPresentation(latest) ? "Confira os dados antes de confirmar de novo." : "A obrigação já foi encerrada."}
+    </p>
+  );
+}
+
 function CompleteConfirm({ item, context, onCancel, onDone, onBusy }: { readonly item: PresentationItem; readonly context: PresentationsApiContext; readonly onCancel: () => void; readonly onDone: () => void; readonly onBusy: (busy: boolean) => void }) {
   const mounted = useMounted();
+  const closure = useClosureVersion(item, context);
   const [busy, setBusy] = useState(false);
   useReportBusy(busy, onBusy);
   const [error, setError] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [proofId, setProofId] = useState<string>();
-  const canSubmit = Boolean(context.token && reason.trim() && proofId && !busy);
+  const canSubmit = Boolean(context.token && reason.trim() && proofId && closure.version !== null && !busy && !closure.checking);
   const instant = useActInstant();
   const confirm = async () => {
-    if (!canSubmit || !proofId) return;
+    if (!canSubmit || !proofId || closure.version === null) return;
     setBusy(true);
     setError(null);
     try {
-      await sendAct(completePresentation, "PRESENTED", context, item, { occurredAt: instant.read(), reason: reason.trim(), proofId });
+      await sendAct(completePresentation, "PRESENTED", context, item, { occurredAt: instant.read(), reason: reason.trim(), proofId, expectedVersion: closure.version });
       if (mounted.current) onDone();
     } catch (caught) {
       instant.release(caught);
-      if (mounted.current) setError(presentationErrorText(caught));
+      if (mounted.current) {
+        const stale = caught instanceof ApiError && caught.reason === "presentation_version_conflict";
+        setError(stale ? "O prazo mudou. Seu motivo e comprovante continuam aqui." : presentationErrorText(caught));
+        if (stale) await closure.refresh();
+      }
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -119,6 +166,7 @@ function CompleteConfirm({ item, context, onCancel, onDone, onBusy }: { readonly
           </button>
         </div>
         <ErrorNotice message={error} />
+        <ClosureVersionNotice {...closure} />
       </div>
     </Modal>
   );
@@ -214,26 +262,31 @@ function CorrectionForm({ item, context, onCancel, onDone, onBusy }: { readonly 
 // Anular: o servidor exige motivo e comprovante armazenado. Janela no molde de "Revogar a saída".
 function VoidDialog({ item, context, onCancel, onDone, onBusy }: { readonly item: PresentationItem; readonly context: PresentationsApiContext; readonly onCancel: () => void; readonly onDone: () => void; readonly onBusy: (busy: boolean) => void }) {
   const mounted = useMounted();
+  const closure = useClosureVersion(item, context);
   const instant = useActInstant();
   const [busy, setBusy] = useState(false);
   useReportBusy(busy, onBusy);
   const [error, setError] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [proofId, setProofId] = useState<string>();
-  const canSubmit = Boolean(context.token && reason.trim() && proofId && !busy);
+  const canSubmit = Boolean(context.token && reason.trim() && proofId && closure.version !== null && !busy && !closure.checking);
   const close = () => (busy ? undefined : onCancel());
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!canSubmit || !proofId) return;
+    if (!canSubmit || !proofId || closure.version === null) return;
     setBusy(true);
     setError(null);
     try {
-      await sendAct(voidPresentation, "VOIDED", context, item, { occurredAt: instant.read(), reason: reason.trim(), proofId });
+      await sendAct(voidPresentation, "VOIDED", context, item, { occurredAt: instant.read(), reason: reason.trim(), proofId, expectedVersion: closure.version });
       if (mounted.current) onDone();
     } catch (caught) {
       instant.release(caught);
-      if (mounted.current) setError(presentationErrorText(caught));
+      if (mounted.current) {
+        const stale = caught instanceof ApiError && caught.reason === "presentation_version_conflict";
+        setError(stale ? "O prazo mudou. Seu motivo e comprovante continuam aqui." : presentationErrorText(caught));
+        if (stale) await closure.refresh();
+      }
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -251,6 +304,7 @@ function VoidDialog({ item, context, onCancel, onDone, onBusy }: { readonly item
           <PresentationProofField context={context} entityType="impound_presentation" entityId={item.id} disabled={busy || !context.token} onProof={setProofId} />
         </div>
         <ErrorNotice message={error} />
+        <ClosureVersionNotice {...closure} />
         <div className="pat-ab-detail-actions" style={{ justifyContent: "flex-end" }}>
           <Button type="button" variant="ghost" onClick={close} disabled={busy} style={{ minHeight: 44 }}>Voltar</Button>
           <Button type="submit" variant="danger" disabled={!canSubmit} style={{ minHeight: 44 }}>{busy ? "Anulando…" : "Confirmar e anular"}</Button>
@@ -265,12 +319,12 @@ export function PresentationActions({ item, context, onDone }: { readonly item: 
   const canManage = permissions.includes("presentation:manage");
   const [mode, setMode] = useState<Mode>(null);
   const [busy, setBusy] = useState(false);
-  const open = item.state === "OPEN" || item.state === "OVERDUE" || item.state === "NOTIFIED";
-  const showComplete = canManage && open;
+  const open = isOpenPresentation(item);
+  const showComplete = canManage && open && item.version !== null;
   const showCorrect = canManage && open && item.version !== null;
   const showNotify = canManage && open && item.overdue && item.notification !== null && item.notification.status === "DUE";
   // Anular tem permissão própria; o termo é documento do processo (release:process), e anulada não tem termo.
-  const showVoid = permissions.includes("presentation:void") && open;
+  const showVoid = permissions.includes("presentation:void") && open && item.version !== null;
   // A janela do termo consulta os documentos antes de emitir, e essa consulta exige impound:read.
   const showTerm = permissions.includes("release:process") && permissions.includes("impound:read") && item.state !== "VOIDED";
   if (!showComplete && !showCorrect && !showNotify && !showVoid && !showTerm) return null;

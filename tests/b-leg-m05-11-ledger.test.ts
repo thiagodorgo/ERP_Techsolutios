@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { buildLedgerSnapshot, type CreateLedgerInput, type ImpoundPaymentLedgerSnapshot, ImpoundPaymentLedgerError, ImpoundPaymentLedgerService } from "../src/modules/impound-payments/impound-payment-ledger.service.js";
+import { calculatePayoutPlan, calculateYardPayoutExample } from "../src/modules/payouts/payout-allocation.engine.js";
 import { frozenParts } from "../src/modules/impound-payments/impound-payment-payout-basis.js";
 import type { ProviderTariff } from "../src/modules/subscription-billing/providers/provider-tariff.repository.js";
 
@@ -133,3 +134,45 @@ test("T-02B-PARTE-ZERO leitura recusa partes e totais inválidos", () => {
   }
   assert.equal(frozenParts({ ...ledger, amountCents: ledger.amountCents - 1 }), undefined);
 });
+
+for (const method of ["pix", "credit_card", "boleto"] as const) {
+  for (const hasTariff of [false, true]) {
+    for (const hasPlatformSplit of [false, true]) {
+      test(`J1-PARIDADE: ${method}, tarifa=${hasTariff}, margem no split=${hasPlatformSplit}`, () => {
+        const configuredTariff: ProviderTariff = {
+          ...tariff, paymentMethod: method,
+          cardRegion: method === "credit_card" ? "domestic" : "not_applicable",
+          installmentCount: method === "credit_card" ? 1 : 0,
+          fixedFeeCents: hasTariff ? 251 : 0,
+          percentageRateMicros: hasTariff && method !== "boleto" ? 1_000_000 : 0,
+        };
+        const rates = { invoiceRate: "5.03", municipalRate: "2.17", platformMarginRate: "3.12" };
+        const percentage = "12.5";
+        const plan = calculatePayoutPlan({
+          ...rates, yardActive: true, profileShares: [], serviceDueCents: 10_000n, gatewayFeeCents: 0n,
+          rule: {
+            kind: "DIRECT", id: "configured-rule", version: 1, percentage, recipientId: "configured-yard",
+            recipient: { status: "ACTIVE", accountConfirmed: true, paymentAccountRef: "account" },
+          },
+        });
+        const managerAmountCents = Number(plan.allocations.find((part) => part.kind === "RESIDUAL")?.amountCents);
+        const ledger = buildLedgerSnapshot({
+          ...input, tariff: configuredTariff, operation: `charge:${method}`, platformMarginPercentage: rates.platformMarginRate,
+          yardAmountCents: input.serviceDueCents - managerAmountCents, managerAmountCents, hasPlatformSplit,
+        });
+        const example = calculateYardPayoutExample(rates, configuredTariff, percentage, method, hasPlatformSplit);
+        const formatted = (cents: number | bigint) => (Number(cents) / 100).toFixed(2);
+        assert.deepEqual(example, {
+          paymentMethod: method, serviceDue: formatted(ledger.serviceDueCents), gatewayFee: formatted(ledger.providerFeeCents),
+          invoiceTax: formatted(plan.invoiceTaxCents), municipalTax: formatted(plan.municipalTaxCents),
+          distributableBase: formatted(plan.distributableBaseCents), platformMargin: formatted(ledger.platformMarginCents),
+          gross: formatted(ledger.amountCents), yardPercentage: percentage,
+          yardAmount: formatted(ledger.parts.find((part) => part.kind === "YARD")!.amountCents),
+        });
+        assert.equal(ledger.platformMarginCents, hasPlatformSplit ? 312 : 0);
+        assert.equal(ledger.providerFeeCents === 0, !hasTariff);
+        assert.equal(ledger.amountCents, ledger.parts.reduce((sum, part) => sum + part.amountCents, ledger.providerFeeCents));
+      });
+    }
+  }
+}

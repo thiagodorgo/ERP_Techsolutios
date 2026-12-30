@@ -30,6 +30,9 @@ export function usePaletteSource(source: PaletteSource | null): void {
 export async function findPaletteItems(query: string): Promise<PaletteItem[]> {
   const term = query.trim();
   if (term.length < MIN_QUERY) return [];
-  const found = await Promise.allSettled([...sources].map(async (source) => source(term)));
-  return found.flatMap((result) => (result.status === "fulfilled" ? result.value : [])).slice(0, MAX_ITEMS);
+  const requested = [...sources];
+  const found = await Promise.allSettled(requested.map(async (source) => source(term)));
+  return found.flatMap((result, index) =>
+    result.status === "fulfilled" && sources.has(requested[index]!) ? result.value : [],
+  ).slice(0, MAX_ITEMS);
 }

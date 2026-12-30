@@ -215,12 +215,13 @@ export function adaptRepairTerm(value: unknown): RepairTerm | null {
 }
 
 export function termBelongsToPresentation(term: RepairTerm, item: PresentationItem): boolean {
-  return term.presentationId === item.id && term.presentationVersion !== null && term.presentationVersion === item.version;
+  return term.presentationId === item.id && term.presentationVersion !== null;
 }
 
 // Ao escolher o termo mais atualizado, preferir o que já retrata a situação da baixa.
 export function termMatches(term: RepairTerm, item: PresentationItem): boolean {
   return termBelongsToPresentation(term, item)
+    && term.presentationVersion === item.version
     && (term.presentedAt === null) === (item.presentedAt === null);
 }
 

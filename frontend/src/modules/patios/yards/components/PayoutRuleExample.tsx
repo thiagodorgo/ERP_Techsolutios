@@ -9,8 +9,8 @@ export function RuleExample({ example }: { readonly example: Example }) {
     ["Imposto da nota", example.invoiceTax],
     ["Imposto do município", example.municipalTax],
     ["Base do repasse", example.distributableBase],
-    ["Margem da plataforma, cobrada do pagador", example.platformMargin],
-    ["Serviços com a margem", example.gross],
+    ["Margem da plataforma nesta cobrança", example.platformMargin],
+    ["Total pago com tarifa", example.gross],
     [`Parte do pátio (${formatPayoutPercentage(example.yardPercentage)})`, example.yardAmount],
   ] as const;
   return (

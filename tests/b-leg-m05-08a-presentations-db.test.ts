@@ -138,7 +138,7 @@ test("M05-08a T-A02/T-A04: o aviso histórico conta e a baixa não reabre custó
       assert.equal(before.process.status, "RELEASED_FOR_REPAIR");
       const beforeEvents = await tx.custodyEvent.count({ where: processScope });
       await repo.complete({
-        tenantId, processId: legacy.processId, presentationId: legacy.id,
+        tenantId, processId: legacy.processId, presentationId: legacy.id, expectedVersion: 1,
         actorId, presentedAt: closedAt, reason: "Baixa comprovada no ERP", proofId: proof.id,
       });
       assert.deepEqual(await custodyAndCharges(), before, "a baixa altera apenas a obrigação e sua trilha");

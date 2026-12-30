@@ -153,6 +153,7 @@ export type CompletePresentationInput = {
   readonly presentedAt: Date;
   readonly reason: string;
   readonly proofId: string;
+  readonly expectedVersion: number;
   readonly actorId: string;
 };
 
@@ -173,6 +174,7 @@ export type VoidPresentationInput = {
   readonly presentationId: string;
   readonly reason: string;
   readonly proofId: string;
+  readonly expectedVersion: number;
   readonly occurredAt: Date;
   readonly actorId: string;
 };

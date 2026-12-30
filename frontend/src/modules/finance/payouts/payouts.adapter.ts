@@ -24,7 +24,10 @@ function total(value: unknown): PayoutTotal { const raw = record(value); return 
 
 export function adaptPayoutList(input: unknown): PayoutList {
   const raw = record(input);
-  return { items: list(raw.items).map(adaptRow), page: count(raw.page), pageSize: count(raw.pageSize), total: count(raw.total) };
+  return {
+    items: list(raw.items).map(adaptRow), page: count(raw.page), pageSize: count(raw.pageSize), total: count(raw.total),
+    ...(raw.totalAmount === undefined ? {} : { totalAmount: money(raw.totalAmount) }),
+  };
 }
 
 function adaptRow(input: unknown): PayoutRow {

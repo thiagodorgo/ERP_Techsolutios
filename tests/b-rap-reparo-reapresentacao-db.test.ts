@@ -236,7 +236,7 @@ if (!connectionString) {
       assert.deepEqual(await snapshot(), beforeFailure, "resposta de erro deixa mestre, versões, eventos e processo idênticos em conexão independente");
       await t.test("M05-08a T-D03: rota complete reverte a baixa se o evento falhar", async () => {
         const failedComplete = await request("POST", `/api/v1/impound-processes/${processA1}/presentations/${presentationA1}/complete`, tenantA, userA, {
-          occurredAt: "2026-12-26T11:00:00Z", reason: "Veículo conferido", proofId: proof.id,
+          occurredAt: "2026-12-26T11:00:00Z", reason: "Veículo conferido", proofId: proof.id, expected_version: 1,
         });
         assert.equal(failedComplete.status, 400, JSON.stringify(failedComplete.body));
         assert.deepEqual(await snapshot(), beforeFailure);
@@ -268,6 +268,16 @@ if (!connectionString) {
       assert.deepEqual([left.status, right.status].sort(), [200, 409], `${JSON.stringify(left.body)} ${JSON.stringify(right.body)}`);
       const afterRace = await snapshot();
       assert.equal(afterRace.version, 2);
+      await t.test("J1-ATOS-VERSAO-DB: atos recusados deixam a obrigação, suas versões e eventos intactos", async () => {
+        for (const act of ["complete", "void"]) {
+          const stale = await request("POST", `${target}/${act}`, tenantA, userA, {
+            occurredAt: "2026-12-26T11:00:00Z", reason: "Comprovante conferido", proofId: proof.id, expected_version: 1,
+          });
+          assert.equal(stale.status, 409, JSON.stringify(stale.body));
+          assert.equal((stale.body as { error?: { reason?: string } }).error?.reason, "presentation_version_conflict");
+          assert.deepEqual(await snapshot(), afterRace);
+        }
+      });
       assert.equal(afterRace.updatedBy, userA);
       assert.equal(afterRace.versions.length, 1);
       assert.equal(afterRace.versions[0]?.previousDueAt, "2026-12-20T12:00:00.000Z");
@@ -326,7 +336,7 @@ if (!connectionString) {
       await t.test("M05-08a T-D06: anulações concorrentes guardam apenas o motivo vencedor", async () => {
         const reasons = ["Duplicidade encontrada", "Registro repetido"];
         const results = await Promise.allSettled(reasons.map(reason => scoped.void(actorA, processA1, presentationA1, {
-          reason, occurredAt: "2026-12-26T11:00:00Z", proofId: proof.id,
+          reason, occurredAt: "2026-12-26T11:00:00Z", proofId: proof.id, expected_version: 2,
         })));
         assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
         const winner = results.find(result => result.status === "fulfilled");

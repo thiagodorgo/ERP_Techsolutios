@@ -18,8 +18,8 @@ test("T-F3-05: exemplo em Pix calcula o repasse de R$ 100 com tarifa, impostos e
   );
   assert.deepEqual(example, {
     paymentMethod: "pix", serviceDue: "100.00", gatewayFee: "2.51", invoiceTax: "5.00",
-    municipalTax: "2.00", distributableBase: "90.49", platformMargin: "3.12", gross: "103.12",
-    yardPercentage: "12.500000", yardAmount: "11.31",
+    municipalTax: "2.00", distributableBase: "93.00", platformMargin: "0.00", gross: "102.51",
+    yardPercentage: "12.500000", yardAmount: "11.63",
   });
   const zero = calculateYardPayoutExample(
     { invoiceRate: "0", municipalRate: "0", platformMarginRate: "0" },

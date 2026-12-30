@@ -57,7 +57,7 @@ export function RepairTermSheet({ item, term, letterhead, originLabel }: { reado
 }
 
 type Load = { readonly status: "loading" } | { readonly status: "forbidden" } | { readonly status: "error" } | {
-  readonly status: "ready"; readonly term: RepairTerm | null; readonly originLabel: string | null;
+  readonly status: "ready"; readonly terms: readonly RepairTerm[]; readonly term: RepairTerm | null; readonly originLabel: string | null;
 };
 
 export function RepairTermPrint({ item, context, onClose }: { readonly item: PresentationItem; readonly context: PresentationsApiContext; readonly onClose: () => void }) {
@@ -80,11 +80,11 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
       listRepairTerms(context, item.processId),
       fetchPresentationHistory(context, item.processId, item.id),
     ]).then(([terms, events]) => {
+      const ownTerms = terms.filter((term) => termBelongsToPresentation(term, item));
       if (active) setLoad({
         status: "ready",
-        term: terms.find((term) => termMatches(term, item))
-          ?? terms.find((term) => termBelongsToPresentation(term, item))
-          ?? null,
+        terms: ownTerms,
+        term: ownTerms.find((term) => termMatches(term, item)) ?? ownTerms[0] ?? null,
         originLabel: events.find((event) => event.originLabel)?.originLabel ?? null,
       });
     }, (caught: unknown) => {
@@ -111,7 +111,7 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
     setError(null);
     try {
       const issued = await issueAndPrintRepairTerm(context, item.processId, item.id, documentId);
-      // Confere a obrigação e a sua versão nos dados efetivamente registrados pelo servidor.
+      // Nova emissão precisa da versão atual. A reimpressão usa a emissão selecionada.
       const matches = documentId
         ? issued.documentId === documentId && termBelongsToPresentation(issued, item)
         : termMatches(issued, item);
@@ -119,7 +119,8 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
         setError("O servidor emitiu o termo de outra reapresentação deste processo. Nada foi impresso.");
         return;
       }
-      setLoad({ status: "ready", term: issued, originLabel: load.originLabel });
+      setLoad({ ...load, term: issued, terms: [issued, ...load.terms.filter((entry) => entry.documentId !== issued.documentId)]
+        .sort((a, b) => b.issuedAt.localeCompare(a.issuedAt)) });
       setPendingPrint(true);
     } catch (caught) {
       if (isAccessRefusal(caught)) setError("O seu perfil não pode emitir este termo. O documento não foi impresso.");
@@ -172,6 +173,26 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
             ) : null}
             {letterhead.status === "unavailable" ? <Alert title="Cabeçalho da empresa indisponível" tone="warning">O termo sai sem o cabeçalho.</Alert> : null}
           </div>
+          {load.status === "ready" && load.terms.length > 0 ? (
+            <label className="ui-field repair-term-noprint">
+              <span>Termos emitidos</span>
+              <select
+                className="ui-input"
+                value={term?.documentId ?? ""}
+                disabled={!ready}
+                onChange={(event) => {
+                  const selected = load.terms.find((entry) => entry.documentId === event.currentTarget.value);
+                  if (selected) setLoad({ ...load, term: selected });
+                }}
+              >
+                {load.terms.map((entry) => (
+                  <option key={entry.documentId} value={entry.documentId}>
+                    { `Versão ${entry.presentationVersion} · ${formatInstantDateTime(entry.issuedAt)}` }
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           {load.status === "ready" ? (
             <div style={termColumns}>
               <div className="pat-ab-detail-col repair-term-noprint">

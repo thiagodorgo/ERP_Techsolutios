@@ -32,8 +32,8 @@ export class PayoutLedgerController {
   async list(request: Request) {
     const actor = requireTenantContext(request);
     const filter = parseLedgerQuery(request.query);
-    const { rows, total } = await (await this.resolveLedger()).list(actor, filter);
-    return { items: rows, page: filter.page, pageSize: filter.pageSize, total };
+    const { rows, total, totalAmount } = await (await this.resolveLedger()).list(actor, filter);
+    return { items: rows, page: filter.page, pageSize: filter.pageSize, total, totalAmount };
   }
 
   async summary(request: Request) {
