@@ -38,6 +38,41 @@ Quem monta o ambiente descartável entrega ao comando um executor por fase e a s
 
 `rehearsal.sh --compare <ensaio-1.json> <ensaio-2.json>` compara os dois ensaios. Código 1 indica divergência.
 
+## Ferramentas do ensaio, da conferência e do acompanhamento
+
+Todas rodam com `node --import tsx scripts/legacy-import/<arquivo>`, só em banco desta máquina, e recusam `NODE_ENV=production`. O roteiro em português simples está em `docs/migracao-legado/roteiro-do-dono.md`. Pedidos, relatórios e recibos são privados: ficam fora do repositório, e um arquivo existente nunca é substituído.
+
+| Arquivo | Uso | O que faz |
+|---|---|---|
+| `financial-conference.ts` | `<evidencia.json>` ou `--record <evidencia.json> <relatorio-novo.json>` | Recusa chave repetida, roda o portão financeiro e abre uma linha por diferença, com motivo. A tela mostra só o parecer e as quantidades. |
+| `load-fingerprint.ts` | `--measure <pedido.json> <retrato-novo.json>` ou `--compare <antes.json> <depois.json>` | Conta linhas, soma centavos e resume o conteúdo de 21 tabelas da organização. Serve para provar que repetir a carga não muda nada. O pedido traz `tenantId`. |
+| `rehearsal-step.ts` | `<pedido.json>`, chamado pelo `--record-evidence` | Executa uma fase do ensaio integral e responde no formato do cronômetro. |
+| `cutover-transition.ts` | `[--dry-run\|--apply] prepare\|freeze\|open <pedido.json>` | Prepara, congela ou abre. Sem `--apply`, faz tudo e desfaz antes de confirmar. |
+| `post-cutover-followup.ts` | `<pedido.json>`, `--record <pedido.json> <recibo-novo.json>` ou `--review <lista.json>` | Mede o dia nas cinco áreas ou confere a seco se a semana pode ser encerrada. |
+
+### Ensaio integral
+
+No pedido de `cutover.sh --record-evidence`, use `["node", "--import", "tsx", "scripts/legacy-import/rehearsal-step.ts", "<pedido.json>"]` em `source_frozen`, `load`, `reconciliation`, `restore`, `external_effects` e `probe`. O pedido da fase tem `organization_ref`, `tenantId`, `snapshot_path`, `manifest_path`, `work_folder`, `api_url`, `yards` e `restore_request`. A sessão da API vai em `ERP_REHEARSAL_TOKEN`, nunca no arquivo.
+
+- `source_frozen` confere os hashes do retrato e do manifesto com a identidade aprovada e anota os envios já existentes. O bloqueio de escrita no sistema antigo é provado à parte, no registro `writeFreezeProbe`.
+- `load` carrega os pátios na ordem, repete a carga inteira e compara os dois retratos. As diferenças ficam em `<execucao>-load-differences.json`.
+- `reconciliation` exige cada lote concluído, com a conciliação gravada e pronta.
+- `restore` usa o `measured_restore`, com as mesmas variáveis.
+- `external_effects` exige que nenhuma fila tenha tentado envio desde o início.
+- `peak_disk_bytes` é o maior tamanho do banco medido depois da carga e no fim, somado aos arquivos guardados.
+
+`return_pre_open` e `return_post_open` não têm executor aqui: `rehearsal-step.ts` recusa as duas, e o pedido precisa apontar para a ferramenta da volta atrás. Sem isso o ensaio para e nenhum recibo nasce.
+
+### Preparar, congelar e abrir
+
+O pedido tem `tenantId`, `batchId`, `identity` (com `batch_ref` igual ao lote) e `actorUserId`. Congelar e abrir pedem também `t0`. Abrir pede ainda os caminhos `financial_evidence`, `package`, `approval` e `authorization`.
+
+Papel e permissão de quem conduz são lidos do banco no ato. A cobertura dos escritores é medida no commit aprovado, com a árvore limpa. O tempo máximo de um trabalho em andamento vem de `LEGACY_M14_ROLLBACK_MAX_WORK_SECONDS`; sem ele, o congelamento é recusado. Tarefas em processamento fora do PostgreSQL não são contadas: pare o executor de filas antes de congelar. A abertura exige pacote pronto, autorização no prazo, junta unânime, ordem do dono e portão financeiro aprovado.
+
+### Semana seguinte
+
+O pedido tem `tenantId`, `approvedHead`, `cutoverReceiptSha256`, `openedAt`, `businessDayUtc` e `accepted`. Cada item de `accepted` traz `code`, `count`, `responsibleRef` e `deadlineUtc`. Meça sobre a cópia do dia restaurada nesta máquina. O recibo só nasce quando toda pendência tem responsável. `--review` recebe a lista do encerramento e diz o que falta; quem encerra é o serviço autenticado.
+
 ## Encerramento pós-virada
 
 `closeout.mjs` é um adaptador estreito: `closeLegacyImport(service, actor, input)` exige o serviço autenticado (papel de plataforma + `platform:legacy-import:run`) e nunca abre conexão, nunca lê segredo e nunca executa backup/restore/corte/rollback. Execução direta do arquivo é proibida. O fechamento grava só a auditoria append-only; retenção é indefinida. Roteiro em `docs/migracao-legado/pos-virada.md`.
