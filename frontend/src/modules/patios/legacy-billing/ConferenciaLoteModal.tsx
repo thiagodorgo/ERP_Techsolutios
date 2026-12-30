@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
-import { Alert, Badge, Button, Checkbox, Modal, Skeleton } from "../../../components/ui";
+import { StatusPill } from "../../../components/patterns";
+import { Alert, Button, Checkbox, Modal, Skeleton } from "../../../components/ui";
 import { formatMoney } from "../../../lib/format-money";
 import { formatDay } from "./ConferenciaPeriodoModal";
 import { confirmLegacyBatch, LegacyBillingError } from "./legacy-billing.service";
@@ -63,8 +64,8 @@ export function ConferenciaLoteModal({ preview, onClose }: Props) {
     { key: "paid", header: "Pago até", tabular: true, render: (candidate) => formatDay(candidate.paidThrough) },
     { key: "settled", header: "Valor cobrado e recebido", align: "right", tabular: true, render: (candidate) => formatMoney(candidate.settledAmount) },
     { key: "status", header: "Situação", render: (candidate) => candidate.verdict === "billed_and_received"
-      ? <Badge tone="success">Cobrado e recebido</Badge>
-      : <Badge>Nada cobrado</Badge> },
+      ? <StatusPill label="Cobrado e recebido" fg="var(--ps-ok)" bg="var(--ps-ok-fundo)" sm />
+      : <StatusPill label="Nada cobrado" fg="var(--text-secondary)" bg="var(--surface-panel-muted)" sm /> },
   ];
 
   function toggle(candidate: Candidate, checked: boolean) {

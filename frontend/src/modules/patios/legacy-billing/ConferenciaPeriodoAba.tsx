@@ -73,7 +73,7 @@ function statusPill(row: LegacyQueueRow) {
 const COLUMNS: readonly DenseColumn<LegacyQueueRow>[] = [
   { key: "plate", header: "Placa", width: "var(--conferencia-placa, 100px)", render: (row) => row.vehiclePlate ?? "Sem placa" },
   { key: "vehicle", header: "Veículo", render: (row) => row.vehicleModel ?? "—" },
-  { key: "yard", header: "Pátio", width: "20%", render: (row) => row.yardName ?? "Sem pátio" },
+  { key: "yard", header: "Pátio", width: "var(--conferencia-patio, 20%)", render: (row) => row.yardName ?? "Sem pátio" },
   { key: "enteredAt", header: "Entrada", tabular: true, width: "var(--conferencia-entrada, 102px)", render: (row) => entryDay(row.enteredAt) },
   { key: "paidOn", header: "Pago no antigo", tabular: true, width: "var(--conferencia-pagamento, 128px)", render: (row) => (row.paidOn ? formatDay(row.paidOn) : "Não consta") },
   { key: "status", header: "Situação", width: "var(--conferencia-situacao, 120px)", render: statusPill },

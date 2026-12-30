@@ -8061,6 +8061,14 @@ button.opmap-os--atd {
 }
 
 /* Conferência do sistema antigo, em Liberações. */
+[data-screen="conferencia-periodo"] {
+  gap: var(--space-12);
+}
+
+[data-screen="conferencia-periodo"] :is(.pat-kpi-row, .pat-page-header) {
+  margin-bottom: 0;
+}
+
 [data-screen="conferencia-periodo"] .pat-kpi-row {
   max-width: none;
 }
@@ -8071,6 +8079,7 @@ button.opmap-os--atd {
 
 @media (max-width: 1024px) {
   .conferencia-fila__tabela {
+    --conferencia-patio: 0px;
     --conferencia-placa: 80px;
     --conferencia-entrada: 84px;
     --conferencia-pagamento: 100px;
@@ -8083,10 +8092,10 @@ button.opmap-os--atd {
     padding-inline: var(--space-6);
   }
 
-  .conferencia-fila__tabela col:nth-child(3),
   .conferencia-fila__tabela thead th:nth-child(3),
   .conferencia-fila__tabela .pat-ab-row td:nth-child(3) {
-    display: none;
+    padding-inline: 0;
+    visibility: hidden;
   }
 
   .conferencia-fila__tabela .pat-ab-table {
@@ -8115,7 +8124,13 @@ button.opmap-os--atd {
 
 .conferencia-lote .dense-table :is(th, td) {
   padding: var(--space-8);
+  font-size: var(--text-xs);
   line-height: 1.35;
+}
+
+.conferencia-lote .dense-table th {
+  text-transform: none;
+  letter-spacing: normal;
 }
 
 .conferencia-lote .dense-table td {
