@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { observeCutover } from "../legacy-import/cutover-write-gate.js";
 import { PatioChargeIntentExpiredError } from "./patio-charge.repository.js";
 import type {
   PatioChargeContext,
@@ -106,6 +107,8 @@ export class PrismaPatioChargeRepository implements PatioChargeRepository {
 
   confirmLease(row: PatioChargeOutboxRow, lease: PatioChargeLease): Promise<boolean> {
     return withTenantRls(this.client, row.tenantId, async (tx) => {
+      // Congelou entre a reserva e o envio: a cobrança não sai; a posse vence e a fila retoma depois da virada.
+      if (await observeCutover(tx, row.tenantId)) return false;
       const rows = await tx.$queryRaw<Array<{ id: string }>>`
         UPDATE patio_charge_outbox
         SET updated_at = now()
@@ -230,6 +233,8 @@ export class PrismaPatioChargeRepository implements PatioChargeRepository {
   }
 
   async #claim(tx: Prisma.TransactionClient, tenantId: string, now: Date, leaseUntil: Date): Promise<PatioChargeOutboxRow | null> {
+    // Congelada pela virada: nem a posse nem o contador de tentativas mudam.
+    if (await observeCutover(tx, tenantId)) return null;
     // A última reserva vencida não pode voltar ao provedor nem incrementar o contador.
     await tx.$executeRaw`
       UPDATE patio_charge_outbox

@@ -32,3 +32,57 @@ O checklist inclui `D-DONO-0612-M14-LOTE1`, `D-DONO-0712-M14-LOTE2` e `D-DONO-07
 | `D-DONO-0612-M14-LOTE1` | Lote identificado por escopo, snapshot e versões; linhas de teste preservadas fora dos totais; mídia indispensável e pendências de dinheiro/fiscal bloqueiam; rotação antes do primeiro ensaio. |
 | `D-DONO-0712-M14-LOTE2` | Primeiro ensaio técnico, segundo de aceite em ambiente descartável; responsáveis por área e consolidação escrita do administrador; congelamento comprovado; duas provas de rollback; autorização da junta no evento. |
 | `D-DONO-0712-M14-MIDIA-PRAZO` | Aceite a partir de 22/12/2026 em São Paulo; mídia opcional ausente conserva a referência e exige pedido e prazo. |
+
+## F10c/F10d — ensaios e pacote (artefatos sintéticos)
+
+A F10c entrega a forma dos dois ensaios e a comparação; a F10d sela o pacote. Como a origem operacional
+(recibos privados reais) pertence à F10b e ao evento, os artefatos aqui são **sintéticos e sanitizados** —
+nenhum dado do legado real: `organization-synthetic`, `batch-synthetic`, snapshot `a…64`, manifesto `b…64`,
+head `c…40`, `cutover_contract@1`, `transformers@12`. Eles provam a maquinaria, não substituem as provas de produção.
+
+| Artefato | Conteúdo | Teste que fica vermelho sem ele |
+|---|---|---|
+| `ensaios/ensaio-1.public.json` | Primeiro ensaio, técnico (`rehearsal-1`), restore + `pre_open`/`post_open` passando. | T-10C-01…04 |
+| `ensaios/ensaio-2.public.json` | Segundo ensaio, aceite (`rehearsal-2`), mesma identidade, aceite datado ≥ 22/12/2026. | T-10C-01…04 |
+| `ensaios/comparacao.public.json` | `consistent: true`, `differences: []`, refs `rehearsal-1`/`rehearsal-2`. | T-10C-03 |
+| `cutover-ready.public.json` | Saída de `sealCutoverPackage` (`cutover_package@3`) para os ensaios sintéticos: `blocked`, com a lista do que falta, `integrity_sha256` `49ffc8c2…c4005`. | T-10D-01, T-10D-02 |
+
+- **T-10C-01** mesmo lote/versões nos dois ensaios; **T-10C-02** segundo é aceite com `execution_ref` próprio;
+  **T-10C-03** `compareIntegralRehearsals` sem divergência; **T-10C-04** restore + `validateRollbackProof` pré/pós passam.
+- **T-10D-01** o pacote público é exatamente a saída do selo para os ensaios sintéticos, sem edição à mão. Ele referencia
+  o ensaio de aceite, o manifesto final (`b…64`), as duas provas de volta do ensaio 2 e a janela, e fica `blocked`.
+- **T-10D-02** hash sintético não vira "pronto". O recibo de restore, carga, contagens ou aprovações cujo hash não sai do
+  próprio conteúdo é recusado; mesmo com esses recibos íntegros, o pacote continua `blocked`
+  (`operational_rehearsal_pending`) enquanto faltar medição, e `missing_evidence` nomeia cada uma. Adulterar qualquer
+  campo quebra o selo.
+- Os artefatos são **sintéticos e provam a maquinaria**, não a execução. O gate permanece `blocked` até as medições
+  abaixo serem feitas no evento.
+
+Para sair de `blocked`, o selo exige em `operational_evidence`, todas do mesmo escopo e com o hash do próprio conteúdo:
+
+| `missing_evidence` | O que a medição precisa trazer |
+|---|---|
+| `technical_rehearsal` | Primeiro ensaio integral: `execution_ref`, início e fim, `restore_seconds` e `post_open_seconds` maiores que zero. |
+| `acceptance_rehearsal` | Segundo ensaio, outra execução, iniciado depois do fim do primeiro; é o mesmo recibo citado pela prova `acceptance_rehearsal`. |
+| `measured_restore` | Bytes e hash da cópia, hash do arquivo restaurado igual, contagens esperadas e restauradas iguais; é o mesmo recibo da prova `restore`. |
+| `final_dry_run` | Ensaio seco depois do aceite, sem efeito externo, citando o `content_sha256` do pacote conferido. Mudou uma prova, ele deixa de valer. |
+
+Os quatro recibos são gravados por `cutover.sh` (comandos em `roteiro-corte.md`, "Gravação das medições"), que mede e
+recusa número digitado.
+
+O selo confere forma, coerência e vínculo; não sabe se alguém inventou os números. A autenticidade das medições é
+conferida pela junta no recibo privado, e a abertura segue bloqueada por fora do pacote.
+
+### FALTA — ensaio integral (não simulado)
+
+As seguintes evidências **ainda não foram executadas** e não são fabricadas neste repositório; cada uma é operação
+sobre o ambiente descartável e sobre o lote aprovado, fora de PR:
+
+1. **Duas execuções integrais** (primeira técnica, segunda de aceite) com recibos privados `restore`, `pre_open` e
+   `post_open` medidos de verdade — os JSONs acima são a FORMA sintética, não a medição.
+2. **Restore medido** com `scripts/restore-drill.sh` (ou o comando equivalente aprovado), registrando bytes, contagens
+   antes/depois e hash do artefato restaurado.
+3. **Dry-run final** `cutover.sh --dry-run` sobre o pacote exato aprovado, conferindo hashes e o recibo de prontidão.
+
+Enquanto esses três itens não existirem e forem registrados no recibo privado vinculado ao snapshot, o pacote público
+permanece `blocked` (`operational_rehearsal_pending`) e a junta/ordem do dono não podem abrir o corte.

@@ -196,6 +196,7 @@ test("despacho encerra intenção vencida ou fora de pending sem chamar a rede",
     const tx = {
       $queryRaw: async (sql: TemplateStringsArray) => {
         const query = sql.join("?");
+        if (query.includes("legacy_cutover_states")) return [];
         if (query.includes("SELECT DISTINCT")) return leaseGiven ? [] : [{ tenant_id: tenantId }];
         if (query.includes("RETURNING id")) {
           leaseGiven = true;
@@ -406,6 +407,7 @@ test("despacho não cria cobrança quando a validade termina durante a resoluç�
     const tx = {
       $queryRaw: async (sql: TemplateStringsArray) => {
         const query = sql.join("?");
+        if (query.includes("legacy_cutover_states")) return [];
         if (query.includes("SELECT DISTINCT")) return leaseGiven ? [] : [{ tenant_id: tenantId }];
         if (query.includes("RETURNING id")) {
           leaseGiven = true;

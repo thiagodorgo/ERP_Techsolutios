@@ -1,0 +1,25 @@
+# Primeira semana pós-abertura — M04-09
+
+Janela de cinco dias úteis e critérios de encerramento. Acompanhamento diário; o Financeiro do
+piloto exporta e importa diariamente enquanto houver resto e durante a janela de compensação do
+provedor.
+
+## Critérios de encerramento
+
+- Toda origem com destino declarado e toda diferença monetária encerrada em zero ou aceite por
+  área (contrato §14=B).
+- Nenhum título/entrada duplicado; nenhum repasse em dobro por obrigação (D11/Q16).
+- Cobrança antiga: quitação confirmada ou risco rastreado com reemissão vínculada pelo novo fluxo;
+  restos conciliados por obrigação, com extrato diário coberto.
+- Mídia indispensável resolvida; pendências aceitas permanecem visíveis e com prazo.
+- Fatos pós-abertura reentrados uma única vez, com vínculo original (pagamento, nota, webhook,
+  entrada) e reconciliação M14-11 verde.
+
+## Rotina diária
+
+`export` → `import` → conciliação por obrigação (pago antes e ainda não compensado incluído);
+intervalo já devido sem cobertura bloqueia; dia sem movimento exige export válido com contagem zero.
+
+Nenhuma etapa pós-abertura restaura ou substitui dados do ERP; nada de estorno/reemissão automática
+como forma de reentrada.
+```

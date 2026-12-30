@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { AuditLogRepository } from "../core-saas/repositories/audit-log.repository.js";
 import { legacyCloseoutAuditMetadata, LegacyCloseoutHttpError } from "./closeout.service.js";
+import { readMeasuredVersion } from "./reconciliation.repository.js";
 import type { LegacyCloseoutRepository } from "./closeout.repository.js";
 import type { LegacyCloseoutEvaluation, LegacyCloseoutReceipt } from "./closeout.types.js";
 import { LegacyImportIssueError, reconcileLegacyImportCounters } from "./legacy-import-issues.service.js";
@@ -28,6 +29,8 @@ async function assertReconciliationReady(
   });
   const byVersion = new Map<string, typeof rows>();
   for (const row of rows) {
+    // O fechamento da carga usa só a conciliação da carga; a remedição é da volta.
+    if (readMeasuredVersion(row.report_version).measurement > 0) continue;
     const list = byVersion.get(row.report_version) ?? [];
     list.push(row);
     byVersion.set(row.report_version, list);

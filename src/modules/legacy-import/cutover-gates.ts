@@ -115,6 +115,8 @@ function reconciliationCounts(
   if (!matchesCutoverIdentity(combined.identity, identity) || !combined.content) return;
   const { primary, m06 } = combined.content;
   const counts = publicReconciliationCounts(primary.counts.tables);
+  // Dinheiro e fiscal vêm da conciliação própria, recalculada aqui. A partição continua a da carga.
+  if (origins.reconciliation) collectReconciliation(identity, origins, evidence);
   evidence.gate_05 = { valid: true, material: [primary.integritySha256, m06.integritySha256] };
   return counts;
 }
@@ -241,7 +243,31 @@ function collectRehearsalEvidence(origins: CutoverOrigins): Partial<Record<Cutov
     if (snapshots.length && snapshots.every((snapshot) => snapshot === identity.snapshot_sha256)
       && manifests.every((manifest) => manifest === identity.manifest_sha256)) return sanitized;
   });
+  const { writeFreezeProbe, keyRotation, externalEffectsProbe, acceptanceRehearsal } = origins;
+  if (writeFreezeProbe) evidence.gate_01 = checkOrigin(identity, writeFreezeProbe, (probe) => {
+    const { started_at_utc, finished_at_utc, write_attempts, refused_attempts, content_before_sha256, content_after_sha256 } = probe;
+    if (!isUtcTimestamp(started_at_utc) || !isUtcTimestamp(finished_at_utc) || Date.parse(started_at_utc) >= Date.parse(finished_at_utc)
+      || !Number.isSafeInteger(write_attempts) || write_attempts < 1 || refused_attempts !== write_attempts
+      || !isSha256(content_before_sha256) || content_after_sha256 !== content_before_sha256) return;
+    return [started_at_utc, finished_at_utc, write_attempts, content_after_sha256];
+  });
+  if (keyRotation) evidence.gate_16 = checkOrigin(identity, keyRotation, (rotation) => {
+    const { old_key_refused, confirmed_at_utc, responsible_ref, first_rehearsal } = rotation;
+    if (old_key_refused !== true || !validOpaqueCode(responsible_ref) || !isUtcTimestamp(confirmed_at_utc)
+      || !isUtcTimestamp(first_rehearsal.started_at_utc) || Date.parse(confirmed_at_utc) >= Date.parse(first_rehearsal.started_at_utc)
+      || first_rehearsal.execution_ref !== acceptanceRehearsal?.content.first_rehearsal.execution_ref) return;
+    return [confirmed_at_utc, responsible_ref, first_rehearsal.started_at_utc];
+  });
+  if (externalEffectsProbe) evidence.gate_18 = checkOrigin(identity, externalEffectsProbe, (probe) => {
+    if (probe.status !== "passed" || !isSha256(probe.receipt_sha256)
+      || probe.execution_ref !== acceptanceRehearsal?.content.second_rehearsal.execution_ref) return;
+    return [probe.execution_ref, probe.receipt_sha256];
+  });
   return evidence;
+}
+
+function isSha256(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 }
 
 function collectIntakeEvidence(origins: CutoverOrigins): Partial<Record<CutoverGateId, GateEvidence>> {

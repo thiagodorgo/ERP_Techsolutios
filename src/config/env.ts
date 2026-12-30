@@ -261,6 +261,8 @@ export const envSchema = z.object({
   PORT: z.coerce.number().int().positive().default(3000),
   LOG_LEVEL: z.string().default("info"),
   LEGACY_M14_CUTOVER_DATE: z.string().trim().refine(isRealCivilDate, "Data civil inválida.").optional(),
+  // Volta depois da abertura: duração máxima de um trabalho em curso. Ausente = a captura fica pendente.
+  LEGACY_M14_ROLLBACK_MAX_WORK_SECONDS: z.coerce.number().int().min(60).max(86_400).optional(),
   // P-SAN-CORS (Ω-INFRA-3) — allowlist de origens (CSV). Vazio = permissivo (reflete a origem da
   // requisição) em dev/test; em PRODUÇÃO o gate abaixo exige allowlist explícita sem curinga.
   CORS_ORIGIN: z.string().trim().default(""),

@@ -79,3 +79,33 @@ test("na virada, só a porta exata da carga chega ao alvo, que confere lote, fas
     assert.equal(observed, result);
   }
 });
+
+test("a porta da carga, solta no HTTP, não cria lote novo no alvo em nenhuma fase da virada", async () => {
+  process.env.DATABASE_URL ??= "postgresql://unused:unused@127.0.0.1:1/unused";
+  const { createPrismaLegacyImportRunTarget } = await import("../src/modules/legacy-import/legacy-import-run-prisma.js");
+  const input = {
+    sourceSnapshot: identity.snapshot_sha256, extractorVersion: "v1", transformerVersion: "v2", dictionaryVersion: "v1",
+    scope: "full", yardSelection: { sourceSystem: "legacy", yardIds: ["1"] },
+  } as never;
+  for (const mode of ["PREPARING", "FROZEN_FOR_LOAD", "OPEN", "FROZEN_FOR_ROLLBACK"]) {
+    let writes = 0;
+    const target = createPrismaLegacyImportRunTarget({
+      async $transaction(work: (tx: unknown) => unknown) {
+        return work({
+          async $executeRaw() { return 1; },
+          async $queryRaw(query: TemplateStringsArray) {
+            if (query.join("").includes("legacy_cutover_admissions")) return [{ active: 0n }];
+            return [{
+              ...identity, import_batch_id: "batch", operational_mode: mode,
+              phase: mode === "OPEN" || mode === "FROZEN_FOR_ROLLBACK" ? "AFTER_OPEN" : "BEFORE_OPEN",
+              t0: mode === "PREPARING" ? null : "2027-01-01T00:00:00.000Z",
+            }];
+          },
+          legacyImportBatch: { async create() { writes++; throw new Error("reached_batch"); }, async findMany() { return []; } },
+        });
+      },
+    } as never, async () => approval);
+    await assert.rejects(target.repository.createBatchAndAcquireLease!("org", input), { reason: "cutover_in_progress" }, mode);
+    assert.equal(writes, 0, mode);
+  }
+});

@@ -2,12 +2,14 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import {
+  readMeasuredVersion,
   reconciliationDimensionResult,
+  remeasuredVersion,
   requireLegacyReconciliationDimensions,
   type LegacyBatchReconciliationRows,
   type LegacyReconciliationRepository,
 } from "./reconciliation.repository.js";
-import { LEGACY_RECONCILIATION_M04_VERSION, type PersistableLegacyReconciliationReport } from "./reconciliation.types.js";
+import { LEGACY_RECONCILIATION_M04_VERSION, type LegacyReconciliationReport, type PersistableLegacyReconciliationReport } from "./reconciliation.types.js";
 import { m04CheckpointOf } from "./importers/m04.import.js";
 import type { LegacyGeographyProjection } from "./importers/geographic.js";
 import { compareLegacyGeographicProjection, type PersistedGeographicState } from "./importers/geographic.import.js";
@@ -16,7 +18,8 @@ import { readM08Checkpoint } from "./legacy-import.types.js";
 
 /**
  * B-LEG-M05-08b — único corpo que persiste resultados de reconciliação (extraído do save para ser chamado dentro
- * de uma transação já aberta, E15/A15.1). O save existente delega a este gravador.
+ * de uma transação já aberta, E15/A15.1). O save existente delega a este gravador. `measurement` só é informado
+ * pela remedição, que grava linhas novas e nunca toca nas anteriores.
  */
 export async function saveLegacyReconciliationTx(
   tx: Prisma.TransactionClient,
@@ -24,8 +27,10 @@ export async function saveLegacyReconciliationTx(
   actorUserId: string | null,
   report: PersistableLegacyReconciliationReport,
   replaceIncompleteM04 = false,
+  measurement?: number,
 ): Promise<void> {
   const dimensions = requireLegacyReconciliationDimensions(report.version);
+  const reportVersion = measurement === undefined ? report.version : remeasuredVersion(report.version, measurement);
   await tx.$queryRaw(Prisma.sql`SELECT id FROM legacy_import_batches WHERE tenant_id = ${tenantId}::uuid AND id = ${report.batchId}::uuid FOR UPDATE`);
   const batch = await tx.legacyImportBatch.findFirst({
     where: { tenant_id: tenantId, id: report.batchId },
@@ -44,7 +49,7 @@ export async function saveLegacyReconciliationTx(
     where: {
       tenant_id: tenantId,
       import_batch_id: report.batchId,
-      report_version: report.version,
+      report_version: reportVersion,
       integrity_sha256: { not: report.integritySha256 },
     },
     select: { status: true },
@@ -64,14 +69,14 @@ export async function saveLegacyReconciliationTx(
         tenant_id_import_batch_id_report_version_dimension: {
           tenant_id: tenantId,
           import_batch_id: report.batchId,
-          report_version: report.version,
+          report_version: reportVersion,
           dimension,
         },
       },
       create: {
         tenant_id: tenantId,
         import_batch_id: report.batchId,
-        report_version: report.version,
+        report_version: reportVersion,
         dimension,
         ...result,
       },
@@ -95,6 +100,17 @@ export async function readReconciliationBatchTx(
     expectedVersions: checkpoint && typeof checkpoint === "object" && !Array.isArray(checkpoint)
       ? checkpoint.expectedReconciliationVersions : undefined,
   };
+}
+
+/** Remede o lote como versão nova, numerada depois da última. O chamador já segura a trava exclusiva da virada,
+ * então duas remedições não recebem o mesmo número. */
+export async function saveRemeasuredReconciliationTx(
+  tx: Prisma.TransactionClient, tenantId: string, actorUserId: string, report: LegacyReconciliationReport,
+): Promise<number> {
+  const { rows } = await readReconciliationBatchTx(tx, tenantId, report.batchId);
+  const measurement = 1 + Math.max(0, ...rows.map((row) => readMeasuredVersion(row.report_version).measurement));
+  await saveLegacyReconciliationTx(tx, tenantId, actorUserId, report, false, measurement);
+  return measurement;
 }
 
 export class PrismaLegacyReconciliationRepository implements LegacyReconciliationRepository {

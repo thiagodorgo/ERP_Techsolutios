@@ -6,9 +6,9 @@ import {
   type CutoverEventType,
   type CutoverPhase,
 } from "./cutover-events.js";
-import { legacyReconciliationIntegrity } from "./reconciliation.engine.js";
+import { legacyReconciliationIntegrity, reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import { getLegacyReconciliationDimensions } from "./reconciliation.repository.js";
-import type { LegacyReconciliationReport } from "./reconciliation.types.js";
+import type { LegacyReconciliationReport, LegacyReconciliationSnapshot } from "./reconciliation.types.js";
 
 export type RollbackScope = {
   readonly tenantId: string;
@@ -358,6 +358,8 @@ export type AfterOpenRollbackPorts = {
   readFacts(t0: string): Promise<readonly AfterOpenFact[]>;
   verifyReentry(fact: ReentryDecision, destinationRef: string): Promise<boolean>;
   readReconciliation(capture: RollbackCapture): Promise<AfterOpenReconciliation | undefined>;
+  /** Mede a organização agora. Sem esta fonte a remedição fica recusada. */
+  measureReconciliation?(capture: RollbackCapture): Promise<LegacyReconciliationSnapshot | undefined>;
   freezeWrites(): Promise<void>;
   append(
     writes: readonly AfterOpenWrite[], capture?: RollbackCapture, reconciliation?: RollbackReconciliation,
@@ -438,6 +440,29 @@ export async function prepareAfterOpenCapture(
   const capture = planAfterOpenCapture(scope, t0, await ports.readFacts(t0));
   await assertAfterOpenApprovals(ports, capture.financeRequired);
   return capture;
+}
+
+/** Remedir só cabe depois do congelamento e do destino de todos os fatos, com as alçadas ainda vivas:
+ * a conciliação da carga é anterior à abertura e nunca serviria para concluir. */
+export async function measureAfterOpenReconciliation(
+  ports: Pick<AfterOpenRollbackPorts, "state" | "events" | "revalidateApprovals" | "measureReconciliation">,
+  scope: RollbackScope,
+): Promise<LegacyReconciliationReport> {
+  const { state, events } = ports;
+  if (state?.phase !== "AFTER_OPEN" || state.mode !== "FROZEN_FOR_ROLLBACK") throw new LegacyRollbackConflict("cutover_not_frozen");
+  if (state.batchId !== scope.importBatchId) throw new LegacyRollbackConflict("legacy_rollback_batch_conflict");
+  const stored = readStoredAfterOpenCapture(scope, events);
+  const current = foldRollbackState("AFTER_OPEN", events, stored?.capture,
+    readStoredAfterOpenReconciliation(scope, stored?.capture, events));
+  if (!stored || current.confirmed !== current.captured ||
+      (current.status !== "EVENTS_CAPTURED" && current.status !== "REENTRY_CONFIRMED")) {
+    throw new LegacyRollbackConflict("legacy_rollback_invalid_transition");
+  }
+  await assertAfterOpenApprovals(ports, stored.financeRequired);
+  const snapshot = await ports.measureReconciliation?.(stored.capture);
+  if (!snapshot) throw new LegacyRollbackConflict("legacy_rollback_reconciliation_pending");
+  if (snapshot.batchId !== scope.importBatchId) throw new LegacyRollbackConflict("legacy_rollback_batch_conflict");
+  return reconcileLegacySnapshot(snapshot);
 }
 
 export async function prepareAfterOpenFinalization(

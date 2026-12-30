@@ -171,6 +171,13 @@ const PlatformCloudBillingPage = lazy(() =>
   })),
 );
 
+// B-LEG-M14-11 (T5) — console de acompanhamento da volta (`/platform/legacy-cutover`).
+const LegacyCutoverPage = lazy(() =>
+  import("./modules/platform/legacy-cutover/pages/LegacyCutoverPage").then((m) => ({
+    default: m.LegacyCutoverPage,
+  })),
+);
+
 // B-ASS-10c-OPERACAO — a tela de operação da cobrança das organizações (`/platform/billing`).
 const TenantVehicleCollectionPage = lazy(() =>
   import("./modules/platform/billing-operations/pages/VehicleCollectionPage").then((module) => ({ default: module.TenantVehicleCollectionPage })),
@@ -423,6 +430,15 @@ export function App() {
                   <PermissionGuard permissions={["platform:billing:read"]}>
                     <PlatformCloudBillingPage />
                   </PermissionGuard>
+                </PermissionGuard>
+              }
+            />
+            {/* B-LEG-M14-11 (T5) — o acompanhamento da volta: leitura exige `legacy_import:read` (o servidor confere de novo). */}
+            <Route
+              path="/platform/legacy-cutover"
+              element={
+                <PermissionGuard permissions={["legacy_import:read"]}>
+                  <LegacyCutoverPage />
                 </PermissionGuard>
               }
             />

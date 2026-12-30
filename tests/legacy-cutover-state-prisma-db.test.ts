@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { countDatabaseWrites } from "../scripts/legacy-import/operational-evidence.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { setTenantRlsContext, withTenantRls } from "../src/database/rls.js";
 import { prismaCutoverStateRepository, runPrismaCutoverDryRun } from "../src/modules/legacy-import/cutover-state-prisma.repository.js";
@@ -104,7 +105,10 @@ test("T-10B-EST-DB: caller transaction reads its evidence, scopes it to its tena
           assert.equal(combined?.content?.primary.counts.tables[0]?.sourceCount, 1);
           assert.equal(combined?.content?.m06.counts.tables[0]?.sourceCount, 2);
         }
+        const writes = await countDatabaseWrites(tx);
+        assert.ok(writes > 0, "a contagem enxerga as gravações desta transação");
         const dry = await runPrismaCutoverDryRun(request);
+        assert.equal(await countDatabaseWrites(tx), writes, "o ensaio seco não grava");
         assert.equal(dry.status, "blocked");
         assert.equal(dry.reason, "write_lock_missing");
         assert.equal(dry.report.status, "blocked");
