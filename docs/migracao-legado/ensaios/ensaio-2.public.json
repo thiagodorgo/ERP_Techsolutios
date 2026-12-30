@@ -24,17 +24,21 @@
     "MONEY_UNEXPLAINED": "0",
     "FIS_STATUS_UNKNOWN": "0"
   },
+  "integrity_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
   "restore": {
     "status": "passed",
     "restored_rows": "89"
   },
   "rollback_pre_open": {
+    "organization_ref": "organization-synthetic",
+    "batch_ref": "batch-synthetic",
+    "snapshot_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "approved_head": "cccccccccccccccccccccccccccccccccccccccc",
+    "contract_version": "cutover_contract@1",
+    "transformer_version": "transformers@12",
     "mode": "pre_open",
     "status": "passed",
-    "snapshot_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "approved_head": "cccccccccccccccccccccccccccccccccccccccc",
-    "contract_version": "cutover_contract@1",
-    "batch_ref": "batch-synthetic",
     "started_at": "2026-12-29T12:00:00.000Z",
     "finished_at": "2026-12-29T12:02:00.000Z",
     "source_frozen": true,
@@ -45,15 +49,18 @@
     "money_duplicates": "0",
     "fiscal_duplicates": "0",
     "business_data_loss": "0",
-    "integrity_sha256": "f4ceef3d56579e5eaf81a24198f7078cf32292167aed9b5413c38de5bd006c69"
+    "integrity_sha256": "64d830a54762b019e22053a57a641179dc5e9784004371b63bf27ae0da8202ab"
   },
   "rollback_post_open": {
-    "mode": "post_open",
-    "status": "passed",
+    "organization_ref": "organization-synthetic",
+    "batch_ref": "batch-synthetic",
     "snapshot_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "approved_head": "cccccccccccccccccccccccccccccccccccccccc",
     "contract_version": "cutover_contract@1",
-    "batch_ref": "batch-synthetic",
+    "transformer_version": "transformers@12",
+    "mode": "post_open",
+    "status": "passed",
     "started_at": "2026-12-29T12:00:00.000Z",
     "finished_at": "2026-12-29T12:02:00.000Z",
     "source_frozen": true,
@@ -64,8 +71,9 @@
     "money_duplicates": "0",
     "fiscal_duplicates": "0",
     "business_data_loss": "0",
-    "integrity_sha256": "699ffd638b219ba88592f6671cab9145b8646b5c01963e1e21636648c6ac5291"
+    "integrity_sha256": "f3228ea55a7f7a1c18db5d1090cc69f3f94e7d3947db7cf3cef2f38884e9ce57"
   },
+  "window_ms": 5400000,
   "external_effects": 0,
   "acceptance_at_utc": "2026-12-29T14:00:00.000Z"
 }

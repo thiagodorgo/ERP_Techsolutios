@@ -63,8 +63,19 @@ test("T-10C-04: restore e as duas provas de rollback passam nos dois ensaios", (
   }
 });
 
-// T-10D-01 — o pacote selado verifica, e a adulteração de qualquer hash bloqueia a abertura.
-test("T-10D-01: o pacote verifica íntegro e divergência de hash bloqueia", () => {
+// T-10D-01 — o pacote selado referencia o segundo ensaio, o manifesto final e as duas provas M14-11.
+test("T-10D-01: o pacote referencia o ensaio de aceite, o manifesto e as duas provas de volta", () => {
+  assert.equal(cutoverReady.status, "ready");
+  assert.deepEqual(cutoverReady.blocker_codes, []);
+  assert.equal(cutoverReady.acceptance_rehearsal_sha256, essay2.integrity_sha256);
+  assert.equal(cutoverReady.final_manifest_sha256, essay2.manifest_sha256);
+  assert.equal(cutoverReady.rollback.pre_open, essay2.rollback_pre_open.integrity_sha256);
+  assert.equal(cutoverReady.rollback.post_open, essay2.rollback_post_open.integrity_sha256);
+  assert.equal(cutoverReady.window_ms, essay2.window_ms);
+});
+
+// T-10D-02 — o pacote selado verifica, e a adulteração de qualquer hash bloqueia a abertura.
+test("T-10D-02: o pacote verifica íntegro e divergência de hash bloqueia", () => {
   assert.equal(verifyCutoverPackage(cutoverReady).status, "ready");
 
   // Reconstitui uma cópia mutável (o artefato em disco é só leitura para o teste).
