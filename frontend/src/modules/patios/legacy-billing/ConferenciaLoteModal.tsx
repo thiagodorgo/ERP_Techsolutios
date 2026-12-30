@@ -138,10 +138,10 @@ export function ConferenciaLoteModal({ preview, onClose }: Props) {
             <Checkbox label="Conferi a lista" name="batch_acknowledged" checked={acknowledged}
               disabled={submitting || count === 0} onChange={(event) => setAcknowledgedData(event.target.checked ? data : null)} />
             <div className="conferencia-lote__acoes">
-              <button className="pat-btn" type="button" onClick={onClose} disabled={submitting}>Cancelar</button>
-              <button className="pat-btn pat-btn--primary" type="button" onClick={() => void confirm()} disabled={submitting || !acknowledged || count === 0}>
+              <Button variant="secondary" type="button" onClick={onClose} disabled={submitting}>Cancelar</Button>
+              <Button type="button" onClick={() => void confirm()} disabled={submitting || !acknowledged || count === 0}>
                 {submitting ? "Confirmando…" : confirmLabel}
-              </button>
+              </Button>
             </div>
           </footer>
         </div>
