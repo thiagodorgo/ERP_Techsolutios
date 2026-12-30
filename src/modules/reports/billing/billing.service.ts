@@ -6,7 +6,7 @@ import { RlsUserAccessScopeRepository } from "../../core-saas/repositories/user-
 import { ExportJobStore, ImmediateExportExecutor, type ExportExecutor } from "../report.export-jobs.js";
 import { SYNC_EXPORT_LIMIT } from "../report.service.js";
 import { ReportError, type ReportExportFormat } from "../report.types.js";
-import { canReadBillingReport } from "./billing.access.js";
+import { assertBillingReportRole } from "./billing.access.js";
 import { buildBillingExport } from "./billing.export.js";
 import { buildBillingReport } from "./billing.report.js";
 import { PrismaBillingSource } from "./billing.repository.js";
@@ -17,11 +17,6 @@ type MonthlyQuery = Extract<BillingReportQuery, { view: "monthly_dailies" }>;
 type BillingActor = { tenantId: string; userId: string; roles?: readonly string[]; permissions?: readonly string[] };
 type BillingSeries = readonly { competence: string; total: string }[];
 
-function assertBillingReportAccess(actor: BillingActor): void {
-  if (!canReadBillingReport(actor.roles)) {
-    throw new ReportError(403, "FORBIDDEN", "role_required", "Perfil sem acesso ao relatório de Faturamento.");
-  }
-}
 
 export interface BillingSource {
   list(tenantId: string, scope: EffectiveUserAccessScope, query: BillingReportQuery): Promise<readonly BillingRow[]>;
@@ -44,7 +39,7 @@ export class BillingReportService {
   ) {}
 
   async list(actor: BillingActor, query: BillingReportQuery, pagination?: { limit: number; offset: number }) {
-    assertBillingReportAccess(actor);
+    assertBillingReportRole(actor.roles);
     const printIdentity = query.view === "vehicles"
       ? actor.permissions?.includes("parties:read_personal") ? "full" : "masked"
       : undefined;
@@ -95,7 +90,7 @@ export class BillingReportService {
   }
 
   async requestExport(actor: BillingActor, query: BillingReportQuery, format: ReportExportFormat) {
-    assertBillingReportAccess(actor);
+    assertBillingReportRole(actor.roles);
     const scope = await resolveEffectiveActorAccessScope(this.scopes, actor);
     const report = await this.readReport(actor, query, scope);
     const build = async () => {
@@ -133,7 +128,7 @@ export class BillingReportService {
     if (!job || job.scopeKey !== billingScopeKey(await resolveEffectiveActorAccessScope(this.scopes, actor))) throw new ReportError(404, "REPORT_EXPORT_NOT_FOUND", "export_not_found", "A exportação não foi encontrada.");
     // O autor precisa regenerar jobs antigos sem visão.
     if (job.view === undefined) throw new ReportError(404, "REPORT_EXPORT_NOT_FOUND", "export_not_found", "A exportação não foi encontrada.");
-    assertBillingReportAccess(actor);
+    assertBillingReportRole(actor.roles);
     if (job.status === "failed") throw billingUnavailable();
     return job.status === "ready" && job.file ? { status: 200, file: job.file } : { status: 202, jobId };
   }
