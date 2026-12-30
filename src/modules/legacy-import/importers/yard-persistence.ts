@@ -156,7 +156,7 @@ async function persistLegacyYards(
     const { sourceTable, sourceKey } = decision;
     // Uma espera pode ter sido completada desde a passagem anterior do lote.
     if (decision.kind === "hold_missing_criteria") {
-      const plan = await decideLegacyYardRow(tx, { ...input, tenantId, decision }, true);
+      const plan = await decideLegacyYardRow(tx, { ...input, tenantId, actorUserId, decision }, true);
       if (plan.kind === "hold") await persistYardHold(tx, tenantId, input, decision, { reuseArchivedOrigin: true });
       destinations.set(sourceKey, plan.kind === "existing" ? plan.yardId : null);
       continue;
@@ -184,7 +184,7 @@ async function previewLegacyYards(
   const destinations = new Map<string, string | null>();
   const linksByAccount = new Map<string, Array<{ id: string; branch_id: string; name: string }>>();
   for (const decision of projectYardCreation(input)) {
-    const plan = await decideLegacyYardRow(tx, { ...input, decision, tenantId }, false);
+    const plan = await decideLegacyYardRow(tx, { ...input, decision, tenantId, actorUserId: input.actorUserId }, false);
     const { sourceKey, sourceTable } = decision;
     if (plan.kind === "existing") {
       destinations.set(sourceKey, plan.yardId);
