@@ -249,12 +249,27 @@ class DriftWorkOrderLocalStore implements WorkOrderLocalStore {
   // Maintenance
   // ---------------------------------------------------------------------------
 
+  // Mesmo predicado de WorkOrderEvidence.hasPendingPhoto. A checagem fica
+  // dentro da escrita para preservar a referência até quando a OS perdeu o ID.
+  static const _pendingPhoto =
+      'SELECT 1 FROM work_order_evidence WHERE work_order_local_id = ? '
+      'AND local_blob_ref IS NOT NULL '
+      "AND upload_status IN ('pending', 'failed', 'conflict') "
+      "AND (upload_error_code IS NULL OR upload_error_code != 'LOCAL_BLOB_MISSING') "
+      'LIMIT 1';
+
   /// B-SAN3-13 — uma OS e as filhas dela, numa transação: evidência, linha do tempo e materiais do prestador
   /// (`work_order_materials`, R2-6) pela `work_order_local_id`, e a linha. Molde do `clearAll`, por linha.
   @override
   Future<void> deleteWorkOrder(String localId) async {
     final id = [Variable<String>(localId)];
     await _db.transaction(() async {
+      if (await _db
+              .customSelect(_pendingPhoto, variables: id)
+              .getSingleOrNull() !=
+          null) {
+        return;
+      }
       await _db.customUpdate(
         'DELETE FROM work_order_evidence WHERE work_order_local_id = ?',
         variables: id,
@@ -286,8 +301,9 @@ class DriftWorkOrderLocalStore implements WorkOrderLocalStore {
         'DELETE FROM work_orders WHERE local_id = ? '
         "AND sync_status != 'pending' "
         'AND NOT EXISTS (SELECT 1 FROM work_order_materials '
-        "WHERE work_order_local_id = ? AND sync_status != 'synced')",
-        variables: [...id, ...id],
+        "WHERE work_order_local_id = ? AND sync_status != 'synced') "
+        'AND NOT EXISTS ($_pendingPhoto)',
+        variables: [...id, ...id, ...id],
       );
       if (deleted != 1) return false;
       await _db.customUpdate(

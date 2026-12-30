@@ -519,6 +519,14 @@ class WorkOrderEvidence {
   final String? uploadErrorCode;
   final String? localBlobRef;
 
+  /// Uma referência local ainda necessária para enviar a foto retém a OS.
+  bool get hasPendingPhoto =>
+      localBlobRef != null &&
+      uploadErrorCode != 'LOCAL_BLOB_MISSING' &&
+      (uploadStatus == SyncStatus.pending ||
+          uploadStatus == SyncStatus.failed ||
+          uploadStatus == SyncStatus.conflict);
+
   WorkOrderEvidence copyWith({
     String? localId,
     String? serverId,

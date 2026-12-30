@@ -140,12 +140,6 @@ const _pendingActionStatuses = <SyncStatus>{
   SyncStatus.conflict,
 };
 
-const _blobStillOnDeviceUploadStatuses = <SyncStatus>{
-  SyncStatus.pending,
-  SyncStatus.failed,
-  SyncStatus.conflict,
-};
-
 class WorkOrderRepository extends ChangeNotifier {
   WorkOrderRepository({
     required BootstrapSession session,
@@ -417,7 +411,7 @@ class WorkOrderRepository extends ChangeNotifier {
       final row = await _reloadRow(localId);
       if (row == null) continue;
       final actions = await _syncQueue.actionsForTenant(tenantId);
-      // Ciclo 2 (C2-01, RQ-1): a fabricada sai incondicional (regra de fabricação, C2-04 mantido); a reconciliada
+      // A semente sem foto pendente sai pela regra de fabricação; a reconciliada
       // passa por duas portas — o gancho (ramos 1-5) e o predicado do próprio DELETE (linha e material), atômico.
       // `false` do store não é erro: a linha fica, com o selo, até o próximo pull.
       if (_isFabricated(row, actions)) {
@@ -572,11 +566,7 @@ class WorkOrderRepository extends ChangeNotifier {
     // Ramo 3 — blob de evidência ainda no aparelho e não enviado. Blob ausente (`LOCAL_BLOB_MISSING`) não tem o que
     // perder; evidência sem blob com o metadado já enviado também não.
     for (final evidence in await _localStore.loadEvidence(row.localId)) {
-      if (evidence.localBlobRef != null &&
-          _blobStillOnDeviceUploadStatuses.contains(evidence.uploadStatus) &&
-          evidence.uploadErrorCode != 'LOCAL_BLOB_MISSING') {
-        return true;
-      }
+      if (evidence.hasPendingPhoto) return true;
     }
     // Ramos 4 e 5 — vistoria e materiais do prestador (tabelas de outros módulos, pelo gancho do provider).
     final external = _hasExternalPendingWork;
