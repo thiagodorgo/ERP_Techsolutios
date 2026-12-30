@@ -41,11 +41,11 @@ export function DispatchReassignForm({
       <DispatchLookup kind="operator" dispatchTarget context={context} allowed={canReadUsers} label="Novo operador" selected={operator} onSelect={setOperator} exclude={currentOperatorUserId} />
       <label className="ui-field">
         <span>Motivo</span>
-        <textarea rows={2} value={reason} onChange={(event) => setReason(event.target.value)} />
+        <textarea className="ui-input" rows={2} value={reason} onChange={(event) => setReason(event.target.value)} />
       </label>
       <label className="ui-field dispatch-action-fields__wide">
         <span>Observação</span>
-        <textarea rows={2} value={observation} onChange={(event) => setObservation(event.target.value)} />
+        <textarea className="ui-input" rows={2} value={observation} onChange={(event) => setObservation(event.target.value)} />
       </label>
     </DispatchActionDialog>
   );

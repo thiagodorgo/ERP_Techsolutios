@@ -5,7 +5,7 @@ import { listUserOptions } from "../../../users/users.service";
 import { listWorkOrdersFromApi } from "../../../work-orders/work-orders.service";
 import type { DispatchesApiContext } from "../dispatches.types";
 
-export type DispatchOption = { readonly id: string; readonly label: string };
+export type DispatchOption = { readonly id: string; readonly label: string; readonly description?: string };
 type LookupResult = {
   readonly status: "ready" | "denied" | "error";
   readonly options?: readonly DispatchOption[];
@@ -18,7 +18,11 @@ async function findWorkOrders(context: DispatchesApiContext, term: string): Prom
   if (result.source !== "api") return { status: "error" };
   return {
     status: "ready",
-    options: result.items.map((item) => ({ id: item.id, label: [item.code, item.title].filter(Boolean).join(" · ") })),
+    options: result.items.map((item) => ({
+      id: item.id,
+      label: item.code || item.title,
+      ...(item.code ? { description: item.title } : {}),
+    })),
     truncated: result.pagination.total > result.items.length,
   };
 }
@@ -97,9 +101,14 @@ export function DispatchLookup({
           onChange={(event) => onSelect(options.find((item) => item.id === event.target.value) ?? null)}
         >
           <option value="">Selecione um resultado</option>
-          {options.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+          {options.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.description && selected?.id !== item.id ? `${item.label} · ${item.description}` : item.label}
+            </option>
+          ))}
         </Select>
       ) : null}
+      {result?.status === "ready" && selected?.description ? <p>{selected.description}</p> : null}
       {term && !result ? <p role="status">Buscando…</p> : null}
       {result?.status === "denied" ? <p role="alert">{denied}</p> : null}
       {result?.status === "ready" && options.length === 0 ? <p role="status">Nenhum resultado encontrado.</p> : null}

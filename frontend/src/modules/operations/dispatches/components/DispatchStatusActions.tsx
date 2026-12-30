@@ -51,12 +51,12 @@ export function DispatchStatusActions({
       </Select>
       <label className="ui-field">
         <span>Observação</span>
-        <textarea rows={2} value={observation} onChange={(event) => setObservation(event.target.value)} />
+        <textarea className="ui-input" rows={2} value={observation} onChange={(event) => setObservation(event.target.value)} />
       </label>
       {cancelled ? (
         <label className="ui-field dispatch-action-fields__wide">
           <span>Motivo do cancelamento</span>
-          <textarea rows={2} value={reason} onChange={(event) => setReason(event.target.value)} />
+          <textarea className="ui-input" rows={2} value={reason} onChange={(event) => setReason(event.target.value)} />
         </label>
       ) : null}
     </DispatchActionDialog>

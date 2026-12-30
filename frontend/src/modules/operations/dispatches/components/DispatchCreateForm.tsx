@@ -43,7 +43,7 @@ export function DispatchCreateForm({
       </Select>
       <label className="ui-field dispatch-action-fields__wide">
         <span>Observação</span>
-        <textarea rows={2} value={observation} onChange={(event) => setObservation(event.target.value)} />
+        <textarea className="ui-input" rows={2} value={observation} onChange={(event) => setObservation(event.target.value)} />
       </label>
     </DispatchActionDialog>
   );
