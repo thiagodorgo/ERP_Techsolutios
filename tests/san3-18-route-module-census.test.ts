@@ -218,3 +218,31 @@ test("P5 (R-A4) — todo endpoint de entrada do menu é NÚCLEO/PLATAFORMA ou te
   assert.deepEqual(violacoes, []);
   assert.deepEqual(naoMontados, [], "relatedEndpoints que não existe nas montagens");
 });
+
+test("P2 · os atos da volta e o recebimento de compras recusam papéis de campo", async (t) => {
+  const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
+  const tenant = core.createTenant({ name: "Organização de ensaio", modules: ["work_orders", "vehicles"] });
+  const server: Server = app.listen(0, "127.0.0.1");
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const id = "0b9f6a2e-1c3d-4e5f-8a7b-9c0d1e2f3a4b";
+  const paths = rotas.filter((route) => route.startsWith("POST /api/v1/legacy-import/batches/:batchId/rollback/") ||
+    route === "POST /api/v1/purchase-orders/:purchaseOrderId/receive");
+  assert.equal(paths.length, 11);
+  for (const role of ["field_technician", "technician"] as const) {
+    const user = core.createUser({ tenantId: tenant.id, name: role, email: role + "@example.invalid", roles: [role] });
+    for (const key of paths) {
+      const path = preencherParametros(key.slice(5), () => id);
+      const response = await fetch("http://127.0.0.1:" + (server.address() as AddressInfo).port + path, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": user.id,
+          "x-role": role, "x-permissions": ROLE_PERMISSIONS[role].join(",") },
+        body: JSON.stringify(key.endsWith("/approvals") ? { kind: "finance" } : {}),
+      });
+      const body = await response.json();
+      assert.ok(response.status === 401 || response.status === 403, key + " · " + role + " · " + JSON.stringify(body));
+      assert.notEqual(body.error?.reason, "module_not_enabled", key);
+      assert.notEqual(body.error?.reason, "route_module_unclassified", key);
+    }
+  }
+});
