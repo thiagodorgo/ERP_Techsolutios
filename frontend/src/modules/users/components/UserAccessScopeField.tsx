@@ -91,8 +91,8 @@ export function UserAccessScopeField({
     const selected = value.filter((entry) => entry.scopeType === type);
     const options = list?.items ?? [];
     const hiddenCount = selected.filter((entry) => !options.some((option) => option.id === entry.resourceId)).length;
-    const sectionIsEditable = wholeCompany || type === "YARD" || (!initialAccess && type !== "YARD_GROUP");
-    const permittedIds = type === "YARD_GROUP" ? undefined : assignableScopeIds?.[type];
+    const sectionIsEditable = wholeCompany || type === "YARD" || !initialAccess;
+    const permittedIds = assignableScopeIds?.[type];
     const mayChange = (id: string) => sectionIsEditable && (
       wholeCompany || (permittedIds ? permittedIds.includes(id) : type === "YARD")
     );
