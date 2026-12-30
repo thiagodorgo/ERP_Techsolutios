@@ -186,7 +186,7 @@ export function ReleaseChecksCard({ release, failed, status }: { readonly releas
   if (failed) body = <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Não foi possível consultar a liberação agora.</p>;
   else if (release === undefined) body = <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Carregando…</p>;
   else if (release === null) body = <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>{noReleaseText(status)}</p>;
-  else if (release.checks.length === 0) body = <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>A liberação está aberta e o servidor não devolveu nenhuma conferência.</p>;
+  else if (release.checks.length === 0) body = <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>A liberação está aberta e o sistema ainda não apresentou as conferências.</p>;
   else {
     body = (
       <ul style={{ margin: 0, paddingLeft: 0, listStyle: "none", display: "grid", gap: 6 }}>

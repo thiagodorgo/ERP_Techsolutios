@@ -120,7 +120,7 @@ export type FinanceiroViewModel = {
   readonly onDeleteTitle: (title: FinancialTitle) => void;
 };
 
-const card = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14, padding: 16 } as const;
+const card = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14, padding: "var(--financeiro-espaco-cartao, var(--space-16))" } as const;
 const cardTitle = { fontSize: 14, fontWeight: 800, color: "var(--text-strong)", marginBottom: 2 } as const;
 const cardSub = { fontSize: 11.5, color: "var(--tela-texto-4)", marginBottom: 12 } as const;
 const MONTH_SHORT = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
@@ -376,7 +376,7 @@ export function FinanceiroViewA({
             iconBg="var(--tela-info-fundo)"
             value={pendingCount ?? "Indisponível"}
             label="A conciliar"
-            hint={pendingAgg && pendingCount !== null ? `${formatBRL(pendingAgg.items[0].inflow)} a entrar · ${formatBRL(pendingAgg.items[0].outflow)} a sair` : "o servidor não respondeu a contagem"}
+            hint={pendingAgg && pendingCount !== null ? `${formatBRL(pendingAgg.items[0].inflow)} a entrar · ${formatBRL(pendingAgg.items[0].outflow)} a sair` : "contagem indisponível"}
             pressed={isPressed("conc", "conc:pendente")}
             onClick={readReconciliation ? () => go({ tab: "conc", target: "conc:pendente", accountId: null }) : undefined}
             ariaLabel={`A conciliar: ${pendingCount === null ? "contagem indisponível" : plural(pendingCount, "lançamento", "lançamentos")} — ver a conciliação`}
@@ -388,10 +388,10 @@ export function FinanceiroViewA({
   );
 
   const faixa = model.summaryLoading || !readStatement || !readReconciliation ? null : (
-    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.25fr) minmax(0, 1fr)", gap: 16, marginBottom: 16 }}>
+    <div className="financeiro-resumo">
       <div style={card}>
         <div style={cardTitle}>Entradas × saídas · 6 meses</div>
-        <div style={cardSub}>Resumo do servidor. Clique no mês para ver o extrato daquele mês.</div>
+        <div style={cardSub}>Clique no mês para abrir o extrato.</div>
         <TrendChart
           type="bar"
           height={130}
@@ -405,7 +405,7 @@ export function FinanceiroViewA({
           ]}
         />
         {summary.cashFlow.length > 0 ? (
-          <div role="group" aria-label="Meses do fluxo de caixa" style={{ display: "flex", gap: 4, marginTop: 6 }}>
+          <div role="group" aria-label="Meses do fluxo de caixa" className="financeiro-resumo__meses">
             {summary.cashFlow.map((point) => {
               const target = `mes:${point.competencia}`;
               return (
@@ -427,7 +427,7 @@ export function FinanceiroViewA({
       </div>
       <div style={card}>
         <div style={cardTitle}>Conciliação por conta</div>
-        <div style={cardSub}>Lançamentos a conciliar em cada conta (contagem do servidor).</div>
+        <div style={cardSub}>Lançamentos que ainda precisam de conciliação.</div>
         {!access.readAccounts ? (
           <p style={{ fontSize: 12.5, color: "var(--tela-texto-3)" }}>Seu perfil não inclui as contas desta organização.</p>
         ) : activeAccounts.length === 0 ? (
@@ -465,7 +465,7 @@ export function FinanceiroViewA({
   const meios = model.summaryLoading || !readStatement ? null : (
     <div style={{ ...card, marginBottom: 16 }}>
       <div style={cardTitle}>{`Liquidado por meio de pagamento${competencia ? ` · ${monthName(competencia)}` : ""}`}</div>
-      <div style={cardSub}>Resumo do servidor. Clique num meio para ver o extrato filtrado por ele.</div>
+      <div style={cardSub}>Clique em um meio de pagamento para filtrar o extrato.</div>
       <PaymentMethodSettlementBlocks
         settled={summary.settledByPaymentMethod}
         activeMethod={meioAtivo}
@@ -829,7 +829,7 @@ export function FinanceiroViewA({
   }
 
   return (
-    <div data-aparencia="A" style={{ color: "var(--text-strong)" }}>
+    <div data-aparencia="A" className="financeiro-painel-a" style={{ color: "var(--text-strong)" }}>
       {header}
       {model.stale ? <StaleDataBanner lastUpdatedAt={model.lastUpdatedAt} onRetry={model.onRetry} /> : null}
       {access.readAccounts && accountsReady && activeAccounts.length === 0 && state.tab !== "ext" ? (
@@ -894,8 +894,8 @@ export function TitlesTable({
   const columns: DenseColumn<FinancialTitle>[] = [
     {
       key: "doc",
-      header: "DOCUMENTO",
-      width: "18%",
+      header: "Documento",
+      width: "var(--financeiro-col-documento, 18%)",
       render: (t) => {
         const document = t.document ?? <span className="pat-cell-muted">sem documento</span>;
         if (receivable !== null) return document;
@@ -914,7 +914,7 @@ export function TitlesTable({
     },
     {
       key: "party",
-      header: receivable === null ? "CLIENTE OU FORNECEDOR" : receivable ? "CLIENTE" : "FORNECEDOR",
+      header: receivable === null ? "Cliente ou fornecedor" : receivable ? "Cliente" : "Fornecedor",
       // B-LEG-M04-10 — a origem do título na MESMA linha, depois do nome (texto inline; a célula corta com reticências).
       render: (t) => {
         const origin = getTitleSourceLabel(t.sourceType);
@@ -928,31 +928,31 @@ export function TitlesTable({
     },
     {
       key: "due",
-      header: "VENCIMENTO",
-      width: "16%",
+      header: "Vencimento",
+      width: "var(--financeiro-col-data, 16%)",
       render: (t) => {
         const days = daysUntil(t.dueDate);
         const tag = days < 0 ? { text: `vencido · ${-days} d`, color: "var(--tela-perigo)" } : days === 0 ? { text: "hoje", color: "var(--tela-aviso)" } : { text: `em ${days} d`, color: "var(--tela-texto-3)" };
         return (
           <>
-            {formatDueDate(t.dueDate)} <span style={{ fontSize: 10.5, fontWeight: 800, color: tag.color, marginLeft: 6 }}>{tag.text}</span>
+            {formatDueDate(t.dueDate)} <span className="financeiro-prazo" style={{ fontSize: 10.5, fontWeight: 800, color: tag.color, marginLeft: 6 }}>{tag.text}</span>
           </>
         );
       },
     },
-    { key: "amount", header: "VALOR", width: "12%", align: "right", tabular: true, render: (t) => formatBRL(t.amount) },
+    { key: "amount", header: "VALOR", width: "var(--financeiro-col-valor, 12%)", align: "right", tabular: true, render: (t) => formatBRL(t.amount) },
     {
       key: "open",
       header: "SALDO EM ABERTO",
-      width: "13%",
+      width: "var(--financeiro-col-valor, 13%)",
       align: "right",
       tabular: true,
       render: (t) => <b style={{ color: (receivable ?? t.direction === "receivable") ? "var(--tela-ok-marca)" : "var(--tela-perigo)" }}>{formatBRL(titleOpenBalance(t))}</b>,
     },
     {
       key: "status",
-      header: "SITUAÇÃO",
-      width: "13%",
+      header: "Situação",
+      width: "var(--financeiro-col-situacao, 13%)",
       render: (t) => {
         const tone = t.overdue ? { bg: "var(--tela-perigo-fundo)", color: "var(--tela-perigo-marca)" } : getTitleStatusTone(t.status);
         return <StatusPill sm label={t.overdue ? "Vencido" : getTitleStatusLabel(t.status)} bg={tone.bg} fg={tone.color} />;
@@ -960,22 +960,24 @@ export function TitlesTable({
     },
   ];
   return (
-    <DenseTable
-      columns={columns}
-      rows={rows}
-      keyForRow={(t) => t.id}
-      sort={null}
-      onSort={() => undefined}
-      onRowClick={(t) => onToggle(t.id)}
-      expandedKey={openKey}
-      renderDetail={renderDetail}
-      cellTitle={(t, key) => {
-        if (key === "doc") return t.document ?? undefined;
-        if (key !== "party") return undefined;
-        const origin = getTitleSourceLabel(t.sourceType);
-        return origin ? `${t.partyName} · ${origin}` : t.partyName;
-      }}
-    />
+    <div className="financeiro-lista-titulos">
+      <DenseTable
+        columns={columns}
+        rows={rows}
+        keyForRow={(t) => t.id}
+        sort={null}
+        onSort={() => undefined}
+        onRowClick={(t) => onToggle(t.id)}
+        expandedKey={openKey}
+        renderDetail={renderDetail}
+        cellTitle={(t, key) => {
+          if (key === "doc") return t.document ?? undefined;
+          if (key !== "party") return undefined;
+          const origin = getTitleSourceLabel(t.sourceType);
+          return origin ? `${t.partyName} · ${origin}` : t.partyName;
+        }}
+      />
+    </div>
   );
 }
 
@@ -995,10 +997,10 @@ export function EntriesTable({
   readonly renderDetail: (entry: FinancialEntry) => ReactNode;
 }) {
   const columns: DenseColumn<FinancialEntry>[] = [
-    { key: "date", header: "DATA", width: "11%", render: (e) => formatDueDate(saoPauloDay(e.occurredAt)) },
+    { key: "date", header: "Data", width: "var(--financeiro-col-data, 11%)", render: (e) => formatDueDate(saoPauloDay(e.occurredAt)) },
     {
       key: "desc",
-      header: "DESCRIÇÃO",
+      header: "Descrição",
       render: (e) => (
         <>
           {e.id === focusedEntryId ? (
@@ -1008,29 +1010,31 @@ export function EntriesTable({
         </>
       ),
     },
-    { key: "account", header: "CONTA", width: "16%", render: (e) => accountName(e.accountId) ?? <span className="pat-cell-muted">conta não listada</span> },
-    { key: "method", header: "MEIO", width: "11%", render: (e) => paymentMethodLabel(e.paymentMethod) },
+    { key: "account", header: "Conta", width: "16%", render: (e) => accountName(e.accountId) ?? <span className="pat-cell-muted">conta não listada</span> },
+    { key: "method", header: "Meio", width: "11%", render: (e) => paymentMethodLabel(e.paymentMethod) },
     {
       key: "amount",
-      header: "VALOR",
-      width: "13%",
+      header: "Valor",
+      width: "var(--financeiro-col-valor, 13%)",
       align: "right",
       tabular: true,
       render: (e) => <b style={{ color: e.direction === "in" ? "var(--tela-ok-marca)" : "var(--tela-perigo)" }}>{`${e.direction === "in" ? "+" : "−"}${formatBRL(e.amount)}`}</b>,
     },
-    { key: "conc", header: "CONCILIAÇÃO", width: "17%", render: (e) => reconciliationPill(e) },
+    { key: "conc", header: "Conciliação", width: "var(--financeiro-col-situacao, 17%)", render: (e) => reconciliationPill(e) },
   ];
   return (
-    <DenseTable
-      columns={columns}
-      rows={rows}
-      keyForRow={(e) => e.id}
-      sort={null}
-      onSort={() => undefined}
-      onRowClick={(e) => onToggle(e.id)}
-      expandedKey={openKey}
-      renderDetail={renderDetail}
-      cellTitle={(e, key) => (key === "desc" ? (e.description ?? undefined) : key === "account" ? (accountName(e.accountId) ?? undefined) : undefined)}
-    />
+    <div className="financeiro-lista-lancamentos">
+      <DenseTable
+        columns={columns}
+        rows={rows}
+        keyForRow={(e) => e.id}
+        sort={null}
+        onSort={() => undefined}
+        onRowClick={(e) => onToggle(e.id)}
+        expandedKey={openKey}
+        renderDetail={renderDetail}
+        cellTitle={(e, key) => (key === "desc" ? (e.description ?? undefined) : key === "account" ? (accountName(e.accountId) ?? undefined) : undefined)}
+      />
+    </div>
   );
 }
