@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type KeyboardEvent, type ReactNode
 
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
 import { PageHeader, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
-import { Card, Input, Modal, Skeleton } from "../../../../components/ui";
+import { Card, Input, Modal, Select, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { formatCnpj } from "../../branches/branches.adapter";
 import {
@@ -54,6 +54,7 @@ export function PartnerCredentialsCard({ context, active, tabs, onDenied }: {
   const [state, setState] = useState<ListState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<PartnerCredential["status"] | "">("");
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [pending, setPending] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -131,17 +132,35 @@ export function PartnerCredentialsCard({ context, active, tabs, onDenied }: {
   }
 
   if (!active || state.kind === "denied") return null;
+  const visible = state.kind === "ready"
+    ? state.items.filter((item) => !statusFilter || item.status === statusFilter)
+    : [];
   return (
     <>
       <PageHeader kicker="Administração" title="Credenciais" subtitle="Administre o acesso de parceiros à consulta veicular." actions={state.kind === "ready" ? (
         <button type="button" className="pat-btn pat-btn--primary" onClick={() => open({ kind: "issue", partnerName: "", partnerCnpj: "" })}>Nova credencial de parceiro</button>
       ) : undefined} />
       <Card>
-        <div className="pat-table__topbar">{tabs}</div>
+        <div className="pat-table__topbar credentials-toolbar">
+          {tabs}
+          {state.kind === "ready" ? (
+            <>
+              <Select label="Situação" value={statusFilter} onChange={(event) => {
+                setStatusFilter(event.target.value as PartnerCredential["status"] | "");
+                setExpandedId(null);
+              }}>
+                <option value="">Todas</option>
+                <option value="Ativa">Ativas</option>
+                <option value="Cancelada">Canceladas</option>
+              </Select>
+              <span className="pat-table__count">{visible.length} de {state.items.length}</span>
+            </>
+          ) : null}
+        </div>
         {state.kind === "loading" ? <div aria-label="Carregando credenciais de parceiros" aria-busy="true"><Skeleton lines={3} /></div> : null}
         {state.kind === "error" ? <StatePanel embedded tone="error" title="Não foi possível carregar as credenciais de parceiros" detail="Confira a conexão." actions={<StatePanelAction label="Tentar novamente" onClick={refresh} />} /> : null}
-        {state.kind === "ready" && (state.items.length ? (
-          <DenseTable columns={partnerColumns} rows={state.items} sort={null} onSort={() => {}}
+        {state.kind === "ready" && (visible.length ? (
+          <DenseTable columns={partnerColumns} rows={visible} sort={null} onSort={() => {}}
             keyForRow={(item) => item.id} expandedKey={expandedId}
             onRowClick={(item) => setExpandedId((current) => current === item.id ? null : item.id)}
             renderDetail={(item) => (
@@ -163,7 +182,10 @@ export function PartnerCredentialsCard({ context, active, tabs, onDenied }: {
               </div>
             )}
           />
-        ) : <StatePanel embedded tone="empty" title="Nenhuma credencial de parceiro cadastrada" detail="Emita uma credencial para autorizar a consulta de um parceiro." />)}
+        ) : <StatePanel embedded tone="empty"
+          title={statusFilter ? "Nenhuma credencial nesta situação" : "Nenhuma credencial de parceiro cadastrada"}
+          detail={statusFilter ? "Selecione Todas para ver as credenciais cadastradas." : "Emita uma credencial para autorizar a consulta de um parceiro."}
+        />)}
       </Card>
       {dialog ? (
         <div onKeyDown={onDialogKey}>
