@@ -863,7 +863,11 @@ void main() {
           await guinchoApp(GuinchoCenario.of('rota'), theme: temaDe(tema)),
         );
         await t.pumpAndSettle();
-        await t.ensureVisible(find.text('Localização operacional'));
+        await t.scrollUntilVisible(
+          find.text('Localização operacional'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
         await t.pumpAndSettle();
         expect(t.takeException(), isNull);
         expect(find.text('Sem registro'), findsOneWidget);
