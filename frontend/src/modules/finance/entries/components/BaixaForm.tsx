@@ -352,7 +352,7 @@ export function BaixaForm({
           </div>
         </div>
       ) : null}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 210px), 1fr))", alignItems: "start", gap: 12 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 245px), 1fr))", alignItems: "start", gap: 12 }}>
         <label className="ui-field">
           <span>Valor (R$)</span>
           <input className="ui-input" name="valor" inputMode="decimal" value={amountText} disabled={locked} onChange={(event) => { setAmountTyped(true); setAmountText(event.target.value); }} />
