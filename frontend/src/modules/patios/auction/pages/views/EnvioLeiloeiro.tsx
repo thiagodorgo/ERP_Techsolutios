@@ -92,7 +92,7 @@ function EnvioCorpo({ model, current, canPrepare, noVehicles, dispatchAction }: 
     },
     { key: "veiculos", header: "Veículos", width: 55, align: "right", tabular: true, render: (dispatch) => formatCountDash(dispatch.itemCount) },
     {
-      key: "situacao", header: "Situação", width: 171,
+      key: "situacao", header: "Situação", width: 192,
       render: (dispatch) => {
         const view = lotDispatchStatusView(dispatch);
         return <span data-envio-situacao={dispatch.status}><Chip tone={view.tone}>{view.label}</Chip></span>;
