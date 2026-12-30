@@ -138,12 +138,12 @@ export function WorkOrdersViewB(model: WorkOrdersViewModel) {
   const showStrip = !model.loading && !failure && model.items.length > 0;
 
   const columns: readonly WorkOrderColumn[] = [
-    { key: "codigo", header: "CÓDIGO", width: 112, render: (o) => <CodeCell order={o} withPriority={false} /> },
-    { key: "cliente", header: "CLIENTE / SERVIÇO", render: (o) => <ClientCell order={o} />, title: clientCellTitle },
-    { key: "prioridade", header: "PRIORIDADE", width: 96, render: (o) => <PriorityMark priority={o.priority} /> },
-    { key: "sla", header: "SLA", width: 150, render: (o) => <SlaCell order={o} now={model.now} /> },
-    { key: "agenda", header: "AGENDA", width: 172, render: (o) => <AgendaCell order={o} now={model.now} /> },
-    { key: "situacao", header: "SITUAÇÃO", width: 124, render: (o) => <StatusCell order={o} /> },
+    { key: "codigo", header: "Código", width: "13%", render: (o) => <CodeCell order={o} withPriority={false} /> },
+    { key: "cliente", header: "Cliente / serviço", render: (o) => <ClientCell order={o} />, title: clientCellTitle },
+    { key: "prioridade", header: "Prioridade", width: "13%", render: (o) => <PriorityMark priority={o.priority} /> },
+    { key: "sla", header: "Prazo", width: "12%", render: (o) => <SlaCell order={o} now={model.now} /> },
+    { key: "agenda", header: "Agenda", width: "18%", render: (o) => <AgendaCell order={o} now={model.now} /> },
+    { key: "situacao", header: "Situação", width: "19%", render: (o) => <StatusCell order={o} /> },
   ];
 
   return (
@@ -172,7 +172,7 @@ export function WorkOrdersViewB(model: WorkOrdersViewModel) {
         <WorkOrdersLoadState status={model.status} message={model.error} onRetry={model.onRetry} />
       ) : (
         <div className="aparos-card">
-          <WorkOrdersToolbar model={model} total={rows.length} showTabs />
+          <WorkOrdersToolbar model={model} total={rows.length} showTabs showSearch={false} withServerTotal />
           <TargetChip model={model} />
           <WorkOrdersTable model={model} columns={columns} rows={pageRows} renderSummary={(order) => <WorkOrderSummary order={order} model={model} variant="b" />} />
           {model.loading ? null : pager}

@@ -139,13 +139,11 @@ const row = (container: MiniDomNode, id: string) => elements(container, (el) => 
 const detailRows = (container: MiniDomNode) => elements(container, (el) => el.localName === "tr" && hasClass(el, "pat-ab-detail-row"));
 const buttonText = (container: MiniDomNode, label: string) => elements(container, (el) => el.localName === "button" && text(el).trim() === label)[0];
 const dialogs = (container: MiniDomNode) => elements(container, (el) => el.getAttribute("role") === "dialog");
-const menuItem = (container: MiniDomNode, label: string) =>
-  elements(container, (el) => el.getAttribute("role") === "group" && el.getAttribute("aria-labelledby") === "aparencia-ordens-de-servico")
-    .flatMap((group) => elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(label)))[0];
 const countCalls = (pattern: RegExp) => calls.filter((call) => pattern.test(call)).length;
 
-async function mount(entry = "/work-orders") {
+async function mount(entry = "/work-orders", appearance?: "A" | "B" | "C") {
   seedSessionAndContext();
+  if (appearance) dom.storage.set(appearanceKey(), JSON.stringify({ "ordens-de-servico": appearance }));
   installFetch();
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
@@ -170,41 +168,40 @@ async function mount(entry = "/work-orders") {
   };
 }
 
-test("[L1] sem nada guardado abre na A (padrão); o menu oferece Ordens de Serviço com os nomes da referência", async () => {
+test("[L1] o desenho analítico abre por padrão, fora do seletor, sem gravar preferência", async () => {
   const { container, unmount } = await mount();
   try {
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A", serialize(container).slice(0, 300));
-    assert.equal(menuItem(container, "A · Padrão fiel")?.getAttribute("aria-checked"), "true");
-    assert.ok(menuItem(container, "B · Analítica"), "B · Analítica no menu");
-    assert.ok(menuItem(container, "C · Fila por agenda"), "C · Fila por agenda no menu");
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
+    assert.equal(elements(container, (el) => el.getAttribute("aria-labelledby") === "aparencia-ordens-de-servico").length, 0);
     assert.equal(rows(container).length, 20);
+    assert.equal(elements(container, (el) => el.localName === "input" && el.getAttribute("type") === "search").length, 0);
     assert.equal(dom.storage.has(appearanceKey()), false, "abrir não grava nada");
   } finally {
     await unmount();
   }
 });
 
-test("[L2] a escolha no menu troca A → B → C na página aberta, grava na chave da organização e do usuário, e a lista é pedida UMA vez", async () => {
-  const { container, unmount } = await mount();
-  try {
-    assert.equal(countCalls(/^GET \/work-orders(\?|$)/), 1, `chamadas: ${JSON.stringify(calls)}`);
-    await press(menuItem(container, "B · Analítica"));
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
-    assert.deepEqual(JSON.parse(dom.storage.get(appearanceKey()) ?? "{}"), { "ordens-de-servico": "B" });
-    await press(menuItem(container, "C · Fila por agenda"));
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "C");
-    await press(menuItem(container, "A · Padrão fiel"));
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A");
-    assert.equal(countCalls(/^GET \/work-orders(\?|$)/), 1, "trocar de aparência não refaz a requisição da lista");
-  } finally {
-    await unmount();
+test("[L2] escolhas antigas abrem em B; reconhecer a mudança grava uma vez e não relê a lista", async () => {
+  for (const appearance of ["A", "B", "C"] as const) {
+    const { container, unmount } = await mount("/work-orders", appearance);
+    try {
+      assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B", appearance);
+      assert.equal(countCalls(/^GET \/work-orders(\?|$)/), 1);
+      const acknowledgement = buttonText(container, "Entendi");
+      assert.equal(Boolean(acknowledgement), appearance !== "B");
+      if (acknowledgement) await press(acknowledgement);
+      assert.equal(buttonText(container, "Entendi"), undefined);
+      assert.deepEqual(JSON.parse(dom.storage.get(appearanceKey()) ?? "{}"), { "ordens-de-servico": "B" });
+      assert.equal(countCalls(/^GET \/work-orders(\?|$)/), 1);
+    } finally {
+      await unmount();
+    }
   }
 });
 
 test("[L3] ?aba=sem-tecnico vindo da URL abre a lista já recortada; o indicador filtra e o filtro vai para ?alvo=", async () => {
   const { container, unmount } = await mount("/work-orders?aba=sem-tecnico");
   try {
-    await press(menuItem(container, "A · Padrão fiel"));
     assert.deepEqual(rows(container).map((el) => el.getAttribute("data-row-key")).sort(), ["os-102", "os-107", "os-111", "os-118", "os-123"]);
     const active = elements(container, (el) => hasClass(el, "pat-os-tab--active"))[0];
     assert.equal(text(active!), "Sem técnico");
@@ -215,6 +212,9 @@ test("[L3] ?aba=sem-tecnico vindo da URL abre a lista já recortada; o indicador
     const expected = OS_FIXTURE.filter((o) => ["os-102", "os-107", "os-111", "os-118", "os-123"].includes(o.id) && o.scheduledFor && new Date(o.scheduledFor).getTime() < Date.now()).map((o) => o.id);
     assert.ok(expected.length > 0, "denominador: há OS sem técnico com agenda vencida");
     assert.deepEqual(rows(container).map((el) => el.getAttribute("data-row-key")).sort(), expected.sort(), "sem técnico E atrasada");
+    await press(buttonText(container, "ver todas"));
+    assert.doesNotMatch(currentLocation, /aba=|alvo=|[?&]q=/);
+    assert.equal(rows(container).length, 20);
   } finally {
     await unmount();
   }
@@ -223,7 +223,6 @@ test("[L3] ?aba=sem-tecnico vindo da URL abre a lista já recortada; o indicador
 test("[L4] B: a linha abre o resumo (um por vez); 'Abrir OS' abre a janela (?os=) e só então pede a OS; Escape fecha e o resumo fica", async () => {
   const { container, unmount } = await mount();
   try {
-    await press(menuItem(container, "B · Analítica"));
     assert.equal(countCalls(/^GET \/work-orders\/os-/), 0, "nenhuma chamada por linha");
     await press(row(container, "os-102"));
     assert.equal(detailRows(container).length, 1);
@@ -247,14 +246,11 @@ test("[L4] B: a linha abre o resumo (um por vez); 'Abrir OS' abre a janela (?os=
   }
 });
 
-test("[L5] A: 'Abrir OS' do resumo leva à página do detalhe, como hoje (sem janela)", async () => {
+test("[L5] o resumo mantém o acesso direto à página de detalhe, sem abrir a janela", async () => {
   const { container, unmount } = await mount();
   try {
-    // a aparência tem cópia em memória (appearance.storage) que sobrevive ao caso anterior: escolhe a A explicitamente
-    await press(menuItem(container, "A · Padrão fiel"));
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A");
     await press(row(container, "os-102"));
-    await press(buttonText(container, "Abrir OS"));
+    await press(buttonText(container, "Abrir página da OS"));
     assert.equal(currentLocation, "/work-orders/os-102");
     assert.equal(dialogs(container).length, 0);
   } finally {
@@ -265,7 +261,6 @@ test("[L5] A: 'Abrir OS' do resumo leva à página do detalhe, como hoje (sem ja
 test("[L6] B: OS aberta por endereço (?os=) — fechar a janela abre o resumo daquela linha (referência `fecharOS`)", async () => {
   const { container, unmount } = await mount("/work-orders?os=os-102");
   try {
-    await press(menuItem(container, "B · Analítica"));
     assert.equal(dialogs(container).length, 1, "o endereço abre a janela");
     assert.equal(detailRows(container).length, 0, "nenhum resumo aberto antes");
     await documentKey("Escape");
@@ -279,7 +274,6 @@ test("[L6] B: OS aberta por endereço (?os=) — fechar a janela abre o resumo d
 // =============================== Emenda 1 do orquestrador, A11: a janela com a barra de ações de hoje ===============================
 
 async function openWindowB(container: MiniDomNode) {
-  await press(menuItem(container, "B · Analítica"));
   await press(row(container, "os-102"));
   await press(buttonText(container, "Abrir OS"));
   assert.equal(dialogs(container).length, 1, "a janela abriu");
@@ -423,7 +417,6 @@ test("[L11] A11 — Shift+Tab no primeiro controle vai ao último DA CAMADA ABER
 test("CA-14: o painel analitico filtra OS finalizadas em ordem de horario e preserva as etapas", async () => {
   const { container, unmount } = await mount();
   try {
-    await press(menuItem(container, "B · Analítica"));
     const finalizadas = elements(container, (el) => el.localName === "button" && (el.getAttribute("aria-label") ?? "").startsWith("Finalizadas:"))[0];
     assert.ok(finalizadas, "a agenda inclui as ordens finalizadas");
     await press(finalizadas);

@@ -8555,6 +8555,13 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .aparos-voltar:hover { text-decoration: underline; }
 .aparos-voltar:focus-visible { outline: 2px solid var(--tela-info); outline-offset: 2px; }
 /* B · Analítica */
+.aparos--b .aparos-card > .pat-ab-table { min-width: 560px; }
+.aparos--b .pat-ab-table thead th { letter-spacing: normal; font-weight: 600; }
+.aparos--b .aparos-code, .aparos--b .aparos-cli { font-family: inherit; font-weight: 400; }
+.aparos--b .aparos-ciclo__passo b { white-space: normal; }
+@media (max-width: 1080px) {
+  .aparos--b .pat-ab-row td, .aparos--b .pat-ab-table thead th { padding-inline: var(--space-6); }
+}
 .aparos-analitico { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 12px; margin-bottom: 14px; }
 .aparos-barra { display: grid; grid-template-columns: 118px minmax(0, 1fr) 34px; align-items: center; gap: 10px; width: 100%; padding: 4px 6px; border: 1px solid transparent; border-radius: 8px; background: none; font-family: inherit; text-align: left; cursor: pointer; transition: background-color .15s ease, border-color .15s ease; }
 .aparos-barra:hover { background: var(--surface-panel-muted); border-color: var(--tela-fio); }

@@ -60,6 +60,7 @@ export type WorkOrdersViewModel = {
   readonly onToggleRow: (id: string) => void;
   /** "Abrir OS": a página `/work-orders/:id` na A; a janela fixa na B e na C. */
   readonly onOpenDetail: (id: string) => void;
+  readonly onOpenPage?: (id: string) => void;
   /** Situação do faturamento da OS concluída; `null` para quem não lê os valores da OS. */
   readonly billing: ((order: WorkOrderListItem) => ReactNode) | null;
   /** "Abrir o financeiro": a aba Financeiro da OS, onde ela é faturada. */

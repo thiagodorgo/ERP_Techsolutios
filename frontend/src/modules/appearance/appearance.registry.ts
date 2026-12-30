@@ -53,17 +53,6 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Conferência do caixa" },
     ],
   },
-  // B-APAR-OS — Ordens de Serviço (referência `screen-refs/ordens-de-servico-3opcoes.reference.html`); padrão A
-  // (D-APARENCIA-RESPOSTAS (b)), sem entrada em SCREEN_DEFAULT_APPEARANCE.
-  {
-    key: "ordens-de-servico",
-    label: "Ordens de Serviço",
-    options: [
-      { value: "A", label: "Padrão fiel" },
-      { value: "B", label: "Analítica" },
-      { value: "C", label: "Fila por agenda" },
-    ],
-  },
   // B-APAR-DASH — Dashboard (referência `screen-refs/dashboard-3opcoes.reference.html`); padrão A
   // (D-APARENCIA-RESPOSTAS (b)), sem entrada em SCREEN_DEFAULT_APPEARANCE.
   {
@@ -172,4 +161,5 @@ export const READY_SCREENS: Readonly<Record<string, Appearance>> = Object.freeze
   "acervo-legado": "B",
   "troca-senha": "A",
   "minha-assinatura": "B",
+  "ordens-de-servico": "B",
 });
