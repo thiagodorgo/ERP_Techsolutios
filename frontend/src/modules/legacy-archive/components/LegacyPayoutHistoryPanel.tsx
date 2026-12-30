@@ -157,7 +157,7 @@ function LegacySummary({ page, filtered, loadedFilter, onReset, onSelect }: {
   const missing = groups?.filter(hasNoStatus).length;
   return (
     <div className="pat-kpi-row pat-kpi-row--4 rep-ant-indicadores" role="group" aria-label="Resumo dos repasses antigos">
-      <KpiStatCard value={page ? integer(page.total) : "—"} label="Repasses antigos" hint={filtered || loadedFilter ? "Limpar filtros" : "No resultado da consulta"} ariaLabel="Repasses gravados: ver todos" onClick={filtered || loadedFilter ? onReset : undefined} />
+      <KpiStatCard value={page ? integer(page.total) : "—"} label="Repasses antigos" hint={filtered || loadedFilter ? "Limpar filtros" : "Na consulta"} ariaLabel="Repasses gravados: ver todos" onClick={filtered || loadedFilter ? onReset : undefined} />
       <KpiStatCard value={value} label="Valor total" hint="Dos valores carregados" ariaLabel="Valor total: filtrar repasses com valor gravado" pressed={loadedFilter === "amount"} onClick={groups ? () => onSelect("amount") : undefined} />
       <KpiStatCard value={parts === undefined ? "—" : integer(parts)} label="Partes" hint="Nos carregados" ariaLabel="Partes: filtrar repasses com partes" pressed={loadedFilter === "parts"} onClick={groups ? () => onSelect("parts") : undefined} />
       <KpiStatCard value={missing === undefined ? "—" : integer(missing)} label="Sem situação" hint="Nos carregados" pressed={loadedFilter === "missingStatus"} onClick={groups ? () => onSelect("missingStatus") : undefined} />
@@ -239,9 +239,9 @@ function LegacyDateFilters({ id, dialog, filters, onFilters }: {
 const COLUMNS: readonly DenseColumn<LegacyPayoutGroup>[] = [
   { key: "date", header: "Data", width: "78px", tabular: true, render: (group) => cellText(group, "date") },
   { key: "charge", header: "Cobrança antiga", render: (group) => cellText(group, "charge") },
-  { key: "status", header: "Situação gravada", width: "25%", render: (group) => cellText(group, "status") },
-  { key: "amount", header: "Valor", width: "78px", align: "right", tabular: true, render: (group) => cellText(group, "amount") },
-  { key: "tax", header: "Impostos", width: "68px", align: "right", tabular: true, render: (group) => cellText(group, "tax") },
+  { key: "status", header: "Situação gravada", width: "24%", render: (group) => cellText(group, "status") },
+  { key: "amount", header: "Valor", width: "74px", align: "right", tabular: true, render: (group) => cellText(group, "amount") },
+  { key: "tax", header: "Impostos", width: "64px", align: "right", tabular: true, render: (group) => cellText(group, "tax") },
   {
     key: "record", header: "Registro", width: "84px",
     render: (group) => <StatusPill sm label={cellText(group, "record")}
@@ -254,7 +254,7 @@ function cellText(group: LegacyPayoutGroup, key: string): string {
   switch (key) {
     case "date": return legacyDay(group.date);
     case "charge": return group.legacyChargeLabel;
-    case "status": return group.status ?? (hasNoStatus(group) ? "Sem situação" : "Diferente entre as partes");
+    case "status": return group.status ?? (hasNoStatus(group) ? "Sem situação" : "Situações diferentes");
     case "amount": return legacyMoney(group.amountCents);
     case "tax": return legacyMoney(group.taxCents);
     default: return group.incomplete ? "Incompleto" : "Completo";

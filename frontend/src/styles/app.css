@@ -10667,6 +10667,10 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .rep-ant-tabela > .pat-ab-table > tbody > .pat-ab-row td { padding-inline: 8px; }
 .rep-ant-tabela > .pat-ab-table > thead th { letter-spacing: 0; }
 .rep-ant-tabela > .pat-ab-table > tbody > .pat-ab-row td:last-child { padding-inline: 4px; }
+@media (max-width: 1100px) {
+  .rep-ant-tabela .pat-ab-row,
+  .rep-ant-tabela .pat-ab-row td { height: 37px; line-height: 37px; }
+}
 .rep-ant-tabela .pat-pill { font-weight: 400; }
 .rep-ant-tabela .pat-ab-detail-cell { padding: 12px 16px; }
 .rep-ant-tabela .pat-ab-detail-content { gap: 8px; }
