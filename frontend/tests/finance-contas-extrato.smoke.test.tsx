@@ -235,7 +235,7 @@ test("R-E3-3: a linha de indicadores da opção A usa a classe da biblioteca, se
     const html = renderToStaticMarkup(<FinanceiroViewA {...viewModel(loading)} />);
     const rows = [...html.matchAll(/<div[^>]*class="pat-kpi-row[^"]*"[^>]*>/g)].map((m) => m[0]);
     assert.equal(rows.length, 1, `uma linha de indicadores (loading=${loading})`);
-    assert.match(rows[0], /class="pat-kpi-row pat-kpi-row--6"/, `classe da variante de 6 (loading=${loading})`);
+    assert.match(rows[0], /class="pat-kpi-row pat-kpi-row--6 financeiro-kpis"/, `classe da variante de 6 (loading=${loading})`);
     assert.doesNotMatch(rows[0], /grid-template-columns/, `sem gridTemplateColumns inline (loading=${loading})`);
   }
   assert.ok(renderToStaticMarkup(<FinanceiroViewA {...viewModel(false)} />).includes(`class="pat-kpi__value">${formatBRL(126958.65)}<`), "o saldo chega ao .pat-kpi__value");
