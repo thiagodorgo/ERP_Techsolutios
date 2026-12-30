@@ -7,7 +7,7 @@
 .legacy-rollback .pat-kpi-row {
   margin: 0;
 }
-.legacy-rollback__kpis {
+.legacy-rollback .legacy-rollback__kpis {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .legacy-rollback__kpis .pat-kpi {

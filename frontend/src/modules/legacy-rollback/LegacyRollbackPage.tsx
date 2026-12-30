@@ -18,9 +18,9 @@ const tabs = [
   { key: "destinations", label: "Destinos" },
 ] as const;
 const statuses = {
-  recorded: { label: "Registrado", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-3)" },
-  confirmed: { label: "Confirmado", bg: "var(--tela-sucesso-fundo)", fg: "var(--tela-sucesso-marca)" },
-  pending: { label: "Pendente", bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso-marca)" },
+  recorded: { label: "Registrado", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" },
+  confirmed: { label: "Confirmado", bg: "var(--tela-sucesso-fundo)", fg: "var(--tela-sucesso)" },
+  pending: { label: "Pendente", bg: "var(--tela-aviso-fundo)", fg: "var(--tela-aviso-forte)" },
 } as const;
 const dateTime = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
 const dateOnly = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short" });
@@ -101,7 +101,7 @@ function RollbackDashboard({ view, stale }: { view: RollbackView; stale: boolean
     { label: "Destinos pendentes", count: pending, tab: "destinations", status: "pending", hint: "Aguardam confirmação" },
   ];
   const destinations = [
-    { key: "confirmed", label: "Confirmados", value: view.confirmed, displayValue: String(view.confirmed), color: "var(--tela-sucesso-marca)" },
+    { key: "confirmed", label: "Confirmados", value: view.confirmed, displayValue: String(view.confirmed), color: "var(--tela-ok-marca)" },
     { key: "pending", label: "Pendentes", value: pending, displayValue: String(pending), color: "var(--tela-aviso-marca)" },
   ];
   return (
