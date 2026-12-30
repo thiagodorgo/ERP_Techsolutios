@@ -47,6 +47,10 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
   const roles = backendRoles ? resolveFrontendRoles(backendRoles) : session?.user.roles;
   const canResolveHolds = ["legacy_import:read", "legacy_import:read_holds", "legacy_import:hold_resolve"]
     .every((permission) => permissions.includes(permission));
+  const canCompleteHolds = canResolveHolds && (
+    (backendRoles?.includes("tenant_admin") && permissions.includes("legacy_import:run")) ||
+    (backendRoles?.includes("platform_admin") && permissions.includes("platform:legacy-import:run"))
+  );
   const canReconcile = permissions.includes("payouts:reconcile") && !roles?.includes("Super Admin");
   const canResolve = (issue: LegacyImportIssue) =>
     canResolveHolds && (issue.issueCode !== "M05_E02" || canReconcile);
@@ -133,7 +137,7 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
     setMessage(null);
   };
 
-  const completable = canResolveHolds && ready && !stale ? rows.filter((issue) => issue.completion && issue.state === "open") : [];
+  const completable = canCompleteHolds && ready && !stale ? rows.filter((issue) => issue.completion && issue.state === "open") : [];
   const canCompleteBatch = groupCompletableLegacyHolds(completable).some((group) => group.length > 1);
   const automaticWindow = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -259,7 +263,7 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
         </>
       ) : null}
 
-      {completion && completion.tenantId === context.tenantId && canResolveHolds && !forbidden ? (
+      {completion && completion.tenantId === context.tenantId && canCompleteHolds && !forbidden ? (
         <LegacyCriteriaWindowModal
           context={context}
           issues={completion.issues}

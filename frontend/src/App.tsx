@@ -247,7 +247,7 @@ export function LegacyHoldsRoute() {
 
   if (search.get("vista") !== "contas") {
     const batchId = search.get("completar") ?? "";
-    return <LegacyHoldsPage completionBatchId={/^[0-9a-f-]{36}$/i.test(batchId) ? batchId : undefined} />;
+    return <LegacyHoldsPage completionBatchId={/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(batchId) ? batchId : undefined} />;
   }
   if (!canReactivateLegacyAccounts(permissions, session?.user?.backendRoles)) {
     return <ErrorState title="Acesso não autorizado" detail="Só o administrador da empresa reativa contas do sistema antigo." />;

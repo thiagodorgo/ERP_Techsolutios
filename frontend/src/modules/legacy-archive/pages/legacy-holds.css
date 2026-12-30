@@ -4,8 +4,8 @@
   justify-content: space-between;
   gap: var(--space-12);
   padding: var(--space-12);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--tela-fio);
+  border-radius: var(--radius-8);
   background: var(--surface-panel);
 }
 
