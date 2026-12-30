@@ -16,7 +16,6 @@ import { legacyHoldIssueLabel, legacyHoldReasonLabel, legacyHoldRefusal, legacyH
 import { getLegacyArchiveRecord, resolveLegacyImportIssue, type LegacyArchiveRecordLookup } from "../legacy-archive.service";
 import type { LegacyHoldsFilter, LegacyImportIssue, LegacyHoldsData } from "../legacy-archive.types";
 import { legacyScreenOfSource } from "../legacy-archive.types";
-import "./legacy-holds.css";
 import { useLegacyHolds } from "../useLegacyHolds";
 import { SCREEN_PERMISSIONS } from "./views/legacy-archive.view-model";
 

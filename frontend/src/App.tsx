@@ -160,7 +160,13 @@ const IntegrationsPage = lazy(() => import("./modules/settings/integrations/Inte
 const FiscalConfigurationPage = lazy(() => import("./modules/finance/fiscal-configuration/pages/FiscalConfigurationPage"));
 const MySubscriptionPage = lazy(() => import("./modules/settings/subscription/MySubscriptionPage").then((m) => ({ default: m.MySubscriptionPage })));
 const LegacyArchivePage = lazy(() => import("./modules/legacy-archive/pages/LegacyArchivePage").then((m) => ({ default: m.LegacyArchivePage })));
-const LegacyHoldsPage = lazy(() => import("./modules/legacy-archive/pages/LegacyHoldsPage").then((m) => ({ default: m.LegacyHoldsPage })));
+const LegacyHoldsPage = lazy(async () => {
+  const [page] = await Promise.all([
+    import("./modules/legacy-archive/pages/LegacyHoldsPage"),
+    import("./modules/legacy-archive/pages/legacy-holds.css"),
+  ]);
+  return { default: page.LegacyHoldsPage };
+});
 const LegacyReactivationPage = lazy(() => import("./modules/legacy-reactivation/LegacyReactivationPage").then((m) => ({ default: m.LegacyReactivationPage })));
 
 const PlatformCloudBillingPage = lazy(() =>
