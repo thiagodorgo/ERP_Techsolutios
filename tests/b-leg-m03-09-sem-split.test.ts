@@ -200,6 +200,27 @@ test("nenhum codigo de producao chama operacao de split no MVP", () => {
   assert.deepEqual(reaches.map(formatReach), [], reaches.map(formatReach).join("\n"));
 });
 
+test("T-8 · a porta direta de veículos só envia titular, cobrança e margem autorizados", () => {
+  const direct = path.join(ROOT, "src/modules/impound-payments/vehicle-direct-charge.service.ts");
+  const source = ts.createSourceFile(direct, readFileSync(direct, "utf8"), ts.ScriptTarget.Latest, true);
+  const fees: string[] = [];
+  const accounts: string[] = [];
+  const forbidden: string[] = [];
+  const scan = (node: ts.Node): void => {
+    if (ts.isPropertyAssignment(node)) {
+      const key = node.name.getText(source).replace(/^['"]|['"]$/g, "");
+      if (key === "application_fee_amount") fees.push(node.initializer.getText(source));
+      if (key === "stripeAccount") accounts.push(node.initializer.getText(source));
+      if (key === "transfer_data" || key === "transfer_group" || key === "on_behalf_of") forbidden.push(key);
+    }
+    ts.forEachChild(node, scan);
+  };
+  scan(source);
+  assert.deepEqual(fees, ["attempt.marginCents"]);
+  assert.deepEqual(accounts, ["attempt.accountId", "attempt.accountId"]);
+  assert.deepEqual(forbidden, []);
+});
+
 test("evento pago confirmado sem aplicador fica pendente e nunca aplicado", async () => {
   const input: TrustedImpoundPayment = {
     tenantId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
