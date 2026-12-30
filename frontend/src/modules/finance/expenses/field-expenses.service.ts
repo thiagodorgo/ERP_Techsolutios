@@ -68,15 +68,17 @@ export function getFieldExpenseReceipt(context: FinanceApiContext, item: FieldEx
   return apiBlobRequest(`/expense-reports/${reportId}/items/${itemId}/receipt/file`, { ...context, signal });
 }
 
-const decisionPaths: Record<ExpenseReviewAction, string> = {
-  approve_manager: "manager-approval", approve_finance: "finance-approval", return: "return", reject: "rejection",
-};
-
 export async function getExpenseReview(context: FinanceApiContext, reportId: string, signal: AbortSignal) {
   const { data } = await apiRequest<{ data: ExpenseReportReview }>(`/expense-reports/${encodeURIComponent(reportId)}?view=review`, { ...context, signal });
   return data;
 }
 
 export function decideExpenseReport(context: FinanceApiContext, reportId: string, action: ExpenseReviewAction, body: { reason?: string; dueDate?: string }) {
-  return apiRequest<unknown>(`/expense-reports/${encodeURIComponent(reportId)}/${decisionPaths[action]}`, { ...context, method: "POST", body });
+  const id = encodeURIComponent(reportId);
+  switch (action) {
+    case "approve_manager": return apiRequest<unknown>(`/expense-reports/${id}/manager-approval`, { ...context, method: "POST", body });
+    case "approve_finance": return apiRequest<unknown>(`/expense-reports/${id}/finance-approval`, { ...context, method: "POST", body });
+    case "return": return apiRequest<unknown>(`/expense-reports/${id}/return`, { ...context, method: "POST", body });
+    case "reject": return apiRequest<unknown>(`/expense-reports/${id}/rejection`, { ...context, method: "POST", body });
+  }
 }

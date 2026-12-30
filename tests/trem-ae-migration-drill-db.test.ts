@@ -14,11 +14,11 @@ const purgeLiveReferences = "20270114070100_attachment_purge_live_references";
 
 /** O que cada migração instala no catálogo. A concessão do CT-e não muda o catálogo, só os dados. */
 const drills = new Map<string, readonly string[]>([
-  ["20270114060200_payout_refund_observations", [
+  ["20270117090100_payout_refund_observations", [
     "column:payout_outbox_events.refund_observation_tokens",
     "function:payout_check_refusal_dispatch()",
   ]],
-  ["20270114060300_payout_refund_recovery_evidence", [
+  ["20270117090200_payout_refund_recovery_evidence", [
     "column:payout_outbox_events.refund_recovery_evidence",
     "function:payout_check_refusal_dispatch()",
   ]],
