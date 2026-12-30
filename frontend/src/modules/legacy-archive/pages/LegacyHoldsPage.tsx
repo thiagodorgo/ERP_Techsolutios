@@ -2,7 +2,7 @@ import { AlertTriangle, CheckCircle2, Eye, Inbox, SlidersHorizontal } from "luci
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
 
-import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
+import { DetailProp, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
 import { Alert, Button, ErrorState, Modal, Skeleton } from "../../../components/ui";
 import { resolveFrontendRoles } from "../../auth/auth.adapter";
 import { ApiError } from "../../../services/api/client";
@@ -12,7 +12,7 @@ import { ReactivationDialog } from "../components/ReactivationDialog";
 import { LegacyArchiveDetail } from "../components/LegacyArchiveDetail";
 import { LegacyCriteriaWindowModal, groupCompletableLegacyHolds } from "../components/LegacyCriteriaWindowModal";
 import { LegacyHoldsTable, type LegacyHoldDecision } from "../components/LegacyHoldsTable";
-import { legacyHoldIssueLabel, legacyHoldRefusal, legacyHoldSourceLabel } from "../legacy-archive.labels";
+import { legacyHoldIssueLabel, legacyHoldReasonLabel, legacyHoldRefusal, legacyHoldSourceLabel } from "../legacy-archive.labels";
 import { getLegacyArchiveRecord, resolveLegacyImportIssue, type LegacyArchiveRecordLookup } from "../legacy-archive.service";
 import type { LegacyHoldsFilter, LegacyImportIssue, LegacyImportIssueSummary } from "../legacy-archive.types";
 import { legacyScreenOfSource } from "../legacy-archive.types";
@@ -299,13 +299,22 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
       ) : null}
 
       {action ? (
-        <Modal title={action.decision === "accepted" ? "Aceitar no arquivo" : "Resolver pendência"} open onClose={() => setAction(null)}>
-          <p><strong>{legacyHoldIssueLabel(action.issue.issueCode)}</strong> · {legacyHoldSourceLabel(action.issue.sourceTable)}</p>
-          <textarea className="ui-input" rows={4} aria-label="Motivo da decisão" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Motivo da decisão (obrigatório)" />
-          {message ? <p className="ui-alert ui-alert--danger" role="alert">{message}</p> : null}
-          <div className="work-orders-actions">
-            <Button type="button" variant="ghost" onClick={() => setAction(null)}>Cancelar</Button>
-            <Button type="button" onClick={() => void submit()} disabled={busy || !note.trim()}>{busy ? "Registrando…" : "Registrar decisão"}</Button>
+        <Modal title={action.decision === "accepted" ? "Aceitar no arquivo" : "Resolver pendência"} size="lg" open onClose={() => setAction(null)}>
+          <div className="legacy-criteria-form">
+            <div className="legacy-criteria-fields">
+              <DetailProp label="Origem">{legacyHoldSourceLabel(action.issue.sourceTable)}</DetailProp>
+              <DetailProp label="Ocorrência">{legacyHoldIssueLabel(action.issue.issueCode)}</DetailProp>
+              <DetailProp label="Pendência">{legacyHoldReasonLabel(action.issue.reason)}</DetailProp>
+            </div>
+            <label>
+              Motivo da decisão (obrigatório)
+              <textarea className="ui-input" rows={3} aria-label="Motivo da decisão" value={note} onChange={(event) => setNote(event.target.value)} />
+            </label>
+            {message ? <p className="ui-alert ui-alert--danger" role="alert">{message}</p> : null}
+            <div className="legacy-criteria-actions">
+              <Button type="button" variant="secondary" onClick={() => setAction(null)}>Cancelar</Button>
+              <Button type="button" onClick={() => void submit()} disabled={busy || !note.trim()}>{busy ? "Registrando…" : "Registrar decisão"}</Button>
+            </div>
           </div>
         </Modal>
       ) : null}
