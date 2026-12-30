@@ -55,6 +55,33 @@ void main() {
       final receipt = await reopened.loadMaintenanceReceipt(report.localId);
       expect(receipt?.bytes, picked.bytes);
       expect(await reopened.loadDamageEvidence(report.localId), isEmpty);
+      await expectLater(
+        reopened.addItem(
+          reportId: report.localId,
+          categoryId: 'maintenance',
+          amount: 12.345,
+          city: 'Campinas',
+          vendorName: '',
+          maintenanceDescription: 'Conserto de pneu',
+          maintenanceReceipt: receipt,
+        ),
+        throwsA(
+          predicate<Object>(
+            (error) => error.toString().contains('centavos inteiros'),
+          ),
+        ),
+      );
+      expect(reopened.findReport(report.localId)?.items, isEmpty);
+      expect(
+        (await queue.actionsForTenant(
+          report.tenantId,
+        )).map((action) => action.type),
+        [ExpenseSyncActionTypes.reportCreate],
+      );
+      expect(
+        (await reopened.loadMaintenanceReceipt(report.localId))?.bytes,
+        picked.bytes,
+      );
       final added = await reopened.addItem(
         reportId: report.localId,
         categoryId: 'maintenance',

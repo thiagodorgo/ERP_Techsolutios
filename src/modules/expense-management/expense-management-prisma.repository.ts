@@ -46,6 +46,7 @@ import type {
   UpdateExpenseReportInput,
 } from "./expense-management.types.js";
 import { ExpenseManagementError, expenseReportBalance, FIELD_EXPENSE_ORIGINS } from "./expense-management.types.js";
+import { expenseAmountInWholeCents, sumExpenseItemAmounts } from "./expense-management.validators.js";
 import { expensePolicyNotFound, expensePolicySuperseded, hashExpensePayload } from "./expense-management.repository.js";
 import type {
   ExpenseManagementRepository,
@@ -512,11 +513,14 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
   private async recalculatePersistedReport(tenantId: string, reportId: string): Promise<void> {
     const report = await this.getReport({ tenantId, reportId });
     if (!report) return;
-    await this.recalculateReport(report);
+    const totalAmount = expenseAmountInWholeCents(sumExpenseItemAmounts(report.items), "totalAmount");
+    await this.recalculateReport(report, totalAmount);
   }
 
-  private async recalculateReport(report: ExpenseReport): Promise<ExpenseReport> {
-    const totalAmount = report.items.reduce((sum, item) => sum + item.amount, 0);
+  private async recalculateReport(
+    report: ExpenseReport,
+    totalAmount = sumExpenseItemAmounts(report.items).toNumber(),
+  ): Promise<ExpenseReport> {
     const { reimbursementAmount } = expenseReportBalance(totalAmount, report.advanceAmount);
     const updated = await this.client.expenseReport.update({
       where: { tenant_id_id: { tenant_id: report.tenantId, id: report.id } },

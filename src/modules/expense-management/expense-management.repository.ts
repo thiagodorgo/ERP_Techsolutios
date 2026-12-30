@@ -1,6 +1,7 @@
 import { resolveUsersReach, type UsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { createHash, randomUUID } from "node:crypto";
 import { ExpenseManagementError, expenseReportBalance, FIELD_EXPENSE_ORIGINS } from "./expense-management.types.js";
+import { expenseAmountInWholeCents, sumExpenseItemAmounts } from "./expense-management.validators.js";
 
 import {
   SyncActionAlreadyClaimedError,
@@ -286,8 +287,10 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
       updatedAt: now,
     };
 
+    const items = [...report.items, item];
+    const total = expenseAmountInWholeCents(sumExpenseItemAmounts(items), "totalAmount");
+    const updated = this.recalculate({ ...report, items, updatedAt: now }, total);
     this.items.set(item.id, item);
-    const updated = this.recalculate({ ...report, items: [...report.items, item], updatedAt: now });
     this.reports.set(updated.id, { ...updated, items: [] });
 
     return item;
@@ -509,8 +512,7 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
     return this.recalculate({ ...report, items });
   }
 
-  private recalculate(report: ExpenseReport): ExpenseReport {
-    const totalAmount = report.items.reduce((sum, item) => sum + item.amount, 0);
+  private recalculate(report: ExpenseReport, totalAmount = sumExpenseItemAmounts(report.items).toNumber()): ExpenseReport {
     return {
       ...report,
       totalAmount,

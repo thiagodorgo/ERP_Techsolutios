@@ -148,6 +148,50 @@ test("Manutenção permanece no relatório sem viatura e a descrição participa
   assert.equal(saved.totalAmount, 125);
   assert.equal(saved.items[0]?.maintenanceDescription, "Conserto de pneu");
 });
+test("RDV recusa frações de centavo em manutenção no sync e no REST", async () => {
+  const service = createMemoryExpenseManagementService();
+  const report = await service.createReport(actor, {
+    periodStart: "2026-12-01", periodEnd: "2026-12-31", origin: "field", cost_center: "Operação",
+  });
+  const item = {
+    spentAt: "2026-12-18T10:00:00.000Z", categoryKey: "maintenance",
+    maintenanceDescription: "Conserto de pneu", amount: 12.345,
+  };
+  const error = { statusCode: 400, reason: "fractional_cent", message: /centavos inteiros/ };
+  const response = await Promise.allSettled([
+    service.syncExpenseActions(actor, {
+      actions: [{ clientActionId: "manutencao-fracao", type: "expense_item.create", payload: { ...item, reportId: report.id } }],
+    }),
+    service.addItem(actor, report.id, item),
+  ]);
+  assert.deepEqual(response.map(({ status }) => status), ["rejected", "rejected"]);
+  for (const result of response) {
+    assert.equal(result.status, "rejected");
+    assert.equal(result.reason.statusCode, error.statusCode);
+    assert.equal(result.reason.reason, error.reason);
+    assert.match(result.reason.message, error.message);
+  }
+  const stored = await service.getReport(actor, report.id);
+  assert.deepEqual(stored.items, []);
+  assert.equal(stored.totalAmount, 0);
+});
+
+test("RDV soma em centavos os itens aceitos pelo REST e pelo sync", async () => {
+  const service = createMemoryExpenseManagementService();
+  const report = await service.createReport(actor, {
+    periodStart: "2026-12-01", periodEnd: "2026-12-31", origin: "field", cost_center: "Operação", advanceAmount: 0.1,
+  });
+  const item = { spentAt: "2026-12-18T10:00:00.000Z", categoryKey: "maintenance", maintenanceDescription: "Reparo" };
+  await service.addItem(actor, report.id, { ...item, amount: 0.1 });
+  const sync = await service.syncExpenseActions(actor, {
+    actions: [{ clientActionId: "manutencao-centavos", type: "expense_item.create", payload: { ...item, reportId: report.id, amount: "0.20" } }],
+  });
+  assert.equal(sync.results[0]?.status, "processed");
+  const stored = await service.getReport(actor, report.id);
+  assert.equal(stored.totalAmount, 0.3);
+  assert.equal(stored.reimbursementAmount, 0.2);
+});
+
 test("Gastos de campo separam manutenção e abastecimento e fecham o alcance sem OS", async () => {
   const service = createMemoryExpenseManagementService();
   const field = await service.createReport(actor, {

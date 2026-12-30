@@ -124,13 +124,26 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
                     // B-GUI-01a: sem o valor de exemplo, o campo vazio não
                     // vira um gasto de R$ 0,00; zero, negativo e valor não
                     // finito ("NaN", "Infinity") também são recusados.
-                    final amount = double.tryParse(
-                      _amountController.text.trim().replaceAll(',', '.'),
+                    final amountText = _amountController.text.trim().replaceAll(
+                      ',',
+                      '.',
                     );
+                    final amount = double.tryParse(amountText);
                     if (amount == null || !amount.isFinite || amount <= 0) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
                           content: Text('Informe o valor do gasto.'),
+                        ),
+                      );
+                      return;
+                    }
+                    // Confira o texto antes que o double possa perder dígitos.
+                    if (RegExp(r'\.\d{2}\d*[1-9]\d*$').hasMatch(amountText)) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Informe um valor em centavos inteiros.',
+                          ),
                         ),
                       );
                       return;
@@ -189,6 +202,12 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
                       if (context.mounted) {
                         context.go('/expenses/${widget.reportId}');
                       }
+                    } on ExpenseAmountException catch (error) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(
+                          context,
+                        ).showSnackBar(SnackBar(content: Text(error.message)));
+                      }
                     } catch (_) {
                       if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
@@ -244,7 +263,9 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
                     TextField(
                       controller: _amountController,
                       decoration: const InputDecoration(labelText: 'Valor'),
-                      keyboardType: TextInputType.number,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
                     ),
                     if (_hasVehicleField) ...[
                       const SizedBox(height: 12),

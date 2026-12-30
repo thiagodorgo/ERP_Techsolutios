@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { Prisma } from "@prisma/client";
+
 import { deriveCompetencia } from "../../config/business-time.js";
 
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
@@ -60,6 +62,7 @@ import type {
 import { DEFAULT_MAINTENANCE_STATUS, MaintenanceOrderError } from "./maintenance-order.types.js";
 import {
   assertMaintenanceStatusTransition,
+  parseCost,
   parseLimit,
   parseMaintenanceType,
   parseOffset,
@@ -311,6 +314,13 @@ export class MaintenanceOrderService {
     readonly odometer?: number;
     readonly supplier?: string;
   }): Promise<MaintenanceOrder> {
+    const cost = parseCost(expense.amount);
+    if (new Prisma.Decimal(cost).decimalPlaces() > 2) {
+      throw new MaintenanceOrderError(400, "MAINTENANCE_INVALID", "fractional_cent", "O custo da manutenção deve ter centavos inteiros.");
+    }
+    if (cost >= 100_000_000_000_000) {
+      throw new MaintenanceOrderError(400, "MAINTENANCE_INVALID", "invalid_cost", "O custo da manutenção excede o limite de precisão.");
+    }
     await this.assertVehicleReference(actor, expense.vehicleId);
     if (expense.odometer !== undefined) {
       await this.assertOdometerMonotonic(actor, expense.vehicleId, expense.odometer);
@@ -323,7 +333,7 @@ export class MaintenanceOrderService {
       status: "concluida",
       workshopStatus: "done",
       completedAt: expense.spentAt,
-      cost: expense.amount,
+      cost,
       supplier: expense.supplier ?? "Oficina não informada",
       odometer: expense.odometer,
       description: expense.description,

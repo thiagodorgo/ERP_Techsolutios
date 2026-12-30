@@ -378,6 +378,39 @@ if (!connectionString) {
     }), 0);
   });
 
+  test("J1-2A · PostgreSQL preserva item, total e custo em centavos inteiros", async () => {
+    const t = await h.seedTenant("maintenance-cents", ["vehicles"]);
+    const reportId = await h.createReport(t, t.tech);
+    const payload = { categoryKey: "maintenance", maintenanceDescription: "Reparo", vehicleId: t.vehicleId };
+    const body = { ...payload, spentAt: "2026-12-18T10:00:00.000Z" };
+    const original = await h.footprint(t.tenantId);
+    const error = { statusCode: 400, reason: "fractional_cent", message: /centavos inteiros/ };
+
+    await assert.rejects(() => h.sync(t.tech, [h.itemAction(randomUUID(), reportId, { ...payload, amount: 12.345 })]), error);
+    await assert.rejects(() => h.service.addItem(t.tech, reportId, { ...body, amount: "12.345" }), error);
+    assert.deepEqual(await h.footprint(t.tenantId), original);
+    assert.equal(await h.admin.maintenanceOrder.count({ where: { tenant_id: t.tenantId } }), 0);
+    const unchanged = await h.admin.expenseReport.findUniqueOrThrow({
+      where: { tenant_id_id: { tenant_id: t.tenantId, id: reportId } },
+    });
+    assert.equal(unchanged.total_amount.toString(), "0");
+
+    await h.service.addItem(t.tech, reportId, { ...body, amount: 0.1 });
+    const [synced] = await h.sync(t.tech, [h.itemAction(randomUUID(), reportId, { ...payload, amount: 0.2 })]);
+    assert.equal(synced?.status, "processed");
+    const report = await h.admin.expenseReport.findUniqueOrThrow({
+      where: { tenant_id_id: { tenant_id: t.tenantId, id: reportId } },
+      include: { items: { orderBy: { amount: "asc" } } },
+    });
+    const orders = await h.admin.maintenanceOrder.findMany({
+      where: { tenant_id: t.tenantId }, orderBy: { cost: "asc" },
+    });
+    assert.deepEqual(report.items.map((item) => item.amount.toString()), ["0.1", "0.2"]);
+    assert.equal(report.total_amount.toString(), "0.3");
+    assert.deepEqual(orders.map((order) => order.cost?.toString()), ["0.1", "0.2"]);
+    assert.deepEqual(orders.map((order) => order.expense_item_id), report.items.map((item) => item.id));
+  });
+
   // A-970-02 (EMENDA A-970-02 do plano) — o abastecimento do RDV passa pelo serviço de Frota e herda a RN-ABA-05.
   test("[CA-02] odômetro regressivo pelo RDV é recusado como na Frota (RN-ABA-05, A-970-02)", async () => {
     const t = await h.seedTenant("t02-odo", ["vehicles"]);

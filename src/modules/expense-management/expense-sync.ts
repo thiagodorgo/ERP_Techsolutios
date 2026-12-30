@@ -10,6 +10,7 @@ import {
 import {
   assertNonEmptyString,
   optionalString,
+  parseExpenseItemAmount,
   parseNonNegativeNumber,
   parseOptionalUuid,
   parseRequiredDate,
@@ -219,7 +220,7 @@ export function parseCreateItemCommand(tenantId: string, reportId: string, body:
     spentAt: parseRequiredDate(body.spentAt ?? body.spent_at, "spentAt"),
     city: optionalString(body.city, 120),
     vendorName: optionalString(body.vendorName ?? body.vendor_name, 160),
-    amount: parseNonNegativeNumber(body.amount, "amount"),
+    amount: parseExpenseItemAmount(body.amount),
     currency: optionalString(body.currency, 8) ?? "BRL",
     km: body.km === undefined ? undefined : parseNonNegativeNumber(body.km, "km"),
     notes: optionalString(body.notes, 500),

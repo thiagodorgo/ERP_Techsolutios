@@ -13,7 +13,17 @@ import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_queue_repository.dart';
 import '../domain/expense_models.dart';
+import '../services/expense_totals_calculator.dart';
 import 'expense_local_store.dart';
+
+class ExpenseAmountException implements Exception {
+  const ExpenseAmountException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
 
 class ExpenseMutationResult {
   const ExpenseMutationResult({required this.report, required this.action});
@@ -219,6 +229,20 @@ class LocalExpenseRepository extends ChangeNotifier {
     final report = findReport(reportId);
     if (report == null) {
       throw ArgumentError.value(reportId, 'reportId', 'Report not found');
+    }
+
+    final cents = expenseCents(amount);
+    if (cents == null) {
+      throw const ExpenseAmountException(
+        'Informe um valor em centavos inteiros dentro do limite do relatório.',
+      );
+    }
+    final currentTotal = expenseItemsTotalCents(report.items);
+    if (currentTotal != null &&
+        currentTotal + cents >= expenseAmountLimitInCents) {
+      throw const ExpenseAmountException(
+        'O total do relatório excede o limite permitido.',
+      );
     }
 
     final itemLocalId = 'item-local-${_itemSequence++}';

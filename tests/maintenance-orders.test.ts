@@ -86,6 +86,14 @@ test("Porta do RDV registra serviço já realizado e recusa lançamento manual",
   });
 });
 
+test("Frota recusa custo com fração de centavo na ordem do RDV", async () => {
+  const service = buildService();
+  await assert.rejects(() => service.createFromExpenseReport(actor, {
+    itemId: randomUUID(), vehicleId: VEHICLE_V, description: "Reparo",
+    spentAt: new Date("2026-12-28T18:00:00.000Z"), amount: 12.345,
+  }), { statusCode: 400, reason: "fractional_cent", message: /centavos inteiros/ });
+});
+
 test("[conclusao] service.update para concluida sem custo/data rejeita com 422", async () => {
   const service = buildService();
   const created = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Sem custo." });
