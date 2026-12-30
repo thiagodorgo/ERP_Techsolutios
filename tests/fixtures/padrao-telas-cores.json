@@ -22,13 +22,6 @@
     "frontend/src/modules/auth/auth.adapter.ts": {
       "#552277": 1
     },
-    "frontend/src/modules/billing-report/BillingPrint.tsx": {
-      "#282828": 1,
-      "#2c3e50": 1,
-      "#646464": 1,
-      "#d8d8d8": 1,
-      "#fafafa": 1
-    },
     "frontend/src/modules/checklists/components/ChecklistToast.tsx": {
       "#0f172a": 1
     },
