@@ -1477,6 +1477,44 @@
     }
   },
   "internos": {
+    "auctionSaleWinnerVersion": {
+      "classe": "INTERNO",
+      "exige": [
+        "process_id",
+        "sale_id",
+        "party_id",
+        "reason"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction-winner-version-prisma.ts",
+        "funcao": "writeWinnerVersionTx"
+      },
+      "tela": "frontend/src/modules/patios/auction/components/AuctionPickupPanel.tsx",
+      "teste": "tests/auction-winner-correction.test.ts",
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/auction/winner"
+      ],
+      "falta": null,
+      "motivo": "Registra um ato fundamentado sobre a venda existente, preservando a pessoa anterior, o autor e a data; nao cria cadastro de pessoa ou outra venda."
+    },
+    "auctionReceiptImport": {
+      "classe": "INTERNO",
+      "exige": [
+        "client_action_id",
+        "rows"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction-receipt-import.service.ts",
+        "funcao": "submit"
+      },
+      "tela": "frontend/src/modules/patios/auction/components/AuctionReceiptImportAction.tsx",
+      "teste": "tests/auction-receipt-import.test.ts",
+      "rotas": [
+        "POST /api/v1/auction-receipt-imports"
+      ],
+      "falta": null,
+      "motivo": "Registra recebimentos dos avisos ja enviados, com identificador do ato e espera motivada; o lote e seu recibo sao controles operacionais, sem novo cadastro de negocio."
+    },
     "legacyRollbackPreparation": {
       "classe": "INTERNO",
       "exige": [],

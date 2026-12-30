@@ -26,7 +26,7 @@
     },
     {
       "kind": "add",
-      "key": "L1\tsrc/modules/auction/auction-winner-version-prisma.ts\t-.writeWinnerVersionTx\ttx\tRAW-SQL($queryRaw)\tparties\tPARAMETRO(tx)\t×1",
+      "key": "L1\tsrc/modules/auction/auction-winner-version-prisma.ts\t-.writeWinnerVersionTx\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
       "reason": "B-LEILAO-DEPOIS-DA-VIRADA: -.writeWinnerVersionTx recebe o cliente da transação do chamador sob withTenantRls; SQL literal filtra a organização do ator, inclusive nos vínculos. A chave registra composição por parâmetro, sem dispensar contexto nem filtro. PostgreSQL e ratchet integral ficam para o GitHub, conforme o mandato."
     },
     {
