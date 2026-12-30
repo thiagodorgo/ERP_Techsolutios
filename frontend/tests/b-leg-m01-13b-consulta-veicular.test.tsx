@@ -571,7 +571,9 @@ test("T-06B-02: a consulta autorizada mostra fonte, data e custo fornecidos pelo
     assert.match(text(panel), /09:13/);
     const row = elements(panel, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === FOUND.id)[0];
     await press(row);
-    assert.match(text(panel), /Custo da consulta\s*R\$\s*2,125/);
+    assert.match(text(panel), /Custo da consulta\s*R\$\s*2,13(?!\d)/);
+    const exact = elements(panel, (el) => /2,125000/.test(el.getAttribute("title") ?? ""));
+    assert.equal(exact.length, 1, "o título preserva o custo exato");
     assert.doesNotMatch(serialize(panel), /vehicle_registry_checktudo_http_m01_13|unitCost|currency/);
   });
 });

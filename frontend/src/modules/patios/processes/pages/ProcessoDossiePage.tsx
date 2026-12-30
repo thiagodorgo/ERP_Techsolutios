@@ -323,15 +323,13 @@ function ProcessoDossiePageContent() {
     );
 
     const sections: DossieSections = {
+      vehicleLookup: canExternalLookup ? (
+        <VehicleLookupPanel key={JSON.stringify([context.tenantId, process.id])} appearance="C" process={process} context={context} onFichaChanged={() => void reload()} />
+      ) : (
+        <VehicleLookupSummary key={JSON.stringify([context.tenantId, process.id])} context={context} processId={process.id} />
+      ),
       identity: (
         <>
-          {/* B-LEG-M01-13 (13b) — Consulta externa do veículo, no topo da Identificação: fica logo abaixo
-              de Restrições legais (maquete EM-MAQ-13b); o painel usa o mesmo desenho da ficha. */}
-          {canExternalLookup ? (
-            <VehicleLookupPanel key={JSON.stringify([context.tenantId, process.id])} appearance="C" process={process} context={context} onFichaChanged={() => void reload()} />
-          ) : (
-            <VehicleLookupSummary key={JSON.stringify([context.tenantId, process.id])} context={context} processId={process.id} />
-          )}
           <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} vehicleTypeName={vehicleType?.name ?? null} canOpenServiceOrder={canOpenServiceOrder} />
           <ProcessFinancialInstitutionCard process={process} context={context} onChanged={() => void reload()} />
           <ProcessPeopleCard processId={process.id} context={context} canUpdate={canUpdate} onChanged={() => void reload()} appearance="C" financialInstitutionName={process.financialInstitutionName} enteredAt={process.enteredAt} vehiclePlate={process.vehiclePlate} />

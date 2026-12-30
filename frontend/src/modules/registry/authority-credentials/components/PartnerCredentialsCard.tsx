@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 
-import { DenseExpandableRow } from "../../../../components/dense-list/DenseExpandableRow";
-import { StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
+import { PageHeader, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
 import { Card, Input, Modal, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
+import { formatCnpj } from "../../branches/branches.adapter";
 import {
   cancelPartnerCredential,
   issuePartnerCredential,
@@ -25,7 +26,31 @@ function isDenied(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 401 || error.status === 403);
 }
 
-export function PartnerCredentialsCard({ context }: { readonly context: AuthorityCredentialApiContext }) {
+const dateFormat = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" });
+
+function dateLabel(value: string | null): string {
+  const timestamp = Date.parse(value ?? "");
+  return Number.isFinite(timestamp) ? dateFormat.format(timestamp) : "Não informada";
+}
+
+function PartnerStatus({ status }: Pick<PartnerCredential, "status">) {
+  return status === "Ativa"
+    ? <StatusPill sm label={status} bg="var(--ps-ok-fundo)" fg="var(--ps-ok)" dot="var(--ps-ok)" />
+    : <StatusPill sm label={status} bg="var(--ps-perigo-fundo)" fg="var(--ps-perigo)" dot="var(--ps-perigo)" />;
+}
+
+const partnerColumns: readonly DenseColumn<PartnerCredential>[] = [
+  { key: "partner", header: "Parceiro", render: (item) => <span title={item.partnerName}>{item.partnerName}</span> },
+  { key: "cnpj", header: "CNPJ", width: "29%", render: (item) => formatCnpj(item.partnerCnpj) },
+  { key: "status", header: "Situação", width: "20%", render: (item) => <PartnerStatus status={item.status} /> },
+];
+
+export function PartnerCredentialsCard({ context, active, tabs, onDenied }: {
+  readonly context: AuthorityCredentialApiContext;
+  readonly active: boolean;
+  readonly tabs: ReactNode;
+  readonly onDenied: () => void;
+}) {
   const [state, setState] = useState<ListState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -37,10 +62,16 @@ export function PartnerCredentialsCard({ context }: { readonly context: Authorit
     const controller = new AbortController();
     void listPartnerCredentials(context, controller.signal).then(
       (items) => { if (!controller.signal.aborted) setState({ kind: "ready", items }); },
-      (error: unknown) => { if (!controller.signal.aborted) setState({ kind: isDenied(error) ? "denied" : "error" }); },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        if (isDenied(error)) {
+          setState({ kind: "denied" });
+          onDenied();
+        } else setState({ kind: "error" });
+      },
     );
     return () => controller.abort();
-  }, [context, attempt]);
+  }, [context, attempt, onDenied]);
 
   function open(next: Dialog | null) {
     setDialog(next);
@@ -71,6 +102,7 @@ export function PartnerCredentialsCard({ context }: { readonly context: Authorit
       if (isDenied(error)) {
         setState({ kind: "denied" });
         open(null);
+        onDenied();
       } else {
         setActionError(error instanceof ApiError && error.status === 409
           ? "Já existe uma credencial ativa para este CNPJ ou a credencial já foi cancelada. Atualize a lista."
@@ -98,33 +130,41 @@ export function PartnerCredentialsCard({ context }: { readonly context: Authorit
     setAttempt((current) => current + 1);
   }
 
-  if (state.kind === "denied") return null;
+  if (!active || state.kind === "denied") return null;
   return (
-    <Card title="Credenciais de consulta para parceiros" action={state.kind === "ready" ? (
-      <button type="button" className="pat-btn pat-btn--primary" onClick={() => open({ kind: "issue", partnerName: "", partnerCnpj: "" })}>Nova credencial de parceiro</button>
-    ) : undefined}>
-      {state.kind === "loading" ? <div aria-label="Carregando credenciais de parceiros" aria-busy="true"><Skeleton lines={3} /></div> : null}
-      {state.kind === "error" ? <StatePanel embedded tone="error" title="Não foi possível carregar as credenciais de parceiros" detail="Confira a conexão." actions={<StatePanelAction label="Tentar novamente" onClick={refresh} />} /> : null}
-      {state.kind === "ready" && (state.items.length ? (
-        <table className="pat-ab-table" aria-label="Credenciais de parceiros">
-          <thead><tr><th>Parceiro</th><th>CNPJ</th><th>Situação</th><th aria-label="Abrir detalhes" /></tr></thead>
-          <tbody>{state.items.map((item) => (
-            <DenseExpandableRow key={item.id} rowKey={item.id} expanded={expandedId === item.id} colSpan={4}
-              onToggle={() => setExpandedId((current) => current === item.id ? null : item.id)}
-              cells={[
-                { key: "partner", content: item.partnerName, title: item.partnerName },
-                { key: "cnpj", content: item.partnerCnpj },
-                { key: "status", content: item.status },
-              ]}
-              detail={<div className="pat-ab-detail-content">
+    <>
+      <PageHeader kicker="Administração" title="Credenciais" subtitle="Administre o acesso de parceiros à consulta veicular." actions={state.kind === "ready" ? (
+        <button type="button" className="pat-btn pat-btn--primary" onClick={() => open({ kind: "issue", partnerName: "", partnerCnpj: "" })}>Nova credencial de parceiro</button>
+      ) : undefined} />
+      <Card>
+        <div className="pat-table__topbar">{tabs}</div>
+        {state.kind === "loading" ? <div aria-label="Carregando credenciais de parceiros" aria-busy="true"><Skeleton lines={3} /></div> : null}
+        {state.kind === "error" ? <StatePanel embedded tone="error" title="Não foi possível carregar as credenciais de parceiros" detail="Confira a conexão." actions={<StatePanelAction label="Tentar novamente" onClick={refresh} />} /> : null}
+        {state.kind === "ready" && (state.items.length ? (
+          <DenseTable columns={partnerColumns} rows={state.items} sort={null} onSort={() => {}}
+            keyForRow={(item) => item.id} expandedKey={expandedId}
+            onRowClick={(item) => setExpandedId((current) => current === item.id ? null : item.id)}
+            renderDetail={(item) => (
+              <div className="pat-ab-detail-content">
+                <dl className="lookup-properties">
+                  <div><dt>Criada em</dt><dd>{dateLabel(item.createdAt)}</dd></div>
+                  {item.status === "Cancelada" ? (
+                    <>
+                      <div><dt>Cancelada em</dt><dd>{dateLabel(item.revokedAt)}</dd></div>
+                      <div><dt>Motivo do cancelamento</dt><dd>{item.revokeReason ?? "Não informado"}</dd></div>
+                    </>
+                  ) : null}
+                </dl>
                 {item.status === "Ativa" ? (
-                  <button type="button" className="pat-btn" onClick={() => open({ kind: "cancel", id: item.id, reason: "" })}>Cancelar credencial</button>
-                ) : <p>Motivo do cancelamento: {item.revokeReason ?? "Não informado"}</p>}
-              </div>}
-            />
-          ))}</tbody>
-        </table>
-      ) : <p>Nenhuma credencial de parceiro cadastrada.</p>)}
+                  <div className="pat-ab-detail-actions">
+                    <button type="button" className="pat-btn pat-btn--perigo" onClick={() => open({ kind: "cancel", id: item.id, reason: "" })}>Cancelar credencial</button>
+                  </div>
+                ) : null}
+              </div>
+            )}
+          />
+        ) : <StatePanel embedded tone="empty" title="Nenhuma credencial de parceiro cadastrada" detail="Emita uma credencial para autorizar a consulta de um parceiro." />)}
+      </Card>
       {dialog ? (
         <div onKeyDown={onDialogKey}>
           <Modal open size="lg" onClose={close}
@@ -137,7 +177,7 @@ export function PartnerCredentialsCard({ context }: { readonly context: Authorit
             ) : (
               <form onSubmit={(event) => void submit(event)}>
                 {dialog.kind === "issue" ? (
-                  <div className="page-stack">
+                  <div className="credentials-form-fields">
                     <Input label="Nome do parceiro" name="partnerName" required value={dialog.partnerName} onChange={(event) => setDialog({ ...dialog, partnerName: event.target.value })} />
                     <Input label="CNPJ" name="partnerCnpj" required inputMode="numeric" maxLength={18} value={dialog.partnerCnpj} onChange={(event) => setDialog({ ...dialog, partnerCnpj: event.target.value })} />
                   </div>
@@ -145,7 +185,8 @@ export function PartnerCredentialsCard({ context }: { readonly context: Authorit
                   <Input label="Motivo do cancelamento" name="reason" required value={dialog.reason} onChange={(event) => setDialog({ ...dialog, reason: event.target.value })} />
                 )}
                 {actionError ? <p role="alert">{actionError}</p> : null}
-                <div className="pat-ab-detail-actions">
+                <div className="pat-ab-detail-actions credentials-form-actions">
+                  <button type="button" className="pat-btn" disabled={pending} onClick={close}>Voltar</button>
                   {actionError ? <button type="button" className="pat-btn" onClick={refresh}>Atualizar lista</button> : null}
                   <button type="submit" className="pat-btn pat-btn--primary" disabled={pending}>
                     {pending ? "Salvando…" : dialog.kind === "issue" ? "Emitir credencial" : "Confirmar cancelamento"}
@@ -156,6 +197,6 @@ export function PartnerCredentialsCard({ context }: { readonly context: Authorit
           </Modal>
         </div>
       ) : null}
-    </Card>
+    </>
   );
 }

@@ -146,6 +146,7 @@ test("T-20 Credenciais mostra quem está sem pátio e deixa definir", async () =
   credentials = WITHOUT_YARD;
   yardsTotal = 130;
   const m = await mount();
+  await click(one(isButton("Filtrar"), "botão Filtrar"));
   assert.match(text(card("Sem pátio")), /^3Sem pátio/, "três credenciais ativas sem pátio ativo");
   await click(card("Sem pátio"));
   assert.equal(card("Sem pátio").getAttribute("aria-pressed"), "true");

@@ -66,7 +66,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const input = JSON.parse(String(init.body)) as Json;
     partnerWrites.push(input);
     if (path === partnerPath) {
-      const row = { ...input, id: "partner-demo", status: "Ativa" };
+      const row = { ...input, id: "partner-demo", status: "Ativa", createdAt: "2026-12-29T14:30:00Z" };
       partnerRows = [row];
       return reply(201, { data: { ...row, accessKey: fixtureAccess } });
     }
@@ -191,6 +191,8 @@ test("T-06E-04: administrador autorizado emite, vê o acesso uma vez e cancela c
   };
 
   try {
+    assert.ok(!all(named("Nova credencial de parceiro")).length);
+    await click("Parceiros");
     await click("Nova credencial de parceiro");
     await change("partnerName", "Parceiro sintético");
     await change("partnerCnpj", "11222333000181");
@@ -200,7 +202,10 @@ test("T-06E-04: administrador autorizado emite, vê o acesso uma vez e cancela c
     await click("Fechar");
     assert.ok(!text(body()).includes(fixtureAccess));
 
+    says("11.222.333/0001-81");
     await openRow("Parceiro sintético");
+    says("Criada em");
+    says("29/12/2026");
     await click("Cancelar credencial");
     await change("reason", "Fim do credenciamento");
     await submit();
@@ -217,6 +222,7 @@ test("T-06E-04: gestor e administrador com alcance recusado não recebem ações
     const unmount = await mount(scene);
     try {
       assert.equal(partnerReads, scene.backendRole === "tenant_admin" ? 1 : 0);
+      assert.ok(!all(named("Parceiros")).length);
       assert.ok(!all(named("Nova credencial de parceiro")).length);
       assert.deepEqual(partnerWrites, []);
     } finally {

@@ -171,6 +171,8 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
         <KpiStatCard icon={Link2} iconColor="var(--color-status-audit)" iconBg="var(--surface-panel-muted)" value={process.custodySeqHead} label="Eventos encadeados" hint="registro de custódia" onClick={() => only("linha")} pressed={isOnly("linha")} />
       </div>
 
+      {sections.vehicleLookup}
+
       <div className="dossie-ficha__mesa">
         <Card
           title="Seções da ficha"

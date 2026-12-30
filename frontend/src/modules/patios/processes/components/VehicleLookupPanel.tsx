@@ -2,9 +2,9 @@ import { AlertTriangle, CheckCircle2, ChevronDown, Circle, Clock, Info, Search, 
 import type { CSSProperties, KeyboardEvent, ReactNode, RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
 
-import { DenseExpandableRow } from "../../../../components/dense-list/DenseExpandableRow";
+import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
 import { KpiStatCard, StaleDataBanner, StatePanel } from "../../../../components/patterns";
-import { Card, Modal, Skeleton, Tabs } from "../../../../components/ui";
+import { Card, Modal, Select, Skeleton, Tabs } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import type { Appearance } from "../../../appearance";
 import { getLatestVehicleLookupSummary } from "../processes.service";
@@ -19,7 +19,6 @@ import { useVehicleLookup, type VehicleLookupBlock, type VehicleLookupNotice } f
 //   "A consulta de <data> não informou restrição"; em "não encontrado" e "falhou", as restrições são "não informadas";
 // - custo e moeda só aparecem quando o servidor os devolve; o saldo é do ator, lido de `/parties/external-lookups/me`;
 // - datas ISO viram data e hora de São Paulo; chaves da ficha (`vehicleYear`…) viram os rótulos da ficha.
-// Sem CSS novo: classes que já existem (`.pat-ab-*`, `.pat-kpi-row`, `.pat-btn`, `.ui-*`) e tokens no estilo inline.
 
 const SAO_PAULO = "America/Sao_Paulo";
 
@@ -52,7 +51,6 @@ const FIELD_LABELS: Readonly<Record<VehicleLookupField, string>> = {
   vehicleRenavam: "RENAVAM",
 };
 const FIELD_ORDER: readonly VehicleLookupField[] = ["vehicleBrand", "vehicleModel", "vehicleColor", "vehicleYear", "vehicleChassis", "vehicleRenavam"];
-const MONO_FIELDS = new Set<VehicleLookupField>(["vehicleChassis", "vehicleRenavam"]);
 
 function codigosRestricao(restrictions: readonly VehicleLookupRestriction[]): string[] {
   return restrictions.map((r) => r.code);
@@ -107,10 +105,10 @@ export function VehicleLookupSummary({ context, processId }: { readonly context:
           </div>
         ) : null}
         {state.kind === "ready" && (state.item ? (
-          <dl>
-            <div className="pat-ab-detail-field"><dt className="pat-ab-detail-label">Fonte</dt><dd className="pat-ab-detail-val" style={{ margin: 0 }}>{nomeDaFonte(state.item.source)}</dd></div>
-            <div className="pat-ab-detail-field"><dt className="pat-ab-detail-label">Consultado em</dt><dd className="pat-ab-detail-val" style={{ margin: 0 }}>{formatarDataHora(state.item.occurredAt)}</dd></div>
-            {state.item.observedAt ? <div className="pat-ab-detail-field"><dt className="pat-ab-detail-label">Dados da base de</dt><dd className="pat-ab-detail-val" style={{ margin: 0 }}>{formatarDataHora(state.item.observedAt)}</dd></div> : null}
+          <dl className="lookup-properties">
+            <div><dt>Fonte</dt><dd>{nomeDaFonte(state.item.source)}</dd></div>
+            <div><dt>Consultado em</dt><dd>{formatarDataHora(state.item.occurredAt)}</dd></div>
+            <div><dt>Dados da base de</dt><dd>{formatarDataHora(state.item.observedAt)}</dd></div>
           </dl>
         ) : <p>Nenhuma consulta externa foi feita para este veículo.</p>)}
       </Card>
@@ -118,15 +116,20 @@ export function VehicleLookupSummary({ context, processId }: { readonly context:
   );
 }
 
-function custoDaConsulta({ unitCost, currency }: VehicleLookupItem): string | null {
+function custoDaConsulta({ unitCost, currency }: VehicleLookupItem): { display: string; exact: string } | null {
   const decimal = /^(\d+)(?:\.(\d{1,6}))?$/.exec(unitCost ?? "");
   if (!decimal || !currency || !/^[A-Z]{3}$/.test(currency)) return null;
   const [, whole, fraction = ""] = decimal;
-  const digits = fraction.replace(/0+$/, "").padEnd(2, "0");
-  return new Intl.NumberFormat("pt-BR", { style: "currency", currency, minimumFractionDigits: 2 })
-    .formatToParts(BigInt(whole))
+  const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const format = (units: bigint, digits: string) => money.formatToParts(units)
     .map((part) => part.type === "fraction" ? digits : part.value)
     .join("");
+  const [first, second, rounding] = fraction.padEnd(3, "0");
+  const cents = BigInt(whole) * 100n + BigInt(first + second) + (rounding >= "5" ? 1n : 0n);
+  return {
+    display: format(cents / 100n, String(cents % 100n).padStart(2, "0")),
+    exact: format(BigInt(whole), fraction.padEnd(2, "0")),
+  };
 }
 
 function resultadoTexto(item: VehicleLookupItem): string {
@@ -136,7 +139,7 @@ function resultadoTexto(item: VehicleLookupItem): string {
 function fichaTexto(item: VehicleLookupItem): string {
   if (item.status !== "FOUND") return "Sem alteração";
   if (item.vehicleApplication === "FILLED") return item.filledFields.length === 1 ? "1 campo preenchido" : `${item.filledFields.length} campos preenchidos`;
-  if (item.vehicleApplication === "NO_EMPTY_FIELD") return "Nenhum campo vazio";
+  if (item.vehicleApplication === "NO_EMPTY_FIELD") return "Sem campo vazio";
   return "Ficha não atualizada";
 }
 
@@ -322,12 +325,11 @@ function Comparacao({ process, item }: { readonly process: ProcessDetail; readon
               const consulta = consultaValue(item, field);
               const sit = consulta === null ? "nada" : item.filledFields.includes(field) ? "prench" : ficha !== null && ficha.trim().toLowerCase() === consulta.trim().toLowerCase() ? "igual" : "difer";
               const [label, bg, fg] = SIT_STYLE[sit];
-              const mono = MONO_FIELDS.has(field) ? "pat-mono" : undefined;
               return (
                 <tr key={field}>
                   <td>{FIELD_LABELS[field]}</td>
-                  <td className={mono}>{ficha ?? "—"}</td>
-                  <td className={mono}>{consulta ?? "—"}</td>
+                  <td>{ficha ?? "—"}</td>
+                  <td>{consulta ?? "—"}</td>
                   <td>
                     <span style={{ display: "inline-block", padding: "2px 8px", borderRadius: 999, fontSize: 11.5, fontWeight: 700, background: bg, color: fg }}>{label}</span>
                   </td>
@@ -364,7 +366,7 @@ function Restricoes({ item }: { readonly item: VehicleLookupItem | null }) {
           <li key={`${code}-${index}`} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
             <AlertTriangle size={14} aria-hidden="true" color="var(--color-status-escalated)" />
             <span>
-              Código informado pela base: <code className="pat-mono">{code}</code>
+              Código informado pela base: {code}
             </span>
           </li>
         ))}
@@ -437,13 +439,13 @@ function Ultima({ process, items }: { readonly process: ProcessDetail; readonly 
           <span>A consulta foi registrada, mas a ficha não foi atualizada. Confira e use Corrigir dados se precisar.</span>
         </div>
       ) : null}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16 }}>
+      <div className="lookup-comparison">
         <div>
-          <div style={subTitle}>Dados do veículo · ficha × consulta</div>
+          <h3 className="lookup-comparison-title">Dados do veículo · ficha × consulta</h3>
           <Comparacao process={process} item={last} />
         </div>
         <div>
-          <div style={subTitle}>Restrições informadas pela base</div>
+          <h3 className="lookup-comparison-title">Restrições informadas pela base</h3>
           <Restricoes item={last} />
         </div>
       </div>
@@ -476,7 +478,7 @@ function Detalhe({ item }: { readonly item: VehicleLookupItem }) {
           {field("Por", item.performedByName ?? "—")}
           {field("Dados da base de", item.status === "FOUND" ? dataDaBase(item) : "não informado")}
           {field("Fonte", nomeDaFonte(item.source))}
-          {custo === null ? null : field("Custo da consulta", custo)}
+          {custo === null ? null : field("Custo da consulta", <span title={custo.exact}>{custo.display}</span>)}
         </div>
         <div className="pat-ab-detail-col">
           {field("Resultado", <Resultado item={item} />)}
@@ -486,7 +488,7 @@ function Detalhe({ item }: { readonly item: VehicleLookupItem }) {
         <div className="pat-ab-detail-col">
           {field(
             "Restrições",
-            codes === null ? "Não informadas." : codes.length ? codes.map((code, index) => <code key={`${code}-${index}`} className="pat-mono" style={{ display: "block", fontSize: 12 }}>{code}</code>) : fraseListaVazia(dataDaBase(item)),
+            codes === null ? "Não informadas." : codes.length ? codes.map((code, index) => <span key={`${code}-${index}`} style={{ display: "block" }}>{code}</span>) : fraseListaVazia(dataDaBase(item)),
           )}
         </div>
       </div>
@@ -503,20 +505,37 @@ function applyFilter(items: readonly VehicleLookupItem[], filter: HistFilter): r
   return items.filter((item) => item.status === filter);
 }
 
-/** Histórico: linha de uma altura, sem botão; clique, Enter ou Espaço abre o detalhe embaixo, um por vez; Escape fecha. */
-function Historico({ items, filter, onClearFilter }: { readonly items: readonly VehicleLookupItem[]; readonly filter: HistFilter; readonly onClearFilter: () => void }) {
+const historyColumns: readonly DenseColumn<VehicleLookupItem>[] = [
+  { key: "quando", header: "Consultado em", width: "22%", render: (item) => formatarDataHora(item.occurredAt) },
+  { key: "resultado", header: "Resultado", width: "21%", render: (item) => <Resultado item={item} /> },
+  { key: "ficha", header: "Ficha", width: "20%", render: (item) => item.status === "FOUND" && item.vehicleApplication === "FILLED" ? (item.filledFields.length === 1 ? "1 preenchido" : `${item.filledFields.length} preenchidos`) : fichaTexto(item) },
+  { key: "restricoes", header: "Restrições", width: "19%", render: (item) => item.status === "FOUND" && item.restrictions?.length === 0 ? "Nenhuma" : restricoesTexto(item) },
+  { key: "por", header: "Por", render: (item) => item.performedByName ?? "—" },
+];
+function Historico({ items, filter, onClearFilter, onFilter }: {
+  readonly items: readonly VehicleLookupItem[];
+  readonly filter: HistFilter;
+  readonly onClearFilter: () => void;
+  readonly onFilter?: (filter: HistFilter) => void;
+}) {
   const [open, setOpen] = useState<string | null>(null);
   if (!items.length) return null;
   const rows = applyFilter(items, filter);
   return (
     <div style={{ marginTop: 14 }}>
-      <div className="pat-table__topbar">
+      <div className="pat-table__topbar credentials-toolbar">
         <span style={{ fontSize: 13, fontWeight: 800 }}>Consultas deste processo</span>
+        {onFilter ? (
+          <Select label="Situação" value={filter ?? ""} onChange={(event) => onFilter((event.target.value || null) as HistFilter)}>
+            <option value="">Todas</option>
+            {Object.entries(FILTER_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </Select>
+        ) : null}
         <span className="pat-table__count">
           {rows.length} de {items.length}
         </span>
       </div>
-      {filter ? (
+      {filter && !onFilter ? (
         <div className="pat-filtro-chip-bar">
           <span className="pat-filtro-chip">
             Filtro: {FILTER_LABEL[filter]}
@@ -526,45 +545,19 @@ function Historico({ items, filter, onClearFilter }: { readonly items: readonly 
           </span>
         </div>
       ) : null}
-      <table className="pat-ab-table">
-        <thead>
-          <tr>
-            <th>Consultado em</th>
-            <th>Resultado</th>
-            <th>Ficha</th>
-            <th>Restrições</th>
-            <th>Por</th>
-            <th aria-label="Abrir" />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.length ? (
-            rows.map((item) => (
-              <DenseExpandableRow
-                key={item.id}
-                rowKey={item.id}
-                expanded={open === item.id}
-                colSpan={6}
-                onToggle={() => setOpen((current) => (current === item.id ? null : item.id))}
-                cells={[
-                  { key: "quando", content: formatarDataHora(item.occurredAt), title: formatarDataHora(item.occurredAt) },
-                  { key: "res", content: <Resultado item={item} />, title: resultadoTexto(item) },
-                  { key: "ficha", content: fichaTexto(item), title: fichaTexto(item) },
-                  { key: "restr", content: restricoesTexto(item), title: restricoesTexto(item) },
-                  { key: "por", content: item.performedByName ?? "—", title: item.performedByName ?? undefined },
-                ]}
-                detail={<Detalhe item={item} />}
-              />
-            ))
-          ) : (
-            <tr>
-              <td colSpan={6} className="pat-table__empty">
-                Nenhuma consulta com este filtro. Tire o filtro para ver todas.
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+      {rows.length ? (
+        <DenseTable columns={historyColumns} rows={rows} keyForRow={(item) => item.id} sort={null} onSort={() => {}}
+          expandedKey={open} onRowClick={(item) => setOpen((current) => current === item.id ? null : item.id)}
+          renderDetail={(item) => <Detalhe item={item} />}
+          cellTitle={(item, key) => {
+            if (key === "ficha") return fichaTexto(item);
+            if (key === "restricoes") return restricoesTexto(item);
+            if (key === "por") return item.performedByName ?? undefined;
+            return undefined;
+          }}
+          detailColumnWidth={32}
+        />
+      ) : <p className="pat-table__empty">Nenhuma consulta com este filtro. Tire o filtro para ver todas.</p>}
     </div>
   );
 }
@@ -594,11 +587,11 @@ function ConfirmModal({ plate, remaining, lastAt, onCancel, onConfirm }: { reado
       onCancel();
     }
   };
-  const info: CSSProperties = { flex: "1 1 220px", padding: "12px 14px", borderRadius: 12, border: "1px solid var(--border-subtle)", display: "grid", gap: 2 };
+  const info: CSSProperties = { padding: "12px 14px", borderRadius: 12, border: "1px solid var(--border-subtle)", display: "grid", alignContent: "start", gap: 4 };
   return (
     <div data-cv="modal" onKeyDown={onKeyDown}>
       <Modal title={`Consultar a placa ${plate ?? ""}?`} open onClose={onCancel} size="lg">
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+        <div className="lookup-confirm-fields">
           <div style={info}>
             <span style={subTitle}>Seu saldo</span>
             <b>{remaining === null ? "Usa 1 consulta do seu limite de hoje" : `Usa 1 das ${remaining} consultas que restam hoje`}</b>
@@ -609,12 +602,13 @@ function ConfirmModal({ plate, remaining, lastAt, onCancel, onConfirm }: { reado
             <b>Só os campos vazios são preenchidos</b>
             <small style={{ color: "var(--text-muted)" }}>o que já está escrito não muda</small>
           </div>
+          {lastAt ? (
+            <div style={info}>
+              <span style={subTitle}>Consulta anterior</span>
+              <span>Este processo já foi consultado em {formatarDataHora(lastAt)}. Uma nova consulta consome outra consulta do seu limite.</span>
+            </div>
+          ) : null}
         </div>
-        {lastAt ? (
-          <p style={{ ...noticeBox("info"), marginTop: 12 }}>
-            <Info size={15} aria-hidden="true" /> <span>Este processo já foi consultado em {formatarDataHora(lastAt)}. Uma nova consulta consome outra consulta do seu limite.</span>
-          </p>
-        ) : null}
         <footer style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
           <button type="button" className="pat-btn" data-cv="cancelar" onClick={onCancel}>
             Cancelar
@@ -741,12 +735,12 @@ export function VehicleLookupPanel({ appearance, process, context, onFichaChange
         <KpiStatCard icon={AlertTriangle} iconColor="var(--color-status-danger)" iconBg="color-mix(in srgb, var(--color-status-danger) 8%, var(--surface-panel))" value={c.failed} label={c.failed === 1 ? "falhou" : "falharam"} hint="não contou no limite" onClick={() => filterTo("FAILED")} pressed={filter === "FAILED"} />
       </div>
     ) : null;
-    const historico = <Historico items={items} filter={filter} onClearFilter={() => setFilter(null)} />;
+    const historico = <Historico items={items} filter={filter} onClearFilter={() => setFilter(null)} onFilter={appearance === "C" ? setFilter : undefined} />;
 
     if (appearance === "C") {
       const resumo = !last
         ? "Não consultado"
-        : `Consultado em ${formatarDataHora(last.occurredAt)} · ${last.status === "FOUND" ? `${last.restrictions?.length ? `${last.restrictions.length} restrições informadas` : "nenhuma restrição informada nessa data"} · ${fichaTexto(last).toLowerCase()}` : last.status === "NOT_FOUND" ? "placa não encontrada na base" : "a base não respondeu"}`;
+        : `Consultado em ${formatarDataHora(last.occurredAt)} · ${last.status === "FOUND" ? `${last.restrictions?.length ? `${last.restrictions.length} ${last.restrictions.length === 1 ? "restrição informada" : "restrições informadas"}` : "nenhuma restrição informada nessa data"} · ${fichaTexto(last).toLowerCase()}` : last.status === "NOT_FOUND" ? "placa não encontrada na base" : "a base não respondeu"}`;
       return (
         <>
           {saldo}
@@ -760,16 +754,15 @@ export function VehicleLookupPanel({ appearance, process, context, onFichaChange
           >
             <Search size={15} aria-hidden="true" />
             <span style={{ fontWeight: 800 }}>Última consulta</span>
-            <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-muted)", fontSize: 12.5 }} title={resumo}>
+            <span style={{ flex: 1, minWidth: 0, color: "var(--text-muted)", fontSize: 12.5 }}>
               {resumo}
             </span>
             <ChevronDown size={16} aria-hidden="true" style={{ transform: openC ? "rotate(180deg)" : undefined }} />
           </button>
           {openC ? (
             <div style={{ marginTop: 12 }}>
-              <Ultima process={process} items={items} />
-              {blocos}
               {historico}
+              <div className="lookup-latest"><Ultima process={process} items={items} /></div>
             </div>
           ) : null}
         </>
@@ -789,7 +782,7 @@ export function VehicleLookupPanel({ appearance, process, context, onFichaChange
   }
 
   return (
-    <div data-testid="vehicle-lookup-panel" data-aparencia-painel={appearance}>
+    <div className="vehicle-lookup" data-testid="vehicle-lookup-panel" data-aparencia-painel={appearance}>
       <Card title="Consulta externa do veículo" action={action}>
         {corpo()}
       </Card>

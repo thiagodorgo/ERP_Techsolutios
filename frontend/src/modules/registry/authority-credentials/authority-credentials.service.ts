@@ -17,6 +17,8 @@ export type PartnerCredential = {
   readonly partnerName: string;
   readonly partnerCnpj: string;
   readonly status: "Ativa" | "Cancelada";
+  readonly createdAt: string | null;
+  readonly revokedAt: string | null;
   readonly revokeReason: string | null;
 };
 
@@ -24,10 +26,15 @@ const PARTNER_CREDENTIALS = "/external-consultation-credentials";
 
 function partnerCredential(raw: unknown): PartnerCredential {
   if (typeof raw !== "object" || raw === null) throw new Error("Credencial de parceiro inválida.");
-  const { id, partnerName, partnerCnpj, status, revokeReason } = raw as Record<string, unknown>;
+  const { id, partnerName, partnerCnpj, status, createdAt, revokedAt, revokeReason } = raw as Record<string, unknown>;
   if (typeof id !== "string" || typeof partnerName !== "string" || typeof partnerCnpj !== "string" ||
       (status !== "Ativa" && status !== "Cancelada")) throw new Error("Credencial de parceiro inválida.");
-  return { id, partnerName, partnerCnpj, status, revokeReason: typeof revokeReason === "string" ? revokeReason : null };
+  return {
+    id, partnerName, partnerCnpj, status,
+    createdAt: typeof createdAt === "string" ? createdAt : null,
+    revokedAt: typeof revokedAt === "string" ? revokedAt : null,
+    revokeReason: typeof revokeReason === "string" ? revokeReason : null,
+  };
 }
 
 export async function listPartnerCredentials(context: AuthorityCredentialApiContext, signal: AbortSignal) {
