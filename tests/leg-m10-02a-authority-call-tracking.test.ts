@@ -64,7 +64,7 @@ async function world() {
 
   const unit = async (parentUnitId: string | null = null) =>
     (await units.create({ tenantId, kind: "ORGAO", name: "Órgão de teste", parentUnitId, defaultYardId: null, createdBy: null })).id;
-  const credential = async (authorityUnitId: string | null) => {
+  const credential = async (authorityUnitId: string) => {
     const created = await credentials.create({
       tenantId, authorityName: "Órgão de teste", username: `u-${randomUUID()}`, passwordHash: "sintetico", createdBy: null, authorityUnitId,
     });
@@ -161,11 +161,14 @@ test("T-02A-01 a resposta tem exatamente a allowlist, sem posição, pessoa, tel
   }
 }));
 
-test("T-02A-02 raiz vê as subordinadas; irmã, credencial sem unidade e outra organização não veem nem confirmam", () => withWorld(async (w) => {
+test("T-02A-02 raiz vê as subordinadas; irmã, unidade sem chamados e outra organização não veem nem confirmam", () => withWorld(async (w) => {
   const root = await w.unit();
   const child = await w.unit(root);
   const sibling = await w.unit();
-  const [boss, agent, neighbour, unitless] = [await w.credential(root), await w.credential(child), await w.credential(sibling), await w.credential(null)];
+  // F13 (credential_unit_not_null): "credencial sem unidade" vira credencial de uma unidade da MESMA organização
+  // SEM chamado algum — o escopo do tracking lê a unidade; sem chamados nela nem em filhas, lista vazia e 404.
+  const alone = await w.unit();
+  const [boss, agent, neighbour, noCalls] = [await w.credential(root), await w.credential(child), await w.credential(sibling), await w.credential(alone)];
   const fromRoot = await w.call(boss.id, root, "ROO1A11", 30);
   const fromChild = await w.call(agent.id, child, "CHI1A11", 20);
   await w.call(neighbour.id, sibling, "SIB1A11", 10);
@@ -175,14 +178,14 @@ test("T-02A-02 raiz vê as subordinadas; irmã, credencial sem unidade e outra o
   assert.deepEqual(platesOf(await w.list(boss.session)), ["CHI1A11", "ROO1A11"]);
   assert.deepEqual(platesOf(await w.list(agent.session)), ["CHI1A11"]);
   assert.deepEqual(platesOf(await w.list(neighbour.session)), ["SIB1A11"]);
-  const empty = await w.list(unitless.session);
+  const empty = await w.list(noCalls.session);
   assert.deepEqual([empty.status, empty.body.data.items, empty.body.data.total], [200, [], 0]);
 
   const unknown = await w.confirm(neighbour.session, randomUUID());
   for (const refused of [
     await w.confirm(agent.session, fromRoot.photoTargetRef),
     await w.confirm(neighbour.session, fromChild.photoTargetRef),
-    await w.confirm(unitless.session, fromChild.photoTargetRef),
+    await w.confirm(noCalls.session, fromChild.photoTargetRef),
     await w.confirm(boss.session, fromRoot.requestId),
     await w.confirm(boss.session, "nao-e-uuid"),
   ]) assert.deepEqual([refused.status, refused.text], [404, unknown.text]);

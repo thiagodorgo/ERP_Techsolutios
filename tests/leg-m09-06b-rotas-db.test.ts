@@ -95,7 +95,7 @@ if (!connectionString) {
     const stopped = await party("Prestador parado", yards, false);
     const stoppedDriver = (await admin.towDriver.create({ data: { tenant_id, supplier_id: both.supplier, full_name: "Guincheiro parado", yard_id: yards[0], is_active: false } })).id;
     // F13 (credential_unit_not_null): credencial só nasce com unidade. A unidade SEM pátio padrão preserva o
-    // comportamento medido antes do NOT NULL (alcance com yardId nulo: "sem unidade, só a organização inteira").
+    // comportamento medido antes do NOT NULL (alcance com yardId nulo: "unidade sem pátio, só a organização inteira").
     const unidade = (await admin.authorityUnit.create({ data: { tenant_id, kind: "ORGAO", name: `Unidade ${label} ${tag}` } })).id;
     const credential = async (status: string) => (await admin.authorityCredential.create({ data: { tenant_id, authority_name: `Órgão ${label}`, username: `org-${status.toLowerCase()}-${tag}`, password_hash: "scrypt$1024$8$1$c2FsdA$aGFzaA", status, authority_unit_id: unidade } })).id;
     return { id: tenant_id, yards, profileId: profile.id, typeId: type.id, both, second, stopped, stoppedDriver, credential: await credential("ACTIVE"), revoked: await credential("REVOKED") };
@@ -203,7 +203,7 @@ if (!connectionString) {
     const credential = await send(wide, { authority_credential_id: unknown });
     assert.match(credential, /^404 .*authority_credential_not_found/);
     assert.equal(await send(wide, { authority_credential_id: orgB.credential }), credential);
-    // Credencial da mesma organização: vale o pátio da unidade; sem unidade, só a organização inteira.
+    // Credencial da mesma organização: vale o pátio da unidade; unidade sem pátio, só a organização inteira.
     const own = async (yard?: string) => {
       const tag = randomUUID().slice(0, 8);
       // F13 (credential_unit_not_null): sem pátio, a unidade nasce SEM default_yard — o alcance continua nulo
@@ -213,7 +213,7 @@ if (!connectionString) {
     };
     const [first, second] = [await own(orgA.yards[0]), await own(orgA.yards[1])];
     assert.equal(await send(firstYard, { authority_credential_id: second }), credential, "credencial de outro pátio");
-    assert.equal(await send(firstYard, { authority_credential_id: orgA.credential }), credential, "credencial sem unidade");
+    assert.equal(await send(firstYard, { authority_credential_id: orgA.credential }), credential, "unidade sem pátio");
     assert.match(await send(wide, { authority_credential_id: second }), /^201 /);
     const { id } = await inCustody(firstYard, orgA, { authority_credential_id: first });
     const refused = await call(firstYard, "PATCH", `/impound-processes/${id}`, { authority_credential_id: second });
