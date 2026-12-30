@@ -38,7 +38,7 @@ import { auctionReadinessLotError, markAuctionReadinessError, requireNewAuctionL
 import { custodyDocumentationGap as resolveCustodyDocumentationGap } from "./auction.custody-documentation.js";
 import { assertSameRecordedAuctionDay, auctionDailyStop, requireAuctionOn } from "./auction-daily-stop.js";
 import { readAuctionDate, assertSameSale, resultDiffersError, resultLineCode, RESULT_DIFFERS_LINE_CODE } from "./auction-result-compare.js";
-import { allowsAuctioneerSale, requireAuctioneerSaleAmount, assertSecondPerson, findActiveSale, isSaleAuthor, resolveSecondPerson, LOT_NOT_IN_EVENT_MESSAGE, saleDailiesUnpostable, type AuctionEventLotRef, type AuctionSaleAccrual } from "./auction.repository.js";
+import { allowsAuctioneerSale, requireAuctioneerSaleAmount, assertSecondPerson, findActiveSale, isSaleAuthor, resolveSecondPerson, LOT_NOT_IN_EVENT_MESSAGE, saleDailiesUnpostable, assertNoStandingSale, type AuctionEventLotRef, type AuctionSaleAccrual, type AuctionSaleWriteInput } from "./auction.repository.js";
 import { parseSamePersonReason } from "../release/release-approval.js";
 import { createMemoryNotificationService as createMemoryRecipientNotificationService } from "../notifications/notification.service.js";
 import type { CreateNotificationInput } from "../notifications/notification.types.js";
@@ -590,7 +590,8 @@ export class AuctionService {
   // LOTTED→AUCTIONED. O repositório relê a rodada e o lote sob a trava e congela as diárias no arremate.
   async recordSale(
     actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord,
-    eventId?: string, { allowExternalSale = false }: { readonly allowExternalSale?: boolean } = {},
+    eventId?: string,
+    { allowExternalSale = false, recordedBy, onSold }: Pick<AuctionSaleWriteInput, "allowExternalSale" | "recordedBy" | "onSold"> = {},
   ): Promise<RecordSaleResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.assertAuctionProcessScope(actor, normalizedId);
@@ -608,6 +609,7 @@ export class AuctionService {
     const saved = await this.repository.getState(actor.tenantId, normalizedId);
     const existing = saved?.attempts.find((attempt) => attempt.roundNumber === roundNumber);
     if (saved && existing?.outcome === "SOLD") {
+      assertNoStandingSale({ onSold });
       const declaredSale = { soldAmount, winnerRef, saleNoteReference };
       assertSameSale(existing, saved.attempts, declaredSale);
       if (fileDate !== undefined && fileDate !== existing.auctionedOn) {
@@ -666,6 +668,8 @@ export class AuctionService {
       occurredAt: saleOccurredAt,
       checkLegalRestrictions: eventId === undefined,
       allowExternalSale,
+      recordedBy,
+      onSold,
     }, this.closeDailies, (result) => {
       if (result.errors > 0) throw saleDailiesUnpostable();
     });
