@@ -7,7 +7,7 @@ import type { FiscalTaxRule } from "../src/modules/fiscal/fiscal.types.js";
 process.env.LOG_LEVEL = "silent";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 
-async function setup(taxProfile = false) {
+async function setup(taxProfile = false, clock?: () => Date) {
   const [{ default: express }, { createPayoutRouter }, { getMemoryYardRepositoryForTests }, { getMemoryUserAccessScopeStoreForTests }] = await Promise.all([
     import("express"), import("../src/modules/payouts/payout.routes.js"), import("../src/modules/yard/yard.service.js"),
     import("../src/modules/core-saas/services/user-access-scope.service.js"),
@@ -19,7 +19,7 @@ async function setup(taxProfile = false) {
   await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId,
     scopes: [{ scopeType: "YARD", resourceId: yard.id }] });
   const scopes = getMemoryUserAccessScopeStoreForTests();
-  const resolvePayout = taxProfile ? async () => {
+  const resolvePayout = taxProfile || clock ? await (async () => {
     const [{ InMemoryPayoutRepository }, { PayoutService }] = await Promise.all([
       import("../src/modules/payouts/payout.repository.js"),
       import("../src/modules/payouts/payout.service.js"),
@@ -32,8 +32,9 @@ async function setup(taxProfile = false) {
         return rule;
       },
     });
-    return new PayoutService(repository, () => new Date("2026-12-29T12:00:00Z"), scopes);
-  } : undefined;
+    const service = new PayoutService(repository, clock ?? (() => new Date("2026-12-29T12:00:00Z")), scopes);
+    return async () => service;
+  })() : undefined;
   const rules: FiscalTaxRule[] = [];
   const app = express(); app.use(express.json()); app.use("/api/v1", createPayoutRouter(resolvePayout));
   app.use((_request, response) => { response.status(404).json({ error: { reason: "route_not_found" } }); });
@@ -593,6 +594,100 @@ test("T-7 HTTP · grava e ativa percentual com contrato e lê configuração sem
     assert.equal(configured.body.data.active_rate.contract_approval_present, true);
     assert.equal(configured.body.data.credential, null);
     assert.equal((await h.request(role, `${settings}/test-connection`, "POST")).body.error?.reason, "vehicle_connect_held");
+  } finally {
+    await h.close();
+  }
+});
+
+test("T-F3-DB-01 em memória: leitura não autoriza criar ou ativar regra de repasse", async () => {
+  const h = await setup();
+  try {
+    const root = `/payouts/yards/${h.yard.id}`;
+    const effectiveFrom = "2024-01-01T00:00:00.000Z";
+    const recipient = await h.request("finance", `${root}/recipients`, "POST", {
+      displayName: "Recebedor sintético", paymentAccountRef: "conta-sintetica", effectiveFrom,
+    });
+    assert.equal(recipient.status, 201, JSON.stringify(recipient.body));
+    const confirmed = await h.request("finance", `${root}/recipients/${recipient.body.id}/confirm-account`, "POST", {});
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+
+    const input = { scope: "YARD", recipientId: recipient.body.id, percentage: "12.5", effectiveFrom, reason: "Regra sintética" };
+    const initialDraft = await h.request("finance", `${root}/rules`, "POST", { ...input, percentage: "10" });
+    assert.equal(initialDraft.status, 201, JSON.stringify(initialDraft.body));
+    const initial = await h.request("finance", `${root}/rules/${initialDraft.body.id}/activate`, "POST", { reason: input.reason, expectedActiveRuleId: null });
+    assert.equal(initial.status, 200, JSON.stringify(initial.body));
+
+    const draft = await h.request("finance", `${root}/rules`, "POST", input);
+    assert.equal(draft.status, 201, JSON.stringify(draft.body));
+    const activationPath = `${root}/rules/${draft.body.id}/activate`;
+    const activation = { expectedActiveRuleId: initial.body.id, reason: input.reason };
+
+    const rule = await h.request("manager", `${root}/rules?scope=YARD`);
+    assert.equal(rule.status, 200, JSON.stringify(rule.body));
+    assert.equal(rule.body.id, initial.body.id);
+
+    const creationDenied = await h.request("manager", `${root}/rules`, "POST", input);
+    assert.deepEqual([creationDenied.status, creationDenied.body.error?.reason], [403, "permission_required"]);
+    const activationDenied = await h.request("manager", activationPath, "POST", activation);
+    assert.deepEqual([activationDenied.status, activationDenied.body.error?.reason], [403, "permission_required"]);
+    assert.deepEqual(await h.request("manager", `${root}/rules?scope=YARD`), rule);
+
+    const activated = await h.request("finance", activationPath, "POST", activation);
+    assert.equal(activated.status, 200, JSON.stringify(activated.body));
+    assert.deepEqual([activated.body.status, activated.body.version, activated.body.percentage], ["ACTIVE", 2, "12.500000"]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("F3: relógio regressivo recusa a troca sem alterar a vigência ou consumir o rascunho", async () => {
+  const start = "2026-12-29T12:00:00.000Z";
+  let now = new Date(start);
+  const h = await setup(false, () => now);
+  try {
+    const root = `/payouts/yards/${h.yard.id}`;
+    const effectiveFrom = "2026-01-01T00:00:00.000Z";
+    const recipient = await h.request("finance", `${root}/recipients`, "POST", {
+      displayName: "Recebedor sintético", paymentAccountRef: "conta-sintetica", effectiveFrom,
+    });
+    assert.equal(recipient.status, 201, JSON.stringify(recipient.body));
+    const account = await h.request("finance", `${root}/recipients/${recipient.body.id}/confirm-account`, "POST", {});
+    assert.equal(account.status, 200, JSON.stringify(account.body));
+
+    const reason = "Troca sintética";
+    const input = { scope: "YARD", recipientId: recipient.body.id, percentage: "10", effectiveFrom, reason };
+    const first = await h.request("finance", `${root}/rules`, "POST", input);
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    const active = await h.request("finance", `${root}/rules/${first.body.id}/activate`, "POST", {
+      expectedActiveRuleId: null, reason,
+    });
+    assert.equal(active.status, 200, JSON.stringify(active.body));
+    assert.equal(active.body.effectiveFrom, start);
+
+    const next = await h.request("finance", `${root}/rules`, "POST", { ...input, percentage: "12.5" });
+    assert.equal(next.status, 201, JSON.stringify(next.body));
+    const path = `${root}/rules/${next.body.id}/activate`;
+    const replacement = { expectedActiveRuleId: active.body.id, reason };
+    const historyPath = `${root}/rules/history`;
+    const before = await h.request("finance", historyPath);
+    assert.equal(before.status, 200, JSON.stringify(before.body));
+
+    now = new Date(Date.parse(start) - 1);
+    const rejected = await h.request("finance", path, "POST", replacement);
+    assert.deepEqual([rejected.status, rejected.body.error?.reason], [409, "payout_rule_vigency_conflict"], JSON.stringify(rejected.body));
+    assert.deepEqual(await h.request("finance", historyPath), before);
+
+    now = new Date(Date.parse(start) + 1);
+    const accepted = await h.request("finance", path, "POST", replacement);
+    assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+    assert.deepEqual([accepted.body.version, accepted.body.percentage], [2, "12.500000"]);
+    const after = await h.request("finance", historyPath);
+    assert.equal(after.status, 200, JSON.stringify(after.body));
+    assert.deepEqual(after.body.items.map((item: Record<string, unknown>) =>
+      [item.version, item.status, item.effectiveFrom, item.effectiveTo]), [
+      [2, "ACTIVE", now.toISOString(), null],
+      [1, "ARCHIVED", start, now.toISOString()],
+    ]);
   } finally {
     await h.close();
   }

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m05-10-yard-payout-rule-route-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere o alcance por pátio na rota de regras de repasse com sessão real e compara regras e auditoria no PostgreSQL."
+}
