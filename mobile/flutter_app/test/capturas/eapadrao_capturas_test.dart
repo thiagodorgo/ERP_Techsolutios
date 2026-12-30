@@ -104,7 +104,11 @@ void main() {
           if (nome == 'estoque') {
             await tester.tap(find.text('Disjuntor tripolar'));
             await tester.pumpAndSettle();
+            final codigo = find.text('ELE-0102').last;
+            await tester.ensureVisible(codigo);
+            await tester.pumpAndSettle();
             expect(find.text('CÓDIGO'), findsOneWidget);
+            expect(tester.widget<Text>(codigo).maxLines, isNull);
           }
           await capturar(
             tester,

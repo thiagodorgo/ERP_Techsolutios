@@ -1202,8 +1202,6 @@ class _CampoDetalhe extends StatelessWidget {
         const SizedBox(height: 2),
         Text(
           valor,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
           style: (mono ? t.bodySmall : t.bodyMedium)?.copyWith(
             fontFamily: mono ? 'monospace' : null,
             fontWeight: mono ? FontWeight.w500 : FontWeight.w700,
