@@ -50,6 +50,30 @@ test("cada prefixo da migração volta inteiro e o fim tem as colunas e as trava
       for (const write of writes) await tx.$executeRawUnsafe(write);
       assert.equal((await objects()).length, initial.length + 6 + 4 + 3);
 
+      const indexes = await tx.$queryRaw<Array<{ indexname: string; indexdef: string }>>`
+        SELECT indexname, indexdef
+        FROM pg_indexes
+        WHERE schemaname = ${schema} AND tablename = 'impound_processes'
+          AND indexname IN (
+            'impound_processes_tenant_id_authority_credential_id_idx',
+            'impound_processes_tenant_id_supplier_id_idx',
+            'impound_processes_tenant_id_tow_driver_id_idx'
+          )
+        ORDER BY indexname
+      `;
+      const indexDefinitions = indexes.map(({ indexname, indexdef }) => ({
+        indexname,
+        indexdef: indexdef
+          .replaceAll(`"${schema}".`, "")
+          .replaceAll(`${schema}.`, "")
+          .replace(/\s+/g, " ")
+          .trim(),
+      }));
+      assert.deepEqual(indexDefinitions, ["authority_credential_id", "supplier_id", "tow_driver_id"].map((column) => {
+        const indexname = `impound_processes_tenant_id_${column}_idx`;
+        return { indexname, indexdef: `CREATE INDEX ${indexname} ON impound_processes USING btree (tenant_id, ${column})` };
+      }));
+
       const [tenant, otherTenant, supplier] = [randomUUID(), randomUUID(), randomUUID()];
       await tx.$executeRaw`INSERT INTO suppliers (id, tenant_id) VALUES (${supplier}::uuid, ${tenant}::uuid)`;
       const refused = async (write: () => Promise<unknown>, message: RegExp) => {
@@ -60,6 +84,8 @@ test("cada prefixo da migração volta inteiro e o fim tem as colunas e as trava
       await tx.$executeRaw`INSERT INTO impound_processes (id, tenant_id, supplier_id) VALUES (gen_random_uuid(), ${tenant}::uuid, ${supplier}::uuid)`;
       await refused(() => tx.$executeRaw`INSERT INTO impound_processes (id, tenant_id, supplier_id) VALUES (gen_random_uuid(), ${otherTenant}::uuid, ${supplier}::uuid)`, /impound_processes_tenant_id_supplier_id_fkey/);
       await refused(() => tx.$executeRaw`INSERT INTO provider_vehicles (id, tenant_id, trailer_plate) VALUES (gen_random_uuid(), ${tenant}::uuid, 'abc-1')`, /provider_vehicles_trailer_plate_chk/);
+      await refused(() => tx.$executeRaw`INSERT INTO provider_vehicles (id, tenant_id, trailer_plate) VALUES (gen_random_uuid(), ${tenant}::uuid, 'A123')`, /provider_vehicles_trailer_plate_chk/);
+      await tx.$executeRaw`INSERT INTO provider_vehicles (id, tenant_id, trailer_plate) VALUES (gen_random_uuid(), ${tenant}::uuid, 'AB123')`;
       throw rollback;
     }, { timeout: 60_000 }), (error: unknown) => error === rollback);
   } finally {
