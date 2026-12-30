@@ -144,8 +144,6 @@ test("sold_amount é exclusivo da projeção de retiradas no roteador do leilão
   const moduleDir = new URL("../src/modules/auction/", import.meta.url);
   // Usos internos da chave: rótulo de divergência, escrita Prisma e entradas de lote/CSV.
   const internal: Record<string, string[]> = {
-    "auction-return-prisma.repository.ts": ["sold_amount: string | null;"],
-    "auction-return.service.ts": ["sold_amount: entry.saleAmount,"],
     "auction-result-compare.ts": ['sold_amount: "valor",'],
     "auction-prisma.repository.ts": ["sold_amount: soldAmount,"],
     "auction.service.ts": [
