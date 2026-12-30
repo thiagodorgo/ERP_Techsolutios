@@ -6,8 +6,15 @@ import {
   formatLastSeen,
   getFieldLocationStatusLabel,
 } from "../operations-map.adapter";
-import { getAvatarColor, getInitials } from "../map/mapMarkers";
+import { getAvatarColor, getFieldLocationGroup, getInitials } from "../map/mapMarkers";
 import type { FieldLocationItem } from "../operations-map.types";
+
+const statusTextByGroup = {
+  disp: "var(--ps-ok)",
+  rota: "var(--color-status-info)",
+  atend: "var(--color-status-pending)",
+  off: "var(--text-secondary)",
+};
 
 /**
  * J-MAPAS-10 (PLANO-MAPA-PIXEL) — DETAIL POPOVER do técnico (270px, right 372 / top 64), verbatim
@@ -35,6 +42,7 @@ export function OperationsTechnicianDetailPopover({
 }) {
   const reference = now ?? new Date();
   const statusLabel = getFieldLocationStatusLabel(location.status);
+  const statusText = location.isStale ? "var(--ps-aviso)" : statusTextByGroup[getFieldLocationGroup(location.status)];
   const lastSeen = formatLastSeen(location.capturedAt, reference);
 
   return (
@@ -61,7 +69,7 @@ export function OperationsTechnicianDetailPopover({
       <dl className="opmap-detail__dg">
         <div>
           <dt>Status</dt>
-          <dd>{statusLabel}</dd>
+          <dd style={{ color: statusText }}>{statusLabel}</dd>
         </div>
         <div>
           <dt>Último visto</dt>

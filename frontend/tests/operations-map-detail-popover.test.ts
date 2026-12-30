@@ -8,7 +8,7 @@ import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
 import { OperationsTechnicianDetailPopover } from "../src/modules/operations/map/components/OperationsTechnicianDetailPopover";
-import { getAvatarColor, TECH_GROUP_HEX } from "../src/modules/operations/map/map/mapMarkers";
+import { getAvatarColor } from "../src/modules/operations/map/map/mapMarkers";
 import type { FieldLocationItem } from "../src/modules/operations/map/operations-map.types";
 
 // J-MAPAS-10 — DETAIL POPOVER do técnico (verbatim): header av+nome+"{equipe} · {status}", aviso
@@ -94,8 +94,8 @@ test("dwarn só para posição antiga: '⚠ Localização antiga — última pos
     staleHtml,
     /⚠ Localização antiga — última posição (<!-- -->)?há 23 min(<!-- -->)?\. Confirme por despacho ou contato direto\./,
   );
-  // Status colorido âmbar quando antiga (borda do marcador idem — fonte única).
-  assert.match(staleHtml, /#f59e0b/);
+  // A situação usa o tom de aviso da biblioteca sobre a superfície clara.
+  assert.match(staleHtml, /<dd style="color:var\(--ps-aviso\)">Disponível<\/dd>/);
 });
 
 // 5 — "OS atual": link para a OS quando resolvida; "—" honesto sem vínculo (nunca inventa).
@@ -108,10 +108,10 @@ test("OS atual: link /work-orders/{id} quando existe; '—' sem vínculo", () =>
 });
 
 // 6 — status REAL preservado (rótulo "Pausado" etc.) colorido pelo GRUPO do mapa (div. 3).
-test("status real no rótulo (Pausado) com a cor do grupo 'off' do mapa", () => {
+test("status real no rótulo (Pausado) com o tom de texto secundário do grupo indisponível", () => {
   const html = renderPopover({ location: makeLocation({ status: "paused" }) });
   assert.match(html, /Pausado/);
-  assert.match(html, new RegExp(TECH_GROUP_HEX.off));
+  assert.match(html, /<dd style="color:var\(--text-secondary\)">Pausado<\/dd>/);
 });
 
 // 7 — CSS verbatim: 270px, right 372, top 64, blur 14, grade 2 colunas gap 1px, células navy.
@@ -131,7 +131,7 @@ test("CSS do popover: width 270 / right 372 / top 64 / blur(14px) / grade 1fr 1f
 // 8 — página: abre no clique da linha/marker, fecha no ✕ e no Esc (atalho verbatim).
 test("página: popover abre por openTechnicianDetail e Esc limpa seleção + fecha popover", () => {
   assert.match(PAGE_SRC, /openTechnicianDetail/);
-  assert.match(PAGE_SRC, /onOpenDetail=\{openTechnicianDetail\}/);
+  assert.match(PAGE_SRC, /onOpenDetail=\{\(location\) => openTechnicianDetail\(location, DRIVER_FOCUS_MINIMUM_ZOOM\)\}/);
   assert.match(PAGE_SRC, /onSelect=\{openTechnicianDetail\}/); // marker do técnico
   assert.match(PAGE_SRC, /event\.key !== "Escape"/);
   assert.match(PAGE_SRC, /setDetailId\(undefined\)/);
