@@ -119,6 +119,7 @@ const FATURAMENTO: NavItem = { label: "Faturamento", path: BILLING_REPORT_NAVIGA
 const EDITAL_NOTIFICACAO: NavItem = { label: "Edital de notificação", path: NOTICE_EDICT_NAVIGATION.path, icon: ScrollText };
 // B-LEG-M13 — contas a receber e a pagar e prestação mensal: as duas leituras (relatórios e dinheiro), como o servidor exige.
 const CONTAS_RELATORIO: NavItem = { label: "Contas a receber e a pagar", path: "/relatorios/financeiro", icon: Wallet };
+const MARGEM_VEICULOS: NavItem = { label: "Margem de veículos", path: "/relatorios/margem-veiculos", icon: Coins };
 const PRESTACAO_MENSAL: NavItem = { label: "Prestação mensal", path: "/relatorios/autoridade-mensal", icon: ScrollText };
 const TIPOS_VEICULO: NavItem = { label: "Tipos de Veículo", path: "/cadastros/tipos-veiculo", icon: Car };
 const PONTOS_INTERESSE: NavItem = { label: "Pontos de Interesse", path: "/cadastros/pontos-interesse", icon: MapPin };
@@ -248,7 +249,7 @@ const G_TELEMETRIA: NavGroup = {
 // Ω5P PR-04 — grupo PÁTIOS (admin/gestor completo; dispatcher/campo tem os 3 reads → vê a leitura; ações
 // Novo/Editar são gated por :create/:update na tela). finance/support não têm as permissões → o esconde-fino oculta.
 const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO] };
-const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, PRESTACAO_MENSAL, EDITAL_NOTIFICACAO] };
+const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, MARGEM_VEICULOS, PRESTACAO_MENSAL, EDITAL_NOTIFICACAO] };
 
 // B-USERS-ACESSO-POR-MODULO (V4) — mapa módulo → itens do menu. Os módulos são os grupos do §2.1 do plano;
 // um módulo concedido a um usuário insere os itens correspondentes na sidebar (via buildSidebarNav).
@@ -305,7 +306,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     // levava ao 403. O backend é a autoridade; esta camada só molda o menu.
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
     { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
-    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, DOCUMENTOS_FISCAIS, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, PRESTACAO_MENSAL] },
+    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, DOCUMENTOS_FISCAIS, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, MARGEM_VEICULOS, PRESTACAO_MENSAL] },
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, CONFIGURACAO_FISCAL, INTEGRACOES, MINHA_ASSINATURA] },
   ],
   // B-SAN3-04a (item 38, P-026) — Estoque (inventory): menu PRÓPRIO. Antes o papel não tinha rótulo, caía em "gestor"
@@ -417,6 +418,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/administrator/subscription",
   "/legacy-archive",
   "/relatorios/financeiro",
+  "/relatorios/margem-veiculos",
   "/relatorios/autoridade-mensal",
   REACTIVATION_PATH,
 ]);

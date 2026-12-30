@@ -8,6 +8,7 @@
 // (route-modules.ts).
 export const NUCLEO_MENU_PATHS: readonly string[] = [
   "/dashboard",
+  "/relatorios/margem-veiculos",
   "/administrator/settings",
   "/administrator/users",
   "/administrator/subscription",

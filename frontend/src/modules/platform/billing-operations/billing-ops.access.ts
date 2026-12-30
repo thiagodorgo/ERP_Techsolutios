@@ -29,3 +29,7 @@ export function billingOpsAccess(permissions: readonly string[]): BillingOpsAcce
 }
 
 export const NO_BILLING_OPS_ACCESS: BillingOpsAccess = { read: false, readTenants: false, settle: false, manageProviders: false };
+
+export function canManageVehiclePayments(permission: boolean, backendRoles: readonly string[] = []): boolean {
+  return permission && backendRoles.some((role) => role.trim().toLowerCase() === "platform_admin");
+}

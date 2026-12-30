@@ -38,7 +38,7 @@ export function createVehicleMarginReportRepository(client: PrismaClient): Vehic
             },
             select: {
               paid_at: true, amount: true, payment_method: true,
-              process: { select: { yard_id: true } },
+              process: { select: { yard_id: true, yard: { select: { name: true } } } },
             },
             orderBy: { paid_at: "asc" },
           }),
@@ -74,6 +74,7 @@ export function createVehicleMarginReportRepository(client: PrismaClient): Vehic
             paidAt: row.paid_at,
             amountCents: moneyToCents(row.amount.toFixed(2)),
             yardId: row.process.yard_id,
+            ...(row.process.yard?.name ? { yardName: row.process.yard.name } : {}),
             paymentMethod: row.payment_method,
           })),
           rateAt,

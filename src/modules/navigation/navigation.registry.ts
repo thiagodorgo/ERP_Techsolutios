@@ -904,6 +904,18 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     tenantOnly: true,
   },
   {
+    id: "reports.vehicleMargin",
+    label: "Margem de veículos",
+    path: "/relatorios/margem-veiculos",
+    icon: "Coins",
+    group: "tenant",
+    order: 278.5,
+    status: "implemented",
+    requiredPermissions: [],
+    tenantOnly: true,
+    relatedEndpoints: ["GET /api/v1/me/vehicle-margins"],
+  },
+  {
     id: "reports.monthlyAuthority",
     label: "Prestação mensal",
     path: "/relatorios/autoridade-mensal",

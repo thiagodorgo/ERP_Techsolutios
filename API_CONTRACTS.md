@@ -3541,6 +3541,20 @@ Todas as rotas retornam 403 quando a autorização falha, 400 `invalid_tenant_id
 - A aprovação e a ativação retornam 404 `rate_not_found` para versão inexistente, com UUID inválido ou de outra organização, e 422 `not_draft` para versão fora de DRAFT.
 - A ativação de percentual positivo sem aprovação retorna 422 `contract_approval_required`.
 
+## Configuração da cobrança direta de veículos
+
+`GET /api/v1/platform/tenants/:tenantId/vehicle-connect/:environment` exige
+`platform:payout-share:manage` e papel `platform_admin`. O ambiente é `test` ou `live`.
+A resposta `data` traz `active_rate`, `rate_versions`, `credential`, `binding` e `methods`.
+A credencial aparece como máscara e data de instalação. O percentual usa as cinco rotas
+da configuração comercial, inclusive quando a credencial está ausente.
+
+`POST /api/v1/platform/tenants/:tenantId/vehicle-connect/:environment/test-connection`
+usa a mesma autorização e verifica o vínculo no ambiente selecionado. Com a porta de
+teste disponível, responde `{ "data": { "ok": true, "methods": ["pix"] } }` quando confirma
+a conta e suas capacidades. O runtime padrão retorna 409 `vehicle_connect_held` e mantém
+a emissão desligada.
+
 ## Relatório de recebimentos por fora do Stripe
 
 `GET /api/v1/me/vehicle-margins` usa a organização e o alcance de pátios da sessão. Sem
@@ -3551,4 +3565,5 @@ uma organização por vez com `GET /api/v1/platform/vehicle-margins?tenantId=<uu
 A resposta `data` agrupa as baixas de balcão e dinheiro por pátio e mês. A estimativa usa a taxa
 publicada na data do recebimento, inclusive uma taxa já arquivada vigente naquele instante.
 Quando falta taxa para algum recebimento de um grupo, sua estimativa vem como `null`. Todas as
-linhas trazem `charged: false`. A leitura não cria cobrança nem dívida.
+linhas trazem `charged: false`. Quando disponível, `yardName` acompanha a identificação do pátio.
+A leitura não cria cobrança nem dívida.

@@ -1,6 +1,7 @@
 import { AlertTriangle, Lock, RefreshCw, Scale, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { PlatformVehicleCollectionPage } from "./VehicleCollectionPage";
 
 import { Alert, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -189,6 +190,7 @@ function BillingOpsContent() {
     <>
       {access.read ? (
         <div className="cobranca-atalhos">
+          <Link className="pat-btn" to="/platform/billing?veiculos=relatorio">Margem de veículos</Link>
           <button type="button" className="pat-btn" onClick={() => setReconciling(true)}>
             <Scale size={14} aria-hidden="true" />
             Conferência de tarifas
@@ -221,7 +223,8 @@ function BillingOpsContent() {
 }
 
 export function PlatformBillingOpsPage() {
-  return <BillingOpsContent />;
+  const [params] = useSearchParams();
+  return params.has("veiculos") ? <PlatformVehicleCollectionPage /> : <BillingOpsContent />;
 }
 
 export default PlatformBillingOpsPage;

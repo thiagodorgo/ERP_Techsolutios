@@ -16,6 +16,7 @@ export type VehicleMarginSettlementRow = Readonly<{
   paidAt: Date;
   amountCents: number;
   yardId: string | null;
+  yardName?: string;
   paymentMethod: string;
 }>;
 
@@ -23,6 +24,7 @@ export type VehicleMarginReportRow = Readonly<{
   /** "YYYY-MM" da competência do recebimento por fora (mês do paid_at). */
   month: string;
   yardId: string | null;
+  yardName?: string;
   count: number;
   receivedCents: number;
   /** Margem estimada com o percentual vigente na data do pagamento; null = sem percentual (estimativa vazia). */
@@ -51,13 +53,13 @@ export function buildVehicleMarginReport(
   rows: readonly VehicleMarginSettlementRow[],
   rateAt: (paidAt: Date) => VehicleMarginReportRate,
 ): VehicleMarginReport {
-  const groups = new Map<string, { yardId: string | null; count: number; receivedCents: number; estimatedMarginCents: number; uniqueRate?: VehicleMarginReportRate | null; hasRateForAll: boolean }>();
+  const groups = new Map<string, { yardId: string | null; yardName?: string; count: number; receivedCents: number; estimatedMarginCents: number; uniqueRate?: VehicleMarginReportRate | null; hasRateForAll: boolean }>();
   for (const row of rows) {
     const month = monthOf(row.paidAt);
     const key = `${month}\u0000${row.yardId ?? ""}`;
     let group = groups.get(key);
     if (!group) {
-      group = { yardId: row.yardId, count: 0, receivedCents: 0, estimatedMarginCents: 0, hasRateForAll: true };
+      group = { yardId: row.yardId, ...(row.yardName ? { yardName: row.yardName } : {}), count: 0, receivedCents: 0, estimatedMarginCents: 0, hasRateForAll: true };
       groups.set(key, group);
     }
     group.count += 1;
@@ -84,6 +86,7 @@ export function buildVehicleMarginReport(
     return {
       month,
       yardId: group.yardId,
+      ...(group.yardName ? { yardName: group.yardName } : {}),
       count: group.count,
       receivedCents: group.receivedCents,
       estimatedMarginCents,
@@ -123,6 +126,7 @@ export function restrictVehicleMarginReportToYards(
 export type VehicleMarginReportRowWithoutValues = Readonly<{
   month: string;
   yardId: string | null;
+  yardName?: string;
   count: number;
   charged: false;
 }>;
@@ -135,6 +139,6 @@ export type VehicleMarginReportWithoutValues = Readonly<{
 export function redactVehicleMarginReportValues(report: VehicleMarginReport): VehicleMarginReportWithoutValues {
   return {
     totalCount: report.totalCount,
-    rows: report.rows.map(({ month, yardId, count, charged }) => ({ month, yardId, count, charged })),
+    rows: report.rows.map(({ month, yardId, yardName, count, charged }) => ({ month, yardId, ...(yardName ? { yardName } : {}), count, charged })),
   };
 }

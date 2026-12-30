@@ -13,6 +13,16 @@ const REGISTRY_READ_ROLES: NavigationItem["allowedRoles"] = [
 
 export const tenantNavigation: NavigationItem[] = [
   {
+    id: "tenant-vehicle-margin",
+    label: "Margem de veículos",
+    path: "/relatorios/margem-veiculos",
+    scope: "tenant",
+    mode: "operation",
+    requiredPermissions: [],
+    icon: "Coins",
+    status: "implemented",
+  },
+  {
     id: "tenant-dashboard",
     label: "Dashboard",
     path: "/dashboard",
