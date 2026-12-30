@@ -43,6 +43,7 @@ const MOTOR_CALLERS: readonly string[] = [
   // própria — as diárias que o ERP cobraria (dto) e o último dia do teto (validators), ambos por buildAccrualParams.
   "src/modules/release/legacy-billed-period-check.dto.ts",
   "src/modules/release/legacy-billed-period-check.validators.ts",
+  "src/modules/release/legacy-billed-period-evidence.ts",
 ];
 
 function relative(file: string): string {

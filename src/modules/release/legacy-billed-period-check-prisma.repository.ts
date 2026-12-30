@@ -522,6 +522,7 @@ function queueBaseSql(tenantId: string, scope: EffectiveUserAccessScope): Prisma
   return Prisma.sql`
     SELECT ip.id, ip.tenant_id, ip.vehicle_plate, NULLIF(concat_ws(' ', ip.vehicle_brand, ip.vehicle_model), '') AS vehicle,
            ip.yard_id, y.name AS yard_name, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone, ip.entered_at, chk.legacy_billed_through, chk.checked_at,
+           chk.previous_evidence_settled_amount IS NOT NULL AS needs_evidence_review,
            CASE
              WHEN chk.status = 'divergent' THEN 'divergent'
              WHEN chk.status = 'confirmed' AND chk.other_charges IS NOT NULL THEN 'confirmed'
@@ -536,7 +537,8 @@ function queueBaseSql(tenantId: string, scope: EffectiveUserAccessScope): Prisma
       LIMIT 1
     ) map ON true
     LEFT JOIN LATERAL (
-      SELECT lbc.status, lbc.other_charges, lbc.legacy_billed_through, lbc.checked_at FROM legacy_billed_period_checks lbc
+      SELECT lbc.status, lbc.other_charges, lbc.legacy_billed_through, lbc.checked_at, lbc.previous_evidence_settled_amount
+      FROM legacy_billed_period_checks lbc
       WHERE lbc.tenant_id = ip.tenant_id AND lbc.impound_process_id = ip.id
       ORDER BY lbc.seq DESC LIMIT 1
     ) chk ON true
@@ -559,6 +561,7 @@ type QueueSqlRow = {
   entered_at: Date | null;
   legacy_billed_through: Date | null;
   checked_at: Date | null;
+  needs_evidence_review: boolean;
   conference: LegacyCheckQueueStatus;
   paid_on: string | null;
 };
@@ -616,6 +619,7 @@ async function readQueueTx(tx: Prisma.TransactionClient, actor: ChargeActorConte
       status: row.conference,
       legacyBilledThrough: fromDbDay(row.legacy_billed_through),
       checkedAt: row.checked_at,
+      ...(canReviewBatch && row.needs_evidence_review ? { needsEvidenceReview: true } : {}),
       legacyPaidOn: checkLegacyPaidOn(row.paid_on, localDateStr(row.checked_at ?? now, row.timezone)).day,
     })),
     total: result[0]?.total ?? 0,

@@ -64,6 +64,7 @@ function entryDay(iso: string | null): string {
 const yardKey = (slice: Pick<LegacyQueueYard, "yardId">) => slice.yardId ?? "sem-patio";
 
 function statusPill(row: LegacyQueueRow) {
+  if (row.needsEvidenceReview) return <StatusPill label="Revisar" bg={WARN.bg} fg={WARN.fg} sm />;
   if (row.status === "confirmed") return <StatusPill label={row.billedThrough ? `Até ${formatDay(row.billedThrough)}` : "Nada cobrado"} bg={OK.bg} fg={OK.fg} sm />;
   if (row.status === "divergent") return <StatusPill label="Divergente" bg={DANGER.bg} fg={DANGER.fg} sm />;
   if (row.status === "promoted") return <StatusPill label="Arquivo antigo" bg={INFO.bg} fg={INFO.fg} sm />;

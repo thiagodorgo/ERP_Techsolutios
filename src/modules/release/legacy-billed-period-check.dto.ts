@@ -243,6 +243,7 @@ export type LegacyCheckQueueRow = {
   readonly legacyBilledThrough: string | null;
   readonly checkedAt: Date | null;
   readonly legacyPaidOn: string | null;
+  readonly needsEvidenceReview?: boolean;
 };
 
 export type LegacyBatchCandidate = {
@@ -275,6 +276,7 @@ export function toLegacyCheckQueueDto(queue: LegacyCheckQueue, page: { readonly 
       legacyBilledThrough: row.legacyBilledThrough,
       checkedAt: row.checkedAt?.toISOString() ?? null,
       legacyPaidOn: row.legacyPaidOn,
+      ...(row.needsEvidenceReview ? { needsEvidenceReview: true } : {}),
     })),
     meta: {
       total: queue.total, limit: page.limit, offset: page.offset, counts: queue.counts, pendingByYard: queue.pendingByYard,

@@ -225,6 +225,13 @@ if (!url) {
     assert.deepEqual(flagged.current, storedDecision);
     assert.deepEqual(flagged.evidenceReview, { previousSettledAmount: "61.75" });
     assert.equal(flagged.evidence?.settledAmount, "61.80");
+    const queueQuery = { status: "confirmed", limit: "100" };
+    const queued = (await service.queue(own.actor, queueQuery)).data.find(({ processId }) => processId === decidedId);
+    assert.equal(queued?.needsEvidenceReview, true);
+    const withoutFinance = { ...own.actor, permissions: own.actor.permissions.filter((key) => key !== "legacy_archive:read_financial") };
+    const masked = (await service.queue(withoutFinance, queueQuery)).data.find(({ processId }) => processId === decidedId);
+    assert.ok(masked);
+    assert.equal(masked.needsEvidenceReview, undefined);
     assert.deepEqual(await chargesOf(decidedId), savedCharges);
     await assert.rejects(
       withTenantRls(role.client, own.tenantId, (tx) => tx.$executeRaw`
@@ -249,6 +256,7 @@ if (!url) {
     assert.deepEqual(secondChange.evidenceReview, flagged.evidenceReview);
     await service.register(own.actor, decidedId, body(secondChange.evidence!.hash, saved.id));
     assert.equal((await read(decidedId)).evidenceReview, undefined, "só uma nova decisão explícita encerra a revisão");
+    assert.equal((await service.queue(own.actor, queueQuery)).data.find(({ processId }) => processId === decidedId)?.needsEvidenceReview, undefined);
   });
 
   test("lote db: cobrado e recebido sem diaria nem titulo conciliado NAO confirma e nao usa a data de pagamento", async () => {

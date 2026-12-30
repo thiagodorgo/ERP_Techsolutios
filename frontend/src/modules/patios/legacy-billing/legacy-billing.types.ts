@@ -16,6 +16,7 @@ export type LegacyQueueRow = {
   /** Data do pagamento que consta no sistema antigo. NÃO é o último dia cobrado. */
   readonly paidOn: string | null;
   readonly status: LegacyCheckStatus;
+  readonly needsEvidenceReview?: boolean;
   readonly billedThrough: string | null;
 };
 

@@ -128,6 +128,7 @@ export function adaptQueueRow(value: unknown): LegacyQueueRow | null {
     enteredAt: text(value.enteredAt),
     paidOn: day(value.legacyPaidOn),
     status,
+    ...(value.needsEvidenceReview === true ? { needsEvidenceReview: true } : {}),
     billedThrough: day(value.legacyBilledThrough),
   };
 }

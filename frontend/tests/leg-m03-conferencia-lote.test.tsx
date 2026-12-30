@@ -43,9 +43,13 @@ test("T-32: pessoa confere a seleção antes de gravar e vê a recusa por veícu
       } });
     }
     return Response.json({
-      data: [row, { ...row, processId: excludedId, plate: "TST2A22" }],
+      data: [
+        row,
+        { ...row, processId: excludedId, plate: "TST2A22" },
+        { ...row, processId: "00000000-0000-4000-8000-000000001003", plate: "TST3A33", status: "confirmed", needsEvidenceReview: true },
+      ],
       meta: {
-        total: 2, offset: 0, counts: { pending: 2, divergent: 0, confirmed: 0, promoted: 0 }, pendingByYard: [],
+        total: 3, offset: 0, counts: { pending: 2, divergent: 0, confirmed: 1, promoted: 0 }, pendingByYard: [],
         canReviewBatch: true,
         ...(String(url).includes("batch_candidates=1") ? { batchCandidates: [
           { processId, evidenceHash, verdict: "nothing_billed", paidThrough: null, settledAmount: "0.00" },
@@ -65,6 +69,8 @@ test("T-32: pessoa confere a seleção antes de gravar e vê a recusa por veícu
     });
     await act(task);
     assert.match(text(container), /TST1A11/, "a fila real carregou antes de procurar a ação");
+    const reviewRow = elements(container, (el) => el.localName === "tr" && text(el).includes("TST3A33"))[0]!;
+    assert.match(text(reviewRow), /Revisar/);
     assert.equal(elements(container, (el) => el.localName === "input" && propsOf(el).placeholder === "Placa ou modelo…").length,
       0, "a busca fica só na barra lateral");
     const open = button("Conferir em lote · 2");
