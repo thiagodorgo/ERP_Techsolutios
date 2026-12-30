@@ -7,8 +7,8 @@ import { withTenantRls } from "../../database/rls.js";
 import { YARD_CHECKLIST_SOURCE_TABLES } from "../checklists/yard-checklist.catalog.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { YardProcessLocation } from "../impound/impound.checklist-link.repository.js";
-import { sortSourceCounts, type LegacyArchiveSourceCount } from "./legacy-archive-people.js";
-import type { LegacyArchiveRecordScope, LegacyArchiveSourceTable } from "./legacy-archive.types.js";
+import { escapeLikePattern, sortSourceCounts, type LegacyArchiveSourceCount } from "./legacy-archive-people.js";
+import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS, type LegacyArchiveRecordScope, type LegacyArchiveSourceTable } from "./legacy-archive.types.js";
 import type { LegacyPhotoProcess, LegacyProcessPhotoReader } from "./legacy-process-photos.js";
 import {
   FINANCIAL_LEGACY_SOURCES,
@@ -435,10 +435,23 @@ function buildWhere(
   filters: LegacyArchiveFilters | LegacyArchiveListInput,
   scope?: LegacyArchiveReadScope,
 ): Prisma.HistoricalRecordWhereInput {
+  const constraints: Prisma.HistoricalRecordWhereInput[] = [scopeWhereForSource(filters.sourceTable, scope)];
+  if ("q" in filters && filters.q !== undefined) {
+    const term = escapeLikePattern(filters.q);
+    // Só os valores liberados na projeção do acervo entram na pesquisa.
+    const fields: readonly string[] = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[filters.sourceTable].payloadFields;
+    const number = Number(filters.q);
+    const numericTerm = Number.isFinite(number) && String(number) === filters.q;
+    const matches: Prisma.HistoricalRecordWhereInput[] = fields.map((field) => ({
+      payload: { path: [field], string_contains: term, mode: "insensitive" },
+    }));
+    if (numericTerm) matches.push(...fields.map((field) => ({ payload: { path: [field], equals: number } })));
+    constraints.push({ OR: matches });
+  }
   const where: Prisma.HistoricalRecordWhereInput = {
     tenant_id: tenantId,
     source_table: filters.sourceTable,
-    AND: [scopeWhereForSource(filters.sourceTable, scope)],
+    AND: constraints,
     ...(filters.recordClass ? { record_class: filters.recordClass } : {}),
     ...(filters.periodState ? { period_state: filters.periodState } : {}),
     ...("recordIds" in filters && filters.recordIds ? { id: { in: [...filters.recordIds] } } : {}),
@@ -456,7 +469,7 @@ function buildWhere(
           { business_date: new Date(cursor.businessDate), id: { lt: cursor.id } },
           { business_date: null },
         ] };
-    where.AND = [scopeWhereForSource(filters.sourceTable, scope), cursorFilter];
+    constraints.push(cursorFilter);
   }
   return where;
 }

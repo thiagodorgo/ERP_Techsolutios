@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import test from "node:test";
 
-import { elements, installMiniDom, text, type MiniDomElement } from "./helpers/mini-dom";
+import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
 
 // B-CONFIGURACOES-USUARIO (F4 e engrenagem) — "Minhas configurações" nos dois shells, com o servidor dublado.
 process.env.VITE_USE_MOCKS = "false";
@@ -13,7 +13,7 @@ Object.assign(globalThis, {
   cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
 });
 
-type Call = { method: string; path: string; body: Record<string, unknown> | null };
+type Call = { method: string; path: string; body: Record<string, unknown> | null; screenOrganization: string | null };
 let calls: Call[] = [];
 let preferences: Record<string, unknown> = {};
 let accountStatus = 200;
@@ -24,7 +24,7 @@ globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
   const path = String(input).replace(/^.*\/api\/v1/, "");
   const method = init.method ?? "GET";
   const body = typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null;
-  calls.push({ method, path, body });
+  calls.push({ method, path, body, screenOrganization: new Headers(init.headers).get("X-Screen-Organization") });
   const menu = fixtureMenuResponse(input, method);
   if (menu) return menu;
   if (path === "/me/account") {
@@ -131,13 +131,12 @@ test("B-CONFIG-USUARIO T-11: engrenagem nos dois shells, só as seções que fun
       assert.equal(gear(view.container)[0].getAttribute("aria-current"), "page");
       assert.deepEqual(
         sections(view.container),
-        scope === "tenant"
-          ? ["Meu perfil", "Aparência", "Segurança", "Preferências de trabalho", "Ajuda"]
-          : ["Meu perfil", "Aparência", "Segurança", "Ajuda"],
+        ["Meu perfil", "Aparência", "Segurança", "Preferências de trabalho", "Ajuda", ...(scope === "tenant" ? ["Notificações"] : [])],
       );
       assert.equal(elements(view.container, (el) => el.getAttribute("aria-label") === "Aparência das telas").length, 0, "o menu antigo saiu");
       const card = elements(view.container, (el) => (el.getAttribute("class") ?? "") === "ps-sb__info")[0];
       assert.match(text(card), /^Nina/, "o apelido aparece no cartão");
+      assert.equal(elements(card, (el) => el.localName === "b")[0].getAttribute("title"), "Nina");
       assert.match(text(view.container), /Marina Exemplo/, "o nome verdadeiro continua no perfil");
       assert.equal(/Pátio Norte e Pátio Centro/.test(text(view.container)), scope === "tenant", "pátios só na organização");
     } finally {
@@ -219,6 +218,23 @@ test("B-CONFIG-USUARIO T-17: a cor da conta entra nos dois shells e a do aparelh
   assert.deepEqual(patches(), [{ colorScheme: "branca" }], "a escolha pessoal antiga sobe uma vez");
 });
 
+test("CA-17: o console lê a própria conta antes de escolher organização", async () => {
+  for (const context of ["ausente", "antiga"] as const) {
+    seed({ colorScheme: "branca", nickname: "Nina" });
+    if (context === "ausente") window.localStorage.removeItem("erp-techsolutions.active-context");
+    const view = await mount("/platform/minhas-configuracoes", "platform");
+    try {
+      const accountCalls = calls.filter(({ path }) => path === "/me/account");
+      assert.ok(accountCalls.length > 0, context);
+      assert.ok(accountCalls.every(({ screenOrganization }) => screenOrganization === mockSession.tenant?.id), context);
+      assert.equal(rootColor(), "branca");
+      assert.match(text(view.container), /Marina Exemplo/);
+    } finally {
+      await view.unmount();
+    }
+  }
+});
+
 test("B-CONFIG-USUARIO: menu ao entrar recolhido vale ao entrar", async () => {
   seed({ sidebarStart: "collapsed" });
   const view = await mount("/minhas-configuracoes");
@@ -248,4 +264,72 @@ test("B-CONFIG-USUARIO: o recorte nunca deixa borda vazia", () => {
   assert.equal(place.height, 512);
   assert.equal(place.dy, 0);
   assert.equal(place.dx, 0, "empurrado até o limite, a borda esquerda da imagem encosta na do quadro");
+});
+
+test("CA-12: o console oferece a tela inicial pelas permissoes da plataforma", async () => {
+  seed({ startPage: "/platform/health" });
+  const view = await mount("/platform/minhas-configuracoes", "platform");
+  try {
+    const work = button(view.container, "Preferências de trabalho");
+    assert.ok(work, "a preferencia de entrada precisa estar disponivel");
+    await click(work);
+    const options = elements(view.container, (el) => el.localName === "option");
+    assert.ok(options.some((el) => el.getAttribute("value") === "/platform/health"));
+    assert.ok(options.every((el) => (el.getAttribute("value") ?? "").startsWith("/platform/") || el.getAttribute("value") === ""));
+    assert.doesNotMatch(text(view.container), /Itens por página/);
+    const select = elements(view.container, (el) => el.localName === "select")[0];
+    assert.ok(select);
+    await act(async () => {
+      const onChange = propsOf(select).onChange as (event: { target: { value: string } }) => void;
+      onChange({ target: { value: "/platform/tenants" } });
+    });
+    await click(button(view.container, "Salvar"));
+    assert.deepEqual(patches(), [{ startPage: "/platform/tenants" }]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("CA-12: a preferencia salva abre no console enquanto existir no menu efetivo", async () => {
+  const { resolveStartRoute } = await import("../src/modules/account/start-page");
+  seed({ startPage: "/platform/health" });
+  const context = { tenantId: mockSession.tenant?.id };
+  const user = { roles: ["Super Admin"], permissions: ["platform:tenants:read", "platform:health:read"] };
+  assert.equal(await resolveStartRoute(context, user, "/platform/tenants", "platform"), "/platform/health");
+  assert.equal(await resolveStartRoute(context, { ...user, permissions: ["platform:tenants:read"] }, "/platform/tenants", "platform"), "/platform/tenants");
+});
+
+test("CA-F6-AVISOS: configura somente assuntos autorizados e preserva os outros na gravação", async () => {
+  seed({ mutedNotifications: ["insurance.renewal"] });
+  const permissions = ["notifications:read", "fines:read"];
+  setStoredAuthSession({ ...mockSession, user: {
+    ...mockSession.user, id: "pessoa-1", name: "Pessoa Exemplo", roles: ["support"], permissions,
+  } as typeof mockSession.user });
+  const { container, unmount } = await mount("/minhas-configuracoes");
+  try {
+    const section = button(container, "Notificações");
+    assert.ok(section, "a seção aparece para quem pode gerenciar ao menos um assunto");
+    await click(section);
+    const option = (label: string) => elements(container, (el) => el.localName === "label" && text(el).includes(label))
+      .flatMap((labelEl) => elements(labelEl, (el) => el.localName === "input" && propsOf(el).type === "checkbox"))[0];
+
+    const fine = option("Multa a vencer");
+    assert.ok(fine);
+    assert.equal(propsOf(fine).checked, true);
+    assert.equal(option("Seguro a vencer"), undefined, "sem acesso ao assunto, não aparece");
+    assert.equal(option("Segurança da conta"), undefined, "aviso obrigatório não tem controle");
+    const change = propsOf(fine).onChange as (event: { currentTarget: { checked: boolean } }) => void;
+
+    await act(() => change({ currentTarget: { checked: false } }));
+    await click(button(container, "Salvar"));
+    assert.deepEqual(patches(), [{ mutedNotifications: ["insurance.renewal", "fine.due"] }]);
+    assert.equal(propsOf(option("Multa a vencer")!).checked, false);
+
+    const enable = propsOf(option("Multa a vencer")!).onChange as typeof change;
+    await act(() => enable({ currentTarget: { checked: true } }));
+    await click(button(container, "Salvar"));
+    assert.deepEqual(patches().at(-1), { mutedNotifications: ["insurance.renewal"] });
+  } finally {
+    await unmount();
+  }
 });

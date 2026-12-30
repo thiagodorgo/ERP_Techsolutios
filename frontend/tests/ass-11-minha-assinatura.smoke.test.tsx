@@ -7,9 +7,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import { OVER_LIMIT_NOTE } from "../src/components/charts";
 import type { MySubscriptionViewModel } from "../src/modules/settings/subscription/components/my-subscription.shared";
-import { MySubscriptionViewA } from "../src/modules/settings/subscription/components/MySubscriptionViewA";
 import { MySubscriptionViewB } from "../src/modules/settings/subscription/components/MySubscriptionViewB";
-import { MySubscriptionViewC } from "../src/modules/settings/subscription/components/MySubscriptionViewC";
 import { buildMySubscriptionScreen } from "../src/modules/settings/subscription/my-subscription.state";
 import type { MySubscription, MySubscriptionBlock, MySubscriptionPayment } from "../src/modules/settings/subscription/my-subscription.types";
 
@@ -98,15 +96,10 @@ function modelOf(fixture: Fixture, open: MySubscriptionBlock | null = null): MyS
   };
 }
 
-const VIEWS = { A: MySubscriptionViewA, B: MySubscriptionViewB, C: MySubscriptionViewC } as const;
-type Letter = keyof typeof VIEWS;
-const LETTERS: readonly Letter[] = ["A", "B", "C"];
-
-function html(letter: Letter, model: MySubscriptionViewModel): string {
-  const View = VIEWS[letter];
+function html(model: MySubscriptionViewModel): string {
   return renderToString(
     <MemoryRouter>
-      <View {...model} />
+      <MySubscriptionViewB {...model} />
     </MemoryRouter>,
   ).replace(/<!-- -->/g, "");
 }
@@ -129,40 +122,43 @@ function blocksOf(fixture: Fixture): MySubscriptionBlock[] {
 }
 
 /** Toda renderização de um estado numa vista: fechada e com cada bloco aberto, um por vez. */
-function allRenders(letter: Letter, fixture: Fixture): { label: string; markup: string }[] {
-  return [null, ...blocksOf(fixture)].map((open) => ({ label: `estado ${fixture.id} · ${letter} · ${open ?? "fechado"}`, markup: html(letter, modelOf(fixture, open)) }));
+function allRenders(fixture: Fixture): { label: string; markup: string }[] {
+  return [null, ...blocksOf(fixture)].map((open) => ({ label: `estado ${fixture.id} · ${open ?? "fechado"}`, markup: html(modelOf(fixture, open)) }));
 }
 
-test("T-S1 as 3 aparências trazem os mesmos textos de conteúdo (plano, as duas legendas, a situação)", () => {
+test("T-S1 o desenho aprovado traz os textos de conteúdo (plano, as duas legendas, a situação)", () => {
   for (const fixture of FIXTURES.filter((item) => item.data)) {
     const screen = modelOf(fixture).screen!;
     const users = `${screen.users.used} de ${screen.users.included} usuários`;
     const storage = screen.storage.pending ? `— de ${screen.storage.included} GB` : `${screen.storage.used} de ${screen.storage.included} GB`;
-    for (const letter of LETTERS) {
-      const text = visible(html(letter, modelOf(fixture)));
-      for (const expected of [screen.planName ?? "—", users, storage, screen.overdue ? "Em atraso" : "Em dia"]) {
-        assert.ok(text.includes(expected), `estado ${fixture.id} · ${letter}: sem "${expected}"`);
-      }
-      if (screen.overdueSince) assert.ok(text.includes("11/10/2026"), `estado ${fixture.id} · ${letter}: sem a data do atraso`);
+    const text = visible(html(modelOf(fixture)));
+    for (const expected of [screen.planName ?? "—", users, storage, screen.overdue ? "Em atraso" : "Em dia"]) {
+      assert.ok(text.includes(expected), `estado ${fixture.id}: sem "${expected}"`);
     }
+    if (screen.overdueSince) assert.ok(text.includes("11/10/2026"), `estado ${fixture.id}: sem a data do atraso`);
   }
+});
+
+test("CA-14 D2: Minha assinatura avisa na situação quando o uso passa da franquia", () => {
+  const exceeded = visible(html(modelOf(byId("8"))));
+  assert.match(exceeded, /O uso passou da franquia/);
+  const within = visible(html(modelOf(byId("1"))));
+  assert.doesNotMatch(within, /O uso passou da franquia/);
 });
 
 const MONEY = /R\$|\bpre[çc]os?\b|\bvalor(es)?\b|\btota(l|is)\b|\bm[óo]dulos?\b|\bve[íi]culos?\b|\btend[êe]ncias?\b/gi;
 
-test("T-S2 nos 15 estados × 3 vistas, com cada bloco aberto, 0 palavra de dinheiro, módulo, veículo ou tendência", () => {
+test("T-S2 nos 15 estados, com cada bloco aberto, 0 palavra de dinheiro, módulo, veículo ou tendência", () => {
   const hits: string[] = [];
   let renders = 0;
   for (const fixture of FIXTURES) {
-    for (const letter of LETTERS) {
-      for (const { label, markup } of allRenders(letter, fixture)) {
-        renders += 1;
-        const withoutClasses = markup.replace(/\sclass="[^"]*"/g, "");
-        for (const match of withoutClasses.matchAll(MONEY)) hits.push(`${label}: "${match[0]}"`);
-      }
+    for (const { label, markup } of allRenders(fixture)) {
+      renders += 1;
+      const withoutClasses = markup.replace(/\sclass="[^"]*"/g, "");
+      for (const match of withoutClasses.matchAll(MONEY)) hits.push(`${label}: "${match[0]}"`);
     }
   }
-  assert.ok(renders >= 16 * 3, `denominador: ${renders} renderizações`);
+  assert.equal(renders, FIXTURES.reduce((total, fixture) => total + 1 + blocksOf(fixture).length, 0), "um caso por estado fechado e por detalhe disponível");
   assert.deepEqual(hits, []);
 });
 
@@ -170,30 +166,26 @@ const MEAN_BUTTON = [/(^|>)\s*Pagar\s*(<|$)/, /(^|>)\s*Copiar código Pix\s*(<|$
 const MEAN_WORD = /\bPix\b|\bboleto\b|linha digitável/i;
 
 function assertNoMeans(fixture: Fixture) {
-  for (const letter of LETTERS) {
-    for (const { label, markup } of allRenders(letter, fixture)) {
-      for (const button of MEAN_BUTTON) assert.doesNotMatch(markup, button, `${label}: rótulo de meio ${button}`);
-      assert.doesNotMatch(visible(markup), MEAN_WORD, `${label}: palavra de meio`);
-    }
-    const open = visible(html(letter, modelOf(fixture, "pagar")));
-    assert.ok(open.includes("Copiar dados da fatura"), `${letter}: "Copiar dados da fatura" no "Como pagar"`);
+  for (const { label, markup } of allRenders(fixture)) {
+    for (const button of MEAN_BUTTON) assert.doesNotMatch(markup, button, `${label}: rótulo de meio ${button}`);
+    assert.doesNotMatch(visible(markup), MEAN_WORD, `${label}: palavra de meio`);
   }
+  const open = visible(html(modelOf(fixture, "pagar")));
+  assert.ok(open.includes("Copiar dados da fatura"), `"Copiar dados da fatura" no "Como pagar"`);
 }
 
-test("T-S3a estado 5 (em atraso, sem pagamento pela tela) × 3: nenhum rótulo nem palavra de meio; \"Copiar dados da fatura\"", () => {
+test("T-S3a estado 5 (em atraso, sem pagamento pela tela): nenhum rótulo nem palavra de meio; \"Copiar dados da fatura\"", () => {
   assertNoMeans(byId("5"));
 });
 
-test("T-S3b estado 2 (em dia, fatura em aberto, sem pagamento pela tela) × 3: o mesmo do 3a, com \"Em dia\" e sem \"Em atraso\"", () => {
+test("T-S3b estado 2 (em dia, fatura em aberto, sem pagamento pela tela): o mesmo do 3a, com \"Em dia\" e sem \"Em atraso\"", () => {
   for (const id of ["2a", "2b"]) {
     const fixture = byId(id);
     assertNoMeans(fixture);
-    for (const letter of LETTERS) {
-      for (const { label, markup } of allRenders(letter, fixture)) {
-        const text = visible(markup);
-        assert.ok(text.includes("Em dia"), `${label}: sem "Em dia"`);
-        assert.doesNotMatch(text, /em atraso/i, `${label}: "Em atraso" num estado em dia`);
-      }
+    for (const { label, markup } of allRenders(fixture)) {
+      const text = visible(markup);
+      assert.ok(text.includes("Em dia"), `${label}: sem "Em dia"`);
+      assert.doesNotMatch(text, /em atraso/i, `${label}: "Em atraso" num estado em dia`);
     }
   }
 });
@@ -205,20 +197,18 @@ test("T-S4 só o meio que veio: só payUrl → Pagar; só pixCopyPaste → Copia
     today: "2026-11-14",
     data: subscription({ status: { inGoodStanding: false, overdueSince: VENC_SET, nextDueDate: VENC_SET }, payment: { dueDate: VENC_SET, ...NO_MEANS, ...means } }),
   });
-  for (const letter of LETTERS) {
-    const link = html(letter, modelOf(only({ payUrl: "https://pagamento.exemplo/fatura" }), "pagar"));
-    assert.match(link, MEAN_BUTTON[0], `${letter}: "Pagar" com payUrl`);
-    assert.doesNotMatch(link, MEAN_BUTTON[1], `${letter}: sem "Copiar código Pix" só com payUrl`);
-    const pix = html(letter, modelOf(only({ pixCopyPaste: "pix-de-exemplo" }), "pagar"));
-    assert.match(pix, MEAN_BUTTON[1], `${letter}: "Copiar código Pix" com pixCopyPaste`);
-    assert.doesNotMatch(pix, MEAN_BUTTON[0], `${letter}: sem "Pagar" só com pixCopyPaste`);
-    const everything = html(letter, modelOf(byId("4"), "pagar"));
-    const anchors = [...everything.matchAll(/<a\b[^>]*href="https:[^"]*"[^>]*>/g)].map((m) => m[0]);
-    assert.equal(anchors.length, 2, `${letter}: "Pagar" e "Abrir boleto" são links`);
-    for (const anchor of anchors) {
-      assert.match(anchor, /target="_blank"/, anchor);
-      assert.match(anchor, /rel="noopener noreferrer"/, anchor);
-    }
+  const link = html(modelOf(only({ payUrl: "https://pagamento.exemplo/fatura" }), "pagar"));
+  assert.match(link, MEAN_BUTTON[0], `"Pagar" com payUrl`);
+  assert.doesNotMatch(link, MEAN_BUTTON[1], `sem "Copiar código Pix" só com payUrl`);
+  const pix = html(modelOf(only({ pixCopyPaste: "pix-de-exemplo" }), "pagar"));
+  assert.match(pix, MEAN_BUTTON[1], `"Copiar código Pix" com pixCopyPaste`);
+  assert.doesNotMatch(pix, MEAN_BUTTON[0], `sem "Pagar" só com pixCopyPaste`);
+  const everything = html(modelOf(byId("4"), "pagar"));
+  const anchors = [...everything.matchAll(/<a\b[^>]*href="https:[^"]*"[^>]*>/g)].map((m) => m[0]);
+  assert.equal(anchors.length, 2, `"Pagar" e "Abrir boleto" são links`);
+  for (const anchor of anchors) {
+    assert.match(anchor, /target="_blank"/, anchor);
+    assert.match(anchor, /rel="noopener noreferrer"/, anchor);
   }
 });
 
@@ -230,22 +220,20 @@ test("T-S4b (REV576-01) só boletoLine → só \"Copiar linha digitável\"; só 
     data: subscription({ status: { inGoodStanding: false, overdueSince: VENC_SET, nextDueDate: VENC_SET }, payment: { dueDate: VENC_SET, ...NO_MEANS, ...means } }),
   });
   const [pay, pix, line, slip, invoice] = MEAN_BUTTON;
-  for (const letter of LETTERS) {
-    const lineOnly = html(letter, modelOf(only({ boletoLine: "linha-de-exemplo" }), "pagar"));
-    assert.match(lineOnly, line, `${letter}: "Copiar linha digitável" com boletoLine`);
-    for (const absent of [pay, pix, slip, invoice]) assert.doesNotMatch(lineOnly, absent, `${letter}: só boletoLine, sem ${absent}`);
-    assert.doesNotMatch(lineOnly, /<a\b[^>]*href="https:/, `${letter}: só boletoLine, nenhum link`);
-    assert.doesNotMatch(visible(lineOnly), /Copiar dados da fatura/, `${letter}: com meio, sem a orientação de pagar com a equipe`);
+  const lineOnly = html(modelOf(only({ boletoLine: "linha-de-exemplo" }), "pagar"));
+  assert.match(lineOnly, line, `"Copiar linha digitável" com boletoLine`);
+  for (const absent of [pay, pix, slip, invoice]) assert.doesNotMatch(lineOnly, absent, `só boletoLine, sem ${absent}`);
+  assert.doesNotMatch(lineOnly, /<a\b[^>]*href="https:/, `só boletoLine, nenhum link`);
+  assert.doesNotMatch(visible(lineOnly), /Copiar dados da fatura/, `com meio, sem a orientação de pagar com a equipe`);
 
-    const urlOnly = html(letter, modelOf(only({ boletoUrl: "https://pagamento.exemplo/boleto" }), "pagar"));
-    assert.match(urlOnly, slip, `${letter}: "Abrir boleto" com boletoUrl`);
-    for (const absent of [pay, pix, line, invoice]) assert.doesNotMatch(urlOnly, absent, `${letter}: só boletoUrl, sem ${absent}`);
-    const anchors = [...urlOnly.matchAll(/<a\b[^>]*href="https:[^"]*"[^>]*>/g)].map((m) => m[0]);
-    assert.equal(anchors.length, 1, `${letter}: só o link do boleto`);
-    assert.match(anchors[0], /href="https:\/\/pagamento\.exemplo\/boleto"/);
-    assert.match(anchors[0], /target="_blank"/);
-    assert.match(anchors[0], /rel="noopener noreferrer"/);
-  }
+  const urlOnly = html(modelOf(only({ boletoUrl: "https://pagamento.exemplo/boleto" }), "pagar"));
+  assert.match(urlOnly, slip, `"Abrir boleto" com boletoUrl`);
+  for (const absent of [pay, pix, line, invoice]) assert.doesNotMatch(urlOnly, absent, `só boletoUrl, sem ${absent}`);
+  const anchors = [...urlOnly.matchAll(/<a\b[^>]*href="https:[^"]*"[^>]*>/g)].map((m) => m[0]);
+  assert.equal(anchors.length, 1, `só o link do boleto`);
+  assert.match(anchors[0], /href="https:\/\/pagamento\.exemplo\/boleto"/);
+  assert.match(anchors[0], /target="_blank"/);
+  assert.match(anchors[0], /rel="noopener noreferrer"/);
 });
 
 const STATE_TEXT: Readonly<Record<string, { open?: MySubscriptionBlock; has: readonly (string | RegExp)[]; not?: readonly RegExp[] }>> = {
@@ -267,28 +255,23 @@ const STATE_TEXT: Readonly<Record<string, { open?: MySubscriptionBlock; has: rea
   "15": { has: ["Dados desatualizados — última atualização às 09:40", "Tentar de novo", "18 de 20 usuários"] },
 };
 
-test("T-S5 cada um dos 15 estados tem o seu texto, nas 3; no 6 não existe \"desde\"; no 7 não existe \"Como pagar\"", () => {
+test("T-S5 cada um dos 15 estados tem o seu texto; no 6 não existe \"desde\"; no 7 não existe \"Como pagar\"", () => {
   assert.deepEqual(Object.keys(STATE_TEXT).sort(), FIXTURES.map((fixture) => fixture.id).sort(), "todo estado tem o seu texto");
   for (const fixture of FIXTURES) {
     const rule = STATE_TEXT[fixture.id];
-    for (const letter of LETTERS) {
-      // Na C, com fatura em aberto, o "Como pagar" já abre (o contêiner faz isso); as outras abrem fechadas.
-      const open = rule.open ?? (letter === "C" && fixture.data?.payment ? "pagar" : null);
-      const text = visible(html(letter, modelOf(fixture, open)));
-      for (const expected of rule.has) {
-        if (typeof expected === "string") assert.ok(text.includes(expected), `estado ${fixture.id} · ${letter}: sem "${expected}"\n${text}`);
-        else assert.match(text, expected, `estado ${fixture.id} · ${letter}`);
-      }
-      for (const { label, markup } of allRenders(letter, fixture)) {
-        for (const forbidden of rule.not ?? []) assert.doesNotMatch(visible(markup), forbidden, label);
-      }
+    const open = rule.open ?? null;
+    const text = visible(html(modelOf(fixture, open)));
+    for (const expected of rule.has) {
+      if (typeof expected === "string") assert.ok(text.includes(expected), `estado ${fixture.id}: sem "${expected}"\n${text}`);
+      else assert.match(text, expected, `estado ${fixture.id}`);
+    }
+    for (const { label, markup } of allRenders(fixture)) {
+      for (const forbidden of rule.not ?? []) assert.doesNotMatch(visible(markup), forbidden, label);
     }
   }
-  for (const letter of LETTERS) {
-    assert.match(html(letter, modelOf(byId("11"))), /data-state="loading"/, `${letter}: esqueleto`);
-    assert.match(html(letter, modelOf(byId("13"))), /data-state="forbidden"/, `${letter}: bloqueio`);
-    assert.match(html(letter, modelOf(byId("15"))), /data-state="stale"/, `${letter}: faixa de desatualizado`);
-  }
+  assert.match(html(modelOf(byId("11"))), /data-state="loading"/, `esqueleto`);
+  assert.match(html(modelOf(byId("13"))), /data-state="forbidden"/, `bloqueio`);
+  assert.match(html(modelOf(byId("15"))), /data-state="stale"/, `faixa de desatualizado`);
 });
 
 const TECHNICAL = /\btenant\b|statement|endpoint|billing|usage-history|\bB-[A-Z]{2,}|\bundefined\b|\bNaN\b|\bnull\b|stm-exemplo|\bAPI\b/i;
@@ -296,12 +279,10 @@ const TECHNICAL = /\btenant\b|statement|endpoint|billing|usage-history|\bB-[A-Z]
 test("T-S6 0 termo técnico no texto, nos rótulos acessíveis e nos títulos", () => {
   const hits: string[] = [];
   for (const fixture of FIXTURES) {
-    for (const letter of LETTERS) {
-      for (const { label, markup } of allRenders(letter, fixture)) {
-        const spoken = [visible(markup), ...[...markup.matchAll(/(?:aria-label|title)="([^"]*)"/g)].map((m) => m[1])].join(" ");
-        const match = TECHNICAL.exec(spoken);
-        if (match) hits.push(`${label}: "${match[0]}"`);
-      }
+    for (const { label, markup } of allRenders(fixture)) {
+      const spoken = [visible(markup), ...[...markup.matchAll(/(?:aria-label|title)="([^"]*)"/g)].map((m) => m[1])].join(" ");
+      const match = TECHNICAL.exec(spoken);
+      if (match) hits.push(`${label}: "${match[0]}"`);
     }
   }
   assert.deepEqual(hits, []);
@@ -309,10 +290,8 @@ test("T-S6 0 termo técnico no texto, nos rótulos acessíveis e nos títulos", 
 
 test("T-S7 com hoje = 2026-11-14, medição de 2026-11-12 mostra o selo de medição antiga; a de 2026-11-13, não", () => {
   const at = (measuredAt: string): Fixture => ({ id: "medicao", kind: "ready", today: "2026-11-14", data: subscription({ storageGb: { used: 42, included: 50, overLimit: false, measuredAt } }) });
-  for (const letter of LETTERS) {
-    assert.match(visible(html(letter, modelOf(at("2026-11-12")))), /Medição antiga · 12\/11/, `${letter}: 2 dias = antiga`);
-    assert.doesNotMatch(visible(html(letter, modelOf(at("2026-11-13")))), /Medição antiga/, `${letter}: ontem é normal`);
-  }
+  assert.match(visible(html(modelOf(at("2026-11-12")))), /Medição antiga · 12\/11/, `2 dias = antiga`);
+  assert.doesNotMatch(visible(html(modelOf(at("2026-11-13")))), /Medição antiga/, `ontem é normal`);
   assert.equal(modelOf(at("2026-11-12")).screen?.storage.measurementOld, true);
   assert.equal(modelOf(at("2026-11-13")).screen?.storage.measurementOld, false);
 });

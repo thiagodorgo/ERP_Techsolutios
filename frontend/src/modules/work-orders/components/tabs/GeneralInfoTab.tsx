@@ -9,7 +9,7 @@ import { entityTypeLabel } from "../../approval.types";
 import type { OperationalApproval } from "../../approval.types";
 import { getWorkOrderChecklistLinkKey, getWorkOrderChecklistRoleLabel, getWorkOrderChecklistSourceLabel, workOrderYardLabel } from "../../work-orders.adapter";
 import { WorkOrderYardAction } from "../ChangeWorkOrderYardModal";
-import { WorkOrderChecklistsPanel, useWorkOrderChecklistsAppearance } from "../WorkOrderChecklistsPanel";
+import { WorkOrderChecklistsPanel } from "../WorkOrderChecklistsPanel";
 import { WorkOrderRegistryLinksCard } from "../WorkOrderRegistryLinksCard";
 import type { WorkOrderDetail, WorkOrderEvent, WorkOrderPriority, WorkOrderStatus, WorkOrdersApiContext } from "../../work-orders.types";
 
@@ -138,8 +138,7 @@ export function GeneralInfoTab({
   onChecklistsChanged?: () => void;
 }) {
   const navigate = useNavigate();
-  const appearance = useWorkOrderChecklistsAppearance();
-  const showChecklistsPanel = permissions !== undefined && appearance === "A";
+  const showChecklistsPanel = permissions !== undefined;
   const sm = STATUS_META[workOrder.status];
   const initials = (workOrder.customerName ?? "OS").slice(0, 2).toUpperCase();
 

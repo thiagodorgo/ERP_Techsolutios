@@ -438,15 +438,13 @@ async function withRoot(tree: unknown, run: (mounted: Mounted) => Promise<void>)
 const withApp = (initialPath: string, run: (mounted: Mounted) => Promise<void>) =>
   withRoot(h(MemoryRouter, { initialEntries: [initialPath] }, h(App), h(LocationProbe)), run);
 
-type Appearance = "A" | "B" | "C";
-
-function Harness({ appearance }: { readonly appearance: Appearance }) {
-  const model = useChangePasswordForm(EMAIL, appearance);
-  return h(ChangePasswordView, { appearance, model });
+function Harness() {
+  const model = useChangePasswordForm(EMAIL);
+  return h(ChangePasswordView, { model });
 }
 
-const withView = (appearance: Appearance, run: (mounted: Mounted) => Promise<void>) =>
-  withRoot(h(MemoryRouter, { initialEntries: ["/change-password"] }, h(AuthProvider, null, h(Harness, { appearance })), h(LocationProbe)), run);
+const withView = (run: (mounted: Mounted) => Promise<void>) =>
+  withRoot(h(MemoryRouter, { initialEntries: ["/change-password"] }, h(AuthProvider, null, h(Harness)), h(LocationProbe)), run);
 
 function propsOf(el: MiniElement): Record<string, unknown> {
   const key = Object.keys(el).find((candidate) => candidate.startsWith("__reactProps$"));
@@ -494,10 +492,9 @@ async function click(button: MiniElement | undefined) {
   await settle();
 }
 
-/** Preenche e envia; na C, passa antes pela etapa 1 ("Continuar"). */
-async function fillAndSubmit(root: MiniNode, appearance: Appearance, values: { current: string; next: string; confirm: string }) {
+/** Preenche os três campos e envia. */
+async function fillAndSubmit(root: MiniNode, values: { current: string; next: string; confirm: string }) {
   await typeInto(byName(root, "current"), values.current);
-  if (appearance === "C") await submit(root);
   await typeInto(byName(root, "next"), values.next);
   await typeInto(byName(root, "confirm"), values.confirm);
   await submit(root);
@@ -559,13 +556,13 @@ test("[W5] o 200 apaga a sessão local e volta ao login com o aviso de senha alt
   stubFetch({ "POST /auth/password": () => json(200, { data: { changed: true, revoked_sessions: 2, unlinked: false } }) });
   setStoredAuthSession(restrictedSession());
   await withApp("/change-password", async (app) => {
-    await fillAndSubmit(app.container, "A", { current: CURRENT, next: NEXT, confirm: NEXT });
+    await fillAndSubmit(app.container, { current: CURRENT, next: NEXT, confirm: NEXT });
     assert.equal(app.path(), "/login");
     assert.equal(getStoredAuthSession(), null, "a sessão local some (o backend revogou todas as do par)");
     const notice = byAttr(app.container, "data-aviso", "senha-alterada");
     assert.ok(notice, `aviso ausente: ${app.html()}`);
     assert.equal(notice.getAttribute("role"), "status");
-    assert.equal(text(notice), "Senha alterada. Entre com a nova senha.");
+    assert.equal(text(notice), "Senha alterada. Você saiu dos aparelhos nas organizações em que a nova senha passou a valer. Onde você usa outra senha, nada mudou. Entre de novo com a nova senha.");
     assert.deepEqual(calls, ["POST /auth/password"]);
   });
 });
@@ -574,7 +571,7 @@ test("[W5] 401 invalid_credentials mostra o texto fixo, mantém a tela e marca a
   stubFetch({ "POST /auth/password": passwordError(401, "UNAUTHORIZED", "invalid_credentials") });
   setStoredAuthSession(restrictedSession());
   await withApp("/change-password", async (app) => {
-    await fillAndSubmit(app.container, "A", { current: CURRENT, next: NEXT, confirm: NEXT });
+    await fillAndSubmit(app.container, { current: CURRENT, next: NEXT, confirm: NEXT });
     assert.equal(app.path(), "/change-password");
     assert.equal(text(banner(app.container)), "A senha provisória não confere.");
     assert.equal(byName(app.container, "current").value, "", "a provisória fica vazia");
@@ -594,7 +591,7 @@ test("[T.1] sessão vencida (401 sem invalid_credentials) volta ao login com o a
     stubFetch({ "POST /auth/password": respond, "POST /auth/logout": () => json(200, { data: { ok: true } }) });
     setStoredAuthSession(restrictedSession());
     await withApp("/change-password", async (app) => {
-      await fillAndSubmit(app.container, "A", { current: CURRENT, next: NEXT, confirm: NEXT });
+      await fillAndSubmit(app.container, { current: CURRENT, next: NEXT, confirm: NEXT });
       assert.equal(app.path(), "/login");
       assert.equal(getStoredAuthSession(), null);
       const notice = byAttr(app.container, "data-aviso", "sessao-expirada");
@@ -626,7 +623,7 @@ test("[T.1] acesso não permitido (403) trava o formulário e deixa só \"Sair\"
     stubFetch({ "POST /auth/password": passwordError(403, "FORBIDDEN", reason) });
     setStoredAuthSession(restrictedSession());
     await withApp("/change-password", async (app) => {
-      await fillAndSubmit(app.container, "A", { current: CURRENT, next: NEXT, confirm: NEXT });
+      await fillAndSubmit(app.container, { current: CURRENT, next: NEXT, confirm: NEXT });
       assert.equal(text(banner(app.container)), message);
       for (const name of ["current", "next", "confirm"]) assert.equal(byName(app.container, name).hasAttribute("disabled"), true, `${name} travado`);
       assert.equal(buttonLabeled(app.container, "Salvar nova senha").hasAttribute("disabled"), true);
@@ -649,7 +646,7 @@ test("[T.1] a validação local espelha a regra e não chama o servidor", async 
     stubFetch({});
     setStoredAuthSession(restrictedSession());
     await withApp("/change-password", async (app) => {
-      await fillAndSubmit(app.container, "A", scenario.values);
+      await fillAndSubmit(app.container, scenario.values);
       assert.equal(text(banner(app.container)), scenario.text, JSON.stringify(scenario.values.next));
       assert.deepEqual(calls, [], "nada vai ao servidor");
     });
@@ -697,6 +694,12 @@ test("[E4.3] a sessão restrita abre na A mesmo com organização velha e prefer
     assert.equal(app.path(), "/change-password");
     assert.match(app.html(), /data-aparencia="A"/);
     assert.doesNotMatch(app.html(), /data-aparencia="[BC]"/);
+    const length = byAttr(app.container, "data-req", "length");
+    assert.ok(length, "a aparência A mantém a lista de requisitos");
+    assert.equal(length.getAttribute("data-status"), "pending");
+    await typeInto(byName(app.container, "next"), "Senha-de-exemplo");
+    assert.equal(length.getAttribute("data-status"), "met");
+    assert.match(app.html(), /Força: forte/, "o medidor acompanha o preenchimento");
   });
 });
 
@@ -708,77 +711,70 @@ const FIELDS = [
   { name: "confirm", label: "Confirme a nova senha", autocomplete: "new-password" },
 ] as const;
 
-for (const appearance of ["A", "B", "C"] as const) {
-  test(`[W6·${appearance}] a aparência ${appearance} monta com os mesmos campos, a linha do e-mail e "Sair"`, async () => {
-    stubFetch({});
-    setStoredAuthSession(restrictedSession());
-    await withView(appearance, async (view) => {
-      const root = byAttr(view.container, "data-aparencia");
-      assert.equal(root?.getAttribute("data-aparencia"), appearance);
-      assert.match(view.html(), />Crie sua nova senha</);
-      assert.equal(text(byAttr(view.container, "data-conta")), `Entrando como ${EMAIL}`);
-      for (const field of FIELDS) {
-        const input = byName(view.container, field.name);
-        assert.ok(input, `${appearance}: campo ${field.name} ausente`);
-        assert.equal(read(input, "type"), "password");
-        assert.equal(read(input, "autocomplete"), field.autocomplete);
-        // O campo é o `PasswordInput` da biblioteca (Emenda 6.1, E6-R05): o rótulo envolve o campo e o botão "Mostrar senha".
-        const field_ = fieldOf(input);
-        assert.equal(field_.label?.localName, "label", `${appearance}: ${field.name} dentro do rótulo`);
-        assert.equal(read(field_.label!, "class"), "ui-field", `${appearance}: ${field.name} é o PasswordInput da biblioteca`);
-        assert.equal(text(field_.label!), field.label, `${appearance}: rótulo de ${field.name}`);
-        assert.equal(field_.toggle?.getAttribute("aria-label"), "Mostrar senha", `${appearance}: "Mostrar senha" de ${field.name}`);
-      }
-      assert.ok(buttonLabeled(view.container, "Sair"));
-
-      await click(fieldOf(byName(view.container, "current")).toggle);
-      assert.equal(read(byName(view.container, "current"), "type"), "text", "mostrar senha");
-      assert.equal(fieldOf(byName(view.container, "current")).toggle?.getAttribute("aria-label"), "Ocultar senha");
-    });
-  });
-
-  test(`[W6·${appearance}] a aparência ${appearance} tem os mesmos estados: carregando, erro e acesso não permitido`, async () => {
-    const pending = deferred<Response>();
-    stubFetch({ "POST /auth/password": () => pending.promise });
-    setStoredAuthSession(restrictedSession());
-    await withView(appearance, async (view) => {
-      await fillAndSubmit(view.container, appearance, { current: CURRENT, next: NEXT, confirm: NEXT });
-      // carregando
-      assert.match(view.html(), /Salvando…/);
-      assert.equal(elements(view.container, (el) => el.localName === "form")[0].getAttribute("aria-busy"), "true");
-      for (const field of FIELDS) assert.equal(byName(view.container, field.name).hasAttribute("disabled"), true, `${appearance}: ${field.name} travado no envio`);
-      assert.equal(buttonLabeled(view.container, "Sair").hasAttribute("disabled"), true, `${appearance}: "Sair" travado no envio`);
-      await submit(view.container);
-      assert.deepEqual(calls, ["POST /auth/password"], `${appearance}: nada de duplo envio`);
-
-      // erro: a provisória não confere
-      pending.resolve(passwordError(401, "UNAUTHORIZED", "invalid_credentials")());
-      await settle();
-      assert.equal(text(banner(view.container)), "A senha provisória não confere.");
-      assert.equal(byName(view.container, "current").value, "");
-      assert.equal(byName(view.container, "current").getAttribute("aria-invalid"), "true");
-      assert.equal(byName(view.container, "next").value, NEXT);
-      if (appearance === "C") {
-        assert.equal(byAttr(view.container, "data-step", "1").getAttribute("aria-current"), "step", "C: a etapa 1 reabre");
-        assert.ok(buttonLabeled(view.container, "Continuar"));
-        assert.match(view.html(), />preenchida</, "C: a etapa 2 recolhida diz que a nova senha está preenchida");
-      }
-
-      // acesso não permitido
-      stubFetch({ "POST /auth/password": passwordError(403, "FORBIDDEN", "user_inactive") });
-      await fillAndSubmit(view.container, appearance, { current: CURRENT, next: NEXT, confirm: NEXT });
-      assert.equal(text(banner(view.container)), "Seu acesso está desativado. Fale com o administrador da sua organização.");
-      for (const field of FIELDS) assert.equal(byName(view.container, field.name).hasAttribute("disabled"), true, `${appearance}: ${field.name} travado`);
-      assert.equal(buttonLabeled(view.container, "Sair").hasAttribute("disabled"), false, `${appearance}: só "Sair" fica`);
-      assert.doesNotMatch(view.html(), new RegExp(SERVER_TEXT));
-    });
-  });
-}
-
-test("[W6·B] os requisitos se marcam ao digitar e, depois de tentar salvar, o pendente vira \"não atendido\"", async () => {
+test(`[W6] o desenho aprovado monta com os mesmos campos, a linha do e-mail e "Sair"`, async () => {
   stubFetch({});
   setStoredAuthSession(restrictedSession());
-  await withView("B", async (view) => {
+  await withView(async (view) => {
+    const root = byAttr(view.container, "data-aparencia");
+    assert.equal(root?.getAttribute("data-aparencia"), "A");
+    assert.match(view.html(), />Crie sua nova senha</);
+    assert.equal(text(byAttr(view.container, "data-conta")), `Entrando como ${EMAIL}`);
+    for (const field of FIELDS) {
+      const input = byName(view.container, field.name);
+      assert.ok(input, `campo ${field.name} ausente`);
+      assert.equal(read(input, "type"), "password");
+      assert.equal(read(input, "autocomplete"), field.autocomplete);
+      // O campo é o `PasswordInput` da biblioteca (Emenda 6.1, E6-R05): o rótulo envolve o campo e o botão "Mostrar senha".
+      const field_ = fieldOf(input);
+      assert.equal(field_.label?.localName, "label", `${field.name} dentro do rótulo`);
+      assert.equal(read(field_.label!, "class"), "ui-field", `${field.name} é o PasswordInput da biblioteca`);
+      assert.equal(text(field_.label!), field.label, `rótulo de ${field.name}`);
+      assert.equal(field_.toggle?.getAttribute("aria-label"), "Mostrar senha", `"Mostrar senha" de ${field.name}`);
+    }
+    assert.ok(buttonLabeled(view.container, "Sair"));
+
+    await click(fieldOf(byName(view.container, "current")).toggle);
+    assert.equal(read(byName(view.container, "current"), "type"), "text", "mostrar senha");
+    assert.equal(fieldOf(byName(view.container, "current")).toggle?.getAttribute("aria-label"), "Ocultar senha");
+  });
+});
+
+test(`[W6] o desenho aprovado tem os mesmos estados: carregando, erro e acesso não permitido`, async () => {
+  const pending = deferred<Response>();
+  stubFetch({ "POST /auth/password": () => pending.promise });
+  setStoredAuthSession(restrictedSession());
+  await withView(async (view) => {
+    await fillAndSubmit(view.container, { current: CURRENT, next: NEXT, confirm: NEXT });
+    // carregando
+    assert.match(view.html(), /Salvando…/);
+    assert.equal(elements(view.container, (el) => el.localName === "form")[0].getAttribute("aria-busy"), "true");
+    for (const field of FIELDS) assert.equal(byName(view.container, field.name).hasAttribute("disabled"), true, `${field.name} travado no envio`);
+    assert.equal(buttonLabeled(view.container, "Sair").hasAttribute("disabled"), true, `"Sair" travado no envio`);
+    await submit(view.container);
+    assert.deepEqual(calls, ["POST /auth/password"], `nada de duplo envio`);
+
+    // erro: a provisória não confere
+    pending.resolve(passwordError(401, "UNAUTHORIZED", "invalid_credentials")());
+    await settle();
+    assert.equal(text(banner(view.container)), "A senha provisória não confere.");
+    assert.equal(byName(view.container, "current").value, "");
+    assert.equal(byName(view.container, "current").getAttribute("aria-invalid"), "true");
+    assert.equal(byName(view.container, "next").value, NEXT);
+
+    // acesso não permitido
+    stubFetch({ "POST /auth/password": passwordError(403, "FORBIDDEN", "user_inactive") });
+    await fillAndSubmit(view.container, { current: CURRENT, next: NEXT, confirm: NEXT });
+    assert.equal(text(banner(view.container)), "Seu acesso está desativado. Fale com o administrador da sua organização.");
+    for (const field of FIELDS) assert.equal(byName(view.container, field.name).hasAttribute("disabled"), true, `${field.name} travado`);
+    assert.equal(buttonLabeled(view.container, "Sair").hasAttribute("disabled"), false, `só "Sair" fica`);
+    assert.doesNotMatch(view.html(), new RegExp(SERVER_TEXT));
+  });
+});
+
+test("[W6] os requisitos se marcam ao digitar e, depois de tentar salvar, o pendente vira \"não atendido\"", async () => {
+  stubFetch({});
+  setStoredAuthSession(restrictedSession());
+  await withView(async (view) => {
     const status = (key: string) => byAttr(view.container, "data-req", key).getAttribute("data-status");
     assert.deepEqual(["length", "email", "current", "confirm"].map(status), ["pending", "pending", "pending", "pending"]);
     await typeInto(byName(view.container, "current"), CURRENT);
@@ -791,23 +787,19 @@ test("[W6·B] os requisitos se marcam ao digitar e, depois de tentar salvar, o p
   });
 });
 
-test("[W6·C] \"Continuar\" sem a provisória mostra a faixa; com ela, abre a etapa 2; \"Alterar\" volta à 1", async () => {
+test("[W6] o formulário valida o campo atual e mantém os dois campos seguintes editáveis", async () => {
   stubFetch({});
   setStoredAuthSession(restrictedSession());
-  await withView("C", async (view) => {
-    assert.equal(byAttr(view.container, "data-step", "1").getAttribute("aria-current"), "step", "abre na etapa 1");
+  await withView(async (view) => {
+    await typeInto(byName(view.container, "next"), NEXT);
+    await typeInto(byName(view.container, "confirm"), NEXT);
     await submit(view.container);
     assert.equal(text(banner(view.container)), "Preencha todos os campos.");
     assert.equal(byName(view.container, "current").getAttribute("aria-invalid"), "true");
+    assert.equal(byName(view.container, "next").value, NEXT);
+    assert.equal(byName(view.container, "confirm").value, NEXT);
     await typeInto(byName(view.container, "current"), CURRENT);
-    await submit(view.container);
-    assert.equal(byAttr(view.container, "data-step", "2").getAttribute("aria-current"), "step");
-    assert.equal(banner(view.container), undefined, "a faixa sai ao avançar");
-    assert.notEqual(read(byName(view.container, "current"), "readonly"), null, "a etapa 1 vira resumo");
-    assert.match(view.html(), />informada</);
-    await click(buttonLabeled(view.container, "Alterar a senha provisória"));
-    assert.equal(byAttr(view.container, "data-step", "1").getAttribute("aria-current"), "step");
-    assert.equal(byName(view.container, "current").value, CURRENT, "alterar não apaga a provisória");
+    assert.notEqual(byName(view.container, "current").getAttribute("aria-invalid"), "true");
     assert.deepEqual(calls, []);
   });
 });

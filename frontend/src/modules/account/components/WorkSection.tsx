@@ -5,7 +5,7 @@ import { useMemo } from "react";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import type { PageSize } from "../account.service";
-import { startPageGroups } from "../start-page";
+import { platformStartPageGroups, startPageGroups } from "../start-page";
 
 const PAGE_SIZES: readonly PageSize[] = [20, 50, 100];
 
@@ -13,28 +13,26 @@ export type WorkSectionProps = {
   /** `""`: a mais indicada para o perfil. */
   readonly startPage: string;
   readonly pageSize: PageSize;
+  readonly scope: "tenant" | "platform";
   readonly onStartPageChange: (value: string) => void;
   readonly onPageSizeChange: (value: PageSize) => void;
 };
 
-export function WorkSection({ startPage, pageSize, onStartPageChange, onPageSizeChange }: WorkSectionProps) {
+export function WorkSection({ startPage, pageSize, scope, onStartPageChange, onPageSizeChange }: WorkSectionProps) {
   const { session } = useAuth();
   const { permissions, navigation: menu } = usePermissions();
-  const groups = useMemo(
-    () =>
-      menu.loading || menu.error ? [] : startPageGroups(
-        { roles: session?.user?.roles ?? [], permissions, backendRoles: session?.user?.backendRoles },
-        {
-          items: menu.items ?? [],
-          governedPaths: menu.governedPaths ?? [],
-          enabledModules: menu.enabledModules ?? [],
-          allowedScreenIds: menu.allowedScreenIds,
-          screenRoutes: menu.screenRoutes,
-          hasMetadata: menu.hasMetadata,
-        },
-      ),
-    [session?.user?.roles, session?.user?.backendRoles, permissions, menu],
-  );
+  const groups = useMemo(() => {
+    const user = { roles: session?.user?.roles ?? [], permissions, backendRoles: session?.user?.backendRoles };
+    if (scope === "platform") return platformStartPageGroups(user);
+    return menu.loading || menu.error ? [] : startPageGroups(user, {
+      items: menu.items ?? [],
+      governedPaths: menu.governedPaths ?? [],
+      enabledModules: menu.enabledModules ?? [],
+      allowedScreenIds: menu.allowedScreenIds,
+      screenRoutes: menu.screenRoutes,
+      hasMetadata: menu.hasMetadata,
+    });
+  }, [scope, session?.user?.roles, session?.user?.backendRoles, permissions, menu]);
   const listed = groups.some((group) => group.items.some((item) => item.path === startPage));
 
   return (
@@ -57,7 +55,7 @@ export function WorkSection({ startPage, pageSize, onStartPageChange, onPageSize
         </label>
       </section>
 
-      <section className="pat-card" aria-labelledby="cfg-pagina-itens">
+      {scope === "tenant" ? <section className="pat-card" aria-labelledby="cfg-pagina-itens">
         <h2 className="cfg__titulo" id="cfg-pagina-itens">Itens por página</h2>
         <p className="cfg__sub">Vale nas listas de Reboques, Financeiras e Credenciais da autoridade.</p>
         <div className="cfg__acoes" role="radiogroup" aria-labelledby="cfg-pagina-itens">
@@ -68,7 +66,7 @@ export function WorkSection({ startPage, pageSize, onStartPageChange, onPageSize
             </label>
           ))}
         </div>
-      </section>
+      </section> : null}
     </>
   );
 }

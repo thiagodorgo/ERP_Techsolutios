@@ -26,8 +26,16 @@ test("F7: Credenciais da autoridade não é oferecida no menu, não tem padrão 
 test("F7: telas prontas saíram da escolha; as outras seguem com as três opções e com a escolha que a pessoa já tinha", () => {
   for (const key of Object.keys(READY_SCREENS)) assert.equal(APPEARANCE_SCREENS.some((screen) => screen.key === key), false, `${key}: pronta não se escolhe`);
   assert.equal(APPEARANCE_SCREENS.length + Object.keys(READY_SCREENS).length, 23);
+  assert.equal(READY_SCREENS["troca-senha"], "A");
   for (const screen of APPEARANCE_SCREENS) {
     assert.deepEqual(screen.options.map((option) => option.value), ["A", "B", "C"], screen.key);
     assert.equal(resolveAppearance({ [screen.key]: "C", [GONE]: "A" }, screen.key), "C", `${screen.key}: escolha antiga mantida`);
   }
+});
+
+test("F7: Minha assinatura conserva B e retira as duas variantes antigas", () => {
+  const folder = join(SRC, "modules/settings/subscription/components");
+  const variants = readdirSync(folder).filter((name) => /^MySubscriptionView[ABC]\.tsx$/.test(name));
+  assert.deepEqual(variants, ["MySubscriptionViewB.tsx"]);
+  assert.equal(READY_SCREENS["minha-assinatura"], "B");
 });

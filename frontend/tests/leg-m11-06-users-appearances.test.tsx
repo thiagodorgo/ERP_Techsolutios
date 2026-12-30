@@ -4,7 +4,7 @@ import test from "node:test";
 import React from "react";
 import { renderToString } from "react-dom/server";
 
-import { APPEARANCE_SCREENS } from "../src/modules/appearance/appearance.registry";
+import { APPEARANCE_SCREENS, READY_SCREENS } from "../src/modules/appearance/appearance.registry";
 import type { AccessView, SessionView } from "../src/modules/sessions/sessions.types";
 import {
   UsersAnalyticsB,
@@ -61,10 +61,10 @@ const SESSIONS: readonly SessionView[] = [
 const KNOWN = { accesses: ACCESSES, sessions: SESSIONS };
 const UNKNOWN = { accesses: null, sessions: null };
 
-test("B-LEG-M11-06: Usuários registra as três aparências aprovadas no seletor pessoal", () => {
+test("B-LEG-M11-06: Usuários mantém a visão analítica fora do seletor pessoal", () => {
   const screen = APPEARANCE_SCREENS.find((candidate) => candidate.key === "usuarios");
-  assert.ok(screen);
-  assert.deepEqual(screen.options.map((option) => option.label), ["Padrão fiel com BI", "Analítica", "Saúde do acesso"]);
+  assert.equal(screen, undefined);
+  assert.equal(READY_SCREENS.usuarios, "B");
 });
 
 test("B-LEG-M11-06 (V1–V3): último acesso e sessões juntados pelo e-mail; recência por dia de São Paulo", () => {

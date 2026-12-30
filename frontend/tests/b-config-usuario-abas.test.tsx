@@ -73,6 +73,7 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Route, Routes, useLocation } = await import("react-router-dom");
 const { AccountSettingsPage } = await import("../src/modules/account/pages/AccountSettingsPage");
+const { NotificationsPage } = await import("../src/modules/notifications/pages/NotificationsPage");
 const { ChangePasswordPage } = await import("../src/pages/ChangePasswordPage");
 const { resolveStartRoute, startPageGroups } = await import("../src/modules/account/start-page");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
@@ -169,6 +170,9 @@ test("Segurança: desconectar aparelhos só depois de confirmar, e a recusa apar
 
     failures = { "/me/sessions/revoke-others": { status: 409, reason: "current_session_unknown" } };
     await click(button(view.container, "Sair dos outros"));
+    assert.match(text(dialog(view.container)), /todos os pátios desta organização/);
+    assert.match(text(dialog(view.container)), /Este aparelho continua conectado/);
+    assert.equal(called("/me/sessions/revoke-others").length, 0);
     await click(buttons(dialog(view.container), "Sair dos outros")[0]);
     assert.match(text(dialog(view.container)), /entre de novo/);
     assert.doesNotMatch(text(view.container), /mensagem crua/);
@@ -194,6 +198,7 @@ test("Segurança: senha errada não repete o pedido; chave e códigos ficam só 
     await submit(view.container);
     assert.deepEqual(called("/auth/mfa/enroll")[1].body, { currentPassword: "certa" });
     assert.match(text(dialog(view.container)), /ABCD EFGH IJKL MNOP/);
+    assert.equal(elements(dialog(view.container), (el) => el.localName === "svg" && el.getAttribute("aria-label") === "QR code para cadastrar esta conta no aplicativo de códigos").length, 1);
 
     await type(inputs(dialog(view.container))[0], "123456");
     await submit(view.container);
@@ -227,6 +232,7 @@ test("Trocar senha: confirma, vai para a mesma tela e a sessão inteira não é 
   const view = await openSection("Segurança");
   await click(button(view.container, "Trocar senha"));
   assert.equal(route, "/minhas-configuracoes", "só depois de confirmar");
+  assert.match(text(dialog(view.container)), /Você vai sair dos aparelhos, inclusive deste, nas organizações em que a nova senha passar a valer\. Onde você usa outra senha, nada muda\./);
   await click(button(dialog(view.container), "Continuar"));
   assert.equal(route, "/change-password");
   assert.deepEqual(routeState, { voltarPara: "/minhas-configuracoes" });
@@ -344,4 +350,23 @@ test("Ajuda: perguntas só para quem pode ler, e o bloco some sem pergunta", asy
   view = await openSection("Ajuda");
   assert.equal(calls.filter((call) => call.path.startsWith("/faq")).length, 0);
   await view.unmount();
+});
+
+test("T-F6-AVISOS: a central inclui todas e oferece filtro para as silenciadas", async () => {
+  seed(["notifications:read"]);
+  const view = await mount(h(NotificationsPage), "/notifications");
+  const listing = () => calls.filter(({ path }) => path.startsWith("/notifications?")).at(-1)?.path ?? "";
+  try {
+    assert.match(listing(), /[?&]muted=include(?:&|$)/);
+    const select = elements(view.container, (el) => el.localName === "select" && el.getAttribute("id") === "inbox-muted")[0];
+    assert.ok(select, "o filtro de silenciadas precisa estar disponível na central");
+    await type(select, "only");
+    await settle();
+    assert.match(listing(), /[?&]muted=only(?:&|$)/);
+    await type(select, "all");
+    await settle();
+    assert.match(listing(), /[?&]muted=include(?:&|$)/);
+  } finally {
+    await view.unmount();
+  }
 });

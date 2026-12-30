@@ -1,8 +1,8 @@
 import { AlertTriangle, Banknote, CheckCircle2, Play, Plus, Receipt, SkipForward } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { ColumnBars, DayBars, type ColumnBarTone, type DayBar } from "../../../../components/charts";
 import { KpiStatCard, PageHeader } from "../../../../components/patterns";
+import { FinanceReconciliationSummary } from "./FinanceiroSummaryPanels";
 import { FinanceiroReportButton } from "./FinanceiroReportButton";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
 import { canOpenFinanceStatement } from "../financeiro.access";
@@ -11,7 +11,7 @@ import { TitleDetail } from "../../entries/components/TitleDetail";
 import type { FinancialEntry } from "../../entries/financial-entries.types";
 import { formatBRL, formatCompactBRL, formatDueDate } from "../../titles/financial-titles.adapter";
 import type { FinancialTitle } from "../../titles/financial-titles.types";
-import { daysUntil, fourteenDayDates, isOpenTitle, isTitleFocusTarget, localIsoDate, targetLabel, titleMatchesTarget, type PendingAgeKey } from "../financeiro.state";
+import { daysUntil, isOpenTitle, isTitleFocusTarget, localIsoDate, targetLabel, titleMatchesTarget } from "../financeiro.state";
 import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, titleMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
 import { AnalyticCard, ClassificationNotice, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
 import { YardStampsEntryLink } from "../../yard-stamps/YardStampsAccess";
@@ -23,12 +23,6 @@ import { YardStampsEntryLink } from "../../yard-stamps/YardStampsAccess";
 
 const WEEKDAYS = ["Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado"];
 
-const AGES: readonly { readonly key: PendingAgeKey; readonly label: string; readonly tone: ColumnBarTone }[] = [
-  { key: "0-2", label: "até 2 dias", tone: "age-recent" },
-  { key: "3-7", label: "3 a 7 dias", tone: "age-week" },
-  { key: "8-15", label: "8 a 15 dias", tone: "age-old" },
-  { key: "16+", label: "mais de 15", tone: "age-critical" },
-];
 
 type Step = "baixar" | "conciliar" | "ressalvas" | "extrato";
 
@@ -268,24 +262,6 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
     .filter((title) => titleMatchesSearch(title, search))
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 
-  const daily = model.aggregates[AGGREGATE_KEYS.routineDays(accountId)];
-  const pendingDaily = model.aggregates[AGGREGATE_KEYS.routineDaysPending(accountId)];
-  const pendingByDay = new Map(pendingDaily?.items.map((item) => [item.bucket, item.count]) ?? []);
-  const days: DayBar[] | null =
-    daily === null || daily === undefined
-      ? null
-      : daily.items.flatMap((item) => (item.bucket ? [{ date: item.bucket, inflow: item.inflow, outflow: item.outflow, count: item.count, pendingCount: pendingDaily === null || pendingDaily === undefined ? null : (pendingByDay.get(item.bucket) ?? 0) }] : []));
-  const ageItems = AGES.map((age) => {
-    const n = countOf(model, AGGREGATE_KEYS.routineAge(age.key, accountId));
-    return {
-      key: `idade:${age.key}`,
-      label: age.label,
-      value: n,
-      ariaLabel: n === null ? `Contagem indisponível dos lançamentos a conciliar há ${age.label}` : `${n} lançamentos a conciliar há ${age.label} — filtrar`,
-      bars: [{ tone: age.tone, value: n }],
-    };
-  });
-  const agesUnavailable = ageItems.every((item) => item.value === null);
 
   const chips: FilterChipItem[] = step === "baixar" ? [...(model.classificationChips ?? [])] : [];
   const selectedName = accountId ? (accountName(accountId) ?? "Conta selecionada") : null;
@@ -528,32 +504,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
           <span>{`Como conferir: ${plural(model.summary.cheques.pendingReceivedCount, "cheque recebido", "cheques recebidos")} (${formatBRL(model.summary.cheques.pendingReceivedAmount)}) e ${plural(model.summary.cheques.linkedPendingCount, "vinculado", "vinculados")} a títulos (${formatBRL(model.summary.cheques.linkedPendingAmount)}). Abra um título para ver se ele tem cheque aguardando compensação; o resumo não lista os títulos de cada cheque.`}</span>
         </div>
       ) : null}
-      <div className="financeiro-c__grid">
-        <AnalyticCard title="Últimos 14 dias: entradas e saídas por dia" hint="clique no dia para ver o extrato">
-          <DayBars days={days} rangeDates={fourteenDayDates()} today={today} pressedDate={state.target?.startsWith("dia:") ? state.target.slice(4) : null} onDay={(date) => go({ tab: "ext", target: `dia:${date}` })} valueFormat={formatBRL} />
-          <div className="financeiro-bc__reading">
-            <span>
-              <i className="financeiro-bc__swatch financeiro-bc__swatch--in" aria-hidden="true" /> Entradas
-            </span>
-            <span>
-              <i className="financeiro-bc__swatch financeiro-bc__swatch--out" aria-hidden="true" /> Saídas
-            </span>
-            <span>
-              <b className="financeiro-bc__pending-dot">●</b> lançamentos a conciliar no dia
-            </span>
-          </div>
-        </AnalyticCard>
-        <AnalyticCard title="Há quanto tempo cada lançamento espera a conciliação" hint="contagem">
-          {agesUnavailable ? (
-            <p className="financeiro-bc__unavailable">Contagem por idade indisponível.</p>
-          ) : (
-            <ColumnBars ariaLabel="Lançamentos a conciliar por idade" items={ageItems} pressedKey={state.target} onSelect={(target) => go({ tab: "conc", target })} />
-          )}
-          <div className="financeiro-bc__reading">
-            <span>Quanto mais à direita, mais antigo e mais difícil de achar no extrato do banco.</span>
-          </div>
-        </AnalyticCard>
-      </div>
+      <FinanceReconciliationSummary model={model} go={go} canOpenStatement />
       <AnalyticCard title="Liquidado por meio de pagamento" hint="clique num meio para filtrar o extrato">
         <PaymentMethodSettlementBlocks
           settled={model.summary.settledByPaymentMethod}

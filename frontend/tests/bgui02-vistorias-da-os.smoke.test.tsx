@@ -43,7 +43,7 @@ type TenantChecklist = import("../src/modules/checklists/types").TenantChecklist
 type WorkOrderDetail = import("../src/modules/work-orders/work-orders.types").WorkOrderDetail;
 type WorkOrderEvent = import("../src/modules/work-orders/work-orders.types").WorkOrderEvent;
 type WorkOrderChecklistLink = import("../src/modules/work-orders/work-orders.types").WorkOrderChecklistLink;
-type Appearance = "A" | "B" | "C";
+type Appearance = "A" | "B";
 
 const h = React.createElement;
 type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
@@ -342,7 +342,7 @@ test("W2 · a matriz das 4 combinações (função pura)", () => {
 });
 
 // J-596 (C2-N1) — W2 e W-A2 montados nas 3 aparências: uma regressão que atinja só a B ou a C fica vermelha aqui.
-const APPEARANCES = ["A", "B", "C"] as const;
+const APPEARANCES = ["A", "B"] as const;
 const rootAppearance = (root: MiniDomElement) =>
   elements(root, (el) => el.hasAttribute("data-aparencia")).map((el) => el.getAttribute("data-aparencia")).join();
 
@@ -568,7 +568,7 @@ for (const appearance of APPEARANCES) {
 // =============================== W5a ===============================
 
 test("W5a · o painel renderiza a raiz data-aparencia da aparência escolhida", () => {
-  for (const appearance of ["A", "B", "C"] as const) {
+  for (const appearance of ["A", "B"] as const) {
     const html = renderToString(
       h(
         MemoryRouter,
@@ -578,5 +578,30 @@ test("W5a · o painel renderiza a raiz data-aparencia da aparência escolhida", 
     );
     const roots = [...html.matchAll(/data-aparencia="([ABC])"/g)].map((match) => match[1]);
     assert.deepEqual(roots, [appearance], `aparência ${appearance}`);
+  }
+});
+
+test("CA-14 D2 Vistorias da OS: o desenho aprovado confere o envio e mostra o que vai ao guincheiro", async () => {
+  reset();
+  const { container, unmount } = await mount({ workOrder: workOrder([line(C1, "collection", 0), line(E1, "delivery", 1)]) });
+  try {
+    const preview = elements(container, (el) => el.localName === "aside" && el.getAttribute("aria-label") === "Prévia do que o app do guincheiro vai mostrar")[0];
+    assert.ok(preview, "a prévia fica disponível no desenho aprovado");
+    assert.match(text(preview), /Coleta padrão — reboque/);
+    assert.match(text(preview), /Entrega padrão — reboque/);
+    const records = () => elements(container, (el) => el.localName === "tr" && el.hasAttribute("data-row-key"));
+    assert.ok(records().some((row) => text(row).includes("Conferência de itens")));
+    const filter = buttons(container, /Conferir o envio/)[0];
+    assert.ok(filter);
+    assert.match(text(filter), /2 vistorias vão ao app/);
+    await click(filter);
+    assert.equal(filter.getAttribute("aria-pressed"), "true");
+    assert.equal(records().some((row) => text(row).includes("Conferência de itens")), false);
+    assert.equal(records().length, 2);
+    await click(filter);
+    assert.ok(records().some((row) => text(row).includes("Conferência de itens")));
+    assert.equal(patchCalls().length, 0, "conferir só filtra a lista");
+  } finally {
+    await unmount();
   }
 });

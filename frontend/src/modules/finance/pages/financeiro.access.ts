@@ -1,8 +1,6 @@
 import { usePermissions } from "../../../providers/PermissionProvider";
-import { useScreenAppearanceValue, type Appearance } from "../../appearance";
+import type { Appearance } from "../../appearance";
 import { canOpenFinanceSubscreen } from "../screen-access";
-
-const FINANCE_SCREEN_KEY = "financeiro";
 
 export function financeReadAccess(can: (permission: string) => boolean) {
   return {
@@ -14,9 +12,7 @@ export function financeReadAccess(can: (permission: string) => boolean) {
 
 export function useFinanceStatementAccess(): boolean {
   const { can, permissions } = usePermissions();
-  const preferred = useScreenAppearanceValue(FINANCE_SCREEN_KEY);
-  const appearance = canOpenFinanceSubscreen(permissions, "reconciliation") ? preferred : "A";
-  return canOpenFinanceSubscreen(permissions, "statement") && canOpenFinanceStatement(appearance, financeReadAccess(can));
+  return canOpenFinanceSubscreen(permissions, "statement") && canOpenFinanceStatement("A", financeReadAccess(can));
 }
 
 /** Permissões para abrir o extrato na aparência pessoal do Financeiro. */

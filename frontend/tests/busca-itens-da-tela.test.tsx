@@ -62,3 +62,31 @@ test("a fonte vale enquanto a tela está aberta; fonte que falha não derruba a 
   await act(async () => root.unmount());
   assert.deepEqual(await findPaletteItems("vis"), [], "ao sair da tela a fonte some");
 });
+
+test("a busca em aberto invalida os resultados quando a página retira a fonte", async () => {
+  const { usePaletteSourceVersion } = await import("../src/components/command-palette/sources");
+  const source = () => [{ id: "1", label: "Vistoria", open: () => undefined }];
+  let version = -1;
+  function PaletteObserver() {
+    version = usePaletteSourceVersion();
+    return null;
+  }
+  function Screen({ visible }: { readonly visible: boolean }) {
+    usePaletteSource(visible ? source : null);
+    return null;
+  }
+  const container = document.createElement("div");
+  const root = createRoot(container as unknown as Element);
+  const render = (visible: boolean) => root.render(React.createElement(React.Fragment, null,
+    React.createElement(PaletteObserver), React.createElement(Screen, { visible })));
+  try {
+    await act(async () => render(true));
+    const previous = version;
+    assert.deepEqual((await findPaletteItems("vis")).map(({ label }) => label), ["Vistoria"]);
+    await act(async () => render(false));
+    assert.ok(version > previous);
+    assert.deepEqual(await findPaletteItems("vis"), []);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

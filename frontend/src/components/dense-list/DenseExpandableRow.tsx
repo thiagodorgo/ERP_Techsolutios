@@ -23,6 +23,7 @@ export function DenseExpandableRow({
   cells,
   detail,
   expandable = true,
+  title,
 }: {
   readonly rowKey: string;
   readonly expanded: boolean;
@@ -32,6 +33,7 @@ export function DenseExpandableRow({
   readonly cells: readonly DenseCell[];
   readonly detail: ReactNode;
   readonly expandable?: boolean;
+  readonly title?: string;
 }) {
   const opener = useRef<HTMLTableRowElement>(null);
   const onKeyDown = (event: Pick<KeyboardEvent<HTMLTableRowElement>, "key" | "preventDefault">) => {
@@ -53,7 +55,7 @@ export function DenseExpandableRow({
 
   return (
     <>
-      <tr ref={opener} className={expandable ? "pat-ab-row" : "pat-ab-row pat-ab-row--static"} tabIndex={expandable ? 0 : undefined} aria-expanded={expandable ? expanded : undefined} data-row-key={rowKey} onClick={expandable ? () => onToggle() : undefined} onKeyDown={expandable ? onKeyDown : undefined}>
+      <tr ref={opener} className={expandable ? "pat-ab-row" : "pat-ab-row pat-ab-row--static"} tabIndex={expandable ? 0 : undefined} aria-expanded={expandable ? expanded : undefined} data-row-key={rowKey} title={title} onClick={expandable ? () => onToggle() : undefined} onKeyDown={expandable ? onKeyDown : undefined}>
         {cells.map((cell) => (
           <td key={cell.key} className={cell.className} title={cell.title}>
             {cell.content}

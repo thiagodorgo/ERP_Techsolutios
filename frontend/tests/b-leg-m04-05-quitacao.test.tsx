@@ -574,12 +574,12 @@ async function openFinance(href: string, inspect: (container: MiniDomElement) =>
   }
 }
 
-test("G-01: o extrato da janela e do cartão respeita a aparência do Financeiro", async (t) => {
+test("G-01: os atalhos e o extrato aplicam as mesmas permissões após o desenho único", async (t) => {
   const keys = [READ_ENTRIES, READ_ACCOUNTS, READ_TITLES];
   for (const appearance of ["A", "B", "C"] as const) {
     for (let mask = 0; mask < 8; mask++) {
       const granted = keys.filter((_, index) => (mask & (1 << index)) !== 0);
-      const allowed = granted.includes(READ_ENTRIES) && granted.includes(appearance === "C" ? READ_TITLES : READ_ACCOUNTS);
+      const allowed = granted.includes(READ_ENTRIES) && granted.includes(READ_ACCOUNTS);
       await t.test(appearance + " · " + (granted.join(", ") || "sem leitura financeira"), async () => {
         const view = await settleFromPanel([...PERMISSIONS, ...EXTRATO_SCREENS, ...granted], undefined, undefined, { appearance });
         let hrefs: readonly (string | null)[];
@@ -598,7 +598,7 @@ test("G-01: o extrato da janela e do cartão respeita a aparência do Financeiro
               assert.equal(!/Acesso não (permitido|autorizado)/.test(content), allowed, "acesso pelo endereço do extrato");
             assert.ok(!calls.includes("GET /financial-entries/" + ENTRY_ID), "sem leitura pontual quando o acesso é vedado ou o lançamento já veio");
               if (allowed) {
-                assert.ok(elements(finance, (el) => el.getAttribute("data-aparencia") === appearance).length);
+                assert.ok(elements(finance, (el) => el.getAttribute("data-aparencia") === "A").length);
                 assert.ok(entryQueries.some((query) => query.get("account_id") === ACCOUNT));
               }
             });
@@ -612,7 +612,7 @@ test("G-01: o extrato da janela e do cartão respeita a aparência do Financeiro
   }
 });
 
-test("Nota 1: B abre a conta do pagamento fora da primeira página e avisa se ela não existir", async (t) => {
+test("Nota 1: o extrato abre a conta do pagamento fora da primeira página e avisa quando ela falta", async (t) => {
   for (const location of ["later-page", "missing"] as const) {
     await t.test(location, async () => {
       const view = await settleFromPanel([...PERMISSIONS, ...EXTRATO_SCREENS, READ_ENTRIES, READ_ACCOUNTS], undefined, undefined, { appearance: "B", accountLocation: location });

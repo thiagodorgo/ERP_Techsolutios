@@ -1,16 +1,11 @@
 import { useEffect, type ReactNode } from "react";
 
 import { PATIOSUL_LOGO_ALT, PATIOSUL_LOGO_LOGIN_ESCURO, PATIOSUL_NOME } from "../../brand/patiosul";
-import { PasswordInput } from "../../components/ui";
+import { PasswordInput, PasswordStrengthMeter, RequirementChecklist, type RequirementItem, type RequirementStatus } from "../../components/ui";
+import { SingleDesignNotice } from "../../modules/appearance";
+import { newPasswordRuleChecks, PASSWORD_CHANGE_SESSION_WARNING } from "../../modules/auth/auth.adapter";
 
-// B-USERS-ACESSO-SEG (T1) — troca da senha provisória, aparência A · Padrão fiel: o cartão do login com outro título.
-// Alvo exato: `docs/claude-code-handoff/screen-refs/troca-senha-3opcoes.reference.html` (aprovada pelo dono em 10/11,
-// "Aprovo as 3"). Tela-modelo: `pages/LoginPage.tsx` (marca, cartão, `.lg-input`, faixa, botão primário e o secundário,
-// estilos copiados de lá, como a referência registra). A sessão restrita abre SEMPRE nesta (Emenda 4, item 3).
-// Este arquivo também guarda as peças comuns às 3 aparências (moldura, faixa, botões e estilos), que B e C importam. O
-// campo de senha com "Mostrar" é o `PasswordInput` da biblioteca (Emenda 6.1, E6-R05), com a pele do login nesta tela.
-// As views são PURAS: o estado e o fluxo moram no contêiner (`pages/ChangePasswordPage.tsx`). As senhas só passam por
-// memória (props), nunca por armazenamento nem log.
+// Troca da senha no cartão de entrada, com requisitos e medidor da biblioteca.
 
 export type ChangePasswordField = "current" | "next" | "confirm";
 
@@ -32,13 +27,10 @@ export type ChangePasswordViewModel = {
   readonly locked: boolean;
   /** Texto fixo da faixa de erro (mapa de T.1 ou validação local); nunca a mensagem do servidor. */
   readonly banner: string | null;
-  /** 401 `invalid_credentials` (ou "Continuar" sem a provisória): a provisória fica marcada. */
+  /** 401 `invalid_credentials` ou campo obrigatório vazio ao tentar salvar: a provisória fica marcada. */
   readonly invalidCurrent: boolean;
-  /** A pessoa já tentou salvar: na B, o requisito pendente passa a "não atendido". */
+  /** A pessoa já tentou salvar: o requisito pendente passa a "não atendido". */
   readonly attempted: boolean;
-  /** Só a C usa: 1 = a provisória; 2 = a nova senha. */
-  readonly step: 1 | 2;
-  readonly onEditCurrent: () => void;
   readonly focusRequest: ChangePasswordFocusRequest | null;
   /** Troca pedida em Minhas configurações: "Senha atual" e "Voltar" no lugar da provisória e do "Sair". */
   readonly voluntary?: boolean;
@@ -174,7 +166,7 @@ export function ChangePasswordCard({
         </h1>
         <p className={model.email ? "lg-apoio lg-apoio--conta" : "lg-apoio"}>
           {model.voluntary
-            ? "A senha nova vale em todas as suas organizações. Ao concluir, você sai de todos os aparelhos, inclusive deste."
+            ? PASSWORD_CHANGE_SESSION_WARNING
             : CHANGE_PASSWORD_SUPPORT}
         </p>
         {model.email ? (
@@ -292,17 +284,55 @@ export function ChangePasswordSubmit({ model }: { readonly model: ChangePassword
   );
 }
 
-export function ChangePasswordViewA({ model }: ChangePasswordViewProps) {
+export type PasswordRequirementKey = "length" | "email" | "current" | "confirm";
+
+export const PASSWORD_REQUIREMENTS: readonly { readonly key: PasswordRequirementKey; readonly label: string }[] = [
+  { key: "length", label: "Pelo menos 8 caracteres" },
+  { key: "email", label: "Diferente do seu e-mail" },
+  { key: "current", label: "Diferente da senha provisória" },
+  { key: "confirm", label: "Confirmação igual à nova senha" },
+];
+
+/** Estado de cada requisito (a mesma leitura da referência); depois de tentar salvar, o pendente vira "não atendido". */
+export function evaluatePasswordRequirements(
+  values: ChangePasswordViewModel["values"],
+  email: string,
+  attempted: boolean,
+): readonly RequirementItem[] {
+  const { next, current, confirm } = values;
+  const rules = newPasswordRuleChecks(next, current, email);
+  const raw: Readonly<Record<PasswordRequirementKey, RequirementStatus>> = {
+    length: rules.longEnough ? "met" : "pending",
+    email: !next ? "pending" : rules.differsFromEmail ? "met" : "unmet",
+    current: !next || !current ? "pending" : rules.differsFromCurrent ? "met" : "unmet",
+    confirm: !confirm ? "pending" : confirm === next ? "met" : confirm.length >= next.length ? "unmet" : "pending",
+  };
+
+  return PASSWORD_REQUIREMENTS.map((requirement) => {
+    const status = raw[requirement.key];
+    return { key: requirement.key, label: requirement.label, status: attempted && status === "pending" ? "unmet" : status };
+  });
+}
+
+export function ChangePasswordViewA({ model, requirements }: ChangePasswordViewProps & { readonly requirements: readonly RequirementItem[] }) {
   const prefix = "wa";
+  const guideId = `${prefix}-guia`;
 
   return (
     <main data-aparencia="A" className="troca-senha">
       <ChangePasswordBaseStyles />
       <ChangePasswordCard model={model} idPrefix={prefix}>
+        {model.voluntary ? <SingleDesignNotice screenKey="troca-senha" /> : null}
         <ChangePasswordFieldBlock model={model} idPrefix={prefix} field="current" invalid={model.invalidCurrent} />
-        <ChangePasswordFieldBlock model={model} idPrefix={prefix} field="next" describedBy={`${prefix}-dica`} />
-        <ChangePasswordFieldBlock model={model} idPrefix={prefix} field="confirm" last />
-        <ChangePasswordHint id={`${prefix}-dica`} voluntary={model.voluntary} />
+        <ChangePasswordFieldBlock
+          model={model}
+          idPrefix={prefix}
+          field="next"
+          describedBy={guideId}
+          after={<PasswordStrengthMeter password={model.values.next} />}
+        />
+        <ChangePasswordFieldBlock model={model} idPrefix={prefix} field="confirm" last describedBy={guideId} />
+        <RequirementChecklist id={guideId} title="Requisitos da nova senha" items={requirements} />
         <ChangePasswordSubmit model={model} />
       </ChangePasswordCard>
     </main>

@@ -26,6 +26,14 @@ export const FISCAL_SITUATION: Readonly<Record<FiscalSituation, { readonly label
  */
 export const LISTED_STATUSES = ["PROCESSING", "CONFIRMED", "REJECTED", "CANCELLING", "CANCELLED"] as const satisfies readonly FiscalDocumentStatus[];
 
+export const LISTED_STATUS_HELP: Readonly<Record<(typeof LISTED_STATUSES)[number], string>> = {
+  PROCESSING: "A prefeitura ainda processa a nota",
+  CONFIRMED: "A prefeitura confirmou a emissão",
+  REJECTED: "A prefeitura recusou a nota. Confira o motivo na ficha",
+  CANCELLING: "O cancelamento está em curso",
+  CANCELLED: "A prefeitura confirmou o cancelamento",
+};
+
 /** A situação de uma nota: "Parada na prefeitura" só quando o SERVIDOR marcou (`isStuck`), nunca pelo relógio daqui. */
 export function situationOf(document: Pick<FiscalDocument, "status" | "isStuck">): FiscalSituation {
   return document.status === "PROCESSING" && document.isStuck ? "STUCK" : document.status;

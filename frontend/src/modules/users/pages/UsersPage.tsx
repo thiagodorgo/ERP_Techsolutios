@@ -2,6 +2,7 @@ import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Eye, Mail, Mo
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
+import { usePaletteSource } from "../../../components/command-palette";
 import { DENSE_LIST_FETCH_LIMIT, DenseTable, type DenseColumn } from "../../../components/dense-list";
 import { InitialsAvatar, PageHeader, StatusPill, TablePager } from "../../../components/patterns";
 import { Button, Modal } from "../../../components/ui";
@@ -9,7 +10,8 @@ import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
-import { useScreenAppearance } from "../../appearance/useScreenAppearance";
+import { SingleDesignNotice } from "../../appearance";
+import type { Appearance } from "../../appearance/appearance.storage";
 import { useNavigationMenu } from "../../navigation/useNavigationMenu";
 import { readWholeCompanyAccess } from "../../fleet/guincheiros/guincheiros.service";
 import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
@@ -237,20 +239,19 @@ const requiredTowDriverRequests = Object.values(USER_AS_TOW_DRIVER_REQUESTS).fil
 export function UsersPage() {
   const { activeContext } = useTenantContext();
   const { session } = useAuth();
-  return <UsersContent key={`${session?.user.id ?? ""}:${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`} />;
+  return <UsersContent key={`${session?.user.id ?? ""}:${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`} appearance="B" />;
 }
 
-function UsersContent() {
+function UsersContent({ appearance }: { readonly appearance: Appearance }) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can, permissions } = usePermissions();
-  const { items: loadedItems, pagination, loading, error, forbidden, stale, lastUpdatedAt, refresh, viewer } = useUsers(STABLE_FILTERS);
+  const { items: loadedItems, pagination, loading, error, forbidden, stale, readyForContext, lastUpdatedAt, refresh, viewer } = useUsers(STABLE_FILTERS);
   // B-USERS-CONCESSAO-PAINEL — a resposta do servidor à concessão atualiza a linha na hora; a próxima carga substitui a
   // correção local (o servidor é a verdade).
   const [savedUsers, setSavedUsers] = useState<Readonly<Record<string, User>>>({});
   useEffect(() => setSavedUsers({}), [loadedItems]);
   const items = useMemo(() => loadedItems.map((user) => savedUsers[user.id] ?? user), [loadedItems, savedUsers]);
-  const { appearance } = useScreenAppearance("usuarios");
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
@@ -463,14 +464,25 @@ function UsersContent() {
   const activeFilter = useMemo(() => resolveUserFilter(alvo, now, matrix ?? undefined), [alvo, now, matrix]);
   const hasSecondFactorStatus = canManage && items.some(({ secondFactorConfigured }) => secondFactorConfigured !== undefined);
   const filterWithoutSecondFactor = hasSecondFactorStatus && withoutSecondFactor;
-  const filtered = useMemo(() => {
-    return rows
-      .filter((row) => (activeFilter ? activeFilter.test(row) : true))
-      .filter((row) => roleFilter === "all" || row.user.roles.includes(roleFilter))
-      .filter((row) => matchesSecondFactorFilter(row.user, filterWithoutSecondFactor))
-      .filter((row) => matchesUserSearch(row, search))
-      .sort((a, b) => a.user.name.localeCompare(b.user.name, "pt-BR"));
-  }, [activeFilter, filterWithoutSecondFactor, roleFilter, rows, search]);
+  const scopedRows = useMemo(() => rows
+    .filter((row) => !activeFilter || activeFilter.test(row))
+    .filter((row) => roleFilter === "all" || row.user.roles.includes(roleFilter))
+    .filter((row) => matchesSecondFactorFilter(row.user, filterWithoutSecondFactor))
+    .sort((a, b) => a.user.name.localeCompare(b.user.name, "pt-BR")), [activeFilter, filterWithoutSecondFactor, roleFilter, rows]);
+  const filtered = useMemo(() => scopedRows.filter((row) => matchesUserSearch(row, search)), [scopedRows, search]);
+
+  const paletteSource = useCallback((query: string) =>
+    scopedRows.filter((row) => matchesUserSearch(row, query)).map(({ user }, index) => ({
+      id: user.id,
+      label: user.name,
+      open: () => {
+        setSearchParams((params) => { const next = new URLSearchParams(params); next.set("q", query); return next; });
+        setPage(Math.floor(index / pageSize));
+        setExpandedId(user.id);
+      },
+    })), [scopedRows, pageSize, setSearchParams]);
+  const canSearchUsers = can("users.read") || can("users:read");
+  usePaletteSource(activeContext && canSearchUsers && readyForContext && !forbidden && !error ? paletteSource : null);
 
   const toggleAlvo = (key: string | null) => {
     setAlvo((current) => (key === null || current === key ? null : key));
@@ -534,20 +546,23 @@ function UsersContent() {
     const profile = <ProfileCell row={row} />;
     const situation = situationCell(row);
     const last = <LastAccessCell row={row} now={now} />;
+    const signal = attentionSignals(row, now)[0];
     if (appearance === "A") return [name, profile, situation, last];
     if (appearance === "B") {
       const count = row.sessions?.length ?? null;
       return [
         name,
         profile,
-        situation,
+        <div className="users-row-situation">
+          {situation}
+          {signal ? <span className="users-signal" style={{ background: signal.bg, color: signal.fg }} title={signal.label}>{signal.label}</span> : null}
+        </div>,
         last,
         <span className="users-ses-n" style={{ color: count === null ? "var(--tela-fio-forte)" : count ? (row.user.status === "inactive" ? "var(--tela-perigo)" : "var(--text-strong)") : "var(--tela-texto-4)" }} title={count === null ? sessionsNote : undefined}>
             {count === null ? "—" : count}
         </span>,
       ];
     }
-    const signal = attentionSignals(row, now)[0];
     return [
       name,
       profile,
@@ -572,6 +587,7 @@ function UsersContent() {
 
   function detail(row: UserAccessRow) {
     const { user } = row;
+    const showPermits = appearance !== "A" && matrixState !== "forbidden";
     const departmentText = (user.teams ?? []).filter((team) => isAdministrativeTeam(team)).map((team) => team.name).join(", ") || "Sem departamento";
     const teamText = (user.teams ?? []).filter((team) => !isAdministrativeTeam(team)).map((team) => team.name).join(", ") || "Sem equipe";
     const signals = attentionSignals(row, now);
@@ -633,7 +649,7 @@ function UsersContent() {
             ) : null}
           </div>
           <div className="pat-ab-detail-col">
-            {appearance === "C" ? (
+            {showPermits ? (
               <>
                 <span className="pat-ab-detail-label">O que este acesso permite</span>
                 <PermitsColumn user={user} matrix={matrix} definitions={rolesData.roles} state={matrixState} />
@@ -646,7 +662,7 @@ function UsersContent() {
             )}
           </div>
         </div>
-        {appearance === "C" ? (
+        {showPermits ? (
           <div className="pat-ab-detail-grid">
             <div className="pat-ab-detail-col">
               <span className="pat-ab-detail-label">Sessões abertas</span>
@@ -834,6 +850,7 @@ function UsersContent() {
           </>
         }
       />
+      <SingleDesignNotice screenKey="usuarios" />
 
       {/* VOLTA A2 — §7: há dado na tela e a atualização em segundo plano falhou → a lista fica e a faixa diz a hora da
           última carga boa (componente da tela-modelo de OS). "Tentar novamente" refaz em segundo plano: se falhar de
@@ -891,6 +908,9 @@ function UsersContent() {
           <>
             <UsersKpisB {...panelProps} />
             <UsersAnalyticsB {...panelProps} />
+            {model.total > 0 && matrixState !== "forbidden"
+              ? <UsersMatrixC model={model} matrix={matrix ?? new Map()} state={matrixState} alvo={alvo} onAlvo={toggleAlvo} />
+              : null}
           </>
         )
       ) : null}
@@ -932,8 +952,9 @@ function UsersContent() {
         </div>
         {!forbidden ? (
           <div className="pat-table__topbar">
-            <div className="pat-os-tabs" aria-label="Situação dos usuários">
+            <div className="pat-os-tabs" role="group" aria-label="Situação dos usuários">
               {([{ key: null, label: "Todos" }, { key: "ativos", label: "Ativos" }, { key: "inativos", label: "Inativos" },
+                { key: "admins", label: "Com acesso total" },
                 ...(model.invites ? [{ key: "convites", label: "Convites" }] : [])]).map(({ key, label }) => (
                 <button className={`pat-os-tab${alvo === key ? " pat-os-tab--active" : ""}`} key={label} type="button" aria-pressed={alvo === key}
                   onClick={() => toggleAlvo(key)}>{label}</button>

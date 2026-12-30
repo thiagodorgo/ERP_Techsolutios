@@ -7,6 +7,7 @@ import type { DenseColumn } from "../../../../components/dense-list/types";
 import { PageHeader, StatusPill } from "../../../../components/patterns";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 import type { CashFlowPoint } from "../../dashboard/financial-summary.types";
 import { PERIOD_STATUS_LABELS, PERIOD_STATUS_TONES } from "../period-actions";
 import type { PeriodAction, PeriodRow, PeriodStatus } from "../period-closes.types";
@@ -280,11 +281,12 @@ export function PeriodsTable({
   readonly openKey: string | null;
   readonly onToggle: (row: PeriodRow) => void;
 }) {
+  const narrow = useNarrowScreen();
   const columns: DenseColumn<PeriodRow>[] = [
     {
       key: "period",
       header: "COMPETÊNCIA",
-      width: "20%",
+      width: narrow ? "26%" : "20%",
       render: (row) => (
         <>
           <b>{periodName(row.period)}</b>
@@ -292,13 +294,13 @@ export function PeriodsTable({
         </>
       ),
     },
-    { key: "status", header: "SITUAÇÃO", width: "15%", render: (row) => <PeriodStatusChip status={row.status} /> },
+    { key: "status", header: "SITUAÇÃO", width: narrow ? "19%" : "15%", render: (row) => <PeriodStatusChip status={row.status} /> },
     { key: "closed", header: "FECHADO EM", width: "13%", render: (row) => (row.status === "closed" ? formatDate(row.closedAt) : "—") },
     {
       // J-547 C3-01 — o tempo para fechar (`closedAt` menos o fim da competência), nas 3 aparências.
       key: "close-time",
       header: "TEMPO PARA FECHAR",
-      width: "15%",
+      width: narrow ? "23%" : "15%",
       render: (row) => {
         const time = closeTimeText(row, model.list.currentKey);
         if (time.tone === "done") return <b>{time.text}</b>;
@@ -330,7 +332,7 @@ export function PeriodsTable({
   ];
   return (
     <DenseTable
-      columns={columns}
+      columns={narrow ? columns.filter(({ key }) => key !== "closed" && key !== "reopened") : columns}
       rows={rows}
       keyForRow={(row) => row.period}
       sort={null}

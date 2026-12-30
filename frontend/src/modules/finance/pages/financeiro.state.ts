@@ -264,3 +264,19 @@ export function useLastGood<T>(value: T, good: boolean, scope = ""): { readonly 
   if (!good && last.current && last.current.scope === scope) return { value: last.current.value, stale: true };
   return { value, stale: false };
 }
+
+/** Nomes das consultas de agregado que o `FinanceiroPage` pede (chaves do `aggregates`). */
+export const AGGREGATE_KEYS = {
+  pending: "pendente",
+  reconciled: "conciliado",
+  value: "valor",
+  date: "data",
+  account: (accountId: string) => `conta:${accountId}`,
+  accountReconciled: (accountId: string) => `conta:${accountId}:conciliado`,
+  accountValue: (accountId: string) => `conta:${accountId}:valor`,
+  accountDate: (accountId: string) => `conta:${accountId}:data`,
+  accountMonths: (accountId: string) => `conta:${accountId}:meses`,
+  routineDays: (accountId: string | null) => `rotina:dias:${accountId ?? "organizacao"}`,
+  routineDaysPending: (accountId: string | null) => `rotina:dias-pendentes:${accountId ?? "organizacao"}`,
+  routineAge: (key: string, accountId: string | null) => `rotina:idade:${key}:${accountId ?? "organizacao"}`,
+} as const;

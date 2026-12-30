@@ -5,7 +5,7 @@ import React from "react";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
-import { APPEARANCE_SCREENS } from "../src/modules/appearance/appearance.registry";
+import { APPEARANCE_SCREENS, READY_SCREENS, appearanceScopeOf } from "../src/modules/appearance/appearance.registry";
 import { NO_BILLING_OPS_ACCESS, type BillingOpsAccess } from "../src/modules/platform/billing-operations/billing-ops.access";
 import { buildBillingOpsView, INITIAL_UI, selectTarget, toggleRow, type BillingOpsUi, type BillingOpsView } from "../src/modules/platform/billing-operations/billing-ops.state";
 import { PlatformBillingOpsScreen, type BillingOpsScreenProps } from "../src/modules/platform/billing-operations/pages/PlatformBillingOpsPage";
@@ -77,7 +77,13 @@ test("T-EST-5 dados desatualizados: a releitura falhou e os últimos dados ficam
 });
 
 test("T-EST-6 sem a chave do canal: o bloco diz 'Sem permissão para ver os provedores' e o resto segue", () => {
-  const html = visible(render({ fixtureOptions: { providers: { state: "forbidden" } } }));
+  const rendered = render({
+    access: { ...FULL, manageProviders: false },
+    fixtureOptions: { providers: { state: "forbidden" } },
+    ui: { ...INITIAL_UI, canal: true },
+  });
+  assert.doesNotMatch(rendered, /data-alvo="canal"|data-painel-canal/);
+  const html = visible(rendered);
   assert.match(html, /Sem permissão para ver os provedores/);
   assert.match(html, /Demonstrativos de outubro de 2026/);
   assert.doesNotMatch(html, /Canal de cobrança desligado/, "sem ler o canal, a tela não afirma que ele está desligado");
@@ -180,12 +186,10 @@ test("T-APA-2 a aparência desconhecida cai na A (nunca tela vazia)", () => {
   assert.match(render({ appearance: "Z" }), /data-aparencia="A"/);
 });
 
-test("T-APA-3 a entrada platform-billing do registro tem as 3 opções, no escopo da plataforma", () => {
-  const entry = APPEARANCE_SCREENS.find((screen) => screen.key === "platform-billing");
-  assert.ok(entry);
-  assert.equal(entry.scope, "platform");
-  assert.deepEqual(entry.options.map((option) => option.value), ["A", "B", "C"]);
-  assert.deepEqual(entry.options.map((option) => option.label), ["Fiel ao console", "Mesa de revisão", "Por organização"]);
+test("T-APA-3 Cobrança usa o desenho único e conserva o escopo da plataforma", () => {
+  assert.equal(APPEARANCE_SCREENS.find((screen) => screen.key === "platform-billing"), undefined);
+  assert.equal(READY_SCREENS["platform-billing"], "A");
+  assert.equal(appearanceScopeOf("platform-billing"), "platform");
 });
 
 // ---- R-LING e R-ERRO (HTML) -------------------------------------------------------------------------------------------------
@@ -238,4 +242,16 @@ test("T-R5-1 nota emitida sobre mês não quitado: a nota fica e o contador é a
     assert.match(html, /só é cancelada quando todo o dinheiro for devolvido/, appearance);
     assert.doesNotMatch(html, /precisa ser cancelada|saiu antes do pagamento total/, appearance);
   }
+});
+
+test("CA-14 D4 Cobrança: rotina, motivos da fila e meses da organização no mesmo desenho", () => {
+  const reviewing = selectTarget(INITIAL_UI, "falha");
+  const model = fixture.fixtureModel(reviewing);
+  const first = model.rows[0]!;
+  assert.ok(first.failed.length > 0);
+  const html = render({ ui: toggleRow(reviewing, first.key) });
+  assert.match(visible(html), /Rotina de outubro de 2026/i);
+  assert.match(html, /data-motivo-pendencia/);
+  assert.match(html, /data-meses-org/);
+  assert.match(visible(html), /Perfil de cobrança/);
 });

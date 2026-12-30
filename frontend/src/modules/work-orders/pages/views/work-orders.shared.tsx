@@ -111,6 +111,11 @@ export function agendaInfo(iso: string | null | undefined, status: WorkOrderStat
 /** "Próximas 2 h": a mesma janela da cor âmbar da AGENDA de hoje. */
 export const SOON_MINUTES = 120;
 
+export function scheduledTime(iso: string | null | undefined): number {
+  const time = iso ? new Date(iso).getTime() : Number.NaN;
+  return Number.isNaN(time) ? 0 : time;
+}
+
 export type AgendaBand = "atrasadas" | "prox2h" | "hoje" | "depois" | "semagenda" | "finalizadas";
 
 /** Faixa da agenda (referência `faixaAgenda`): finalizada · sem agenda · vencida · ≤ 2 h · ainda hoje · amanhã em diante. */
@@ -484,11 +489,13 @@ export function WorkOrdersToolbar({
   model,
   total,
   showTabs,
+  showSearch = true,
   withServerTotal = false,
 }: {
   readonly model: WorkOrdersViewModel;
   readonly total: number;
   readonly showTabs: boolean;
+  readonly showSearch?: boolean;
   /**
    * C (Emenda 1, A1): a contagem diz o total que o servidor informa quando ele tem mais OS do que as carregadas, e
    * "ver todas" limpa o recorte (aba, alvo, busca) quando a fila está recortada. Não há pedido de mais OS ao servidor
@@ -502,16 +509,18 @@ export function WorkOrdersToolbar({
   const label = `${total === 1 ? "1 ordem" : `${total} ordens`}${withServerTotal && model.partial ? ` · ${model.serverTotal} no servidor` : ""}`;
   return (
     <div className="pat-os-toolbar">
-      <div className="pat-os-search">
-        <Search size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
-        <input
-          type="search"
-          value={state.q}
-          onChange={(event) => model.onState({ ...state, q: event.currentTarget.value })}
-          placeholder="Buscar por código, cliente ou endereço…"
-          aria-label="Buscar por código, cliente ou endereço"
-        />
-      </div>
+      {showSearch ? (
+        <div className="pat-os-search">
+          <Search size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
+          <input
+            type="search"
+            value={state.q}
+            onChange={(event) => model.onState({ ...state, q: event.currentTarget.value })}
+            placeholder="Buscar por código, cliente ou endereço…"
+            aria-label="Buscar por código, cliente ou endereço"
+          />
+        </div>
+      ) : null}
       {showTabs ? (
         <div className="pat-os-tabs" role="group" aria-label="Recorte da lista">
           {WORK_ORDER_TABS.map((tab) => (
@@ -567,7 +576,7 @@ export function TargetChip({ model }: { readonly model: WorkOrdersViewModel }) {
 export type WorkOrderColumn = {
   readonly key: string;
   readonly header: string;
-  readonly width?: number;
+  readonly width?: number | string;
   readonly render: (order: WorkOrderListItem) => ReactNode;
   /** Texto inteiro para o hover quando a célula corta com reticências. */
   readonly title?: (order: WorkOrderListItem) => string;
@@ -792,10 +801,10 @@ function Field({ label, children }: { readonly label: string; readonly children:
  * O resumo da OS (referência `resumoHTML`): três colunas de propriedades e os alvos que a linha de hoje oferecia, com as
  * MESMAS regras de exibição — "Dar andamento" e "Revogar envio" pelos predicados de `work-orders-row.logic.ts` (os
  * mesmos que `WorkOrderRowActions` liga), "Atribuir técnico" pelo gate `field_dispatch:create`, "Vincular cliente" só
- * para OS sem cliente, "Abrir OS" sempre. A C acrescenta a linha do ciclo de vida; a B, o prazo de SLA.
+ * para OS sem cliente, "Abrir OS" sempre. B e C mostram o ciclo de vida. A B também mostra o prazo de SLA.
  */
 export function WorkOrderSummary({ order, model, variant }: { readonly order: WorkOrderListItem; readonly model: WorkOrdersViewModel; readonly variant: "a" | "b" | "c" }) {
-  const { now, access } = model;
+  const { now, access, onOpenPage } = model;
   const agenda = agendaInfo(order.scheduledFor, order.status, now);
   const late = delayed(order, now);
   const sla = slaInfo(order, now);
@@ -808,7 +817,7 @@ export function WorkOrderSummary({ order, model, variant }: { readonly order: Wo
 
   return (
     <div className="pat-ab-detail-content">
-      {variant === "c" ? <LifecycleSteps order={order} /> : null}
+      {variant !== "a" ? <LifecycleSteps order={order} /> : null}
       <div className="pat-ab-detail-grid">
         <div className="pat-ab-detail-col">
           <Field label="Cliente">{order.customerName ? order.customerName : <span className="pat-os-noclient">Sem cliente vinculado</span>}</Field>
@@ -851,6 +860,11 @@ export function WorkOrderSummary({ order, model, variant }: { readonly order: Wo
           <ArrowRight size={14} aria-hidden="true" />
           Abrir OS
         </button>
+        {onOpenPage ? (
+          <button type="button" className="pat-btn" onClick={() => onOpenPage(order.id)}>
+            Abrir página da OS
+          </button>
+        ) : null}
         {advance ? (
           <button type="button" className="pat-btn" disabled={busy} aria-label={advance} title={advance} onClick={() => model.onAdvance(order)}>
             {busy ? "Enviando…" : advance}
