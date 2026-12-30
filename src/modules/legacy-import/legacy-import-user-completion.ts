@@ -137,6 +137,14 @@ export async function readLegacyUserCompletionFields(
       const email = normalizeLegacyUserEmail(us_email);
       if (email) emailCounts.set(email, (emailCounts.get(email) ?? 0) + 1);
     }
+    const profileOptions = new Map<string, { id: string; name: string }>();
+    for (const row of selection.rows) {
+      const map = resolveLegacyPermissionMapping(row, input.userProjection!.profileMap);
+      if (map.userKind === "company" && map.resolved && map.legacyProfileKey) {
+        profileOptions.set(map.legacyProfileKey, { id: map.legacyProfileKey, name: "Perfil " + map.legacyProfileKey });
+      }
+    }
+    let approvedYardOptions: Awaited<ReturnType<typeof readMaterializedYardOptions>> | undefined;
     for (const { decision, availableYardIds } of decisions) {
       const ref = legacyIssueKeyRef(input.sourceSystem, "usuarios", decision.sourceKey);
       const issue = issuesByRef.get(ref);
@@ -147,15 +155,54 @@ export async function readLegacyUserCompletionFields(
       const fields: string[] = [];
       if (!decision.name) fields.push("name");
       if (!email || emailsInUse.has(email) || (emailCounts.get(email) ?? 0) > 1) fields.push("email");
-      if (!resolveLegacyPermissionMapping(row, input.userProjection!.profileMap).resolved) fields.push("legacyProfileKey");
+      const missingProfile = !resolveLegacyPermissionMapping(row, input.userProjection!.profileMap).resolved;
+      if (missingProfile) {
+        if (profileOptions.size === 0) continue;
+        fields.push("legacyProfileKey");
+      }
+      let yardOptions: readonly { id: string; name: string }[] | undefined;
       if (!availableYardIds.length) {
         if (!canChooseLegacyYards(row)) continue;
+        approvedYardOptions ??= await readMaterializedYardOptions(tx, input, selection.projectableYards);
+        const sector = positiveLegacyId(row.us_setor);
+        const sectorYards = sector ? new Set(input.userProjection!.yardLegacyIdsBySector.get(sector)?.map(positiveLegacyId)) : null;
+        yardOptions = approvedYardOptions.filter(({ id }) => !sectorYards || sectorYards.has(id));
+        if (!yardOptions.some(({ id }) => id === input.targetYardLegacyId)) continue;
         fields.push("yardLegacyIds");
       }
-      completions.set(issue.id, { kind: "user", label: decision.name ?? "Usuário sem nome", fields });
+      completions.set(issue.id, {
+        kind: "user", label: decision.name ?? "Usuário sem nome", fields,
+        ...(yardOptions && { yardOptions }),
+        ...(missingProfile && { profileOptions: [...profileOptions.values()] }),
+      });
     }
   }
   return completions;
+}
+
+async function readMaterializedYardOptions(
+  tx: Prisma.TransactionClient, input: RunLegacyImportInput, approvedYards: ReadonlyMap<string, string>,
+) {
+  const maps = await tx.legacyRecordMap.findMany({
+    where: {
+      tenant_id: input.tenantId, source_system: input.sourceSystem, source_table: "patios",
+      source_key: { in: [...approvedYards.values()] }, target_model: "Yard",
+    },
+    select: { source_key: true, target_id: true },
+  });
+  const mappedYards = new Map<string, Set<string>>();
+  for (const { source_key, target_id } of maps) {
+    const ids = mappedYards.get(source_key) ?? new Set<string>();
+    ids.add(target_id);
+    mappedYards.set(source_key, ids);
+  }
+  return (input.tables.find(({ name }) => name === "patios")?.rows ?? []).flatMap((row) => {
+    const id = positiveLegacyId(row.pa_id);
+    const key = id ? approvedYards.get(id) : undefined;
+    if (!id || !key || mappedYards.get(key)?.size !== 1) return [];
+    const name = typeof row.pa_descricao === "string" ? row.pa_descricao.trim() : "";
+    return [{ id, name: name || "Pátio " + id }];
+  });
 }
 
 function canChooseLegacyYards(row: LegacyUserRow) {

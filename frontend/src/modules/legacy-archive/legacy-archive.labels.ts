@@ -406,7 +406,7 @@ const LEGACY_CRITERIA_LABELS: Readonly<Record<string, string>> = {
   name: "Nome", address: "Endereço", yard_group_id: "Grupo de pátios",
   financial_account_id: "Conta financeira", city_ibge_code: "Código da cidade (IBGE)",
   zip_code: "CEP", timezone: "Fuso horário", branch_id: "Filial",
-  email: "E-mail", legacyProfileKey: "Perfil do sistema anterior", yardLegacyIds: "Códigos dos pátios no sistema anterior",
+  email: "E-mail", legacyProfileKey: "Perfil do sistema anterior", yardLegacyIds: "Pátios de acesso",
 };
 
 export function legacyCriteriaLabel(field: string) {

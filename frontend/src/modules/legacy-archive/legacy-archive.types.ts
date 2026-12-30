@@ -179,6 +179,8 @@ export type LegacyImportIssue = {
     readonly kind: "yard" | "user";
     readonly label: string;
     readonly fields: readonly string[];
+    readonly yardOptions?: readonly { readonly id: string; readonly name: string }[];
+    readonly profileOptions?: readonly { readonly id: string; readonly name: string }[];
   };
   readonly importBatchId: string;
   readonly sourceTable: string;

@@ -13,8 +13,8 @@ export function groupCompletableLegacyHolds(issues: readonly LegacyImportIssue[]
   const groups = new Map<string, LegacyImportIssue[]>();
   for (const issue of issues) {
     if (!issue.completion || issue.state !== "open") continue;
-    const { kind, fields } = issue.completion;
-    const key = [kind, ...[...fields].sort()].join("|");
+    const { kind, fields, yardOptions, profileOptions } = issue.completion;
+    const key = JSON.stringify([kind, [...fields].sort(), yardOptions?.map(({ id }) => id).sort(), profileOptions?.map(({ id }) => id).sort()]);
     const group = groups.get(key) ?? [];
     group.push(issue);
     groups.set(key, group);
@@ -172,12 +172,21 @@ export function LegacyCriteriaWindowModal({ context, issues, batch, onClose, onS
         {pending.length && !loading && !optionError ? (
           <div className="legacy-criteria-fields">
             {fields.map((field) => {
-              const choices = field === "yard_group_id" ? options.groups : field === "financial_account_id" ? options.accounts : null;
+              const criteria = group[0]?.completion;
+              const choices = field === "yard_group_id" ? options.groups
+                : field === "financial_account_id" ? options.accounts
+                  : field === "legacyProfileKey" ? criteria?.profileOptions : null;
               const setAnswer = (value: string) => setAnswers((current) => ({ ...current, [field]: value }));
+              const yardOptions = field === "yardLegacyIds" ? criteria?.yardOptions : undefined;
               return (
                 <label key={field}>
                   {legacyCriteriaLabel(field)}
-                  {choices ? (
+                  {yardOptions ? (
+                    <select className="ui-input" required multiple value={(answers[field] || "").split(",").filter(Boolean)} disabled={busy}
+                      onChange={(event) => setAnswer(Array.from(event.target.selectedOptions, ({ value }) => value).join(","))}>
+                      {yardOptions.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                    </select>
+                  ) : choices ? (
                     <select className="ui-input" required value={answers[field] ?? ""} disabled={busy}
                       onChange={(event) => setAnswer(event.target.value)}>
                       <option value="">Selecione</option>

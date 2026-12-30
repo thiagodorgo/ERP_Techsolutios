@@ -77,7 +77,13 @@ export type LegacyImportIssueDraft = {
 export type LegacyImportIssueDto = {
   readonly id: string;
   readonly archiveRecordId: string | null;
-  readonly completion?: { readonly kind: "yard" | "user"; readonly label: string; readonly fields: readonly string[] };
+  readonly completion?: {
+    readonly kind: "yard" | "user";
+    readonly label: string;
+    readonly fields: readonly string[];
+    readonly yardOptions?: readonly { readonly id: string; readonly name: string }[];
+    readonly profileOptions?: readonly { readonly id: string; readonly name: string }[];
+  };
   readonly importBatchId: string;
   readonly sourceTable: string;
   readonly issueCode: LegacyImportIssueCode;
