@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-frota-interligada-f1-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Drill da migração do payment_mode/payment_due_date de fuel_logs (F1): linhas antigas not_informed, prefixos e volta; exige PostgreSQL e prisma migrate deploy."
+}

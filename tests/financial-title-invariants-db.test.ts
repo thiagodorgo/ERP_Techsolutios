@@ -456,11 +456,12 @@ async function teardown(h: Harness) {
       await limparMontagem(h.client, tenantId);
       // B-LEG-M04-02c: o histórico (financial_title_changes) é só-inserção (gatilho) e tem FK
       // RESTRICT composta para financial_titles: apagar as linhas da organização ANTES dos títulos.
-      await h.client.$transaction([
-        h.client.$executeRawUnsafe("alter table financial_title_changes disable trigger financial_title_changes_block_mutation"),
-        h.client.$executeRawUnsafe("delete from financial_title_changes where tenant_id=$1::uuid", tenantId),
-        h.client.$executeRawUnsafe("alter table financial_title_changes enable trigger financial_title_changes_block_mutation"),
-      ]);
+      // O gatilho é desligado só nesta sessão: ALTER TABLE travaria a tabela inteira e, com as outras
+      // suítes em paralelo, a espera passava do limite de 5 s da transação.
+      await h.client.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+        await tx.$executeRawUnsafe("delete from financial_title_changes where tenant_id=$1::uuid", tenantId);
+      }, { maxWait: 30_000, timeout: 30_000 });
       await h.client.$executeRawUnsafe("delete from financial_titles where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from financial_period_closes where tenant_id=$1::uuid", tenantId);
       await h.client.$executeRawUnsafe("delete from financial_accounts where tenant_id=$1::uuid", tenantId);

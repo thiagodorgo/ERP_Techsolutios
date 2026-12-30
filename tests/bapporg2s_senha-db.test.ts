@@ -4,7 +4,7 @@ import test, { after } from "node:test";
 import { decodeJwt } from "jose";
 
 import { dropHarnessObjects, runHarnessDdl } from "./helpers/pg-barrier.js";
-import { administradorDe } from "./helpers/users-seg-desativado-sessao.js";
+import { administradorDe, papelGlobal } from "./helpers/users-seg-desativado-sessao.js";
 import {
   bearer,
   call,
@@ -412,6 +412,8 @@ if (!connectionString) {
       assert.equal(await verifyPassword(second, row.password_hash), true, "GP7: o hash é da última provisória");
     }
 
+    // Sem seed neste banco: a rota só atribui papel global que exista, então o teste garante o seu.
+    await papelGlobal(h, "field_technician", "tenant");
     const chosenEmail = `s2p-gp7-novo-${Date.now()}@example.com`;
     const created = await call(h, "/api/v1/users", {
       method: "POST",
@@ -718,6 +720,8 @@ if (!connectionString) {
     const f = await novaFamilia(h, "gp1c", { pairs: 1 });
     const [x] = f.orgs;
     const admin = await administradorDe(h, x.tenantId);
+    // Sem seed neste banco: a rota só atribui papel global que exista, então o teste garante o seu.
+    await papelGlobal(h, "field_technician", "tenant");
     const email = `s2p-gp1c-novo-${Date.now()}-${Math.random().toString(16).slice(2)}@example.com`;
     const created = await call(h, "/api/v1/users", {
       method: "POST",

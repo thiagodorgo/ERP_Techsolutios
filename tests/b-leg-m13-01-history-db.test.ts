@@ -46,20 +46,21 @@ if (!url) {
     const doneState = contract.doneState;
     await admin.legacyImportBatch.createMany({ data: [
       { id: ids.batchAComplete, tenant_id: ids.tenantA, started_at: new Date("2026-12-09T00:00:00Z"), source_snapshot: "sv", extractor_version: "e", transformer_version: "t", dictionary_version: "d", scope: "finance", dry_run: false, state: doneState, checkpoint: completeCheckpoint, finished_at: new Date("2026-12-10T00:00:00Z") },
-      { id: ids.batchAIncomplete, tenant_id: ids.tenantA, source_snapshot: "sv", extractor_version: "e", transformer_version: "t", dictionary_version: "d", scope: "finance", dry_run: false, state: doneState, checkpoint: null, finished_at: null },
+      { id: ids.batchAIncomplete, tenant_id: ids.tenantA, source_snapshot: "sv", extractor_version: "e", transformer_version: "t", dictionary_version: "d", scope: "finance", dry_run: false, state: doneState, finished_at: null },
       { id: ids.batchB, tenant_id: ids.tenantB, started_at: new Date("2026-12-09T00:00:00Z"), source_snapshot: "sv", extractor_version: "e", transformer_version: "t", dictionary_version: "d", scope: "finance", dry_run: false, state: doneState, checkpoint: completeCheckpoint, finished_at: new Date("2026-12-10T00:00:00Z") },
     ] });
     const titleBase = { direction: "receivable", party_type: "customer", party_name: "Cliente", amount: 100, currency: "BRL", issue_date: new Date("2026-11-01T00:00:00Z"), due_date: new Date("2026-11-30T00:00:00Z"), status: "open", competencia: "2026-11" };
-    await admin.financialTitle.createMany({ data: [
-      { id: ids.titleA1, tenant_id: ids.tenantA, launch_id: ids.launchA1, ...titleBase },
-      { id: ids.titleA2, tenant_id: ids.tenantA, ...titleBase },
-      { id: ids.titleA3, tenant_id: ids.tenantA, ...titleBase },
-      { id: ids.titleA4, tenant_id: ids.tenantA, ...titleBase },
-      { id: ids.titleB1, tenant_id: ids.tenantB, launch_id: ids.launchB1, ...titleBase },
-    ] });
+    // O lançamento nasce antes do título: a FK composta não é adiável.
     await admin.financialTitleLaunch.createMany({ data: [
       { id: ids.launchA1, tenant_id: ids.tenantA, direction: "receivable", installments_count: 1, total_amount: 100, currency: "BRL", client_action_id: "m04:claim-a1", request_fingerprint: "0".repeat(64), created_by: LEGACY_M04_PAIR_CLAIM_ACTOR_ID },
       { id: ids.launchB1, tenant_id: ids.tenantB, direction: "receivable", installments_count: 1, total_amount: 100, currency: "BRL", client_action_id: "m04:claim-b1", request_fingerprint: "0".repeat(64), created_by: LEGACY_M04_PAIR_CLAIM_ACTOR_ID },
+    ] });
+    await admin.financialTitle.createMany({ data: [
+      { id: ids.titleA1, tenant_id: ids.tenantA, launch_id: ids.launchA1, installment_number: 1, installment_total: 1, ...titleBase },
+      { id: ids.titleA2, tenant_id: ids.tenantA, ...titleBase },
+      { id: ids.titleA3, tenant_id: ids.tenantA, ...titleBase },
+      { id: ids.titleA4, tenant_id: ids.tenantA, ...titleBase },
+      { id: ids.titleB1, tenant_id: ids.tenantB, launch_id: ids.launchB1, installment_number: 1, installment_total: 1, ...titleBase },
     ] });
     const sourceTable = contract.archivePrefix + "contas";
     const sourceSystem = "m04-fin-synth";
@@ -79,7 +80,7 @@ if (!url) {
     ] });
     const record = (id: string, tenantId: string, batchId: string, sourceKey: string, version: string) => ({
       id, tenant_id: tenantId, source_system: sourceSystem, source_table: sourceTable, source_key: sourceKey,
-      record_class: "financial", period_state: "open", payload: {}, payload_schema_version: version, import_batch_id: batchId,
+      record_class: "historical", period_state: "open", payload: {}, payload_schema_version: version, import_batch_id: batchId,
     });
     await admin.historicalRecord.createMany({ data: [
       record(ids.recordA1Compatible, ids.tenantA, ids.batchAComplete, "ct-a1", contract.evidenceVersions.contas),

@@ -8,7 +8,7 @@ export const PURCHASE_ORDER_PERMISSIONS = {
   approve: "purchase_orders:approve",
 } as const;
 
-export const PURCHASE_ORDER_STATUSES = ["draft", "submitted", "approved", "rejected", "ordered", "canceled"] as const;
+export const PURCHASE_ORDER_STATUSES = ["draft", "submitted", "approved", "rejected", "ordered", "received", "canceled"] as const;
 export type PurchaseOrderStatus = (typeof PURCHASE_ORDER_STATUSES)[number];
 
 export type PurchaseOrderActorContext = {
@@ -110,3 +110,53 @@ export class PurchaseOrderError extends Error {
 
 export const purchaseOrderNotFound = () => new PurchaseOrderError(404, "PURCHASE_ORDER_NOT_FOUND", "not_found", "Pedido de compra não encontrado.");
 export const purchaseOrderReferenceNotFound = (field: string) => new PurchaseOrderError(404, "PURCHASE_ORDER_REFERENCE_NOT_FOUND", "reference_not_found", "Registro relacionado não encontrado.", field);
+
+/** Item recebido: só a quantidade; o item do pedido é dono do preço e do vínculo de estoque. */
+export type ReceivePurchaseOrderItemInput = {
+  readonly orderItemId: string;
+  readonly quantity: string;
+};
+
+export type ReceivePurchaseOrderInput = {
+  readonly tenantId: string;
+  readonly orderId: string;
+  readonly receivedBy: string;
+  readonly clientActionId: string;
+  readonly nfNumber: string;
+  readonly nfSeries: string | null;
+  readonly receivedAt: Date;
+  readonly dueDate: Date;
+  readonly items: readonly ReceivePurchaseOrderItemInput[];
+};
+
+export type PurchaseOrderReceiptItem = {
+  readonly id: string;
+  readonly purchaseOrderItemId: string;
+  readonly quantity: string;
+};
+
+export type PurchaseOrderReceipt = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly purchaseOrderId: string;
+  readonly clientActionId: string;
+  readonly nfNumber: string | null;
+  readonly nfSeries: string | null;
+  readonly receivedAt: Date;
+  readonly receivedBy: string;
+  readonly createdAt: Date;
+  /** true = replay idempotente: o recebimento já existia e nada novo foi gravado. */
+  readonly replayed: boolean;
+  readonly items: readonly PurchaseOrderReceiptItem[];
+  /** Id do título a pagar gerado por este recebimento (Prisma); null no caminho em memória/legado. */
+  readonly titleId: string | null;
+  /** Valor do título = Σ quantidade recebida × valor unitário, Decimal(12,2) em texto. */
+  readonly titleAmount: string;
+};
+
+export const purchaseOrderNotApproved = () => new PurchaseOrderError(409, "PURCHASE_ORDER_NOT_APPROVED", "purchase_order_not_approved", "O pedido de compra ainda não foi aprovado para recebimento.");
+export const purchaseOrderOverReceipt = () => new PurchaseOrderError(422, "PURCHASE_ORDER_OVER_RECEIPT", "over_receipt", "A quantidade recebida excede a quantidade pedida do item.");
+export const purchaseOrderReceiptItemNotInInventory = () => new PurchaseOrderError(422, "PURCHASE_ORDER_INVALID", "receipt_item_not_in_inventory", "O item recebido não está vinculado a um item de estoque desta organização.");
+export const purchaseOrderReceiveItemNotInOrder = () => new PurchaseOrderError(422, "PURCHASE_ORDER_INVALID", "receipt_item_not_in_order", "O item recebido não pertence ao pedido de compra.");
+export const purchaseOrderReceiveQuantityInvalid = () => new PurchaseOrderError(400, "PURCHASE_ORDER_INVALID", "receipt_item_quantity_invalid", "Quantidade recebida deve ser um número decimal positivo.");
+export const purchaseOrderReceiveDuplicateItem = () => new PurchaseOrderError(400, "PURCHASE_ORDER_INVALID", "receipt_item_duplicated", "O mesmo item do pedido aparece mais de uma vez no recebimento.");

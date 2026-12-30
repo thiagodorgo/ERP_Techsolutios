@@ -303,7 +303,7 @@ export type CashFlowProjectionQuery = CashFlowProjectionFilters & {
 export type ProjectionYard = { readonly id: string; readonly branchId: string | null };
 export type ProjectionAccount = { readonly id: string; readonly currency: string; readonly openingBalance: string; readonly yardIds: readonly (string | null)[] };
 export type ProjectionEntry = { readonly id: string; readonly accountId: string; readonly yardId: string | null; readonly occurredAt: Date; readonly direction: string; readonly amount: string; readonly currency: string; readonly description?: string | null };
-export type ProjectionTitle = { readonly id: string; readonly yardId: string | null; readonly dueDate: string; readonly direction: string; readonly amount: string; readonly paidAmount: string; readonly currency: string; readonly status: string; readonly count?: number; readonly description?: string | null; readonly partyName?: string | null };
+export type ProjectionTitle = { readonly id: string; readonly yardId: string | null; readonly dueDate: string; readonly direction: string; readonly amount: string; readonly paidAmount: string; readonly abatementAmount?: string; readonly currency: string; readonly status: string; readonly count?: number; readonly description?: string | null; readonly partyName?: string | null };
 export type ProjectionData = { readonly yards: readonly ProjectionYard[]; readonly accounts: readonly ProjectionAccount[]; readonly entries: readonly ProjectionEntry[]; readonly titles: readonly ProjectionTitle[] };
 export type CashFlowProjectionRepositoryResult = {
   readonly consolidated: boolean; readonly openingConfirmedBalance: string | null;

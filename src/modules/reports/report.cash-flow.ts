@@ -1,5 +1,5 @@
 import { BUSINESS_TIMEZONE, deriveBusinessDate } from "../../config/business-time.js";
-import { ReportError, type CashFlowProjectionItem, type CashFlowProjectionItemsQuery, type CashFlowProjectionItemsResult, type CashFlowProjectionQuery, type CashFlowProjectionRepositoryResult, type CashFlowProjectionResult, type ProjectionAccount, type ProjectionData, type ProjectionYard } from "./report.types.js";
+import { ReportError, type CashFlowProjectionItem, type CashFlowProjectionItemsQuery, type CashFlowProjectionItemsResult, type CashFlowProjectionQuery, type CashFlowProjectionRepositoryResult, type CashFlowProjectionResult, type ProjectionAccount, type ProjectionData, type ProjectionTitle, type ProjectionYard } from "./report.types.js";
 
 // Centavos BigInt: nunca há conversão de dinheiro por Number nem soma de ponto flutuante.
 export function projectionCents(value: string): bigint {
@@ -12,6 +12,11 @@ export function projectionCents(value: string): bigint {
 export function projectionMoney(value: bigint): string {
   const sign = value < 0n ? "-" : ""; const absolute = value < 0n ? -value : value;
   return `${sign}${absolute / 100n}.${String(absolute % 100n).padStart(2, "0")}`;
+}
+// Saldo em aberto da projeção em centavos exatos (BigInt): valor − pago − abatimento. Espelho, para a projeção,
+// da MESMA conta de titleOpenBalanceCents (recorte de títulos) — um título quitado com abatimento fica 0, nunca abre.
+export function projectionTitleOpenCents(title: Pick<ProjectionTitle, "amount" | "paidAmount" | "abatementAmount">): bigint {
+  return projectionCents(title.amount) - projectionCents(title.paidAmount) - projectionCents(title.abatementAmount ?? "0.00");
 }
 function forbidden(): never { throw new ReportError(403, "FORBIDDEN", "scope_forbidden", "Acesso não permitido."); }
 function mismatch(): never { throw new ReportError(409, "REPORT_CURRENCY_MISMATCH", "currency_mismatch", "Moedas incompatíveis no relatório."); }
@@ -33,7 +38,7 @@ export function projectionFromMemory(input: CashFlowProjectionQuery, data: Proje
   const accounts = data.accounts.map((account) => ({ ...account, yardIds: [...new Set([...account.yardIds, ...data.entries.filter((entry) => entry.accountId === account.id).map((entry) => entry.yardId)])] }));
   const access = projectionAccess(input, data.yards, accounts);
   const visible = (yard: string | null) => yard === null ? access.includeUnscoped : access.selected.has(yard);
-  const titles = data.titles.filter((title) => visible(title.yardId) && title.status !== "paid" && title.status !== "cancelled" && title.dueDate <= input.to && projectionCents(title.amount) > projectionCents(title.paidAmount));
+  const titles = data.titles.filter((title) => visible(title.yardId) && title.status !== "paid" && title.status !== "cancelled" && title.dueDate <= input.to && projectionTitleOpenCents(title) > 0n);
   const activeAccounts = new Set(accounts.map((account) => account.id));
   const entries = data.entries.filter((entry) => activeAccounts.has(entry.accountId) && visible(entry.yardId) && deriveBusinessDate(entry.occurredAt) === input.today && input.from === input.today);
   if ([...titles, ...entries, ...access.candidates].some((row) => row.currency !== input.currency)) mismatch();
@@ -60,7 +65,7 @@ export function buildCashFlowProjection(input: CashFlowProjectionQuery, source: 
   const get = (date: string) => { const existing = buckets.get(date); if (existing) return existing; const created = emptyBucket(); buckets.set(date, created); return created; };
   let receivable = 0n; let payable = 0n; let count = 0;
   for (const title of source.titles) {
-    const amount = projectionCents(title.amount) - projectionCents(title.paidAmount);
+    const amount = projectionTitleOpenCents(title);
     if (amount <= 0n) continue;
     if (title.dueDate < input.today) {
       if (title.direction === "receivable") receivable += amount; else if (title.direction === "payable") payable += amount; else throw new Error("invalid_title_direction");
@@ -122,7 +127,7 @@ export function projectionItemsFromRows(input: CashFlowProjectionItemsQuery, sou
   let totalAmount = 0n;
   for (const title of source.titles) {
     if (title.dueDate < input.from || title.dueDate > input.to) continue;
-    const remaining = projectionCents(title.amount) - projectionCents(title.paidAmount); // âncora M-PROJ-ITENS-01
+    const remaining = projectionTitleOpenCents(title); // âncora M-PROJ-ITENS-01
     if (remaining <= 0n) continue;
     items.push({ source: "title", sourceId: title.id, date: title.dueDate, direction: titleItemDirection(title.direction), kind: "forecast", amount: projectionMoney(remaining), currency: title.currency, description: title.description ?? null, partyName: title.partyName ?? null });
     totalAmount += remaining;

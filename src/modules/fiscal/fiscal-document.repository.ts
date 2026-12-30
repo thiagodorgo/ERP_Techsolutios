@@ -12,7 +12,7 @@ import type { FiscalDailyTotal } from "./fiscal-document-daily.js";
 
 import type { HistoricalCharge } from "./fiscal-charge-link.js";
 import type { CTeTransportRouteReader } from "./cte-transport-route.js";
-import { findIssueReplay, resolveIssueClassification, resolveNewIssue, type ScopedNfseIssue } from "./fiscal-nfse-issue.js";
+import { assertIssueMunicipality, findIssueReplay, resolveIssueClassification, resolveNewIssue, type ScopedNfseIssue } from "./fiscal-nfse-issue.js";
 import { calculateIssCents, getMemoryFiscalLinkStore } from "./fiscal.service.js";
 import { CONTRACT_VERSION, formatNationalDpsIdentifier, NationalContractError } from "./providers/national/national-nfse.contract.js";
 import { getMemoryChargeRepositoryForTests } from "../charging/charge.service.js";
@@ -766,7 +766,11 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       assertLedgerEligibility(context);
       const transport = { repository: this.routes, scope: { tenantId, processId: input.processId } };
       const resolved = await resolveNewIssue(input, yard, session, charge.fiscalOrigin, write, transport);
-      if (!write || !resolved) return undefined;
+      if (!resolved) return undefined;
+      if (!write) {
+        await assertIssueMunicipality(input.nationalMunicipality, resolved);
+        return undefined;
+      }
       const [currentProcess, currentCharge, currentYard] = await Promise.all([
         this.ledger.loadProcess(tenantId, input.processId),
         this.ledger.loadCharge(tenantId, input.processId, input.chargeId),
@@ -778,12 +782,16 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       const current = { process: currentProcess, charge: currentCharge, yardCityIbgeCode: currentYard.cityIbgeCode };
       assertLedgerEligibility(current);
       const classification = await resolveIssueClassification(session, currentYard, currentCharge.fiscalOrigin, true, { transport });
+      const prepared = { ...resolved, classification };
+      if (input.nationalMunicipality !== undefined) {
+        await assertIssueMunicipality(input.nationalMunicipality, prepared);
+      }
       assertChargeAcceptsNewDocument(
         this.rows.filter((row) => row.tenantId === tenantId && row.chargeId === input.chargeId && row.documentType === FISCAL_DOCUMENT_TYPE),
-        resolved.reissue === true,
+        prepared.reissue === true,
       );
-      const record = buildFiscalDocumentRecord({ ...resolved, classification }, current, true);
-      return { document: this.persistReservation(resolved, record), replayed: false };
+      const record = buildFiscalDocumentRecord(prepared, current, true);
+      return { document: this.persistReservation(prepared, record), replayed: false };
     });
   }
 

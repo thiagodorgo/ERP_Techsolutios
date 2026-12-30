@@ -2003,8 +2003,9 @@ async function semearRecebidoNoBalcao(admin: PrismaClient, tenant_id: string): P
       tenant_id, account_id: account.id, title_id: title.id, yard_id: yard.id, direction: "in", amount: "200.00", currency: "BRL",
       payment_method: "pix", occurred_at: paidAt, competencia,
     } });
+    const receivedBy = randomUUID();
     await tx.impoundManualSettlement.create({ data: {
-      tenant_id, process_id: process.id, actor_user_id: randomUUID(), client_action_id: `counter:${randomUUID()}`,
+      tenant_id, process_id: process.id, actor_user_id: receivedBy, created_by: receivedBy, client_action_id: `counter:${randomUUID()}`,
       request_fingerprint: "f".repeat(64), title_id: title.id, entry_id: entry.id, account_id: account.id, payment_method: "pix",
       amount: "200.00", paid_at: paidAt, receipt_snapshot: {}, origin: "counter",
     } });

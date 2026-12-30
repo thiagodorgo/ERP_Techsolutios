@@ -103,6 +103,15 @@ export type YardChecklistComparisonResult = YardChecklistComparisonBase & {
   readonly recipientName: string | null;
   readonly recipientVersion: number | null;
   readonly exitProofStatus: YardExitProofStatus;
+  // B-LEG-M02-04 (04c) — leitura da observação e do detalhe da ciência da saída vigente. Allowlist §2.8:
+  // `acknowledgedBy` é id opaco do ator (o nome é resolvido no controlador); message/observation são o
+  // texto declarado na ciência; nunca assinatura, documento, tenant externo, arquivo ou metadado cru.
+  readonly acknowledgement: {
+    readonly acknowledgedAt: string | null;
+    readonly acknowledgedBy: string | null;
+    readonly message: string | null;
+    readonly observation: string | null;
+  } | null;
 };
 
 /** A liberação ativa como o vínculo a enxerga (E2.2/E2.7/E2.10). */
@@ -121,6 +130,27 @@ export type YardExitWriteContext = {
   /** Liberação ativa a que a saída está ligada; ausente = sem liberação ativa (E2.4/E2.5). */
   readonly activeRelease?: YardExitActiveRelease;
 };
+
+/**
+ * B-LEG-M02-04 (04c) — o detalhe da ciência da saída vigente para leitura (comparação no dossiê). Pega a
+ * ciência mais recente do run `custody_exit`; sem ciência, null. Allowlist §2.8: id do ator (o nome é
+ * resolvido no controlador), data e texto da declaração/observação — nunca assinatura, documento, arquivo,
+ * tenant externo ou metadado cru.
+ */
+function latestYardExitAcknowledgement(
+  details: Awaited<ReturnType<ChecklistService["getRun"]>> | undefined,
+): YardChecklistComparisonResult["acknowledgement"] {
+  const acknowledgements = details?.acknowledgements ?? [];
+  if (acknowledgements.length === 0) return null;
+  const latest = [...acknowledgements].sort((left, right) => right.acknowledgedAt.getTime() - left.acknowledgedAt.getTime())[0];
+  if (!latest) return null;
+  return {
+    acknowledgedAt: latest.acknowledgedAt.toISOString(),
+    acknowledgedBy: latest.acknowledgedBy ?? null,
+    message: latest.message ?? null,
+    observation: latest.observation ?? null,
+  };
+}
 
 /**
  * Chave DURÁVEL de idempotência do replay: tenant (coluna do unique) + USUÁRIO + ação.
@@ -592,6 +622,7 @@ export class ImpoundChecklistLinkService {
       recipientName: exitContext.recipientName ?? null,
       recipientVersion: activeRelease ? activeRelease.recipientVersion : null,
       exitProofStatus: this.exitProofStatusOf(exitDetails, activeRelease),
+      acknowledgement: latestYardExitAcknowledgement(exitDetails),
     };
   }
 

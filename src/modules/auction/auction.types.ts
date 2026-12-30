@@ -125,6 +125,12 @@ export type AuctionLotProcessSnapshot = {
   readonly vehicleTypeName: string | null;
   readonly enteredAt: Date | null;
   readonly restrictionAlerts: readonly { type: LegalRestrictionType; label: string }[];
+  // B-LEG-M06-04 — estado do veículo no leilão (arrematado/retirado) e congelamento das diárias, derivados da
+  // FSM do processo. `status` é o status FSM do ImpoundProcess (LOTTED/AUCTIONED/AUCTION_CLOSED/…); `frozenAt`
+  // é o instante em que as diárias pararam de correr (arremate). Undefined no caminho em memória que não
+  // preenche — o DTO emite null.
+  readonly status?: string | null;
+  readonly frozenAt?: Date | null;
 };
 
 export type AuctionLotListResult = {

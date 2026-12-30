@@ -1,5 +1,7 @@
 import { Prisma } from "@prisma/client";
-import { PurchaseOrderError, PURCHASE_ORDER_STATUSES, type PurchaseOrderHiddenValueItemInput, type PurchaseOrderItemInput, type PurchaseOrderStatus } from "./purchase-order.types.js";
+import { endOfBusinessDay, parseBusinessDate } from "../../config/business-time.js";
+import { parsePurchaseReceiptMetadata } from "./purchase-receipt-metadata.js";
+import { PurchaseOrderError, PURCHASE_ORDER_STATUSES, purchaseOrderReceiveDuplicateItem, type PurchaseOrderHiddenValueItemInput, type PurchaseOrderItemInput, type PurchaseOrderStatus, type ReceivePurchaseOrderItemInput } from "./purchase-order.types.js";
 
 const MONEY_PATTERN = /^\d{1,10}(\.\d{1,2})?$/;
 const QUANTITY_PATTERN = /^\d{1,7}(\.\d{1,3})?$/;
@@ -77,3 +79,33 @@ export function parseLimit(value: unknown): number { const n = value == null || 
 export function parseOffset(value: unknown): number { const n = value == null || value === "" ? 0 : Number.parseInt(String(value), 10); if (!Number.isInteger(n) || n < 0) throw invalid("invalid_offset", "offset inválido."); return n; }
 export const readField = (body: RawRecord, snake: string, camel: string) => Object.prototype.hasOwnProperty.call(body, snake) ? body[snake] : body[camel];
 export const hasField = (body: RawRecord, snake: string, camel: string) => Object.prototype.hasOwnProperty.call(body, snake) || Object.prototype.hasOwnProperty.call(body, camel);
+
+export function parseReceiveItems(value: unknown): ReceivePurchaseOrderItemInput[] {
+  if (!Array.isArray(value) || value.length === 0) throw invalid("items_required", "Informe os itens recebidos.", "items");
+  const seen = new Set<string>();
+  return value.map((raw, index) => {
+    if (typeof raw !== "object" || raw === null) throw invalid("invalid_item", "Item recebido inválido.", `items[${index}]`);
+    const item = raw as RawRecord;
+    const orderItemId = parseRequiredUuid(item.order_item_id ?? item.orderItemId, `items[${index}].order_item_id`);
+    if (seen.has(orderItemId)) throw purchaseOrderReceiveDuplicateItem();
+    seen.add(orderItemId);
+    return { orderItemId, quantity: parseQuantity(item.quantity, `items[${index}].quantity`) };
+  });
+}
+
+export function parseReceivePurchaseOrderInput(body: RawRecord): {
+  readonly clientActionId: string;
+  readonly nfNumber: string;
+  readonly nfSeries: string | null;
+  readonly receivedAt: Date;
+  readonly dueDate: Date;
+  readonly items: ReceivePurchaseOrderItemInput[];
+} {
+  const clientActionId = parseRequiredUuid(body.client_action_id ?? body.clientActionId, "client_action_id");
+  const metadata = parsePurchaseReceiptMetadata(body);
+  const receivedAt = parseBusinessDate(metadata.received_at);
+  const dueDate = endOfBusinessDay(parseBusinessDate(metadata.due_date));
+  if (Number.isNaN(receivedAt.getTime())) throw invalid("invalid_date", "Data de recebimento inválida.", "received_at");
+  if (Number.isNaN(dueDate.getTime())) throw invalid("invalid_date", "Data de vencimento inválida.", "due_date");
+  return { clientActionId, nfNumber: metadata.nf_number, nfSeries: metadata.nf_series, receivedAt, dueDate, items: parseReceiveItems(body.items) };
+}

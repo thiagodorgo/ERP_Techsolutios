@@ -32,7 +32,9 @@ import {
 } from "./fiscal-document.repository.js";
 import { PrismaFiscalDocumentRepository } from "./fiscal-document-prisma.repository.js";
 import { parseCteCancelBody, parseFiscalArchiveBody, parseFiscalCancelBody, parseNfseIssueBody, parseNfseIssuePreview } from "./fiscal-document.validators.js";
-import { mostRecentRecipient, type NfseIssueAttempt, type ScopedNfseIssue } from "./fiscal-nfse-issue.js";
+import {
+  mostRecentRecipient, type NationalMunicipalityEvidence, type NfseIssueAttempt, type ScopedNfseIssue,
+} from "./fiscal-nfse-issue.js";
 import { InMemoryFiscalDocumentActionRepository, type FiscalDocumentActionRepository } from "./fiscal-document-action.repository.js";
 import { PrismaFiscalDocumentActionRepository } from "./fiscal-document-action-prisma.repository.js";
 import {
@@ -224,6 +226,7 @@ export class FiscalDocumentService {
     },
     private readonly orgAuthorizer: FiscalOrgAuthorizer = new AllowMemoryFiscalOrgAuthorizer(),
     private readonly cteCancellation?: CteCancellationService,
+    private readonly nationalMunicipality?: NationalMunicipalityEvidence | null,
   ) {}
 
   async read(actor: FiscalActor, documentId: string): Promise<FiscalDocument> {
@@ -505,6 +508,7 @@ export class FiscalDocumentService {
       ...target,
       attempt,
       assertYard: (yardId) => this.assertYardScope(actor, yardId, processNotFound),
+      nationalMunicipality: this.nationalMunicipality,
       ...this.nfseIssueReaders(actor, target.processId),
     };
   }
@@ -852,6 +856,7 @@ export async function createDefaultFiscalDocumentService(): Promise<FiscalDocume
       new FiscalPersonalYardScope(new RlsUserAccessScopeRepository(prisma)),
       new PrismaFiscalOrgAuthorizer(prisma),
       new CteCancellationService(new PrismaCteCancelRepository(prisma), new ClosedCTeIssuer()),
+      env.NFSE_NATIONAL_ENABLED ? null : undefined,
     ),
   );
   return prismaService;

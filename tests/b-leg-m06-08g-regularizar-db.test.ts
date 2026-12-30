@@ -100,7 +100,7 @@ async function seedLegacySale(tag: string, withExit: boolean): Promise<Seeded> {
         data: {
           tenant_id: tenantId,
           process_id: process.id,
-          kind: "OTHER",
+          kind: "OTHER_DESTINATION",
           destination_type: "OTHER",
           destination_label: "Destino sintético",
           exit_at: new Date("2025-04-01T00:00:00.000Z"),
