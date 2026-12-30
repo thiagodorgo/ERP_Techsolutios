@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import { useAuth } from "../../providers/AuthProvider";
 import { useTenantContext } from "../../providers/TenantProvider";
-import { adaptBackendNavigationMenu } from "./navigation.adapter";
+import { adaptBackendNavigationMenu, adaptNavigationAccess } from "./navigation.adapter";
 import { getLocalNavigationMenu } from "./navigation.local";
 import { getNavigationMenu } from "./navigation.service";
 import type { NavigationMenuState, NavigationScope } from "./navigation.types";
@@ -78,18 +78,7 @@ export function useNavigationMenu(options: UseNavigationMenuOptions = {}): Navig
       });
       if (controller.signal.aborted) return;
 
-      const items = adaptBackendNavigationMenu(response);
-      const menu = {
-        ...emptyMenu,
-        items,
-        isFallback: false,
-        hasMetadata: Object.keys(response.metadata ?? {}).length > 0,
-        governedPaths: response.metadata?.governedPaths ?? [],
-        enabledModules: response.metadata?.enabledModules ?? [],
-        allowedScreenPermissions: response.metadata?.allowedScreenPermissions ?? [],
-        allowedScreenIds: response.metadata?.allowedScreenIds ?? [],
-        screenRoutes: response.metadata?.screenRoutes ?? [],
-      };
+      const menu = { ...emptyMenu, ...adaptNavigationAccess(response), isFallback: false };
       setResult({ request, menu });
     } catch (caughtError) {
       if (controller.signal.aborted) return;

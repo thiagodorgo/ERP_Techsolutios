@@ -30,6 +30,7 @@ export function WorkSection({ startPage, pageSize, onStartPageChange, onPageSize
           enabledModules: menu.enabledModules ?? [],
           allowedScreenIds: menu.allowedScreenIds,
           screenRoutes: menu.screenRoutes,
+          hasMetadata: menu.hasMetadata,
         },
       ),
     [session?.user?.roles, session?.user?.backendRoles, permissions, menu],

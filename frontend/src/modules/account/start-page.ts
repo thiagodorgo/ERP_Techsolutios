@@ -3,8 +3,7 @@
 import { openableNav } from "../../components/command-palette/logic";
 import { buildSidebarNav, computeHiddenNavPaths } from "../../layouts/appSidebarNav";
 import type { ReportNavigationMenu } from "../navigation/report-navigation.access";
-import { adaptBackendNavigationMenu } from "../navigation/navigation.adapter";
-import type { BackendNavigationMenuResponse } from "../navigation/navigation.types";
+import { adaptNavigationAccess } from "../navigation/navigation.adapter";
 import { getNavigationMenu } from "../navigation/navigation.service";
 import { getAccountPreferences, type AccountContext } from "./account.service";
 
@@ -34,27 +33,12 @@ export function startPageGroups(user: StartPageUser, menu: ReportNavigationMenu 
   );
 }
 
-/** O mesmo menu do servidor que o shell usa: a tela fora dele abriria em "acesso não autorizado". */
-function readMenu(response: BackendNavigationMenuResponse): ReportNavigationMenu {
-  return {
-    items: adaptBackendNavigationMenu(response),
-    governedPaths: response.metadata?.governedPaths ?? [],
-    enabledModules: response.metadata?.enabledModules ?? [],
-    allowedScreenIds: response.metadata?.allowedScreenIds,
-    screenRoutes: response.metadata?.screenRoutes,
-  };
-}
-
 /** O menu só é pedido a quem escolheu uma tela inicial. */
 async function readChoice(context: AccountContext) {
   const path = (await getAccountPreferences(context))?.startPage;
   if (!path) return undefined;
   const response = await getNavigationMenu(undefined, context);
-  return {
-    path,
-    menu: readMenu(response),
-    allowedScreenPermissions: response.metadata?.allowedScreenPermissions ?? [],
-  };
+  return { path, menu: adaptNavigationAccess(response) };
 }
 
 /** A preferência só vale para tela que a pessoa pode abrir; sem preferência, sem acesso ou sem resposta, a do perfil. */
@@ -70,7 +54,7 @@ export async function resolveStartRoute(context: AccountContext, user: StartPage
   if (!chosen) return fallback;
   const permissions = [
     ...user.permissions.filter((permission) => !permission.startsWith("screen:")),
-    ...chosen.allowedScreenPermissions,
+    ...chosen.menu.allowedScreenPermissions,
   ];
   const allowed = startPageGroups({ ...user, permissions }, chosen.menu)
     .some((group) => group.items.some((item) => item.path === chosen.path));
