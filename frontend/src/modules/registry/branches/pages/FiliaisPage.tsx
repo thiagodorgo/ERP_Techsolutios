@@ -548,6 +548,9 @@ function FiliaisContent() {
           .filiais-page .pat-ab-row > td {
             padding-inline: var(--space-8);
           }
+          .filiais-page .pat-ab-detail-field {
+            flex-wrap: wrap;
+          }
         }
       `}</style>
 
