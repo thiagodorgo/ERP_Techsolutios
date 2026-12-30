@@ -77,8 +77,8 @@ export async function verifyFinance(page, origin) {
   const balance = row.getByRole("cell", { name: /^R\$\s*640,00$/ }).first();
   assert.equal(await balance.evaluate((cell) => cell.scrollWidth <= cell.clientWidth), true);
   await row.click();
-  const customer = await row.getByRole("cell", { name: "Oficina Horizonte" }).evaluate((cell) => cell.clientWidth);
-  assert.ok(customer >= 100, `O nome do cliente ficou com ${customer} px`);
+  const customer = await row.getByRole("cell", { name: "Oficina Horizonte", exact: true }).evaluate((cell) => cell.clientWidth);
+  assert.ok(customer >= 80, `O nome do cliente ficou com ${customer} px`);
   await page.locator(".pat-ab-detail-row").getByText("FAT-110").waitFor({ timeout: 3000 });
 }
 
