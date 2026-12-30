@@ -190,6 +190,12 @@ function FinanceiroTabs() {
     }));
   }, [navigate, payablesContext, readPayables, readReceivables, receivablesContext]);
   usePaletteSource(!screenAccessLoading && access.readTitles && receivablesContext.tenantId ? findTitles : null);
+  const selectedTitleFromSearch = location.state?.openTitleFromSearch === true ? location.key : undefined;
+  const focusedTitleLoading = state.tab === "pag" ? payables.loading : receivables.loading;
+  useEffect(() => {
+    if (!selectedTitleFromSearch || !focusTitleId || focusedTitleLoading) return;
+    document.querySelector?.(`[data-row-key="${focusTitleId}"]`)?.scrollIntoView?.({ block: "center" });
+  }, [focusTitleId, focusedTitleLoading, selectedTitleFromSearch]);
   const batchAccess = {
     permissions,
     directionForbidden: {
@@ -535,7 +541,7 @@ function FinanceiroTabs() {
     titleFilterActive,
     classificationPanel,
     state: viewState,
-    titleSearchSelection: location.state?.openTitleFromSearch === true ? location.key : undefined,
+    titleSearchSelection: selectedTitleFromSearch,
     onState,
     summary: summaryView.value,
     summaryAllowed,
