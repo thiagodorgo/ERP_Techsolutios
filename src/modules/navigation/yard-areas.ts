@@ -775,6 +775,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /auction-events/:eventId/publish",
     "POST /auction-events/:eventId/results",
     "POST /auction-events/:eventId/result-import",
+    "GET /auction-events/:eventId/result-differences",
+    "POST /auction-events/:eventId/result-differences",
+    "POST /auction-events/:eventId/result-differences/decide",
   ]),
   ...area({
     area: "leilao-ja-separado", class: "SEPARA", owner: null,
