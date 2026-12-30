@@ -5,6 +5,7 @@ import { confirmLegacyPaidStop, dailyNetCents, openNonDailyCents } from "../char
 import { centsToMoney, moneyToCents, toMoneyString } from "../charging/charge.validators.js";
 import { checkLegacyPaidOn, legacyPaidStopCandidate, type LegacyBilledPeriodStatus } from "./release-legacy-billed-period.js";
 import { legacyHorizon, type LegacyCheckDays } from "./legacy-billed-period-check.validators.js";
+import type { LegacyReceipt } from "./legacy-receipt-proof.js";
 import { ReleaseError } from "./release.types.js";
 
 export { parseLegacyPaidOn } from "./release-legacy-billed-period.js";
@@ -52,6 +53,8 @@ export type LegacyCheckBlock =
 
 export type LegacyCheckReviewSource = {
   readonly evidence?: ReviewEvidence | null;
+  readonly previousEvidenceSettledAmount?: string;
+  readonly largerProof?: LegacyReceipt | null;
   readonly status: LegacyBilledPeriodStatus;
   readonly block: LegacyCheckBlock | null;
   readonly history: readonly LegacyCheckRecord[]; // do mais novo para o mais antigo
@@ -187,7 +190,13 @@ export function toLegacyCheckReviewDto(
   const paidOn = checkLegacyPaidOn(source.legacy.paidOn, today);
   return {
     evidence: source.evidence ?? null,
-    suggestion: suggestConference(source.evidence ?? null, source.context?.enteredAt != null),
+    ...(source.previousEvidenceSettledAmount === undefined && !source.largerProof ? {} : {
+      evidenceReview: {
+        ...(source.previousEvidenceSettledAmount === undefined ? {} : { previousSettledAmount: source.previousEvidenceSettledAmount }),
+        ...(source.largerProof ? { largerProof: source.largerProof } : {}),
+      },
+    }),
+    suggestion: source.largerProof ? "person" : suggestConference(source.evidence ?? null, source.context?.enteredAt != null),
     status: source.status,
     blockedReason: source.block,
     current: source.history[0] ? toHistoryDto(source.history[0]) : null,
@@ -239,19 +248,21 @@ export type LegacyCheckQueueRow = {
   readonly legacyBilledThrough: string | null;
   readonly checkedAt: Date | null;
   readonly legacyPaidOn: string | null;
+  readonly needsEvidenceReview?: boolean;
 };
 
-export type LegacyCheckBatchCandidate = {
+export type LegacyBatchCandidate = {
   readonly processId: string;
   readonly evidenceHash: string;
   readonly verdict: "nothing_billed" | "billed_and_received";
-  readonly billedThrough: string | null;
+  readonly paidThrough: string | null;
+  readonly settledAmount: string;
 };
 
 export type LegacyCheckQueue = {
+  readonly canReviewBatch?: boolean;
+  readonly batchCandidates?: readonly LegacyBatchCandidate[];
   readonly rows: readonly LegacyCheckQueueRow[];
-  readonly batchCount?: number;
-  readonly batchCandidates?: readonly LegacyCheckBatchCandidate[];
   readonly total: number;
   readonly counts: Readonly<Record<LegacyCheckQueueStatus, number>>;
   readonly pendingByYard: readonly { readonly yardId: string | null; readonly yardName: string | null; readonly count: number }[];
@@ -270,10 +281,11 @@ export function toLegacyCheckQueueDto(queue: LegacyCheckQueue, page: { readonly 
       legacyBilledThrough: row.legacyBilledThrough,
       checkedAt: row.checkedAt?.toISOString() ?? null,
       legacyPaidOn: row.legacyPaidOn,
+      ...(row.needsEvidenceReview ? { needsEvidenceReview: true } : {}),
     })),
     meta: {
       total: queue.total, limit: page.limit, offset: page.offset, counts: queue.counts, pendingByYard: queue.pendingByYard,
-      ...(queue.batchCount === undefined ? {} : { batchCount: queue.batchCount }),
+      ...(queue.canReviewBatch === undefined ? {} : { canReviewBatch: queue.canReviewBatch }),
       ...(queue.batchCandidates === undefined ? {} : { batchCandidates: queue.batchCandidates }),
     },
   };

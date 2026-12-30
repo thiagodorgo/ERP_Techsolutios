@@ -58,12 +58,32 @@ const joinAnd = (parts: readonly string[]) => (parts.length < 2 ? parts.join("")
 
 /** O que o resumo diz, em uma linha. */
 export function describeEvidence(evidence: LegacyEvidence): string {
+  if (evidence.settledAmount !== undefined) {
+    return `Valor cobrado e recebido no sistema antigo: ${formatMoney(evidence.settledAmount)}. Confira no recibo até que dia foi pago.`;
+  }
   if (evidence.signals.length > 0) return `Há sinal de recebimento no sistema antigo: ${joinAnd(evidence.signals.map((signal) => SIGNAL_TEXT[signal]))}. Confira no recibo até que dia foi pago.`;
   if (evidence.frozenUnpaid || evidence.openCharge) {
     const found = [evidence.frozenUnpaid ? "valor travado" : null, evidence.openCharge ? "conta ou cobrança a conferir" : null].filter((part): part is string => part !== null);
     return `O sistema antigo tem ${joinAnd(found)}. Confira no recibo antes de responder.`;
   }
   return "Sem data de pagamento, conta quitada, cobrança autorizada nem nota.";
+}
+
+/** O que mudou no resumo desde a conferência ou desde uma carga anterior. */
+export function EvidenceReviewAlert({ review }: { readonly review: LegacyReview["evidenceReview"] }) {
+  if (!review) return null;
+  const { previousSettledAmount, largerProof } = review;
+  return (
+    <Alert tone="warning" title="Conferência precisa de revisão">
+      {previousSettledAmount !== undefined ? <>Valor no resumo quando a conferência foi registrada: {formatMoney(previousSettledAmount)}. </> : null}
+      {largerProof ? (
+        <>
+          Uma carga anterior mostrava pagamento até {formatDay(largerProof.billedThrough)}, no valor de {formatMoney(largerProof.settledAmount)}, e o
+          resumo atual mostra menos. Os dias já pagos não voltam a ser cobrados enquanto ninguém registrar a diferença.
+        </>
+      ) : null}
+    </Alert>
+  );
 }
 
 const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -77,6 +97,7 @@ export function prefillFrom(review: LegacyReview, nextKey: () => number): Prefil
   const posted: string[] = [];
   const free: string[] = [];
   for (const item of evidence.items) {
+    if (item.kind === "DAILY") continue;
     if (item.amount !== null && Number(item.amount) <= 0) free.push(item.description);
     else if (standing.some((charge) => (item.kind === "REMOVAL" && charge.kind === "REMOVAL") || sameText(charge.description, item.description))) posted.push(item.description);
     else lines.push({ key: nextKey(), kind: item.kind, description: item.description.slice(0, DESCRIPTION_MAX), amountText: item.amount === null ? "" : formatMoneyInput(Number(item.amount)) });
@@ -369,7 +390,10 @@ function JanelaDoVeiculo({
   const removalPosted = charges.some((charge) => charge.kind === "REMOVAL");
   // Cobrança do resumo que ficou de fora: só com motivo (é dinheiro que o antigo não recebeu).
   const removed = answer === null || choice === "divergent" ? [] : prefill.lines.filter((line) => answer === "none" || !items.some((item) => item.key === line.key));
-  const noteRequired = choice === "divergent" || correcting || prepaid || removed.length > 0; // LEGACY_PREFILL_REMOVED
+  // Reconhecer menos dias do que uma carga anterior comprovava exige motivo (o servidor recusa sem ele).
+  const largerProof = review?.evidenceReview?.largerProof;
+  const dropsProof = largerProof !== undefined && (choice === "nothing" || (choice === "through" && validDay && day < largerProof.billedThrough)); // LEGACY_LARGER_PROOF_NOTE
+  const noteRequired = choice === "divergent" || correcting || prepaid || dropsProof || removed.length > 0; // LEGACY_PREFILL_REMOVED
   const dirty = choice !== prefill.choice || answer !== prefill.answer || note.trim() !== "" || (items !== prefill.written && items.length + prefill.written.length > 0);
   const suggested = prefill.choice !== null;
   const compareTypedItems = !asked && choice !== "divergent" && answer === "posted" && items.length > 1;
@@ -590,6 +614,10 @@ function JanelaDoVeiculo({
   /** O que acontece com a saída do veículo, sempre à vista ao lado do botão. */
   function exitText(): string {
     if (phase === "unknown") return "Só dá para seguir com a saída depois de verificar o registro.";
+    if (review?.evidenceReview && review.current?.status === "confirmed") {
+      if (choice === "divergent") return "Se você registrar uma divergência, a saída ficará bloqueada até a correção.";
+      if (!choice || !answer) return "A conferência atual continua valendo enquanto você revisa o novo valor.";
+    }
     if (choice === "divergent") return "A saída do veículo continua bloqueada até alguém corrigir a conferência.";
     if (effect && effect.settledDays.length > 0) return "Com este dia, a conferência só pode ser registrada depois da devolução.";
     if (!choice || !answer) return "A saída do veículo fica bloqueada até a conferência ser registrada.";
@@ -659,6 +687,12 @@ function JanelaDoVeiculo({
             </p>
           ) : null}
 
+          {review.evidenceReview ? (
+            <div style={{ marginBottom: "var(--space-12)" }}>
+              <EvidenceReviewAlert review={review.evidenceReview} />
+            </div>
+          ) : null}
+
           {review.evidence ? (
             <p className="conferencia-periodo__quadro" style={{ margin: "0 0 var(--space-12)" }} data-resumo-antigo="">
               {suggested ? <strong>Sugestão: nada recebido no antigo. </strong> : null}
@@ -672,7 +706,7 @@ function JanelaDoVeiculo({
               {reviewInputs ? "Ocultar dados da conferência" : "Revisar dados da conferência"}
             </button>
           ) : null}
-          <div id={reviewInputsId} className="conferencia-periodo__colunas" style={(mixedQuestion || typedQuestion) && !reviewInputs ? { display: "none" } : undefined}>
+          <div id={reviewInputsId} className="conferencia-periodo__colunas" data-conferencia-campos="" style={(mixedQuestion || typedQuestion) && !reviewInputs ? { display: "none" } : undefined}>
             <div className="conferencia-periodo__coluna">
               <fieldset className="conferencia-periodo__pergunta" disabled={locked}>
                 <legend className="conferencia-periodo__pergunta-titulo">1. O que o recibo antigo mostra?</legend>
@@ -845,7 +879,8 @@ function JanelaDoVeiculo({
                   ) : null}
                 </fieldset>
               )}
-
+            </div>
+            <div className="conferencia-periodo__coluna">
               <label className="ui-field">
                 <span>
                   {choice === "divergent" ? "2" : "3"}. Motivo {noteRequired ? "(obrigatório)" : "(opcional)"}

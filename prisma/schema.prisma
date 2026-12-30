@@ -226,6 +226,7 @@ model Tenant {
   mobile_evidences                          MobileEvidence[]
   tow_intake_action_receipts                TowIntakeActionReceipt[]
   historical_records                        HistoricalRecord[]
+  historical_record_versions                HistoricalRecordVersion[]
   historical_attachments                    HistoricalAttachment[]
   historical_links                          HistoricalLink[]
   legacy_retention_orders                   LegacyRetentionOrder[]
@@ -9605,6 +9606,7 @@ model HistoricalRecord {
   legacy_user_reconciliations LegacyUserReconciliation[]
   legacy_inspection_maps      LegacyInspectionMap[]
   legacy_m02_media_counters   LegacyM02MediaCounter[]
+  versions                    HistoricalRecordVersion[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, source_table, source_key], map: "historical_records_origin_key")
@@ -9613,6 +9615,28 @@ model HistoricalRecord {
   @@index([tenant_id, record_class, period_state])
   @@index([tenant_id, import_batch_id])
   @@map("historical_records")
+}
+
+// Conteúdo anterior de uma linha de origem trocada por recarga. Só acrescenta: o banco recusa alteração e exclusão.
+model HistoricalRecordVersion {
+  id                     String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id              String   @db.Uuid
+  historical_record_id   String   @db.Uuid
+  seq                    BigInt   @default(autoincrement())
+  payload                Json
+  payload_schema_version String
+  integrity_sha256       String
+  import_batch_id        String?  @db.Uuid
+  created_by             String?  @db.Uuid
+  created_at             DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant            Tenant             @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  historical_record HistoricalRecord   @relation(fields: [tenant_id, historical_record_id], references: [tenant_id, id], onDelete: Restrict, map: "historical_record_versions_record_fkey")
+  import_batch      LegacyImportBatch? @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict, map: "historical_record_versions_batch_fkey")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, historical_record_id, seq], map: "historical_record_versions_record_seq_key")
+  @@map("historical_record_versions")
 }
 
 // B-LEG-M14-02 — metadado privado de mídia do arquivo. Não há upload de usuário: somente o importador
@@ -9741,6 +9765,8 @@ model LegacyBilledPeriodCheck {
   seq                   BigInt         @default(autoincrement())
   status                String
   legacy_billed_through DateTime?      @db.Date
+  previous_evidence_settled_amount Decimal? @db.Decimal(14, 2)
+  evidence_version_seen BigInt?
   note                  String?
   other_charges         String?
   other_charge_ids      String[]       @default([]) @db.Uuid
@@ -9812,6 +9838,7 @@ model LegacyImportBatch {
   tenant                      Tenant                     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   record_maps                 LegacyRecordMap[]
   historical_records          HistoricalRecord[]
+  historical_record_versions  HistoricalRecordVersion[]
   historical_attachments      HistoricalAttachment[]
   historical_links            HistoricalLink[]
   legacy_user_reconciliations LegacyUserReconciliation[]

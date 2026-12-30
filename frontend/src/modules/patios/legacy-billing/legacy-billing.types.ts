@@ -16,15 +16,34 @@ export type LegacyQueueRow = {
   /** Data do pagamento que consta no sistema antigo. NÃO é o último dia cobrado. */
   readonly paidOn: string | null;
   readonly status: LegacyCheckStatus;
+  readonly needsEvidenceReview?: boolean;
   readonly billedThrough: string | null;
 };
 
 export type LegacyQueueYard = { readonly yardId: string | null; readonly yardName: string | null; readonly pending: number };
 
+export type LegacyBatchCandidate = {
+  readonly processId: string;
+  readonly evidenceHash: string;
+  readonly verdict: "nothing_billed" | "billed_and_received";
+  readonly paidThrough: string | null;
+  readonly settledAmount: string;
+};
+
+export type LegacyBatchResult = {
+  readonly acceptedCount: number;
+  readonly results: readonly {
+    readonly processId: string;
+    readonly accepted: boolean;
+    readonly message?: string;
+    readonly currentSettledAmount?: string;
+  }[];
+};
+
 export type LegacyQueueData = {
+  readonly canReviewBatch?: boolean;
+  readonly batchCandidates?: readonly LegacyBatchCandidate[];
   readonly items: readonly LegacyQueueRow[];
-  readonly batchCount: number | null;
-  readonly batchCandidates: readonly LegacyBatchCandidate[];
   readonly summary: Readonly<Record<LegacyCheckStatus, number>>;
   readonly byYard: readonly LegacyQueueYard[];
   readonly total: number;
@@ -32,9 +51,9 @@ export type LegacyQueueData = {
 };
 
 export type LegacyQueueQuery = {
+  readonly batchAccess?: boolean;
+  readonly batchCandidates?: boolean;
   readonly status: LegacyCheckStatus | "all";
-  readonly batchPreview?: boolean;
-  readonly batchOnly?: boolean;
   readonly yardId: string | null;
   readonly search: string;
   readonly limit: number;
@@ -43,8 +62,6 @@ export type LegacyQueueQuery = {
 
 export const EMPTY_LEGACY_QUEUE: LegacyQueueData = {
   items: [],
-  batchCount: null,
-  batchCandidates: [],
   summary: { pending: 0, divergent: 0, confirmed: 0, promoted: 0 },
   byYard: [],
   total: 0,
@@ -98,7 +115,7 @@ export type LegacyEvidenceSignal = "paid_date" | "title_settled" | "gateway_paid
 
 export type LegacyEvidenceItem = {
   /** Nulo: o sistema antigo não diz se é reboque ou outra cobrança. */
-  readonly kind: "REMOVAL" | "ADDITIONAL" | null;
+  readonly kind: "REMOVAL" | "ADDITIONAL" | "DAILY" | null;
   readonly description: string;
   /** Nulo: sem valor comprovado. Nunca vira zero. */
   readonly amount: string | null;
@@ -110,12 +127,20 @@ export type LegacyEvidence = {
   readonly signals: readonly LegacyEvidenceSignal[];
   readonly frozenUnpaid: boolean;
   readonly openCharge: boolean;
+  readonly settledAmount?: string;
   readonly items: readonly LegacyEvidenceItem[];
 };
+
+export type LegacyLargerProof = { readonly settledAmount: string; readonly billedThrough: string };
 
 export type LegacyReview = {
   /** Nulo: sem resumo carregado ou sem acesso ao financeiro antigo. */
   readonly evidence: LegacyEvidence | null;
+  readonly evidenceReview?: {
+    readonly previousSettledAmount?: string;
+    /** Uma carga anterior comprovava mais dias ou mais valor do que o resumo atual. */
+    readonly largerProof?: LegacyLargerProof;
+  };
   /** `person` = o servidor não sugere nada: quem decide é a pessoa. */
   readonly suggestion: "nothing_received" | "person";
   readonly current: LegacyCheckRecord | null;
@@ -177,32 +202,3 @@ export type LegacyBillingApiContext = {
   readonly role?: string;
   readonly permissions?: string[];
 };
-
-// B-LEG-M03-CONFERENCIA-PERIODO (F5) — janela do lote. Um candidato é um processo que "bate exatamente" com o antigo
-// (nada cobrado, ou cobrado e recebido por inteiro) e ainda não tem registro. A lista vem de quem abre a janela; o
-// servidor reconfere cada hash NA HORA de gravar, e o que mudou volta recusado. `evidenceHash` é o sha256 do resumo
-// (64 hex), igual ao que o servidor gravou na carga.
-export type LegacyBatchVerdict = "nothing_billed" | "billed_and_received";
-
-export type LegacyBatchCandidate = {
-  readonly processId: string;
-  readonly evidenceHash: string;
-  readonly plate: string | null;
-  readonly vehicle: string | null;
-  readonly yardName: string | null;
-  readonly enteredAt: string | null;
-  readonly verdict: LegacyBatchVerdict;
-  readonly billedThrough: string | null;
-};
-
-export type LegacyBatchResultItem =
-  | { readonly processId: string; readonly accepted: true; readonly verdict: LegacyBatchVerdict; readonly status: string }
-  | { readonly processId: string; readonly accepted: false; readonly reason: string | null; readonly message: string };
-
-export type LegacyBatchResult = {
-  readonly acceptedCount: number;
-  readonly refusedCount: number;
-  readonly results: readonly LegacyBatchResultItem[];
-};
-
-export const EMPTY_LEGACY_BATCH_RESULT: LegacyBatchResult = { acceptedCount: 0, refusedCount: 0, results: [] };

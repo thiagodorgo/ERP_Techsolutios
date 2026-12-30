@@ -1,24 +1,25 @@
-import { AlertTriangle, CheckCircle2, ClipboardCheck, Hourglass, ListChecks } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { ClipboardCheck } from "lucide-react";
+import type { ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { ProportionBars, type ProportionBarItem } from "../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../components/dense-list";
 import { DenseTable } from "../../../components/dense-list";
-import { DetailProp, KpiStatCard, StatusPill, TablePager } from "../../../components/patterns";
+import { DetailProp, KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../components/patterns";
 import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
 import { StatePanel } from "../../../components/patterns/StatePanel";
-import { Alert, Button, Card, SearchBar, Skeleton } from "../../../components/ui";
+import { Alert, Button, Card, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { isPlatformAdmin } from "../../../navigation/types";
 import { usePermissions } from "../../../providers/PermissionProvider";
-import { IndicatorCard } from "../processes/components/aparencias/processos.shared";
 import { formatMoney } from "../charges/charges.adapter";
 import { useDebouncedValue } from "../notifications/useDebouncedValue";
+import { ConferenciaPeriodoModal, describeEvidence, describeOther, describePaidOn, describeRecord, EffectSummary, EvidenceReviewAlert, formatDay, plural, recordSignature } from "./ConferenciaPeriodoModal";
 import { ConferenciaLoteModal } from "./ConferenciaLoteModal";
-import { ConferenciaPeriodoModal, describeEvidence, describeOther, describePaidOn, describeRecord, EffectSummary, formatDay, plural, recordSignature } from "./ConferenciaPeriodoModal";
-import { legacyBillingErrorMessage } from "./legacy-billing.service";
-import type { LegacyBatchCandidate, LegacyBillingApiContext, LegacyCheckStatus, LegacyQueueQuery, LegacyQueueRow, LegacyQueueYard } from "./legacy-billing.types";
+import { legacyBillingErrorMessage, listLegacyQueue } from "./legacy-billing.service";
+import type { LegacyBillingApiContext, LegacyCheckStatus, LegacyQueueQuery, LegacyQueueRow, LegacyQueueYard } from "./legacy-billing.types";
 import { useLegacyBillingContext, useLegacyGate, useLegacyQueue, useLegacyReview } from "./useLegacyBilling";
 
 // B-LEG-M03-CONFERENCIA-PERIODO (F3) — aba "Conferência do sistema antigo" em Liberações e o aviso do dossiê.
@@ -29,14 +30,13 @@ import { useLegacyBillingContext, useLegacyGate, useLegacyQueue, useLegacyReview
 const PAGE_SIZE_OPTIONS = [25, 50, 100] as const;
 // A busca espera a pessoa parar de digitar (o mesmo tempo da tela de notificações).
 const SEARCH_DEBOUNCE_MS = 350;
+const PALETTE_LIMIT = 8; // o que a busca da barra lateral mostra
 const OK = { fg: "var(--ps-ok)", bg: "var(--ps-ok-fundo)" } as const;
 const WARN = { fg: "var(--ps-aviso)", bg: "var(--ps-aviso-fundo)" } as const;
 const DANGER = { fg: "var(--ps-perigo)", bg: "var(--ps-perigo-fundo)" } as const;
 const INFO = { fg: "var(--color-status-info)", bg: "var(--surface-panel-muted)" } as const;
 
-const BATCH_LABEL = "Batem exatamente";
-const FILTER_LABEL: Readonly<Record<LegacyCheckStatus | "exact", string>> = {
-  exact: BATCH_LABEL,
+const FILTER_LABEL: Readonly<Record<LegacyCheckStatus, string>> = {
   pending: "Aguardando conferência",
   divergent: "Divergentes",
   confirmed: "Conferidos",
@@ -63,6 +63,7 @@ function entryDay(iso: string | null): string {
 const yardKey = (slice: Pick<LegacyQueueYard, "yardId">) => slice.yardId ?? "sem-patio";
 
 function statusPill(row: LegacyQueueRow) {
+  if (row.needsEvidenceReview) return <StatusPill label="Revisar" bg={WARN.bg} fg={WARN.fg} sm />;
   if (row.status === "confirmed") return <StatusPill label={row.billedThrough ? `Até ${formatDay(row.billedThrough)}` : "Nada cobrado"} bg={OK.bg} fg={OK.fg} sm />;
   if (row.status === "divergent") return <StatusPill label="Divergente" bg={DANGER.bg} fg={DANGER.fg} sm />;
   if (row.status === "promoted") return <StatusPill label="Arquivo antigo" bg={INFO.bg} fg={INFO.fg} sm />;
@@ -70,25 +71,27 @@ function statusPill(row: LegacyQueueRow) {
 }
 
 const COLUMNS: readonly DenseColumn<LegacyQueueRow>[] = [
-  { key: "vehicle", header: "Veículo", width: "25%", render: (row) => <strong>{vehicleLine(row)}</strong> },
-  { key: "yard", header: "Pátio", width: "17%", render: (row) => row.yardName ?? "Sem pátio" },
-  { key: "enteredAt", header: "Entrada", tabular: true, width: "17%", render: (row) => entryDay(row.enteredAt) },
-  { key: "paidOn", header: "Pago no antigo", tabular: true, width: "22%", render: (row) => (row.paidOn ? formatDay(row.paidOn) : "Não consta") },
-  { key: "status", header: "Situação", width: "19%", render: statusPill },
+  { key: "plate", header: "Placa", width: "var(--conferencia-placa, 100px)", render: (row) => row.vehiclePlate ?? "Sem placa" },
+  { key: "vehicle", header: "Veículo", render: (row) => row.vehicleModel ?? "—" },
+  { key: "yard", header: "Pátio", width: "var(--conferencia-patio, 20%)", render: (row) => row.yardName ?? "Sem pátio" },
+  { key: "enteredAt", header: "Entrada", tabular: true, width: "var(--conferencia-entrada, 102px)", render: (row) => entryDay(row.enteredAt) },
+  { key: "paidOn", header: "Pago no antigo", tabular: true, width: "var(--conferencia-pagamento, 128px)", render: (row) => (row.paidOn ? formatDay(row.paidOn) : "Não consta") },
+  { key: "status", header: "Situação", width: "var(--conferencia-situacao, 120px)", render: statusPill },
 ];
 
-export function ConferenciaPeriodoAba() {
+export function ConferenciaPeriodoAba({ tabs }: { tabs?: ReactNode }) {
   const canCheck = useCanCheckLegacyBilling();
   const { tenantId } = useLegacyBillingContext();
   // Trocar de organização começa do zero: nenhum veículo nem janela da anterior continua aberto.
-  return canCheck ? <ConferenciaPeriodoFila key={tenantId} /> : null;
+  return canCheck ? <ConferenciaPeriodoFila key={tenantId} tabs={tabs} /> : null;
 }
 
-function ConferenciaPeriodoFila() {
-  const [search, setSearch] = useState("");
+function ConferenciaPeriodoFila({ tabs }: { tabs?: ReactNode }) {
+  const [queryParams, setQueryParams] = useSearchParams();
+  const search = queryParams.get("q") ?? "";
   const settledSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS); // LEGACY_QUEUE_DEBOUNCE
   // Abre no que falta fazer: a pessoa do balcão chega com o papel na mão.
-  const [filter, setFilter] = useState<LegacyCheckStatus | "all" | "exact">("pending");
+  const [filter, setFilter] = useState<LegacyCheckStatus | "all">("pending");
   const [yard, setYard] = useState<{ readonly id: string; readonly name: string } | null>(null);
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZE_OPTIONS[0]);
   // A página vale para a busca em que foi escolhida: busca nova começa na primeira, num pedido só.
@@ -98,20 +101,55 @@ function ConferenciaPeriodoFila() {
   const setPage = useCallback((next: number) => setPosition({ search: settledSearch, page: Math.max(0, next) }), [settledSearch]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [checking, setChecking] = useState<LegacyQueueRow | null>(null);
-  const [batch, setBatch] = useState<readonly LegacyBatchCandidate[] | null>(null);
   const [version, setVersion] = useState(0);
+  // Trocar a busca fecha o detalhe aberto, menos o do veículo escolhido na busca da barra lateral.
+  const chosen = useRef<string | null>(null);
+  useEffect(() => {
+    setOpenId(chosen.current);
+    chosen.current = null;
+  }, [search]);
+  const [batchQuery, setBatchQuery] = useState<LegacyQueueQuery | null>(null);
 
   const query = useMemo<LegacyQueueQuery>(
-    () => ({
-      status: filter === "exact" ? "all" : filter,
-      batchPreview: true,
-      batchOnly: filter === "exact",
-      yardId: yard?.id ?? null, search: settledSearch, limit: pageSize, offset: page * pageSize,
-    }),
+    () => ({ status: filter, yardId: yard?.id ?? null, search: settledSearch, limit: pageSize, offset: page * pageSize, batchAccess: true }),
     [settledSearch, filter, page, pageSize, yard],
   );
   const { context, data, hasData, rows, stale, forbidden, lastUpdatedAt, refresh } = useLegacyQueue(query, true);
-  useAutoRefresh(() => refresh(), { enabled: hasData });
+  const pendingPage = useMemo<LegacyQueueQuery>(() => ({
+    ...query, status: "pending", offset: filter === "pending" ? query.offset : 0, batchCandidates: true,
+  }), [filter, query]);
+  const mayReviewBatch = rows === "ready" && !forbidden && !stale && data.canReviewBatch === true;
+  const preview = useLegacyQueue(batchQuery ?? pendingPage, mayReviewBatch || batchQuery !== null);
+  useAutoRefresh(() => {
+    void refresh();
+    if (!batchQuery && mayReviewBatch) void preview.refresh();
+  }, { enabled: hasData });
+
+  const applySearch = useCallback((term: string) => setQueryParams((current) => {
+    const next = new URLSearchParams(current);
+    if (term) next.set("q", term);
+    else next.delete("q");
+    return next;
+  }, { replace: true }), [setQueryParams]);
+  // Busca da barra lateral com a fila aberta: acha por placa ou modelo em todas as situações, na mesma leitura do servidor
+  // que alimenta a lista (permissão e alcance são os dele), e mostra o veículo com o detalhe aberto.
+  const openFound = useRef<(row: LegacyQueueRow, term: string) => void>(() => undefined);
+  openFound.current = (row, term) => {
+    const next = row.vehiclePlate ?? term;
+    if (next !== search) {
+      chosen.current = row.processId;
+      applySearch(next);
+    }
+    setFilter("all");
+    setYard(null);
+    setPage(0);
+    setOpenId(row.processId);
+  };
+  const paletteSource = useCallback(async (term: string) => {
+    const found = await listLegacyQueue(context, { status: "all", yardId: null, search: term, limit: PALETTE_LIMIT, offset: 0 });
+    return found.items.map((row) => ({ id: row.processId, label: vehicleLine(row), open: () => openFound.current(row, term) }));
+  }, [context]);
+  usePaletteSource(forbidden ? null : paletteSource); // LEGACY_QUEUE_PALETTE
 
   // A última linha da página saiu da lista (foi conferida): volta uma página em vez de mostrar vazio.
   useEffect(() => {
@@ -122,7 +160,7 @@ function ConferenciaPeriodoFila() {
     setPage(0);
     setOpenId(null);
   }
-  function chooseFilter(next: LegacyCheckStatus | "exact") {
+  function chooseFilter(next: LegacyCheckStatus) {
     setFilter((current) => (current === next ? "all" : next));
     restart();
   }
@@ -139,26 +177,50 @@ function ConferenciaPeriodoFila() {
     restart();
   }
 
+  const refreshPreview = preview.refresh;
   const onSaved = useCallback(() => {
     setVersion((value) => value + 1);
     void refresh();
-  }, [refresh]);
+    void refreshPreview();
+  }, [refresh, refreshPreview]);
 
+  const batchCount = preview.data.batchCandidates?.length ?? 0;
+  const showBatchAction = mayReviewBatch && !preview.forbidden &&
+    (preview.rows !== "ready" || preview.data.canReviewBatch === true);
+  const header = (
+    <>
+      <PageHeader
+        kicker="Pátios"
+        title="Liberações"
+        subtitle="Compare o recibo antigo com o ERP e registre até que dia o veículo já foi pago."
+        actions={showBatchAction ? (
+          <button className="pat-btn pat-btn--primary" type="button" onClick={() => setBatchQuery(pendingPage)}>
+            <ClipboardCheck size={15} aria-hidden />
+            Conferir em lote{preview.rows === "ready" && !preview.stale ? ` · ${batchCount}` : ""}
+          </button>
+        ) : undefined}
+      />
+      {tabs}
+    </>
+  );
   if (forbidden) {
-    return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não confere o que o sistema antigo cobrou. Peça a conferência a quem cuida da liberação, ao supervisor do pátio ou ao gestor." />;
+    return <>{header}<StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não confere o que o sistema antigo cobrou. Peça a conferência a quem cuida da liberação, ao supervisor do pátio ou ao gestor." /></>;
   }
   if (!hasData && rows === "error") {
     return (
-      <StatePanel
-        tone="error"
-        title="Não foi possível carregar a conferência"
-        detail="A lista de veículos do sistema antigo não respondeu. Verifique a conexão e tente de novo."
-        actions={
-          <button type="button" className="pat-btn pat-btn--primary" onClick={() => void refresh()}>
-            Tentar novamente
-          </button>
-        }
-      />
+      <>
+        {header}
+        <StatePanel
+          tone="error"
+          title="Não foi possível carregar a conferência"
+          detail="A lista de veículos do sistema antigo não respondeu. Verifique a conexão e tente de novo."
+          actions={
+            <button type="button" className="pat-btn pat-btn--primary" onClick={() => void refresh()}>
+              Tentar novamente
+            </button>
+          }
+        />
+      </>
     );
   }
 
@@ -174,12 +236,11 @@ function ConferenciaPeriodoFila() {
       ariaLabel: `${slice.yardName ?? "Sem pátio"}: ${plural(slice.pending, "veículo aguardando", "veículos aguardando")}. Filtrar a lista`,
     }));
   const cards = ([
-    { key: "pending", icon: Hourglass, tone: WARN, hint: "a saída está bloqueada" },
-    { key: "divergent", icon: AlertTriangle, tone: DANGER, hint: "falta acertar com o financeiro" },
-    { key: "confirmed", icon: CheckCircle2, tone: OK, hint: "a conferência não bloqueia a saída" },
-    { key: "promoted", icon: ClipboardCheck, tone: INFO, hint: "vieram do arquivo antigo" },
+    { key: "pending", hint: "a saída está bloqueada" },
+    { key: "divergent", hint: "falta acertar com o financeiro" },
+    { key: "confirmed", hint: "a conferência não bloqueia a saída" },
+    { key: "promoted", hint: "vieram do arquivo antigo" },
   ] as const).filter((card) => card.key !== "promoted" || summary.promoted > 0);
-  const showBatchCard = data.batchCount !== null;
   const listed = rows === "ready" ? data.items : [];
   const start = data.total === 0 ? 0 : data.offset + 1;
   const end = Math.min(data.offset + listed.length, data.total);
@@ -187,28 +248,25 @@ function ConferenciaPeriodoFila() {
 
   return (
     <div className="page-stack" data-screen="conferencia-periodo">
-      <div className="conferencia-periodo__barra">
-        <p className="quitacao-nota" style={{ flex: "1 1 320px" }}>Compare o recibo antigo com o ERP e registre até que dia já foi pago. Sem isso, o veículo que veio do sistema antigo não sai do pátio.</p>
-        <SearchBar
-          value={search}
-          onChange={(value) => {
-            setSearch(value);
-            setOpenId(null);
-          }}
-          placeholder="Placa ou modelo…"
-        />
-      </div>
+      {header}
+      {batchQuery && data.canReviewBatch ? (
+        <ConferenciaLoteModal preview={preview} onEvidenceChanged={() => {
+          setVersion((value) => value + 1);
+          void refresh();
+        }} onClose={() => {
+          setBatchQuery(null);
+          void refresh();
+          void preview.refresh();
+        }} />
+      ) : null}
 
       {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
 
-      <div className={`pat-kpi-row pat-kpi-row--${cards.length + Number(showBatchCard)}`} aria-busy={hasData ? undefined : true}>
+      <div className={`pat-kpi-row pat-kpi-row--${cards.length}`} aria-busy={hasData ? undefined : true}>
         {hasData
           ? cards.map((card) => (
               <KpiStatCard
                 key={card.key}
-                icon={card.icon}
-                iconBg={card.tone.bg}
-                iconColor={card.tone.fg}
                 value={summary[card.key]}
                 label={FILTER_LABEL[card.key]}
                 hint={card.hint}
@@ -218,24 +276,10 @@ function ConferenciaPeriodoFila() {
             ))
           : cards.map((card) => (
               <div key={card.key} className="pat-kpi" aria-hidden="true">
-                <div className="pat-skel" style={{ width: 30, height: 30 }} />
-                <div className="pat-skel" style={{ width: 54, height: 24, marginTop: 12 }} />
+                <div className="pat-skel" style={{ width: 54, height: 24 }} />
                 <div className="pat-skel" style={{ width: "70%", height: 12, marginTop: 8 }} />
               </div>
             ))}
-        {showBatchCard ? (
-          <IndicatorCard
-            focusKey="exact"
-            label={BATCH_LABEL}
-            hint="veículos disponíveis para conferência em lote"
-            icon={ListChecks}
-            tone="blue"
-            value={data.batchCount}
-            filters={{}}
-            focus={filter === "exact" ? { key: "exact", label: BATCH_LABEL, filters: {} } : null}
-            onFocus={() => chooseFilter("exact")}
-          />
-        ) : null}
       </div>
 
       {!hasData || yardItems.length > 0 ? (
@@ -244,48 +288,66 @@ function ConferenciaPeriodoFila() {
         </Card>
       ) : null}
 
-      {filter !== "all" || yard ? (
-        <div className="pat-filtro-chip-bar" style={{ gap: "var(--space-8)", flexWrap: "wrap" }}>
-          {filter !== "all" ? (
-            <span className="pat-filtro-chip">
-              Filtro: {FILTER_LABEL[filter]}
-              <button type="button" aria-label={`Tirar o filtro ${FILTER_LABEL[filter]}`} onClick={() => chooseFilter(filter)}>
-                ×
-              </button>
-            </span>
-          ) : null}
-          {yard ? (
-            <span className="pat-filtro-chip">
-              Pátio: {yard.name}
-              <button
-                type="button"
-                aria-label={`Tirar o filtro do pátio ${yard.name}`}
-                onClick={() => {
-                  setYard(null);
-                  restart();
-                }}
-              >
-                ×
-              </button>
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-
       <Card title="Veículos do sistema antigo" action={rows === "ready" ? (
-        <div className="conferencia-lote-acoes">
+        <div className="pat-ab-detail-actions">
+          <label className="ui-checkbox" style={{ fontSize: "var(--text-sm)" }}>
+            Situação
+            <select className="ui-input" style={{ width: "min(12rem, 100%)" }} value={filter} onChange={(event) => {
+              setFilter(event.target.value as LegacyCheckStatus | "all");
+              restart();
+            }}>
+              <option value="all">Todas</option>
+              {cards.map(({ key }) => <option key={key} value={key}>{FILTER_LABEL[key]}</option>)}
+            </select>
+          </label>
           <span className="quitacao-nota">{plural(data.total, "veículo", "veículos")}</span>
-          {filter === "exact" && !stale && data.batchCandidates.length > 0 ? (
-            <Button type="button" onClick={() => setBatch(data.batchCandidates)}>Conferir em lote</Button>
-          ) : null}
         </div>
       ) : undefined}>
+        {filter !== "all" || yard || search.trim() ? (
+          <div className="pat-filtro-chip-bar" style={{ gap: "var(--space-8)", flexWrap: "wrap" }}>
+            {filter !== "all" ? (
+              <span className="pat-filtro-chip">
+                Filtro: {FILTER_LABEL[filter]}
+                <button type="button" aria-label={`Tirar o filtro ${FILTER_LABEL[filter]}`} onClick={() => chooseFilter(filter)}>
+                  ×
+                </button>
+              </span>
+            ) : null}
+            {search.trim() ? (
+              <span className="pat-filtro-chip">
+                Busca: {search.trim()}
+                <button type="button" aria-label="Tirar a busca" onClick={() => {
+                  applySearch("");
+                  restart();
+                }}>
+                  ×
+                </button>
+              </span>
+            ) : null}
+            {yard ? (
+              <span className="pat-filtro-chip">
+                Pátio: {yard.name}
+                <button
+                  type="button"
+                  aria-label={`Tirar o filtro do pátio ${yard.name}`}
+                  onClick={() => {
+                    setYard(null);
+                    restart();
+                  }}
+                >
+                  ×
+                </button>
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+
         {rows === "loading" ? <Skeleton lines={6} /> : null}
         {rows === "error" ? (
           <StatePanel
             tone="error"
             embedded
-            title={filter === "exact" ? "Não foi possível carregar os veículos para o lote" : "Não foi possível carregar esta lista"}
+            title="Não foi possível carregar esta lista"
             detail="Verifique a conexão e tente de novo."
             actions={
               <button type="button" className="pat-btn pat-btn--primary" onClick={() => void refresh()}>
@@ -298,7 +360,7 @@ function ConferenciaPeriodoFila() {
           <StatePanel
             tone="empty"
             embedded
-            title={filter === "exact" ? "Nenhum veículo bate exatamente neste filtro" : filter === "pending" && !yard && !settledSearch.trim() ? "Nada aguardando conferência" : filtered ? "Nenhum veículo neste filtro" : "Nenhum veículo do sistema antigo"}
+            title={filter === "pending" && !yard && !settledSearch.trim() ? "Nada aguardando conferência" : filtered ? "Nenhum veículo neste filtro" : "Nenhum veículo do sistema antigo"}
             detail={
               filter === "pending" && !yard && !settledSearch.trim()
                 ? "Todos os veículos do sistema antigo já foram conferidos ou estão nos outros cartões."
@@ -310,17 +372,20 @@ function ConferenciaPeriodoFila() {
         ) : null}
         {listed.length > 0 ? (
           <>
-            <DenseTable
-              rows={listed}
-              keyForRow={(row) => row.processId}
-              columns={COLUMNS}
-              sort={null}
-              onSort={() => undefined}
-              expandedKey={openId}
-              onRowClick={(row) => setOpenId((current) => (current === row.processId ? null : row.processId))}
-              cellTitle={(row, key) => (key === "vehicle" ? vehicleLine(row) : key === "yard" ? row.yardName ?? undefined : undefined)}
-              renderDetail={(row) => <ConferenciaDetalhe row={row} context={context} version={version} onCheck={() => setChecking(row)} />}
-            />
+            <div className="conferencia-fila__tabela">
+              <DenseTable
+                rows={listed}
+                keyForRow={(row) => row.processId}
+                columns={COLUMNS}
+                sort={null}
+                onSort={() => undefined}
+                expandedKey={openId}
+                detailColumnWidth="var(--conferencia-expandir, 40px)"
+                onRowClick={(row) => setOpenId((current) => (current === row.processId ? null : row.processId))}
+                cellTitle={(row, key) => (key === "vehicle" ? row.vehicleModel ?? undefined : key === "yard" ? row.yardName ?? undefined : undefined)}
+                renderDetail={(row) => <ConferenciaDetalhe row={row} context={context} version={version} onCheck={() => setChecking(row)} />}
+              />
+            </div>
             <TablePager
               pageSize={pageSize}
               pageSizeOptions={PAGE_SIZE_OPTIONS}
@@ -338,9 +403,6 @@ function ConferenciaPeriodoFila() {
         ) : null}
       </Card>
 
-      {batch ? (
-        <ConferenciaLoteModal items={batch} context={context} onSaved={onSaved} onClose={() => setBatch(null)} />
-      ) : null}
       {checking ? (
         <ConferenciaPeriodoModal
           key={checking.processId}
@@ -387,6 +449,7 @@ function ConferenciaDetalhe({
       ) : null}
       {review ? (
         <>
+          <EvidenceReviewAlert review={review.evidenceReview} />
           <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
             <div className="pat-ab-detail-col">
               <h3 className="conferencia-periodo__subtitulo">O que o sistema antigo cobrou</h3>

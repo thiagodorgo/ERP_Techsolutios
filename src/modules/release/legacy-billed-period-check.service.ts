@@ -62,7 +62,7 @@ export class LegacyBilledPeriodCheckService {
     const otherCharges = parseReviewOtherCharges(otherChargesQuery);
     const rawSource = await this.ports.repository.review(actor, id);
     const source = actor.permissions.includes("legacy_archive:read_financial") && scope.organizationWide
-      ? rawSource : { ...rawSource, evidence: null };
+      ? rawSource : { ...rawSource, evidence: null, previousEvidenceSettledAmount: undefined, largerProof: null };
     const now = this.now();
     if (!source.context?.enteredAt) return toLegacyCheckReviewDto(source, null, null, canPostNewItems, now);
     const context: AccrualContext & { enteredAt: Date } = { ...source.context, enteredAt: source.context.enteredAt };
@@ -112,7 +112,11 @@ export class LegacyBilledPeriodCheckService {
     for (const item of result.results) {
       if (!item.accepted) {
         refusedCount += 1;
-        results.push({ processId: item.processId, accepted: false, reason: item.reason, message: item.message });
+        results.push({
+          processId: item.processId, accepted: false, reason: item.reason, message: item.message,
+          ...(item.statusCode === undefined ? {} : { statusCode: item.statusCode }),
+          ...(item.currentSettledAmount === undefined ? {} : { currentSettledAmount: item.currentSettledAmount }),
+        });
         continue;
       }
       acceptedCount += 1;
@@ -182,10 +186,10 @@ function parseQueueFilter(query: Record<string, unknown>): LegacyCheckQueueFilte
     status: status as LegacyCheckQueueStatus | undefined,
     yardId: yardId === undefined ? undefined : parseRequiredUuid(yardId, "yard_id"),
     q,
-    batchPreview: query.batch_preview === "1" || query.batch_only === "1",
-    batchOnly: query.batch_only === "1",
     limit: whole(query.limit, 50, 1, 100, "limit"),
     offset: whole(query.offset, 0, 0, 1_000_000, "offset"),
+    batchAccess: query.batch_access === "1",
+    batchCandidates: query.batch_candidates === "1",
   };
 }
 

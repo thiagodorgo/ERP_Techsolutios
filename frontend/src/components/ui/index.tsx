@@ -267,13 +267,17 @@ export function Tabs({
   tabs,
   active,
   onChange,
+  variant = "segmented",
+  label,
 }: {
   tabs: Array<{ id: string; label: string }>;
   active: string;
   onChange: (id: string) => void;
+  variant?: "segmented" | "underline";
+  label?: string;
 }) {
   return (
-    <div className="ui-tabs" role="tablist">
+    <div className={variant === "underline" ? "ui-tabs-underline" : "ui-tabs"} role="tablist" aria-label={label}>
       {tabs.map((tab) => (
         <button key={tab.id} type="button" role="tab" aria-selected={active === tab.id} className={active === tab.id ? "is-active" : ""} onClick={() => onChange(tab.id)}>
           {tab.label}
