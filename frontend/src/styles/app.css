@@ -10705,6 +10705,15 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .vistoria-saida-impresso__pagina { display: block; width: min(100%, 595px); margin-inline: auto; background: var(--surface-panel); }
 .vistoria-saida-impresso__observacao { color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 8px; }
 @media screen {
+  .ps-conteudo .exit-inspection-term-window > .ui-overlay--center {
+    position: absolute;
+  }
+
+  .exit-inspection-term-window .ui-modal--lg {
+    min-width: 0;
+    max-width: 100%;
+  }
+
   .vistoria-saida-impresso--a4 { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .vistoria-saida-impresso__pagina { max-height: calc(100dvh - 220px); }
 }
