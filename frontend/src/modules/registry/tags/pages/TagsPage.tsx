@@ -36,7 +36,6 @@ const CARD_FILTERS: Record<CardFilter, { readonly label: string; readonly test: 
   noDescription: { label: "Sem descrição", test: (tag) => !tag.description },
 };
 
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
 const etiquetaCellStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-8)" };
 const swatchStyle: CSSProperties = {
   width: 12,
@@ -125,7 +124,7 @@ export function TagsPage() {
       sortable: true,
       tabular: true,
       sortValue: (tag) => tag.color ?? "",
-      render: (tag) => (tag.color ? formatTagColor(tag.color) : <span style={mutedStyle}>—</span>),
+      render: (tag) => (tag.color ? formatTagColor(tag.color) : <span className="pat-cell-muted">—</span>),
     },
     {
       key: "description",
@@ -133,7 +132,7 @@ export function TagsPage() {
       width: "44%",
       sortable: true,
       sortValue: (tag) => tag.description ?? "",
-      render: (tag) => (tag.description ? <span title={tag.description}>{tag.description}</span> : <span style={mutedStyle}>—</span>),
+      render: (tag) => (tag.description ? <span title={tag.description}>{tag.description}</span> : <span className="pat-cell-muted">—</span>),
     },
     {
       key: "status",
@@ -195,7 +194,7 @@ export function TagsPage() {
       {unavailable && !loading ? (
         <StatePanel tone="error" title="Não foi possível carregar as etiquetas" detail={error ?? "Tente de novo em instantes."} actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />} />
       ) : (
-        <Card title="Etiquetas cadastradas" action={<span style={mutedStyle}>{dense.total} registro(s){windowNote ? ` · ${windowNote} de ${total}` : ""}</span>}>
+        <Card title="Etiquetas cadastradas" action={<span className="pat-cell-muted">{dense.total} registro(s){windowNote ? ` · ${windowNote} de ${total}` : ""}</span>}>
           <div className="pat-os-tabs" role="tablist" aria-label="Filtrar etiquetas por situação">
             {ACTIVE_TABS.map((tab) => (
               <button

@@ -47,7 +47,6 @@ const filterRowStyle: CSSProperties = { display: "flex", alignItems: "center", g
 const filterLabelStyle: CSSProperties = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em" };
 const filterGroupStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-8)" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
 const monoStyle: CSSProperties = { fontFamily: "var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)", fontSize: "var(--text-xs)" };
 const cellStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-6)", whiteSpace: "nowrap" };
 
@@ -164,7 +163,7 @@ export function ProfissionaisPage() {
       sortable: true,
       sortValue: (profile) => profile.fullName ?? "",
       render: (profile) =>
-        profile.fullName ? <strong>{getOperatorProfileDisplayName(profile)}</strong> : <span style={mutedStyle}>—</span>,
+        profile.fullName ? <strong>{getOperatorProfileDisplayName(profile)}</strong> : <span className="pat-cell-muted">—</span>,
     },
     {
       key: "cnh",
@@ -469,7 +468,7 @@ function ProfileDetail({
           <DetailProp label="Categoria">{profile.hasCnh ? (profile.cnhCategory ?? "—") : "—"}</DetailProp>
           <DetailProp label="Validade">{profile.hasCnh ? formatProfileDate(profile.cnhExpiresAt) : "—"}</DetailProp>
           <DetailProp label="Rastreamento"><Chip tone={consent.tone}>{consent.label}</Chip></DetailProp>
-          <DetailProp label="Observações"><span style={profile.notes ? undefined : mutedStyle}>{profile.notes ?? "—"}</span></DetailProp>
+          <DetailProp label="Observações"><span className={profile.notes ? undefined : "pat-cell-muted"}>{profile.notes ?? "—"}</span></DetailProp>
         </div>
       </div>
       {canUpdate || canOpenStatement ? (

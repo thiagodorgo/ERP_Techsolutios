@@ -144,12 +144,6 @@
     "/cadastros/tipos-veiculo": [
       "estilo-local"
     ],
-    "/cadastros/cidades": [
-      "estilo-local"
-    ],
-    "/cadastros/pontos-interesse": [
-      "estilo-local"
-    ],
     "/cadastros/profissionais": [
       "estilo-local"
     ],
@@ -392,7 +386,7 @@
     "/approvals": 3,
     "/approvals/:approvalId": 5,
     "/cadastros/clientes": 3,
-    "/cadastros/viaturas": 5,
+    "/cadastros/viaturas": 4,
     "/cadastros/reboques": 1,
     "/cadastros/guincheiros": 1,
     "/cadastros/equipes": 11,
@@ -402,7 +396,7 @@
     "/cadastros/filiais": 14,
     "/cadastros/credenciais-autoridade": 3,
     "/cadastros/fornecedores": 7,
-    "/cadastros/tags": 9,
+    "/cadastros/tags": 8,
     "/cadastros/classificacoes-financeiras": 4,
     "/relatorios/entradas-saidas": 3,
     "/relatorios/remocoes": 3,
@@ -414,9 +408,7 @@
     "/cadastros/orgaos-unidades": 13,
     "/patios/unidades-autoridade": 13,
     "/cadastros/tipos-veiculo": 6,
-    "/cadastros/cidades": 1,
-    "/cadastros/pontos-interesse": 5,
-    "/cadastros/profissionais": 10,
+    "/cadastros/profissionais": 9,
     "/patios/patios": 6,
     "/patios/patios/:yardId": 227,
     "/patios/processos": 8,

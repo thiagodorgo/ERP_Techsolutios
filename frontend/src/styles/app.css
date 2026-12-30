@@ -4056,6 +4056,20 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.pat-form-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-12);
+}
+.pat-form-span { grid-column: 1 / -1; }
+.pat-form-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-8);
+  margin-top: var(--space-16);
+}
+.pat-ab-detail-label--section { margin-bottom: 6px; }
+.pat-tabular { font-variant-numeric: tabular-nums; }
 .pat-cell-muted { color: var(--tela-texto-4); }
 .pat-row-actions {
   display: flex;
