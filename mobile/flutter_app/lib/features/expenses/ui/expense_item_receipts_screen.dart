@@ -107,7 +107,7 @@ class _ExpenseItemReceiptsScreenState
     try {
       ImageProvider? photo;
       final reference = receipt.localReference;
-      if (reference != null) {
+      if (reference != null && receipt.mimeType.startsWith('image/')) {
         try {
           final bytes = await ref
               .read(evidenceBlobStoreProvider)

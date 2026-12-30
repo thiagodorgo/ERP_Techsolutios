@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/diagnostics/diagnostics_screen.dart';
+import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
@@ -285,13 +287,21 @@ void main() {
   testWidgets(
     'MB-4h: comprovante abre revisão e mantém o mesmo arquivo e fila',
     (tester) async {
+      final blobs = InMemoryEvidenceBlobStore();
+      final fotoRef = await blobs.save(
+        base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+        ),
+        contentType: 'image/png',
+      );
       final receipt = Receipt(
         localId: 'receipt-t1',
         tenantId: 'tenant-demo',
         reportLocalId: 'report-r1',
         itemLocalId: 'item-i1',
         fileName: 'nota_fiscal_widget.jpg',
-        mimeType: 'image/jpeg',
+        mimeType: 'image/png',
+        localReference: fotoRef,
         sizeBytes: 2048,
         captureSource: ReceiptCaptureSource.camera,
         uploadStatus: ReceiptUploadStatus.local,
@@ -357,6 +367,7 @@ void main() {
         key: ValueKey(podeRevisar),
         overrides: [
           expenseRepositoryProvider.overrideWithValue(repo),
+          evidenceBlobStoreProvider.overrideWithValue(blobs),
           bootstrapSessionProvider.overrideWith(
             (_) async => _session(podeAnexar: podeRevisar),
           ),
@@ -378,7 +389,9 @@ void main() {
       final filaAntes = await sync.load();
       await tester.tap(find.text('Revisar comprovante'));
       await tester.pumpAndSettle();
-      expect(find.byType(RevisarLeituraReciboTela), findsOneWidget);
+      final tela = find.byType(RevisarLeituraReciboTela);
+      expect(tela, findsOneWidget);
+      expect(tester.widget<RevisarLeituraReciboTela>(tela).foto, isA<MemoryImage>());
       for (final (key, value) in [
         ('valor', '84,90'),
         ('data', '29/12/2026'),
@@ -395,6 +408,7 @@ void main() {
       final salvo = repo.receiptsForItem('report-r1', 'item-i1').single;
       expect(salvo.localId, receipt.localId);
       expect(salvo.fileName, receipt.fileName);
+      expect(salvo.localReference, fotoRef);
       expect(salvo.uploadStatus, receipt.uploadStatus);
       expect(salvo.userReviewedFields, {
         'amount': '84,90',
