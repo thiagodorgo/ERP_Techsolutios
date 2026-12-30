@@ -7,9 +7,14 @@
 
 .financeiro-resumo__meses {
   display: flex;
-  flex-wrap: wrap;
   gap: var(--space-4);
   margin-top: var(--space-6);
+}
+
+/* Os seis meses ficam numa linha só, cada um embaixo da sua barra. */
+.financeiro-resumo__meses > .pat-os-tab {
+  min-width: 0;
+  padding-inline: 0;
 }
 
 .financeiro-lista-titulos,
