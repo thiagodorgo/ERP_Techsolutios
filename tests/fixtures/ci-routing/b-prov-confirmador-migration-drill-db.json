@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-prov-confirmador-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Consulta a coluna, os vínculos e o isolamento do pedido de troca de provedor depois das migrações."
+}
