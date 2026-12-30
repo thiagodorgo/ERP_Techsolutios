@@ -257,11 +257,11 @@ export class ApprovalService {
       tenantId: approval.tenantId,
       recipientUserId: approval.requestedByUserId,
       type: `approval.${approval.status}`,
-      title: approval.status === "approved" ? "Aprovacao registrada" : "Reprovacao registrada",
+      title: approval.status === "approved" ? "Aprovação registrada" : "Reprovação registrada",
       message:
         approval.status === "approved"
-          ? "A aprovacao operacional foi registrada."
-          : "A aprovacao operacional foi reprovada.",
+          ? "A aprovação operacional foi registrada."
+          : "A aprovação operacional foi reprovada.",
       severity: approval.status === "approved" ? "success" : "warning",
       sourceType: approval.entityType,
       sourceId: approval.entityId,

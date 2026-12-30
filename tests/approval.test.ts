@@ -97,6 +97,10 @@ test("approval service suporta OS, checklist e evidencia com decisao segura", as
       recipientUserId: requesterId,
     });
     assert.equal(notifications.length, 2);
+    assert.deepEqual(notifications.map(({ title, message }) => ({ title, message })).sort((a, b) => a.title.localeCompare(b.title)), [
+      { title: "Aprovação registrada", message: "A aprovação operacional foi registrada." },
+      { title: "Reprovação registrada", message: "A aprovação operacional foi reprovada." },
+    ]);
     assert.equal(notifications.every((notification) => notification.actionUrl === `/work-orders/${workOrder.workOrderId}`), true);
   } finally {
     resetApprovalRuntimeForTests();
