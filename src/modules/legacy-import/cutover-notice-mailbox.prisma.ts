@@ -100,22 +100,29 @@ function noticeStore(tx: Prisma.TransactionClient): CutoverNoticeMailboxStore {
   };
 }
 
+export function receivePrismaCutoverNotice(
+  tx: Prisma.TransactionClient, notice: Omit<CutoverNotice, "receivedAt">, now: Date,
+) {
+  return receiveCutoverNotice(noticeStore(tx), notice, now);
+}
+
 export function createPrismaCutoverNoticeMailbox(client: PrismaClient) {
   return {
     async receive(notice: Omit<CutoverNotice, "receivedAt">, now: Date) {
       const reason = cutoverNoticeRejection(notice);
       if (reason) return { status: "rejected" as const, reason };
       return withTenantRls(client, notice.tenantId, (tx) =>
-        receiveCutoverNotice(noticeStore(tx), notice, now),
+        receivePrismaCutoverNotice(tx, notice, now),
       { isolationLevel: "ReadCommitted" });
     },
     /** Aplique apenas efeitos internos usando o executor recebido. */
     async consume(
       tenantId: string,
       apply: (tx: Prisma.TransactionClient, notice: StoredCutoverNotice) => Promise<void>,
+      accepts?: (notice: StoredCutoverNotice) => boolean,
     ) {
       return withTenantRls(client, tenantId, (tx) =>
-        consumePendingCutoverNotices(noticeStore(tx), tenantId, (notice) => apply(tx, notice)),
+        consumePendingCutoverNotices(noticeStore(tx), tenantId, (notice) => apply(tx, notice), accepts),
       { isolationLevel: "ReadCommitted" });
     },
   };

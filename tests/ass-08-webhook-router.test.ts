@@ -43,6 +43,7 @@ function buildApp(deps: Partial<WebhookRouterDeps> & { resolveTarget: WebhookRou
     resolveTarget: deps.resolveTarget,
     events,
     limiter: deps.limiter ?? createWebhookRateLimiter(),
+    holdVerifiedNotice: deps.holdVerifiedNotice,
     enqueueReconcile: async (input) => void enqueued.push(input),
     clientIp: deps.clientIp ?? ((req: Request) => (req.headers["x-test-ip"] as string) ?? "ip-default"),
   });
@@ -70,6 +71,45 @@ async function withServer(app: express.Express, cb: (base: string) => Promise<vo
 function post(base: string, provider: string, body: string, headers: Record<string, string> = {}) {
   return fetch(`${base}/webhooks/billing/${provider}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
 }
+
+test("CA-2912-04 · assinatura refaz a retenção após erro da caixa, sem confirmar antes", async () => {
+  let attempts = 0;
+  const { app, harness } = buildApp({
+    resolveTarget: async () => okTarget,
+    async holdVerifiedNotice(event) {
+      assert.equal(event.signatureOk, true);
+      assert.equal(event.status, "received");
+      attempts += 1;
+      if (attempts === 1) throw new Error("mailbox_write_failed");
+      return true;
+    },
+  });
+  await withServer(app, async (base) => {
+    assert.equal((await post(base, "asaas", "{}")).status, 503);
+    assert.equal((await post(base, "asaas", "{}")).status, 200);
+  });
+  assert.equal(attempts, 2);
+  assert.equal(harness.events.all().length, 1);
+  assert.deepEqual(harness.enqueued, []);
+});
+
+test("CA-2912-04 · aviso sem organização fica recebido para conferência", async () => {
+  const { stageVerifiedBillingNotice } = await import("../src/modules/subscription-billing/webhooks/webhook-runtime.js");
+  const { reconcileWebhookEvent } = await import("../src/modules/subscription-billing/webhooks/reconcile.service.js");
+  const events = new InMemoryWebhookEventRepository();
+  const input = { provider: "asaas", externalEventId: "event_1" };
+  await events.insertIfAbsent({
+    ...input, bodyDigest: "a".repeat(64), signatureOk: true, externalReference: "unknown", externalResourceId: "charge_1",
+  }, new Date());
+  const result = await reconcileWebhookEvent({
+    events,
+    holdVerifiedNotice: (event) => stageVerifiedBillingNotice(event, async () => undefined, async () => {
+      throw new Error("mailbox_without_organization");
+    }),
+  } as Parameters<typeof reconcileWebhookEvent>[0], input);
+  assert.equal(result, "pending_reconciliation");
+  assert.equal((await events.find(input.provider, input.externalEventId))?.status, "received");
+});
 
 test("R-WH-1 canal desligado por env → o router passa adiante SEM ler o corpo e SEM o segredo; o app dá o 404 PADRÃO; 0 eventos (T-WH-1)", async () => {
   const { app, harness } = buildApp({ resolveTarget: async () => null });

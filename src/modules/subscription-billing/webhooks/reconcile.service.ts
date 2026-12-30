@@ -37,6 +37,7 @@ export type ReconcileDeps = {
   /** Resolve `patio:<intentId>` → vínculo interno (dono → intenção) no índice GLOBAL do pátio (sem RLS, por desenho). */
   readonly resolvePatioPort?: (payment: ResolvedImpoundPayment, provider: string) => Promise<PaymentProviderPort | undefined>;
   readonly resolveImpoundPaymentReference?: (ref: string) => Promise<ResolvedImpoundPayment | null>;
+  readonly holdVerifiedNotice?: (event: BillingWebhookEvent) => Promise<boolean>;
   readonly now?: () => Date;
 };
 
@@ -71,6 +72,7 @@ export function paymentPortForEvent(deps: Pick<ReconcileDeps, "ports" | "patioPo
 export async function reconcileWebhookEvent(deps: ReconcileDeps, input: { provider: string; externalEventId: string }): Promise<ReconcileOutcome> {
   const event = await deps.events.find(input.provider, input.externalEventId);
   if (!event) return "no_op";
+  if (await deps.holdVerifiedNotice?.(event)) return "pending_reconciliation";
   if (event.status !== "received") {
     if (event.status === "processed" && event.provider === PATIO_CHARGE_PROVIDER && event.externalReference?.startsWith("patio:") &&
         deps.impoundPayments?.reprojectTrustedImpoundPayment) {

@@ -25,9 +25,31 @@ test("F4c projeções globais fechadas e vínculos de T-F4C-04, T-F4C-05 e T-F4C
   const audits: unknown[] = [];
   const deliveries: Parameters<ProviderWebhookSink["deliver"]>[0][] = [];
   const recordedIds = new Set<string>();
+  const notices: Array<{ id: string; tenant_id: string; origin: string; external_id: string; kind: string; envelope_ref: string; received_at: Date; consumed_at: Date | null }> = [];
+  let mode: "OPEN" | "FROZEN_FOR_ROLLBACK" | undefined;
   let intentReads = 0;
   const tx = {
-    $executeRaw: async () => 1,
+    $executeRaw: async (query: TemplateStringsArray, ...values: [string, string, string, string, string, string, Date]) => {
+      if (query.join("").includes("INSERT INTO public.legacy_cutover_notices")) {
+        const [tenant_id, id, origin, external_id, kind, envelope_ref, received_at] = values;
+        notices.push({ id, tenant_id, origin, external_id, kind, envelope_ref, received_at, consumed_at: null });
+      }
+      return 1;
+    },
+    async $queryRaw(query: TemplateStringsArray, ...values: unknown[]) {
+      const sql = query.join(" ");
+      if (sql.includes("legacy_cutover_states")) {
+        return mode ? [{ operational_mode: mode, phase: "AFTER_OPEN", t0: "2027-01-01T00:00:00Z" }] : [];
+      }
+      if (sql.includes("UPDATE public.legacy_cutover_notices")) {
+        return notices.filter((notice) => !notice.consumed_at && (values[1] as string[]).includes(notice.id)).map((notice) => {
+          notice.consumed_at = new Date();
+          return { id: notice.id };
+        });
+      }
+      if (sql.includes("consumed_at IS NULL")) return notices.filter((notice) => !notice.consumed_at);
+      return notices.filter((notice) => notice.tenant_id === values[0] && notice.origin === values[1] && notice.external_id === values[2]);
+    },
     providerWebhookRoute: {
       findFirst: async ({ where }: { where: object }) => {
         assert.deepEqual(where, {
@@ -63,6 +85,12 @@ test("F4c projeções globais fechadas e vínculos de T-F4C-04, T-F4C-05 e T-F4C
         recordedIds.add(data.provider_event_id);
         events.push(data);
         return { count: 1 };
+      },
+      async findFirst({ where }: { where: { tenant_id: string; id: string; outcome: string } }) {
+        return events.find((raw) => {
+          const row = raw as typeof where;
+          return row.tenant_id === where.tenant_id && row.id === where.id && row.outcome === where.outcome;
+        }) ?? null;
       },
     },
     auditLog: { create: async ({ data }: { data: object }) => { audits.push(data); } },
@@ -131,5 +159,23 @@ test("F4c projeções globais fechadas e vínculos de T-F4C-04, T-F4C-05 e T-F4C
     });
     assert.equal(audits.length, auditCount);
     assert.equal(deliveries.length, 1);
+  });
+  await t.test("CA-2912-04 · guarda pagamento fechado e aplica só uma vez após reabrir", async () => {
+    ref.tenant_id = tenantId;
+    mode = "FROZEN_FOR_ROLLBACK";
+    const before = deliveries.length;
+    await send("evt_Stored");
+    assert.equal(deliveries.length, before);
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0]?.consumed_at, null);
+    await send("evt_Stored");
+    assert.equal(notices.length, 1);
+    mode = "OPEN";
+    await send("evt_Stored");
+    assert.equal(deliveries.length, before + 1);
+    assert.equal(deliveries.at(-1)?.providerEventId, "evt_Stored");
+    assert.ok(notices[0]?.consumed_at);
+    await send("evt_Stored");
+    assert.equal(deliveries.length, before + 1);
   });
 });

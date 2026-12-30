@@ -19,7 +19,7 @@ import { isIP } from "node:net";
 import express, { type NextFunction, type Request, type Response, type Router } from "express";
 
 import type { WebhookEventRepository } from "./webhook-events.repository.js";
-import { stripeRecoveryReplayMatches } from "./webhook-events.types.js";
+import { stripeRecoveryReplayMatches, type BillingWebhookEvent } from "./webhook-events.types.js";
 import type { WebhookRateLimiter } from "./webhook.rate-limit.js";
 
 /** O corpo 404 PADRÃO da casa (o handler final de `/api/v1` em `src/app.ts`). O router NÃO o emite: com a decisão negativa ele
@@ -72,6 +72,7 @@ export type WebhookRouterDeps = {
   resolveTarget(provider: string): Promise<WebhookTarget | null>;
   readonly events: WebhookEventRepository;
   readonly limiter: WebhookRateLimiter;
+  holdVerifiedNotice?(event: BillingWebhookEvent): Promise<boolean>;
   /** Enfileira `billing.reconcile-webhook` (F13 liga na fila real; o teste injeta um coletor). */
   enqueueReconcile(input: { provider: string; externalEventId: string }): Promise<void>;
   readonly now?: () => Date;
@@ -209,11 +210,17 @@ export function createSubscriptionBillingWebhookRouter(deps: WebhookRouterDeps):
           res.status(409).json({ error: { code: "event_conflict" } });
           return;
         }
+        // O envelope global pode ter sido gravado antes de uma falha da caixa.
+        if (inserted.event.status === "received") await deps.holdVerifiedNotice?.(inserted.event);
         res.status(200).json({});
         return;
       }
 
       // (6) enfileira o reconcile (o corpo NÃO decide — a baixa vem da reconsulta no job). 200 rápido.
+      if (await deps.holdVerifiedNotice?.(inserted.event)) {
+        res.status(200).json({});
+        return;
+      }
       await deps.enqueueReconcile({ provider, externalEventId });
       res.status(200).json({});
     } catch {

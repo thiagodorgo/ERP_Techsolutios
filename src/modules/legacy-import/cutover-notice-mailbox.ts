@@ -97,10 +97,11 @@ export async function consumePendingCutoverNotices(
   store: CutoverNoticeMailboxStore,
   tenantId: string,
   apply: (notice: StoredCutoverNotice) => Promise<void>,
+  accepts: (notice: StoredCutoverNotice) => boolean = () => true,
 ): Promise<CutoverNoticeConsumeResult> {
   const mode = await store.readMode(tenantId, "exclusive");
   if (mode !== "OPEN") return { status: "blocked", mode };
-  const pending = await store.listPending(tenantId);
+  const pending = (await store.listPending(tenantId)).filter(accepts);
   if (pending.length === 0) return { status: "consumed", notices: [] };
   for (const notice of pending) await apply(notice);
   const marked = await store.markConsumed(tenantId, pending.map((entry) => entry.id));
