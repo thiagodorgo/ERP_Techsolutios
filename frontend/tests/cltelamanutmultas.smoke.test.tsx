@@ -537,3 +537,15 @@ test("T-MULTA-TOTAIS-SERVIDOR o cartão não soma a janela nem arredonda o decim
   assert.equal(tela.cardValue(DUE), "85");
  } finally { await tela.fechar(); }
 });
+
+
+test("T-MULTA-RESUMO-QUEDA mantém resumo na queda do mesmo recorte e o apaga na recusa", async()=>{
+ const tela=await montar("fines");
+ try {
+  const before=tela.cardValue("Valor total");
+  await tela.segundoPlano("fail");
+  assert.equal(tela.cardValue("Valor total"),before);
+  await tela.segundoPlano("refused");
+  assert.equal(tela.card("Valor total"),undefined);
+ } finally {await tela.fechar();}
+});

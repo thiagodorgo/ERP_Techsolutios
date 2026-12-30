@@ -1350,6 +1350,8 @@ Fontes: `customers/`, `vehicles/`, `suppliers/`, `service-catalog/`, `price-tabl
 
 ### 3.9 Frota
 
+A lista de multas devolve também `summary={count,totalValor,dueSoonCount,byStatus,byAgency}` sobre o conjunto filtrado antes de `limit`/`offset`. `totalValor` e os valores por órgão são textos decimais de duas casas, somados no servidor. A tela envia busca, viatura e ativo/inativo para esse recorte; os controles locais da janela não recalculam o resumo. A leitura Prisma mantém itens e resumo na mesma visão transacional.
+
 `GET /fines` aceita `search` também por placa da viatura, modelo, nome do condutor (`User`) e nome do profissional responsável. A organização do ator restringe cada relação e a consulta de nomes; o mesmo predicado é aplicado a itens e `pagination.total` antes de `limit`/`offset`. A busca da barra lateral usa esse contrato e mantém `q` no endereço ao abrir a linha. Nenhuma permissão nova.
 
 Conferência de despesas antigas de frota (B-FROTA-INTERLIGADA).

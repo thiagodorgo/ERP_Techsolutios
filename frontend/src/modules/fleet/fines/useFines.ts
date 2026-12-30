@@ -40,7 +40,11 @@ export function useFines(filters: FinesFilters) {
     const nextData = await listFinesFromApi(context, filters);
     // A recusa vale até uma leitura boa: a queda que vier depois dela não devolve a lista antiga à tela.
     if (current !== sequence.current) return;
-    setLoaded((previous) => ({ key, data: nextData.source === "fallback" && previous?.key === key && previous.data.refused ? { ...nextData, refused: true } : nextData }));
+    setLoaded((previous) => {
+      if (nextData.source !== "fallback" || previous?.key !== key) return { key, data: nextData };
+      if (previous.data.refused || nextData.refused) return { key, data: { ...nextData, refused: true } };
+      return { key, data: { ...nextData, summary: previous.data.summary } };
+    });
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
     setLoading(false);
     setIsRefreshing(false);
