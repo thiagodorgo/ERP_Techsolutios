@@ -59,9 +59,18 @@ function ProcessYardExitInspection({ context, processId, runs, read, denied, err
     }
   }
 
+  const canAct = read && !refused && !readingFailed;
+  const actionButton = canAct && action.kind === "start" ? (
+    <Button type="button" size="sm" disabled={startState === "pending"} onClick={() => void start()}>
+      {startState === "pending" ? "Abrindo…" : "Iniciar vistoria de saída"}
+    </Button>
+  ) : canAct && action.kind === "open" ? (
+    <Link className="ui-button ui-button--secondary ui-button--sm" to={checklistRunViewPath(action.runId)}>Abrir vistoria de saída</Link>
+  ) : null;
+
   return (
     <>
-      <Card title="Vistoria de saída">
+      <Card title="Vistoria de saída" action={actionButton}>
         {refused ? (
           <StatePanel tone="forbidden" embedded title="Acesso não permitido" detail="Seu perfil não pode acessar a vistoria de saída deste processo." />
         ) : readingFailed ? (
@@ -69,21 +78,14 @@ function ProcessYardExitInspection({ context, processId, runs, read, denied, err
         ) : !read ? (
           <div role="status" aria-label="Carregando a vistoria de saída"><Skeleton lines={2} /></div>
         ) : action.kind === "open" || action.kind === "summary" ? (
-          <div className="page-stack">
-            <p>{getChecklistRunStatusLabel(action.status)}</p>
-            {action.kind === "open" ? <Link className="ui-button ui-button--secondary ui-button--sm" to={checklistRunViewPath(action.runId)}>Abrir vistoria de saída</Link> : null}
-          </div>
+          <p>{getChecklistRunStatusLabel(action.status)}</p>
         ) : (
           <StatePanel
             tone={startState === "error" ? "error" : "empty"}
             embedded
             title={startState === "error" ? "Não foi possível iniciar a vistoria" : "Ainda sem vistoria de saída"}
             detail={startState === "error" ? "Atualize a vistoria antes de tentar novamente." : null}
-            actions={action.kind === "start" ? (
-              <Button type="button" size="sm" disabled={startState === "pending"} onClick={() => void start()}>
-                {startState === "pending" ? "Abrindo…" : "Iniciar vistoria de saída"}
-              </Button>
-            ) : undefined}
+
           />
         )}
       </Card>
