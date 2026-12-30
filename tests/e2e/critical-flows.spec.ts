@@ -137,6 +137,7 @@ test("T-J4-08: baixa agrupada, cheque, caixa e extrato preservam a jornada do Fi
   });
 
   await page.goto("/finance");
+  await page.locator("summary", { hasText: "Mais ações" }).click();
   await expect(page.getByRole("group", { name: "Atalhos do Financeiro" })).toBeVisible();
   const token = await page.evaluate((key) => {
     const stored = localStorage.getItem(key);
@@ -155,6 +156,7 @@ test("T-J4-08: baixa agrupada, cheque, caixa e extrato preservam a jornada do Fi
 
   const batch = await test.step("Registra uma parcela em dinheiro e Pix e a outra em cheque", async () => {
     await page.reload();
+    await page.locator("summary", { hasText: "Mais ações" }).click();
     await page.getByRole("group", { name: "Atalhos do Financeiro" }).getByRole("button", { name: "Baixa agrupada" }).click();
     const modal = page.getByRole("dialog", { name: "Baixa agrupada" });
     await modal.getByRole("combobox", { name: /^Pátio/ }).selectOption(yard.id);
@@ -375,11 +377,12 @@ test("Despachos AO VIVO lista o que a API devolve, mostra indicadores, oferece N
   await expect(page.getByText("Nenhum despacho encontrado", { exact: true })).toHaveCount(total === 0 ? 1 : 0);
   await expect(page.getByRole("button", { name: "Novo despacho", exact: true })).toBeVisible();
 
-  const search = page.getByPlaceholder("Buscar por OS, código ou operador");
-  await search.fill("e2e-busca-sem-correspondencia");
+  // A busca da lista fica na barra lateral: o termo escolhido ali filtra os despachos.
+  await searchInSidebar(page, "e2e-busca-sem-correspondencia");
+  await page.getByRole("option", { name: "Buscar “e2e-busca-sem-correspondencia” em Despachos" }).click();
   await expect(rows).toHaveCount(0);
   await expect(page.getByText("Nenhum despacho encontrado", { exact: true })).toBeVisible();
-  await search.fill("");
+  await page.getByRole("button", { name: "Limpar busca", exact: true }).click();
   await expect(rows).toHaveCount(total);
 });
 
@@ -415,10 +418,16 @@ test("E1 — lista honesta: o que a tela mostra é o que a API devolveu", async 
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.locator('[data-state="error"]')).toHaveCount(0);
 
-  // Busca real (aria-label da toolbar): filtra a lista carregada; nada é inventado para preencher o vazio.
-  const search = page.getByRole("searchbox", { name: /Buscar/ });
-  await search.fill(codes[0]);
-  await expect(rows.first()).toContainText(codes[0]);
+  // Busca real, na barra lateral: acha a OS pelo código e abre a janela dela; ao fechar, o resumo fica aberto na lista.
+  await searchInSidebar(page, codes[0]);
+  await page.getByRole("option", { name: new RegExp(`^${codes[0]}\\b`) }).first().click();
+  const orderWindow = page.getByRole("dialog", { name: "Ordem de serviço" });
+  await expect(orderWindow.getByText(codes[0]).first()).toBeVisible();
+  await orderWindow.getByRole("button", { name: "Fechar", exact: true }).click();
+  await expect(orderWindow).toHaveCount(0);
+  const expandedRow = page.locator('tbody tr[data-row-key][aria-expanded="true"]');
+  await expect(expandedRow).toHaveCount(1);
+  await expect(expandedRow).toContainText(codes[0]);
 });
 
 test("E2 — create recusado preserva o digitado e não navega; aceito navega para a OS real", async ({ page }) => {
@@ -499,6 +508,11 @@ test("E3 — detalhe inexistente e detalhe com erro são estados, não dados", a
   await expect(page.locator('[data-state="error"]')).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "Seções da ordem de serviço" })).toBeVisible();
 });
+
+async function searchInSidebar(page: Page, term: string): Promise<void> {
+  await page.getByRole("button", { name: "Buscar ou ir para…" }).click();
+  await page.getByRole("combobox", { name: "Buscar destino" }).fill(term);
+}
 
 async function dispatchCountOf(response: { json(): Promise<unknown> }): Promise<number> {
   const body = (await response.json()) as unknown[] | { items?: unknown[]; data?: unknown[] | { items?: unknown[] } };

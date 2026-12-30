@@ -1,12 +1,13 @@
 import { CheckCircle2, Map as MapIcon, MapPin, Pencil, Plus, WifiOff } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
-import { Button, Card, SearchBar, Skeleton } from "../../../../components/ui";
+import { Button, Card, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -32,7 +33,6 @@ type Filter = CardFilter | `uf:${string}`;
 const NO_UF = "Sem UF";
 
 const ufOf = (city: CityItem) => city.uf ?? NO_UF;
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
 
 // A dense-list exige o vocabulário {search, isActive}; a tela de cidades não tem situação
 // (todas as linhas listadas são atendidas), então o filtro de tipo é fixo em "all".
@@ -166,7 +166,7 @@ function CitiesView() {
       sortable: true,
       tabular: true,
       sortValue: (city) => city.uf ?? "",
-      render: (city) => (city.uf ? city.uf : <span style={mutedStyle}>—</span>),
+      render: (city) => (city.uf ? city.uf : <span className="pat-cell-muted">—</span>),
     },
     {
       key: "code",
@@ -188,6 +188,18 @@ function CitiesView() {
   ];
 
   const dense = useDenseList<CityItem>({ items: baseItems, columns, filter: filterCitiesForList, defaultSort: { key: "name", dir: "asc" } });
+
+  // A busca da sidebar usa a mesma janela, ordenação e filtros da lista; a escolha abre o detalhe.
+  const { firstSearchPage, setSearch } = dense;
+  const findInSidebar = useCallback((search: string) => firstSearchPage(search).map((item) => ({
+    id: item.id,
+    label: item.name,
+    open: () => {
+      setSearch(search);
+      setExpandedId(item.id);
+    },
+  })), [firstSearchPage, setSearch]);
+  usePaletteSource(canRead && source === "api" && !loading ? findInSidebar : null);
 
   function toggleFilter(next: Filter) {
     setFilter((current) => (current === next ? null : next));
@@ -216,7 +228,6 @@ function CitiesView() {
     <section className="page-stack work-orders-page">
       {header(
         <>
-          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, UF ou código…" />
           {canManage ? (
             <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
               <Plus size={15} aria-hidden /> Nova cidade
@@ -234,7 +245,7 @@ function CitiesView() {
         <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} />
       ) : null}
 
-      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--auto" aria-busy={loading || undefined}>
         <KpiStatCard icon={MapPin} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={count("cities")} label="Cidades" hint={windowNote} pressed={filter === "cities"} onClick={() => toggleFilter("cities")} />
         <KpiStatCard icon={MapIcon} iconBg="var(--ps-superficie-2)" iconColor="var(--text-secondary)" value={ufCount} label="Estados" hint={total > rows.length ? "lista parcial" : "atendidos, no gráfico"} pressed={Boolean(filter?.startsWith("uf:"))} onClick={showUfChart} />
         <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={count("attended") === "—" ? "—" : total} label="Atendidas" pressed={filter === "attended"} onClick={() => toggleFilter("attended")} />
@@ -242,7 +253,7 @@ function CitiesView() {
 
       {rows.length > 0 ? (
         <div ref={chartRef} tabIndex={-1} data-testid="cidades-por-uf">
-        <Card title="Atendidas por UF" action={windowNote ? <span style={mutedStyle}>{windowNote}</span> : undefined}>
+        <Card title="Atendidas por UF" action={windowNote ? <span className="pat-cell-muted">{windowNote}</span> : undefined}>
           <ProportionBars
             ariaLabel="Atendidas por UF"
             pressedKey={filter?.startsWith("uf:") ? filter.slice(3) : null}
@@ -261,7 +272,7 @@ function CitiesView() {
       ) : unavailable && !loading ? (
         <StatePanel tone="error" title="Não foi possível carregar as cidades" detail={error ?? "Tente de novo em instantes."} actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />} />
       ) : (
-        <Card title="Cidades atendidas" action={<span style={mutedStyle}>{dense.total} registro(s){windowNote ? ` · ${windowNote} de ${total}` : ""}</span>}>
+        <Card title="Cidades atendidas" action={<span className="pat-cell-muted">{dense.total} registro(s){windowNote ? ` · ${windowNote} de ${total}` : ""}</span>}>
           {loading && rows.length === 0 ? <Skeleton lines={5} /> : null}
 
           {!loading && dense.total === 0 ? (

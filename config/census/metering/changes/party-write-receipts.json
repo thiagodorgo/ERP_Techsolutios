@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "party-write-receipts",
+  "reason": "fc5f62e97 cria recibos duraveis de idempotencia das escritas de partes (party_write_receipts) com RLS forcado por tenant; segue o mesmo recorte por organizacao dos recibos de pre-entrada de guincho ja censurados.",
+  "decisionRef": "R-MED-9; precedente b-leg-m10-03-tow-intake-receipts",
+  "operations": [
+    { "kind": "include", "table": "party_write_receipts" }
+  ]
+}

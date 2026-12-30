@@ -7,7 +7,7 @@ export function shouldContinuePaymentPolling(attemptsMade: number, stopped: bool
   return !stopped && attemptsMade < PAYMENT_POLL_MAX_ATTEMPTS;
 }
 
-export const PAYMENT_METHOD_NAMES: Readonly<Record<PaymentMethod, string>> = { pix: "Pix", credit_card: "Cartão" };
+export const PAYMENT_METHOD_NAMES: Readonly<Record<PaymentMethod, string>> = { pix: "Pix", credit_card: "Cartão à vista" };
 
 export const PAYMENT_ANNOUNCEMENT = { ariaLive: "polite" as const };
 

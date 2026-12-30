@@ -131,7 +131,8 @@ async function createMoneyFixture(t: TestContext) {
     changeRow("above-binary-precision", { ct_valor: "90071992547409,93" }),
     row("no-author-proof", "R", true),
   ];
-  rows.patio_split = [{ sourceKey: "split-arquivado", row: { ps_nome_pessoa: "Referência sintética do split" } }];
+  // ps_nome_pessoa é "sempre vazia" no inventário: preenchida, vira espera e não representa um split válido.
+  rows.patio_split = [{ sourceKey: "split-arquivado", row: { ps_nome_pessoa: null } }];
   const input = {
     ...inputBase, sourceSnapshot: "primeiro",
     m04Projection: {
@@ -308,7 +309,7 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
   await t.test("T-22/T-31: conta encerrada e split antigo ficam no acervo sem efeito no financeiro", async () => {
     for (const [table, sourceKey, original] of [
       ["contas", "historical", { ct_valor: "125,12" }],
-      ["patio_split", "split-arquivado", { ps_nome_pessoa: "Referência sintética do split" }],
+      ["patio_split", "split-arquivado", {}],
     ] as const) {
       const sourceTable = `m04fin__${table}`;
       const links = await admin.legacyRecordMap.findMany({
@@ -327,6 +328,7 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
       for (const [field, expected] of Object.entries(original)) {
         assert.equal((record.payload as Record<string, unknown>)[field], expected, field);
       }
+      if (table === "patio_split") assert.deepEqual(record.payload, {}, "coluna estrutural não entra na prova");
     }
     // Contagens da organização inteira também detectam efeitos sem mapa de origem.
     assert.deepEqual([launches.length, titles.length, entries.length], [3, 3, 2]);
@@ -664,8 +666,8 @@ test("T-24/T-25 par Pátio/Gestor disputa o claim real e repete entre operadores
       undefined, undefined, undefined, undefined, undefined, prove)).run({
       ...input, sourceSnapshot,
       m04Projection: {
-        ...input.m04Projection, rows: { ...rows, contas: [], conta_corrente: items },
-        manifest: { ...input.m04Projection.manifest, contas: 0, conta_corrente: items.length },
+        ...input.m04Projection, rows: { ...rows, contas: [], conta_corrente: items, patio_split: [] },
+        manifest: { ...input.m04Projection.manifest, contas: 0, conta_corrente: items.length, patio_split: 0 },
       },
     }, actor(userId));
   assert.ok(roleUrl);
@@ -826,7 +828,7 @@ test("T-24/T-25 par Pátio/Gestor disputa o claim real e repete entre operadores
   ]);
   for (const [index, result] of concurrent.entries()) {
     if (result.status === "rejected") {
-      assert.match(String(result.reason), /lease|already_running|in_progress/i);
+      assert.match(String(result.reason), /lease|already_running|in_progress|LegacyImportInProgressError/i);
     }
     const batch = result.status === "fulfilled" ? result.value : index === 0
       ? await runPair(clientA, operator.id, accountRows, "par-a")

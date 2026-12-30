@@ -1,6 +1,8 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { summarizeFines } from "./fine.summary.js";
 import { withTenantRls } from "../../database/rls.js";
+import { vehicleReachFilter } from "../vehicles/vehicle-reach.js";
 import type {
   CreateFineInput,
   Fine,
@@ -55,8 +57,14 @@ export class PrismaFineRepository implements FineRepository {
   }
 
   async list(input: ListFinesInput): Promise<ListFinesResult> {
-    const where = buildWhere(input);
-    const [items, total] = await Promise.all([
+    // driver_id é um User sem relação Prisma. Resolva os IDs na organização antes de paginar multas.
+    const drivers = input.search ? await this.client.user.findMany({
+      where: { tenant_id: input.tenantId, name: { contains: input.search, mode: "insensitive" } },
+      select: { id: true },
+    }) : [];
+    // Itens, contagem e totais saem do mesmo alcance da pessoa.
+    const where = await this.visibleWhere(input.tenantId, input.visibleTo, buildWhere(input, drivers.map((driver) => driver.id)));
+    const [items, total, summaryRows] = await Promise.all([
       this.client.fine.findMany({
         where,
         orderBy: [{ created_at: "desc" }],
@@ -64,25 +72,30 @@ export class PrismaFineRepository implements FineRepository {
         skip: input.offset,
       }),
       this.client.fine.count({ where }),
+      this.client.fine.findMany({ where, select: {valor: true, status: true, orgao: true, prazo_recurso: true, prazo_pagamento: true} }),
     ]);
 
     return {
       items: items.map(mapFineRecord),
+      summary: summarizeFines(summaryRows),
       total,
       limit: input.limit,
       offset: input.offset,
     };
   }
 
-  async findById(tenantId: string, fineId: string): Promise<Fine | undefined> {
+  async findById(tenantId: string, fineId: string, visibleTo?: string): Promise<Fine | undefined> {
     const fine = await this.client.fine.findFirst({
-      where: {
-        tenant_id: tenantId,
-        id: fineId,
-      },
+      where: await this.visibleWhere(tenantId, visibleTo, { tenant_id: tenantId, id: fineId }),
     });
 
     return fine ? mapFineRecord(fine) : undefined;
+  }
+
+  // `AND`: a busca já traz o seu próprio `OR`.
+  private async visibleWhere(tenantId: string, visibleTo: string | undefined, where: Prisma.FineWhereInput): Promise<Prisma.FineWhereInput> {
+    const reach = await vehicleReachFilter(this.client, tenantId, visibleTo);
+    return reach ? { AND: [where, reach] } : where;
   }
 
   async update(input: UpdateFineInput): Promise<Fine | undefined> {
@@ -123,9 +136,9 @@ export class PrismaFineRepository implements FineRepository {
     }
   }
 
-  async listDue(tenantId: string, now: Date, until: Date): Promise<Fine[]> {
+  async listDue(tenantId: string, now: Date, until: Date, visibleTo?: string): Promise<Fine[]> {
     const items = await this.client.fine.findMany({
-      where: {
+      where: await this.visibleWhere(tenantId, visibleTo, {
         tenant_id: tenantId,
         is_active: true,
         status: { notIn: [...FINE_FINAL_NOTIFICATION_STATUSES] },
@@ -133,7 +146,7 @@ export class PrismaFineRepository implements FineRepository {
           { prazo_recurso: { gte: now, lte: until } },
           { prazo_pagamento: { gte: now, lte: until } },
         ],
-      },
+      }),
       orderBy: [{ prazo_pagamento: "asc" }, { prazo_recurso: "asc" }, { created_at: "asc" }],
     });
 
@@ -149,19 +162,19 @@ export class RlsPrismaFineRepository implements FineRepository {
   }
 
   list(input: ListFinesInput): Promise<ListFinesResult> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFineRepository(tx).list(input));
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFineRepository(tx).list(input), { isolationLevel: "RepeatableRead" });
   }
 
-  findById(tenantId: string, fineId: string): Promise<Fine | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFineRepository(tx).findById(tenantId, fineId));
+  findById(tenantId: string, fineId: string, visibleTo?: string): Promise<Fine | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFineRepository(tx).findById(tenantId, fineId, visibleTo));
   }
 
   update(input: UpdateFineInput): Promise<Fine | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFineRepository(tx).update(input));
   }
 
-  listDue(tenantId: string, now: Date, until: Date): Promise<Fine[]> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFineRepository(tx).listDue(tenantId, now, until));
+  listDue(tenantId: string, now: Date, until: Date, visibleTo?: string): Promise<Fine[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFineRepository(tx).listDue(tenantId, now, until, visibleTo));
   }
 }
 
@@ -171,7 +184,7 @@ export async function createPrismaFineRepository(): Promise<RlsPrismaFineReposit
   return new RlsPrismaFineRepository(prisma);
 }
 
-function buildWhere(input: ListFinesInput): Prisma.FineWhereInput {
+function buildWhere(input: ListFinesInput, driverIds: readonly string[] = []): Prisma.FineWhereInput {
   const prazoFilters: Prisma.FineWhereInput[] = [];
   if (input.prazoFrom) {
     prazoFilters.push({
@@ -203,6 +216,11 @@ function buildWhere(input: ListFinesInput): Prisma.FineWhereInput {
             { numero_auto: { contains: input.search, mode: "insensitive" } },
             { orgao: { contains: input.search, mode: "insensitive" } },
             { descricao: { contains: input.search, mode: "insensitive" } },
+            { status: { contains: input.search, mode: "insensitive" } },
+            ...(input.search.replace(/[\s-]/g, "") ? [{ vehicle: { is: { tenant_id: input.tenantId, plate: { contains: input.search.replace(/[\s-]/g, ""), mode: "insensitive" as const } } } }] : []),
+            { vehicle: { is: { tenant_id: input.tenantId, model: { contains: input.search, mode: "insensitive" } } } },
+            { driver_id: { in: [...driverIds] } },
+            { responsible_operator: { is: { tenant_id: input.tenantId, full_name: { contains: input.search, mode: "insensitive" } } } },
           ],
         }
       : {}),

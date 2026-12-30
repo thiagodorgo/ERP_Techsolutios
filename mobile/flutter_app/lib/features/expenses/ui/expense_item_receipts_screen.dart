@@ -53,19 +53,11 @@ class _ExpenseItemReceiptsScreenState
       session != null &&
       report.tenantId == session.activeTenant.tenantId &&
       report.employeeId == session.user.userId &&
-      _editavel(report.status) &&
+      report.status.isEditable &&
       const PermissionResolver().has(
         session.permissions,
         'expense_receipt:attach',
       );
-
-  bool _editavel(ExpenseReportStatus status) => switch (status) {
-    ExpenseReportStatus.draft ||
-    ExpenseReportStatus.syncPending ||
-    ExpenseReportStatus.readyToSubmit ||
-    ExpenseReportStatus.returned => true,
-    _ => false,
-  };
 
   bool _podeEditarNesteItem(
     LocalExpenseRepository repository,

@@ -136,6 +136,7 @@ export class FineService {
 
     const input: ListFinesInput = {
       tenantId: actor.tenantId,
+      visibleTo: actor.userId,
       vehicleId: parseOptionalUuid(query.vehicle_id ?? query.vehicleId, "vehicleId"),
       driverId: parseOptionalUserId(query.driver_id ?? query.driverId, "driverId"),
       status: parseOptionalFineStatus(query.status),
@@ -396,7 +397,7 @@ export class FineService {
   }
 
   private async getEntity(actor: FineActorContext, fineId: string, repository = this.repository): Promise<Fine> {
-    const fine = await repository.findById(actor.tenantId, parseRequiredUuid(fineId, "fineId"));
+    const fine = await repository.findById(actor.tenantId, parseRequiredUuid(fineId, "fineId"), actor.userId);
 
     if (!fine) {
       throw new FineError(404, "FINE_NOT_FOUND", "not_found", "Fine was not found.");
@@ -630,7 +631,7 @@ function createDefaultReferenceResolvers(coreService: ICoreSaasService): FineRef
     resolveVehicle: async (actor, id) => {
       try {
         const service = await createDefaultVehicleService();
-        await service.get(actor, id);
+        await service.getVisible(actor, id);
 
         return true;
       } catch {

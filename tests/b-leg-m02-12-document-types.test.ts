@@ -155,6 +155,17 @@ test("termos M08 não podem ser emitidos pelo POST genérico sem impressão", as
   assert.equal(f.repo.countPrintsForTests(), 0);
 });
 
+// A fatia 12c só nasce com o ato formal da B-LEG-M02-11. Até lá nenhum destes termos sai, nem com o texto vindo de quem pede.
+test("T-12C: regularização, reparo e liberação condicionada recusam a emissão enquanto não há ato formal", async () => {
+  const f = await fixture();
+  for (const documentType of ["REGULARIZATION_TERM", "REPAIR_AUTHORIZATION", "CONDITIONAL_RELEASE_TERM"]) {
+    assert.equal(isImpoundDocumentType(documentType), false, "a rota de emitir e imprimir recusa por esta lista");
+    await assert.rejects(f.service.createDocument(f.actor, f.id, { documentType, title: "Injetado", payload: { value: "cliente" } }), (error: any) => error.statusCode === 400);
+  }
+  assert.equal(f.repo.countDocumentVersionsForTests(), 0);
+  assert.equal(f.repo.countPrintsForTests(), 0);
+});
+
 test("outro tenant não emite nem reimprime os termos do processo", async () => {
   const f = await fixture();
   const emitted = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "DRIVER_TERM", {});
@@ -433,7 +444,7 @@ test("T-12B-09: nova vistoria de saída não muda o retrato da primeira emissão
     "Origem", "Motorista", "Data", "Hora", "Plataforma", "Condutor", "Tipo", "Contato", "Ano",
     "Cor", "Marca", "Modelo", "Chassi", "Km", "DRV", "Placa", "Renavam", "Destino", "Motivo",
   ]);
-  assert.equal(print.inspection.title, "Dados do Vistoria");
+  assert.equal(print.inspection.title, "Dados da Vistoria"); // norma culta: o molde velho trazia "Dados do Vistoria"
   assert.equal(print.inspection.fields[0]?.value, "A");
   // Dossiê legado, gerarpdfVistSaida, sequência e coordenadas de rótulo e valor.
   assert.deepEqual(print.inspection.fields.map(({ label, x, y, valueX }) => [label, x, y, valueX]), [

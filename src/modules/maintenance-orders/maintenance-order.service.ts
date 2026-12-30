@@ -199,6 +199,7 @@ export class MaintenanceOrderService {
   async list(actor: MaintenanceOrderActorContext, query: RawRecord): Promise<ListMaintenanceOrdersResult> {
     const input: ListMaintenanceOrdersInput = {
       tenantId: actor.tenantId,
+      visibleTo: actor.userId,
       vehicleId: parseOptionalUuid(query.vehicle_id ?? query.vehicleId, "vehicleId"),
       type: parseOptionalMaintenanceType(query.type),
       status: parseOptionalMaintenanceStatus(query.status),
@@ -871,7 +872,7 @@ export class MaintenanceOrderService {
   }
 
   private async getEntity(actor: MaintenanceOrderActorContext, maintenanceOrderId: string, repo = this.repository): Promise<MaintenanceOrder> {
-    const order = await repo.findById(actor.tenantId, parseRequiredUuid(maintenanceOrderId, "maintenanceOrderId"));
+    const order = await repo.findById(actor.tenantId, parseRequiredUuid(maintenanceOrderId, "maintenanceOrderId"), actor.userId);
 
     if (!order) {
       throw new MaintenanceOrderError(404, "MAINTENANCE_ORDER_NOT_FOUND", "not_found", "Maintenance order was not found.");
@@ -1203,10 +1204,11 @@ function createDefaultReferenceResolvers(): MaintenanceOrderReferenceResolvers {
       const { createDefaultSupplierService } = await import("../suppliers/supplier.service.js");
       return createDefaultSupplierService();
     }),
+    // Abrir manutenção tira a viatura de uso e a sugestão mostra a quilometragem dela: só no alcance da pessoa.
     resolveVehicle: async (actor, id) => {
       try {
         const service = await createDefaultVehicleService();
-        await service.get(actor, id);
+        await service.getVisible(actor, id);
 
         return true;
       } catch {

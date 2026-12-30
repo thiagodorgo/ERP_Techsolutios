@@ -8,6 +8,7 @@ import { CHANNEL_OPTIONS, issueTimestamp, todayBusinessDay } from "../notificati
 import { fetchRecipientOptions, issueNotification, notifyPresentation, waiveNotification } from "../notifications.service";
 import type { NotificationChannel, NotificationKind, NotificationsApiContext, RecipientOption } from "../notifications.types";
 import { NotificacaoProprietarioPrint } from "./NotificacaoProprietarioDocument";
+import { newActionId } from "../../../../lib/action-id";
 
 // B-LEG-M01-08 — registrar a emissão ou a dispensa de uma notificação DEVIDA (impound:notify; o backend recusa quem não
 // tem). A dispensa exige o fundamento escrito.
@@ -40,10 +41,6 @@ function errorText(error: unknown): string {
     return error.safeMessage;
   }
   return "Não foi possível registrar agora. Tente de novo.";
-}
-
-function newActionId(): string {
-  return globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
 type NotificationActionsProps = {

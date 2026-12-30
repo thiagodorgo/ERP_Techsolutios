@@ -87,6 +87,15 @@ test("sem o resumo de custódia não desenha gráfico nem número inventado (D-0
   assert.doesNotMatch(html, new RegExp(TENANT_ID));
 });
 
+test("a lista de pátios vazia usa o painel de estado dentro da tabela", async () => {
+  const html = await renderPatiosWith(null);
+  const table = /<table\b[^>]*class="pat-ab-table"[^>]*>[\s\S]*?<\/table>/.exec(html)?.[0];
+  assert.ok(table, "a tabela de pátios deve estar montada");
+  assert.match(table, /data-state="empty"[\s\S]*?Nenhum pátio encontrado/);
+  assert.match(table, /Cadastre o primeiro pátio para organizar as áreas e vagas de guarda/);
+  assert.doesNotMatch(table, /pat-table__empty/);
+});
+
 test("as funções puras da tela seguem exportadas por PatiosPage (crítica, ajuste 6)", async () => {
   const page = await import("../src/modules/patios/yards/pages/PatiosPage");
   assert.equal(typeof page.computeYardKpis, "function");

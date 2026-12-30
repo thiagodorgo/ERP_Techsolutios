@@ -20,7 +20,7 @@ export const PART_LABEL: Readonly<Record<ReceiptPart, string>> = {
 export const HOLD_LABEL: Readonly<Record<ReceiptHoldReason, string>> = {
   NO_RULE: "Pátio sem regra de repasse", PENDING_ACCOUNT: "Conta do destinatário sem confirmação", YARD_INACTIVE: "Pátio desativado",
 };
-const METHOD_LABEL: Readonly<Record<string, string>> = { pix: "PIX", credit_card: "Cartão de crédito", debit_card: "Cartão de débito", boleto: "Boleto" };
+const METHOD_LABEL: Readonly<Record<string, string>> = { pix: "PIX", credit_card: "Cartão de crédito", debit_card: "Cartão de débito", boleto: "Boleto", unknown: "Sem forma identificada" };
 
 export function methodLabel(method: string | null): string { return method === null ? "Não identificada" : METHOD_LABEL[method] ?? "Não identificada"; }
 export function recipientLabel(row: Pick<ReceiptItem, "recipientName" | "part">): string {

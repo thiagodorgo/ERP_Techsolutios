@@ -31,6 +31,7 @@ import {
   invalidParentTitleReferenceError,
   overpaymentError,
   periodClosedError,
+  sourceAlreadyLaunchedError,
   titleAlreadyPaidError,
   titleCancelledError,
   titleHasPaymentsError,
@@ -794,6 +795,17 @@ export class FinancialTitleService {
   }
 
   async createForSource(actor: FinancialTitleActorContext, input: CreateFinancialTitleForSourceInput): Promise<FinancialTitle> {
+    // B-FROTA-INTERLIGADA F4-SEGURO — a porta única NÃO se mistura com a agenda de parcelas: qualquer título
+    // ATIVO da fonte (único OU parcela da agenda) barra o lançamento (409 source_already_launched). A
+    // pré-checa é do APLICATIVO porque os dois índices parciais da migration 20270118140000 só colidem entre
+    // chaves iguais (título único contra parcela NÃO colide no banco); na memória a simulação já recusava.
+    const existing = await this.repository.findActiveBySource(
+      actor.tenantId,
+      parseSourceType(input.sourceType),
+      parseRequiredUuid(input.sourceId, "sourceId"),
+      parseDirection(input.direction),
+    );
+    if (existing) throw sourceAlreadyLaunchedError();
     const issueDate = input.issueDate ?? new Date();
     const competencia = deriveCompetencia(issueDate);
     await this.assertPeriodOpen(actor.tenantId, competencia);
@@ -984,6 +996,8 @@ export class FinancialTitleService {
     const rawDueDate = body.due_date ?? body.dueDate;
     const rawAmount = body.amount;
     const accountId = parseOptionalUuid(body.account_id ?? body.accountId, "accountId");
+    // O título nasce com conta (M-33): `null` escrito não a apaga. O título antigo que não tem conta continua editável.
+    if ((body.account_id === null || body.accountId === null) && current.accountId !== undefined) assertTitleAccountRequired(accountId);
     if (accountId !== undefined && !(await this.accountResolver(actor.tenantId, accountId))) {
       throw invalidAccountReferenceError();
     }
@@ -1020,11 +1034,11 @@ export class FinancialTitleService {
       tenantId: actor.tenantId,
       financialTitleId: current.id,
       partyName: body.party_name === undefined && body.partyName === undefined ? undefined : parsePartyName(body.party_name ?? body.partyName),
-      document: parseOptionalDocument(body.document),
-      category: parseOptionalCategory(body.category),
+      document: body.document === null ? null : parseOptionalDocument(body.document),
+      category: body.category === null ? null : parseOptionalCategory(body.category),
       costCenterId,
       financialCategoryId,
-      description: parseOptionalDescription(body.description),
+      description: body.description === null ? null : parseOptionalDescription(body.description),
       amount,
       dueDate: rawDueDate === undefined ? undefined : parseDueDate(rawDueDate),
       accountId,

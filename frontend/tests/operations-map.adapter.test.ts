@@ -476,7 +476,7 @@ test("Ω1/B-MAPA-AWS F4: sem chave de mapa AWS, o canvas cai no esquemático (n�
 
   // Sem chave SÓ de mapa, o mapa diz "indisponível" (esquemático), sem nunca inventar tiles de terceiro.
   assert.match(html, /operations-map-canvas/);
-  assert.match(html, /Mapa indisponível/);
+  assert.match(html, /Mapa de ruas indisponível/);
 });
 
 test("R6.2: fallback esquemático exibe stale e badges navegáveis fora do botão de seleção", async () => {

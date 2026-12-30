@@ -1,5 +1,5 @@
 import { ImpoundPaymentError, type PublicPaymentAction } from "../impound-payments/impound-payment.types.js";
-import { parseClientActionId } from "../impound-payments/impound-payment.validators.js";
+import { assertPublicPaymentAtSight, parseClientActionId } from "../impound-payments/impound-payment.validators.js";
 import { isValidCnpj, isValidCpf } from "../parties/party.validators.js";
 import type { OwnerPortalPayer } from "./owner-portal.party.types.js";
 
@@ -143,6 +143,7 @@ export function parseOwnerPaymentAction(body: unknown): PublicPaymentAction {
   if (typeof body !== "object" || body === null || Array.isArray(body)) throw invalid();
   const fields = body as RawRecord;
   const keys = Object.keys(fields);
+  assertPublicPaymentAtSight(fields);
   if (keys.length !== 2 || keys.some(key => key !== "method" && key !== "client_action_id")) throw invalid();
   const { method, client_action_id } = fields;
   if (method !== "pix" && method !== "credit_card") throw invalid();

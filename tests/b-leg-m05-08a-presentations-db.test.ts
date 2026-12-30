@@ -123,8 +123,11 @@ test("M05-08a T-A02/T-A04: o aviso histórico conta e a baixa não reabre custó
       const custodyAndCharges = async () => ({
         process: await tx.impoundProcess.findFirstOrThrow({
           where: { tenant_id: tenantId, id: legacy.processId },
-          select: { status: true, yard_id: true, entered_at: true, released_at: true },
+          select: { status: true, yard_id: true, entered_at: true },
         }),
+        // A saída física saiu de impound_processes.released_at para o ato imutável process_exits
+        // (B-LEG-M01-01a); a custódia reaberta apareceria aqui como um ato novo.
+        exits: await tx.processExit.findMany({ where: processScope, orderBy: { id: "asc" } }),
         releases: await tx.impoundRelease.findMany({ where: processScope, orderBy: { id: "asc" } }),
         charges: await tx.processCharge.findMany({ where: processScope, orderBy: { id: "asc" } }),
         spots: await tx.yardSpot.findMany({

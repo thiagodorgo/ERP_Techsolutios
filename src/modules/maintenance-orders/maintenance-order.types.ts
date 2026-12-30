@@ -58,6 +58,8 @@ export type MaintenanceOrder = {
 
 export type ListMaintenanceOrdersInput = {
   readonly tenantId: string;
+  /** Pessoa que lê: recorta pelo pátio de base da viatura. Sem ela, a leitura é interna e vale a organização inteira. */
+  readonly visibleTo?: string;
   readonly vehicleId?: string;
   readonly type?: MaintenanceType;
   readonly status?: MaintenanceStatus;

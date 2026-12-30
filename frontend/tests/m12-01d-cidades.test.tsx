@@ -123,8 +123,11 @@ test("busca vira filtro que sai com um clique e o cartão Atendidas usa o total 
   try {
     const atendidas = elements(view.container, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Atendidas")[0];
     assert.match(text(atendidas), /500/);
-    const input = elements(view.container, (el) => el.localName === "input")[0]!;
-    await act(async () => (propsOf(input).onChange as (event: unknown) => void)({ target: { value: "Santos" } }));
+    // A busca fica na barra lateral: a tela entrega os itens dela e a escolha aplica o filtro.
+    const { findPaletteItems } = await import("../src/components/command-palette/sources");
+    const found = await findPaletteItems("Santos");
+    assert.deepEqual(found.map((item) => item.id), ["c2"]);
+    await act(async () => found[0]!.open());
     await settle();
     assert.equal(rows(view.container).length, 1);
     assert.match(text(view.container), /Filtro: Busca: Santos/);

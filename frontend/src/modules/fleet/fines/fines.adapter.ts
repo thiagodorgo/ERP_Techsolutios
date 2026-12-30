@@ -83,6 +83,7 @@ export function adaptFinesResponse(response: unknown, source: FinesData["source"
   return {
     items,
     pagination: adaptPagination(payload, dataRecord, items.length),
+    summary: adaptFineSummary(dataRecord?.summary ?? payload?.summary),
     source,
     fallbackReason,
   };
@@ -535,4 +536,15 @@ function readBoolean(input: Record<string, unknown>, keys: readonly string[]): b
 
 function normalize(value: string): string {
   return value.trim().toLowerCase();
+}
+
+function adaptFineSummary(value: unknown): import("./fines.types").FineSummary | undefined {
+ const r = readRecord(value);
+ const count = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+ const money = (v: unknown): v is string => typeof v === "string" && /^-?\d+\.\d{2}$/.test(v);
+ if (!r || !count(r.count) || !count(r.dueSoonCount) || !money(r.totalValor) || !Array.isArray(r.byStatus) || !Array.isArray(r.byAgency)) return;
+ const byStatus = r.byStatus.flatMap(v=>{ const g=readRecord(v);return g && typeof g.status==="string" && count(g.count) ? [{status:g.status,count:g.count}]:[];});
+ const byAgency = r.byAgency.flatMap(v=>{const g=readRecord(v);return g && typeof g.key==="string" && typeof g.label==="string" && money(g.amount) ? [{key:g.key,label:g.label,amount:g.amount}]:[];});
+ if (byStatus.length!==r.byStatus.length || byAgency.length!==r.byAgency.length) return;
+ return {count:r.count,totalValor:r.totalValor,dueSoonCount:r.dueSoonCount,byStatus,byAgency};
 }

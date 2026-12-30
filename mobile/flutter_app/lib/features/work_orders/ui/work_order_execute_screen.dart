@@ -667,7 +667,12 @@ class _WorkOrderExecuteScreenState
                   onBack: () =>
                       context.go('/work-orders/${widget.workOrderId}'),
                 ),
-                Expanded(child: ErrorState(message: msg)),
+                Expanded(
+                  child: ErrorState(
+                    message: msg,
+                    onRetry: () => setState(() => _dataFuture = null),
+                  ),
+                ),
               ],
             ),
           );
@@ -901,29 +906,12 @@ class _WorkOrderExecuteScreenState
                         const SizedBox(height: 8),
                         if (data.isTow) _ConferirLinhas(data: data),
                         if (!data.canConclude) ...[
-                          Card(
-                            color: Theme.of(context).colorScheme.errorContainer,
-                            child: ListTile(
-                              leading: Icon(
-                                Icons.warning_amber_outlined,
-                                color: Theme.of(context).colorScheme.error,
-                              ),
-                              title: Text(
-                                _lockTitle(data),
-                                style: TextStyle(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onErrorContainer,
-                                ),
-                              ),
-                              subtitle: Text(
-                                _lockMessage(data),
-                                style: TextStyle(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onErrorContainer,
-                                ),
-                              ),
+                          CampoCartaoTom(
+                            tom: CampoTom.erro,
+                            builder: (_) => ListTile(
+                              leading: const Icon(Icons.warning_amber_outlined),
+                              title: Text(_lockTitle(data)),
+                              subtitle: Text(_lockMessage(data)),
                             ),
                           ),
                           const SizedBox(height: 8),

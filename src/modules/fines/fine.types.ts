@@ -54,6 +54,8 @@ export type Fine = {
 
 export type ListFinesInput = {
   readonly tenantId: string;
+  /** Quem lê: recorta pelo pátio de base da viatura. Ausente nas leituras internas. */
+  readonly visibleTo?: string;
   readonly vehicleId?: string;
   readonly driverId?: string;
   readonly status?: FineStatus;
@@ -66,6 +68,7 @@ export type ListFinesInput = {
 };
 
 export type ListFinesResult = {
+  readonly summary?: import("./fine.summary.js").FineSummary;
   readonly items: readonly Fine[];
   readonly total: number;
   readonly limit: number;

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
 
 // B-GRV-TELA-TROCA-DE-REGISTRO · F1a (T-13 a T-15) — em Remunerações, o que se liquida é o que o título e o período
@@ -82,6 +83,9 @@ const settled = () => json(200, { data: { settlementDate: "2026-12-22", settledC
 function stubApi(custom: Reply = () => undefined) {
   calls = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    // As telas liberadas vêm do menu do servidor.
+    const menu = fixtureMenuResponse(input, init?.method);
+    if (menu) return menu;
     const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://localhost");
     const call: Call = {
       method: init?.method ?? "GET",

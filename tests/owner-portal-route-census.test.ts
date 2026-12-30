@@ -25,6 +25,7 @@ test("o censo do portal distingue rotas padrão e rotas condicionadas ao portão
     "POST /portal/v1/owner/payment-intent",
     "POST /portal/v1/owner/payment-intent/checkout",
     "POST /portal/v1/owner/payment-intent/checkout-handoff",
+    "POST /portal/v1/owner/payment-intent/requery",
     "POST /portal/v1/owner/qr-session",
   ]);
 });

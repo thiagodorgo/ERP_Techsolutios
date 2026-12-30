@@ -272,7 +272,9 @@ test("persistência Prisma fecha a linha PENDING na transação que cancela a in
   const writes: number[] = [];
   const tx = {
     $executeRaw: async () => 1,
-    $queryRaw: async (sql: TemplateStringsArray) => sql.join("?").includes("FROM patio_charge_outbox")
+    $queryRaw: async (sql: TemplateStringsArray) => sql.join("?").includes("FROM vehicle_direct_charge_outbox")
+      ? [] // esta intenção nunca teve cobrança direta
+      : sql.join("?").includes("FROM patio_charge_outbox")
       ? [{ status: queue.status, attempts: 0 }]
       : [{ status: "RELEASE_IN_PROGRESS", tenant_id: tenantId }],
     impoundPaymentIntent: {
@@ -354,7 +356,9 @@ test("persistência Prisma aguarda reserva LEASED antes de cancelar", async () =
   const writes: number[] = [];
   const tx = {
     $executeRaw: async () => 1,
-    $queryRaw: async (sql: TemplateStringsArray) => sql.join("?").includes("FROM patio_charge_outbox")
+    $queryRaw: async (sql: TemplateStringsArray) => sql.join("?").includes("FROM vehicle_direct_charge_outbox")
+      ? [] // esta intenção nunca teve cobrança direta
+      : sql.join("?").includes("FROM patio_charge_outbox")
       ? [{ status: queue.status, attempts: 0 }]
       : [{ status: "RELEASE_IN_PROGRESS", tenant_id: tenantId }],
     impoundPaymentIntent: {

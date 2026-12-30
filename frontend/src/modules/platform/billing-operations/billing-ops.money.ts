@@ -37,6 +37,25 @@ export function formatBRL(value: Money | null): string {
   return `${negative ? MINUS : ""}R$ ${grouped},${cents}`;
 }
 
+const CURRENCY = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+const COUNT = new Intl.NumberFormat("pt-BR");
+
+/** Centavos inteiros do servidor (margem de veículos) em reais. Ausência é "—". */
+export function centsBRL(cents: number | null | undefined): string {
+  return cents == null ? "—" : CURRENCY.format(cents / 100);
+}
+
+/** Quantidade com separador de milhar. */
+export function countText(value: number): string {
+  return COUNT.format(value);
+}
+
+/** Percentual decimal do servidor ("2.500000" → "2,5%"), só por texto: não converte em número. */
+export function percentText(value: string): string {
+  const short = value.includes(".") ? value.replace(/\.?0+$/, "") : value;
+  return `${short.replace(".", ",") || "0"}%`;
+}
+
 export type TypedAmount = { readonly ok: true; readonly value: Money } | { readonly ok: false; readonly message: string };
 
 /**

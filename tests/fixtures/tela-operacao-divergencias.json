@@ -2574,12 +2574,6 @@
           "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
         },
         {
-          "tela": "telemetry.acessos",
-          "metodo": "GET",
-          "molde": "/api/v1/operator-profiles",
-          "arquivo": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts"
-        },
-        {
           "tela": "telemetry.dispositivos",
           "metodo": "GET",
           "molde": "/api/v1/approvals/pending",
@@ -2616,12 +2610,6 @@
           "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
         },
         {
-          "tela": "telemetry.quilometragem",
-          "metodo": "GET",
-          "molde": "/api/v1/operator-profiles",
-          "arquivo": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts"
-        },
-        {
           "tela": "telemetry.rastreamento",
           "metodo": "GET",
           "molde": "/api/v1/approvals/pending",
@@ -2640,12 +2628,6 @@
           "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
         },
         {
-          "tela": "telemetry.rastreamento",
-          "metodo": "GET",
-          "molde": "/api/v1/operator-profiles",
-          "arquivo": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts"
-        },
-        {
           "tela": "telemetry.recusas",
           "metodo": "GET",
           "molde": "/api/v1/approvals/pending",
@@ -2662,12 +2644,6 @@
           "metodo": "GET",
           "molde": "/api/v1/notifications/unread-count",
           "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
-        },
-        {
-          "tela": "telemetry.recusas",
-          "metodo": "GET",
-          "molde": "/api/v1/operator-profiles",
-          "arquivo": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts"
         },
         {
           "tela": "tenant.accessProfiles",
@@ -3044,20 +3020,8 @@
         {
           "tela": "tenant.usersWeb",
           "metodo": "GET",
-          "molde": "/api/v1/branches",
-          "arquivo": "frontend/src/modules/registry/branches/branches.service.ts"
-        },
-        {
-          "tela": "tenant.usersWeb",
-          "metodo": "GET",
           "molde": "/api/v1/group-panel/scope",
           "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
-        },
-        {
-          "tela": "tenant.usersWeb",
-          "metodo": "GET",
-          "molde": "/api/v1/jurisdiction-profiles",
-          "arquivo": "frontend/src/modules/patios/profiles/profiles.service.ts"
         },
         {
           "tela": "tenant.usersWeb",
@@ -3088,12 +3052,6 @@
           "metodo": "GET",
           "molde": "/api/v1/suppliers",
           "arquivo": "frontend/src/modules/registry/suppliers/suppliers.service.ts"
-        },
-        {
-          "tela": "tenant.usersWeb",
-          "metodo": "GET",
-          "molde": "/api/v1/teams",
-          "arquivo": "frontend/src/modules/registry/teams/teams.service.ts"
         },
         {
           "tela": "tenant.usersWeb",
@@ -3190,12 +3148,6 @@
           "metodo": "POST",
           "molde": "/api/v1/:p/:p/payable",
           "arquivo": "frontend/src/modules/finance/payable-source/payable-source.service.ts"
-        },
-        {
-          "tela": "fleet.purchase-orders",
-          "metodo": "POST",
-          "molde": "/api/v1/purchase-orders/:p/:p",
-          "arquivo": "frontend/src/modules/fleet/purchasing/purchase-orders.service.ts"
         },
         {
           "tela": "patios.notifications",

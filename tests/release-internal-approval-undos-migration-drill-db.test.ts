@@ -18,9 +18,14 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const connectionString = process.env.DATABASE_URL?.trim();
 const MIGRATION = "20261224120000_release_internal_approval_undos";
 const TABLE = "release_internal_approval_undos";
+/** Dependente mais nova: põe gatilho de guarda nesta tabela e tem de sair antes da volta do bloco. */
+const PURGE_LIVE_REFERENCES = "20270114070100_attachment_purge_live_references";
 
 const migrationSql = (): string => readFileSync(path.join(root, "prisma", "migrations", MIGRATION, "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const withoutComments = (sql: string): string => sql.split("\n").filter((line) => line.trim() && !line.trimStart().startsWith("--")).join("\n");
+/** O rodapé de rollback de uma migração, pelo mecanismo dos ensaios: as linhas `--   `. */
+const rollbackFooter = (migration: string): string => readFileSync(path.join(root, "prisma", "migrations", migration, "migration.sql"), "utf8")
+  .replaceAll("\r\n", "\n").split("\n").filter((line) => line.startsWith("--   ")).map((line) => line.slice(5)).join("\n");
 
 test("so a tabela nova, e ela nao se altera (texto): transação única, só a tabela nova", () => {
   const body = withoutComments(migrationSql());
@@ -66,6 +71,13 @@ if (!connectionString) {
          ORDER BY 1`);
 
       // 1) Banco SÓ migrado: o que nasceu, por nome.
+      // A volta desfaz da mais nova para a mais antiga: primeiro a dependente (070100), pelo rodapé
+      // dela — sem CASCADE. Senão o DROP TABLE ... CASCADE do rodapé do bloco leva junto o gatilho
+      // de guarda que a 070100 pôs nesta tabela, o created ganha um gatilho que não é do bloco e o
+      // "refeita, fica igual" não tem como recriá-lo (re-aplicar o bloco não re-aplica a 070100).
+      const purgeRollback = rollbackFooter(PURGE_LIVE_REFERENCES);
+      assert.match(purgeRollback, /DROP TRIGGER[\s\S]*DROP FUNCTION[\s\S]*DROP COLUMN/, "rodapé da dependente");
+      await client.query(purgeRollback);
       const sql = migrationSql();
       const rollback = sql.split("\n").filter((line) => line.startsWith("--   ")).map((line) => line.slice(5)).join("\n");
       assert.match(rollback, /DROP TABLE[\s\S]*DROP FUNCTION/);

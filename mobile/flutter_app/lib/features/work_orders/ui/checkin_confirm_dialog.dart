@@ -212,21 +212,21 @@ class _PlateDialogState extends State<_PlateDialog> {
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(8),
                         borderSide: BorderSide(
-                          color: error ? cs.error : cs.outline,
+                          color: error ? context.psCores.erro : cs.outline,
                           width: 1.5,
                         ),
                       ),
                       enabledBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(8),
                         borderSide: BorderSide(
-                          color: error ? cs.error : cs.outline,
+                          color: error ? context.psCores.erro : cs.outline,
                           width: 1.5,
                         ),
                       ),
                       focusedBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(8),
                         borderSide: BorderSide(
-                          color: error ? cs.error : cs.primary,
+                          color: error ? context.psCores.erro : cs.primary,
                           width: 2,
                         ),
                       ),
@@ -243,14 +243,18 @@ class _PlateDialogState extends State<_PlateDialog> {
             const SizedBox(height: 8),
             Row(
               children: [
-                Icon(Icons.error_outline, size: 14, color: cs.error),
+                Icon(
+                  Icons.error_outline,
+                  size: 14,
+                  color: context.psCores.erro,
+                ),
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
                     'Os dígitos não conferem com a placa do veículo.',
-                    style: Theme.of(
-                      context,
-                    ).textTheme.labelSmall?.copyWith(color: cs.error),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: context.psCores.erro,
+                    ),
                   ),
                 ),
               ],
@@ -383,12 +387,14 @@ class _BlockSheetState extends State<_BlockSheet> {
                   width: 34,
                   height: 34,
                   decoration: BoxDecoration(
-                    color: cs.errorContainer,
+                    color: context.psCores.erroFundo,
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Icon(
                     Icons.warning_amber_outlined,
-                    color: cs.error,
+                    color: context.psCores.textoSobreEstado(
+                      context.psCores.erro,
+                    ),
                     size: 18,
                   ),
                 ),
@@ -540,8 +546,9 @@ class _BlockSheetState extends State<_BlockSheet> {
                           }
                         : null,
                     style: FilledButton.styleFrom(
-                      backgroundColor: _canSubmit
-                          ? Theme.of(context).colorScheme.error
+                      backgroundColor: _canSubmit ? context.psCores.erro : null,
+                      foregroundColor: _canSubmit
+                          ? context.psCores.sobreCheio
                           : null,
                     ),
                     child: _submitting

@@ -21,6 +21,7 @@ type BillingSeries = readonly { competence: string; total: string }[];
 export interface BillingSource {
   list(tenantId: string, scope: EffectiveUserAccessScope, query: BillingReportQuery): Promise<readonly BillingRow[]>;
   listHistorical?(tenantId: string, scope: EffectiveUserAccessScope, query: BillingVehiclesQuery): Promise<HistoricalBillingRows>;
+  listHistoricalServices?(tenantId: string, scope: EffectiveUserAccessScope, query: Extract<BillingReportQuery, {view:"services"}>): Promise<HistoricalBillingRows>;
   countHistoricalServicesForReview?(
     tenantId: string, scope: EffectiveUserAccessScope, query: Extract<BillingReportQuery, { view: "services" }>,
   ): Promise<number>;
@@ -59,8 +60,8 @@ export class BillingReportService {
       }
       const [current, history, historicalServicesForReview] = await Promise.all([
         this.source.list(actor.tenantId, scope, query),
-        query.view === "vehicles" ? this.source.listHistorical?.(actor.tenantId, scope, query) : undefined,
-        query.view === "services" ? this.source.countHistoricalServicesForReview?.(actor.tenantId, scope, query) : undefined,
+        query.view === "vehicles" ? this.source.listHistorical?.(actor.tenantId, scope, query) : query.view === "services" ? this.source.listHistoricalServices?.(actor.tenantId,scope,query) : undefined,
+        query.view === "services" && !this.source.listHistoricalServices ? this.source.countHistoricalServicesForReview?.(actor.tenantId, scope, query) : undefined,
       ]);
       const rows = [...current, ...(history?.rows ?? [])]
         .filter((row) => canAccessRequiredYard(scope, row.yardId)

@@ -472,7 +472,7 @@ test("T-12B-02/09: HTTP recusa saída em andamento e reimprime a versão origina
     } });
     const km = await prisma.checklistTemplateComponent.create({ data: {
       tenant_id: tenantId, template_id: template.id, component_key: "car.vi_km",
-      label: "Km", type: "number", order_index: 1, config: { sourceColumn: "vi_km" },
+      label: "Km", type: "observation", order_index: 1, config: { sourceColumn: "vi_km" },
       validation_rules: {}, visibility_rules: {},
     } });
     async function newRun(observation: string, previousId?: string) {
@@ -544,7 +544,7 @@ test("T-12B-02/09: HTTP recusa saída em andamento e reimprime a versão origina
         tenantId, actorUserId: userId, checklistId: template.id, expectedUpdatedAt: template.updated_at,
         components: [
           { componentKey: "assinatura", label: "Assinatura", type: "signature", required: false, config: { signatureRole: "responsible" }, validationRules: {}, visibilityRules: {} },
-          { componentKey: "car.vi_km", label: "Outro campo", type: "number", required: false, config: { sourceColumn: "outro" }, validationRules: {}, visibilityRules: {} },
+          { componentKey: "car.vi_km", label: "Outro campo", type: "observation", required: false, config: { sourceColumn: "outro" }, validationRules: {}, visibilityRules: {} },
         ],
       });
       assert.equal(edited?.template.version, template.version + 1);

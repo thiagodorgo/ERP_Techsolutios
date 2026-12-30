@@ -139,6 +139,8 @@ class ExpenseReportCodec {
             },
       'created_at': report.createdAt?.toIso8601String(),
       'updated_at': report.updatedAt?.toIso8601String(),
+      'review_reason': report.reviewReason,
+      'status_checked_at': report.statusCheckedAt?.toIso8601String(),
     };
   }
 
@@ -167,6 +169,10 @@ class ExpenseReportCodec {
       updatedAt: json['updated_at'] == null
           ? null
           : DateTime.parse(json['updated_at'] as String),
+      reviewReason: json['review_reason'] as String?,
+      statusCheckedAt: json['status_checked_at'] == null
+          ? null
+          : DateTime.parse(json['status_checked_at'] as String),
     );
   }
 

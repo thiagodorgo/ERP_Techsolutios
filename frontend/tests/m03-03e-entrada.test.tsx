@@ -265,7 +265,7 @@ const READ = ["charging:read", "screen:impound_charges"];
 const WRITE = [...READ, "charging:create", "charging:entry_items"];
 const ENTRY_ITEMS_ONLY = ["charging:entry_items", "screen:impound_charges"];
 const openCharge = (root: MiniDomElement) => click(elements(root, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === CHARGE_ID)[0]);
-const chargeField = (root: MiniDomElement) => byId(root, `m03-obs-${CHARGE_ID}`);
+const chargeField = (root: MiniDomElement) => elements(root, (el) => el.localName === "textarea" && elements(root, (label) => label.localName === "label" && text(label).trim().startsWith("Nova observação do encargo") && elements(label, (child) => child === el).length > 0).length > 0)[0];
 const chargeForm = (root: MiniDomElement) => chargeField(root) ? elements(root, (el) => el.localName === "form" && elements(el, (child) => child === chargeField(root)).length > 0)[0] : undefined;
 
 test("T-E17 observações: GET e POST pelo serviço, ligadas ao encargo; autor, data e alerta vêm do servidor", async () => {

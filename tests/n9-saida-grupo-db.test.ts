@@ -382,11 +382,11 @@ for (const operation of ["inativar", "trocar perfil", "reduzir alcance"] as cons
     const yard = operation === "reduzir alcance" ? await yardForCoverage(tenantId) : null;
     const change = () => yard
       ? call(h, targetPath + "/access-scope", {
-        method: "PUT", body: { scopes: [{ scope_type: "YARD", resource_id: yard.id }] }, headers: actor.headers,
+        method: "PUT", body: { scopes: [{ scope_type: "YARD", resource_id: yard.id }], expected_scopes: [] }, headers: actor.headers,
       })
       : call(h, targetPath, {
         method: "PATCH",
-        body: operation === "inativar" ? { status: "inactive" } : { roles: ["operator"] },
+        body: operation === "inativar" ? { status: "inactive" } : { roles: ["operator"], expected_roles: ["tenant_admin"] },
         headers: actor.headers,
       });
 
@@ -996,9 +996,15 @@ test("T-8B · alcance integral também é protegido na virada enquanto a concess
     const { accessToken } = await entrar(h, entrant);
     atCut();
     const before = await tenantSnapshot(entrant.tenantId);
+    // A troca exige o alcance lido na abertura (428 sem ele); a tela manda o mesmo conjunto.
+    const held = await h.admin.userAccessScope.findMany({ where: { tenant_id: entrant.tenantId, user_id: entrant.userId } });
+    const expected = held.map((row) => ({
+      scope_type: row.scope_type,
+      resource_id: row.branch_id ?? row.yard_id ?? row.team_id ?? row.jurisdiction_profile_id ?? row.yard_group_id ?? null,
+    }));
     const response = await call(h, "/api/v1/users/" + entrant.userId + "/access-scope", {
       method: "PUT", headers: authorization(accessToken),
-      body: { scopes: [{ scope_type: "YARD", resource_id: yard.id }] },
+      body: { expected_scopes: expected, scopes: [{ scope_type: "YARD", resource_id: yard.id }] },
     });
     assert.equal(response.status, 409, JSON.stringify(response.body.error));
     assert.equal(response.body.error.reason, "last_admin_for_scheduled_group_exit");

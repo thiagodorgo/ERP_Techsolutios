@@ -1,4 +1,4 @@
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
@@ -13,15 +13,6 @@ const FIELD_ID: Record<string, string> = {
   category: "vehicle-type-field-category",
   description: "vehicle-type-field-description",
 };
-
-const gridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 12rem), 1fr))",
-  gap: "var(--space-12)",
-};
-
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 export function VehicleTypeFormModal({
   vehicleType,
@@ -116,7 +107,7 @@ export function VehicleTypeFormModal({
           </Alert>
         ) : null}
 
-        <div style={gridStyle}>
+        <div className="pat-vehicle-types-grid">
           <div>
             <Field
               id={FIELD_ID.name}
@@ -164,7 +155,7 @@ export function VehicleTypeFormModal({
             </div>
           ) : null}
 
-          <label className="ui-field" style={fullWidth}>
+          <label className="ui-field pat-form-span">
             <span>Descrição</span>
             <textarea
               id={FIELD_ID.description}
@@ -184,10 +175,9 @@ export function VehicleTypeFormModal({
             ) : null}
           </label>
 
-
         </div>
 
-        <footer style={footerStyle}>
+        <footer className="pat-form-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

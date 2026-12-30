@@ -6,6 +6,7 @@ import { Alert, Button } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { uploadAttachment } from "../../../attachments/attachments.service";
 import type { ReleaseApiContext, ReleaseDocumentType } from "../release.types";
+import { newActionId } from "../../../../lib/action-id";
 
 // B-FECHA-RECEPCAO-TELA (F3) — o documento exigido se anexa na própria linha do requisito. A tela só anexa e mostra se o
 // requisito está cumprido (não lista nem abre o documento); quem o cumpre é o servidor, pelo tipo do documento.
@@ -79,7 +80,7 @@ export function DocumentoExigido({
       setError(refused);
       return;
     }
-    const next = { file, key: newUploadKey() };
+    const next = { file, key: newActionId() };
     setAttempt(next);
     void send(next);
   }
@@ -127,10 +128,6 @@ export function DocumentoExigido({
       {!canAttach && !satisfied ? <p style={muted}>Você não pode anexar documentos deste veículo. Peça a quem cuida do pátio.</p> : null}
     </div>
   );
-}
-
-function newUploadKey(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
 function refusalMessage(error: unknown): string {

@@ -38,7 +38,7 @@ const REQUIRED_FIXTURES = (readJson(contractPaths.t13RequiredFixtures) as { fixt
 const T13_APROVADO = buildT13Contract(contractPaths.t13Base, contractPaths.t13History, contractPaths.t13Changes);
 // Eventos posteriores ao congelado escrito neste arquivo: a comparação inicial os deixa de fora e cada um entra uma vez
 // só, adiante. A soma dos dois passos é conferida contra o contrato inteiro (T13_APROVADO).
-const T13_EVENTOS_APOS_CONVERSAO = ["trem-h-2712-t13.json", "trem-j-2712-t13.json", "trem-k-2712-t13.json", "trem-l-2712-t13.json", "trem-m-2712-t13.json", "trem-o-2712-t13.json", "trem-p-2712-t13.json", "trem-q-2712-t13.json", "trem-s-2712-t13.json", "trem-t-2712-t13.json", "trem-v-2812-t13.json", "diaria-2812-t13.json", "trem-w-2812-t13.json", "trem-x-2812-t13.json", "trem-y-2812-t13.json", "travaescritoresvirada-t13.json", "trem-y2-2812-t13.json", "trem-y3-2812-t13.json", "trem-y4-2812-t13.json", "trem-y5-2812-t13.json", "trem-y6-2812-t13.json", "trem-z-2812-t13.json", "trem-z3-2812-t13.json", "trem-z4-2812-t13.json", "trem-aa-2912-t13.json", "d16cnpj2-2812-t13.json", "virada-d15vir10c-2912-t13.json", "virada-d15vir10c-f1-t13.json", "trem-ab-2912-t13.json", "trem-ab-virada-2912-t13.json", "trem-ac-3012-t13.json", "zz-trem-ad-3012-t13.json", "ecargafin2bb-2812-t13.json", "ereqcadb-2812-t13.json", "zz-ereqcadb-2812-t13-baixas.json", "zz-trem-ae-3012-t13.json", "zz-clcorte-3012-t13.json"] as const;
+const T13_EVENTOS_APOS_CONVERSAO = ["trem-h-2712-t13.json", "trem-j-2712-t13.json", "trem-k-2712-t13.json", "trem-l-2712-t13.json", "trem-m-2712-t13.json", "trem-o-2712-t13.json", "trem-p-2712-t13.json", "trem-q-2712-t13.json", "trem-s-2712-t13.json", "trem-t-2712-t13.json", "trem-v-2812-t13.json", "diaria-2812-t13.json", "trem-w-2812-t13.json", "trem-x-2812-t13.json", "trem-y-2812-t13.json", "travaescritoresvirada-t13.json", "trem-y2-2812-t13.json", "trem-y3-2812-t13.json", "trem-y4-2812-t13.json", "trem-y5-2812-t13.json", "trem-y6-2812-t13.json", "trem-z-2812-t13.json", "trem-z3-2812-t13.json", "trem-z4-2812-t13.json", "trem-aa-2912-t13.json", "d16cnpj2-2812-t13.json", "virada-d15vir10c-2912-t13.json", "virada-d15vir10c-f1-t13.json", "trem-ab-2912-t13.json", "trem-ab-virada-2912-t13.json", "trem-ac-3012-t13.json", "zz-trem-ad-3012-t13.json", "ecargafin2bb-2812-t13.json", "ereqcadb-2812-t13.json", "zz-ereqcadb-2812-t13-baixas.json", "zz-trem-ae-3012-t13.json", "zz-trem-af-3012-t13.json", "zz-clcorte-3012-t13.json"] as const;
 const T13_CONVERSAO = buildT13Contract(contractPaths.t13Base, contractPaths.t13History, contractPaths.t13Changes, {
   exceto: [...T13_EVENTOS_APOS_CONVERSAO],
 });
@@ -1868,10 +1868,6 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
   [
     k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.settleOtherCharges", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.findMany", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
     "B-LEG-M03-CONFERENCIA-PERIODO F2: cobranças já lançadas por conferências anteriores, com tenant e processo explícitos; entrada register (l.437, withTenantRlsBudget). Teste \"outras cobrancas do antigo\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
-  ],
-  [
-    k("L2", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "new PrismaChargeRepository(tx)", "PARAMETRO(tx)", "×3"),
-    "B-LEG-M03-CONFERENCIA-PERIODO F2: entrada register (l.437, withTenantRlsBudget), entrada review (l.441, withTenantRls) e o lote da conferência (29/12): o repositório de cobrança recebe o MESMO tx, e cada método dele filtra tenant_id. Testes \"correcao estorna e relanca\" e \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
   ],
   [
     k("L1", "src/modules/impound/impound-renajud.ts", "-.assertPhysicalExitAllowedTx", "client", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(client)", "×1"),

@@ -82,6 +82,8 @@ if (!url) {
     await admin.userAccessScope.deleteMany({ where: { tenant_id: { in: IDS } } });
     await admin.processCharge.deleteMany({ where: { tenant_id: { in: IDS } } });
     await admin.impoundRelease.deleteMany({ where: { tenant_id: { in: IDS } } });
+    await admin.attachment.deleteMany({ where: { tenant_id: { in: IDS } } });
+    await admin.intakeInspection.deleteMany({ where: { tenant_id: { in: IDS } } });
     await admin.impoundProcess.deleteMany({ where: { tenant_id: { in: IDS } } });
     await admin.vehicleType.deleteMany({ where: { tenant_id: { in: IDS } } });
     await admin.yard.deleteMany({ where: { tenant_id: { in: IDS } } });
@@ -204,6 +206,8 @@ if (!url) {
   async function clearTenantProcesses(tenantId: string): Promise<void> {
     await admin.processCharge.deleteMany({ where: { tenant_id: tenantId } });
     await admin.impoundRelease.deleteMany({ where: { tenant_id: tenantId } });
+    await admin.attachment.deleteMany({ where: { tenant_id: tenantId } });
+    await admin.intakeInspection.deleteMany({ where: { tenant_id: tenantId } });
     await admin.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
   }
 
@@ -249,6 +253,43 @@ if (!url) {
     assert.ok(csv.includes("FIC-A1"));
     assert.ok(!csv.includes("FIC-B1"));
     assert.ok(!csv.includes(processId(2)));
+  });
+
+  test("T-G1P-scope-db: a planilha de Processos conta fotos e lacre só da própria organização, sob papel sem bypass", async () => {
+    await clearTenantProcesses(TENANT_A);
+    await clearTenantProcesses(TENANT_B);
+    for (const [tenantId, id, plate, seal, inspectionId] of [
+      [TENANT_A, processId(401), "PLN-A1", "LACRE-A", "b1302000-e000-4000-8000-000000000001"],
+      [TENANT_B, processId(402), "PLN-B1", "LACRE-B", "b1302000-e000-4000-8000-000000000002"],
+    ] as const) {
+      await seedProcess(tenantId, id, { plate, status: "ACTIVE_CUSTODY", enteredAt: ENTERED_1 });
+      await admin.impoundProcess.update({ where: { id }, data: { seal_number: seal, vehicle_chassis: `CHASSI-${plate}` } });
+      await admin.intakeInspection.create({ data: { id: inspectionId, tenant_id: tenantId, process_id: id, inspected_at: ENTERED_1 } });
+    }
+    const photo = (tenantId: string, entityId: string, metadata: Record<string, string>, status = "stored", deletedAt: Date | null = null) =>
+      admin.attachment.create({ data: { tenant_id: tenantId, entity_type: "impound_intake_inspection", entity_id: entityId, file_url: "/fixture", status, deleted_at: deletedAt, metadata } });
+    const inspectionA = "b1302000-e000-4000-8000-000000000001";
+    await photo(TENANT_A, inspectionA, { stage: "ENTRY", position: "FRONT" });
+    await photo(TENANT_A, inspectionA, { position: "REAR" });
+    await photo(TENANT_A, inspectionA, { stage: "EXIT", position: "FRONT" });
+    await photo(TENANT_A, inspectionA, { stage: "REPAIRS", position: "FRONT" });
+    await photo(TENANT_A, inspectionA, { stage: "ENTRY", position: "LEFT" }, "invalidated");
+    await photo(TENANT_A, inspectionA, { stage: "ENTRY", position: "RIGHT" }, "stored", new Date());
+    // Anexo de outra organização apontando para a vistoria da A não entra na conta.
+    await photo(TENANT_B, inspectionA, { stage: "ENTRY", position: "FRONT" });
+
+    const repository = new PrismaProcessReportRepository(role!.client);
+    const facts = await repository.listProcessSheetFacts(TENANT_A, [processId(401), processId(402)]);
+    assert.deepEqual([...facts], [[processId(401), { sealNumber: "LACRE-A", chassis: "CHASSI-PLN-A1", entryPhotos: 2, exitPhotos: 1, fiscalNumbers: [] }]]);
+    const reader = { ...actorOrgA, permissions: [...actorOrgA.permissions, "impound:read"] };
+    const exported = await serviceFor(TENANT_A, USER_A).exportReport(reader, filters({ layout: "processes" }), "csv", "process_movements");
+    assert.equal(exported.status, 200);
+    if (exported.status !== 200) return;
+    const csv = exported.file.body.toString("utf8");
+    assert.match(csv, /PLN-A1;LACRE-A;/);
+    assert.doesNotMatch(csv, /PLN-B1|LACRE-B/);
+    await clearTenantProcesses(TENANT_A);
+    await clearTenantProcesses(TENANT_B);
   });
 
   test("M13-02 T-D2: RLS segura a consulta mesmo com where adulterado", async () => {

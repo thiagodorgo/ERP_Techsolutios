@@ -34,6 +34,7 @@ const { Client } = pg;
 const MIGRATION_NAME = "20261205120000_m03_03a_daily_date_regime";
 const MIGRACAO_ENTRADA_03C = "20261211150000_m03_03c_entry_composition";
 const MIGRACAO_RECONCILIACAO = "20270108033200_provider_reconciliation_tenant_rls";
+const MIGRACAO_ISENCAO_RECIBO = "20270117010100_charging_entry_exemption_reason";
 const RETRATO_NAME = "20260901100000_impound_process_regime_snapshot";
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
 const MIGRATIONS = path.join(ROOT, "prisma/migrations");
@@ -210,6 +211,10 @@ if (!connectionString) {
       if (entrada === MIGRACAO_ENTRADA_03C) continue;
       // A política de reconciliação usa public.app_current_tenant_id(), criada pela 03c.
       if (entrada === MIGRACAO_RECONCILIACAO) continue;
+      // O CHECK do motivo de isenção do recibo incide sobre charge_entry_receipts.exemption_reason, coluna
+      // criada pela 03c; como a 03c fica fora da base "antes", ele fica fora também (mesmo padrão das duas
+      // exclusões acima). Nenhuma asserção foi afrouxada; o deploy completo aplica o CHECK normalmente.
+      if (entrada === MIGRACAO_ISENCAO_RECIBO) continue;
       if (entrada === MIGRATION_NAME) {
         if (sqlDoBloco === null) continue;
         mkdirSync(path.join(dir, entrada));

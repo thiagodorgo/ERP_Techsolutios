@@ -69,6 +69,7 @@ import {
   assertCollectionStartReplay,
   collectionActionConflictError,
   collectionReceiptKey,
+  type CollectionReceiptIdentity,
   checklistReopenActionConflictError,
   checklistReopenFingerprint,
   ChecklistTemplateInUseError,
@@ -102,6 +103,31 @@ type StoredCollectionReceipt = {
     readonly updatedAt: string;
   })[];
 };
+
+/** O estado que a ação de coleta gravou, lido do recibo; `null` quando o recibo é de outra vistoria ou de outro conteúdo. */
+function replayCollectionReceipt(resultRef: string | null | undefined, fingerprint: string, existing: RepositoryRunDetails): RepositoryRunDetails | null {
+  if (!resultRef) return null;
+  const snapshot = JSON.parse(resultRef) as StoredCollectionReceipt;
+  if (snapshot.run?.id !== existing.run.id || snapshot.fingerprint !== fingerprint) return null;
+  return {
+    ...existing,
+    run: {
+      ...existing.run,
+      ...snapshot.run,
+      collectionOdometerActionId: snapshot.run.collectionOdometerActionId ?? undefined,
+      collectionFuelActionId: snapshot.run.collectionFuelActionId ?? undefined,
+      collectionOdometerState: snapshot.run.collectionOdometerState ?? undefined,
+      collectionFuelState: snapshot.run.collectionFuelState ?? undefined,
+      updatedAt: new Date(snapshot.run.updatedAt),
+    },
+    answers: snapshot.answers.map((answer) => ({
+      ...answer,
+      createdAt: new Date(answer.createdAt),
+      updatedAt: new Date(answer.updatedAt),
+    })),
+    replayed: true,
+  };
+}
 
 type PrismaModelDelegate = {
   count(args?: unknown): Promise<number>;
@@ -1027,6 +1053,13 @@ export class PrismaChecklistRepository implements ChecklistRepository {
     return (await this.findCollectionReceipt(tenantId, userId, actionId)) !== null;
   }
 
+  async findCollectionReplay(tenantId: string, runId: string, receipt: CollectionReceiptIdentity): Promise<RepositoryRunDetails | null> {
+    const saved = await this.findCollectionReceipt(tenantId, receipt.userId, receipt.actionId);
+    if (!saved?.result_ref) return null;
+    const existing = await this.getRun(tenantId, runId);
+    return existing && replayCollectionReceipt(saved.result_ref, receipt.fingerprint, existing);
+  }
+
   async updateRun(data: UpdateRunData): Promise<RepositoryRunDetails | null> {
     // A linha da vistoria também protege a primeira resposta, quando ainda não há linha do componente.
     // A versão de cada componente é conferida após adquirir a trava, antes de qualquer escrita do PATCH.
@@ -1059,29 +1092,9 @@ export class PrismaChecklistRepository implements ChecklistRepository {
         if (receipt.checkOnly) {
           if (saved) throw collectionActionConflictError();
         } else {
-          if (!saved?.result_ref) throw collectionActionConflictError();
-          const snapshot = JSON.parse(saved.result_ref) as StoredCollectionReceipt;
-          if (snapshot.run?.id !== data.runId || snapshot.fingerprint !== receipt.fingerprint) {
-            throw collectionActionConflictError();
-          }
-          return {
-            ...existing,
-            run: {
-              ...existing.run,
-              ...snapshot.run,
-              collectionOdometerActionId: snapshot.run.collectionOdometerActionId ?? undefined,
-              collectionFuelActionId: snapshot.run.collectionFuelActionId ?? undefined,
-              collectionOdometerState: snapshot.run.collectionOdometerState ?? undefined,
-              collectionFuelState: snapshot.run.collectionFuelState ?? undefined,
-              updatedAt: new Date(snapshot.run.updatedAt),
-            },
-            answers: snapshot.answers.map((answer) => ({
-              ...answer,
-              createdAt: new Date(answer.createdAt),
-              updatedAt: new Date(answer.updatedAt),
-            })),
-            replayed: true,
-          };
+          const replay = replayCollectionReceipt(saved?.result_ref, receipt.fingerprint, existing);
+          if (!replay) throw collectionActionConflictError();
+          return replay;
         }
       }
     }
@@ -1774,6 +1787,10 @@ export class RlsPrismaChecklistRepository implements ChecklistRepository {
 
   hasCollectionReceipt(tenantId: string, userId: string, actionId: string): Promise<boolean> {
     return this.withTenant(tenantId, (repository) => repository.hasCollectionReceipt(tenantId, userId, actionId));
+  }
+
+  findCollectionReplay(tenantId: string, runId: string, receipt: CollectionReceiptIdentity): Promise<RepositoryRunDetails | null> {
+    return this.withTenant(tenantId, (repository) => repository.findCollectionReplay(tenantId, runId, receipt));
   }
 
   updateRun(data: UpdateRunData): Promise<RepositoryRunDetails | null> {

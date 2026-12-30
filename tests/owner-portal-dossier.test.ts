@@ -382,22 +382,28 @@ test("dossiê: total == consulta (byte-idêntico) mesmo com kind de líquido NEG
   assert.equal(consultaPos.totalDueCents, 19000, "consulta positiva: REMOVAL 150,00 + ADDITIONAL 40,00 = 190,00");
 
   // (b) KIND DE LÍQUIDO NEGATIVO — um ADJUSTMENT sobre-credita a ADDITIONAL ALÉM do valor (cenário insider do M1):
-  //     ADDITIONAL 40,00 + ADJUSTMENT −40,20 ⇒ líquido do kind ADDITIONAL = −0,20; global = 150,00 − 0,20 = 149,80.
+  //     ADDITIONAL 40,00 + ADJUSTMENT −40,20 ⇒ líquido do kind ADDITIONAL = −0,20; o excedente não abate a remoção = 150,00.
   const neg = await seedProcessWithSession({ plate: "NEG1N11", renavam: "20202020202" });
   const chargeNeg = createMemoryChargeService();
   const additional = (await chargeNeg.list(actor(), neg.processId)).find((c) => c.kind === "ADDITIONAL");
   assert.ok(additional, "processo semeado tem uma ADDITIONAL");
-  await chargeNeg.createManual(actor(), neg.processId, {
+  const excess = {
     kind: "ADJUSTMENT",
     unit_amount: "40.20",
     total_amount: "-40.20",
     quantity: "1",
     adjustment_of_charge_id: additional.id,
     description: "Estorno do encargo adicional com crédito de 0,20 (over-crédito)",
+  };
+  await assert.rejects(chargeNeg.createManual(actor(), neg.processId, excess), { statusCode: 422, reason: "charge_discount_exceeds_net" });
+  // Livro antigo: o ajuste foi gravado antes de existir o limite do desconto.
+  (getMemoryChargeRepositoryForTests() as unknown as { charges: (typeof additional)[] }).charges.push({
+    ...additional, id: randomUUID(), kind: "ADJUSTMENT", adjustmentOfChargeId: additional.id,
+    unitAmount: "40.20", totalAmount: "-40.20", description: excess.description,
   });
-  // A CONSULTA (getPublicSummary — o totalDueLabel do PR-16) usa o clamp GLOBAL: 149,80 (NÃO 150,00).
+  // A CONSULTA (getPublicSummary — o totalDueLabel do PR-16) limita por encargo, como a guia e a quitação: 150,00.
   const consultaNeg = await chargeNeg.getPublicSummary(TENANT, neg.processId);
-  assert.equal(consultaNeg.totalDueCents, 14980, "consulta: 150,00 − 0,20 = 149,80 (clamp global)");
+  assert.equal(consultaNeg.totalDueCents, 15000, "consulta: o excedente de 0,20 não abate a remoção de 150,00");
 
   await withApp(service, async (baseUrl) => {
     // (a) dossiê positivo == consulta positiva.
@@ -407,7 +413,7 @@ test("dossiê: total == consulta (byte-idêntico) mesmo com kind de líquido NEG
     assert.equal(chargesPos.totalDueLabel, formatMoneyLabel(consultaPos.totalDueCents, consultaPos.currency));
     assert.equal(chargesPos.totalDueLabel, "R$ 190,00");
 
-    // (b) dossiê negativo: total BYTE-IDÊNTICO à consulta (149,80), JAMAIS 150,00 (bug do clamp por-kind).
+    // (b) dossiê negativo: total BYTE-IDÊNTICO à consulta (150,00), nunca 149,80 (a soma dos subtotais com sinal).
     const resNeg = await getJson(baseUrl, "/portal/v1/owner/dossier", bearer(neg.session));
     assert.equal(resNeg.status, 200);
     const chargesNeg = (JSON.parse(resNeg.text).data as {
@@ -418,8 +424,8 @@ test("dossiê: total == consulta (byte-idêntico) mesmo com kind de líquido NEG
       formatMoneyLabel(consultaNeg.totalDueCents, consultaNeg.currency),
       "total do dossiê == total da consulta (byte-idêntico)",
     );
-    assert.equal(chargesNeg.totalDueLabel, "R$ 149,80");
-    assert.notEqual(chargesNeg.totalDueLabel, "R$ 150,00", "não pode somar subtotais clampados por-kind");
+    assert.equal(chargesNeg.totalDueLabel, "R$ 150,00");
+    assert.notEqual(chargesNeg.totalDueLabel, "R$ 149,80", "o excedente de um encargo não abate outro");
     // Subtotais refletem a REALIDADE (o total é a autoridade): ADDITIONAL aparece como crédito −R$ 0,20; REMOVAL 150,00.
     const additionalItem = chargesNeg.items.find((i) => i.kindLabel === "Encargos adicionais");
     const removalItem = chargesNeg.items.find((i) => i.kindLabel === "Remoção");

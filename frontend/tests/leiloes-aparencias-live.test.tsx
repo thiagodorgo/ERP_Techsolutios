@@ -294,7 +294,12 @@ test("T-LEILOES-BARRA-LISTA · situação na barra da lista e busca só no menu 
   try {
     const situation = elements(container, (el) => el.localName === "select" && el.getAttribute("aria-label") === "Situação do leilão")[0];
     assert.ok(situation, "A situação precisa estar na barra da lista");
-    assert.equal(buttonText(container, "Filtrar"), undefined, "a aba não oferece outra busca por texto");
+    // "Filtrar" abre só a escolha da filial; a busca por texto fica no menu lateral.
+    const textInputs = () => elements(container, (el) => el.localName === "input" && !["checkbox", "radio"].includes(String(propsOf(el).type ?? "")));
+    assert.equal(textInputs().length, 0, "a aba não oferece outra busca por texto");
+    await press(buttonText(container, "Filtrar"));
+    assert.ok(elements(container, (el) => el.localName === "option" && text(el) === "Todas as filiais")[0], "o filtro da filial abre");
+    assert.equal(textInputs().length, 0, "o filtro aberto também não traz busca por texto");
     await act(async () => {
       (propsOf(situation).onChange as (event: unknown) => void)({ currentTarget: { value: "draft" } });
     });

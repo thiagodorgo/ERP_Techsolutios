@@ -1,4 +1,4 @@
-import { ArrowDownCircle, ArrowUpCircle, CircleCheck, CircleDollarSign, FileText, RefreshCw, type LucideIcon } from "lucide-react";
+import { ArrowDownCircle, ArrowUpCircle, CircleCheck, CircleDollarSign, FileText, type LucideIcon } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
@@ -6,6 +6,7 @@ import { DenseTable, type DenseColumn } from "../../components/dense-list";
 import { ColumnBars } from "../../components/charts/DayBars";
 import { DetailProp, formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../components/patterns";
 import { Skeleton } from "../../components/ui";
+import { useAutoRefresh } from "../../hooks/useAutoRefresh";
 import { canAccessMoneyReports } from "../../layouts/appSidebarNav";
 import { usePermissions } from "../../providers/PermissionProvider";
 import { FleetConsumptionPanel } from "../fleet/fuel/components/FleetConsumptionPanel";
@@ -47,6 +48,7 @@ function FinancialReportScreen() {
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const compact = useNarrowScreen();
   const model = useFinancialReport(filters, online);
+  useAutoRefresh(model.refresh, { enabled: online && model.status !== "forbidden" });
   const go = useCallback((next: FinancialFilters) => {
     setExpandedKey(null);
     setParams(searchFromFinancialFilters(next), { replace: true });
@@ -149,7 +151,7 @@ export function FinancialReportContent(props: FinancialReportContentProps) {
           {!props.online ? <div role="status" className="pat-banner pat-banner--warning" data-sem-conexao=""><span>Sem conexão com a internet. Os valores voltam a atualizar quando ela retornar.</span></div> : null}
           {props.filtersOpen ? <FinancialFilterCard {...props} /> : null}
           <ActionAlerts exportState={props.exportState} printState={props.printState} />
-          {props.stale ? <StaleDataBanner lastUpdatedAt={props.updatedAt} onRetry={props.onRetry} /> : <UpdatedLine at={list ? props.updatedAt : null} onRefresh={props.onRetry} />}
+          {props.stale ? <StaleDataBanner lastUpdatedAt={props.updatedAt} onRetry={props.onRetry} /> : <UpdatedLine at={list ? props.updatedAt : null} />}
           <ViewBlocks {...props} />
           {list && list.pendingReviewCount > 0 ? (
             <div role="status" className="pat-banner pat-banner--warning" data-pendencias="">
@@ -171,13 +173,12 @@ function ViewSheetButton({ total, status, busy, onView }: { readonly total: numb
   return <button type="button" className="pat-btn" disabled={reason !== null || busy} title={reason ?? "Ler na tela a folha que será impressa"} onClick={onView}><FileText size={15} aria-hidden="true" /> Ver folha</button>;
 }
 
-function UpdatedLine({ at, onRefresh }: { readonly at: string | null; readonly onRefresh: () => void }) {
+function UpdatedLine({ at }: { readonly at: string | null }) {
   const time = formatClockTime(at);
   if (!time) return null;
   return (
     <p style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, margin: 0, fontSize: 12, color: "var(--text-secondary)" }}>
       <span>Atualizado às {time}</span>
-      <button type="button" className="pat-link" onClick={onRefresh}><RefreshCw size={12} aria-hidden="true" /> Atualizar</button>
     </p>
   );
 }
@@ -186,10 +187,10 @@ const BLOCK_ICONS: Readonly<Record<FinancialView, LucideIcon>> = {
   receivable_open: ArrowDownCircle, receivable_paid: CircleCheck, payable_open: ArrowUpCircle, payable_paid: CircleDollarSign,
 };
 
-function ViewBlocks({ filters, summaries, onFilters, compact }: FinancialReportContentProps) {
+function ViewBlocks({ filters, summaries, onFilters }: FinancialReportContentProps) {
   const lines = Math.max(1, ...VIEWS.map(({ id }) => summaries?.[id]?.amounts.length ?? 0));
   return (
-    <div className="relacao-financeira-indicadores" style={{ display: "grid", gridTemplateColumns: `repeat(${compact ? 2 : 4}, minmax(0, 1fr))`, gap: "var(--space-12)", overflowWrap: "anywhere" }}>
+    <div className="pat-kpi-row pat-kpi-row--4 relacao-financeira-indicadores">
       {VIEWS.map((view) => {
         const summary = summaries?.[view.id];
         const on = filters.view === view.id;
@@ -343,7 +344,7 @@ function FinancialList(props: FinancialReportContentProps) {
         <>
           <DenseTable
             rows={list.items} keyForRow={(row) => row.id} sort={null} onSort={() => undefined} expandedKey={props.expandedKey} onRowClick={(row) => props.onExpand(row.id)}
-            columns={financialColumns(filters.view).filter((column) => !props.compact || COMPACT_KEYS.has(column.key))}
+            columns={financialColumns(filters.view).filter((column) => !props.compact || COMPACT_KEYS.has(column.key)).map((column) => props.compact ? { ...column, width: COMPACT_WIDTHS[column.key] } : column)}
             cellTitle={(row, key) => cellText(row, key, filters.view)}
             renderDetail={(row) => <FinancialDetail row={row} view={filters.view} />}
           />
@@ -355,6 +356,7 @@ function FinancialList(props: FinancialReportContentProps) {
 }
 
 const COMPACT_KEYS: ReadonlySet<string> = new Set(["document", "date", "party", "amount"]);
+const COMPACT_WIDTHS: Readonly<Record<string, string>> = { document: "22%", date: "24%", party: "29%", amount: "25%" };
 
 /** Colunas na ordem dos relatórios antigos. */
 function financialColumns(view: FinancialView): DenseColumn<FinancialRow>[] {

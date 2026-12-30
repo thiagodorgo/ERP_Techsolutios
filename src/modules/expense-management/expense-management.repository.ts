@@ -1,6 +1,8 @@
 import { resolveUsersReach, type UsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { createHash, randomUUID } from "node:crypto";
-import { ExpenseManagementError, expenseReportBalance, FIELD_EXPENSE_ORIGINS } from "./expense-management.types.js";
+import { createDefaultFinancialUnitOfWork } from "../financial-uow/financial-uow.js";
+import { ExpenseManagementError, expenseReportBalance, fieldExpenseCategory, FIELD_EXPENSE_ORIGINS } from "./expense-management.types.js";
+import { findExpenseReimbursementInUnit, launchExpenseReimbursementInUnit } from "./expense-reimbursement.js";
 import { expenseAmountInWholeCents, sumExpenseItemAmounts } from "./expense-management.validators.js";
 
 import {
@@ -26,8 +28,14 @@ import type {
   ExpenseReport,
   FindExpenseEventInput,
   ListExpenseReportsInput,
+  ListOwnReportSituationsInput,
+  OwnReportSituation,
   ListFuelExpensesInput,
   FuelExpenseRow,
+  ExpenseReimbursement,
+  ExpenseReportDecision,
+  ExpenseReviewContext,
+  FieldExpenseSummary,
   ListResult,
   MobileActionReceipt,
   UpdateExpenseReportInput,
@@ -38,6 +46,7 @@ export interface ExpenseDomainRepository {
   listPolicies(input: { readonly tenantId: string; readonly limit: number; readonly offset: number }): Promise<ListResult<ExpensePolicy>>;
   writePolicy(input: WriteExpensePolicyInput): Promise<ExpensePolicy>;
   listReports(input: ListExpenseReportsInput): Promise<ListResult<ExpenseReport>>;
+  listOwnReportSituations(input: ListOwnReportSituationsInput): Promise<ListResult<OwnReportSituation>>;
   getReport(input: { readonly tenantId: string; readonly reportId: string }): Promise<ExpenseReport | undefined>;
   createReport(input: CreateExpenseReportInput): Promise<ExpenseReport>;
   updateReport(input: UpdateExpenseReportInput): Promise<ExpenseReport>;
@@ -60,6 +69,13 @@ export interface ExpenseDomainRepository {
 export interface ExpenseSyncTransactionRepository extends ExpenseDomainRepository {
   readApprovalReach(input: Parameters<typeof resolveUsersReach>[0]): Promise<UsersReach>;
   approveReportAsManager(report: ExpenseReport): Promise<ExpenseReport>;
+  /** Alcance financeiro de quem decide. `lockActor` prende a pessoa e vem ANTES da trava do relatório (usuário → relatório → período → título). */
+  readReviewContext(input: { readonly tenantId: string; readonly actorUserId: string; readonly reportId: string; readonly lockActor: boolean }): Promise<ExpenseReviewContext | undefined>;
+  /** Grava a situação e o passo da decisão (motivo inclusive) na mesma transação. */
+  recordReportDecision(input: RecordExpenseDecisionInput): Promise<ExpenseReport>;
+  findLastReportDecision(input: { readonly tenantId: string; readonly reportId: string }): Promise<ExpenseReportDecision | undefined>;
+  launchReimbursement(report: ExpenseReport, context: ExpenseReviewContext, input: { readonly actorUserId: string; readonly dueDate: Date; readonly issueDate: Date }): Promise<ExpenseReimbursement>;
+  findReimbursement(input: { readonly tenantId: string; readonly reportId: string }): Promise<ExpenseReimbursement | undefined>;
   /** Busca EXATA pela chave gravada (crua do legado ou K2t). */
   findMobileActionReceipt(input: { readonly tenantId: string; readonly clientActionId: string }): Promise<MobileActionReceipt | undefined>;
   /** Lookup compatível: chave crua E K2t do mesmo id externo, origem discriminada pela busca. */
@@ -83,7 +99,7 @@ export interface ExpenseSyncTransactionRepository extends ExpenseDomainRepositor
 }
 
 export interface ExpenseManagementRepository extends ExpenseDomainRepository {
-  listFuelExpenses(input: ListFuelExpensesInput): Promise<ListResult<FuelExpenseRow>>;
+  listFuelExpenses(input: ListFuelExpensesInput): Promise<FieldExpenseList>;
   /** Uma transação tenant-scoped por ação de sync; o callback recebe o repositório ligado a ela. Throw = rollback de tudo. */
   withSyncTransaction<T>(tenantId: string, work: (repository: ExpenseSyncTransactionRepository) => Promise<T>): Promise<T>;
   /**
@@ -95,7 +111,21 @@ export interface ExpenseManagementRepository extends ExpenseDomainRepository {
   reset?(): void;
 }
 
+export type FieldExpenseList = ListResult<FuelExpenseRow> & { readonly summary?: FieldExpenseSummary };
+
+export type RecordExpenseDecisionInput = {
+  readonly report: ExpenseReport;
+  readonly actorUserId: string;
+  readonly stepType: "manager" | "finance";
+  readonly decision: "approved" | "returned" | "rejected";
+  readonly reason?: string;
+  readonly decidedAt: Date;
+};
+
+export const DECIDED_REPORT_STATUS = { approved: "approved_finance", returned: "returned", rejected: "rejected" } as const;
+
 type MemorySnapshot = {
+  readonly decisions: Map<string, ExpenseReportDecision>;
   readonly policies: Map<string, ExpensePolicy>;
   readonly reports: Map<string, ExpenseReport>;
   readonly items: Map<string, ExpenseItem>;
@@ -110,6 +140,7 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
   private readonly items = new Map<string, ExpenseItem>();
   private readonly receipts = new Map<string, MobileActionReceipt>();
   private readonly events = new Map<string, ExpenseEvent>();
+  private readonly decisions = new Map<string, ExpenseReportDecision>();
   // B-RDV-COMPROVANTE — comprovantes persistidos (o espelho em memória do modelo ExpenseReceipt).
   private readonly expenseReceipts = new Map<string, ExpenseReceiptRecord>();
   // B-O6R-03a (v2 §4.3, B5/M14) — fila por instância: transações de sync em memória são SERIALIZADAS. Sem ela, o
@@ -175,7 +206,16 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
     return paginate(items, input.limit, input.offset);
   }
 
-  async listFuelExpenses(input: ListFuelExpensesInput): Promise<ListResult<FuelExpenseRow>> {
+  async listOwnReportSituations(input: ListOwnReportSituationsInput): Promise<ListResult<OwnReportSituation>> {
+    const items = this.sortedReports()
+      .filter((report) => report.tenantId === input.tenantId && report.employeeUserId === input.employeeUserId)
+      .filter((report) => !input.reportIds || input.reportIds.includes(report.id))
+      .map(({ id, status, submittedAt, updatedAt }) => ({ id, status, submittedAt, updatedAt, lastDecision: this.decisions.get(id) }));
+
+    return paginate(items, input.limit, input.offset);
+  }
+
+  async listFuelExpenses(input: ListFuelExpensesInput): Promise<FieldExpenseList> {
     // O repositório em memória não guarda vínculo de OS com pátio.
     const categories: readonly string[] = input.fieldCategories ?? ["fuel"];
     const dateDirection = input.fieldDateOrder === "asc" ? 1 : -1;
@@ -187,11 +227,16 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
       .sort((left, right) => dateDirection * (left.spentAt.getTime() - right.spentAt.getTime()) || left.id.localeCompare(right.id))
       .map(({ id, reportId, spentAt, amount, currency, categoryKey }) => ({
         id, reportId, spentAt, amount, currency, yardId: null,
-        category: categoryKey === "maintenance" ? "maintenance" : "fuel",
+        category: fieldExpenseCategory(categoryKey),
         plate: null, employeeName: null, reportStatus: this.reports.get(reportId)?.status ?? "draft",
         hasReceipt: [...this.expenseReceipts.values()].some((receipt) => receipt.itemId === id && receipt.uploadStatus === "uploaded" && Boolean(receipt.fileKey)),
       }));
-    return paginate(items, input.limit, input.offset);
+    if (!input.fieldCategories) return paginate(items, input.limit, input.offset);
+    const count = (status: string) => items.filter((item) => item.reportStatus === status).length;
+    return {
+      ...paginate(input.fieldReportStatus ? items.filter((item) => item.reportStatus === input.fieldReportStatus) : items, input.limit, input.offset),
+      summary: { submitted: count("submitted"), approved_manager: count("approved_manager"), approved_finance: count("approved_finance"), returned: count("returned"), rejected: count("rejected") },
+    };
   }
 
   async getReport(input: { readonly tenantId: string; readonly reportId: string }): Promise<ExpenseReport | undefined> {
@@ -318,6 +363,32 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
     const updated: ExpenseReport = { ...report, status: "approved_manager", updatedAt: new Date() };
     this.reports.set(updated.id, { ...updated, items: [] });
     return updated;
+  }
+
+  // A memória não guarda pátio, módulo nem nome de pessoa: o recorte real é provado no PostgreSQL.
+  async readReviewContext(input: { readonly tenantId: string; readonly actorUserId: string; readonly reportId: string }): Promise<ExpenseReviewContext | undefined> {
+    return (await this.getReport(input)) ? { employeeName: "Autor do relatório", financeEnabled: true } : undefined;
+  }
+
+  async recordReportDecision(input: RecordExpenseDecisionInput): Promise<ExpenseReport> {
+    const updated: ExpenseReport = { ...input.report, status: DECIDED_REPORT_STATUS[input.decision], updatedAt: input.decidedAt };
+    this.reports.set(updated.id, { ...updated, items: [] });
+    this.decisions.set(updated.id, { decision: input.decision, reason: input.reason, decidedAt: input.decidedAt });
+    return updated;
+  }
+
+  async findLastReportDecision(input: { readonly tenantId: string; readonly reportId: string }): Promise<ExpenseReportDecision | undefined> {
+    return (await this.getReport(input)) ? this.decisions.get(input.reportId) : undefined;
+  }
+
+  async launchReimbursement(...[report, context, input]: Parameters<ExpenseSyncTransactionRepository["launchReimbursement"]>): Promise<ExpenseReimbursement> {
+    const unit = await createDefaultFinancialUnitOfWork();
+    return unit.run(report.tenantId, (ctx) => launchExpenseReimbursementInUnit(ctx, report, context, input));
+  }
+
+  async findReimbursement(input: { readonly tenantId: string; readonly reportId: string }): Promise<ExpenseReimbursement | undefined> {
+    const unit = await createDefaultFinancialUnitOfWork();
+    return unit.run(input.tenantId, (ctx) => findExpenseReimbursementInUnit(ctx, input.tenantId, input.reportId));
   }
 
   async findMobileActionReceipt(input: { readonly tenantId: string; readonly clientActionId: string }): Promise<MobileActionReceipt | undefined> {
@@ -485,6 +556,7 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
 
   private snapshot(): MemorySnapshot {
     return {
+      decisions: new Map(this.decisions),
       policies: new Map(this.policies),
       reports: new Map(this.reports),
       items: new Map(this.items),
@@ -495,6 +567,7 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
   }
 
   private restore(snapshot: MemorySnapshot): void {
+    restoreMap(this.decisions, snapshot.decisions);
     restoreMap(this.policies, snapshot.policies);
     restoreMap(this.reports, snapshot.reports);
     restoreMap(this.items, snapshot.items);

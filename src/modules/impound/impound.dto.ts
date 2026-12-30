@@ -79,6 +79,7 @@ const EVENT_TYPE_LABELS: Record<CustodyEventType, string> = {
   LEGACY_IMPORT: "Importação do legado",
   AUCTION_CLOSED: "Leilão encerrado",
   AUCTION_SETTLEMENT: "Liquidação do leilão",
+  AUCTION_RESULT_CORRECTED: "Correção do resultado do leilão",
   ADJUSTMENT: "Ajuste (correção retroativa)",
   LEGACY_SALE_REGULARIZATION_REQUESTED: "Pedido de regularização da venda importada",
   LEGACY_SALE_REGULARIZATION_APPROVED: "Aprovação da regularização da venda importada",

@@ -246,6 +246,25 @@ test("demo pátio: vagas distinguem carregamento, erro recuperável e vazio conc
   assert.doesNotMatch(empty, /aria-busy="true"/);
 });
 
+test("as vagas do detalhe de pátio usam os painéis de estado padrão", async () => {
+  const { PatioSpotsState } = await import("../src/modules/patios/yards/pages/PatioDetailPage");
+  const render = (error: string | null) =>
+    renderToString(
+      <PatioSpotsState loading={false} error={error} isEmpty onRetry={() => undefined}>
+        <span>Mapa de vagas</span>
+      </PatioSpotsState>,
+    );
+
+  const failed = render("Falha temporária.");
+  assert.match(failed, /role="alert" data-state="error"/);
+  assert.match(failed, /Não foi possível carregar as vagas[\s\S]*Tentar de novo/);
+  assert.doesNotMatch(failed, /Mapa de vagas|Nenhuma vaga cadastrada/);
+
+  const empty = render(null);
+  assert.match(empty, /data-state="empty"[\s\S]*Nenhuma vaga cadastrada/);
+  assert.doesNotMatch(empty, /role="alert"|Tentar de novo|Mapa de vagas/);
+});
+
 test("demo pátio: área selecionada sem carga concluída é 'carregando', nunca 'vazio'", async () => {
   const { spotsViewState } = await import("../src/modules/patios/yards/pages/PatioDetailPage");
   // 1º quadro: a área acabou de ser escolhida e o efeito ainda não disparou a consulta.

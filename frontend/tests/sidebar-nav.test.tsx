@@ -473,6 +473,9 @@ const API_LITERALS_ALLOWED: readonly { readonly file: string; readonly line: str
   { file: "src/modules/billing-report/billing-report.service.ts", line: 'export const BILLING_API_PATH = "/reports/billing";' },
   { file: "src/modules/notification-edict/notificationEdict.service.ts", line: 'const EDICT_API_PATH = "/reports/notification-edicts/monthly";' },
   { file: "src/modules/finance/projected-cash-flow/projected-cash-flow.service.ts", line: 'export const PROJECTION_API_PATH = "/reports/cash-flow-projection";' },
+  // Pedidos de compra e fila de liberação: caminhos do servidor; as telas respondem em /fleet/purchase-orders e /patios/liberacoes.
+  { file: "src/modules/fleet/purchasing/purchase-orders.service.ts", line: 'const orderPath = (id: string) => `/purchase-orders/${encodeURIComponent(id)}`;' },
+  { file: "src/modules/patios/release/release-queue-output.service.ts", line: 'const REPORT_PATH = "/reports/release-queue";' },
   // Relatórios de contas e prestação mensal: caminhos do servidor; as telas respondem em /relatorios/.
   { file: "src/modules/financial-reports/financial-reports.service.ts", line: 'export const FINANCIAL_REPORT_PATH = "/reports/financial-titles";' },
   { file: "src/modules/financial-reports/financial-reports.service.ts", line: 'export const FINANCIAL_EXPORT_JOBS_PATH = "/reports/exports";' },

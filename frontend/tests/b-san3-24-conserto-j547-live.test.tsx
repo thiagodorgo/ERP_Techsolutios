@@ -241,12 +241,12 @@ function fechRoute(closed: ReadonlyMap<string, string>): Route {
   };
 }
 
-test("C3-12 Fechamento (desenho único B) pelos hooks reais: o bloco 'Terminaram e não estão fechados' conta os mesmos meses que o calendário marca abertos", async (t) => {
-  seed(FECH_TENANT, FECH_PERMS);
+test("C3-12 Fechamento pelos hooks reais: o bloco 'Terminaram e não estão fechados' conta os mesmos meses que o calendário marca abertos", async (t) => {
+  seed(FECH_TENANT, FECH_PERMS, { fechamento: "C" });
   installFetch(fechRoute(new Map([[TWO_BACK, "closed"]])));
   const { container, unmount } = await mount(FechamentoPage, "/finance/fechamento");
   try {
-    assert.equal(elements(container, (el) => el.hasAttribute("data-aparencia"))[0]?.getAttribute("data-aparencia"), "B");
+    assert.equal(elements(container, (el) => el.hasAttribute("data-aparencia"))[0]?.getAttribute("data-aparencia"), "B", "a escolha antiga não muda o desenho");
     const year = CURRENT.slice(0, 4);
     const endedThisYear = Array.from({ length: Number(CURRENT.slice(5, 7)) - 1 }, (_, index) => `${year}-${String(index + 1).padStart(2, "0")}`);
     const openTiles = endedThisYear.filter((period) => byLabel(container, new RegExp(`^${periodName(period).replace("/", "\\/")}: (aberto|reaberto) — abrir o checklist$`)).length === 1);

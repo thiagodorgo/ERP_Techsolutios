@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/fines-search-db.test.ts",
+  "destination": "postgres",
+  "reason": "Busca real de multas por placa, nome de condutor e profissional antes da paginação e da contagem no PostgreSQL."
+}

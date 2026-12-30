@@ -15,6 +15,7 @@ import {
   type ProcessReportBase,
   type ProcessReportSortDir,
   type ProcessReportSortField,
+  type ProcessSheetFacts,
   type RemovalsAuthorityTotal,
   type RemovalsFilters,
   type RemovalsQuery,
@@ -50,10 +51,17 @@ export type ProcessMovementSeed = {
   readonly vehicleTypeId: string | null;
   readonly vehicleTypeName: string | null;
   readonly identityId?: string;
+  readonly sealNumber?: string | null;
+  readonly chassis?: string | null;
+  readonly entryPhotos?: number;
+  readonly exitPhotos?: number;
+  readonly fiscalNumbers?: readonly string[];
 };
 
 export interface ProcessReportRepository {
   listMovements(input: ProcessMovementQuery): Promise<ProcessMovementRepositoryResult>;
+  /** Lacre, chassi, fotos e notas dos processos JÁ recortados por `listMovements`; nunca escolhe processo por conta própria. */
+  listProcessSheetFacts(tenantId: string, processIds: readonly string[]): Promise<ReadonlyMap<string, ProcessSheetFacts>>;
   countGroups(base: ProcessReportBase, period: ProcessPeriod): Promise<GroupCounts>;
   aggregateByType(input: Omit<ProcessMovementQuery, "limit" | "offset" | "sortBy" | "sortDir">): Promise<VehicleTypeAggregation[]>;
   listRemovals(input: RemovalsQuery): Promise<RemovalsRepositoryResult>;
@@ -558,6 +566,40 @@ export class PrismaProcessReportRepository implements ProcessReportRepository {
     });
   }
 
+  listProcessSheetFacts(tenantId: string, processIds: readonly string[]): Promise<ReadonlyMap<string, ProcessSheetFacts>> {
+    if (processIds.length === 0) return Promise.resolve(new Map());
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ id: string; seal_number: string | null; vehicle_chassis: string | null; entry_photos: number; exit_photos: number; fiscal_numbers: string[] }>>`
+        SELECT ip.id, ip.seal_number, ip.vehicle_chassis,
+               COALESCE(photos.entry_photos, 0)::int AS entry_photos, COALESCE(photos.exit_photos, 0)::int AS exit_photos,
+               ARRAY(
+                 SELECT doc.number FROM (
+                   SELECT fd.number AS number FROM fiscal_documents fd
+                    WHERE fd.tenant_id = ${tenantId}::uuid AND fd.process_id = ip.id
+                      AND fd.status = 'CONFIRMED' AND fd.archived_at IS NULL AND fd.number IS NOT NULL
+                   UNION
+                   SELECT md.document_number FROM fiscal_manual_documents md
+                    WHERE md.tenant_id = ${tenantId}::uuid AND md.process_id = ip.id
+                      AND md.status = 'REGISTERED' AND md.voided_at IS NULL
+                 ) doc ORDER BY doc.number
+               ) AS fiscal_numbers
+          FROM impound_processes ip
+          LEFT JOIN LATERAL (
+            SELECT COUNT(*) FILTER (WHERE COALESCE(a.metadata->>'stage', 'ENTRY') = 'ENTRY') AS entry_photos,
+                   COUNT(*) FILTER (WHERE a.metadata->>'stage' = 'EXIT') AS exit_photos
+              FROM impound_intake_inspections ii
+              JOIN attachments a ON a.tenant_id = ${tenantId}::uuid AND a.entity_type = 'impound_intake_inspection'
+                                AND a.entity_id = ii.id AND a.status = 'stored' AND a.deleted_at IS NULL
+             WHERE ii.tenant_id = ${tenantId}::uuid AND ii.process_id = ip.id
+          ) photos ON TRUE
+         WHERE ip.tenant_id = ${tenantId}::uuid AND ip.id = ANY(${[...processIds]}::uuid[])
+      `;
+      return new Map(rows.map((row) => [row.id, {
+        sealNumber: row.seal_number, chassis: row.vehicle_chassis, entryPhotos: row.entry_photos, exitPhotos: row.exit_photos, fiscalNumbers: row.fiscal_numbers,
+      }]));
+    });
+  }
+
   countGroups(base: ProcessReportBase, period: ProcessPeriod): Promise<GroupCounts> {
     return withTenantRls(this.client, base.tenantId, async (tx) => {
       const countFor = async (groupSql: Prisma.Sql): Promise<number> => {
@@ -680,6 +722,13 @@ export class InMemoryProcessReportRepository implements ProcessReportRepository 
     const seeds = this.seedsFor(input);
     const selected = seedRowsForSelection(seeds, input);
     return { items: selected.slice(input.offset, input.offset + input.limit).map((seed) => mapSeedToMovementRow(seed, selected)), total: selected.length };
+  }
+
+  async listProcessSheetFacts(tenantId: string, processIds: readonly string[]): Promise<ReadonlyMap<string, ProcessSheetFacts>> {
+    const wanted = new Set(processIds);
+    return new Map(this.seedsFor({ tenantId }).filter((seed) => wanted.has(seed.id)).map((seed) => [seed.id, {
+      sealNumber: seed.sealNumber ?? null, chassis: seed.chassis ?? null, entryPhotos: seed.entryPhotos ?? 0, exitPhotos: seed.exitPhotos ?? 0, fiscalNumbers: seed.fiscalNumbers ?? [],
+    }]));
   }
 
   async countGroups(base: ProcessReportBase, period: ProcessPeriod): Promise<GroupCounts> {

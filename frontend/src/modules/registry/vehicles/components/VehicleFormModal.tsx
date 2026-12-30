@@ -1,4 +1,4 @@
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useState } from "react";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
@@ -23,15 +23,6 @@ const FIELD_ID: Record<string, string> = {
   notes: "vehicle-field-notes",
   baseYardId: "vehicle-field-base-yard",
 };
-
-const gridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-  gap: "var(--space-12)",
-};
-
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 export function VehicleFormModal({
   vehicle,
@@ -124,12 +115,12 @@ export function VehicleFormModal({
           </Alert>
         ) : null}
 
-        <div style={gridStyle}>
+        <div className="pat-form-pair">
           <Field id={FIELD_ID.plate} label="Placa" required value={plate} onChange={(next) => setPlate(next.toUpperCase())} error={fieldErrors.plate} maxLength={10} autoComplete="off" />
           <Field id={FIELD_ID.model} label="Modelo" required value={model} onChange={setModel} error={fieldErrors.model} maxLength={120} autoComplete="off" />
           <Field id={FIELD_ID.type} label="Tipo" value={type} onChange={setType} error={fieldErrors.type} maxLength={60} />
           <Field id={FIELD_ID.year} label="Ano" value={year} onChange={setYear} error={fieldErrors.year} maxLength={4} inputMode="numeric" />
-          <div style={fullWidth}>
+          <div className="pat-form-span">
             {yards.error ? (
               <Alert title="Não foi possível carregar os pátios" tone="warning">
                 Sem os pátios não dá para salvar a viatura.{" "}
@@ -186,11 +177,11 @@ export function VehicleFormModal({
             </Select>
           </div>
           {isEdit ? (
-            <div style={fullWidth}>
+            <div className="pat-form-span">
               <Checkbox label="Viatura ativa" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
             </div>
           ) : null}
-          <label className="ui-field" style={fullWidth}>
+          <label className="ui-field pat-form-span">
             <span>Observações</span>
             <textarea
               id={FIELD_ID.notes}
@@ -211,7 +202,7 @@ export function VehicleFormModal({
           </label>
         </div>
 
-        <footer style={footerStyle}>
+        <footer className="pat-form-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

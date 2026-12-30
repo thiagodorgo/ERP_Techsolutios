@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 
-import { Alert, Button, Modal } from "../../../../components/ui";
+import { StatePanel } from "../../../../components/patterns";
+import { Button, Modal } from "../../../../components/ui";
 import { describeRegistryError } from "../authority-units.errors";
 
 /** Confirma a desativação (ou a volta) dizendo o efeito antes; a janela fica aberta se o servidor recusar. */
@@ -41,14 +42,10 @@ export function ConfirmStatusModal({
     <Modal open title={title} onClose={onClose}>
       <div className="page-stack">
         {error ? (
-          <div role="alert">
-            <Alert title="A situação não foi mudada" tone="danger">
-              {error}
-            </Alert>
-          </div>
+          <StatePanel embedded tone="error" title="A situação não foi mudada" detail={error} />
         ) : null}
         {effects.map((effect) => (
-          <p key={effect} style={{ margin: 0 }}>
+          <p key={effect} className="pat-authority-units-effect">
             {effect}
           </p>
         ))}

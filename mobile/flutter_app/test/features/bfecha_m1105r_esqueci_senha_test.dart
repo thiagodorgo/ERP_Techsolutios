@@ -34,6 +34,8 @@ import 'package:go_router/go_router.dart';
 
 import '../support/location_gate_test_support.dart';
 
+import '../support/contraste_test_support.dart';
+
 // ── Dados fictícios ──────────────────────────────────────────────────────────
 
 const _email = 'marina.costa@techsolutions.example';
@@ -181,8 +183,9 @@ _Harness _harness(Map<String, _Reply> replies) {
 
 Future<_Harness> _pumpApp(
   WidgetTester tester,
-  Map<String, _Reply> replies,
-) async {
+  Map<String, _Reply> replies, {
+  ThemeData? theme,
+}) async {
   tester.view.physicalSize = const Size(1170, 2436);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.resetPhysicalSize);
@@ -194,7 +197,7 @@ Future<_Harness> _pumpApp(
     UncontrolledProviderScope(
       container: h.container,
       child: MaterialApp.router(
-        theme: ErpMobileTheme.light(),
+        theme: theme ?? ErpMobileTheme.light(),
         routerConfig: h.router,
       ),
     ),
@@ -396,4 +399,34 @@ void main() {
       );
     },
   );
+
+  for (final ligada in [true, false]) {
+    testWidgets(
+      'tela: o recado com a entrega ${ligada ? 'ligada' : 'desligada'} se lê nos '
+      'três temas',
+      (tester) async {
+        for (final tema in [
+          ErpMobileTheme.light(),
+          ErpMobileTheme.dark(),
+          ErpMobileTheme.highContrast(),
+        ]) {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await _pumpApp(tester, {
+            _recoveryPath: _Reply(200, _resposta(deliveryEnabled: ligada)),
+          }, theme: tema);
+          await _abrirFolha(tester);
+          await tester.enterText(
+            find.byKey(const Key('recuperar-email')),
+            _email,
+          );
+          await tester.tap(find.byKey(const Key('recuperar-enviar')));
+          await tester.pumpAndSettle();
+          expect(
+            ilegiveis(tester, find.byKey(const Key('recuperar-aviso'))),
+            isEmpty,
+          );
+        }
+      },
+    );
+  }
 }

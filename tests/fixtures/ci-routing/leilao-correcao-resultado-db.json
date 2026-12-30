@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leilao-correcao-resultado-db.test.ts",
+  "destination": "postgres",
+  "reason": "A decisão do conjunto numa transação, as travas, o razão das diárias e o isolamento são conferidos no PostgreSQL."
+}

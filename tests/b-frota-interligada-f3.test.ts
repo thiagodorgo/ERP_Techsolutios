@@ -184,6 +184,21 @@ test("F3C-NUMERO o número do cartão é recusado por campo e por conteúdo", as
   assert.equal((await cardService.update(actor, card.id, { last_digits: null })).lastDigits, undefined);
 });
 
+test("F3C-OBRIGATORIOS sem apelido, operadora, fechamento ou vencimento o cartão não nasce, e a recusa aponta o campo", async () => {
+  const { cardService, actor } = await scenario();
+  const complete = { label: "Diesel", operator_name: "Operadora", closing_day: 10, due_day: 20 };
+  const before = (await cardService.list(actor)).items.length;
+  for (const [key, field] of [["label", "label"], ["operator_name", "operatorName"], ["closing_day", "closingDay"], ["due_day", "dueDay"]] as const) {
+    const { [key]: _missing, ...body } = complete;
+    await assert.rejects(cardService.create(actor, body), (error: { status?: number; reason?: string; field?: string }) => {
+      assert.deepEqual([error.reason, error.field], ["required_field", field]);
+      return true;
+    });
+  }
+  assert.equal((await cardService.list(actor)).items.length, before, "nenhuma recusa grava");
+  assert.equal((await cardService.create(actor, complete)).label, "Diesel");
+});
+
 test("F3C-ACESSO só quem vê a empresa inteira grava; ler exige contas a pagar; outra organização não existe", async () => {
   const { actor, newCard, cardService } = await scenario();
   const restricted = new (class extends InMemoryFleetCardRepository {

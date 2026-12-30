@@ -338,10 +338,9 @@ test("sessões (render): diálogo de confirmação mostra o caveat honesto de ~1
 test("auditoria (render): filtros server-side + estado vazio honesto (não fabrica evento)", async () => {
   const html = await renderPage("auditoria", ["audit.read"], "Auditor");
   assert.match(html, /Auditoria/);
-  assert.match(html, /Filtros/);
-  // PR-C TELAS PADRONIZADAS (sc_audit): filtros reais rotulados em linguagem de negócio.
-  assert.match(html, /Tipo de evento/);
-  assert.match(html, /Usuário/);
+  // Os filtros nascem recolhidos no botão "Filtrar"; o que aparece ao abrir está em auditoria-filtros.test.tsx.
+  assert.match(html, /<button[^>]*aria-expanded="false"[^>]*aria-controls="audit-filtros"[^>]*>.*?Filtrar/s);
+  assert.doesNotMatch(html, /id="audit-filtros"/);
   assert.match(html, /Todo o período/);
   // §7 empty honesto — a cópia original preservada.
   assert.match(html, /Sem eventos de auditoria/);

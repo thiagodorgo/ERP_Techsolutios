@@ -57,6 +57,17 @@ export function parseRequiredUuid(value: unknown, field: string): string {
   return normalized;
 }
 
+/** Lista curta de relatórios, separada por vírgula (até 50). */
+export function parseReportIds(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  const ids = String(value).split(",");
+  if (ids.length > 50) {
+    throw new ExpenseManagementError(400, "EXPENSE_FILTER_INVALID", "too_many_report_ids", "report_ids accepts at most 50 ids.");
+  }
+
+  return ids.map((id) => parseRequiredUuid(id, "report_ids").toLowerCase());
+}
+
 export function parseOptionalDate(value: unknown, field: string): Date | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   const date = value instanceof Date ? value : new Date(String(value));

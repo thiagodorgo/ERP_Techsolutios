@@ -70,7 +70,17 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url.includes("/field-locations/latest")) {
     return server.locationStatus === 200 ? json(200, { items: [place("a", "u-ocupado", "Técnico Um", "in_service"), place("b", "u-livre", "Técnico Dois", "available")] }) : json(server.locationStatus, {});
   }
-  if (url.includes("/operations/dispatches")) return json(200, { items: server.dispatches, pagination: { limit: 20, offset: 0, total: server.dispatches.length } });
+  if (url.includes("/operations/dispatches")) {
+    // O recorte e as contagens dos cartões são do servidor.
+    const groups: Record<string, readonly string[]> = {
+      assigned: ["assigned", "accepted", "reassigned"], inRoute: ["on_route", "arrived"], inService: ["in_service"], completed: ["completed"], cancelled: ["cancelled", "failed"],
+    };
+    const of = (group: string) => server.dispatches.filter((item) => groups[group]!.includes(item.status));
+    const group = new URL(url, "http://localhost").searchParams.get("group");
+    const items = group ? of(group) : server.dispatches;
+    const summary = { total: server.dispatches.length, urgent: 0, ...Object.fromEntries(Object.keys(groups).map((key) => [key, of(key).length])) };
+    return json(200, { items, summary, pagination: { limit: 20, offset: 0, total: items.length } });
+  }
   if (url.includes("/work-orders")) return json(200, { items: [], pagination: { limit: 100, offset: 0, total: 0 } });
   return json(404, {});
 }) as typeof fetch;
@@ -100,12 +110,14 @@ async function mount(permissions: string[] = ALL, fixture: { calls?: typeof serv
     await act(async () => { (propsOf(el)[handler] as (event: unknown) => void)({ stopPropagation() {}, preventDefault() {}, ...event }); });
     await settle();
   };
+  // A lista de despachos tem o próprio seletor de situação; aqui interessa o do guincho.
+  const truckSelect = () => elements(container, (el) => el.localName === "select" && el.getAttribute("id") !== "despachos-situacao")[0];
   return {
     container, button, rows, fire,
     panel: () => elements(container, (el) => el.getAttribute("data-block") === "removals-without-truck")[0],
     details: () => elements(container, (el) => el.getAttribute("data-detalhe-chamado") !== null),
-    options: () => elements(container, (el) => el.localName === "option").map((el) => [el.getAttribute("value") ?? String(propsOf(el).value ?? ""), text(el)]),
-    select: () => elements(container, (el) => el.localName === "select")[0],
+    options: () => elements(truckSelect() ?? dom.doc.createElement("div"), (el) => el.localName === "option").map((el) => [el.getAttribute("value") ?? String(propsOf(el).value ?? ""), text(el)]),
+    select: truckSelect,
     writes: () => server.seen.filter((item) => item.method === "POST"),
     tick: async () => { await act(async () => { for (const interval of [...dom.intervals]) interval.fn?.(); }); await settle(); },
     unmount: async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(container); },

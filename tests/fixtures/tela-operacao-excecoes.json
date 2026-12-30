@@ -520,34 +520,6 @@
       "reason": "Escrita de dinheiro. O painel não deve habilitar a conciliação para quem tem a tela de conciliação negada (decisão 29/12 07:24; P-FINANCEIRO-CONCILIA-TELA)."
     },
     {
-      "screenId": "reports.financialTitles",
-      "method": "GET",
-      "routeTemplate": "/api/v1/customers",
-      "sourceFile": "frontend/src/modules/registry/customers/customers.service.ts",
-      "reason": "FinancialReportPage.tsx exige customers:read para o filtro e para resolver seu rótulo. A operação mantém a permissão própria de cadastro e atende outras telas além do relatório."
-    },
-    {
-      "screenId": "reports.financialTitles",
-      "method": "GET",
-      "routeTemplate": "/api/v1/customers/:customerId",
-      "sourceFile": "frontend/src/modules/registry/customers/customers.service.ts",
-      "reason": "FinancialReportPage.tsx exige customers:read para o filtro e para resolver seu rótulo. A operação mantém a permissão própria de cadastro e atende outras telas além do relatório."
-    },
-    {
-      "screenId": "reports.financialTitles",
-      "method": "GET",
-      "routeTemplate": "/api/v1/suppliers",
-      "sourceFile": "frontend/src/modules/registry/suppliers/suppliers.service.ts",
-      "reason": "FinancialReportPage.tsx exige suppliers:read para o filtro e para resolver seu rótulo. A operação mantém a permissão própria de cadastro e atende outras telas além do relatório."
-    },
-    {
-      "screenId": "reports.financialTitles",
-      "method": "GET",
-      "routeTemplate": "/api/v1/suppliers/:supplierId",
-      "sourceFile": "frontend/src/modules/registry/suppliers/suppliers.service.ts",
-      "reason": "FinancialReportPage.tsx exige suppliers:read para o filtro e para resolver seu rótulo. A operação mantém a permissão própria de cadastro e atende outras telas além do relatório."
-    },
-    {
       "screenId": "operations.checklists",
       "method": "GET",
       "routeTemplate": "/api/v1/tenant/checklist-components",
@@ -637,6 +609,216 @@
       "routeTemplate": "/api/v1/yards",
       "sourceFile": "frontend/src/modules/patios/yards/yards.service.ts",
       "reason": "Leitura protegida pela permissão da própria rota (yards): a tela de Integrações lista os pátios para escolher o alcance do provedor."
+    },
+    {
+      "screenId": "fleet.fuel",
+      "method": "GET",
+      "routeTemplate": "/api/v1/financial-accounts",
+      "sourceFile": "frontend/src/modules/finance/accounts/financial-accounts.service.ts",
+      "reason": "FuelLogFormModal.tsx:216 só consulta as contas para pagar à vista e com financial_accounts:read. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "fleet.fuel",
+      "method": "GET",
+      "routeTemplate": "/api/v1/inventory-items",
+      "sourceFile": "frontend/src/modules/inventory/inventory.service.ts",
+      "reason": "fuel-logs.service.ts:48 lista os combustíveis do estoque para o abastecimento interno e trata a recusa. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "fleet.purchase-orders",
+      "method": "GET",
+      "routeTemplate": "/api/v1/inventory-items",
+      "sourceFile": "frontend/src/modules/inventory/inventory.service.ts",
+      "reason": "PurchaseDraftModal.tsx:57 só consulta com inventory_items:read. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "fleet.purchase-orders",
+      "method": "GET",
+      "routeTemplate": "/api/v1/suppliers",
+      "sourceFile": "frontend/src/modules/registry/suppliers/suppliers.service.ts",
+      "reason": "PurchaseDraftModal.tsx:55 só consulta com suppliers:read. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "fleet.purchase-orders",
+      "method": "GET",
+      "routeTemplate": "/api/v1/yards",
+      "sourceFile": "frontend/src/modules/patios/yards/yards.service.ts",
+      "reason": "PurchaseDraftModal.tsx:56 só consulta com yard:read. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "operations.dispatches",
+      "method": "GET",
+      "routeTemplate": "/api/v1/users",
+      "sourceFile": "frontend/src/modules/users/users.service.ts",
+      "reason": "OperationsDispatchesPage.tsx:124 só consulta com users.read, para achar o operador na busca. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "platform.billingOperations",
+      "method": "GET",
+      "routeTemplate": "/api/v1/me/vehicle-margins",
+      "sourceFile": "frontend/src/modules/platform/billing-operations/vehicle-collection.service.ts",
+      "reason": "A tela da plataforma sempre informa a organização e lê /platform/vehicle-margins; /me/vehicle-margins é o outro ramo de vehicle-collection.service.ts:66, da tela Margem de veículos (App.tsx:442)."
+    },
+    {
+      "screenId": "reports.vehicleMargin",
+      "method": "GET",
+      "routeTemplate": "/api/v1/approvals/pending",
+      "sourceFile": "frontend/src/modules/work-orders/approval.service.ts",
+      "reason": "Chamada da moldura AppShell, igual em toda tela: contagem de aprovações do menu (AppShell.tsx:104). Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "reports.vehicleMargin",
+      "method": "GET",
+      "routeTemplate": "/api/v1/group-panel/scope",
+      "sourceFile": "frontend/src/modules/group-panel/group-panel.service.ts",
+      "reason": "Chamada da moldura AppShell, igual em toda tela: decide se o Painel do grupo entra no menu (AppShell.tsx:54)."
+    },
+    {
+      "screenId": "reports.vehicleMargin",
+      "method": "GET",
+      "routeTemplate": "/api/v1/notifications/unread-count",
+      "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
+      "reason": "Chamada da moldura AppShell, igual em toda tela: contagem do sino (AppShell.tsx:103). Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "telemetry.acessos",
+      "method": "GET",
+      "routeTemplate": "/api/v1/operator-profiles",
+      "sourceFile": "frontend/src/modules/telemetry/telemetry.service.ts",
+      "reason": "ProfessionalPicker.tsx:39 lista os profissionais para escolher de quem é a consulta; a rota exige operator_profiles:read e a recusa vira aviso. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "telemetry.quilometragem",
+      "method": "GET",
+      "routeTemplate": "/api/v1/operator-profiles",
+      "sourceFile": "frontend/src/modules/telemetry/telemetry.service.ts",
+      "reason": "ProfessionalPicker.tsx:39 lista os profissionais para escolher de quem é a consulta; a rota exige operator_profiles:read e a recusa vira aviso. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "telemetry.rastreamento",
+      "method": "GET",
+      "routeTemplate": "/api/v1/operator-profiles",
+      "sourceFile": "frontend/src/modules/telemetry/telemetry.service.ts",
+      "reason": "ProfessionalPicker.tsx:39 lista os profissionais para escolher de quem é a consulta; a rota exige operator_profiles:read e a recusa vira aviso. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "telemetry.recusas",
+      "method": "GET",
+      "routeTemplate": "/api/v1/operator-profiles",
+      "sourceFile": "frontend/src/modules/telemetry/telemetry.service.ts",
+      "reason": "ProfessionalPicker.tsx:39 lista os profissionais para escolher de quem é a consulta; a rota exige operator_profiles:read e a recusa vira aviso. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "tenant.legacyHolds",
+      "method": "GET",
+      "routeTemplate": "/api/v1/financial-accounts",
+      "sourceFile": "frontend/src/modules/finance/accounts/financial-accounts.service.ts",
+      "reason": "FinancialAccountChoice.tsx:35 lista as contas na janela de critérios (LegacyHoldsPage.tsx:310); a rota exige financial_accounts:read e a recusa vira aviso. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "tenant.usersWeb",
+      "method": "GET",
+      "routeTemplate": "/api/v1/branches",
+      "sourceFile": "frontend/src/modules/users/users.service.ts",
+      "reason": "users.service.ts (listUserAccessScopeOptions) monta as opções de alcance do usuário; a rota exige a leitura do cadastro e a recusa esconde só essa lista. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "tenant.usersWeb",
+      "method": "GET",
+      "routeTemplate": "/api/v1/jurisdiction-profiles",
+      "sourceFile": "frontend/src/modules/users/users.service.ts",
+      "reason": "users.service.ts (listUserAccessScopeOptions) monta as opções de alcance do usuário; a rota exige a leitura do cadastro e a recusa esconde só essa lista. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "tenant.usersWeb",
+      "method": "GET",
+      "routeTemplate": "/api/v1/teams",
+      "sourceFile": "frontend/src/modules/users/users.service.ts",
+      "reason": "users.service.ts (listUserAccessScopeOptions) monta as opções de alcance do usuário; a rota exige a leitura do cadastro e a recusa esconde só essa lista. Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "GET",
+      "routeTemplate": "/api/v1/financial-accounts/:financialAccountId",
+      "sourceFile": "frontend/src/modules/finance/accounts/financial-accounts.service.ts",
+      "reason": "FinanceiroPage.tsx:154 só pede o detalhe da conta a quem tem a tela do Extrato (canOpenStatement). A RBAC_MATRIX exige a tela do Extrato, e a tela Financeiro sozinha não abre esta leitura."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "GET",
+      "routeTemplate": "/api/v1/financial-accounts/:financialAccountId/statement",
+      "sourceFile": "frontend/src/modules/finance/accounts/account-statement.service.ts",
+      "reason": "FinanceiroPage.tsx:88 barra a aba do extrato para quem não tem a tela do Extrato, antes de montar a página que consulta. A RBAC_MATRIX exige a tela do Extrato, e a tela Financeiro sozinha não abre esta leitura."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "GET",
+      "routeTemplate": "/api/v1/financial-entries/reconciliation-policy",
+      "sourceFile": "frontend/src/modules/finance/entries/financial-entries.service.ts",
+      "reason": "FinanceiroPage.tsx:231 só consulta a política com a leitura da Conciliação (readReconciliation); a tela Financeiro sozinha não abre esta leitura e o servidor devolve 403."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "GET",
+      "routeTemplate": "/api/v1/fleet-cards",
+      "sourceFile": "frontend/src/modules/finance/fleet-cards/fleet-cards.service.ts",
+      "reason": "FleetCardsPage.tsx:53 barra a aba dos cartões da frota para quem não tem a tela Pagamentos, antes de montar o conteúdo que consulta; a operação está ligada a finance.payables. A tela Financeiro sozinha não abre esta operação."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "GET",
+      "routeTemplate": "/api/v1/fleet-cards/invoices",
+      "sourceFile": "frontend/src/modules/finance/fleet-cards/fleet-cards.service.ts",
+      "reason": "FleetCardsPage.tsx:53 barra a aba dos cartões da frota para quem não tem a tela Pagamentos, antes de montar o conteúdo que consulta; a operação está ligada a finance.payables. A tela Financeiro sozinha não abre esta operação."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "GET",
+      "routeTemplate": "/api/v1/fleet-cards/invoices/titles",
+      "sourceFile": "frontend/src/modules/finance/fleet-cards/fleet-cards.service.ts",
+      "reason": "FleetCardsPage.tsx:53 barra a aba dos cartões da frota para quem não tem a tela Pagamentos, antes de montar o conteúdo que consulta; a operação está ligada a finance.payables. A tela Financeiro sozinha não abre esta operação."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "PATCH",
+      "routeTemplate": "/api/v1/fleet-cards/:fleetCardId",
+      "sourceFile": "frontend/src/modules/finance/fleet-cards/fleet-cards.service.ts",
+      "reason": "FleetCardsPage.tsx:53 barra a aba dos cartões da frota para quem não tem a tela Pagamentos, antes de montar o conteúdo que consulta; a operação está ligada a finance.payables. A tela Financeiro sozinha não abre esta operação."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "POST",
+      "routeTemplate": "/api/v1/fleet-cards",
+      "sourceFile": "frontend/src/modules/finance/fleet-cards/fleet-cards.service.ts",
+      "reason": "FleetCardsPage.tsx:53 barra a aba dos cartões da frota para quem não tem a tela Pagamentos, antes de montar o conteúdo que consulta; a operação está ligada a finance.payables. A tela Financeiro sozinha não abre esta operação."
+    },
+    {
+      "screenId": "platform.legacyCutover",
+      "method": "GET",
+      "routeTemplate": "/api/v1/legacy-import/rollback/current",
+      "sourceFile": "frontend/src/modules/platform/legacy-cutover/legacy-cutover.service.ts",
+      "reason": "rollback.routes.ts:105 exige a tela Volta ao sistema antigo (screen:tenant.legacyRollback) além de legacy_import:read; o console da plataforma sozinho não abre esta leitura, e a recusa vira \"acesso não permitido\" (legacy-cutover.service.ts:17)."
+    },
+    {
+      "screenId": "reports.paymentReceipts",
+      "method": "GET",
+      "routeTemplate": "/api/v1/approvals/pending",
+      "sourceFile": "frontend/src/modules/work-orders/approval.service.ts",
+      "reason": "Chamada da moldura AppShell, igual em toda tela: contagem de aprovações do menu (AppShell.tsx:104). Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "reports.paymentReceipts",
+      "method": "GET",
+      "routeTemplate": "/api/v1/group-panel/scope",
+      "sourceFile": "frontend/src/modules/group-panel/group-panel.service.ts",
+      "reason": "Chamada da moldura AppShell, igual em toda tela: decide se o Painel do grupo entra no menu (AppShell.tsx:54)."
+    },
+    {
+      "screenId": "reports.paymentReceipts",
+      "method": "GET",
+      "routeTemplate": "/api/v1/notifications/unread-count",
+      "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
+      "reason": "Chamada da moldura AppShell, igual em toda tela: contagem do sino (AppShell.tsx:103). Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
     }
   ]
 }

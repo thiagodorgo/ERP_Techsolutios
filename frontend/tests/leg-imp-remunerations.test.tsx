@@ -207,8 +207,19 @@ test("T-imp-09 folha: CSS verbatim, geometria atual e área de conferência ocul
   for (const linha of elements(linhas, (el) => el.localName === "tr")) assert.deepEqual(linha.style, FIX.tipografia.linha);
   assert.deepEqual(total.style, FIX.tipografia.total);
   const cabecalhos = elements(cabecalho, (el) => el.localName === "th");
-  assert.deepEqual(cabecalhos[0]?.style, FIX.tipografia.celula);
-  assert.deepEqual(cabecalhos[2]?.style, FIX.tipografia.celulaDireita);
+  // As células usam classe; a tipografia aprovada fica na folha de estilo do sistema.
+  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
+  const regraDe = (classe: string) => {
+    const corpo = css.match(new RegExp(`\\.${classe} \\{([^}]*)\\}`))?.[1] ?? "";
+    return Object.fromEntries(corpo.split(";").map((linha) => linha.trim()).filter(Boolean).map((linha) => {
+      const [nome, valor] = linha.split(/:\s*/);
+      return [nome!.replace(/-(\w)/g, (_, letra: string) => letra.toUpperCase()), valor];
+    }));
+  };
+  assert.ok(hasClass(cabecalhos[0], "remuneracao-impressao__celula"));
+  assert.ok(hasClass(cabecalhos[2], "remuneracao-impressao__valor"));
+  assert.deepEqual(regraDe("remuneracao-impressao__celula"), FIX.tipografia.celula);
+  assert.deepEqual(regraDe("remuneracao-impressao__valor"), FIX.tipografia.celulaDireita);
   await view.unmount();
 });
 

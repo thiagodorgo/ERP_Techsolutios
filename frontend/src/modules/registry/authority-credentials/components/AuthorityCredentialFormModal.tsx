@@ -1,14 +1,13 @@
-import { useState, type CSSProperties, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 
-import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
+import { StatePanel } from "../../../../components/patterns";
+import { Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { describeAuthorityCredentialError } from "../authority-credentials.errors";
 import { createAuthorityCredential } from "../authority-credentials.service";
 import type { AuthorityCredentialApiContext, AuthorityCredentialItem } from "../authority-credentials.types";
 import { useActiveYards } from "../useActiveYards";
 import { ActiveYardsNotice } from "./ActiveYardsNotice";
-
-const fields: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "var(--space-12) var(--space-16)", alignItems: "start" };
 
 type Props = {
   readonly context: AuthorityCredentialApiContext;
@@ -55,9 +54,9 @@ export function AuthorityCredentialFormModal({ context, canReadYards, onClose, o
 
   return <Modal open size="lg" title="Nova credencial da autoridade" onClose={onClose}>
     <form onSubmit={submit} noValidate className="page-stack">
-      {error ? <div role="alert"><Alert title="Não foi possível cadastrar" tone="danger">{error}</Alert></div> : null}
+      {error ? <StatePanel embedded tone="error" title="Não foi possível cadastrar" detail={error} /> : null}
       <ActiveYardsNotice source={source} emptyDetail="Cadastre ou reative um pátio antes de criar a credencial." />
-      <div style={fields}>
+      <div className="pat-authority-credentials-fields">
         <Input id="credential-authority-name" label="Órgão *" value={authorityName} onChange={(event) => setAuthorityName(event.target.value)} maxLength={200} aria-required />
         <Input id="credential-unit-name" label="Unidade *" value={unitName} onChange={(event) => setUnitName(event.target.value)} maxLength={200} aria-required />
         <Select id="credential-yard" label="Pátio *" value={yardId} onChange={(event) => setPickedYardId(event.target.value)} disabled={!source.yards?.length} aria-required>

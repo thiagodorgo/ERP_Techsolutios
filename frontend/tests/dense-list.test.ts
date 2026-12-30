@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   DENSE_LIST_FETCH_LIMIT,
   buildDenseListSearchParams,
+  isWindowTruncated,
   paginate,
   parseDenseListSearchParams,
   sortItems,
@@ -118,4 +119,12 @@ test("buildDenseListSearchParams: grava só não-default e faz round-trip", () =
 
 test("DENSE_LIST_FETCH_LIMIT: janela de 100 (limite do backend existente)", () => {
   assert.equal(DENSE_LIST_FETCH_LIMIT, 100);
+});
+
+test("isWindowTruncated: total do servidor maior que a janela carregada avisa o corte", () => {
+  assert.equal(isWindowTruncated(100, 100), false);
+  assert.equal(isWindowTruncated(100, 101), true);
+  assert.equal(isWindowTruncated(100, 200), true);
+  assert.equal(isWindowTruncated(45, null), false);
+  assert.equal(isWindowTruncated(45, undefined), false);
 });

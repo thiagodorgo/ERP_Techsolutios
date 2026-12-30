@@ -10,15 +10,24 @@ import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 
 const directory = new URL("../prisma/migrations/", import.meta.url);
 const ctePermissions = "20270114080100_add_cte_screen_and_manual_entry_permissions";
+const purgeLiveReferences = "20270114070100_attachment_purge_live_references";
 
 /** O que cada migração instala no catálogo. A concessão do CT-e não muda o catálogo, só os dados. */
 const drills = new Map<string, readonly string[]>([
+  ["20270117090100_payout_refund_observations", [
+    "column:payout_outbox_events.refund_observation_tokens",
+    "function:payout_check_refusal_dispatch()",
+  ]],
+  ["20270117090200_payout_refund_recovery_evidence", [
+    "column:payout_outbox_events.refund_recovery_evidence",
+    "function:payout_check_refusal_dispatch()",
+  ]],
   ["20270114070000_attachment_pending_purge", [
     "column:attachments.purge_requested_at",
     "constraint:attachments.attachments_pending_purge_non_fiscal_check",
     "index:attachments_pending_purge_by_tenant_idx",
   ]],
-  ["20270114070100_attachment_purge_live_references", [
+  [purgeLiveReferences, [
     "column:attachments.purge_started_at",
     "constraint:attachments.attachments_purge_start_check",
     "trigger:attachments.attachments_check_inserted_purge_mark",
@@ -92,7 +101,7 @@ async function snapshot(db: Client) {
   return new Map(rows.map(({ key, definition }) => [key, definition]));
 }
 
-test("AE: cada prefixo abortado restaura o catálogo e as concessões", { timeout: 900_000 }, async (context) => {
+test("AE e AF: cada prefixo abortado restaura o catálogo e as concessões", { timeout: 900_000 }, async (context) => {
   const databaseUrl = process.env.DATABASE_URL;
   assert.ok(databaseUrl, "DATABASE_URL é necessária no backend-postgres");
   const database = `trem_ae_drill_${randomUUID().replaceAll("-", "")}`;
@@ -155,6 +164,21 @@ test("AE: cada prefixo abortado restaura o catálogo e as concessões", { timeou
           for (const key of installs) {
             assert.ok(after.has(key), key);
             assert.notEqual(after.get(key), before.get(key), `${key} é instalado por esta migração`);
+          }
+          if (name === purgeLiveReferences) {
+            // Os gatilhos de guarda não podem levar lista de colunas ("UPDATE OF tenant_id, <coluna>"):
+            // o OF grava no pg_depend uma dependência gatilho→coluna e todo rodapé de rollback com
+            // DROP COLUMN passa a morrer em 2BP01. Sem o OF a função compara OLD e NEW — comportamento igual.
+            const guards = [...after].filter(([, definition]) =>
+              definition.includes("EXECUTE FUNCTION attachment_guard_new_reference("));
+            assert.equal(guards.length, 12, "as 12 regras de referência ganham gatilho de guarda");
+            for (const [key, definition] of guards) {
+              assert.match(
+                definition,
+                /^CREATE TRIGGER attachment_guard_\w+ BEFORE INSERT OR UPDATE ON public\.\w+ FOR EACH ROW EXECUTE FUNCTION attachment_guard_new_reference\('\w+'(?:::text)?\)$/,
+                `${key} sem lista de colunas`,
+              );
+            }
           }
           if (name === ctePermissions) {
             const grants = (permission: string) => [...after.keys()]

@@ -604,7 +604,21 @@ void main() {
         await _abrir(
           tester,
           _app(
-            _store(runs: [_run(kind)]),
+            _store(
+              runs: [_run(kind)],
+              // Na coleta o km é leitura opcional; a obrigatória é o lacre.
+              campos: [
+                ..._campos,
+                if (kind == MobileChecklistRunKind.collection)
+                  _campo(
+                    'f-lacre',
+                    MobileChecklistFieldType.text,
+                    'Lacre',
+                    5,
+                    obrigatorio: true,
+                  ),
+              ],
+            ),
             kind: kind,
             os: _os(),
           ),
@@ -657,6 +671,7 @@ void main() {
         expect(find.byType(MobileShortSteps), findsNothing);
         expect(find.byType(VistoriaParteIndicador), findsNothing);
         expect(find.byType(EntregaDiferencasCard), findsNothing);
+        expect(find.text('Km no hodômetro'), findsNothing);
         expect(find.byKey(const Key('vistoria-avancar')), findsNothing);
         expect(find.text('Modelo do pátio'), findsOneWidget);
         expect(find.text('OS-2891 · Seguradora Alfa'), findsNothing);

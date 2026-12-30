@@ -1,11 +1,12 @@
 import { CircleCheck, CircleOff, Pencil, Plus, Tags, TriangleAlert } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Button, Card, Chip, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -28,16 +29,11 @@ import { useTariffs } from "../useTariffs";
 
 // Lista de Tarifas (Ω2-a.2) — itens de preço ligados a uma Tabela de Valores. Endpoint /api/v1/tariffs.
 // A janela (limit) é carregada por tabela selecionada; busca/situação/ordenação/paginação são client-side.
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
-const filterLabelStyle: CSSProperties = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
-const selectWrapStyle: CSSProperties = { minWidth: 240 };
+
 // O cartão ligado fica marcado à vista (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
-const detailGridStyle: CSSProperties = { gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 210px), 1fr))" };
-const touchTarget: CSSProperties = { minHeight: 44 };
+
 // Na tela estreita a lista fica com serviço, cliente, valor e situação; o resto está no detalhe.
 const SECONDARY_COLUMNS = new Set(["origin", "validity"]);
 
@@ -119,16 +115,16 @@ export function TarifasPage() {
   function renderService(tariff: TariffItem) {
     if (!tariff.serviceCatalogId) {
       // Só quem marcou "vale para todos" é "Todos"; a tarifa antiga sem escolha ainda falta completar.
-      return isPendingService(tariff) ? <Chip tone="warning">A completar</Chip> : <span style={mutedStyle}>Todos os serviços</span>;
+      return isPendingService(tariff) ? <Chip tone="warning">A completar</Chip> : <span className="pat-vehicle-types-muted">Todos os serviços</span>;
     }
     const label = references.serviceLabelById.get(tariff.serviceCatalogId);
-    return label ? <span>{label}</span> : <span style={mutedStyle}>—</span>;
+    return label ? <span>{label}</span> : <span className="pat-vehicle-types-muted">—</span>;
   }
 
   function renderCustomer(tariff: TariffItem) {
-    if (!tariff.customerId) return <span style={mutedStyle}>Todos os clientes</span>;
+    if (!tariff.customerId) return <span className="pat-vehicle-types-muted">Todos os clientes</span>;
     const label = references.customerLabelById.get(tariff.customerId);
-    return label ? <span>{label}</span> : <span style={mutedStyle}>—</span>;
+    return label ? <span>{label}</span> : <span className="pat-vehicle-types-muted">—</span>;
   }
 
   function cellTitle(tariff: TariffItem, key: string): string | undefined {
@@ -169,7 +165,7 @@ export function TarifasPage() {
       header: "Origem",
       sortable: true,
       sortValue: (tariff) => tariff.origin,
-      render: (tariff) => tariff.origin || <span style={mutedStyle}>—</span>,
+      render: (tariff) => tariff.origin || <span className="pat-vehicle-types-muted">—</span>,
     },
     {
       key: "validity",
@@ -197,6 +193,18 @@ export function TarifasPage() {
     [pendingOnly],
   );
   const dense = useDenseList<TariffItem>({ items, columns, filter: denseFilter, defaultSort: { key: "unitPrice", dir: "asc" } });
+
+  // A busca da sidebar usa a mesma janela, ordenação e filtros da lista; a escolha abre o detalhe.
+  const { firstSearchPage, setSearch } = dense;
+  const findInSidebar = useCallback((search: string) => firstSearchPage(search).map((item) => ({
+    id: item.id,
+    label: [(item.serviceCatalogId ? references.serviceLabelById.get(item.serviceCatalogId) : "Todos os serviços") ?? "Serviço sem descrição", formatUnitPrice(item.unitPrice, item.currency), item.origin].filter(Boolean).join(" · "),
+    open: () => {
+      setSearch(search);
+      setExpandedId(item.id);
+    },
+  })), [firstSearchPage, setSearch, references.serviceLabelById]);
+  usePaletteSource(can("tariffs:read") && !refused && source === "api" && !loading ? findInSidebar : null);
   const visibleColumns = narrow ? columns.filter((column) => !SECONDARY_COLUMNS.has(column.key)) : columns;
 
   // O cartão conta o que aparece ao clicar nele: mesma busca e mesma tabela.
@@ -227,7 +235,6 @@ export function TarifasPage() {
       actions={
         refused ? undefined : (
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, origem, moeda ou regra…" />
             {canCreate ? (
               <Button type="button" onClick={openCreate}>
                 <Plus size={16} aria-hidden /> Nova tarifa
@@ -279,17 +286,18 @@ export function TarifasPage() {
       <Card
         title="Tarifas cadastradas"
         action={
-          <span style={countStyle}>
+          <span className="pat-vehicles-count">
             {dense.total} registro(s)
             {truncated ? ` · janela: primeiras ${items.length} de ${total}` : ""}
           </span>
         }
       >
         <FilterChip label={cardFilter === "all" ? null : CARD_FILTER_LABEL[cardFilter]} onClear={() => applyCardFilter("all")} />
+      <FilterChip label={dense.search.trim() ? `Busca: ${dense.search.trim()}` : null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
 
-        <div style={filterRowStyle}>
-          <span style={filterLabelStyle}>Tabela de Valores</span>
-          <div style={selectWrapStyle}>
+        <div className="pat-teams-filter-row">
+          <span className="pat-operator-profiles-filter-label">Tabela de Valores</span>
+          <div className="pat-tariffs-select-wrap">
             <Select aria-label="Filtrar por Tabela de Valores" value={priceTableId} onChange={(event) => setPriceTableId(event.target.value)}>
               <option value="">Todas as tabelas</option>
               {references.priceTables.map((option) => (
@@ -396,7 +404,7 @@ function TariffDetail({
 }) {
   return (
     <div className="pat-ab-detail-content">
-      <div className="pat-ab-detail-grid" style={detailGridStyle}>
+      <div className="pat-ab-detail-grid pat-price-tables-detail-grid">
         <div className="pat-ab-detail-col">
           <DetailProp label="Nome">{tariff.name ?? "Sem nome"}</DetailProp>
           <DetailProp label="Tabela de Valores">{priceTable ?? "—"}</DetailProp>
@@ -417,7 +425,7 @@ function TariffDetail({
       </div>
       {canUpdate ? (
         <div className="pat-ab-detail-actions">
-          <Button type="button" size="sm" variant="secondary" style={touchTarget} aria-label={`Editar tarifa ${tariff.origin || tariff.id}`} onClick={onEdit}>
+          <Button type="button" size="sm" variant="secondary" className="pat-price-tables-touch-target" aria-label={`Editar tarifa ${tariff.origin || tariff.id}`} onClick={onEdit}>
             <Pencil size={14} aria-hidden /> Editar
           </Button>
         </div>

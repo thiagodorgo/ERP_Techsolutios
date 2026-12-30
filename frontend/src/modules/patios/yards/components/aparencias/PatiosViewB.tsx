@@ -1,8 +1,10 @@
-import { AlertTriangle, ArrowRight, Ban, ChevronDown, Gauge, MapPin, Pencil, Plus, PowerOff, Truck, Unlock } from "lucide-react";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { AlertTriangle, ArrowRight, Gauge, MapPin, Pencil, Plus, PowerOff, Truck } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../../../components/patterns";
+import { usePaletteSource } from "../../../../../components/command-palette/sources";
+import { FilterChip, KpiStatCard, PageHeader, StatePanel, StatePanelAction, StatusPill, TablePager } from "../../../../../components/patterns";
+import { DenseExpandableRow } from "../../../../../components/dense-list/DenseExpandableRow";
 import { Select } from "../../../../../components/ui";
 import { SingleDesignNotice } from "../../../../appearance";
 import type { PatiosDashboardSummary } from "../../../dashboard/dashboard.types";
@@ -14,7 +16,6 @@ import {
   FiscalFilterError,
   INACTIVE_TONE,
   OccupancyInline,
-  PatiosHeaderActions,
   ariaSort,
   buildYardRows,
   computeYardKpis,
@@ -26,6 +27,7 @@ import {
   sortLabel,
   timezoneLabel,
   useYardRowList,
+  yardMatchesSearch,
   type NetworkTotals,
   type OccupancyBand,
   type PatiosViewProps,
@@ -102,19 +104,47 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
 
   const [tab, setTab] = useState<BandTab>("todos");
   const [target, setTarget] = useState<Target | null>(null);
+  const [selectedYardId, setSelectedYardId] = useState<string | null>(null);
   // Ligar "Falta completar" solta o bloco escolhido: um filtro por vez, e o chip mostra o que vale.
   const completingOn = completing !== null;
   useEffect(() => {
-    if (completingOn) setTarget(null);
+    if (completingOn) {
+      setSelectedYardId(null);
+      setTarget(null);
+    }
   }, [completingOn]);
   const tabs = hasOccupancy ? BAND_TABS : SITUATION_TABS;
   const effectiveTab = tabs.some((item) => item.value === tab) ? tab : "todos";
 
-  const filteredRows = useMemo(() => applyTarget(applyTab(rows, effectiveTab), target), [rows, effectiveTab, target]);
+  const selectedYard = items.find((yard) => yard.id === selectedYardId);
+  const filteredRows = useMemo(() => {
+    const matchingRows = applyTarget(applyTab(rows, effectiveTab), target);
+    return selectedYard ? matchingRows.filter(({ yard }) => yard.id === selectedYard.id) : matchingRows;
+  }, [rows, effectiveTab, target, selectedYard]);
   const list = useYardRowList(filteredRows);
+  const openSearchResult = useRef<(id: string) => void>(() => undefined);
+  openSearchResult.current = (id) => {
+    if (!items.some((yard) => yard.id === id)) return;
+    completing?.onClear();
+    if (missingOnly) onToggleMissingOnly();
+    setTarget(null);
+    setTab("todos");
+    setSelectedYardId(id);
+    list.setPage(1);
+    list.setOpenId(id);
+  };
+  const paletteSource = useCallback((term: string) =>
+    items.filter((yard) => yardMatchesSearch(yard, term)).slice(0, 8).map((yard) => ({
+      id: yard.id,
+      label: [yard.name, yard.address].filter(Boolean).join(" · "),
+      open: () => openSearchResult.current(yard.id),
+    })),
+  [items]);
+  usePaletteSource(apiContext.tenantId && !loading && !error ? paletteSource : null);
 
   const critical = rows.filter((row) => row.band === "critica");
   const pickTarget = (next: Target) => {
+    setSelectedYardId(null);
     if (next === "sem-dado-fiscal") {
       onToggleMissingOnly();
       setTarget(null);
@@ -131,7 +161,7 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
   const fiscalValue = missingFiscalError ? "—" : kpis.semDadoFiscal;
   const fiscalOnly = missingOnly && missingFiscalError;
   const custodia = summary?.processesByPhase?.CUSTODY ?? null;
-  const hasActiveFilters = Boolean(list.search) || effectiveTab !== "todos" || target !== null || missingOnly || completingOn;
+  const hasActiveFilters = selectedYard !== undefined || effectiveTab !== "todos" || target !== null || missingOnly || completingOn;
   const showInvite = shouldShowInvite({ canCreate, loading, error, serverTotal, hasActiveFilters });
 
   return (
@@ -140,12 +170,16 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
         kicker="PÁTIOS · VISÃO ANALÍTICA"
         title="Pátios"
         subtitle="Locais de guarda da organização — ocupação da rede, pátios sob pressão e o que está em cada vaga, sem sair da lista."
-        actions={<PatiosHeaderActions search={list.search} onSearch={list.setSearch} canCreate={canCreate} onCreate={onCreate} />}
+        actions={canCreate ? (
+          <button type="button" className="pat-btn pat-btn--primary" onClick={onCreate}>
+            <Plus size={15} aria-hidden="true" /> Novo pátio
+          </button>
+        ) : undefined}
       />
 
       <SingleDesignNotice screenKey="patios" />
 
-      {error ? (
+      {error && (loading || list.total > 0) ? (
         <div role="alert" className="pat-banner pat-banner--warning">
           <AlertTriangle size={14} aria-hidden="true" />
           <span>Não foi possível carregar os pátios.</span>
@@ -155,10 +189,9 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
         </div>
       ) : null}
 
-      {/* V6 — o bloco "Sem dado fiscal" fica NA MESMA linha dos outros (6 com o resumo, 5 sem). */}
       <div className="pat-kpi-row pat-kpi-row--auto" aria-live="polite">
         {loading && items.length === 0 ? (
-          Array.from({ length: hasOccupancy ? 6 : 5 }).map((_, index) => (
+          Array.from({ length: 4 }).map((_, index) => (
             <div key={index} className="pat-kpi" aria-hidden="true">
               <div className="pat-skel" style={{ width: 30, height: 30, borderRadius: 9 }} />
               <div className="pat-skel" style={{ width: 54, height: 24, marginTop: 12 }} />
@@ -166,12 +199,11 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
             </div>
           ))
         ) : kpisUnavailable ? (
-          ["Pátios ativos", "Vagas ocupadas", "Pátios em nível crítico", "Vagas bloqueadas", "Liberações pendentes"].map((label) => (
+          ["Pátios ativos", "Vagas ocupadas", "Pátios em nível crítico", "Sem dado fiscal"].map((label) => (
             <KpiStatCard key={label} icon={MapPin} iconColor="var(--tela-texto-4)" iconBg="var(--tela-neutro-fundo)" value="—" label={label} hint="dados indisponíveis" />
           ))
         ) : hasOccupancy && summary ? (
           <AnalyticKpis
-            summary={summary}
             totals={totals}
             ativos={kpis.ativos}
             serverTotal={serverTotal}
@@ -179,7 +211,7 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
             semDadoFiscal={fiscalValue}
             fiscalPressed={missingOnly}
             onTarget={pickTarget}
-            onReleases={() => navigate("/patios/liberacoes")}
+            target={target}
           />
         ) : (
           <>
@@ -191,6 +223,7 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
               label="Pátios ativos"
               hint={`locais de guarda em operação${windowNote}`}
               tag={{ label: `${serverTotal} cadastrados`, bg: "var(--tela-info-fundo)", fg: "var(--tela-info)" }}
+              pressed={target === "ativos"}
               onClick={() => pickTarget("ativos")}
               ariaLabel={`Pátios ativos: ${kpis.ativos} — filtrar a lista`}
             />
@@ -200,21 +233,12 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
               iconBg="var(--tela-ceu-fundo)"
               value={custodia ?? kpis.capacidadePrevista}
               label={custodia !== null ? "Veículos em custódia" : "Capacidade prevista"}
-              hint={custodia !== null ? "sob responsabilidade da organização" : `referência informada no cadastro${windowNote}`}
+              hint={`${custodia !== null ? "sob responsabilidade da organização" : "referência informada no cadastro"} · ${kpis.semCapacidade} sem capacidade informada${windowNote}`}
               tag={
                 custodia !== null
                   ? { label: "em guarda", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" }
                   : { label: summaryDenied ? "sem acesso à custódia" : "cadastro", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" }
               }
-            />
-            <KpiStatCard
-              icon={Gauge}
-              iconColor="var(--tela-aviso)"
-              iconBg="var(--tela-aviso-fundo)"
-              value={kpis.semCapacidade}
-              label="Sem capacidade informada"
-              hint={`pátios ativos sem número de vagas${windowNote}`}
-              tag={kpis.semCapacidade > 0 ? { label: "informar", bg: "var(--tela-aviso-fundo-2)", fg: "var(--tela-aviso)" } : { label: "completo", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" }}
             />
             <KpiStatCard
               icon={PowerOff}
@@ -224,8 +248,10 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
               label="Inativos"
               hint={`fora de operação no momento${windowNote}`}
               tag={{ label: kpis.inativos > 0 ? "revisar" : "nenhum", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" }}
+              pressed={effectiveTab === "inativos"}
               onClick={() => {
                 if (missingOnly) onToggleMissingOnly();
+                setSelectedYardId(null);
                 setTab("inativos");
                 setTarget(null);
               }}
@@ -248,7 +274,13 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
 
       {hasOccupancy && summary && !kpisUnavailable ? (
         <div className="pat-analitico">
-          <NetworkDonut totals={totals} releaseQueueDepth={summary.releaseQueueDepth} activeYards={kpis.ativos} />
+          <NetworkDonut
+            totals={totals}
+            releaseQueueDepth={summary.releaseQueueDepth}
+            activeYards={kpis.ativos}
+            blockedFilter={target === "bloqueadas"}
+            onToggleBlocked={() => pickTarget("bloqueadas")}
+          />
           <OccupancyBars rows={rows} onOpen={(yardId) => navigate(`/patios/patios/${yardId}`)} />
           <PhasePanel summary={summary} rows={rows} />
         </div>
@@ -264,6 +296,7 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
                 className={effectiveTab === item.value ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
                 aria-pressed={effectiveTab === item.value}
                 onClick={() => {
+                  setSelectedYardId(null);
                   setTab(item.value);
                   list.setOpenId(null);
                 }}
@@ -299,16 +332,24 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
             )}
           </span>
         </div>
+        <FilterChip
+          label={selectedYard ? `Pátio: ${selectedYard.name}` : null}
+          clearLabel="Limpar pátio encontrado"
+          onClear={() => {
+            setSelectedYardId(null);
+            list.setOpenId(null);
+          }}
+        />
         <ActiveFilterChip label={completing ? "Falta completar" : target ? TARGET_LABEL[target] : missingOnly ? TARGET_LABEL["sem-dado-fiscal"] : null} onClear={completing ? completing.onClear : () => (target ? setTarget(null) : onToggleMissingOnly())} />
 
         <table className="pat-ab-table">
           <colgroup>
             <col style={{ width: "30%" }} />
             <col />
-            <col style={{ width: 78 }} />
-            <col style={{ width: 110 }} />
-            <col style={{ width: 96 }} />
-            <col style={{ width: 44 }} />
+            <col style={{ width: "12%" }} />
+            <col style={{ width: "17%" }} />
+            <col style={{ width: "17%" }} />
+            <col style={{ width: 40 }} />
           </colgroup>
           <thead>
             <tr>
@@ -349,15 +390,13 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
             {error && list.total === 0 && !loading ? (
               <tr>
                 <td colSpan={6}>
-                  <div className="pat-table__empty">
-                    <div className="pat-table__empty-title">Não foi possível carregar os pátios</div>
-                    <div className="pat-table__empty-detail">
-                      Verifique a conexão e tente novamente —{" "}
-                      <button type="button" className="pat-link" onClick={onRetry}>
-                        Tentar novamente
-                      </button>
-                    </div>
-                  </div>
+                  <StatePanel
+                    embedded
+                    tone="error"
+                    title="Não foi possível carregar os pátios"
+                    detail="Verifique a conexão e tente novamente."
+                    actions={<StatePanelAction label="Tentar novamente" onClick={onRetry} />}
+                  />
                 </td>
               </tr>
             ) : null}
@@ -371,12 +410,12 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
             {!loading && !error && list.total === 0 && !fiscalOnly ? (
               <tr>
                 <td colSpan={6}>
-                  <div className="pat-table__empty">
-                    <div className="pat-table__empty-title">Nenhum pátio encontrado</div>
-                    <div className="pat-table__empty-detail">
-                      {items.length > 0 ? "Ajuste a busca, a faixa ou o filtro para encontrar pátios." : "Cadastre o primeiro pátio para organizar as áreas e vagas de guarda."}
-                    </div>
-                  </div>
+                  <StatePanel
+                    embedded
+                    tone="empty"
+                    title="Nenhum pátio encontrado"
+                    detail={items.length > 0 ? "Ajuste a busca, a faixa ou o filtro para encontrar pátios." : "Cadastre o primeiro pátio para organizar as áreas e vagas de guarda."}
+                  />
                 </td>
               </tr>
             ) : null}
@@ -393,73 +432,65 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
                       "—"
                     );
                   return (
-                    <Fragment key={row.yard.id}>
-                      <tr
-                        className="pat-ab-row"
-                        tabIndex={0}
-                        aria-expanded={open}
-                        onClick={() => list.toggleOpen(row.yard.id)}
-                        onKeyDown={(event) => rowKeyToggle(event, () => list.toggleOpen(row.yard.id))}
-                      >
-                        <td title={row.yard.name}>
-                          <span className="pat-patio-tile pat-patio-tile--sm" aria-hidden="true">
-                            <MapPin size={14} />
-                          </span>
-                          <span className="pat-nome-patio">{row.yard.name}</span>
-                        </td>
-                        <td>
-                          <OccupancyInline row={row} />
-                        </td>
-                        <td>{count(row.occupancy?.freeSpots, "var(--tela-ok-marca)")}</td>
-                        <td>{count(row.occupancy?.blockedSpots, "var(--tela-perigo-marca)")}</td>
-                        <td>
-                          <StatusPill label={getYardActiveLabel(row.yard.active)} bg={tone.bg} fg={tone.fg} dot={tone.dot} />
-                        </td>
-                        <td style={{ textAlign: "right" }}>
-                          <span className="pat-chevron-icon" aria-hidden="true">
-                            <ChevronDown size={15} />
-                          </span>
-                        </td>
-                      </tr>
-                      {open ? (
-                        <tr className="pat-ab-detail-row">
-                          <td colSpan={6} className="pat-ab-detail-cell">
-                            <div className="pat-ab-detail-content">
-                              <div className="pat-b-detalhe">
-                                <YardSpotMiniMap yard={row.yard} apiContext={apiContext} />
-                                <div className="pat-b-props">
-                                  <DetailField label="Endereço">{row.yard.address || "—"}</DetailField>
-                                  <DetailField label="Fuso horário">{timezoneLabel(row.yard.timezone)}</DetailField>
-                                  {row.occupancy && row.occupancy.totalSpots > 0 ? (
-                                    <DetailField label="Vagas">
-                                      {`${row.occupancy.totalSpots} · ${row.occupancy.freeSpots} livres · ${row.occupancy.occupiedSpots} ocupadas · ${row.occupancy.blockedSpots} bloqueadas`}
-                                    </DetailField>
-                                  ) : (
-                                    <DetailField label="Capacidade prevista">{row.yard.capacityHint !== null ? `${row.yard.capacityHint} vagas` : "não informada"}</DetailField>
-                                  )}
-                                  {row.pct !== null ? (
-                                    <DetailField label="Ocupação">
-                                      <b style={{ color: occupancyTone(row.pct).fg }}>{`${row.pct}% · ${occupancyBandTag(row.pct).label}`}</b>
-                                    </DetailField>
-                                  ) : null}
-                                  <DetailField label="Situação">{getYardActiveLabel(row.yard.active)}</DetailField>
-                                </div>
-                              </div>
-                              <div className="pat-ab-detail-actions">
-                                <Link to={`/patios/patios/${row.yard.id}`} className="pat-btn pat-btn--primary">
-                                  <ArrowRight size={14} aria-hidden="true" /> Abrir vagas
-                                </Link>
-                                {canUpdate ? (
-                                  <button type="button" className="pat-btn" onClick={() => onEdit(row.yard)}>
-                                    <Pencil size={13} aria-hidden="true" /> Editar pátio
-                                  </button>
-                                ) : null}
-                              </div>
+                    <DenseExpandableRow
+                      key={row.yard.id}
+                      rowKey={row.yard.id}
+                      expanded={open}
+                      onToggle={() => list.toggleOpen(row.yard.id)}
+                      colSpan={6}
+                      cells={[
+                        {
+                          key: "yard",
+                          title: row.yard.name,
+                          content: (
+                            <>
+                              <span className="pat-patio-tile pat-patio-tile--sm" aria-hidden="true">
+                                <MapPin size={14} />
+                              </span>
+                              <span className="pat-nome-patio">{row.yard.name}</span>
+                            </>
+                          ),
+                        },
+                        { key: "occupancy", content: <OccupancyInline row={row} /> },
+                        { key: "free", content: count(row.occupancy?.freeSpots, "var(--tela-ok-marca)") },
+                        { key: "blocked", content: count(row.occupancy?.blockedSpots, "var(--tela-perigo-marca)") },
+                        { key: "status", content: <StatusPill label={getYardActiveLabel(row.yard.active)} bg={tone.bg} fg={tone.fg} dot={tone.dot} /> },
+                      ]}
+                      detail={
+                        <div className="pat-ab-detail-content">
+                          <div className="pat-b-detalhe">
+                            <YardSpotMiniMap yard={row.yard} apiContext={apiContext} />
+                            <div className="pat-b-props">
+                              <DetailField label="Endereço">{row.yard.address || "—"}</DetailField>
+                              <DetailField label="Fuso horário">{timezoneLabel(row.yard.timezone)}</DetailField>
+                              {row.occupancy && row.occupancy.totalSpots > 0 ? (
+                                <DetailField label="Vagas">
+                                  {`${row.occupancy.totalSpots} · ${row.occupancy.freeSpots} livres · ${row.occupancy.occupiedSpots} ocupadas · ${row.occupancy.blockedSpots} bloqueadas`}
+                                </DetailField>
+                              ) : (
+                                <DetailField label="Capacidade prevista">{row.yard.capacityHint !== null ? `${row.yard.capacityHint} vagas` : "não informada"}</DetailField>
+                              )}
+                              {row.pct !== null ? (
+                                <DetailField label="Ocupação">
+                                  <b style={{ color: occupancyTone(row.pct).fg }}>{`${row.pct}% · ${occupancyBandTag(row.pct).label}`}</b>
+                                </DetailField>
+                              ) : null}
+                              <DetailField label="Situação">{getYardActiveLabel(row.yard.active)}</DetailField>
                             </div>
-                          </td>
-                        </tr>
-                      ) : null}
-                    </Fragment>
+                          </div>
+                          <div className="pat-ab-detail-actions">
+                            <Link to={`/patios/patios/${row.yard.id}`} className="pat-btn pat-btn--primary">
+                              <ArrowRight size={14} aria-hidden="true" /> Abrir vagas
+                            </Link>
+                            {canUpdate ? (
+                              <button type="button" className="pat-btn" onClick={() => onEdit(row.yard)}>
+                                <Pencil size={13} aria-hidden="true" /> Editar pátio
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                      }
+                    />
                   );
                 })
               : null}
@@ -505,7 +536,6 @@ function shortYardName(name: string): string {
 }
 
 function AnalyticKpis({
-  summary,
   totals,
   ativos,
   serverTotal,
@@ -513,9 +543,8 @@ function AnalyticKpis({
   semDadoFiscal,
   fiscalPressed,
   onTarget,
-  onReleases,
+  target,
 }: {
-  readonly summary: PatiosDashboardSummary;
   readonly totals: NetworkTotals;
   readonly ativos: number;
   readonly serverTotal: number;
@@ -523,7 +552,7 @@ function AnalyticKpis({
   readonly semDadoFiscal: number | string;
   readonly fiscalPressed: boolean;
   readonly onTarget: (target: Target) => void;
-  readonly onReleases: () => void;
+  readonly target: Target | null;
 }) {
   const pct = totals.pct ?? 0;
   const band = occupancyBandTag(pct);
@@ -538,6 +567,7 @@ function AnalyticKpis({
         label="Pátios ativos"
         hint="locais de guarda em operação"
         tag={{ label: `${serverTotal} cadastrados`, bg: "var(--tela-info-fundo)", fg: "var(--tela-info)" }}
+        pressed={target === "ativos"}
         onClick={() => onTarget("ativos")}
         ariaLabel={`Pátios ativos: ${ativos} — filtrar a lista`}
       />
@@ -549,6 +579,7 @@ function AnalyticKpis({
         label="Vagas ocupadas"
         hint={`de ${totals.total} vagas · ${totals.free} livres`}
         tag={{ label: `${pct}% · ${band.label}`, bg: band.bg, fg: band.fg }}
+        pressed={target === "ocupadas"}
         onClick={() => onTarget("ocupadas")}
         ariaLabel={`Vagas ocupadas: ${totals.occupied} — ordenar a lista por ocupação`}
       />
@@ -561,30 +592,9 @@ function AnalyticKpis({
         hint={critical.length > 0 ? criticalNames : "nenhum pátio acima de 85%"}
         tag={critical.length > 0 ? { label: "ação imediata", bg: "var(--tela-perigo-fundo-2)", fg: "var(--tela-perigo)" } : { label: "em dia", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" }}
         border={critical.length > 0 ? "var(--tela-perigo-borda-2)" : undefined}
+        pressed={target === "criticos"}
         onClick={() => onTarget("criticos")}
         ariaLabel={`Pátios em nível crítico: ${critical.length} — filtrar a lista`}
-      />
-      <KpiStatCard
-        icon={Ban}
-        iconColor="var(--tela-perigo)"
-        iconBg="var(--tela-perigo-fundo)"
-        value={totals.blocked}
-        label="Vagas bloqueadas"
-        hint="fora de uso por bloqueio operacional"
-        tag={{ label: totals.blocked > 0 ? "revisar" : "nenhuma", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" }}
-        onClick={() => onTarget("bloqueadas")}
-        ariaLabel={`Vagas bloqueadas: ${totals.blocked} — filtrar a lista`}
-      />
-      <KpiStatCard
-        icon={Unlock}
-        iconColor="var(--tela-roxo)"
-        iconBg="var(--tela-roxo-fundo)"
-        value={summary.releaseQueueDepth}
-        label="Liberações pendentes"
-        hint="processos aguardando restituição"
-        tag={summary.releaseQueueDepth > 0 ? { label: "revisar", bg: "var(--tela-roxo-fundo-2)", fg: "var(--tela-roxo)" } : { label: "em dia", bg: "var(--tela-ok-fundo-2)", fg: "var(--tela-ok)" }}
-        onClick={onReleases}
-        ariaLabel={`Liberações pendentes: ${summary.releaseQueueDepth} — abrir a fila de liberações`}
       />
       <KpiStatCard
         icon={AlertTriangle}
@@ -601,7 +611,13 @@ function AnalyticKpis({
   );
 }
 
-function NetworkDonut({ totals, releaseQueueDepth, activeYards }: { readonly totals: NetworkTotals; readonly releaseQueueDepth: number; readonly activeYards: number }) {
+function NetworkDonut({ totals, releaseQueueDepth, activeYards, blockedFilter, onToggleBlocked }: {
+  readonly totals: NetworkTotals;
+  readonly releaseQueueDepth: number;
+  readonly activeYards: number;
+  readonly blockedFilter: boolean;
+  readonly onToggleBlocked: () => void;
+}) {
   const segments = [
     { value: totals.occupied, color: "var(--tela-aviso-vivo)", label: "Ocupadas" },
     { value: totals.free, color: "var(--tela-ok-vivo)", label: "Livres" },
@@ -649,13 +665,23 @@ function NetworkDonut({ totals, releaseQueueDepth, activeYards }: { readonly tot
           {segments.map((segment) => (
             <div key={segment.label}>
               <span className="pat-lg-sw" style={{ background: segment.color }} />
-              {segment.label}
+              {segment.label === "Bloqueadas" ? (
+                <button
+                  type="button"
+                  className="pat-link"
+                  aria-pressed={blockedFilter}
+                  aria-label={`Vagas bloqueadas: ${segment.value} — filtrar a lista`}
+                  onClick={onToggleBlocked}
+                >
+                  {segment.label}
+                </button>
+              ) : segment.label}
               <b>{segment.value}</b>
             </div>
           ))}
           <div style={{ borderTop: "1px solid var(--tela-neutro-fundo)", paddingTop: 6 }}>
             <span className="pat-lg-sw" style={{ background: "var(--tela-roxo)" }} />
-            Liberações pendentes
+            <Link to="/patios/liberacoes" className="pat-link" aria-label={`Liberações pendentes: ${releaseQueueDepth} — abrir a fila de liberações`}>Liberações pendentes</Link>
             <b>{releaseQueueDepth}</b>
           </div>
         </div>

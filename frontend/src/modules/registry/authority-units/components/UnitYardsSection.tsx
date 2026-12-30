@@ -1,14 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
-import { DetailProp } from "../../../../components/patterns";
-import { Alert, Button, Modal, Select } from "../../../../components/ui";
+import { DetailProp, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { Button, Modal, Select } from "../../../../components/ui";
 import { describeRegistryError, isAccessDenied } from "../authority-units.errors";
 import { getUnitYards, replaceUnitYards } from "../authority-units.service";
 import type { RegistryApiContext, UnitYards } from "../authority-units.types";
 
-const grid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "var(--space-10)", margin: 0, padding: 0, border: 0 };
-const option: CSSProperties = { display: "flex", alignItems: "center", gap: 8, minHeight: 44 };
-const muted: CSSProperties = { color: "var(--text-secondary)", margin: 0 };
+
 
 type Reading = { readonly state: "loading" } | { readonly state: "failed"; readonly message: string } | { readonly state: "denied" } | { readonly state: "ok"; readonly yards: UnitYards };
 
@@ -36,15 +34,11 @@ function useUnitYards(context: RegistryApiContext, unitId: string) {
 }
 
 function ReadingState({ reading, retry }: { readonly reading: Reading; readonly retry: () => void }) {
-  if (reading.state === "loading") return <p role="status" style={muted}>Carregando os pátios da unidade…</p>;
-  if (reading.state === "denied") return <Alert title="Acesso não permitido" tone="warning">Só quem tem acesso à organização inteira vê os pátios das unidades.</Alert>;
+  if (reading.state === "loading") return <p role="status" className="pat-authority-units-muted">Carregando os pátios da unidade…</p>;
+  if (reading.state === "denied") return <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail="Só quem tem acesso à organização inteira vê os pátios das unidades." />;
   if (reading.state === "failed") {
     return (
-      <div role="alert">
-        <Alert title="Pátios não carregados" tone="danger">
-          {reading.message} <Button type="button" size="sm" variant="secondary" onClick={retry}>Tentar de novo</Button>
-        </Alert>
-      </div>
+      <StatePanel embedded tone="error" title="Pátios não carregados" detail={reading.message} actions={<StatePanelAction variant="secondary" label="Tentar de novo" onClick={retry} />} />
     );
   }
   return null;
@@ -75,7 +69,7 @@ export function UnitYardsSection({ context, unitId, unitName, version, canUpdate
       ) : null}
       {canUpdate && reading.state === "ok" ? (
         <div>
-          <Button type="button" size="sm" variant="secondary" style={{ minHeight: 44 }} onClick={() => setEditing(true)}>Alterar pátios</Button>
+          <Button type="button" size="sm" variant="secondary" className="pat-authority-units-touch" onClick={() => setEditing(true)}>Alterar pátios</Button>
         </div>
       ) : null}
       {editing ? (
@@ -151,13 +145,13 @@ function UnitYardsModal({ context, unitId, unitName, onClose, onSaved }: { reado
     <Modal open size="lg" title={`Pátios de ${unitName}`} onClose={onClose}>
       <form className="page-stack" onSubmit={(event) => void save(event)} noValidate>
         <ReadingState reading={reading} retry={() => void load()} />
-        {yards && options.length === 0 ? <p style={muted}>Não há pátio ativo cadastrado.</p> : null}
+        {yards && options.length === 0 ? <p className="pat-authority-units-muted">Não há pátio ativo cadastrado.</p> : null}
         {yards && options.length > 0 ? (
           <>
-            <fieldset style={grid}>
+            <fieldset className="pat-authority-units-yard-options">
               <legend>Pátios que esta unidade usa</legend>
               {options.map((yard) => (
-                <label key={yard.id} style={option}>
+                <label key={yard.id} className="pat-authority-units-yard-option">
                   <input type="checkbox" checked={picked.has(yard.id)} disabled={saving} onChange={() => toggle(yard.id)} />
                   {yard.name}
                 </label>
@@ -169,8 +163,8 @@ function UnitYardsModal({ context, unitId, unitName, onClose, onSaved }: { reado
             </Select>
           </>
         ) : null}
-        {leaving.length ? <p style={muted}>Ao salvar, sai da unidade por estar desativado: {leaving.map((yard) => yard.name).join(", ")}.</p> : null}
-        {error ? <div role="alert"><Alert title="Não foi possível salvar" tone="danger">{error}</Alert></div> : null}
+        {leaving.length ? <p className="pat-authority-units-muted">Ao salvar, sai da unidade por estar desativado: {leaving.map((yard) => yard.name).join(", ")}.</p> : null}
+        {error ? <StatePanel embedded tone="error" title="Não foi possível salvar" detail={error} /> : null}
         <footer className="quitacao__rodape">
           <Button type="button" variant="secondary" onClick={onClose} disabled={saving}>Cancelar</Button>
           <Button type="submit" variant="primary" disabled={saving || !yards || options.length === 0}>{saving ? "Salvando…" : "Salvar pátios"}</Button>

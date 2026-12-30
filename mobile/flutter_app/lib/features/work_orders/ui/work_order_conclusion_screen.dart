@@ -18,7 +18,13 @@ import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../campo/ui/atendimento_concluido_tela.dart';
 import '../../../shared/ui/campo_kit.dart'
-    show CampoCartaoSituacao, CampoFaixa, CampoSituacao, CampoTom, CampoVeiculo;
+    show
+        CampoCartaoTom,
+        CampoCartaoSituacao,
+        CampoFaixa,
+        CampoSituacao,
+        CampoTom,
+        CampoVeiculo;
 import '../../checklists/data/checklist_repository.dart';
 import '../../checklists/domain/checklist_models.dart';
 import '../../checklists/ui/checklist_navigation.dart';
@@ -488,7 +494,12 @@ class _WorkOrderConclusionScreenState
           return ErpScaffold(
             title: 'Conclusão',
             body: ErrorState(
-              message: error is StateError ? error.message : '$error',
+              message: error is StateError
+                  ? error.message
+                  : 'Não foi possível abrir a conclusão do atendimento.',
+              onRetry: () => setState(() {
+                _future = _load(woRepo, prestRepo)..ignore();
+              }),
             ),
           );
         }
@@ -653,7 +664,6 @@ class _WorkOrderConclusionScreenState
     _ConclusionData data, {
     required bool offline,
   }) {
-    final scheme = Theme.of(context).colorScheme;
     final s = data.summary;
     // J-564 C3-01 — "Concluir atendimento" só se oferece quando a OS pode ir para concluída; pausada, a tela diz o
     // que fazer.
@@ -673,35 +683,23 @@ class _WorkOrderConclusionScreenState
           const SizedBox(height: 12),
         ],
         // Comissão (Pergunta 3 (a)): só o texto, nenhum valor.
-        Card(
+        CampoCartaoTom(
           key: const Key('commission-card'),
-          color: scheme.tertiaryContainer,
-          child: Padding(
+          tom: CampoTom.informacao,
+          builder: (context) => Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
-                    Icon(
-                      Icons.payments_outlined,
-                      color: scheme.onTertiaryContainer,
-                      size: 16,
-                    ),
+                    Icon(Icons.payments_outlined, size: 16),
                     const SizedBox(width: 6),
-                    Text(
-                      'Comissão',
-                      style: TextStyle(color: scheme.onTertiaryContainer),
-                    ),
+                    Text('Comissão'),
                   ],
                 ),
                 const SizedBox(height: 6),
-                Text(
-                  _kComissao,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: scheme.onTertiaryContainer,
-                  ),
-                ),
+                Text(_kComissao, style: Theme.of(context).textTheme.bodyMedium),
               ],
             ),
           ),
@@ -768,28 +766,19 @@ class _WorkOrderConclusionScreenState
         ),
         const SizedBox(height: 16),
         if (data.showChecklistWarning) ...[
-          Card(
+          CampoCartaoTom(
             key: const Key('conclusion-checklist-warning'),
-            color: scheme.errorContainer,
-            child: Padding(
+            tom: CampoTom.erro,
+            builder: (context) => Padding(
               padding: const EdgeInsets.all(12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      Icons.warning_amber_outlined,
-                      color: scheme.onErrorContainer,
-                    ),
-                    title: Text(
-                      _kChecklistTitulo,
-                      style: TextStyle(color: scheme.onErrorContainer),
-                    ),
-                    subtitle: Text(
-                      _kChecklistTexto,
-                      style: TextStyle(color: scheme.onErrorContainer),
-                    ),
+                    leading: Icon(Icons.warning_amber_outlined),
+                    title: Text(_kChecklistTitulo),
+                    subtitle: Text(_kChecklistTexto),
                   ),
                   OutlinedButton.icon(
                     key: const Key('conclusion-open-checklist'),

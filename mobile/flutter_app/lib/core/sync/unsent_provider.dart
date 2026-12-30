@@ -2,12 +2,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/checklists/data/checklist_repository.dart';
 import '../../features/checklists/data/yard_entry_photo_upload.dart';
+import '../../features/checklists/domain/checklist_models.dart';
 import '../../features/expenses/data/expense_repository.dart';
 import '../../features/repair_photos/data/repair_photos_repository.dart';
 import '../../features/work_orders/data/work_order_repository.dart';
 import '../../features/work_orders/domain/work_order_models.dart';
 import '../auth/auth_notifier.dart';
 import '../evidence/evidence_upload_gate.dart';
+import '../network/api_contracts.dart';
 import 'auto_sync_coordinator.dart';
 import 'sync_models.dart';
 import 'sync_providers.dart';
@@ -24,6 +26,25 @@ bool countWorkOrderPhotoForUser(
   return receipt == null ||
       (receipt.userId?.trim() ?? '').isEmpty ||
       isOwnedBy(receipt, userId);
+}
+
+/// A foto da vistoria é de quem a anexou (a ação registra); sem a ação, de quem
+/// fez a vistoria, como no envio. Sem dono identificado, continua na contagem.
+bool countChecklistPhotoForUser(
+  MobileChecklistAttachmentMetadata photo,
+  MobileChecklistRun run,
+  Iterable<SyncAction> actions,
+  String? userId,
+) {
+  String? author = run.executedByUserId;
+  for (final action in actions) {
+    if (action.type == ChecklistSyncActionTypes.attachmentAttach &&
+        action.payload['local_att_id'] == photo.localId) {
+      author = action.userId;
+    }
+  }
+  final owner = author?.trim() ?? '';
+  return owner.isEmpty || owner == userId?.trim();
 }
 
 final unsentRepairPhotosProvider = FutureProvider.autoDispose
@@ -91,7 +112,10 @@ final unsentProvider =
       final checklists = ref.read(checklistLocalStoreProvider);
       for (final att in await checklists.loadAttachmentsPendingUpload()) {
         if (refs.contains(att.localId)) continue;
-        if ((await checklists.loadRun(att.runId))?.tenantId == tenantId) {
+        final run = await checklists.loadRun(att.runId);
+        if (run != null &&
+            run.tenantId == tenantId &&
+            countChecklistPhotoForUser(att, run, all, userId)) {
           photos++;
         }
       }

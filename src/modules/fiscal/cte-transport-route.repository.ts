@@ -14,6 +14,22 @@ import { lockFiscalActorScope } from "./fiscal.service.js";
 export class PrismaCteTransportRouteRepository implements CTeTransportRouteRepository {
   constructor(private readonly tx: Prisma.TransactionClient) {}
 
+  async runInScope<T>(
+    scope: CTeTransportRouteScope,
+    userId: string,
+    write: boolean,
+    action: CteTransportRouteAction<T>,
+  ): Promise<T> {
+    const yardId = await this.readProcessYard(scope, write);
+    if (!yardId || (write && !await lockFiscalActorScope(this.tx, { tenantId: scope.tenantId, userId }, yardId))) {
+      throw cteRouteProcessNotFound();
+    }
+    const reach = await resolveCanonicalUserAccessScopes(this.tx, userId, scope.tenantId)
+      .then(scopeFromPersistedRows).catch(() => { throw cteRouteProcessNotFound(); });
+    if (!canAccessScopedResource(reach, { yardId })) throw cteRouteProcessNotFound();
+    return action(this);
+  }
+
   async lockProcess(scope: CTeTransportRouteScope): Promise<void> {
     await this.readProcessYard(scope, true);
   }
@@ -77,25 +93,8 @@ export type CteTransportRouteWork = <T>(
 
 export function prismaCteTransportRouteWork(client: PrismaClient): CteTransportRouteWork {
   return (scope, userId, write, action) => withTenantRls(client, scope.tenantId,
-    (tx) => runCteTransportRouteInTx(tx, scope, userId, write, action), { isolationLevel: "ReadCommitted" });
-}
-
-export async function runCteTransportRouteInTx<T>(
-  tx: Prisma.TransactionClient,
-  scope: CTeTransportRouteScope,
-  userId: string,
-  write: boolean,
-  action: CteTransportRouteAction<T>,
-): Promise<T> {
-  const repository = new PrismaCteTransportRouteRepository(tx);
-  const yardId = await repository.readProcessYard(scope, write);
-  if (!yardId || (write && !await lockFiscalActorScope(tx, { tenantId: scope.tenantId, userId }, yardId))) {
-    throw cteRouteProcessNotFound();
-  }
-  const reach = await resolveCanonicalUserAccessScopes(tx, userId, scope.tenantId)
-    .then(scopeFromPersistedRows).catch(() => { throw cteRouteProcessNotFound(); });
-  if (!canAccessScopedResource(reach, { yardId })) throw cteRouteProcessNotFound();
-  return action(repository);
+    (tx) => new PrismaCteTransportRouteRepository(tx).runInScope(scope, userId, write, action),
+    { isolationLevel: "ReadCommitted" });
 }
 
 function cteRouteProcessNotFound() {

@@ -19,7 +19,7 @@ class AppDatabase extends GeneratedDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 30;
+  int get schemaVersion => 31;
 
   @override
   Iterable<TableInfo<Table, dynamic>> get allTables => const [];
@@ -397,6 +397,29 @@ class AppDatabase extends GeneratedDatabase {
           () => m.database.customStatement(_kLocalFormDrafts),
         );
       }
+      // Situação do relatório de despesas lida no servidor: motivo e hora da última leitura.
+      if (from < 31) {
+        await m.database.transaction(() async {
+          final columns = {
+            for (final row
+                in await m.database
+                    .customSelect('PRAGMA table_info(expense_reports)')
+                    .get())
+              row.read<String>('name'),
+          };
+          // PRAGMA de tabela ausente devolve vazio: sem tabela, nada a completar.
+          if (columns.isEmpty) return;
+          for (final (name, type) in const [
+            ('review_reason', 'TEXT'),
+            ('status_checked_at', 'INTEGER'),
+          ]) {
+            if (columns.contains(name)) continue;
+            await m.database.customStatement(
+              'ALTER TABLE expense_reports ADD COLUMN $name $type',
+            );
+          }
+        });
+      }
     },
   );
 
@@ -506,7 +529,9 @@ CREATE TABLE IF NOT EXISTS expense_reports (
   advance_amount REAL,
   advance_tenant_id TEXT,
   created_at INTEGER,
-  updated_at INTEGER
+  updated_at INTEGER,
+  review_reason TEXT,
+  status_checked_at INTEGER
 )''';
 
 // B-RDV-COMPROVANTE (conserto c1 do #525, §2(d)1): `server_id` do item, para instalação nova. Quem vem de

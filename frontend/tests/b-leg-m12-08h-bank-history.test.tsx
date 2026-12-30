@@ -528,7 +528,8 @@ test("T-29 lançamento avulso usa Modal paisagem e grade de 2 colunas", () => {
     React.createElement(LancamentoAvulsoForm, avulsoProps(async () => ({ entry: ENTRY_FIXTURE.data, replayed: false }), () => undefined)),
   );
   assert.match(html, /financeiro-entry-popup/);
-  assert.match(html, /grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  // Colunas lado a lado na janela em paisagem; na tela estreita elas quebram sem rolagem lateral.
+  assert.match(html, /grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(100%,\s*17rem\),\s*1fr\)\)/);
   assert.match(html, /Lançamento avulso/);
   assert.match(html, /Conta/);
   assert.match(html, /Histórico bancário/);

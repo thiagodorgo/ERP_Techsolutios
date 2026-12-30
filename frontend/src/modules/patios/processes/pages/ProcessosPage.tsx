@@ -1,6 +1,6 @@
 import { useCompactOperationalTable } from "../../../../hooks/useCompactOperationalTable";
 import { AlertTriangle, Filter, Landmark, PackageCheck, Plus, Printer, Truck, UserRoundX, X } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
@@ -83,9 +83,6 @@ import type { ProcessListUrlState } from "../processes.url";
 // propriedades e as ações (D-PADRAO-BLOCOS-CLICAVEIS). A restrição vai em texto, com o neutro "Nada registrado" quando o
 // servidor não tem nenhuma (nunca "sem restrição", T-03).
 const COMPACT_PROCESS_COLUMNS = ["model", "status", "yard", "enteredAt"] as const;
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", marginBottom: 12 };
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
-const ellipsisStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, maxWidth: "100%", overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" };
 
 /** Filtro com o cadastro inteiro (inativo também: há processo antigo dele). O escolhido nunca some da caixa. */
 function PartyFilterSelect({ label, all, value, status, items, onChange }: { readonly label: string; readonly all: string; readonly value: string; readonly status: "loading" | "ready" | "error"; readonly items: readonly PartyOption[]; readonly onChange: (id: string) => void }) {
@@ -335,7 +332,7 @@ export function ProcessosPage() {
       header: "Identificação",
       sortable: true,
       render: (process) => (
-        <span style={ellipsisStyle}>
+        <span className="pat-processes-ellipsis">
           <span title={getVehicleLabel(process)}>{getVehicleLabel(process)}</span>
           {(process.restrictionAlerts ?? []).length > 0 ? <AlertTriangle size={13} color="var(--color-status-escalated)" aria-label="Restrição ativa registrada" /> : null}
         </span>
@@ -344,45 +341,45 @@ export function ProcessosPage() {
     {
       key: "seal",
       header: "Lacre",
-      render: (process) => (process.sealNumber ? <span>{process.sealNumber}</span> : <span style={mutedStyle}>Sem lacre</span>),
+      render: (process) => (process.sealNumber ? <span>{process.sealNumber}</span> : <span className="pat-vehicle-types-muted">Sem lacre</span>),
     },
     {
       key: "chassis",
       header: "N. Chassi",
-      render: (process) => process.vehicleChassis || <span style={mutedStyle}>—</span>,
+      render: (process) => process.vehicleChassis || <span className="pat-vehicle-types-muted">—</span>,
     },
     {
       key: "brand",
       header: "Fabricante",
       sortable: true,
-      render: (process) => process.vehicleBrand || <span style={mutedStyle}>—</span>,
+      render: (process) => process.vehicleBrand || <span className="pat-vehicle-types-muted">—</span>,
     },
     {
       key: "model",
       header: "Modelo",
       sortable: true,
-      render: (process) => process.vehicleModel || <span style={mutedStyle}>—</span>,
+      render: (process) => process.vehicleModel || <span className="pat-vehicle-types-muted">—</span>,
     },
     {
       key: "color",
       header: "Cor",
       sortable: true,
-      render: (process) => process.vehicleColor || <span style={mutedStyle}>—</span>,
+      render: (process) => process.vehicleColor || <span className="pat-vehicle-types-muted">—</span>,
     },
     {
       key: "vehicleType",
       header: "Tipo",
-      render: (process) => process.vehicleTypeId ? vehicleTypeNameById.get(process.vehicleTypeId) ?? "Tipo de veículo" : <span style={mutedStyle}>—</span>,
+      render: (process) => process.vehicleTypeId ? vehicleTypeNameById.get(process.vehicleTypeId) ?? "Tipo de veículo" : <span className="pat-vehicle-types-muted">—</span>,
     },
     {
       key: "removalDocument",
       header: "Documento de remoção",
-      render: (process) => process.removalDocumentNumber || <span style={mutedStyle}>—</span>,
+      render: (process) => process.removalDocumentNumber || <span className="pat-vehicle-types-muted">—</span>,
     },
     {
       key: "status",
       header: "Situação",
-      width: "146px",
+      width: narrow ? "27%" : "146px",
       sortable: true,
       render: (process) => <ProcessStatusChip status={process.status} label={process.statusLabel} />,
     },
@@ -394,14 +391,14 @@ export function ProcessosPage() {
     {
       key: "yard",
       header: "Pátio",
-      render: (process) => (process.yardId ? yardNameById.get(process.yardId) ?? "Pátio" : <span style={mutedStyle}>Sem pátio</span>),
+      render: (process) => (process.yardId ? yardNameById.get(process.yardId) ?? "Pátio" : <span className="pat-vehicle-types-muted">Sem pátio</span>),
     },
     {
       key: "sectorUop",
       header: "Setor · UOP",
       render: (process) => {
         const label = sectorUopLabel(process);
-        return label ? <span title={label}>{label}</span> : <span style={mutedStyle}>—</span>;
+        return label ? <span title={label}>{label}</span> : <span className="pat-vehicle-types-muted">—</span>;
       },
     },
     {
@@ -409,7 +406,7 @@ export function ProcessosPage() {
       header: "Entrada",
       sortable: true,
       tabular: true,
-      render: (process) => (process.enteredAt ? formatDate(process.enteredAt) : <span style={mutedStyle}>—</span>),
+      render: (process) => (process.enteredAt ? formatDate(process.enteredAt) : <span className="pat-vehicle-types-muted">—</span>),
     },
     {
       key: "days",
@@ -418,14 +415,14 @@ export function ProcessosPage() {
       tabular: true,
       render: (process) => {
         const days = daysSince(process.enteredAt, today);
-        return days === null ? <span style={mutedStyle}>—</span> : <span title={`${days} dia(s) desde a entrada`}>{days}</span>;
+        return days === null ? <span className="pat-vehicle-types-muted">—</span> : <span title={`${days} dia(s) desde a entrada`}>{days}</span>;
       },
     },
     {
       key: "releasedAt",
       header: "Saída",
       tabular: true,
-      render: (process) => (process.releasedAt ? formatDate(process.releasedAt) : <span style={mutedStyle}>—</span>),
+      render: (process) => (process.releasedAt ? formatDate(process.releasedAt) : <span className="pat-vehicle-types-muted">—</span>),
     },
     {
       key: "entryCount",
@@ -436,14 +433,14 @@ export function ProcessosPage() {
         typeof process.entryCount === "number" ? (
           <span title={`${process.entryCount} passagem(ns) deste veículo pela organização`}>{process.entryCount}</span>
         ) : (
-          <span style={mutedStyle}>—</span>
+          <span className="pat-vehicle-types-muted">—</span>
         ),
     },
     {
       key: "authority",
       header: "Autoridade solicitante",
       sortable: true,
-      render: (process) => process.originAuthority || <span style={mutedStyle}>—</span>,
+      render: (process) => process.originAuthority || <span className="pat-vehicle-types-muted">—</span>,
     },
     {
       key: "fiscal",
@@ -452,10 +449,10 @@ export function ProcessosPage() {
         // Liberado: o pior estado e as contagens vêm na própria linha. Fora disso, o indicador de nota do processo.
         if (process.nfse) {
           const cell = nfseCellText(process.nfse);
-          return <span style={ellipsisStyle} title={cell.title} data-nota-da-linha="">{cell.label}{cell.count ? <span style={mutedStyle}>{cell.count}</span> : null}</span>;
+          return <span className="pat-processes-ellipsis" title={cell.title} data-nota-da-linha="">{cell.label}{cell.count ? <span className="pat-vehicle-types-muted">{cell.count}</span> : null}</span>;
         }
         const indicator = fiscalIndicatorOf(fiscalSummaries.get(process.id));
-        if (indicator === "none") return <span style={mutedStyle}>—</span>;
+        if (indicator === "none") return <span className="pat-vehicle-types-muted">—</span>;
         return indicator === "available"
           ? <StatusPill sm label={FISCAL_INDICATOR_LABEL.available} bg="color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))" fg="var(--color-status-success)" />
           : <StatusPill sm label={FISCAL_INDICATOR_LABEL.in_progress} bg="color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))" fg="var(--color-status-info)" />;
@@ -465,10 +462,10 @@ export function ProcessosPage() {
       key: "fiscalAmount",
       header: "Valor com nota",
       render: (process) => process.nfse?.withNoteAmount
-        ? <span style={ellipsisStyle} title={formatMoney(process.nfse.withNoteAmount, "BRL")}>{formatMoney(process.nfse.withNoteAmount, "BRL")}</span>
-        : <span style={mutedStyle}>—</span>,
+        ? <span className="pat-processes-ellipsis" title={formatMoney(process.nfse.withNoteAmount, "BRL")}>{formatMoney(process.nfse.withNoteAmount, "BRL")}</span>
+        : <span className="pat-vehicle-types-muted">—</span>,
     },
-  ], [yardNameById, vehicleTypeNameById, today, fiscalSummaries]);
+  ], [yardNameById, vehicleTypeNameById, today, fiscalSummaries, narrow]);
 
   // FP-5b — a fila dos entregues que o pátio ainda não recebeu.
   const compactTable = useCompactOperationalTable();
@@ -586,7 +583,7 @@ export function ProcessosPage() {
   };
 
   const listToolbar = (
-    <div style={filterRowStyle}>
+    <div className="pat-processes-filter-row">
       <Select label="Fila" value={queueFilter} onChange={(event) => setQueueFilter(event.target.value as ImpoundQueueFilter)}>
         <option value="all">Todas as filas</option>
         <option value="in_yard">Em pátio</option>
@@ -611,7 +608,7 @@ export function ProcessosPage() {
   const filterRow = (
     <div id="processos-filtros" hidden={!showFilters}>
       <Card title="Filtros avançados">
-        <div style={filterRowStyle}>
+        <div className="pat-processes-filter-row">
           <Select label="Restrição" value={restrictionFilter} onChange={(event) => setRestrictionFilter(restrictionFilterFromValue(event.target.value))}>
             {RESTRICTION_FILTER_OPTIONS.map((option) => (
               <option key={option.value || "todas"} value={option.value}>
@@ -673,7 +670,7 @@ export function ProcessosPage() {
         </Alert>
       ) : null}
       {showReleasedWindowNotice(queueFilter, periodStart, periodEnd) && !focus ? (
-        <p style={mutedStyle}>A fila Liberados mostra as saídas dos últimos 3 meses por padrão. Informe um período para consultar saídas fora dessa janela.</p>
+        <p className="pat-vehicle-types-muted">A fila Liberados mostra as saídas dos últimos 3 meses por padrão. Informe um período para consultar saídas fora dessa janela.</p>
       ) : null}
     </>
   );
@@ -861,7 +858,7 @@ const DELIVERY_COLUMNS: readonly DenseColumn<ProcessListItem>[] = [
     width: "120px",
     render: (process) => {
       const name = process.delivery?.deliveredByName;
-      return name ? <span title={name}>{name}</span> : <span style={mutedStyle}>{DELIVERED_BY_UNKNOWN}</span>;
+      return name ? <span title={name}>{name}</span> : <span className="pat-vehicle-types-muted">{DELIVERED_BY_UNKNOWN}</span>;
     },
   },
 ];
@@ -884,17 +881,17 @@ function RestrictionCell({ process }: { readonly process: ProcessListItem }) {
   const alerts = process.restrictionAlerts ?? [];
   if (alerts.length === 0) {
     return (
-      <span style={mutedStyle} title={NO_RESTRICTION_TITLE}>
+      <span className="pat-vehicle-types-muted" title={NO_RESTRICTION_TITLE}>
         {NO_RESTRICTION_TEXT}
       </span>
     );
   }
   const [first] = alerts;
   return (
-    <span style={ellipsisStyle} title={alerts.map((item) => `${item.typeLabel} — ${item.reason}`).join("\n")}>
+    <span className="pat-processes-ellipsis" title={alerts.map((item) => `${item.typeLabel} — ${item.reason}`).join("\n")}>
       <StatusPill label={first!.typeLabel} bg="color-mix(in srgb, var(--color-status-escalated) 12%, var(--surface-panel))" fg="var(--color-status-escalated)" sm />
       <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{first!.reason}</span>
-      {alerts.length > 1 ? <strong style={mutedStyle}>+{alerts.length - 1}</strong> : null}
+      {alerts.length > 1 ? <strong className="pat-vehicle-types-muted">+{alerts.length - 1}</strong> : null}
     </span>
   );
 }

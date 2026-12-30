@@ -78,12 +78,16 @@ let listDispatches: (eventId: string) => Response | Promise<Response>;
 let auctioneers: () => Response;
 let lotsResponse: (eventId: string, page: string | null) => Response;
 let action: (call: Call) => Response | Promise<Response>;
+let portal: (call: Call) => Response;
+let backendRoles: string[] = [];
 
 function installFetch() {
   calls = [];
   listDispatches = () => json(200, { items: [] });
   auctioneers = () => json(200, { data: AUCTIONEERS });
   lotsResponse = (id) => json(200, eventLots(id));
+  backendRoles = [];
+  portal = () => refusal(403, "forbidden");
   action = () => json(202, { attempt_id: "tentativa-1", status: "queued" });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(/^.*\/api\/v1/, "");
@@ -92,6 +96,7 @@ function installFetch() {
     const id = /^\/auction-events\/([^/?]+)/.exec(url)?.[1];
     if (id && /\/lot-dispatches/.test(url)) return call.method === "GET" ? listDispatches(id) : action(call);
     if (url === "/letter-cadastros/auctioneers") return auctioneers();
+    if (/\/portal-access/.test(url)) return portal(call);
     if (url === "/auction-events/summary") return json(200, AUCTION_SUMMARY);
     if (id && /\/lots(\?|$)/.test(url)) return lotsResponse(id, new URLSearchParams(url.split("?")[1]).get("page"));
     if (id) return json(200, eventDetail(id));
@@ -105,7 +110,7 @@ async function mount(permissions: readonly string[]) {
   dom.storage.clear();
   dom.intervals.length = 0;
   // Papel comum: a sessão de exemplo é de administrador da plataforma, que passa por cima de toda permissão.
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Gestor Operacional"], permissions: [...permissions] } });
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Gestor Operacional"], backendRoles, permissions: [...permissions] } });
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Gestor Operacional", permissions, enabledModules: ["patios"], scope: "tenant" }),
@@ -255,7 +260,12 @@ test("T-3-HISTORICO · a linha abre datas e tentativas do envio para quem pode l
     assert.deepEqual(labels(container), []);
     await press(row);
     assert.equal(row.getAttribute("aria-expanded"), "false");
-    assert.doesNotMatch(text(section), /Último download|Recebimento confirmado|Tentativa 1/);
+    // A situação "Recebimento confirmado" fica na linha; o que se recolhe é o histórico, com datas e tentativas.
+    assert.doesNotMatch(text(section), /Último download|Tentativa 1/);
+    assert.ok(!text(section).includes(`Recebimento confirmado${formatDateTimeBr("2026-02-20T13:10:00.000Z")}`));
+    // "Recebimento confirmado" é também a situação da linha: o que some é o detalhe com os marcos e as tentativas.
+    assert.doesNotMatch(text(section), /Último download|Montagem solicitada|Tentativa 1/);
+    assert.equal(elements(section, (el) => (el.getAttribute("aria-label") ?? "").startsWith("Linha do tempo")).length, 0);
   }, () => {
     listDispatches = () => json(200, { items: [dispatch("CONFIRMED", {
       downloadedAt: "2026-02-20T13:08:00.000Z",
@@ -607,4 +617,109 @@ test("[EL-06b] desatualizado (stale) mantém histórico, mostra banner e recuper
     assert.equal(elements(panel(container), (el) => el.getAttribute("data-state") === "stale").length, 0);
     assert.deepEqual(situations(container), ["SENT"]);
   }, () => { listDispatches = () => json(200, { items: [dispatch("READY")] }); });
+});
+
+const PORTAL = [...READ, "authority_credentials:manage"];
+const PORTAL_ACTION = "Acesso do leiloeiro ao portal";
+// Fica na linha de ações do leilão, junto de Incluir, Corrigir e Cancelar.
+const pageButtons = (container: MiniDomNode) => elements(container, (el) => el.localName === "button");
+const portalButton = (container: MiniDomNode) => pageButtons(container).find((el) => text(el).trim() === PORTAL_ACTION);
+const portalState = (extra: Record<string, unknown> = {}) => ({ data: {
+  enabled: true, entryUrl: "https://portal.example/portal/v1/auctioneer/acesso", key: null, accesses: [], ...extra,
+} });
+const portalKey = { id: "chave-1", createdAt: "2026-02-01T13:00:00.000Z", expiresAt: "2026-05-02T13:00:00.000Z", status: "ACTIVE" };
+const inDialog = (container: MiniDomNode, label: string) => elements(dialog(container)!, (el) => el.localName === "button" && text(el).trim() === label)[0];
+async function change(container: MiniDomNode, id: string, value: string) {
+  const field = elements(dialog(container)!, (el) => el.getAttribute("id") === id)[0];
+  assert.ok(field, `campo ${id} ausente`);
+  await act(async () => (propsOf(field).onChange as (ev: unknown) => void)({ target: { value }, currentTarget: { value } }));
+  await settle();
+}
+
+test("PORTAL-1 a ação do portal exige a gestão de credenciais e o papel de administrador", async () => {
+  for (const [permissions, roles, visible] of [
+    [PORTAL, ["tenant_admin"], true], [PORTAL, ["manager"], false], [READ, ["tenant_admin"], false],
+  ] as const) {
+    await withPage(permissions, async (container) => {
+      await open(container);
+      assert.equal(pageButtons(container).some((el) => text(el).trim() === PORTAL_ACTION), visible);
+    }, () => { backendRoles = [...roles]; });
+  }
+});
+
+test("PORTAL-0 retorno, acesso, corrigir e cancelar ficam na mesma linha de ações", async () => {
+  await withPage([...PORTAL, "auction:manage"], async (container) => {
+    await open(container);
+    const row = elements(container, (el) => el.getAttribute("class") === "pat-ab-detail-actions" && text(el).includes(PORTAL_ACTION));
+    assert.equal(row.length, 1);
+    for (const label of ["Retorno do leilão", PORTAL_ACTION, "Corrigir dados", "Cancelar leilão"]) assert.ok(text(row[0]!).includes(label), label);
+  }, () => { backendRoles = ["tenant_admin"]; listDispatches = () => json(200, { items: [{ ...dispatch("SENT"), attempts: [{ attemptNo: 1, status: "SENT", completedAt: "2026-02-01T13:00:00.000Z" }] }] }); });
+});
+
+test("PORTAL-2 cria a chave, mostra uma vez, troca de leiloeiro sem levar a chave e lista só os ativos", async () => {
+  let key: unknown = null;
+  await withPage(PORTAL, async (container) => {
+    await open(container);
+    await press(portalButton(container), PORTAL_ACTION);
+    const options = elements(dialog(container)!, (el) => el.localName === "option").map((el) => text(el));
+    assert.ok(options.includes("Leiloeiro Exemplo"));
+    assert.equal(options.includes("Leiloeiro Desligado"), false);
+    assert.match(text(dialog(container)!), /Nenhuma chave vigente.*Nenhum acesso registrado/);
+    assert.match(text(dialog(container)!), /https:\/\/portal\.example/);
+    await change(container, "portal-validade", "90");
+    await press(inDialog(container, "Criar chave"), "Criar chave");
+    assert.deepEqual(posts().map(({ url, body }) => [url, body]), [["/letter-cadastros/auctioneers/leil-1/portal-access", { valid_days: 90 }]]);
+    assert.match(text(dialog(container)!), /Ela aparece só desta vez.*chave-1\.segredo/);
+    assert.ok(inDialog(container, "Trocar a chave"));
+    await change(container, "portal-leiloeiro", "leil-2");
+    assert.doesNotMatch(text(dialog(container)!), /chave-1\.segredo/);
+  }, () => {
+    backendRoles = ["tenant_admin"];
+    portal = (call) => {
+      if (call.method === "GET") return json(200, portalState({ key }));
+      key = portalKey;
+      return json(201, { data: { ...portalKey, accessKey: "chave-1.segredo" } });
+    };
+  });
+});
+
+test("PORTAL-3 cancela com motivo, mostra os acessos e a tentativa recusada", async () => {
+  let key: unknown = portalKey;
+  await withPage(PORTAL, async (container) => {
+    await open(container);
+    await press(portalButton(container), PORTAL_ACTION);
+    assert.match(text(dialog(container)!), /Vale até/);
+    assert.match(text(dialog(container)!), /Baixou um pacote em.*Tentativa recusada em/);
+    assert.equal(propsOf(inDialog(container, "Cancelar a chave")).disabled, true);
+    await change(container, "portal-motivo", " Fim do contrato ");
+    await submit(container);
+    assert.deepEqual(posts().map(({ url, body }) => [url, body]), [["/letter-cadastros/auctioneers/leil-1/portal-access/revoke", { reason: "Fim do contrato" }]]);
+    assert.match(text(dialog(container)!), /Nenhuma chave vigente/);
+  }, () => {
+    backendRoles = ["tenant_admin"];
+    portal = (call) => {
+      if (call.method === "POST") { key = null; return json(200, { data: { id: "chave-1", status: "REVOKED" } }); }
+      return json(200, portalState({ key, accesses: [
+        { action: "DOWNLOAD", outcome: "ALLOWED", occurredAt: "2026-02-03T13:00:00.000Z" },
+        { action: "ENTER", outcome: "DENIED", occurredAt: "2026-02-02T13:00:00.000Z" },
+      ] }));
+    };
+  });
+});
+
+test("PORTAL-4 desligado não oferece chave nova; falha e falta de acesso não viram lista vazia", async () => {
+  await withPage(PORTAL, async (container) => {
+    await open(container);
+    await press(portalButton(container), PORTAL_ACTION);
+    assert.match(text(dialog(container)!), /O portal está desligado/);
+    assert.equal(inDialog(container, "Criar chave"), undefined);
+  }, () => { backendRoles = ["tenant_admin"]; portal = () => json(200, portalState({ enabled: false })); });
+  await withPage(PORTAL, async (container) => {
+    await open(container);
+    await press(portalButton(container), PORTAL_ACTION);
+    assert.doesNotMatch(text(dialog(container)!), /Nenhuma chave|Nenhum acesso/);
+    portal = () => refusal(403, "org_wide_required");
+    await press(inDialog(container, "Tentar de novo"), "Tentar de novo");
+    assert.match(text(dialog(container)!), /O seu perfil não cuida do acesso ao portal/);
+  }, () => { backendRoles = ["tenant_admin"]; portal = () => json(500, {}); });
 });

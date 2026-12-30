@@ -13,7 +13,8 @@ import { maintenanceDamageNotFound, MaintenanceOrderError } from "./maintenance-
 export interface MaintenanceOrderRepository {
   create(input: CreateMaintenanceOrderInput): Promise<MaintenanceOrder>;
   list(input: ListMaintenanceOrdersInput): Promise<ListMaintenanceOrdersResult>;
-  findById(tenantId: string, maintenanceOrderId: string): Promise<MaintenanceOrder | undefined>;
+  /** Com `visibleTo`, a manutenção fora do alcance da pessoa responde como inexistente. Em memória não há alcance. */
+  findById(tenantId: string, maintenanceOrderId: string, visibleTo?: string): Promise<MaintenanceOrder | undefined>;
   update(input: UpdateMaintenanceOrderInput): Promise<MaintenanceOrder | undefined>;
   transitionWorkshop(tenantId: string, id: string, expected: WorkshopStatus, next: WorkshopStatus, userId: string, expectedSupplierId?: string): Promise<MaintenanceOrder | undefined>;
   /** R1.2 — highest odometer already recorded for a vehicle in maintenance_orders. */
@@ -21,7 +22,7 @@ export interface MaintenanceOrderRepository {
   /** R2.3 — true when the vehicle has an ACTIVE maintenance order in status `em_execucao`. */
   hasActiveMaintenance(tenantId: string, vehicleId: string): Promise<boolean>;
   /** R2.2 — `preventiva` orders still `agendada` and due within [now, until]. */
-  listDuePreventive(tenantId: string, now: Date, until: Date): Promise<MaintenanceOrder[]>;
+  listDuePreventive(tenantId: string, now: Date, until: Date, visibleTo?: string): Promise<MaintenanceOrder[]>;
   reset?(): void;
 }
 
@@ -72,7 +73,7 @@ export class InMemoryMaintenanceOrderRepository implements MaintenanceOrderRepos
     };
   }
 
-  async findById(tenantId: string, maintenanceOrderId: string): Promise<MaintenanceOrder | undefined> {
+  async findById(tenantId: string, maintenanceOrderId: string, _visibleTo?: string): Promise<MaintenanceOrder | undefined> {
     const order = this.orders.get(maintenanceOrderId);
     return order?.tenantId === tenantId ? order : undefined;
   }
@@ -128,7 +129,7 @@ export class InMemoryMaintenanceOrderRepository implements MaintenanceOrderRepos
     );
   }
 
-  async listDuePreventive(tenantId: string, now: Date, until: Date): Promise<MaintenanceOrder[]> {
+  async listDuePreventive(tenantId: string, now: Date, until: Date, _visibleTo?: string): Promise<MaintenanceOrder[]> {
     return this.sortedOrders().filter(
       (order) =>
         order.tenantId === tenantId &&

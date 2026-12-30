@@ -73,7 +73,7 @@ test("receber pela placa registra uma vez: resposta perdida repete a mesma chave
   const { state, routes } = world((_call, attempt) => { if (attempt === 1) return "offline"; state.registered = true; return ok({ ...settled, replayed: true }); });
   const page = await mountPage({ permissions: COUNTER, routes });
   await searchPlate(page);
-  await choose(page, "pix");
+  await choose(page, "counter_received");
   await send(dialog(page.container)!);
   assert.doesNotMatch(plain(dialog(page.container)!), /Quitação registrada/, "sem resposta, não diz que registrou");
   await idle();
@@ -123,7 +123,7 @@ test("cabeçalho: com o caixa fechado o primário é Abrir caixa, e Receber segu
   assert.ok(primary(/^Abrir caixa$/));
   assert.ok(!primary(/^Receber$/));
   assert.ok(!isDisabled(button(page.container, /^Receber$/)));
-  assert.match(String(propsOf(button(page.container, /^Receber$/)!).title), /só Pix/);
+  assert.match(String(propsOf(button(page.container, /^Receber$/)!).title), /Dinheiro pede o caixa aberto/);
   await page.unmount();
   const open = await mountPage({ permissions: MANAGER });
   assert.match(button(open.container, /^Receber$/)?.getAttribute("class") ?? "", /pat-btn--primary/);

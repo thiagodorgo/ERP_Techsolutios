@@ -176,10 +176,24 @@ export function createAuctionRouter(
   router.post("/auction-events/:eventId/results",
     eventScreen, requirePermission(AUCTION_PERMISSIONS.recordResult), requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => sendResult(response, await eventController.recordResults(request))));
+  // Histórico do mesmo ato: mesma autoridade, sem conceder permissão nova.
+  router.get("/auction-events/:eventId/result-imports",
+    eventScreen, requirePermission(AUCTION_PERMISSIONS.recordResult), requirePermission(AUCTION_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => sendResult(response, await eventController.listResultImports(request))));
   // B-LEG-M06-04 — importação de arquivo (tela + record_result + transition)
   router.post("/auction-events/:eventId/result-import",
     eventScreen, requirePermission(AUCTION_PERMISSIONS.recordResult), requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => sendResult(response, await eventController.importResults(request))));
+  // B-LEILAO-ENVIO-E-RETORNO (V2) — diferenças de resultado: leitura (tela + impound:read, só os pátios da pessoa) e
+  // decisão do conjunto (tela + record_result + transition, as mesmas do lançamento; quem enviou não confirma).
+  router.get("/auction-events/:eventId/result-differences", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await eventController.listResultDifferences(request))));
+  router.post("/auction-events/:eventId/result-differences",
+    eventScreen, requirePermission(AUCTION_PERMISSIONS.recordResult), requirePermission(AUCTION_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => sendResult(response, await eventController.proposeResultDifference(request))));
+  router.post("/auction-events/:eventId/result-differences/decide",
+    eventScreen, requirePermission(AUCTION_PERMISSIONS.recordResult), requirePermission(AUCTION_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => sendResult(response, await eventController.decideResultDifferences(request))));
   // B-LEG-M06-04 — retirada de lote (tela + manage + transition)
   router.post("/auction-events/:eventId/lots/:lotId/withdraw",
     eventScreen, requirePermission(AUCTION_PERMISSIONS.manage), requirePermission(AUCTION_PERMISSIONS.transition),

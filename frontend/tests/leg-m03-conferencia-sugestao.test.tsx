@@ -215,7 +215,29 @@ const submitForm = (root: MiniDomNode) => {
   assert.ok(form, "formulário na janela");
   return propsOf(form).onSubmit as (event: unknown) => void;
 };
+const differentBox = (root: MiniDomNode) => {
+  const label = all(dialog(root), (el) => el.localName === "label" && text(el).includes("Confirmei que são serviços diferentes"))[0];
+  return label && all(label, (el) => el.localName === "input")[0];
+};
 async function submit(root: MiniDomNode, times = 1) {
+  // Com duas ou mais cobranças digitadas, o primeiro clique só abre a comparação; quem grava é o clique seguinte.
+  const compare = primary(root);
+  if (compare && text(compare).trim() === "Comparar cobranças" && !isDisabled(compare)) {
+    const before = posts().length;
+    const open = submitForm(root);
+    await act(async () => { for (let index = 0; index < times; index += 1) open({ preventDefault() {} }); });
+    await settle();
+    assert.equal(posts().length, before, "comparar não grava");
+    assert.match(shown(root), /Confira as cobranças juntas e retire qualquer serviço repetido/);
+    assert.notEqual(text(primary(root)).trim(), "Comparar cobranças");
+    assert.ok(differentBox(root), "a confirmação aparece na janela");
+  }
+  const box = differentBox(root);
+  if (box && propsOf(box).checked !== true) {
+    assert.equal(isDisabled(primary(root)), true, "sem confirmar que são serviços diferentes, não grava");
+    await act(async () => (propsOf(box).onChange as (event: unknown) => void)({ target: { checked: true }, currentTarget: { checked: true } }));
+    await settle();
+  }
   const send = submitForm(root);
   await act(async () => {
     for (let index = 0; index < times; index += 1) send({ preventDefault() {} });
@@ -260,14 +282,14 @@ async function open(handler: Handler, permissions = BOTH) {
 }
 
 test("janela preenchida pede o clique", async () => {
-  // Abrir não grava; um clique confirma o que está na tela.
+  // Abrir não grava; com duas cobranças, comparar vem antes de confirmar.
   let page = await open(withEvidence(evidence()));
   assert.equal(posts().length, 0, "abrir faz zero envio");
   assert.deepEqual([checkedOf(page.container, "situacao"), checkedOf(page.container, "outras")], [["nothing"], ["posted"]]);
   assert.deepEqual(typed(page.container), [["REMOVAL", "Reboque", "1.164,35"], ["ADDITIONAL", "Taxa de vistoria", "50,00"]]);
   assert.match(shown(page.container), /O antigo não recebeu nada/);
   assert.match(shown(page.container), /Sem data de pagamento, conta quitada, cobrança autorizada nem nota\./);
-  assert.equal(text(primary(page.container)).trim(), "Confirmar conferência");
+  assert.equal(text(primary(page.container)).trim(), "Comparar cobranças");
   assert.equal(isDisabled(primary(page.container)), false);
   await submit(page.container, 2);
   assert.equal(posts().length, 1, "clique duplo grava uma vez");

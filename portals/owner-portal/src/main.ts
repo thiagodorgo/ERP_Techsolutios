@@ -2,6 +2,7 @@ import "./styles.css";
 import {
   fetchDossier,
   fetchPaymentIntent,
+  requeryPaymentIntent,
   fetchPaymentProjection,
   followPaymentCheckout,
   exchangePaymentLink,
@@ -531,9 +532,22 @@ async function createPaymentIntent(session: string, method: PaymentMethod, dossi
   if (classifyPayment(outcome.data) === "pending") void pollPayment(session, signal, dossier);
 }
 
+async function refreshPaymentState(session: string, dossier?: OwnerDossier) {
+  const signal = beginPaymentRequest();
+  const retry = () => { void refreshPaymentState(session, dossier); };
+  const back = () => { if (dossier) renderDossier(dossier); else renderConsulta(); };
+  if (navigator.onLine === false) return renderPaymentFailure("offline", retry, back);
+  renderPaymentLoading();
+  const outcome = await requeryPaymentIntent(session, signal);
+  if (signal.aborted) return;
+  if (outcome.kind !== "ok") return renderPaymentFailure(outcome.kind, retry, back);
+  showPaymentIntent(session, outcome.data, dossier);
+  if (classifyPayment(outcome.data) === "pending") void pollPayment(session, signal, dossier);
+}
+
 function showPaymentIntent(session: string, intent: PaymentIntent, dossier?: OwnerDossier) {
   const back = () => { paymentRequest?.abort(); if (dossier) renderDossier(dossier); else renderConsulta(); };
-  const refresh = () => { void openPayment(session, dossier); };
+  const refresh = () => { void refreshPaymentState(session, dossier); };
   const state = classifyPayment(intent);
   let status: HTMLElement;
   if (state === "confirmed") {

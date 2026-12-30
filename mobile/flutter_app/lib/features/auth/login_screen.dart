@@ -126,7 +126,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             ? error.safeMessage
             : 'Não foi possível entrar. Verifique os dados ou tente novamente.',
       AsyncData(:final value)
-          when value.status == AuthStatus.expired && value.safeError != null =>
+          when (value.status == AuthStatus.expired ||
+                  value.status == AuthStatus.unauthenticated) &&
+              value.safeError != null =>
         value.safeError,
       _ => null,
     };
@@ -693,15 +695,24 @@ class _ChoiceRow extends StatelessWidget {
                         style: TextStyle(
                           fontSize: PsLetra.rotulo,
                           fontWeight: FontWeight.w700,
-                          color: context.psCores.texto,
+                          color: choosing
+                              ? context.psCores.textoSobreEstado(
+                                  context.psCores.texto,
+                                )
+                              : context.psCores.texto,
                         ),
                       ),
                     ),
                     if (choosing)
-                      const SizedBox(
+                      SizedBox(
                         width: 20,
                         height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: context.psCores.textoSobreEstado(
+                            context.psCores.link,
+                          ),
+                        ),
                       )
                     else
                       Icon(
@@ -867,7 +878,9 @@ class _RecuperarSenhaSheetState extends ConsumerState<_RecuperarSenhaSheet> {
                           ? Icons.warning_amber_rounded
                           : Icons.check_circle_outline,
                       size: 18,
-                      color: _deliveryOff ? c.atencao : c.sucesso,
+                      color: c.textoSobreEstado(
+                        _deliveryOff ? c.atencao : c.sucesso,
+                      ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -875,7 +888,9 @@ class _RecuperarSenhaSheetState extends ConsumerState<_RecuperarSenhaSheet> {
                         _notice!,
                         style: TextStyle(
                           fontSize: PsLetra.corpo,
-                          color: _deliveryOff ? c.atencao : c.sucesso,
+                          color: c.textoSobreEstado(
+                            _deliveryOff ? c.atencao : c.sucesso,
+                          ),
                         ),
                       ),
                     ),

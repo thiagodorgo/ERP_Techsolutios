@@ -17,11 +17,13 @@ export function SaleForm({
   busy,
   error,
   onSubmit,
+  submitLabel = "Registrar arremate",
 }: {
   readonly defaultRound: number;
   readonly busy: boolean;
   readonly error: string | null;
   readonly onSubmit: (input: SaleInput) => void;
+  readonly submitLabel?: string;
 }) {
   const [round, setRound] = useState(String(defaultRound > 0 ? defaultRound : 1));
   const [winnerRef, setWinnerRef] = useState("");
@@ -84,8 +86,8 @@ export function SaleForm({
           <Input label="Nota do leilão (art. 34) *" value={saleNoteReference} onChange={(event) => setSaleNoteReference(event.target.value)} maxLength={200} required />
         </div>
         <div style={footerStyle}>
-          <Button type="submit" disabled={busy} aria-label="Registrar arremate">
-            {busy ? "Registrando…" : "Registrar arremate"}
+          <Button type="submit" disabled={busy} aria-label={submitLabel}>
+            {busy ? "Registrando…" : submitLabel}
           </Button>
         </div>
       </form>

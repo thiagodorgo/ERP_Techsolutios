@@ -27,7 +27,7 @@ export function CaixaAcoes({ line, offline, canReceive, canPayOut, canCashIn, on
   const noDrawer = offline ? OFFLINE : line === null ? `Escolha um pátio para ${what}.` : closed ? `Abra o caixa para ${what}.` : null;
   const open = (kind: DrawerKind) => () => { if (line && noDrawer === null) onDrawer(kind, line); };
   const actions: readonly Action[] = [
-    ...(canReceive ? [{ key: "receber", label: "Receber", icon: HandCoins, primary: !closed, why: offline ? OFFLINE : null, title: closed ? "Com o caixa fechado, só Pix, cartão, transferência e boleto." : undefined, onClick: onReceive }] : []),
+    ...(canReceive ? [{ key: "receber", label: "Receber", icon: HandCoins, primary: !closed, why: offline ? OFFLINE : null, title: closed ? "Dinheiro pede o caixa aberto; Pix, cartão, transferência e boleto, não." : undefined, onClick: onReceive }] : []),
     ...(canCashIn ? [{ key: "entrada", label: "Entrada", icon: ArrowDownToLine, why: noDrawer, onClick: open("supply") }] : []), // CASH_IN_BUTTON
     ...(canPayOut ? [ // CASH_OUT_BUTTONS
       { key: "despesa", label: "Pagar despesa", icon: ReceiptText, why: noDrawer, onClick: open("expense") },

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/auctioneer-portal-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Ensaio de falha, retorno e reaplicação da migração do portal do leiloeiro no PostgreSQL."
+}

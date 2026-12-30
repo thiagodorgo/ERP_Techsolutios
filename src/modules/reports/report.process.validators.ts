@@ -1,6 +1,7 @@
 import { IMPOUND_STATUSES } from "../impound/impound.types.js";
 import { normalizePlateKey } from "../portal-shared/portal-crypto.js";
 import type {
+  ProcessExportLayout,
   ProcessGroup,
   ProcessMovementDateType,
   ProcessMovementFilters,
@@ -54,6 +55,7 @@ export function parseProcessReportFilters(query: Record<string, unknown>): Proce
   const origin = parseOrigin(query.origin);
   const sortBy = parseSortBy(query.sort_by ?? query.sortBy);
   const sortDir = parseSortDir(query.sort_dir ?? query.sortDir);
+  const layout = parseLayout(query.layout);
 
   return {
     dateType: dateType ?? "auto",
@@ -72,6 +74,7 @@ export function parseProcessReportFilters(query: Record<string, unknown>): Proce
     ...(origin !== undefined ? { origin } : {}),
     sortBy,
     sortDir,
+    ...(layout !== undefined ? { layout } : {}),
   };
 }
 
@@ -141,6 +144,12 @@ function parseOrigin(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   return trimmed === "" ? undefined : trimmed;
+}
+
+function parseLayout(value: unknown): ProcessExportLayout | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (value !== "processes") invalid("layout_invalid");
+  return "processes";
 }
 
 function parseSortBy(value: unknown): ProcessReportSortField {

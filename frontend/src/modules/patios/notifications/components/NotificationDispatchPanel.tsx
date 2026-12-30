@@ -35,6 +35,7 @@ import { CorrigirEnderecoModal } from "./CorrigirEnderecoModal";
 import { CartaEnvioPrint } from "./NotificacaoProprietarioDocument";
 import { NotificationActions } from "./NotificationActions";
 import { RegisterPerformedNotificationButton } from "./RegisterPerformedNotificationModal";
+import { newActionId } from "../../../../lib/action-id";
 
 // B-LEG-M08-05b — painel COMPARTILHADO dos envios com AR (T1 na lista e T2 no dossiê): o histórico dos envios (nenhum é
 // apagado; anular guarda o motivo), o selo "endereço antigo" no envio feito antes da correção, e as ações Registrar
@@ -45,10 +46,6 @@ import { RegisterPerformedNotificationButton } from "./RegisterPerformedNotifica
 const NOTE_MAX = 500;
 const AR_MAX = 40;
 const OTHER = "outro";
-
-function newActionId(): string {
-  return globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
 
 function failure(error: unknown, fallback: string): string {
   if (error instanceof ApiError) {

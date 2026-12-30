@@ -48,7 +48,7 @@ const DETAIL = {
 
 type Mode = "ok" | "fail" | "refused" | "hang";
 
-type Cenario = { permissions: readonly string[]; backendRoles?: string[]; path: string; route: string; page: "runs" | "models" | "runtime" | "editor"; mode?: Mode; empty?: boolean };
+type Cenario = { permissions: readonly string[]; backendRoles?: string[]; path: string; route: string; page: "runs" | "models" | "runtime" | "editor"; mode?: Mode; empty?: boolean; detail?: Record<string, unknown> };
 
 async function montar(cenario: Cenario) {
   const server = { mode: cenario.mode ?? ("ok" as Mode), comparison: "ok" as Mode, writes: [] as string[], asked: [] as string[] };
@@ -66,7 +66,7 @@ async function montar(cenario: Cenario) {
       server.asked.push(url.slice(url.indexOf("/checklist-runs/overview")));
       return json({ data: overview(new URL(url, "http://x").searchParams, cenario.empty === true) });
     }
-    if (/\/checklist-runs\/[^/]+\/overview$/.test(url)) return json({ data: { ...DETAIL, runId: url.split("/").at(-2) } });
+    if (/\/checklist-runs\/[^/]+\/overview$/.test(url)) return json({ data: { ...DETAIL, ...cenario.detail, runId: url.split("/").at(-2) } });
     if (url.includes("/mobile/checklists/available")) return json({ data: cenario.empty ? [] : AVAILABLE });
     if (url.includes("/render")) {
       // Vistoria comum: coleta e entrega pela web pedem justificativa antes (tests/vistoria-coleta-web).
@@ -380,4 +380,26 @@ test("editor: recarregar com erro mantém o rascunho e avisa; recusa mostra aces
   const erro = await montar({ ...EDITOR, mode: "fail" });
   assert.equal(erro.state("error"), 1);
   await erro.fechar();
+});
+
+test("vistoria de pátio: a linha aberta leva ao processo, onde o termo é impresso, só com acesso à custódia", async () => {
+  const detail = { canOpen: false, workOrderId: null, processId: "processo-1" };
+  const abrir = async (permissions: readonly string[], extra: Record<string, unknown> = detail) => {
+    const tela = await montar({ ...RUNS, permissions, detail: extra });
+    await tela.clicar(tela.row("r1"));
+    return tela;
+  };
+  const link = (tela: Awaited<ReturnType<typeof montar>>) => tela.all((el) => el.localName === "a" && el.textContent === "Ver processo")[0];
+
+  const comAcesso = await abrir([...RUNS.permissions, "impound:read"]);
+  assert.equal(link(comAcesso)?.getAttribute("href"), "/patios/processos/processo-1");
+  await comAcesso.fechar();
+
+  const semAcesso = await abrir(RUNS.permissions);
+  assert.equal(link(semAcesso), undefined);
+  await semAcesso.fechar();
+
+  const daOs = await abrir([...RUNS.permissions, "impound:read"], { processId: null });
+  assert.equal(link(daOs), undefined);
+  await daOs.fechar();
 });

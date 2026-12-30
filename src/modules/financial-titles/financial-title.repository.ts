@@ -270,16 +270,25 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
       throw workOrderAlreadyInvoicedError();
     }
 
-    // Ω4C PR-02 (D-Ω4C-FIN-ORIGEM) — SIMULA o índice PARCIAL de idempotência por origem (unique tenant+
-    // source_type+source_id+direction WHERE deleted_at IS NULL AND source_id IS NOT NULL): rejeita um 2º
-    // título ATIVO da mesma fonte+direção. Só o caminho createForSource popula source_id (create público:
-    // undefined → fora do índice). Retirar (delete lógico) libera relançar.
-    if (
-      input.sourceId &&
-      input.sourceType &&
-      (await this.findActiveBySource(input.tenantId, input.sourceType, input.sourceId, input.direction))
-    ) {
-      throw sourceAlreadyLaunchedError();
+    // Ω4C PR-02 → B-FROTA-INTERLIGADA F4-SEGURO — SIMULA os DOIS índices PARCIAIS de idempotência por
+    // origem da migration 20270118140000 (substituiu financial_titles_source_direction_active_key):
+    // financial_titles_source_single_active_key (título SEM parcela: unique tenant+source_type+source_id+
+    // direction WHERE deleted_at IS NULL AND source_id IS NOT NULL AND source_installment IS NULL) e
+    // financial_titles_source_installment_active_key (a mesma chave + source_installment, PARA títulos com
+    // parcela). Um 2º título ATIVO da mesma fonte+direção+parcela é rejeitado; retirar (delete lógico)
+    // libera relançar. A mistura título único + agenda segue barrada no APLICATIVO (pré-checa de zero
+    // títulos ativos na transação do lançamento e no createForSource).
+    if (input.sourceId && input.sourceType) {
+      const clash = [...this.titles.values()].find(
+        (title) =>
+          title.tenantId === input.tenantId &&
+          title.sourceType === input.sourceType &&
+          title.sourceId === input.sourceId &&
+          title.direction === input.direction &&
+          title.deletedAt == null &&
+          (title.sourceInstallment ?? null) === (input.sourceInstallment ?? null),
+      );
+      if (clash) throw sourceAlreadyLaunchedError();
     }
 
     const now = new Date();
@@ -295,6 +304,7 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
       serviceQuoteId: undefined,
       sourceType: input.sourceType,
       sourceId: input.sourceId,
+      sourceInstallment: input.sourceInstallment,
       parentTitleId: input.parentTitleId,
       createdAt: now,
       updatedAt: now,
@@ -489,9 +499,6 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
         partyType: input.partyType,
         partyId: input.partyId,
         partyName: input.partyName,
-        document: input.document,
-        category: input.category,
-        description: input.description,
         costCenterId: input.costCenterId,
         financialCategoryId: input.financialCategoryId,
         amount: input.amount,
@@ -504,6 +511,9 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
         documentTypeId: input.documentTypeId,
         updatedBy: input.updatedBy,
       }),
+      document: input.document === undefined ? current.document : (input.document ?? undefined),
+      category: input.category === undefined ? current.category : (input.category ?? undefined),
+      description: input.description === undefined ? current.description : (input.description ?? undefined),
       ...(input.amount !== undefined && current.paidAmount > 0
         ? { status: current.paidAmount === input.amount ? "paid" : "partially_paid" }
         : {}),

@@ -628,10 +628,16 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
   ListenSessions get _listenSessions => ref.read(listenSessionsProvider);
 
   Future<void> _clearDeviceAfterLogout() async {
-    final repo = ref.read(authRepositoryProvider);
-    await repo.logout();
-    state = const AsyncValue.data(
-      AuthState(status: AuthStatus.unauthenticated),
+    // O cofre pode falhar ao apagar: a pessoa sai mesmo assim, e é avisada.
+    String? aviso;
+    try {
+      await ref.read(authRepositoryProvider).logout();
+    } catch (error) {
+      _reportLocalFailure(error);
+      aviso = kLogoutStorageMessage;
+    }
+    state = AsyncValue.data(
+      AuthState(status: AuthStatus.unauthenticated, safeError: aviso),
     );
   }
 
