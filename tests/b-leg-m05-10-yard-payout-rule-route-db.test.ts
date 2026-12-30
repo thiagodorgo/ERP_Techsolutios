@@ -31,8 +31,11 @@ test("T-EIX-PAT-01: regras de pátio fora do alcance devolvem 404 uniforme", { t
       where: { id: { in: [tenantId, otherTenantId] } },
       data: { modules: ["patios"] },
     });
-    const { yardId } = await garantirPatioDaOs(h.admin, tenantId);
-    const { yardId: secondYardId } = await garantirPatioDaOs(h.admin, tenantId);
+    const { branchId, yardId } = await garantirPatioDaOs(h.admin, tenantId);
+    const { id: secondYardId } = await h.admin.yard.create({
+      data: { tenant_id: tenantId, branch_id: branchId, name: "Segundo pátio sintético", address: "Rua Sintética" },
+      select: { id: true },
+    });
     const { yardId: otherTenantYardId } = await garantirPatioDaOs(h.admin, otherTenantId);
     const finance = await novaPessoa(h, tenantId, "finance", { patios: [yardId] });
     const tenantAdmin = await novaPessoa(h, tenantId, "tenant_admin", "empresa");

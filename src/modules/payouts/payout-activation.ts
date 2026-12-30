@@ -34,3 +34,8 @@ export function assertExpectedActiveRule(expected: string | null | undefined, cu
   if (expected === undefined || expected === (current?.id ?? null)) return;
   throw new PayoutError(409, "payout_active_rule_changed", "A regra em vigor mudou. Confira a atual antes de trocar.");
 }
+
+export function assertActivationVigency(occurredAt: Date, currentStart: Date | null | undefined): void {
+  if (!currentStart || occurredAt >= currentStart) return;
+  throw new PayoutError(409, "payout_rule_vigency_conflict", "A troca não pode anteceder o início da regra em vigor.");
+}

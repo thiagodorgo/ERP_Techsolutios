@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { activatedRuleId, assertExpectedActiveRule, assertHistoricalDraftMayActivate, isHistoricalDraft } from "./payout-activation.js";
+import { activatedRuleId, assertActivationVigency, assertExpectedActiveRule, assertHistoricalDraftMayActivate, isHistoricalDraft } from "./payout-activation.js";
 import { carryProfileEntries, payoutRuleShares } from "./payout-shares.js";
 import { PayoutError } from "./payout.types.js";
 import type {
@@ -257,6 +257,7 @@ export class InMemoryPayoutRepository implements PayoutRepository {
     assertExpectedActiveRule(input.expectedActiveRuleId, active);
     assertHistoricalDraftMayActivate(isHistoricalDraft(draft), active);
     const occurredAt = input.now();
+    assertActivationVigency(occurredAt, active?.effectiveFrom);
     const archivedAt = occurredAt;
     if (active) {
       this.rules.set(active.id, {

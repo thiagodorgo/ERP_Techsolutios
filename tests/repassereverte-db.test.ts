@@ -10,7 +10,7 @@ process.env.CORE_SAAS_PERSISTENCE = "prisma";
 process.env.LOG_LEVEL = "silent";
 process.env.JWT_SECRET ||= "dev-only-change-me";
 
-test("T-F3-DB-02: erro afterArchive pela rota reverte a troca inteira", { timeout: 120_000 }, async () => {
+test("T-F3-DB-02: erro afterArchive pela rota reverte a troca inteira", { timeout: 120_000 }, async (t) => {
   const connectionString = process.env.DATABASE_URL;
   assert.ok(connectionString, "DATABASE_URL é obrigatório para T-F3-DB-02");
 
@@ -101,11 +101,23 @@ test("T-F3-DB-02: erro afterArchive pela rota reverte a troca inteira", { timeou
     assert.deepEqual([replacement.status, replacement.version], ["DRAFT", 0]);
     assert.ok(before.audits.some((row) => row.action === "payout_rule.activate" && row.entity_id === previousId));
 
-    now = new Date("2026-03-01T00:00:00.000Z");
     const activate = () => post(`/rules/${replacementId}/activate`, {
       reason: "troca de regra de repasse", expectedActiveRuleId: previousId,
     });
 
+    await t.test("relógio regressivo recusa a troca antes de arquivar", async () => {
+      assert.ok(previous.effective_from);
+      now = new Date(previous.effective_from.getTime() - 1);
+      const rejected = await activate();
+      assert.deepEqual(
+        [rejected.status, rejected.body.error?.reason],
+        [409, "payout_rule_vigency_conflict"],
+        JSON.stringify(rejected.body),
+      );
+      assert.deepEqual(await snapshot(), before);
+    });
+
+    now = new Date("2026-03-01T00:00:00.000Z");
     injectFailure = true;
     const failed = await activate();
     assert.equal(failed.status, 400, JSON.stringify(failed.body));
