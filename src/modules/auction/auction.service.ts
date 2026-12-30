@@ -1360,7 +1360,7 @@ export class AuctionService {
   async listResultDifferences(actor: AuctionActorContext, eventId: string) {
     const normalizedEventId = parseRequiredUuid(eventId, "eventId");
     await this.requireEventInScope(actor, normalizedEventId);
-    const can = (permission: string) => (actor.permissions ?? []).includes(permission);
+    const can = (permission: string) => ((actor.permissions ?? []) as readonly string[]).includes(permission);
     const canCorrect = can("auction:record_result") && can("impound:transition") && canReadNonDebtMoney(actor.permissions ?? []);
     if (!this.differences) return { differences: [], can_correct: false };
     const scope = await resolveScope(this.accessScopes, actor);
