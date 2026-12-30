@@ -10640,23 +10640,73 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .comparacao-saida__tabela .pat-ab-table { min-width: 340px; }
 @media (max-width: 760px) { .comparacao-saida .pat-kpi__value { font-size: 20px; letter-spacing: -0.4px; } }
 
-/* Partes do repasse antigo: cabem inteiras em 1366; em tela menor viram pares campo e valor. */
-.rep-ant-partes { width: 100%; font-size: 12px; }
-.rep-ant-partes th, .rep-ant-partes td { padding: 6px 5px; white-space: nowrap; }
-.rep-ant-partes th { font-size: 10.5px; letter-spacing: 0; }
-@media (max-width: 1200px) {
-  .rep-ant-partes, .rep-ant-partes tbody { display: block; }
-  .rep-ant-partes thead { display: none; }
-  .rep-ant-partes tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 2px 10px; padding: 8px 0; border-bottom: 1px solid var(--border-subtle); }
-  .rep-ant-partes td { display: flex; flex-direction: column; border: 0; padding: 2px 0; white-space: normal; }
-  .rep-ant-partes td::before { content: attr(data-label); font-size: 10.5px; font-weight: 700; color: var(--text-secondary); }
+/* Consulta dos repasses do sistema antigo. */
+.ui-card.rep-ant-lista { min-width: 0; overflow: hidden; padding: 0; }
+.rep-ant-lista .pat-os-toolbar .ui-tabs { border: 0; }
+.rep-ant-lista .pat-os-toolbar .ui-tabs button {
+  padding: 6px 13px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tela-texto-3);
 }
-/* A lista do repasse antigo não herda a largura mínima da lista de repasses de hoje. */
-[data-screen="payouts"] [data-repasse-antigo] .process-report-table > .pat-ab-table { min-width: 0; }
-@media (max-width: 1100px) {
-  /* Sem isto a coluna "Cobrança antiga" (sem largura própria) some. */
-  [data-repasse-antigo] .pat-ab-table col:not(:last-child) { width: auto !important; }
+.rep-ant-lista .pat-os-toolbar .ui-tabs button.is-active { color: var(--tela-info); }
+.rep-ant-aviso { padding: 8px 16px; }
+.rep-ant-indicadores { max-width: none; margin-bottom: 0; }
+.rep-ant-indicadores .pat-kpi__value { overflow-wrap: anywhere; }
+.rep-ant-tabela { overflow-x: auto; }
+.rep-ant-tabela > .pat-ab-table { min-width: 570px; }
+.rep-ant-tabela > .pat-ab-table > thead th,
+.rep-ant-tabela > .pat-ab-table > tbody > .pat-ab-row td { padding-inline: 8px; }
+.rep-ant-tabela > .pat-ab-table > thead th { letter-spacing: 0; }
+.rep-ant-tabela .pat-pill { font-weight: 400; }
+.rep-ant-situacao { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
+.rep-ant-situacao input {
+  width: 130px;
+  padding: 6px 10px;
+  border: 1px solid var(--tela-fio);
+  border-radius: var(--radius-8);
+  background: var(--surface-panel);
+  color: var(--tela-texto-2);
+  font: inherit;
 }
+.rep-ant-situacao .pat-btn { min-height: 32px; padding: 6px 8px; }
+.rep-ant-paginacao {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.pat-ab-detail-grid.rep-ant-propriedades { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+.rep-ant-propriedades .pat-ab-detail-field { flex-wrap: wrap; }
+.rep-ant-propriedades .pat-ab-detail-label { flex-shrink: 1; }
+.rep-ant-partes .ui-table-wrap { border: 1px solid var(--tela-fio); border-radius: var(--radius-8); }
+.rep-ant-partes .dense-table { background: var(--surface-panel); font-size: 12px; }
+.rep-ant-partes .dense-table th,
+.rep-ant-partes .dense-table td { padding: 6px 8px; white-space: normal; overflow-wrap: anywhere; }
+.rep-ant-partes .dense-table th { letter-spacing: 0; text-transform: none; }
+.rep-ant-partes .dense-table tbody tr { cursor: default; }
+.ui-modal.rep-ant-janela {
+  width: min(760px, 92vw);
+  padding: var(--space-20);
+  border: 1px solid var(--tela-fio);
+  color: var(--tela-texto);
+}
+.rep-ant-janela::backdrop { background: var(--tela-veu-leve); }
+.rep-ant-janela h2 { margin: 0; }
+.rep-ant-datas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  align-items: end;
+  gap: var(--space-16);
+  margin-block: var(--space-16);
+}
+.rep-ant-datas .rp-nota { font-weight: 400; }
+.rep-ant-erro { color: var(--color-status-danger); }
+.rep-ant-acoes { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-8); }
 
 /* Formulário em paisagem dentro da janela (B-PROVEDORES-POR-PATIO F5 e B-LEG-M02-13b): três colunas e ações à direita. */
 .pat-form-colunas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }

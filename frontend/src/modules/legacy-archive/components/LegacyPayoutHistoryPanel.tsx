@@ -1,22 +1,26 @@
-import { Archive } from "lucide-react";
-import React, { useState } from "react";
+import { Filter, Search, X } from "lucide-react";
+import React, { useEffect, useId, useRef, useState } from "react";
 
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
-import { DetailProp, KpiStatCard, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
-import { Button, Chip, Skeleton } from "../../../components/ui";
+import { DetailProp, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
+import { Button, Skeleton } from "../../../components/ui";
 import { ActiveFilterChips } from "../../process-reports/pages/ProcessMovementsPage";
 import { legacyDay, legacyMoney, ROLE_LABEL } from "../legacy-payout-history.service";
-import type { LegacyPayoutFilters, LegacyPayoutGroup, LegacyPayoutPage, LegacyPayoutStatusView } from "../legacy-payout-history.types";
+import type { LegacyPayoutFilters, LegacyPayoutGroup, LegacyPayoutPage, LegacyPayoutPart, LegacyPayoutStatusView } from "../legacy-payout-history.types";
 import { useLegacyPayoutHistory } from "../useLegacyPayoutHistory";
 
 // B-LEG-M05-04b / M05-10 (F2) — "Repasse do sistema antigo": como o sistema antigo gravou, só leitura. Sem ação de pagar,
 // baixar ou recalcular; o mesmo painel serve à aba de Repasse e ao detalhe do processo (`processId`).
 
 /** `embedded`: dentro do detalhe do processo, sem indicador nem filtros. */
-export function LegacyPayoutHistoryPanel({ processId, embedded = false }: { readonly processId?: string; readonly embedded?: boolean }) {
+export function LegacyPayoutHistoryPanel({ processId, embedded = false, tabs }: {
+  readonly processId?: string;
+  readonly embedded?: boolean;
+  readonly tabs?: React.ReactNode;
+}) {
   const [filters, setFilters] = useState<LegacyPayoutFilters>({ processId });
   const model = useLegacyPayoutHistory({ ...filters, processId }, true);
-  return <LegacyPayoutHistoryContent {...model} filters={filters} embedded={embedded} onFilters={setFilters} onRetry={() => void model.refresh()} onMore={() => void model.loadMore()} />;
+  return <LegacyPayoutHistoryContent {...model} filters={filters} embedded={embedded} tabs={tabs} onFilters={setFilters} onRetry={() => void model.refresh()} onMore={() => void model.loadMore()} />;
 }
 
 export type LegacyPayoutHistoryContentProps = {
@@ -27,6 +31,7 @@ export type LegacyPayoutHistoryContentProps = {
   readonly loadingMore: boolean;
   readonly filters: LegacyPayoutFilters;
   readonly embedded?: boolean;
+  readonly tabs?: React.ReactNode;
   readonly onFilters: (filters: LegacyPayoutFilters) => void;
   readonly onRetry: () => void;
   readonly onMore: () => void;
@@ -34,10 +39,31 @@ export type LegacyPayoutHistoryContentProps = {
 
 export function LegacyPayoutHistoryContent(props: LegacyPayoutHistoryContentProps) {
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [withoutStatus, setWithoutStatus] = useState(false);
+  const dateDialog = useRef<HTMLDialogElement>(null);
+  const dateDialogId = useId();
   const { page, status, filters, embedded = false } = props;
   const filtered = Boolean(filters.from || filters.to || filters.status);
+  const rows = withoutStatus ? page?.groups.filter(hasNoStatus) : page?.groups;
+  const resetFilters = () => {
+    setWithoutStatus(false);
+    setExpanded(null);
+    props.onFilters({ processId: filters.processId });
+  };
+  const applyFilters = (next: LegacyPayoutFilters) => {
+    setExpanded(null);
+    props.onFilters(next);
+  };
+  const heading = (actions?: React.ReactNode) => (
+    <PageHeader kicker="FINANCEIRO" title="Repasse" subtitle="Consulte os repasses e as partes gravadas no sistema antigo." actions={actions} />
+  );
   if (status === "forbidden") {
-    return <StatePanel embedded={embedded} tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar o repasse do sistema antigo." />;
+    return (
+      <>
+        {embedded ? null : <>{heading()}{props.tabs}</>}
+        <StatePanel embedded={embedded} tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar o repasse do sistema antigo." />
+      </>
+    );
   }
   const chips = [
     ...(filters.from ? [{ key: "from", label: `De ${legacyDay(filters.from)}`, clear: () => props.onFilters({ ...filters, from: undefined }) }] : []),
@@ -48,36 +74,50 @@ export function LegacyPayoutHistoryContent(props: LegacyPayoutHistoryContentProp
     <div data-repasse-antigo="" className="page-stack">
       {embedded ? <h3 style={{ margin: 0, fontSize: 13 }}>Repasse do sistema antigo</h3> : (
         <>
-          <div className="pat-kpi-row pat-kpi-row--auto">
-            <KpiStatCard
-              icon={Archive} iconColor="var(--color-core-primary)" iconBg="var(--surface-subtle)" value={page ? page.total.toLocaleString("pt-BR") : "—"} label="Repasses gravados"
-              hint={filtered ? "Ver todos" : "Como o sistema antigo gravou"} pressed={filtered ? false : undefined} ariaLabel="Repasses gravados: ver todos"
-              onClick={() => props.onFilters({ processId: filters.processId })}
-            />
-          </div>
-          <LegacyFilters key={`${filters.from ?? ""}|${filters.to ?? ""}|${filters.status ?? ""}`} filters={filters} onFilters={props.onFilters} />
+          {heading(
+            <button type="button" className="pat-btn" aria-haspopup="dialog" aria-controls={dateDialogId} onClick={() => dateDialog.current?.showModal()}>
+              <Filter size={14} aria-hidden="true" /> Filtrar
+            </button>,
+          )}
+          <LegacyDateFilters id={dateDialogId} dialog={dateDialog} filters={filters} onFilters={applyFilters} />
+          <LegacySummary page={page} filtered={filtered} withoutStatus={withoutStatus} onReset={resetFilters} onWithoutStatus={() => {
+            setExpanded(null);
+            setWithoutStatus((current) => !current);
+          }} />
         </>
       )}
       {props.stale ? <StaleDataBanner lastUpdatedAt={props.updatedAt} onRetry={() => props.onRetry()} /> : null}
-      <ActiveFilterChips chips={chips} />
-      <section className="ui-card" aria-label="Repasses do sistema antigo">
+      <section className="ui-card rep-ant-lista" aria-label="Repasses do sistema antigo">
+        {embedded ? null : (
+          <div className="pat-os-toolbar">
+            {props.tabs}
+            <LegacyStatusFilter key={filters.status ?? ""} filters={filters} onFilters={(next) => {
+              setWithoutStatus(false);
+              applyFilters(next);
+            }} />
+            {page ? <span className="pat-os-count">{integer(page.total)} {page.total === 1 ? "repasse" : "repasses"}</span> : null}
+          </div>
+        )}
+        <ActiveFilterChips chips={withoutStatus ? [...chips, { key: "missing", label: "Sem situação", clear: () => setWithoutStatus(false) }] : chips} />
         {status === "loading" ? <div className="pat-skel" data-state="loading"><Skeleton lines={5} /></div> : null}
         {status === "error" ? <StatePanel embedded tone="error" title="Não foi possível carregar o repasse antigo" detail="Nada foi alterado. Tente novamente." actions={<StatePanelAction label="Tentar novamente" onClick={props.onRetry} />} /> : null}
         {status === "empty" ? <StatePanel embedded tone="empty" title={filtered ? "Nenhum repasse antigo com estes filtros" : "Nenhum repasse do sistema antigo"} detail={filtered ? "Mude ou limpe os filtros para ver outros." : "Não há repasse gravado pelo sistema antigo para mostrar aqui."} /> : null}
-        {status === "ready" && page ? (
+        {status === "ready" && page && rows ? (
           <>
-            <p className="rp-nota" style={{ padding: "8px 16px 0", margin: 0 }}>{page.groups[0].warning}</p>
-            <div className="process-report-table">
-              <DenseTable
-                rows={page.groups} keyForRow={(group) => group.id} columns={COLUMNS} sort={null} onSort={() => undefined} expandedKey={expanded}
-                onRowClick={(group) => setExpanded((current) => (current === group.id ? null : group.id))} cellTitle={cellText}
-                renderDetail={(group) => <LegacyGroupDetail group={group} />}
-              />
-            </div>
-            <p style={{ display: "flex", gap: 12, alignItems: "center", justifyContent: "space-between", padding: "8px 16px", margin: 0, fontSize: 12, color: "var(--text-secondary)" }}>
-              <span>{page.groups.length.toLocaleString("pt-BR")} de {page.total.toLocaleString("pt-BR")}</span>
+            <p className="rp-nota rep-ant-aviso">{page.groups[0]?.warning}</p>
+            {rows.length === 0 ? <StatePanel embedded tone="empty" title="Nenhum repasse carregado sem situação" detail={page.nextCursor ? "Carregue mais registros para continuar a consulta." : "Remova o filtro para ver os demais repasses."} /> : (
+              <div className="rep-ant-tabela">
+                <DenseTable
+                  rows={rows} keyForRow={(group) => group.id} columns={COLUMNS} sort={null} onSort={() => undefined} expandedKey={expanded} detailColumnWidth={28}
+                  onRowClick={(group) => setExpanded((current) => (current === group.id ? null : group.id))} cellTitle={cellText}
+                  renderDetail={(group) => <LegacyGroupDetail group={group} />}
+                />
+              </div>
+            )}
+            <div className="rep-ant-paginacao">
+              <span>{withoutStatus ? `${integer(rows.length)} sem situação em ${integer(page.groups.length)} carregados` : `${integer(page.groups.length)} de ${integer(page.total)}`}</span>
               {page.nextCursor ? <Button type="button" size="sm" variant="secondary" disabled={props.loadingMore} onClick={() => props.onMore()}>{props.loadingMore ? "Carregando…" : "Carregar mais"}</Button> : null}
-            </p>
+            </div>
           </>
         ) : null}
       </section>
@@ -85,77 +125,167 @@ export function LegacyPayoutHistoryContent(props: LegacyPayoutHistoryContentProp
   );
 }
 
-function LegacyFilters({ filters, onFilters }: { readonly filters: LegacyPayoutFilters; readonly onFilters: (next: LegacyPayoutFilters) => void }) {
-  const [from, setFrom] = useState(filters.from ?? "");
-  const [to, setTo] = useState(filters.to ?? "");
-  const [status, setStatus] = useState(filters.status ?? "");
-  const invalid = Boolean(from && to && from > to);
+function integer(value: number) {
+  return value.toLocaleString("pt-BR");
+}
+
+function hasNoStatus(group: LegacyPayoutGroup) {
+  return group.status === null && group.parts.every((part) => part.status === null);
+}
+
+function LegacySummary({ page, filtered, withoutStatus, onReset, onWithoutStatus }: {
+  readonly page: LegacyPayoutPage | null;
+  readonly filtered: boolean;
+  readonly withoutStatus: boolean;
+  readonly onReset: () => void;
+  readonly onWithoutStatus: () => void;
+}) {
+  const groups = page?.groups;
+  const amounts = groups?.flatMap(({ amountCents }) => amountCents === null ? [] : [amountCents]);
+  const sum = amounts?.reduce((total, amount) => total + amount, 0) ?? 0;
+  const value = amounts?.length && Number.isSafeInteger(sum) ? legacyMoney(sum) : "—";
+  const parts = groups?.reduce((total, group) => total + group.parts.length, 0);
+  const missing = groups?.filter(hasNoStatus).length;
   return (
-    <form className="pat-filter-card" aria-label="Filtros do repasse antigo" onSubmit={(event) => { event.preventDefault(); if (!invalid) onFilters({ processId: filters.processId, from: from || undefined, to: to || undefined, status: status.trim() || undefined }); }}>
-      <div className="pat-filter-grid">
-        <div className="pat-filter-field"><label htmlFor="rep-ant-de">De</label><input id="rep-ant-de" type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></div>
-        <div className="pat-filter-field"><label htmlFor="rep-ant-ate">Até</label><input id="rep-ant-ate" type="date" value={to} aria-invalid={invalid || undefined} onChange={(event) => setTo(event.target.value)} /></div>
-        <div className="pat-filter-field"><label htmlFor="rep-ant-sit">Situação gravada</label><input id="rep-ant-sit" value={status} maxLength={80} autoComplete="off" onChange={(event) => setStatus(event.target.value)} /></div>
-        <div className="pat-filter-field" style={{ justifyContent: "flex-end" }}><button type="submit" className="pat-btn" disabled={invalid}>Filtrar</button></div>
-      </div>
-      {invalid ? <p role="alert" style={{ margin: "8px 0 0", fontSize: 12, color: "var(--color-status-danger)" }}>A data inicial não pode ser depois da final.</p> : null}
+    <div className="pat-kpi-row pat-kpi-row--4 rep-ant-indicadores" role="group" aria-label="Resumo dos repasses antigos">
+      <KpiStatCard value={page ? integer(page.total) : "—"} label="Repasses antigos" hint={filtered || withoutStatus ? "Limpar filtros" : "No resultado da consulta"} ariaLabel="Repasses gravados: ver todos" onClick={filtered || withoutStatus ? onReset : undefined} />
+      <KpiStatCard value={value} label="Valor total" hint="Valores gravados nos repasses carregados" />
+      <KpiStatCard value={parts === undefined ? "—" : integer(parts)} label="Partes" hint="Nos repasses carregados" />
+      <KpiStatCard value={missing === undefined ? "—" : integer(missing)} label="Sem situação" hint="Nos repasses carregados" pressed={withoutStatus} onClick={missing || withoutStatus ? onWithoutStatus : undefined} />
+    </div>
+  );
+}
+
+function LegacyStatusFilter({ filters, onFilters }: { readonly filters: LegacyPayoutFilters; readonly onFilters: (next: LegacyPayoutFilters) => void }) {
+  const [status, setStatus] = useState(filters.status ?? "");
+  return (
+    <form role="search" className="rep-ant-situacao" aria-label="Filtrar pela situação gravada" onSubmit={(event) => {
+      event.preventDefault();
+      onFilters({ ...filters, status: status.trim() || undefined });
+    }}>
+      <label htmlFor="rep-ant-sit">Situação</label>
+      <input id="rep-ant-sit" type="search" placeholder="Todas" maxLength={80} autoComplete="off" value={status} onChange={(event) => setStatus(event.target.value)} />
+      <button type="submit" className="pat-btn" aria-label="Buscar situação"><Search size={14} aria-hidden="true" /></button>
     </form>
   );
 }
 
-// Rótulo curto na tabela; o nome inteiro vai no `title`.
-const PART_FIELDS: readonly (readonly [label: string, title?: string])[] = [["Parte"], ["Situação"], ["Valor"], ["Saldo"], ["Tarifa"], ["Impostos"], ["Imp. município", "Imposto do município"], ["Emissão"], ["Vencimento"], ["Pagamento"]];
+function LegacyDateFilters({ id, dialog, filters, onFilters }: {
+  readonly id: string;
+  readonly dialog: React.RefObject<HTMLDialogElement | null>;
+  readonly filters: LegacyPayoutFilters;
+  readonly onFilters: (next: LegacyPayoutFilters) => void;
+}) {
+  const [from, setFrom] = useState(filters.from ?? "");
+  const [to, setTo] = useState(filters.to ?? "");
+  useEffect(() => {
+    setFrom(filters.from ?? "");
+    setTo(filters.to ?? "");
+  }, [filters.from, filters.to]);
+  const invalid = Boolean(from && to && from > to);
+  const close = () => dialog.current?.close();
+  const helpId = id + "-help";
+  return (
+    <dialog
+      ref={dialog}
+      id={id}
+      className="ui-modal rep-ant-janela"
+      aria-labelledby={id + "-title"}
+      onClose={() => {
+        setFrom(filters.from ?? "");
+        setTo(filters.to ?? "");
+      }}
+    >
+      <header>
+        <h2 id={id + "-title"}>Filtrar repasses antigos</h2>
+        <button type="button" onClick={close} aria-label="Fechar"><X size={18} aria-hidden="true" /></button>
+      </header>
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        if (invalid) return;
+        onFilters({ ...filters, from: from || undefined, to: to || undefined });
+        close();
+      }}>
+        <div className="rep-ant-datas">
+          <div className="pat-filter-field">
+            <label htmlFor={id + "-from"}>Data inicial</label>
+            <input id={id + "-from"} type="date" value={from} aria-describedby={helpId} onChange={(event) => setFrom(event.target.value)} />
+          </div>
+          <div className="pat-filter-field">
+            <label htmlFor={id + "-to"}>Data final</label>
+            <input id={id + "-to"} type="date" value={to} aria-describedby={helpId} aria-invalid={invalid || undefined} onChange={(event) => setTo(event.target.value)} />
+          </div>
+          <p id={helpId} className="rp-nota">O período usa a data gravada no repasse. Deixe as datas em branco para consultar todo o histórico.</p>
+        </div>
+        {invalid ? <p className="rep-ant-erro" role="alert">A data final deve ser igual ou posterior à inicial.</p> : null}
+        <footer className="rep-ant-acoes">
+          <button className="pat-btn" type="button" onClick={close}>Cancelar</button>
+          <button className="pat-btn pat-btn--primary" type="submit" disabled={invalid}>Aplicar filtros</button>
+        </footer>
+      </form>
+    </dialog>
+  );
+}
 
 const COLUMNS: readonly DenseColumn<LegacyPayoutGroup>[] = [
-  { key: "date", header: "Data", width: "100px", tabular: true, render: (group) => cellText(group, "date") },
+  { key: "date", header: "Data", width: "78px", tabular: true, render: (group) => cellText(group, "date") },
   { key: "charge", header: "Cobrança antiga", render: (group) => cellText(group, "charge") },
-  { key: "status", header: "Situação gravada", width: "22%", render: (group) => cellText(group, "status") },
-  { key: "amount", header: "Valor", width: "130px", align: "right", tabular: true, render: (group) => <b>{cellText(group, "amount")}</b> },
-  { key: "tax", header: "Impostos", width: "110px", align: "right", tabular: true, render: (group) => cellText(group, "tax") },
-  { key: "record", header: "Registro", width: "120px", render: (group) => <Chip tone={group.incomplete ? "warning" : "default"}>{group.incomplete ? "Incompleto" : "Completo"}</Chip> },
+  { key: "status", header: "Situação gravada", width: "25%", render: (group) => cellText(group, "status") },
+  { key: "amount", header: "Valor", width: "78px", align: "right", tabular: true, render: (group) => cellText(group, "amount") },
+  { key: "tax", header: "Impostos", width: "68px", align: "right", tabular: true, render: (group) => cellText(group, "tax") },
+  {
+    key: "record", header: "Registro", width: "78px",
+    render: (group) => <StatusPill sm label={cellText(group, "record")}
+      bg={group.incomplete ? "var(--tela-aviso-fundo)" : "var(--tela-neutro-fundo)"}
+      fg={group.incomplete ? "var(--tela-aviso-forte)" : "var(--tela-texto-2)"} />,
+  },
 ];
 
 function cellText(group: LegacyPayoutGroup, key: string): string {
   switch (key) {
     case "date": return legacyDay(group.date);
     case "charge": return group.legacyChargeLabel;
-    case "status": return group.status ?? "Diferente entre as partes";
+    case "status": return group.status ?? (hasNoStatus(group) ? "Sem situação" : "Diferente entre as partes");
     case "amount": return legacyMoney(group.amountCents);
     case "tax": return legacyMoney(group.taxCents);
     default: return group.incomplete ? "Incompleto" : "Completo";
   }
 }
 
-/** As partes lado a lado, campo a campo, como foram gravadas. */
+const PART_COLUMNS: readonly DenseColumn<LegacyPayoutPart>[] = [
+  { key: "role", header: "Parte", render: (part) => ROLE_LABEL[part.role] },
+  { key: "status", header: "Situação", render: (part) => part.status ?? "—" },
+  { key: "amount", header: "Valor", align: "right", tabular: true, render: (part) => legacyMoney(part.amountCents) },
+  { key: "balance", header: "Saldo", align: "right", tabular: true, render: (part) => legacyMoney(part.balanceCents) },
+  { key: "fee", header: "Tarifa", align: "right", tabular: true, render: (part) => legacyMoney(part.feeCents) },
+  { key: "tax", header: "Impostos", align: "right", tabular: true, render: (part) => legacyMoney(part.taxCents) },
+  { key: "municipal", header: "Imposto do município", align: "right", tabular: true, render: (part) => legacyMoney(part.municipalTaxCents) },
+];
+
 function LegacyGroupDetail({ group }: { readonly group: LegacyPayoutGroup }) {
+  const parts = group.parts.map((part, index) => ({ ...part, key: String(index) }));
   return (
     <div className="pat-ab-detail-content" data-repasse-antigo-detalhe="">
-      {group.incomplete ? <div role="note" className="pat-banner pat-banner--warning" style={{ marginBottom: 12 }}><span>O registro antigo está incompleto: o par Pátio e Gestor não veio inteiro. Campos ausentes aparecem como "—".</span></div> : null}
-      <div style={{ overflowX: "auto" }}>
-        <table className="ui-table rep-ant-partes" aria-label="Partes gravadas pelo sistema antigo">
-          <thead><tr>{PART_FIELDS.map(([label, title]) => <th key={label} scope="col" title={title}>{label}</th>)}</tr></thead>
-          <tbody>
-            {group.parts.map((part, index) => (
-              <tr key={index}>
-                <td data-label={PART_FIELDS[0][0]}><b>{ROLE_LABEL[part.role]}</b></td>
-                <td data-label={PART_FIELDS[1][0]}>{part.status ?? "—"}</td>
-                <td data-label={PART_FIELDS[2][0]}>{legacyMoney(part.amountCents)}</td>
-                <td data-label={PART_FIELDS[3][0]}>{legacyMoney(part.balanceCents)}</td>
-                <td data-label={PART_FIELDS[4][0]}>{legacyMoney(part.feeCents)}</td>
-                <td data-label={PART_FIELDS[5][0]}>{legacyMoney(part.taxCents)}</td>
-                <td data-label={PART_FIELDS[6][0]}>{legacyMoney(part.municipalTaxCents)}</td>
-                <td data-label={PART_FIELDS[7][0]}>{legacyDay(part.issuedAt)}</td>
-                <td data-label={PART_FIELDS[8][0]}>{legacyDay(part.dueAt)}</td>
-                <td data-label={PART_FIELDS[9][0]}>{legacyDay(part.paidAt)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      {group.incomplete ? <p role="note" className="pat-banner pat-banner--warning">O registro antigo está incompleto: o par Pátio e Gestor não veio inteiro. Campos ausentes aparecem como "—".</p> : null}
+      <div className="pat-ab-detail-grid rep-ant-propriedades">
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Cobrança antiga">{group.legacyChargeLabel}</DetailProp>
+          <DetailProp label="Imposto do município">{legacyMoney(group.municipalTaxCents)}</DetailProp>
+        </div>
+        {parts.map((part) => (
+          <div key={part.key} className="pat-ab-detail-col">
+            <strong>{ROLE_LABEL[part.role]}</strong>
+            <DetailProp label="Emissão">{legacyDay(part.issuedAt)}</DetailProp>
+            <DetailProp label="Vencimento">{legacyDay(part.dueAt)}</DetailProp>
+            <DetailProp label="Pagamento">{legacyDay(part.paidAt)}</DetailProp>
+          </div>
+        ))}
       </div>
-      <div className="pat-ab-detail-grid pat-ab-detail-grid--2" style={{ marginTop: 12 }}>
-        <div className="pat-ab-detail-col"><DetailProp label="Cobrança antiga">{group.legacyChargeLabel}</DetailProp></div>
-        <div className="pat-ab-detail-col"><DetailProp label="Imposto do município">{legacyMoney(group.municipalTaxCents)}</DetailProp></div>
-      </div>
+      {parts.length > 0 ? (
+        <section className="rep-ant-partes" aria-label="Partes gravadas pelo sistema antigo">
+          <DenseTable<(typeof parts)[number]> columns={PART_COLUMNS} rows={parts} keyForRow={(part) => part.key} sort={null} onSort={() => undefined} />
+        </section>
+      ) : null}
     </div>
   );
 }
