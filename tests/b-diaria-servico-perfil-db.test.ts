@@ -676,6 +676,8 @@ test("P-DIARIA-LOTE: data local repetida usa duas ocorrências e lote inválido 
 });
 
 test("CA-2a a CA-2d: a rota de catálogo nomeia somente os perfis no alcance", async () => {
+  // Os logins dos testes anteriores saem da mesma origem; servidor novo, contagem do limite por origem nova (o limite tem teste próprio).
+  await h.religarServidor();
   const org = await diaryTestOrg(h, "diaria-alcance");
   const { tenantId } = org;
   const yardA = await yardFixture(tenantId);
