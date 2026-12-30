@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { DenseTable } from "../../../components/dense-list";
-import { PageHeader, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
+import { PageHeader, StatePanel, StatePanelAction, StatusPill, TablePager } from "../../../components/patterns";
+import { Skeleton } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
 import { useFinanceApiContext } from "../accounts/useFinancialAccounts";
 import { useScreenAppearance } from "../../appearance";
@@ -28,7 +29,7 @@ type LoadState =
   | { kind: "loading" | "error" | "forbidden" }
   | { kind: "ready"; rows: readonly FieldExpense[]; total: number };
 
-function useFieldExpenses(category: FieldExpenseCategory | null, offset: number, itemId: string | null, order: "asc" | "desc") {
+function useFieldExpenses(category: FieldExpenseCategory | null, offset: number, itemId: string | null, order: "asc" | "desc", limit: number) {
   const { context, ready } = useFinanceApiContext();
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<LoadState>({ kind: "loading" });
@@ -37,7 +38,7 @@ function useFieldExpenses(category: FieldExpenseCategory | null, offset: number,
     if (!ready) return;
     const request = new AbortController();
     setState({ kind: "loading" });
-    listFieldExpenses(context, { category, offset, itemId, order, limit: PAGE_SIZE }, request.signal)
+    listFieldExpenses(context, { category, offset, itemId, order, limit }, request.signal)
       .then(({ items, pagination }) => {
         if (!request.signal.aborted) setState({ kind: "ready", rows: items, total: pagination.total });
       })
@@ -45,7 +46,7 @@ function useFieldExpenses(category: FieldExpenseCategory | null, offset: number,
         if (!request.signal.aborted) setState({ kind: error instanceof ApiError && error.status === 403 ? "forbidden" : "error" });
       });
     return () => request.abort();
-  }, [category, context, itemId, offset, order, ready, revision]);
+  }, [category, context, itemId, limit, offset, order, ready, revision]);
 
   return { context, state, retry: () => setRevision((value) => value + 1) };
 }
@@ -93,21 +94,35 @@ export function FieldExpensesPage() {
   const category = params.get("tipo");
   const selected = category === "fuel" || category === "maintenance" ? category : null;
   const itemId = params.get("gasto");
+  const pageSize = params.get("limite") === "50" ? 50 : PAGE_SIZE;
   const requestedPage = Number(params.get("pagina") ?? 1);
-  const page = Number.isSafeInteger(requestedPage) && requestedPage >= 1 && requestedPage <= Math.floor(2 ** 31 / PAGE_SIZE) ? requestedPage : 1;
-  const offset = (page - 1) * PAGE_SIZE;
-  const { context, state, retry } = useFieldExpenses(selected, offset, itemId, order);
+  const page = Number.isSafeInteger(requestedPage) && requestedPage >= 1 && requestedPage <= Math.floor(2 ** 31 / pageSize) ? requestedPage : 1;
+  const offset = (page - 1) * pageSize;
+  const { context, state, retry } = useFieldExpenses(selected, offset, itemId, order, pageSize);
   const [opened, setOpened] = useState<string | null>(itemId);
 
   function chooseType(next: FieldExpenseCategory | null) {
     setOpened(null);
-    setParams(next ? { aba: "gastos-de-campo", tipo: next } : { aba: "gastos-de-campo" });
+    const query = new URLSearchParams(params);
+    query.delete("gasto");
+    query.delete("pagina");
+    if (next) query.set("tipo", next);
+    else query.delete("tipo");
+    setParams(query);
   }
 
   function choosePage(next: number) {
     setOpened(null);
     const query = new URLSearchParams(params);
     query.set("pagina", String(next));
+    setParams(query);
+  }
+
+  function choosePageSize(size: number) {
+    setOpened(null);
+    const query = new URLSearchParams(params);
+    query.delete("pagina");
+    query.set("limite", String(size));
     setParams(query);
   }
 
@@ -139,11 +154,13 @@ export function FieldExpensesPage() {
             <button type="button" onClick={() => chooseType(null)} aria-label="Limpar filtro"><X size={14} /></button>
           </span>
         </div> : null}
-        {state.kind === "loading" ? <p role="status" className="notificacoes-vazio">Carregando gastos…</p> : null}
+        {state.kind === "loading" ? <Skeleton lines={5} /> : null}
         {state.kind === "forbidden" ? <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail="Seu perfil não inclui a consulta de gastos de campo." /> : null}
         {state.kind === "error" ? <StatePanel embedded tone="error" title="Não foi possível carregar os gastos" detail="Verifique a conexão e tente novamente."
           actions={<StatePanelAction label="Tentar de novo" onClick={retry} />} /> : null}
-        {state.kind === "ready" && state.rows.length === 0 ? <p className="notificacoes-vazio">Nenhum gasto encontrado.</p> : null}
+        {state.kind === "ready" && state.rows.length === 0 ? (
+          <StatePanel embedded tone="empty" title="Nenhum gasto encontrado" detail={selected || itemId ? "Limpe o filtro para consultar outros gastos." : "Os gastos de campo aparecem aqui quando são lançados."} />
+        ) : null}
         {state.kind === "ready" && state.rows.length > 0 ? (
           <DenseTable<FieldExpense> rows={state.rows} keyForRow={(row) => row.id} sort={{ key: "day", dir: order }} onSort={toggleOrder} detailColumnWidth={28}
             expandedKey={opened} onRowClick={(row) => setOpened(opened === row.id ? null : row.id)}
@@ -171,12 +188,11 @@ export function FieldExpensesPage() {
             )}
           />
         ) : null}
-        {state.kind === "ready" && (page > 1 || offset + PAGE_SIZE < state.total) ? (
-          <div className="pat-os-toolbar" aria-label="Paginação">
-            <button className="pat-btn" type="button" disabled={page <= 1} onClick={() => choosePage(page - 1)}>Anterior</button>
-            <span>Página {page}</span>
-            <button className="pat-btn" type="button" disabled={offset + PAGE_SIZE >= state.total} onClick={() => choosePage(page + 1)}>Próxima</button>
-          </div>
+        {state.kind === "ready" && (page > 1 || state.total > 0) ? (
+          <TablePager pageSize={pageSize} onPageSize={choosePageSize}
+            rangeLabel={state.rows.length ? `${offset + 1}–${offset + state.rows.length} de ${state.total}` : `0 de ${state.total}`}
+            canPrev={page > 1} canNext={offset + pageSize < state.total}
+            onPrev={() => choosePage(page - 1)} onNext={() => choosePage(page + 1)} />
         ) : null}
       </section>
     </div>
