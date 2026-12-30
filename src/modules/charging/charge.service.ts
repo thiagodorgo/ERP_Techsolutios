@@ -1391,6 +1391,12 @@ export class ChargeService {
     // DEPOIS da conferência: sem data de entrada não há diária, mas o veículo em conferência também não sai.
     if (!ctx.enteredAt) return { examined: false, accrued: 0, errors: 0 };
 
+    // Saídas anteriores ao registro da suspensão de reparo não têm intervalo para limitar a cobrança.
+    if (ctx.processStatus === "RELEASED_FOR_REPAIR" && !ctx.suspensions.some(({ restartOnReturn, from, to }) =>
+      restartOnReturn && from <= now && (!to || to > now))) {
+      return { examined: true, accrued: 0, errors: 0 };
+    }
+
     const asOf = effectiveAsOf(ctx.frozenAt, now); // congelamento RN-DIA-04
     const params = buildAccrualParams(ctx, asOf);
     const periods = computeDuePeriods(params);

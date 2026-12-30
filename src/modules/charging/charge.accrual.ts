@@ -131,7 +131,11 @@ function rollingCustodySegments(params: AccrualParams): AccrualParams[] {
   const interruptions = params.suspensions
     .filter((suspension) => suspension.restartOnReturn && suspension.from <= params.asOf)
     .sort((a, b) => +a.from - +b.from);
-  if (interruptions.length === 0) return params.asOf > params.t0 ? [params] : [];
+  if (interruptions.length === 0) {
+    if (params.asOf <= params.t0) return [];
+    const union = unionOfSuspensions(params.suspensions);
+    return [union.length === params.suspensions.length ? params : { ...params, suspensions: union }];
+  }
   const pauses = unionOfSuspensions(params.suspensions.filter((suspension) => !suspension.restartOnReturn));
   const segments: AccrualParams[] = [];
   let start = params.t0;
@@ -162,6 +166,25 @@ function rollingCount(params: AccrualParams): number {
   return rollingCustodySegments(params).reduce((total, segment) => total + Math.floor(rollingTime(segment) / MS_PER_DAY), 0);
 }
 
+// No calendário, a data do retorno também fica suspensa até completar 24 h de custódia.
+function dateSuspensionsAfterRepair(params: AccrualParams): AccrualSuspension[] {
+  const pauses = unionOfSuspensions(params.suspensions.filter((suspension) => !suspension.restartOnReturn));
+  const interruptions = params.suspensions.filter(({ restartOnReturn, from, to }) =>
+    restartOnReturn && from <= params.asOf && (!to || to >= from));
+  const extended = interruptions.map(({ from, to }) => {
+    if (!to || to > params.asOf) return { from };
+    let resumesAt = +to + MS_PER_DAY;
+    for (const pause of pauses) {
+      const pauseStart = Math.max(+pause.from, +to);
+      if (pauseStart >= resumesAt) break;
+      const pauseEnd = Math.min(+(pause.to ?? params.asOf), +params.asOf);
+      if (pauseEnd > pauseStart) resumesAt += pauseEnd - pauseStart;
+    }
+    return { from, to: new Date(resumesAt) };
+  });
+  return unionOfSuspensions([...pauses, ...extended]);
+}
+
 // Datas locais inteiramente suspensas (fechadas: estritamente entre from e to; abertas: todas depois de from).
 function suspendedLocalDates(params: AccrualParams): Set<string> {
   const { suspensions, asOf, timezone } = params;
@@ -169,7 +192,7 @@ function suspendedLocalDates(params: AccrualParams): Set<string> {
   const end = localDateStr(asOf, timezone);
   const suspended = new Set<string>();
   const hasRepair = suspensions.some((suspension) => suspension.restartOnReturn && suspension.from <= asOf);
-  for (const suspension of hasRepair ? unionOfSuspensions(suspensions) : suspensions) {
+  for (const suspension of hasRepair ? dateSuspensionsAfterRepair(params) : suspensions) {
     let fromDate = localDateStr(suspension.from, timezone);
     if (fromDate < start) fromDate = start;
     if (suspension.to && (!hasRepair || suspension.to <= asOf)) {
