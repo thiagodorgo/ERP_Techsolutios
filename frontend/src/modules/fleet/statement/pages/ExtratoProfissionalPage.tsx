@@ -371,7 +371,7 @@ export function ExtratoProfissionalPage() {
   const windowNote = truncated ? `nos primeiros ${items.length} de ${pagination.total}` : null;
 
   return (
-    <section className="page-stack work-orders-page">
+    <section className="page-stack work-orders-page extrato-profissional">
       <PageHeader
         kicker="Frota"
         title="Extrato do Profissional"
