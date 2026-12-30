@@ -1,5 +1,4 @@
 import { Crosshair, HelpCircle, MapPin } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ProportionBars } from "../../../components/charts/ProportionBars";
@@ -16,26 +15,6 @@ import { formatLastSeen } from "../telemetry.adapter";
 import { DEFAULT_TELEMETRY_PERIOD } from "../telemetry.types";
 import type { TelemetryPeriod, TelemetrySource, TrackView } from "../telemetry.types";
 import { useTelemetryTrack } from "../useTelemetryTrack";
-
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
-const fieldStyle: CSSProperties = { minWidth: 220 };
-const noteStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", marginTop: "var(--space-6)" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const captionStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", marginBottom: "var(--space-10)", fontWeight: 600 };
-const mapWrapStyle: CSSProperties = { position: "relative" };
-const emptyOverlayStyle: CSSProperties = {
-  position: "absolute",
-  inset: 0,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  color: "var(--text-inverse)",
-  fontSize: "var(--text-sm)",
-  fontWeight: 600,
-  background: "rgb(var(--surface-glass-navy-rgb) / 55%)",
-  borderRadius: "var(--radius-md, 10px)",
-  pointerEvents: "none",
-};
 
 // Texto honesto de mapa vazio (D-Ω4C-TELE-MAP-EMPTY): NÃO distingue "sem consentimento" de "sem movimento" —
 // ambos caem aqui; nunca vaza status de consentimento; nunca desenha trajeto fabricado.
@@ -124,13 +103,13 @@ export function RastreamentoPage() {
 
       {forbidden ? null : (
         <Card title="Filtros">
-          <div style={filterRowStyle}>
-            <div style={fieldStyle}>
+          <div className="pat-fuel-filter-row">
+            <div className="pat-telemetry-field">
               <ProfessionalPicker value={professionalId} onChange={setProfessionalId} />
             </div>
             <TelemetryPeriodFilter period={period} onChange={setPeriod} />
           </div>
-          <p style={noteStyle}>{TELEMETRY_PERIOD_NOTE}</p>
+          <p className="pat-telemetry-note">{TELEMETRY_PERIOD_NOTE}</p>
         </Card>
       )}
 
@@ -267,20 +246,20 @@ function TrackResult({
         <Card
           title="Trajeto"
           action={
-            <span style={countStyle}>
+            <span className="pat-vehicles-count">
               {summary.count} ponto(s){isRefreshing ? " · atualizando…" : ""}
             </span>
           }
         >
           {display === "track" ? (
-            <p style={captionStyle}>
+            <p className="pat-telemetry-caption">
               {summary.count} ponto(s) · {describePeriod(period)} · precisão média {formatAccuracy(average)}
             </p>
           ) : null}
-          <div style={mapWrapStyle}>
+          <div className="pat-telemetry-map-wrap">
             <TrackMapCanvas points={items} />
             {display === "empty" ? (
-              <div style={emptyOverlayStyle} role="status">
+              <div className="pat-telemetry-empty-overlay" role="status">
                 {TRACK_EMPTY_MESSAGE}
               </div>
             ) : null}
@@ -291,7 +270,7 @@ function TrackResult({
       <FilterChip label={filterLabel} onClear={() => applyFilter(null)} />
 
       {rows.length > 0 ? (
-        <Card title="Pontos do trajeto" action={<span style={countStyle}>{dense.total} ponto(s)</span>}>
+        <Card title="Pontos do trajeto" action={<span className="pat-vehicles-count">{dense.total} ponto(s)</span>}>
           {dense.total === 0 ? (
             <StatePanel tone="empty" embedded title="Nenhum ponto neste filtro" detail="Tire o filtro para ver os outros pontos do período." />
           ) : (

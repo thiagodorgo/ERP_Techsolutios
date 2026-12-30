@@ -387,7 +387,7 @@
     "/audit": 4,
     "/controle/usuarios/logs": 4,
     "/controle/usuarios/sessoes": 5,
-    "/telemetria/rastreamento": 10,
+    "/telemetria/rastreamento": 3,
     "/dispatch/console": 6,
     "/finance": 11,
     "/finance/cheques": 3,
