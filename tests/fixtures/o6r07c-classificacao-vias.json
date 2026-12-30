@@ -127,10 +127,6 @@
   "classe": "MIDDLEWARE",
   "n": 1
  },
- "MIDDLEWARE /api/v1/platform/tenants/:tenantId/provider-change-confirmers · (anônima)": {
-  "classe": "MIDDLEWARE",
-  "n": 1
- },
  "MIDDLEWARE /api/v1/provider-assignments · (anônima)": {
   "classe": "MIDDLEWARE",
   "n": 1
