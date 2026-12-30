@@ -52,6 +52,8 @@ export type RunOverview = {
   readonly photos: readonly OverviewPhoto[];
   readonly canOpen: boolean;
   readonly workOrderId: string | null;
+  /** O processo da vistoria de pátio, para quem consulta a custódia. */
+  readonly processId?: string | null;
 };
 
 export type OverviewQuery = {

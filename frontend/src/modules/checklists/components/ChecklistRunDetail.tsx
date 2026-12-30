@@ -1,4 +1,4 @@
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { DetailProp } from "../../../components/patterns";
 import { PhotoStrip, type PhotoStripItem } from "../../../components/photo-strip";
@@ -46,6 +46,7 @@ export function ChecklistRunDetail({
   startedLabel,
   canReadRun,
   canSeeWorkOrder,
+  canSeeProcess,
   onRetry,
 }: {
   readonly context: ChecklistApiContext;
@@ -54,6 +55,7 @@ export function ChecklistRunDetail({
   readonly startedLabel?: string;
   readonly canReadRun: boolean;
   readonly canSeeWorkOrder: boolean;
+  readonly canSeeProcess: boolean;
   readonly onRetry: () => void;
 }) {
   const navigate = useNavigate();
@@ -120,6 +122,11 @@ export function ChecklistRunDetail({
           <Button type="button" size="sm" variant="secondary" onClick={() => navigate(`/work-orders/${encodeURIComponent(workOrderId)}`)}>
             Ver OS
           </Button>
+        ) : null}
+        {data.processId && canSeeProcess ? (
+          <Link className="pat-btn" to={`/patios/processos/${encodeURIComponent(data.processId)}`}>
+            Ver processo
+          </Link>
         ) : null}
       </div>
     </div>

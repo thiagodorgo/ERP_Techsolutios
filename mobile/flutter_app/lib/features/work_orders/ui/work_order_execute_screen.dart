@@ -667,7 +667,12 @@ class _WorkOrderExecuteScreenState
                   onBack: () =>
                       context.go('/work-orders/${widget.workOrderId}'),
                 ),
-                Expanded(child: ErrorState(message: msg)),
+                Expanded(
+                  child: ErrorState(
+                    message: msg,
+                    onRetry: () => setState(() => _dataFuture = null),
+                  ),
+                ),
               ],
             ),
           );

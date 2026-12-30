@@ -35,7 +35,7 @@ class _ChecklistComparisonScreenState
   Future<_ComparisonData> _ensure(ChecklistRepository repo) {
     if (_repo != repo) {
       _repo = repo;
-      _future = _load(repo);
+      _future = _load(repo)..ignore();
     }
     return _future!;
   }
@@ -120,7 +120,12 @@ class _ChecklistComparisonScreenState
         if (snapshot.hasError) {
           return ErpScaffold(
             title: 'Comparação',
-            body: ErrorState(message: snapshot.error.toString()),
+            body: ErrorState(
+              message: 'Não foi possível abrir a comparação das vistorias.',
+              onRetry: () => setState(() {
+                _future = _load(repo)..ignore();
+              }),
+            ),
           );
         }
         if (!snapshot.hasData) {

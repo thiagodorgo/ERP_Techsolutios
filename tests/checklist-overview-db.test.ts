@@ -203,6 +203,15 @@ if (!connectionString) {
     for (const body of [page, detail]) assert.doesNotMatch(JSON.stringify(body), /balde-secreto|secreta|storage|file_?url|bucket|tenant/i);
   });
 
+  test("PVD-06 a vistoria de pátio traz o processo dela; a de OS não traz nenhum", async () => {
+    const m = await world();
+    const processOf = async (who: Pessoa, runId: string) => (await chamar(m, who, `/checklist-runs/${runId}/overview`)).body.data.processId;
+    const { related_entity_id } = await m.h.admin.checklistRun.findUniqueOrThrow({ where: { id: m.runs.custody1 } });
+    assert.equal(await processOf(m.inYard1, m.runs.custody1), related_entity_id);
+    assert.equal(await processOf(m.company, m.runs.yard1), null);
+    assert.equal(await processOf(m.technician, m.runs.technician), null);
+  });
+
   test("PVD-05 placa só para quem já a vê: na linha aberta e na busca", async () => {
     const m = await world();
     const { runs } = m;
