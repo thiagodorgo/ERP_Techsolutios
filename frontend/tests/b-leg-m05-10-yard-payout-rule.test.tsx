@@ -915,17 +915,18 @@ test("T-F3-08 (A-20): confirmable = false esconde o botão, mostra o motivo e n�
 
 test("T-F3-05: o exemplo em Pix exibe tarifa, impostos, base, margem e parte devolvidos pelo servidor", async () => {
   rule = { ...activeRule, example: {
-    paymentMethod: "pix", serviceDue: "100.00", gatewayFee: "2.51", invoiceTax: "5.00",
-    municipalTax: "2.00", distributableBase: "90.49", platformMargin: "3.12", gross: "103.12",
-    yardPercentage: "12.500000", yardAmount: "11.31",
+    paymentMethod: "pix", serviceDue: "100.00", gatewayFee: "3.55", invoiceTax: "5.03",
+    municipalTax: "2.17", distributableBase: "92.80", platformMargin: "0.00", gross: "103.55",
+    yardPercentage: "12.500000", yardAmount: "11.60",
   } };
   const view = await mount({ manage: false });
   try {
     const page = text(view.container).replace(/\u00a0/g, " ");
     assert.match(page, /De cada R\$ 100,00 em serviços pagos por Pix/);
-    for (const value of ["2,51", "5,00", "2,00", "90,49", "3,12", "103,12", "11,31"]) {
+    for (const value of ["3,55", "5,03", "2,17", "92,80", "103,55", "11,60"]) {
       assert.ok(page.includes("R$ " + value), value);
     }
+    assert.match(page, /Margem da plataformaR\$ 0,00/);
     assert.deepEqual(writes(), []);
   } finally {
     await view.close();
