@@ -81,11 +81,11 @@ test("cada tabela é lida com organização, lote e tabela, e o banco só devolv
   for (const { sql, columns } of calls) {
     assert.match(sql, /WHERE "tenant_id" = \?::uuid AND "import_batch_id" = \?::uuid AND "source_table" = \? AND "id" > \?::uuid ORDER BY/);
     assert.match(sql, /^ SELECT "id"::text AS "id", "source_key", \(SELECT jsonb_object_agg\(name, "payload" -> name\) FROM unnest\(\?::text\[\]\) AS name\) AS "payload" FROM/);
-    assert.ok(!columns.some((name) => /cpf|cnpj|nome|historico/.test(name)));
+    assert.deepEqual(columns.filter((name) => /cpf|cnpj|nome|historico/.test(name)), []);
   }
   assert.deepEqual(read.money, [{ table: "m10_pagamentos", payload: payment }]);
   assert.deepEqual(read.bills, [{ archiveKey: "m04rev:a", row: bill }, { archiveKey: "m04rev:b", row: { ...bill, ...paid } }]);
-  assert.ok(!JSON.stringify(read).includes("não pode sair"));
+  assert.ok(!JSON.stringify(read).includes("não pode sair"), "dado de pessoa saiu da leitura");
 });
 
 test("tabela maior que a página é lida até o fim, sem repetir nem perder linha", async () => {
@@ -113,7 +113,7 @@ test("conta aberta e conta paga viram obrigação e pagamento em reais, cada um 
   assert.deepEqual([facts[0]!.process, facts[0]!.account, facts[0]!.beneficiary], ["proc-9", "3", "7"]);
   assert.deepEqual(facts[2]!.cells!.balance, [{ sourceTable: "m04fin__contas", sourceColumn: "ct_valorpago", sourceKey: "m04rev:b", negative: true }]);
   assert.deepEqual(unreadableAfterOpening(report), []);
-  assert.ok(snapshot.m03Money!.source.every(({ cells }) => !cells));
+  assert.ok(snapshot.m03Money!.source.every(({ cells }) => !cells), "só o acervo tem células");
 });
 
 test("conta sem documento e pagamento menor que a conta seguem no retrato, com o estado que a carga grava", async () => {
@@ -155,7 +155,7 @@ test("conta encerrada, cancelada ou apagada fica só no histórico, mas o que mu
   for (const state of ["closed", "cancelled", "deleted"]) {
     const { snapshot, holds, report } = await withBill({}, { ...settled, accountState: { state, isTest: false } });
     assert.deepEqual([holds, report.status], [[], "ready"]);
-    assert.ok(!snapshot.m03Money!.source.some(({ obligationKey }) => obligationKey === "11"));
+    assert.ok(!snapshot.m03Money!.source.some(({ obligationKey }) => obligationKey === "11"), "conta do histórico não vira valor vivo");
   }
   const rows = archive();
   rows[4]!.payload = { ...bill, ...paid, ct_valor: "1.00" };
