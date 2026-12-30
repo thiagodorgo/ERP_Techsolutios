@@ -38,6 +38,8 @@ export async function assertCancellationConnection(
   let scenarioNow = scenario;
   let open = true;
   let resolutions = 0;
+  const reconciliationMethods: string[] = [];
+  let reconciling = false;
   let attempts = 0;
   let connections = 0;
   const client = new NationalNfseHttpClient(createNationalNfseMtlsTransport({
@@ -51,15 +53,16 @@ export async function assertCancellationConnection(
         return { ...nationalNfseTlsCredential, available: scenarioNow !== "revoked" };
       },
     },
-    connect() {
-      attempts++;
+    connect(options) {
+      if (reconciling) reconciliationMethods.push(options.method ?? "GET");
+      else attempts++;
       const request = new EventEmitter();
       const socket = new EventEmitter();
       return Object.assign(request, {
         end() {
           request.emit("socket", socket);
           if (scenarioNow !== "handshake") {
-            connections++;
+            if (!reconciling) connections++;
             socket.emit("secureConnect");
           }
           request.emit("error", new Error("resposta dublada perdida"));
@@ -144,5 +147,25 @@ export async function assertCancellationConnection(
   assert.equal(connections, 1);
   assert.equal(attempts, scenario === "handshake" ? 2 : 1);
   assert.deepEqual(await readDocument(), pending);
+  if (countActions) assert.equal(await countActions(), 1);
+
+  // A perda da resposta também atravessa a reconciliação que roda depois do prazo do intento.
+  assert.ok(pending.cancelLeaseUntil);
+  reconciling = true;
+  const result = await service.resolveStalledCancel(document.tenantId, {
+    now: new Date(pending.cancelLeaseUntil.getTime() + 1),
+    providerCode: "NATIONAL",
+  });
+  assert.deepEqual(reconciliationMethods, ["GET"]);
+  assert.deepEqual(result, { documentId: document.id, outcome: "pending" });
+  const reconciled = await readDocument();
+  assert.equal(reconciled?.status, "CANCELLING");
+  assert.equal(reconciled.cancelDispatchState, "UNKNOWN");
+  assert.equal(reconciled.cancelActionId, pending.cancelActionId);
+  reconciling = false;
+  const afterReconciliation = await cancel(randomUUID());
+  assert.equal(afterReconciliation.status, 422, JSON.stringify(afterReconciliation.body));
+  assert.equal(afterReconciliation.body.error.reason, "cancel_invalid_state");
+  assert.equal(connections, 1);
   if (countActions) assert.equal(await countActions(), 1);
 }
