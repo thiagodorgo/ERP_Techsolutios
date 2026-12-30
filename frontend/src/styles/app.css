@@ -10250,6 +10250,8 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   [data-screen="payouts"] .pat-kpi__value { font-size: var(--text-lg); }
   [data-screen="payouts"] .payouts-table > .pat-ab-table { min-width: 440px; }
   [data-screen="payouts"] .payouts-table .pat-ab-detail-cell { overflow-wrap: anywhere; }
+  [data-screen="payouts"] [data-payout-detail] .ui-table :is(th, td) { padding-inline: var(--space-8); }
+  [data-screen="payouts"] [data-payout-detail] .ui-table :is(td:last-child > b, .ui-chip) { white-space: nowrap; }
 }
 
 /* B-MAPA-AWS F7 — sugestões de endereço (components/patterns/AddressSuggestInput). */
