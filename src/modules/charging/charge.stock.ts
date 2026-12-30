@@ -93,11 +93,15 @@ export function parseStockSuspensions(value: unknown): readonly AccrualSuspensio
   const suspensions: AccrualSuspension[] = [];
   for (const entry of value) {
     if (typeof entry !== "object" || entry === null) continue;
-    const from = Number((entry as { from?: unknown }).from);
+    const row = entry as { from?: unknown; to?: unknown; restartOnReturn?: unknown };
+    const from = Number(row.from);
     if (!Number.isFinite(from)) continue;
-    const to = (entry as { to?: unknown }).to;
-    const toMs = to === null || to === undefined ? undefined : Number(to);
-    suspensions.push(toMs === undefined || !Number.isFinite(toMs) ? { from: new Date(from) } : { from: new Date(from), to: new Date(toMs) });
+    const toMs = row.to == null ? undefined : Number(row.to);
+    suspensions.push({
+      from: new Date(from),
+      ...(toMs !== undefined && Number.isFinite(toMs) ? { to: new Date(toMs) } : {}),
+      ...(row.restartOnReturn === true ? { restartOnReturn: true } : {}),
+    });
   }
   return suspensions;
 }

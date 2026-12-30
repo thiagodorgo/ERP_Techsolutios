@@ -18,7 +18,8 @@ import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user
 import { acceptedCustodyDocuments, custodyDocumentProofSelect, legacyCheckByWhere, storedCustodyDocumentWhere, type StoredCustodyDocument } from "./custody-document-proof.js";
 import { approvalProcessNotFound as processNotFound, documentRequired, releaseDocumentTypeFor, secondPersonRequired } from "./release-approval.js";
 import { syncCustodyDocumentReleaseRequirements } from "./release-document-requirements.prisma.js";
-import { activeAuctionLotError, assertCarrierAuthorized, onlineReversalPendingError, REPAIR_DAILY_SUSPENSION, resolveCarrierFromRows, type ReleaseRepository } from "./release.repository.js";
+import { activeAuctionLotError, assertCarrierAuthorized, onlineReversalPendingError, resolveCarrierFromRows, type ReleaseRepository } from "./release.repository.js";
+import { REPAIR_DAILY_SUSPENSION } from "../impound/impound.types.js";
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
 import { ALL_CONTENT, RECIPIENT_GROUP, TRANSPORT_GROUP, assertReleaseFresh, planContentWrite, releaseReplacedError } from "./release-version.js";
 import type { FieldVersionStamp, FieldVersions } from "./release.types.js";
@@ -1261,7 +1262,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "ACTIVE_CUSTODY" }, to: { status: "RELEASED_FOR_REPAIR" } }, new YardTransferReader(this.client)); // renajud repair prisma
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "RELEASED_FOR_REPAIR" } });
     const currentSuspension = await this.client.impoundDailySuspension.findFirst({
-      where: { tenant_id: input.tenantId, process_id: input.processId, ended_at: null },
+      where: { tenant_id: input.tenantId, process_id: input.processId, ended_at: null, reason: REPAIR_DAILY_SUSPENSION },
       select: { id: true },
     });
     if (!currentSuspension) {

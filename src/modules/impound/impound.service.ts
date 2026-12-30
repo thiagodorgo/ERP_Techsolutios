@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { releaseQueueStatuses } from "./impound.release-queue-selection.js";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { applyM01AdminBornBlock } from "../core-saas/permissions/catalog.js";
 
@@ -628,6 +629,7 @@ export class ImpoundService {
 
   private async listInScope(actor: ImpoundActorContext, query: RawRecord, fixedScope?: EffectiveUserAccessScope): Promise<ListImpoundProcessResult> {
     const queue = parseOptionalQueue(query.queue);
+    const releaseQueue = readOptionalBoolean(query.release_queue) === true;
     this.assertExitQueueReadPermission(actor, queue);
     const canReadNfse = actor.permissions.includes("fiscal_documents:read");
     const requestedNfse = query.nfse_situation;
@@ -647,8 +649,10 @@ export class ImpoundService {
     // B-LEG-M01-11 (11a) — deep link do painel: `group=situation:<status>` abre a MESMA população do grupo;
     // combinado com queue/status vira interseção (situação fora da fila não casa nada, como no status).
     const groupStatus = parseOptionalAnalyticsGroup(query.group);
-    const baseStatuses = queue
-      ? statusesForQueue(queue).filter((candidate) => status === undefined || candidate === status)
+    const queueStatuses = releaseQueue ? releaseQueueStatuses(readOptionalBoolean(query.include_eligible) === true) : undefined;
+    const baseStatuses = queue || queueStatuses
+      ? (queue ? statusesForQueue(queue) : queueStatuses!).filter((candidate) =>
+        (queueStatuses === undefined || queueStatuses.includes(candidate)) && (status === undefined || candidate === status))
       : status
         ? [status]
         : undefined;
@@ -703,11 +707,19 @@ export class ImpoundService {
       || (periodField === "exit" && (periodStart !== undefined || periodEnd !== undefined));
     const exitKinds = !hasExitFilter ? undefined : requestedKind === undefined ? queueKinds : queueKinds?.filter((kind) => kind === requestedKind);
     const includeQueueTotals = readOptionalBoolean(query.queue_totals) === true;
+    const search = parseSearch(query.search ?? query.q);
+    const personalDataRead = actor.permissions.includes("parties:read_personal");
+    const rawYard = query.yard_id ?? query.yardId;
+    const unassignedYard = releaseQueue && rawYard === "none";
+    const rawAuthority = query.authority ?? query.origin_authority;
+    const ownerOrder = releaseQueue && query.sort_by === "release_owner";
+    const sortDir = parseSortDir(query.sort_dir ?? query.sortDir);
     const input: ListImpoundProcessInput = {
       tenantId: actor.tenantId,
       statuses,
       ...(includeQueueTotals ? { includeQueueTotals } : {}),
-      yardId: parseOptionalUuid(query.yard_id ?? query.yardId, "yardId"),
+      yardId: unassignedYard ? undefined : parseOptionalUuid(rawYard, "yardId"),
+      ...(unassignedYard ? { unassignedYard } : {}),
       profileId: parseOptionalUuid(query.profile_id ?? query.profileId, "profileId"),
       ...(branchId === undefined ? {} : { branchId }),
       ...(uopId === undefined ? {} : { uopId }),
@@ -726,8 +738,10 @@ export class ImpoundService {
             allowedProfileIds: [...scope.authorityIds],
           }),
       plate: parsePlate(query.plate ?? query.vehicle_plate),
-      search: parseSearch(query.search ?? query.q),
-      authority: optionalString(query.authority ?? query.origin_authority),
+      search: releaseQueue ? undefined : search,
+      ...(releaseQueue && search ? { releaseQueueSearch: { term: search.toLowerCase(), personalDataRead } } : {}),
+      authority: releaseQueue ? undefined : optionalString(rawAuthority),
+      ...(releaseQueue && typeof rawAuthority === "string" ? { exactAuthority: rawAuthority } : {}),
       periodStart,
       periodEnd,
       periodField,
@@ -735,8 +749,9 @@ export class ImpoundService {
       ...(destinationType === undefined ? {} : { destinationType }),
       ...(yardDaysMin === undefined ? {} : { yardDaysMin }),
       ...(yardDaysMax === undefined ? {} : { yardDaysMax }),
-      sortBy: parseSortBy(query.sort_by ?? query.sortBy),
-      sortDir: parseSortDir(query.sort_dir ?? query.sortDir),
+      sortBy: ownerOrder ? undefined : parseSortBy(query.sort_by ?? query.sortBy),
+      sortDir,
+      ...(ownerOrder ? { releaseOwnerOrder: { descending: sortDir === "desc", personalDataRead } } : {}),
       ...(readOptionalBoolean(query.missing_required_entry_photos ?? query.missingRequiredEntryPhotos) === true
         ? { missingRequiredEntryPhotos: true }
         : {}),

@@ -17,6 +17,7 @@ import { RECEPTION_DOCUMENT_TYPES } from "./reception-documents.rules.js";
 import { endOfBusinessDay } from "../../config/business-time.js";
 import type { ActiveAuctionLot } from "./impound.types.js";
 import { releaseQueueTotals } from "./impound.release-queue-totals.js";
+import { compareReleaseQueueOwners, matchesReleaseQueueSearch, releaseQueueOwnerName } from "./impound.release-queue-selection.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { canAccessRequiredYard, resolveActorAccessScope, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
@@ -612,14 +613,24 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       conditions.push({ legal_restrictions: { some: { ...activeRestriction, type: input.restrictionType } } });
     }
     const where: Prisma.ImpoundProcessWhereInput = { AND: conditions };
+    const selection = input.releaseQueueSearch || input.releaseOwnerOrder
+      ? await this.selectReleaseQueuePage(input, where, activeRestriction)
+      : undefined;
     const [items, summary] = await Promise.all([
-      this.client.impoundProcess.findMany({ where, orderBy: buildOrderBy(input), take: input.limit, skip: input.offset, include: { financial_institution: { select: { id: true, name: true } }, service_order: { select: { status: true, completed_at: true, completed_by: true } } } }),
-      input.includeQueueTotals
+      this.client.impoundProcess.findMany({
+        where: selection ? { AND: [where, { id: { in: selection.ids } }] } : where,
+        orderBy: buildOrderBy(input),
+        take: input.limit,
+        skip: selection ? 0 : input.offset,
+        include: { financial_institution: { select: { id: true, name: true } }, service_order: { select: { status: true, completed_at: true, completed_by: true } } },
+      }),
+      selection ? selection.summary : input.includeQueueTotals
         ? this.aggregateReleaseQueue(where, withRestriction)
         : this.client.impoundProcess.count({ where }).then((total) => ({ total })),
     ]);
     const page = { ...summary, limit: input.limit, offset: input.offset };
-    const processes = items.map(mapProcess);
+    const positions = selection ? new Map(selection.ids.map((id, index) => [id, index])) : null;
+    const processes = (positions ? items.sort((a, b) => positions.get(a.id)! - positions.get(b.id)!) : items).map(mapProcess);
     if (!input.includeListColumns || processes.length === 0) {
       return { items: processes, ...page };
     }
@@ -648,6 +659,69 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       };
     });
     return { items: rows, ...page };
+  }
+
+  private async selectReleaseQueuePage(
+    input: ListImpoundProcessInput,
+    where: Prisma.ImpoundProcessWhereInput,
+    activeRestriction: Prisma.ProcessLegalRestrictionWhereInput,
+  ) {
+    // A busca inclui o nome já mascarado para o papel e pode atravessar campos adjacentes.
+    // Varre apenas as colunas da seleção autorizada e enriquece os dossiês somente na página pedida.
+    const batchSize = 250;
+    const search = input.releaseQueueSearch;
+    const ownerOrder = input.releaseOwnerOrder;
+    const ids: string[] = [];
+    const orderedOwners: { id: string; name: string }[] = [];
+    const groups = new Map<string, { status: string; yardId: string | null; originAuthority: string; count: number }>();
+    const restricted = new Map<string, number>();
+    let cursor: string | undefined;
+    let total = 0;
+    for (;;) {
+      const rows: {
+        id: string; status: string; yard_id: string | null; origin_authority: string; owner_name: string | null;
+        vehicle_plate: string | null; vehicle_brand: string | null; vehicle_model: string | null; vehicle_color: string | null;
+        removal_document_number: string | null; legal_restrictions?: { id: string }[];
+      }[] = await this.client.impoundProcess.findMany({
+        where,
+        orderBy: buildOrderBy(input),
+        take: batchSize,
+        ...(cursor === undefined ? {} : { cursor: { id: cursor }, skip: 1 }),
+        select: {
+          id: true, status: true, yard_id: true, origin_authority: true, owner_name: true,
+          vehicle_plate: true, vehicle_brand: true, vehicle_model: true, vehicle_color: true,
+          removal_document_number: true,
+          ...(input.includeQueueTotals ? { legal_restrictions: { where: activeRestriction, take: 1, select: { id: true } } } : {}),
+        },
+      });
+      for (const row of rows) {
+        if (search && !matchesReleaseQueueSearch({
+          vehiclePlate: row.vehicle_plate, vehicleBrand: row.vehicle_brand, vehicleModel: row.vehicle_model,
+          vehicleColor: row.vehicle_color, ownerName: row.owner_name, removalDocumentNumber: row.removal_document_number,
+          originAuthority: row.origin_authority,
+        }, search.term, search.personalDataRead)) continue;
+        if (ownerOrder) {
+          orderedOwners.push({ id: row.id, name: releaseQueueOwnerName(row.owner_name, ownerOrder.personalDataRead) });
+        } else if (total >= input.offset && ids.length < input.limit) {
+          ids.push(row.id);
+        }
+        total += 1;
+        if (input.includeQueueTotals) {
+          const key = JSON.stringify([row.status, row.yard_id, row.origin_authority]);
+          const group = groups.get(key) ?? { status: row.status, yardId: row.yard_id, originAuthority: row.origin_authority, count: 0 };
+          group.count += 1;
+          groups.set(key, group);
+          if (row.legal_restrictions?.length) restricted.set(row.status, (restricted.get(row.status) ?? 0) + 1);
+        }
+      }
+      if (rows.length < batchSize) break;
+      cursor = rows.at(-1)!.id;
+    }
+    if (ownerOrder) {
+      orderedOwners.sort((a, b) => compareReleaseQueueOwners(a.name, b.name, ownerOrder.descending) || a.id.localeCompare(b.id));
+      ids.push(...orderedOwners.slice(input.offset, input.offset + input.limit).map(({ id }) => id));
+    }
+    return { ids, summary: { total, ...(input.includeQueueTotals ? { queueTotals: releaseQueueTotals([...groups.values()], restricted) } : {}) } };
   }
 
   private async aggregateReleaseQueue(
@@ -3826,7 +3900,7 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
         ...(input.personGap !== undefined ? { party_roles: personGapWhere(input.personGap) } : {}),
         ...(input.delivered === true ? { service_order: { is: { status: "completed" } } } : {}),
         ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),
-        ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
+        ...(input.unassignedYard ? { yard_id: null } : input.yardId !== undefined ? { yard_id: input.yardId } : {}),
         ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
         ...(input.branchId !== undefined ? { branch_id: input.branchId } : {}),
         ...(input.uopId !== undefined ? { uop_id: input.uopId } : {}),
@@ -3835,7 +3909,8 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
         ...(input.financed === true ? { financial_institution_id: { not: null } } : {}),
         ...(input.financed === false ? { financial_institution_id: null } : {}),
         ...(input.plate !== undefined ? { vehicle_plate: input.plate } : {}),
-        ...(input.authority !== undefined ? { origin_authority: { contains: input.authority, mode: "insensitive" } } : {}),
+        ...(input.exactAuthority !== undefined ? { origin_authority: input.exactAuthority }
+          : input.authority !== undefined ? { origin_authority: { contains: input.authority, mode: "insensitive" } } : {}),
         ...(periodWhere ?? {}),
       },
       ...(scopeWhere ? [scopeWhere] : []),

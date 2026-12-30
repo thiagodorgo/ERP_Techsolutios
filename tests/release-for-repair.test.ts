@@ -267,6 +267,72 @@ test("(i) saída para reparo libera a vaga e a diária só volta na reentrada f�
   assert.equal(daily.length, 3);
 });
 
+test("J1-1a · o retorno começa uma nova contagem de 24 horas e preserva a diária lançada", async (t) => {
+  const departure = new Date("2026-12-30T12:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now: departure });
+  const tenantId = await reset();
+  const hour = 3_600_000;
+  const { processId } = await makeActiveProcess(tenantId, { t0: new Date(+departure - 47 * hour) });
+  const release = createMemoryReleaseService();
+  const who = actor(tenantId);
+  const engine = createChargeServiceWithResolver(fixedResolver(10));
+  const daily = async () => (await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId }))
+    .filter((charge) => charge.kind === "DAILY");
+  assert.equal((await engine.accrueProcess(tenantId, processId, departure)).accrued, 1);
+  const [original] = await daily();
+  await exitForRepair(release, who, processId, { recipientName: "Responsável pelo reparo" });
+  t.mock.timers.tick(MS_PER_DAY);
+  await release.returnFromRepair(who, processId);
+  t.mock.timers.tick(hour);
+  assert.equal((await engine.accrueProcess(tenantId, processId, new Date())).accrued, 0);
+  t.mock.timers.tick(23 * hour);
+  assert.equal((await engine.accrueProcess(tenantId, processId, new Date())).accrued, 1);
+  assert.equal((await daily()).find(({ id }) => id === original!.id)?.totalAmount, original!.totalAmount);
+});
+
+test("J1-1b · a suspensão anterior e a de reparo terminam independentemente", async (t) => {
+  const departure = new Date("2026-12-30T12:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now: departure });
+  const tenantId = await reset();
+  const impound = getMemoryImpoundRepositoryForTests();
+  const release = createMemoryReleaseService();
+  const who = actor(tenantId);
+  const engine = createChargeServiceWithResolver(fixedResolver(10));
+  for (const [suspensionFirst, closeBeforeReturn] of [[true, true], [true, false], [false, true], [false, false]]) {
+    const exitAt = new Date();
+    const hour = 3_600_000;
+    const startedAt = new Date(+exitAt + (suspensionFirst ? -hour : hour));
+    const { processId } = await makeActiveProcess(tenantId, { t0: new Date(+exitAt - hour) });
+    if (suspensionFirst) {
+      assert.equal(await impound.openDailySuspension(tenantId, processId, startedAt, "LEGACY_FREEZE"), true);
+    }
+    await exitForRepair(release, who, processId, { recipientName: "Responsável pelo reparo" });
+    if (!suspensionFirst) {
+      t.mock.timers.tick(hour);
+      assert.equal(await impound.openDailySuspension(tenantId, processId, startedAt, "LEGACY_FREEZE"), true);
+    }
+    t.mock.timers.tick(MS_PER_DAY);
+    const duringRepair = new Date();
+    if (closeBeforeReturn) assert.equal(await impound.closeDailySuspension(tenantId, processId, duringRepair), true);
+    t.mock.timers.tick(2 * MS_PER_DAY);
+    const returnedAt = new Date();
+    assert.equal((await engine.accrueProcess(tenantId, processId, returnedAt)).accrued, 0, "fora do pátio");
+    await release.returnFromRepair(who, processId);
+    t.mock.timers.tick(MS_PER_DAY);
+    const afterReturn = new Date();
+    if (!closeBeforeReturn) {
+      assert.equal((await engine.accrueProcess(tenantId, processId, afterReturn)).accrued, 0, "a suspensão anterior continua");
+      assert.equal(await impound.closeDailySuspension(tenantId, processId, afterReturn), true);
+      t.mock.timers.tick(MS_PER_DAY);
+    }
+    const legacyInterval = [startedAt, closeBeforeReturn ? duringRepair : afterReturn];
+    const repairInterval = [exitAt, returnedAt];
+    assert.deepEqual((await impound.listDailySuspensions(tenantId, processId)).map(({ from, to }) => [from, to]),
+      suspensionFirst ? [legacyInterval, repairInterval] : [repairInterval, legacyInterval]);
+    assert.equal((await engine.accrueProcess(tenantId, processId, new Date())).accrued, 1);
+  }
+});
+
 // ── (ii) saída bloqueada: sem autoridade / sem recipient / deadline ausente ou > 60d ──────────────────────────────
 test("(ii) saída bloqueada: sem autoridade (409) / sem recipient (409) / deadline ausente (400) / deadline >60d (422)", async () => {
   const tenantId = await reset();

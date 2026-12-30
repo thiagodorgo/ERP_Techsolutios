@@ -1,5 +1,6 @@
 import { custodyDocumentationGap } from "./auction.custody-documentation.js";
 import { randomUUID } from "node:crypto";
+import { REPAIR_DAILY_SUSPENSION } from "../impound/impound.types.js";
 import { PrismaAuctionWinnerRepository } from "./auction-winner.repository.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { AUCTION_LIVE_PAYMENT_INTENT_STATUSES } from "./auction-lot-dispatch.types.js";
@@ -1369,6 +1370,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     const rows = await this.client.$queryRaw<Array<{ one: number }>>`
       SELECT 1 AS one FROM impound_daily_suspensions
       WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid AND ended_at IS NULL
+        AND reason <> ${REPAIR_DAILY_SUSPENSION}
       LIMIT 1
     `;
     if (rows.length > 0) return false;

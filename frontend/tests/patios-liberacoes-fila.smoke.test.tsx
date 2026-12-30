@@ -7,7 +7,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import { DenseTable } from "../src/components/dense-list";
 import { buildReleaseQueueColumns, ReleaseQueueDetail, ReleaseQueueRows } from "../src/modules/patios/release/release-queue.columns";
-import { filterReleaseQueueRows } from "../src/modules/patios/release/pages/LiberacoesPage";
+import { releaseQueueQuery } from "../src/modules/patios/release/release-queue-output.service";
 import type { ProcessListItem } from "../src/modules/patios/processes/processes.types";
 
 function installBrowserTestGlobals() {
@@ -172,16 +172,15 @@ test("liberações: colunas operacionais do legado mostram os dados da linha na 
   assert.match(html, /Restrição ativa registrada/);
 });
 
-test("liberações: busca usa os campos operacionais e preserva alerta e abrir dossiê", () => {
-  for (const search of ["volkswagen", "gol", "prata", "p•••••", "rem-0042", "autoridade municipal"]) {
-    assert.deepEqual(filterReleaseQueueRows([RELEASE_ROW], search).map((row) => row.id), [RELEASE_ROW.id], search);
-  }
-  assert.equal(filterReleaseQueueRows([RELEASE_ROW], "não existe").length, 0);
+test("liberações: os filtros compartilham a consulta dos arquivos e o resultado preserva alerta e dossiê", () => {
+  assert.deepEqual(Object.fromEntries(releaseQueueQuery({
+    includeEligible: true, search: " rem-0042 ", yardId: "none", authority: "", restrictionType: "ANY",
+  })), { include_eligible: "true", search: "rem-0042", yard_id: "none", authority: "", restriction_type: "ANY" });
   const yards = new Map([["yard-01", "Pátio Centro"]]);
   const columns = buildReleaseQueueColumns(yards);
   const html = renderToString(
     <MemoryRouter>
-      <DenseTable rows={filterReleaseQueueRows([RELEASE_ROW], "rem-0042")} keyForRow={(row) => row.id} columns={columns} sort={null} onSort={() => undefined} expandedKey={RELEASE_ROW.id} renderDetail={(row) => <ReleaseQueueDetail process={row} yardNameById={yards} />} />
+      <DenseTable rows={[RELEASE_ROW]} keyForRow={(row) => row.id} columns={columns} sort={null} onSort={() => undefined} expandedKey={RELEASE_ROW.id} renderDetail={(row) => <ReleaseQueueDetail process={row} yardNameById={yards} />} />
     </MemoryRouter>,
   );
   assert.match(html, /Restrição ativa registrada/);

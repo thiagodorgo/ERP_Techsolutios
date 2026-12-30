@@ -50,6 +50,7 @@ export type DailyDateRules = {
 export type AccrualSuspension = {
   readonly from: Date;
   readonly to?: Date;
+  readonly restartOnReturn?: true;
 };
 
 // Um período de diária DEVIDO: ordinal (chave de idempotência DST-imune) + legenda de data local + o instante
@@ -111,25 +112,53 @@ function daysBetweenDateStr(from: string, to: string): number {
 }
 
 // ── Contagem por modelo ─────────────────────────────────────────────────────────────────────────────────────
-// Soma da interseção de cada intervalo de suspensão com [t0, asOf] (ms). Intervalo aberto usa asOf como fim.
-function suspendedOverlapMs(suspensions: readonly AccrualSuspension[], t0: Date, asOf: Date): number {
-  let total = 0;
-  const start = t0.getTime();
-  const end = asOf.getTime();
-  for (const suspension of suspensions) {
+// Une somente suspensões que se sobrepõem ou se tocam, sem contar a interseção duas vezes.
+function unionOfSuspensions(suspensions: readonly AccrualSuspension[]): AccrualSuspension[] {
+  const union: AccrualSuspension[] = [];
+  for (const next of [...suspensions].sort((a, b) => +a.from - +b.from)) {
+    if (next.to && next.to <= next.from) continue;
+    const last = union.at(-1);
+    if (!last || (last.to && last.to < next.from)) {
+      union.push({ from: next.from, to: next.to });
+    } else if (last.to && (!next.to || next.to > last.to)) {
+      union[union.length - 1] = { from: last.from, to: next.to };
+    }
+  }
+  return union;
+}
+
+function rollingCustodySegments(params: AccrualParams): AccrualParams[] {
+  const interruptions = params.suspensions
+    .filter((suspension) => suspension.restartOnReturn && suspension.from <= params.asOf)
+    .sort((a, b) => +a.from - +b.from);
+  const pauses = unionOfSuspensions(params.suspensions.filter((suspension) => !suspension.restartOnReturn));
+  const segments: AccrualParams[] = [];
+  let start = params.t0;
+  for (const interruption of interruptions) {
+    if (interruption.from > start) {
+      segments.push({ ...params, t0: start, asOf: interruption.from, suspensions: pauses });
+    }
+    if (!interruption.to || interruption.to > params.asOf) return segments;
+    if (interruption.to > start) start = interruption.to;
+  }
+  if (params.asOf > start) segments.push({ ...params, t0: start, suspensions: pauses });
+  return segments;
+}
+
+function rollingTime(params: AccrualParams): number {
+  const start = params.t0.getTime();
+  const end = params.asOf.getTime();
+  let effective = end - start;
+  for (const suspension of params.suspensions) {
     const from = Math.max(suspension.from.getTime(), start);
     const to = Math.min(suspension.to?.getTime() ?? end, end);
-    if (to > from) total += to - from;
+    if (to > from) effective -= to - from;
   }
-  return total;
+  return effective;
 }
 
 function rollingCount(params: AccrualParams): number {
-  const delta = params.asOf.getTime() - params.t0.getTime();
-  if (delta <= 0) return 0;
-  const suspendedMs = suspendedOverlapMs(params.suspensions, params.t0, params.asOf);
-  const effective = delta - suspendedMs;
-  return effective <= 0 ? 0 : Math.floor(effective / MS_PER_DAY);
+  return rollingCustodySegments(params).reduce((total, segment) => total + Math.floor(rollingTime(segment) / MS_PER_DAY), 0);
 }
 
 // Datas locais inteiramente suspensas (fechadas: estritamente entre from e to; abertas: todas depois de from).
@@ -138,10 +167,10 @@ function suspendedLocalDates(params: AccrualParams): Set<string> {
   const start = localDateStr(params.t0, timezone);
   const end = localDateStr(asOf, timezone);
   const suspended = new Set<string>();
-  for (const suspension of suspensions) {
+  for (const suspension of unionOfSuspensions(suspensions)) {
     let fromDate = localDateStr(suspension.from, timezone);
     if (fromDate < start) fromDate = start;
-    if (suspension.to) {
+    if (suspension.to && suspension.to <= asOf) {
       let toDate = localDateStr(suspension.to, timezone);
       if (toDate > end) toDate = end;
       const between = daysBetweenDateStr(fromDate, toDate) - 1; // estritamente entre: os dias de ida e volta cobram
@@ -199,9 +228,9 @@ function capCountFor(params: AccrualParams): number | null {
 function instantForRollingPeriod(outOfAuctionMs: number, params: AccrualParams): Date {
   let instant = params.t0.getTime() + outOfAuctionMs;
   for (const suspension of params.suspensions) {
-    const from = suspension.from.getTime();
-    if (from > instant) continue;
-    const to = suspension.to?.getTime() ?? params.asOf.getTime();
+    const from = Math.max(suspension.from.getTime(), params.t0.getTime());
+    if (from > instant) break;
+    const to = Math.min(suspension.to?.getTime() ?? params.asOf.getTime(), params.asOf.getTime());
     const duration = to - from;
     if (duration > 0) instant += duration;
   }
@@ -211,9 +240,17 @@ function instantForRollingPeriod(outOfAuctionMs: number, params: AccrualParams):
 // Instante/legenda representativos do período N.
 function periodFor(n: number, params: AccrualParams): DuePeriod {
   if (params.model === "ROLLING_24H") {
-    // Diária N nasce no instante em que o relógio fora-do-leilão marca (N-1)·24h; a suspensão empurra esse instante.
-    const refInstant = instantForRollingPeriod((n - 1) * MS_PER_DAY, params);
-    return { periodSeq: n, refDate: localDateStr(refInstant, params.timezone), refInstant };
+    // O retorno descarta a fração anterior. As diárias completas preservam o ordinal no mesmo processo.
+    let ordinal = n;
+    for (const segment of rollingCustodySegments(params)) {
+      const count = Math.floor(rollingTime(segment) / MS_PER_DAY);
+      if (ordinal <= count) {
+        const refInstant = instantForRollingPeriod((ordinal - 1) * MS_PER_DAY, segment);
+        return { periodSeq: n, refDate: localDateStr(refInstant, params.timezone), refInstant };
+      }
+      ordinal -= count;
+    }
+    throw new RangeError("Rolling daily period is outside custody");
   }
   // CALENDAR: N-ésima data local COBRADA (pula as datas inteiramente suspensas); instante = meio-dia local.
   // DATE_BASED (R-6): a legenda do período k é a (k + F)-ésima data local não suspensa a partir da entrada.

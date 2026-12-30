@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
-import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
+import { REPAIR_DAILY_SUSPENSION, type CanonicalValue, type CustodyEventType } from "../impound/impound.types.js";
 import { findActiveSoldRound } from "./auction.repository.js";
 import { AuctionError, type AuctionAttempt, type AuctionOutcome } from "./auction.types.js";
 
@@ -138,6 +138,7 @@ export class PrismaAuctionSettledWithdrawal {
     const [open] = await this.client.$queryRaw<Array<{ id: string; started_at: Date; reason: string }>>`
       SELECT id, started_at, reason FROM impound_daily_suspensions
       WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid AND ended_at IS NULL
+        AND reason <> ${REPAIR_DAILY_SUSPENSION}
       LIMIT 1
     `;
     if (!open) return false;

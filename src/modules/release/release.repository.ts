@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 
 import { isActiveRenajud } from "../impound/impound-renajud.js";
 import type { ImpoundRepository, InMemoryImpoundRepository } from "../impound/impound.repository.js";
-import type { ImpoundStatus } from "../impound/impound.types.js";
+import { REPAIR_DAILY_SUSPENSION, type ImpoundStatus } from "../impound/impound.types.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import {
   CUSTODY_DOCUMENT_TYPES,
@@ -140,7 +140,6 @@ export interface ReleaseRepository {
 }
 
 const ACTIVE_STATUSES = new Set(["IN_PROGRESS", "AUTHORIZED"]);
-export const REPAIR_DAILY_SUSPENSION = "REPAIR_EXIT";
 
 export function onlineReversalPendingError(): ReleaseError {
   return new ReleaseError(409, "RELEASE_GUARD_FAILED", "online_reversal_pending", "A pending online payment reversal or an open dispute prevents release.");

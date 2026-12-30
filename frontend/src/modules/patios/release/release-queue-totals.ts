@@ -1,5 +1,4 @@
-import { apiRequest } from "../../../services/api/client";
-import type { ImpoundStatus, ProcessesApiContext } from "../processes/processes.types";
+import type { ImpoundStatus } from "../processes/processes.types";
 
 // B-LEG-M10-05 (05d) — os totais da fila de Liberações contados no servidor (`queue_totals=true`): por pátio, por
 // autoridade e com restrição. O servidor usa o mesmo alcance da lista.
@@ -24,7 +23,7 @@ function groups(value: unknown, key: string): QueueStatusTotals["byYard"] | null
   return rows.some((row) => row === null) ? null : (rows as QueueStatusTotals["byYard"]);
 }
 
-/** Os totais de UMA situação; resposta sem o contrato → `null` (a tela conta o que leu e diz isso), nunca zero inventado. */
+/** Os totais de uma situação. Uma resposta sem o contrato devolve `null`. */
 export function adaptQueueTotals(response: unknown, status: ImpoundStatus): QueueStatusTotals | null {
   const root = record(response);
   const list = root?.queueTotals ?? record(root?.data)?.queueTotals;
@@ -37,13 +36,4 @@ export function adaptQueueTotals(response: unknown, status: ImpoundStatus): Queu
   const byYard = groups(row.byYard, "yardId");
   const byAuthority = groups(row.byAuthority, "originAuthority");
   return total === null || withRestriction === null || !byYard || !byAuthority ? null : { total, withRestriction, byYard, byAuthority };
-}
-
-export async function fetchQueueTotals(context: ProcessesApiContext, status: ImpoundStatus): Promise<QueueStatusTotals | null> {
-  try {
-    const query = new URLSearchParams({ status, limit: "1", queue_totals: "true" });
-    return adaptQueueTotals(await apiRequest<unknown>(`/impound-processes?${query}`, context), status);
-  } catch {
-    return null;
-  }
 }

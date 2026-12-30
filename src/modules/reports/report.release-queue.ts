@@ -1,4 +1,5 @@
 import { toImpoundProcessListDto } from "../impound/impound.dto.js";
+import { releaseQueueStatuses } from "../impound/impound.release-queue-selection.js";
 import { createDefaultImpoundService } from "../impound/impound.service.js";
 import { parseOptionalStatus, readOptionalBoolean } from "../impound/impound.validators.js";
 import { ExportJobStore, ImmediateExportExecutor } from "./report.export-jobs.js";
@@ -29,60 +30,32 @@ export class ReleaseQueueReport {
     }
     const format = query.format === "print" ? "print" : parseExportFormat(query.format);
     const eligible = readOptionalBoolean(query.include_eligible);
-    const statuses = ["RELEASE_IN_PROGRESS", "RELEASED_FOR_REPAIR", ...(eligible ? ["ACTIVE_CUSTODY"] : [])];
+    const statuses = releaseQueueStatuses(eligible === true);
     const status = parseOptionalStatus(query.status);
     if (status && !statuses.includes(status)) {
       throw new ReportError(400, "REPORT_INVALID_REQUEST", "invalid_release_status", "A situação não pertence à seleção de liberações.");
     }
-    const authority = typeof query.authority === "string" ? query.authority : undefined;
-    const search = typeof query.search === "string" ? query.search.trim().toLowerCase() : "";
-    const unassigned = query.yard_id === "none";
     const filters = {
-      yard_id: unassigned ? undefined : query.yard_id,
-      authority: authority || undefined,
+      release_queue: "true",
+      include_eligible: query.include_eligible,
+      status,
+      yard_id: query.yard_id,
+      authority: query.authority,
       restriction_type: query.restriction_type,
+      search: query.search,
     };
 
     const impound = await this.impound();
     const { key, list } = await impound.releaseQueueExportView(actor);
-    const pages = await Promise.all((status ? [status] : statuses).map(async (status) => ({
-      status,
-      total: (await list({ ...filters, status, limit: 1 })).total,
-    })));
-    const selectedCount = pages.reduce((total, page) => total + page.total, 0);
+    const selectedCount = (await list({ ...filters, limit: 1 })).total;
     const personalDataRead = actor.permissions.includes("parties:read_personal");
-    async function* selectedProcesses() {
-      for (const page of pages) {
-        for (let offset = 0; offset < page.total; offset += PAGE_LIMIT) {
-          const result = await list({ ...filters, status: page.status, limit: PAGE_LIMIT, offset });
-          for (const item of toImpoundProcessListDto(result, { personalDataRead }).items) {
-            if (unassigned && item.yardId !== null) continue;
-            if (authority !== undefined && item.originAuthority !== authority) continue;
-            const searchable = [item.vehiclePlate, item.vehicleBrand, item.vehicleModel, item.vehicleColor,
-              item.ownerDisplayName, item.removalDocumentNumber, item.originAuthority].join(" ").toLowerCase();
-            if (search && !searchable.includes(search)) continue;
-            yield item;
-          }
-        }
-      }
-    }
-
-    const selection = selectedProcesses();
-    const selected: ReturnType<typeof toImpoundProcessListDto>["items"][number][] = [];
-    const hasPostFilter = unassigned || authority !== undefined || Boolean(search);
-    // Sem filtro após a leitura, o próprio total do banco decide. Nos demais casos, lemos só até provar
-    // que a seleção passou do limite e retomamos a mesma paginação se precisarmos preparar o arquivo na fila.
-    const aboveLimitByCount = !hasPostFilter && selectedCount > this.syncLimit;
-    if (!aboveLimitByCount) {
-      while (selected.length <= this.syncLimit) {
-        const next = await selection.next();
-        if (next.done) break;
-        selected.push(next.value);
-      }
-    }
 
     const generate = async () => {
-      for await (const item of selection) selected.push(item);
+      const selected: ReturnType<typeof toImpoundProcessListDto>["items"][number][] = [];
+      for (let offset = 0; offset < selectedCount; offset += PAGE_LIMIT) {
+        const result = await list({ ...filters, limit: PAGE_LIMIT, offset });
+        selected.push(...toImpoundProcessListDto(result, { personalDataRead }).items);
+      }
       const report = await this.reports();
       const options = await report.listScopes(actor);
       if ((await impound.releaseQueueExportView(actor)).key !== key) throw unavailable();
@@ -98,7 +71,7 @@ export class ReleaseQueueReport {
       await report.recordReleaseQueueExport(actor, format, file.rowCount).catch(() => { throw unavailable(); });
       return file;
     };
-    if (!aboveLimitByCount && selected.length <= this.syncLimit) return { status: 200, file: await generate() };
+    if (selectedCount <= this.syncLimit) return { status: 200, file: await generate() };
 
     const jobId = this.jobs.enqueue(actor.tenantId, actor.userId, kind, key);
     this.executor.schedule(async () => {

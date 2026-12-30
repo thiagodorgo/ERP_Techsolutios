@@ -2,6 +2,8 @@ import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { YardTransferView } from "./impound-yard-transfer.js";
 import type { DailyCap, DailyModel, ProfileScope, ReleaseRequirement } from "../jurisdiction/jurisdiction.types.js";
 
+export const REPAIR_DAILY_SUSPENSION = "REPAIR_EXIT";
+
 export type ImpoundActorContext = {
   readonly tenantId: string;
   readonly userId: string;
@@ -706,6 +708,7 @@ export type ListImpoundProcessInput = {
   // Conjunto de estados expandido: vem do parâmetro `status` (1 estado) OU `queue` (conjunto de fila).
   readonly statuses?: readonly ImpoundStatus[];
   readonly yardId?: string;
+  readonly unassignedYard?: boolean;
   readonly profileId?: string;
   readonly branchId?: string;
   readonly uopId?: string;
@@ -725,6 +728,8 @@ export type ListImpoundProcessInput = {
   readonly plate?: string;
   // Busca de servidor multi-campo (placa normalizada, chassi, RENAVAM, fabricante, modelo, cor).
   readonly search?: string;
+  readonly releaseQueueSearch?: { readonly term: string; readonly personalDataRead: boolean };
+  readonly releaseOwnerOrder?: { readonly descending: boolean; readonly personalDataRead: boolean };
   // Filtro de período. periodStart/periodEnd inclusive (periodEnd = fim do dia).
   readonly periodStart?: Date;
   readonly periodEnd?: Date;
@@ -736,6 +741,7 @@ export type ListImpoundProcessInput = {
   readonly yardDaysMax?: number;
   // Filtro por autoridade solicitante.
   readonly authority?: string;
+  readonly exactAuthority?: string;
   // Dossiê fotográfico: somente processos cuja ENTRADA ainda não cobre todos os conjuntos obrigatórios válidos.
   readonly missingRequiredEntryPhotos?: boolean;
   // Ordenação de servidor (B-LEG-M01-02): campo permitido + direção. Ausente = created_at desc (default).

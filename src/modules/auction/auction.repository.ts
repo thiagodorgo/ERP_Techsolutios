@@ -831,7 +831,7 @@ export function checkedSaleStop(input: RecordSaleInput, auctionedOn: string, tim
 }
 
 export function auctionSuspensionEnd(stop: Date, suspensions: readonly AccrualSuspension[]): Date {
-  const open = suspensions.find((period) => period.to === undefined);
+  const open = suspensions.find((period) => period.to === undefined && !period.restartOnReturn);
   // Se houver inadimplência, LEGACY_FREEZE começa no corte. O período anterior não pode se sobrepor a ele.
   return open && open.from > stop ? open.from : stop;
 }

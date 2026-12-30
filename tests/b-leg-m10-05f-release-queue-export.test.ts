@@ -107,6 +107,40 @@ test("T-05F-LIMITE · limite síncrono usa os registros selecionados, inclusive 
   }
 });
 
+test("J1-3 · busca da fila, contagem e arquivos encontram placa e autoridade após a linha 500", async () => {
+  const { actor, yardId, seed, impound, resolver, reports } = fixture();
+  const target = "XYZ9Z99";
+  seed(target, { enteredAt: new Date("2026-12-01"), originAuthority: "Polícia do Interior" });
+  seed("XYZ9Z98", { enteredAt: new Date("2026-12-02"), originAuthority: "Polícia do Interior", yardId: randomUUID() });
+  seed("XYZ9Z97", { enteredAt: new Date("2026-12-02"), originAuthority: "Polícia do Interior", status: "ACTIVE_CUSTODY" });
+  for (let index = 0; index < 501; index++) {
+    seed(`NVO${index}`, { enteredAt: new Date("2026-12-02"), originAuthority: "Polícia Regional" });
+  }
+  const report = new ReleaseQueueReport(resolver, reports);
+  for (const search of [target, "do Interior"]) {
+    const filters = { yard_id: yardId, search, include_eligible: "false" };
+    const queue = await impound.list(actor, { ...filters, release_queue: "true", queue_totals: "true", limit: "1" });
+    assert.deepEqual(queue.items.map(({ vehiclePlate }) => vehiclePlate), [target]);
+    assert.equal(queue.total, 1);
+    assert.equal(queue.queueTotals?.[0]?.total, 1);
+    for (const format of ["csv", "print"]) {
+      const output = await report.request(actor, { ...filters, format });
+      assert.equal(output.status, 200);
+      if (output.status !== 200) continue;
+      assert.equal(output.file.rowCount, 1);
+      assert.match(output.file.body.toString(), /XYZ9Z99/);
+      assert.doesNotMatch(output.file.body.toString(), /XYZ9Z9[78]|NVO/);
+    }
+  }
+
+  const regional = { yard_id: yardId, search: "regional" };
+  const lastPage = await impound.list(actor, { ...regional, release_queue: "true", limit: "100", offset: "500" });
+  assert.equal(lastPage.total, 501);
+  assert.equal(lastPage.items.length, 1);
+  const regionalFile = await report.request(actor, { ...regional, format: "print" });
+  assert.equal(regionalFile.status === 200 && regionalFile.file.rowCount, lastPage.total);
+});
+
 test("Liberações: excedente gera arquivo em fila vinculado à visibilidade da sessão", async () => {
   const { actor, seed, resolver } = fixture();
   seed("ABC1A23");
