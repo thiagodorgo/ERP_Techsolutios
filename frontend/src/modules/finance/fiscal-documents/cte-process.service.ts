@@ -1,0 +1,55 @@
+import { isMockMode } from "../../../config/env";
+import { ApiError, apiRequest } from "../../../services/api/client";
+import { isUnknownActionOutcome } from "./fiscal-documents.labels";
+import type { FiscalApiContext } from "./fiscal-documents.types";
+
+const statuses = ["DRAFT", "PROCESSING", "UNKNOWN", "CONFIRMED", "REJECTED", "CANCELLED"] as const;
+type CteStatus = (typeof statuses)[number];
+
+export type CteRow = {
+  readonly id: string;
+  readonly number: number;
+  readonly status: CteStatus;
+  readonly issuedAt: string | null;
+  readonly canCancel: boolean;
+};
+
+export async function listCteForProcess(context: FiscalApiContext, processId: string): Promise<readonly CteRow[]> {
+  if (isMockMode()) return [];
+  const { data: result } = await apiRequest<{ data: unknown }>(`/impound-processes/${encodeURIComponent(processId)}/cte`, context);
+  if (!Array.isArray(result)) throw new Error("Resposta de consulta inválida.");
+  return result.map((row: unknown) => {
+    if (typeof row !== "object" || row === null) throw new Error("Documento de transporte inválido.");
+    const { id, number, status, issuedAt, canCancel } = row as Record<string, unknown>;
+    if (typeof id !== "string" || typeof number !== "number" || !Number.isSafeInteger(number) ||
+        !statuses.some((value) => value === status) || (issuedAt !== null && typeof issuedAt !== "string") ||
+        typeof canCancel !== "boolean") {
+      throw new Error("Documento de transporte inválido.");
+    }
+    return { id, number, status: status as CteStatus, issuedAt, canCancel };
+  });
+}
+
+export async function requestCteCancellation(context: FiscalApiContext, documentId: string, reason: string, clientActionId: string) {
+  const { data: result } = await apiRequest<{ data: { status: string; cancelPending?: boolean } }>(
+    `/fiscal/documents/${encodeURIComponent(documentId)}/cancel`,
+    { ...context, method: "POST", body: { reason, client_action_id: clientActionId } },
+  );
+  return result.status === "CANCELLED" ? "cancelled" : "pending";
+}
+
+export function cteCancellationUncertain(error: unknown): boolean {
+  return !(error instanceof ApiError && error.reason === "cte_dispatch_closed") && isUnknownActionOutcome(error);
+}
+
+export function cteCancellationError(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.reason === "cte_dispatch_closed") return "O serviço de cancelamento está indisponível.";
+    if (error.reason === "cte_cancel_refused") return "O cancelamento foi recusado pelo emissor.";
+    if (error.reason === "cte_cancel_in_flight") return "Já existe um cancelamento em andamento.";
+    if (error.status === 403 || error.status === 404) return "Seu acesso ou a situação do documento mudou. Confira a lista.";
+  }
+  return cteCancellationUncertain(error)
+    ? "Não foi possível confirmar o cancelamento. Tente novamente com o mesmo motivo."
+    : "Não foi possível cancelar. Confira a situação do documento e tente novamente.";
+}
