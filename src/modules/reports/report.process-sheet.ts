@@ -1,3 +1,4 @@
+import { readProcessSheetHistoricalNumbers } from "./m09-process-sheet.repository.js";
 import { toImpoundProcessListDto } from "../impound/impound.dto.js";
 import { createDefaultImpoundService } from "../impound/impound.service.js";
 import { ExportJobStore, ImmediateExportExecutor } from "./report.export-jobs.js";
@@ -24,11 +25,11 @@ export class ProcessSheetReport {
     private readonly jobs = new ExportJobStore(),
     private readonly executor = new ImmediateExportExecutor(),
     private readonly syncLimit = SYNC_EXPORT_LIMIT,
-    private readonly history?: ReadProcessSheetHistoricalNumbers,
+    private readonly history: ReadProcessSheetHistoricalNumbers = readProcessSheetHistoricalNumbers,
   ) {}
 
   private assertRead(actor: ReportActor) {
-    if (!(["impound:read", "reports:read", "reports:export", "screen:reports.processMovements"] as const).every((key) => actor.permissions.includes(key))) {
+    if (!actor.permissions.includes("impound:read")) {
       throw new ReportError(403, "REPORT_FORBIDDEN", "permission_required", "Seu perfil não pode gerar a planilha de Processos.");
     }
   }
@@ -54,9 +55,11 @@ export class ProcessSheetReport {
         if (page.total !== count || page.items.length !== Math.min(PAGE, count - offset)) throw unavailable();
         const facts = new Map(page.facts.map((fact) => [fact.processId, fact]));
         const dtos = new Map(toImpoundProcessListDto(page, { personalDataRead }).items.map((item) => [item.id, item]));
-        // Fonte histórica precisa ser medida: ausência do leitor não significa que o veículo não tinha DF-e.
-        if (fiscalRead && !this.history) throw unavailable();
-        const historicalNumbers = fiscalRead ? await this.history!(actor, page.items.map(({ id }) => id)) : new Map<string, string>();
+        let historicalNumbers: ReadonlyMap<string, string> = new Map();
+        if (fiscalRead) {
+          try { historicalNumbers = await this.history(actor, page.items.map(({ id }) => id)); }
+          catch { throw unavailable(); }
+        }
         for (const item of page.items) {
           if (ids.has(item.id)) throw unavailable();
           ids.add(item.id);

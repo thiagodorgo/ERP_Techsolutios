@@ -1,4 +1,5 @@
-import type { Prisma } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
+import { withTenantRls } from "../../database/rls.js";
 import { ReportError } from "./report.types.js";
 
 const unavailable = () => new ReportError(503, "REPORT_EXPORT_UNAVAILABLE", "export_failed",
@@ -35,4 +36,19 @@ export class M09ProcessSheetRepository {
     }
     return numbers;
   }
+}
+
+export function createProcessSheetHistoricalReader(client: PrismaClient) {
+  return async (actor: { tenantId: string }, processIds: readonly string[]): Promise<ReadonlyMap<string, string>> => {
+    if (processIds.length === 0) return new Map();
+    return withTenantRls(client, actor.tenantId, (tx) =>
+      new M09ProcessSheetRepository().readFiscalNumbers(tx, actor.tenantId, processIds));
+  };
+}
+
+/** Ligação padrão do perfil de produção; usa o mesmo cliente RLS dos demais relatórios. */
+export async function readProcessSheetHistoricalNumbers(actor: { tenantId: string }, processIds: readonly string[]) {
+  if (processIds.length === 0) return new Map<string, string>();
+  const { prisma } = await import("../../database/prisma.js");
+  return createProcessSheetHistoricalReader(prisma)(actor, processIds);
 }

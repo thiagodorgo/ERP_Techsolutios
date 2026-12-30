@@ -526,7 +526,7 @@ const PARTY = ["suppliers:read", "tow_drivers:read"];
 
 test("T-G1P-UI Gerar Excel usa o último pedido da lista e o perfil de 14 colunas", async () => {
   const page = await mount(ProcessosPage, {
-    permissions: ["impound:read", "yard:read", "reports:read", "reports:export", "screen:reports.processMovements", ...PARTY],
+    permissions: ["impound:read", "yard:read", ...PARTY],
     path: `/?patio=${YARD}&setor=${SECTOR}&uop=${UOP}&prestador=${SUP}&guincheiro=${DRV}`,
     extra: (path, method) => path === "/reports/process-movements/export"
       ? new Response("arquivo sintético", { headers: { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })
@@ -544,8 +544,8 @@ test("T-G1P-UI Gerar Excel usa o último pedido da lista e o perfil de 14 coluna
   } finally { await page.unmount(); }
 });
 
-test("T-G1P-UI sem exportação a entrada Gerar Excel fica oculta", async () => {
-  const page = await mount(ProcessosPage, { permissions: ["impound:read", "reports:read", "screen:reports.processMovements"] });
+test("T-G1P-UI sem leitura da lista a entrada Gerar Excel fica oculta", async () => {
+  const page = await mount(ProcessosPage, { permissions: ["reports:read", "reports:export", "screen:reports.processMovements"] });
   try {
     assert.equal(page.all("button").some((button) => text(button).trim() === "Gerar Excel"), false);
     assert.equal(page.calls.some(({ url }) => url.pathname.endsWith("/export")), false);

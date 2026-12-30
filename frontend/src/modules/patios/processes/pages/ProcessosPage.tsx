@@ -259,7 +259,7 @@ export function ProcessosPage() {
   );
   const parties = useRemovalPartyOptions(context, permissions);
 
-  const canExportSheet = can("impound:read") && can("reports:read") && can("reports:export") && canAccessProcessReport(permissions, "movements");
+  const canExportSheet = can("impound:read");
   const [sheetBusy, setSheetBusy] = useState(false);
   const [sheetError, setSheetError] = useState(false);
   const sheetRequest = useRef<AbortController | null>(null);

@@ -2,5 +2,5 @@
   "schemaVersion": 1,
   "suite": "tests/leg-m09-07-process-sheet-db.test.ts",
   "destination": "postgres",
-  "reason": "Confere a mesma seleção persistente da lista e da planilha de Processos, com o cliente normal de leitura da organização."
+  "reason": "Confere seleção persistida da lista e da planilha, leitor DF-e padrão e cliente RLS, coluna 14, ausência vazia e recusa de origem ambígua antes da auditoria."
 }

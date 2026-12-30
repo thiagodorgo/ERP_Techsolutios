@@ -3,6 +3,7 @@ import test from "node:test";
 import { buildProcessMovementsExport } from "../src/modules/reports/report.process.export.js";
 import { randomUUID } from "node:crypto";
 import { createMemoryImpoundService, getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
+import { createProcessSheetHistoricalReader } from "../src/modules/reports/m09-process-sheet.repository.js";
 import { ProcessSheetReport } from "../src/modules/reports/report.process-sheet.js";
 import { InMemoryReportRepository } from "../src/modules/reports/report.repository.js";
 import { ReportService } from "../src/modules/reports/report.service.js";
@@ -115,17 +116,18 @@ test("T-G1P-fila job guarda o conjunto inteiro e revalida o alcance antes de ent
   assert.ok(ready.status === 200 && ready.file.rowCount === 2);
   await assert.rejects(report.get({ ...f.actor, userId: randomUUID() }, queued.jobId), { reason: "export_not_found" });
   await assert.rejects(report.get({ ...f.actor, permissions: [...f.actor.permissions, "fiscal_documents:read"] }, queued.jobId), { reason: "export_not_found" });
-  await assert.rejects(report.get({ ...f.actor, permissions: ["impound:read"] }, queued.jobId), { reason: "permission_required" });
+  await assert.rejects(report.get({ ...f.actor, permissions: [] }, queued.jobId), { reason: "permission_required" });
 });
 
-test("T-G1P-concessao gerar e baixar exigem a mesma concessão de tela do botão", async () => {
+test("T-G1P-concessao geração e download usam a permissão da lista de Processos", async () => {
   const f = fixture();
   f.seed("ABC1D23");
-  const withoutScreen = { ...f.actor, permissions: f.actor.permissions.filter((key) => key !== "screen:reports.processMovements") };
+  const reader = { ...f.actor, permissions: ["impound:read" as const] };
   const report = new ProcessSheetReport(async () => f.impound, f.reports);
-  await assert.rejects(report.request(withoutScreen, { profile: "process_sheet", format: "csv" }), { reason: "permission_required" });
-  await assert.rejects(report.get(withoutScreen, randomUUID()), { reason: "permission_required" });
-  assert.equal(f.queries.length, 0, "a recusa ocorre antes da consulta");
+  assert.equal((await report.request(reader, { profile: "process_sheet", format: "csv" })).status, 200);
+  const withoutList = { ...f.actor, permissions: f.actor.permissions.filter((key) => key !== "impound:read") };
+  await assert.rejects(report.request(withoutList, { profile: "process_sheet", format: "csv" }), { reason: "permission_required" });
+  await assert.rejects(report.get(withoutList, randomUUID()), { reason: "permission_required" });
 });
 
 test("T-G1P-consistencia não entrega arquivo com página repetida, seleção alterada ou auditoria falha", async () => {
@@ -144,4 +146,52 @@ test("T-G1P-consistencia não entrega arquivo com página repetida, seleção al
   f.impound.processSheetExportView = view;
   f.audit.recordExport = async () => { throw new Error("audit_unavailable"); };
   await assert.rejects(new ProcessSheetReport(async () => f.impound, f.reports).request(f.actor, query), { reason: "export_failed" });
+});
+
+test("T-DFE-06 leitor de produção usa a transação RLS e chega à coluna 14; sem fonte fica vazia", async () => {
+  const f = fixture();
+  const id = f.seed("ABC1D23");
+  const noDfe = f.seed("ABC1D24");
+  const events: string[] = [];
+  const client = { $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+    $executeRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => {
+      events.push("context");
+      assert.ok(sql.join("?").includes("app.current_tenant_id"));
+      assert.deepEqual(values, [f.actor.tenantId]);
+    },
+    $queryRaw: async (_sql: TemplateStringsArray, ...values: unknown[]) => {
+      events.push("history");
+      assert.deepEqual(events, ["context", "history"]);
+      assert.deepEqual(new Set(values.find(Array.isArray) as string[]), new Set([id, noDfe]));
+      return [{ processId: id, fiscalNumber: "000123" }];
+    },
+  }) } as never;
+  const actor = { ...f.actor, permissions: ["impound:read", "fiscal_documents:read"] as ReportActor["permissions"] };
+  const result = await new ProcessSheetReport(async () => f.impound, f.reports, undefined, undefined, undefined,
+    createProcessSheetHistoricalReader(client)).request(actor, { profile: "process_sheet", format: "csv" });
+  assert.equal(result.status, 200);
+  if (result.status !== 200) throw new Error("Esperado arquivo");
+  const lines = result.file.body.toString("utf8").replace(/^\ufeff/, "").split("\r\n");
+  assert.equal(lines[0]!.split(";").length, 14);
+  assert.equal(lines.find((line) => line.startsWith("ABC1D23;"))!.split(";")[13], "000123");
+  assert.equal(lines.find((line) => line.startsWith("ABC1D24;"))!.split(";")[13], "");
+  assert.deepEqual(events, ["context", "history"]);
+});
+
+test("T-DFE-07 erro ou ambiguidade do leitor recusa a geração antes da auditoria", async () => {
+  const f = fixture();
+  const id = f.seed("ABC1D23");
+  let audits = 0;
+  f.audit.recordExport = async () => { audits++; };
+  const actor = { ...f.actor, permissions: [...f.actor.permissions, "fiscal_documents:read" as const] };
+  for (const rows of [[{ processId: id, fiscalNumber: "123" }, { processId: id, fiscalNumber: "456" }], null]) {
+    const client = { $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+      $executeRaw: async () => undefined,
+      $queryRaw: async () => { if (!rows) throw new Error("source_unavailable"); return rows; },
+    }) } as never;
+    const report = new ProcessSheetReport(async () => f.impound, f.reports, undefined, undefined, undefined,
+      createProcessSheetHistoricalReader(client));
+    await assert.rejects(report.request(actor, { profile: "process_sheet", format: "csv" }), { reason: "export_failed" });
+  }
+  assert.equal(audits, 0);
 });
