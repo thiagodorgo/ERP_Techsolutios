@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/permissions/permission_resolver.dart';
+import '../../../core/sync/sync_providers.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
@@ -67,6 +68,7 @@ class _ExpenseListScreenState extends ConsumerState<ExpenseListScreen> {
         .watch(bootstrapSessionProvider)
         .maybeWhen(data: (value) => value, orElse: () => null);
     final repository = ref.watch(expenseRepositoryProvider);
+    ref.watch(expenseSituationRefreshProvider);
     final canCreate = session == null
         ? false
         : const PermissionResolver().has(

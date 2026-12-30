@@ -24,6 +24,7 @@ import '../../features/work_orders/domain/tow_intake_draft.dart';
 import '../../features/work_orders/domain/work_order_models.dart';
 import '../../features/work_orders/data/work_order_conflict_resolution_service.dart';
 import '../../features/expenses/data/expense_repository.dart';
+import '../../features/expenses/data/expense_situation_sync.dart';
 import '../../features/expenses/data/expense_sync_entity_updater.dart';
 import '../../features/prestador/data/prestador_repository.dart';
 import '../../features/checklists/data/entry_charge_remote_api.dart';
@@ -558,6 +559,36 @@ final expenseReceiptSyncServiceProvider = Provider<ExpenseReceiptSyncService>(
     api: ref.watch(expenseReceiptUploadApiProvider),
   ),
 );
+
+final expenseSituationApiProvider = Provider<ExpenseSituationApi>((ref) {
+  final config = ref.watch(authenticatedApiConfigProvider);
+  if (config.accessToken == null) return const PendingExpenseSituationApi();
+
+  return DioExpenseSituationApi(sessionHttpClient(ref, config));
+});
+
+final expenseSituationSyncServiceProvider =
+    Provider<ExpenseSituationSyncService>((ref) {
+      final repository = ref.watch(expenseRepositoryProvider);
+      return ExpenseSituationSyncService(
+        queue: ref.watch(replaySyncQueueRepositoryProvider),
+        repository: repository,
+        api: ref.watch(expenseSituationApiProvider),
+        // A resposta de uma sessão que já saiu não é gravada.
+        isCurrent: () =>
+            ref.mounted &&
+            identical(ref.read(expenseRepositoryProvider), repository),
+      );
+    });
+
+/// Abrir Despesas consulta a situação uma vez; a tela se refaz quando a resposta chega.
+final expenseSituationRefreshProvider = FutureProvider.autoDispose<void>((ref) {
+  final session = ref.watch(bootstrapSessionProvider).asData?.value;
+  if (session == null) return null;
+  return ref
+      .watch(expenseSituationSyncServiceProvider)
+      .refresh(session.activeTenant.tenantId);
+});
 
 final evidenceBinaryUploadServiceProvider =
     Provider<EvidenceBinaryUploadService>((ref) {
