@@ -31,6 +31,96 @@ test("F13: criação sem oficina explícita é recusada antes de gravar", async 
   });
 });
 
+for (const field of ["cost", "odometer", "next_due_odometer"] as const) {
+  test(`[G-01] POST /maintenance-orders rejeita coerção em ${field}`, async () => {
+    await withMaintenanceApi(async ({ baseUrl, seed }) => {
+      const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "NUM1A23");
+      const headers = authHeaders(seed.tenantA, seed.managerA, "manager");
+      const path = "/api/v1/maintenance-orders";
+      const body = {
+        vehicle_id: vehicleId,
+        type: "preventiva",
+        description: "Revisão",
+        supplier: "Oficina Central",
+        ...(field === "cost" ? {} : { budget_due_date: "2027-02-20" }),
+      };
+
+      for (const value of ["   ", false, true, [], ["2"], {}, "0x10", "1e2", "1,5", " 2 ", "2\n", "Infinity", -1]) {
+        const result = await requestJson(baseUrl, path, { method: "POST", headers, body: { ...body, [field]: value } });
+        assert.equal(result.status, 400, `${field}=${JSON.stringify(value)}: ${JSON.stringify(result.body)}`);
+        assert.equal(result.body.error.field, field);
+      }
+
+      if (field === "cost") {
+        const result = await requestJson(baseUrl, path, {
+          method: "POST",
+          headers,
+          body: { ...body, cost: "", budget_due_date: "2027-02-20" },
+        });
+        assert.equal(result.status, 400, JSON.stringify(result.body));
+        assert.equal(result.body.error.field, "cost");
+      }
+
+      const listed = await requestJson(baseUrl, `${path}?vehicle_id=${vehicleId}`, { headers });
+      assert.equal(listed.status, 200, JSON.stringify(listed.body));
+      assert.equal(listed.body.pagination.total, 0);
+
+      const key = field === "next_due_odometer" ? "nextDueOdometer" : field;
+      const positive = field === "cost" ? "12.50" : "15";
+      for (const value of [0, "0", positive]) {
+        const result = await requestJson(baseUrl, path, { method: "POST", headers, body: { ...body, [field]: value } });
+        assert.equal(result.status, 201, JSON.stringify(result.body));
+        assert.equal(result.body.data[key], Number(value));
+      }
+    });
+  });
+}
+
+test("[G-01] PATCH /maintenance-orders recusa custo inválido e aceita garantia com custo zero", async () => {
+  await withMaintenanceApi(async ({ baseUrl, seed }) => {
+    const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "NUM2B23");
+    const order = await createMaintenance(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, description: "Revisão" });
+    const started = await patchStatus(baseUrl, seed.tenantA, seed.managerA, order.id, { status: "em_execucao" });
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    const completion = { status: "concluida", completed_at: "2026-07-10T00:00:00.000Z" };
+    const refused = await patchStatus(baseUrl, seed.tenantA, seed.managerA, order.id, { ...completion, cost: false });
+    assert.equal(refused.status, 400, JSON.stringify(refused.body));
+    assert.equal(refused.body.error.field, "cost");
+
+    const stored = await requestJson(baseUrl, `/api/v1/maintenance-orders/${order.id}`, {
+      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+    });
+    assert.equal(stored.status, 200, JSON.stringify(stored.body));
+    assert.equal(stored.body.data.status, "em_execucao");
+    assert.equal(stored.body.data.cost, null);
+
+    const completed = await patchStatus(baseUrl, seed.tenantA, seed.managerA, order.id, { ...completion, cost: 0 });
+    assert.equal(completed.status, 200, JSON.stringify(completed.body));
+    assert.equal(completed.body.data.status, "concluida");
+    assert.equal(completed.body.data.cost, 0);
+  });
+});
+
+for (const field of ["unit_value", "quantity"] as const) {
+  test(`[G-01] POST /maintenance-orders/:id/items rejeita coerção em ${field}`, async () => {
+    await withMaintenanceApi(async ({ baseUrl, seed }) => {
+      const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "NUM3C23");
+      const order = await createMaintenance(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, description: "Revisão" });
+      const body = { item_type: "service", description: "Mão de obra", unit_value: 10, quantity: 1 };
+
+      for (const value of [true, ["2"], "0x10", "1e2", "   ", false, [], {}, " 2 ", "2\n"]) {
+        const result = await addItem(baseUrl, seed.tenantA, seed.managerA, order.id, { ...body, [field]: value });
+        assert.equal(result.status, 400, `${field}=${JSON.stringify(value)}: ${JSON.stringify(result.body)}`);
+        assert.equal(result.body.error.field, field);
+      }
+
+      const valid = await addItem(baseUrl, seed.tenantA, seed.managerA, order.id, { ...body, [field]: "2.5" });
+      assert.equal(valid.status, 201, JSON.stringify(valid.body));
+      assert.equal(valid.body.data[field === "unit_value" ? "unitValue" : field], 2.5);
+    });
+  });
+}
+
 test("POST /maintenance-orders cria manutencao e retorna 201 com objeto completo", async () => {
   await withMaintenanceApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "ABC1D23");

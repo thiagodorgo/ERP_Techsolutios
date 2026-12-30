@@ -10,6 +10,37 @@ import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-gran
 
 grantFleetScreensForRouteTests();
 
+for (const field of ["liters", "total_value", "odometer"] as const) {
+  test(`[G-01] POST /fuel-logs rejeita coerção em ${field}`, async () => {
+    await withFuelLogApi(async ({ baseUrl, seed }) => {
+      const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "NUM1A23");
+      const headers = authHeaders(seed.tenantA, seed.managerA, "manager");
+      const path = "/api/v1/fuel-logs";
+      const body = { vehicle_id: vehicleId, operator_id: seed.managerA.id, liters: 20, total_value: 100, odometer: 0 };
+
+      for (const value of [true, ["2"], "0x10", "1e2", "   ", false, [], {}, " 2 ", "2\n"]) {
+        const result = await requestJson(baseUrl, path, { method: "POST", headers, body: { ...body, [field]: value } });
+        assert.equal(result.status, 400, `${field}=${JSON.stringify(value)}: ${JSON.stringify(result.body)}`);
+        assert.equal(result.body.error.field, field);
+      }
+
+      const listed = await requestJson(baseUrl, `${path}?vehicle_id=${vehicleId}`, { headers });
+      assert.equal(listed.status, 200, JSON.stringify(listed.body));
+      assert.equal(listed.body.pagination.total, 0);
+
+      const valid = await requestJson(baseUrl, path, {
+        method: "POST",
+        headers,
+        body: { ...body, liters: "20.25", total_value: "0", odometer: "15" },
+      });
+      assert.equal(valid.status, 201, JSON.stringify(valid.body));
+      assert.equal(valid.body.data.liters, 20.25);
+      assert.equal(valid.body.data.totalValue, 0);
+      assert.equal(valid.body.data.odometer, 15);
+    });
+  });
+}
+
 test("POST /fuel-logs cria abastecimento e retorna 201 com objeto completo", async () => {
   await withFuelLogApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "ABC1D23");

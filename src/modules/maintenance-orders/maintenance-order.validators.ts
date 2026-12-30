@@ -1,3 +1,4 @@
+import { parseDecimalInput } from "../../utils/decimal-input.js";
 import {
   MAINTENANCE_STATUSES,
   MAINTENANCE_TYPES,
@@ -148,15 +149,15 @@ export function parseOptionalMaintenanceStatus(value: unknown): MaintenanceStatu
 
 export function parseCost(value: unknown): number {
   if (value === undefined || value === null || value === "") {
-    throw new MaintenanceOrderError(400, "MAINTENANCE_INVALID", "required_field", "cost is required.");
+    throw new MaintenanceOrderError(400, "MAINTENANCE_INVALID", "required_field", "cost is required.", "cost");
   }
-  const parsed = typeof value === "number" ? value : Number(value);
+  const parsed = parseDecimalInput(value);
 
   if (!Number.isFinite(parsed)) {
-    throw new MaintenanceOrderError(400, "MAINTENANCE_INVALID", "invalid_cost", "cost must be a number.");
+    throw new MaintenanceOrderError(400, "MAINTENANCE_INVALID", "invalid_cost", "cost must be a number.", "cost");
   }
   if (parsed < 0) {
-    throw new MaintenanceOrderError(400, "MAINTENANCE_INVALID", "invalid_cost", "cost must be greater than or equal to zero.");
+    throw new MaintenanceOrderError(400, "MAINTENANCE_INVALID", "invalid_cost", "cost must be greater than or equal to zero.", "cost");
   }
 
   return parsed;
@@ -172,28 +173,28 @@ export function parseBudgetDueDate(value: unknown): Date | undefined {
 }
 
 export function parseOptionalCost(value: unknown): number | undefined {
-  if (value === undefined || value === null || value === "") return undefined;
+  if (value === undefined || value === null) return undefined;
 
   return parseCost(value);
 }
 
-export function parseOdometer(value: unknown): number {
+export function parseOdometer(value: unknown, field = "odometer"): number {
   if (value === undefined || value === null || value === "") {
-    throw new MaintenanceOrderError(400, "MAINTENANCE_INVALID", "required_field", "odometer is required.");
+    throw new MaintenanceOrderError(400, "MAINTENANCE_INVALID", "required_field", `${field} is required.`, field);
   }
-  const parsed = typeof value === "number" ? value : Number(value);
+  const parsed = parseDecimalInput(value);
 
   if (!Number.isInteger(parsed) || parsed < 0) {
-    throw new MaintenanceOrderError(400, "MAINTENANCE_INVALID", "invalid_odometer", "odometer must be a non-negative integer.");
+    throw new MaintenanceOrderError(400, "MAINTENANCE_INVALID", "invalid_odometer", `${field} must be a non-negative integer.`, field);
   }
 
   return parsed;
 }
 
-export function parseOptionalOdometer(value: unknown): number | undefined {
+export function parseOptionalOdometer(value: unknown, field = "odometer"): number | undefined {
   if (value === undefined || value === null || value === "") return undefined;
 
-  return parseOdometer(value);
+  return parseOdometer(value, field);
 }
 
 export function parseRequiredDate(value: unknown, field: string): Date {

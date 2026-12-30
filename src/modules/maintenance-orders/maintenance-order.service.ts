@@ -306,7 +306,7 @@ export class MaintenanceOrderService {
     }
 
     const nextDueAt = parseOptionalDate(body.next_due_at ?? body.nextDueAt, "nextDueAt");
-    const nextDueOdometer = parseOptionalOdometer(body.next_due_odometer ?? body.nextDueOdometer);
+    const nextDueOdometer = parseOptionalOdometer(body.next_due_odometer ?? body.nextDueOdometer, "next_due_odometer");
     const supplierLink = await this.resolveSupplierLink(actor, body);
     const supplierLabel = parseOptionalSupplier(body.supplier);
 
@@ -449,7 +449,7 @@ export class MaintenanceOrderService {
     const nextDueProvided = body.next_due_at !== undefined || body.nextDueAt !== undefined;
     const nextDueAt = parseOptionalDate(body.next_due_at ?? body.nextDueAt, "nextDueAt");
     const nextDueOdometerProvided = body.next_due_odometer !== undefined || body.nextDueOdometer !== undefined;
-    const nextDueOdometer = parseOptionalOdometer(body.next_due_odometer ?? body.nextDueOdometer);
+    const nextDueOdometer = parseOptionalOdometer(body.next_due_odometer ?? body.nextDueOdometer, "next_due_odometer");
     const supplierLabel = parseOptionalSupplier(body.supplier);
     const supplierKey = Object.hasOwn(body, "supplierId") ? "supplierId" : Object.hasOwn(body, "supplier_id") ? "supplier_id" : undefined;
     const requestedSupplier = supplierKey && body[supplierKey];

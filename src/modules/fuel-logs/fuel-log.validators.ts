@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { parseDecimalInput } from "../../utils/decimal-input.js";
 import { canonicalJson } from "../impound/impound.hashchain.js";
 import {
   FUEL_TYPES,
@@ -112,12 +113,12 @@ export function parseOptionalStationType(value: unknown): StationType | undefine
 
 function parseNumber(value: unknown, field: string): number {
   if (value === undefined || value === null || value === "") {
-    throw new FuelLogError(400, "FUEL_LOG_INVALID", "required_field", `${field} is required.`);
+    throw new FuelLogError(400, "FUEL_LOG_INVALID", "required_field", `${field} is required.`, field);
   }
-  const parsed = typeof value === "number" ? value : Number(value);
+  const parsed = parseDecimalInput(value);
 
   if (!Number.isFinite(parsed)) {
-    throw new FuelLogError(400, "FUEL_LOG_INVALID", `invalid_${field}`, `${field} must be a number.`);
+    throw new FuelLogError(400, "FUEL_LOG_INVALID", `invalid_${field}`, `${field} must be a number.`, field);
   }
 
   return parsed;
@@ -127,7 +128,7 @@ export function parseLiters(value: unknown): number {
   const parsed = parseNumber(value, "liters");
 
   if (parsed <= 0) {
-    throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_liters", "liters must be greater than zero.");
+    throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_liters", "liters must be greater than zero.", "liters");
   }
 
   return parsed;
@@ -143,7 +144,7 @@ export function parseTotalValue(value: unknown): number {
   const parsed = parseNumber(value, "total_value");
 
   if (parsed < 0) {
-    throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_total_value", "total_value must be greater than or equal to zero.");
+    throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_total_value", "total_value must be greater than or equal to zero.", "total_value");
   }
 
   return parsed;
@@ -157,12 +158,12 @@ export function parseOptionalTotalValue(value: unknown): number | undefined {
 
 export function parseOdometer(value: unknown): number {
   if (value === undefined || value === null || value === "") {
-    throw new FuelLogError(400, "FUEL_LOG_INVALID", "required_field", "odometer is required.");
+    throw new FuelLogError(400, "FUEL_LOG_INVALID", "required_field", "odometer is required.", "odometer");
   }
-  const parsed = typeof value === "number" ? value : Number(value);
+  const parsed = parseDecimalInput(value);
 
   if (!Number.isInteger(parsed) || parsed < 0) {
-    throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_odometer", "odometer must be a non-negative integer.");
+    throw new FuelLogError(400, "FUEL_LOG_INVALID", "invalid_odometer", "odometer must be a non-negative integer.", "odometer");
   }
 
   return parsed;
