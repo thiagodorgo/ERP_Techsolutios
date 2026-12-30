@@ -71,3 +71,9 @@ CREATE POLICY vehicle_direct_charge_outbox_tenant_isolation ON vehicle_direct_ch
   WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 COMMIT;
+
+-- Volta: desfaz só o que esta migração criou — as duas tabelas (índice, gatilho, políticas e RLS
+-- caem com elas). A função vehicle_margin_ledger_entries_guard_history é de 20270111020000 e fica.
+-- ROLLBACK SQL
+-- DROP TABLE IF EXISTS vehicle_direct_charge_outbox;
+-- DROP TABLE IF EXISTS vehicle_direct_charge_attempts;

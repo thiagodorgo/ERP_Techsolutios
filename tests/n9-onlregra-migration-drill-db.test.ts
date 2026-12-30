@@ -417,6 +417,26 @@ async function drill(db: Client) {
   assert.ok(up);
   const down = sql.split("-- ROLLBACK SQL\n")[1]?.split("\n").filter((line) => line.startsWith("-- ")).map((line) => line.slice(3)).join("\n");
   assert.ok(down);
+  // A volta desfaz da mais nova para a mais antiga (decisão do coordenador): as migrações do
+  // veículo penduram FKs novos em impound_payment_receipts (20270114090400 vehicle_margin_return_
+  // requests e 20270114090300 vehicle_margin_ledger_entries.payment_receipt_id); sem os rodapés
+  // delas o DROP TABLE do rollback on-line morre em 2BP01. Cada rodapé desfaz só o que a própria
+  // migração criou — nunca CASCADE.
+  const vehicleSql = (migration: string) => readFileSync(`prisma/migrations/${migration}/migration.sql`, "utf8").replaceAll("\r\n", "\n");
+  const footerOf = (text: string) => {
+    const footer = text.split("-- ROLLBACK SQL\n")[1]?.split("\n").filter((line) => line.startsWith("-- ")).map((line) => line.slice(3)).join("\n");
+    assert.ok(footer);
+    return footer;
+  };
+  const bodyOf = (text: string) => {
+    const body = text.match(/^BEGIN;\n([\s\S]+?)\nCOMMIT;/m)?.[1];
+    assert.ok(body);
+    return body;
+  };
+  const notice = vehicleSql("20270114090300_vehicle_connect_notice");
+  const reversal = vehicleSql("20270114090400_vehicle_margin_reversal");
+  await db.query(footerOf(reversal));
+  await db.query(footerOf(notice));
   await db.query(down);
   const names = await db.query("SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname = ANY($1::text[])", [tables]);
   assert.deepEqual(names.rows, []);
@@ -424,5 +444,10 @@ async function drill(db: Client) {
   assert.equal(definition(legacy.rows[0]?.indexdef),
     "CREATE UNIQUE INDEX impound_manual_settlements_entry_key ON impound_manual_settlements USING btree (tenant_id, entry_id)");
   await db.query(up);
+  // O censo integral do checkCatalog exige as tabelas do veículo de volta: re-aplica os corpos na
+  // ordem (a 20270114090500 não foi desfeita — nada dela bloqueia a volta — e re-aplicar o corpo
+  // dela daria 42723 na função, que segue existindo; os vínculos dela caíram com as tabelas).
+  await db.query(bodyOf(notice));
+  await db.query(bodyOf(reversal));
   await checkCatalog(db);
 }
