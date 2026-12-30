@@ -67,3 +67,44 @@ test("repositório não associa acervo de outra organização ou origem", async 
   ] } });
   assert.equal(held.filter(code => code === "AUC_LOTE_SEM_EVENTO").length, 2);
 });
+
+test("o mapa de pessoa do veículo não substitui o mapa do processo no lote do leilão", async () => {
+  const held: string[] = [];
+  const maps = [
+    { source_table: "leilao_nome", source_key: "event", target_model: "AuctionEvent" },
+    { source_table: "veiculos", source_key: "party-only", target_model: "Party" },
+    { source_table: "veiculos", source_key: "with-process", target_model: "ImpoundProcess" },
+  ];
+  const tx = {
+    $executeRaw: async () => 0,
+    legacyImportBatch: { findFirst: async () => ({ id: "batch" }) },
+    legacyRecordMap: {
+      findFirst: async ({ where }: { where: {
+        source_table: string;
+        source_key: string;
+        target_model: string | { not: string };
+      } }) => maps.find(map =>
+        map.source_table === where.source_table && map.source_key === where.source_key &&
+        (typeof where.target_model === "string"
+          ? map.target_model === where.target_model
+          : map.target_model !== where.target_model.not)) ?? null,
+      upsert: async () => ({}),
+    },
+    historicalRecord: {
+      findFirst: async () => null,
+      findUnique: async () => null,
+      upsert: async ({ create }: { create: { integrity_sha256: string } }) =>
+        ({ id: "record", integrity_sha256: create.integrity_sha256 }),
+    },
+    legacyImportIssue: { upsert: async ({ create }: { create: { issue_code: string } }) => { held.push(create.issue_code); } },
+  };
+  const client = { $transaction: async (work: (t: unknown) => unknown) => work(tx) } as unknown as PrismaClient;
+  await new PrismaLegacyImportRepository(client).projectM06Archive("tenant", {
+    sourceSystem: "synthetic", importBatchId: "batch", inventory,
+    rows: { leilao_veiculos: [
+      row("leilao_veiculos", { lv_id: "1", lv_id_leilao: "event", lv_id_veic: "party-only" }),
+      row("leilao_veiculos", { lv_id: "2", lv_id_leilao: "event", lv_id_veic: "with-process" }),
+    ] },
+  });
+  assert.deepEqual(held, ["AUC_LOTE_SEM_PROCESSO"]);
+});

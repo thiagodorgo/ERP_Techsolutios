@@ -2314,7 +2314,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         },
         hasMap: async (sourceTable, sourceKey) => Boolean(await tx.legacyRecordMap.findFirst({
           where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: sourceTable, source_key: sourceKey,
-            target_model: { not: LEGACY_HISTORICAL_RECORD_TARGET_MODEL } }, select: { id: true },
+            target_model: sourceTable === "veiculos" ? "ImpoundProcess" : { not: LEGACY_HISTORICAL_RECORD_TARGET_MODEL } }, select: { id: true },
         })),
         hasRecord: async (sourceTable, sourceKey) => Boolean(await tx.historicalRecord.findFirst({
           where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: sourceTable, source_key: sourceKey },
