@@ -91,15 +91,15 @@ class AuthorityScaffold extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(title: Text(title), actions: actions),
       body: SafeArea(
-        child: sideways
-            ? Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _AuthoritySideNavigation(entries: entries, current: current),
-                  Expanded(child: child),
-                ],
-              )
-            : child,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (sideways)
+              _AuthoritySideNavigation(entries: entries, current: current),
+            // Mantém a página montada quando a navegação troca de posição.
+            Expanded(key: const ValueKey('authority-page'), child: child),
+          ],
+        ),
       ),
       bottomNavigationBar: !navigates || sideways || !entries.contains(current)
           ? null

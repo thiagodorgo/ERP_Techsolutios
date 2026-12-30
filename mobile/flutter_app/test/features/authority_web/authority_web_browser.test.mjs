@@ -327,15 +327,18 @@ test("FP-9 · entrar, enviar duas fotos, reenviar só a segunda, abrir o pedido 
       await page.setViewportSize(size);
       await capture(page, size, "meus-pedidos");
     }
+    await page.setViewportSize(sizes[1]);
+    await button(page, new RegExp("^Abrir pedido " + plate)).click();
     for (const size of sizes) {
       await page.setViewportSize(size);
-      await button(page, new RegExp("^Abrir pedido " + plate)).click();
+      await expect(button(page, new RegExp("^Fechar pedido " + plate))).toBeVisible();
       await expect(visibleText(page, "Motivo: " + reason).first()).toBeVisible();
       await expect(visibleText(page, /Abrir a foto 2/).first()).toBeVisible();
       await expect(visibleText(page, "Ver fotos")).toHaveCount(0);
       await capture(page, size, "pedido-aberto");
-      await button(page, new RegExp("^Fechar pedido " + plate)).click();
     }
+    await page.setViewportSize(sizes[1]);
+    await expect(visibleText(page, /Abrir a foto 2/).first()).toBeVisible();
 
     await go(page, "/authority");
     await expect(button(page, new RegExp(plate))).toBeVisible();

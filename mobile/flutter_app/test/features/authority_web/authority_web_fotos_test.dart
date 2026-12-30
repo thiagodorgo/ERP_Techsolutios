@@ -322,6 +322,14 @@ void main() {
       tab.calls.where((r) => r.method == 'GET' && r.path == _photosPath),
       hasLength(1),
     );
+    tester.view.physicalSize = const Size(1440, 900);
+    await ui.settle();
+    expect(find.text('Motivo: não informado'), findsOneWidget);
+    expect(find.byType(PsPhotoGallery), findsOneWidget);
+    tester.view.physicalSize = const Size(768, 1024);
+    await ui.settle();
+    expect(find.text('Motivo: não informado'), findsOneWidget);
+    expect(find.byType(PsPhotoGallery), findsOneWidget);
     await ui.go('/authority/profile');
     final logout = find.widgetWithText(PsSecondaryButton, 'Sair');
     await tester.scrollUntilVisible(
