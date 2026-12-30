@@ -22,7 +22,7 @@ export interface MaintenanceOrderRepository {
   /** R2.3 — true when the vehicle has an ACTIVE maintenance order in status `em_execucao`. */
   hasActiveMaintenance(tenantId: string, vehicleId: string): Promise<boolean>;
   /** R2.2 — `preventiva` orders still `agendada` and due within [now, until]. */
-  listDuePreventive(tenantId: string, now: Date, until: Date): Promise<MaintenanceOrder[]>;
+  listDuePreventive(tenantId: string, now: Date, until: Date, visibleTo?: string): Promise<MaintenanceOrder[]>;
   reset?(): void;
 }
 
@@ -129,7 +129,7 @@ export class InMemoryMaintenanceOrderRepository implements MaintenanceOrderRepos
     );
   }
 
-  async listDuePreventive(tenantId: string, now: Date, until: Date): Promise<MaintenanceOrder[]> {
+  async listDuePreventive(tenantId: string, now: Date, until: Date, _visibleTo?: string): Promise<MaintenanceOrder[]> {
     return this.sortedOrders().filter(
       (order) =>
         order.tenantId === tenantId &&

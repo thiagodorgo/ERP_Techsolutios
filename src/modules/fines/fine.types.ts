@@ -54,6 +54,8 @@ export type Fine = {
 
 export type ListFinesInput = {
   readonly tenantId: string;
+  /** Quem lê: recorta pelo pátio de base da viatura. Ausente nas leituras internas. */
+  readonly visibleTo?: string;
   readonly vehicleId?: string;
   readonly driverId?: string;
   readonly status?: FineStatus;

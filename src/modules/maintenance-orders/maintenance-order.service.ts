@@ -1204,10 +1204,11 @@ function createDefaultReferenceResolvers(): MaintenanceOrderReferenceResolvers {
       const { createDefaultSupplierService } = await import("../suppliers/supplier.service.js");
       return createDefaultSupplierService();
     }),
+    // Abrir manutenção tira a viatura de uso e a sugestão mostra a quilometragem dela: só no alcance da pessoa.
     resolveVehicle: async (actor, id) => {
       try {
         const service = await createDefaultVehicleService();
-        await service.get(actor, id);
+        await service.getVisible(actor, id);
 
         return true;
       } catch {

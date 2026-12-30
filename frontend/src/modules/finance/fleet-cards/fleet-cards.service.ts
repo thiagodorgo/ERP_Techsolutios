@@ -99,6 +99,7 @@ export async function listInvoiceTitles(context: FinanceApiContext, invoice: Fle
 
 const REASONS: Readonly<Record<string, string>> = {
   duplicate_fleet_card: "Já existe um cartão com este apelido.",
+  required_field: "Preencha este campo.",
   card_number_forbidden: "Não informe o número do cartão. Guarde só um apelido e até 4 dígitos finais.",
   invalid_last_digits: "Informe de 1 a 4 dígitos finais.",
   organization_scope_required: "Só quem vê a empresa inteira cadastra cartão da frota.",

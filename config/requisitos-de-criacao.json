@@ -1253,7 +1253,7 @@
         "arquivo": "src/modules/fleet-cards/fleet-card.service.ts",
         "funcao": "create"
       },
-      "tela": null,
+      "tela": "frontend/src/modules/finance/fleet-cards/FleetCardModal.tsx",
       "teste": "tests/b-frota-interligada-f3.test.ts",
       "rotas": [
         "POST /api/v1/fleet-cards"

@@ -185,9 +185,9 @@ export class PrismaMaintenanceOrderRepository implements MaintenanceOrderReposit
     return rows[0]?.active ?? false;
   }
 
-  async listDuePreventive(tenantId: string, now: Date, until: Date): Promise<MaintenanceOrder[]> {
+  async listDuePreventive(tenantId: string, now: Date, until: Date, visibleTo?: string): Promise<MaintenanceOrder[]> {
     const items = await this.client.maintenanceOrder.findMany({
-      where: {
+      where: await this.visibleWhere(tenantId, visibleTo, {
         tenant_id: tenantId,
         type: "preventiva",
         status: "agendada",
@@ -196,7 +196,7 @@ export class PrismaMaintenanceOrderRepository implements MaintenanceOrderReposit
           { scheduled_for: { gte: now, lte: until } },
           { next_due_odometer: { not: null } },
         ],
-      },
+      }),
       orderBy: [{ scheduled_for: "asc" }, { created_at: "asc" }],
     });
 
@@ -247,9 +247,9 @@ export class RlsPrismaMaintenanceOrderRepository implements MaintenanceOrderRepo
     );
   }
 
-  listDuePreventive(tenantId: string, now: Date, until: Date): Promise<MaintenanceOrder[]> {
+  listDuePreventive(tenantId: string, now: Date, until: Date, visibleTo?: string): Promise<MaintenanceOrder[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
-      new PrismaMaintenanceOrderRepository(tx).listDuePreventive(tenantId, now, until),
+      new PrismaMaintenanceOrderRepository(tx).listDuePreventive(tenantId, now, until, visibleTo),
     );
   }
 }
