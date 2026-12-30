@@ -189,7 +189,7 @@ export function PagedList<T>({
 /** A soma por tipo do lote, com indicação dos registros sem valor disponível. */
 export function AmountsByType({ amounts }: { readonly amounts: StampAmounts | null }) {
   if (!amounts) return null;
-  const rows = (["title", "entry", "cheque"] as const).filter((type) => amounts[type].count > 0 || amounts[type].amount !== 0 || amounts[type].unavailable > 0);
+  const rows = (["title", "entry", "cheque"] as const).filter((type) => amounts[type].count > 0 || Number(amounts[type].amount ?? 0) !== 0 || amounts[type].unavailable > 0);
   if (rows.length === 0) return null;
   return (
     <ul className="sem-patio__linked" aria-label="Valores por tipo">

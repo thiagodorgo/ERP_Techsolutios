@@ -7,11 +7,14 @@ import test from "node:test";
 import { resetFinancialAccountRuntimeForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { resetFinancialEntryRuntimeForTests } from "../src/modules/financial-entries/index.js";
 import { resetFinancialTitleRuntimeForTests } from "../src/modules/financial-titles/index.js";
+import { grantOrganizationScope } from "./helpers/organization-scope.js";
 
 async function json(baseUrl: string, path: string, tenantId: string, method = "GET", body?: unknown) {
+  const userId = randomUUID();
+  await grantOrganizationScope(tenantId, userId);
   const response = await fetch(`${baseUrl}${path}`, {
     method,
-    headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": randomUUID(), "x-role": "finance" },
+    headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "finance" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: response.status, body: JSON.parse(await response.text()) };

@@ -527,10 +527,10 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
     let outflow = 0;
     for (const entry of this.entries.values()) {
       if (entry.tenantId !== tenantId || entry.accountId !== accountId || entry.deletedAt != null) continue;
-      if (entry.direction === "in") inflow += entry.amount;
-      else if (entry.direction === "out") outflow += entry.amount;
+      if (entry.direction === "in") inflow += Math.round(entry.amount * 100);
+      else if (entry.direction === "out") outflow += Math.round(entry.amount * 100);
     }
-    return { inflow, outflow };
+    return { inflow: inflow / 100, outflow: outflow / 100 };
   }
 
   // B-SAN3-12a (§4.5) — buckets no FUSO DO NEGÓCIO: mês = `competencia` (derivada no fuso ao gravar), dia =
@@ -551,13 +551,15 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
       const key = JSON.stringify([period, entry.currency]);
       const bucket = buckets.get(key) ?? { bucket: period, currency: entry.currency, count: 0, inflow: 0, outflow: 0 };
       bucket.count += 1;
-      if (entry.direction === "in") bucket.inflow += entry.amount;
-      else if (entry.direction === "out") bucket.outflow += entry.amount;
+      // Soma em centavos inteiros, como o DECIMAL do banco: somar reais em ponto flutuante perde centavo.
+      const cents = Math.round(entry.amount * 100);
+      if (entry.direction === "in") bucket.inflow += cents;
+      else if (entry.direction === "out") bucket.outflow += cents;
       buckets.set(key, bucket);
     }
     return [...buckets.values()]
       .sort((left, right) => (left.bucket ?? "").localeCompare(right.bucket ?? "") || left.currency.localeCompare(right.currency))
-      .map(({ bucket, currency, count, inflow, outflow }) => ({ ...toAggregateItem(bucket, count, inflow, outflow), currency }));
+      .map(({ bucket, currency, count, inflow, outflow }) => ({ ...toAggregateItem(bucket, count, inflow / 100, outflow / 100), currency }));
   }
 
   // B-LEG-M04-04 F1 (A2) — extrato com saldo corrente por linha. UMA passada cronológica (occurred_at ASC,

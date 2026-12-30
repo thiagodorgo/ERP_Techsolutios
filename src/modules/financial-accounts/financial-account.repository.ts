@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { yardNotFoundError, type FinancialYardAccess } from "../financial-entries/financial-entry.repository.js";
+import type { FinancialYardAccess } from "../financial-entries/financial-entry.repository.js";
 import type {
   FinancialAccount,
   CreateFinancialAccountInput,
@@ -31,7 +31,7 @@ export interface FinancialAccountRepository {
   update(input: UpdateFinancialAccountInput, check?: FinancialAccountWriteCheck): Promise<FinancialAccount | undefined>;
   softDelete(tenantId: string, financialAccountId: string, deletedBy?: string, check?: FinancialAccountWriteCheck): Promise<FinancialAccount | undefined>;
   /** B-J4 (f4) — substitui o conjunto N:N de pátios da conta; undefined = conta inexistente/inativa (→404). */
-  replaceLinkedYards(input: ReplaceAccountYardsInput, access?: FinancialYardAccess): Promise<AccountYardsWriteResult | undefined>;
+  replaceLinkedYards(input: ReplaceAccountYardsInput, access?: Pick<FinancialYardAccess, "resolveScope">): Promise<AccountYardsWriteResult | undefined>;
   /** B-J4 (f4) — vínculos efetivos (N:N ∪ cadastro do pátio) por conta, numa consulta só, para a leitura. */
   linkedYardsByAccount(tenantId: string, accountIds: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>>;
   reset?(): void;
@@ -202,20 +202,15 @@ export class InMemoryFinancialAccountRepository implements FinancialAccountRepos
     return removed;
   }
 
-  async replaceLinkedYards(input: ReplaceAccountYardsInput, access?: FinancialYardAccess): Promise<AccountYardsWriteResult | undefined> {
+  async replaceLinkedYards(input: ReplaceAccountYardsInput, access?: Pick<FinancialYardAccess, "resolveScope">): Promise<AccountYardsWriteResult | undefined> {
     const account = this.findAccount(input.tenantId, input.financialAccountId);
     if (!account?.isActive) return undefined;
     const requested = new Set(input.yardIds.map((yardId) => yardId.toLowerCase()));
-    if (access) {
-      for (const yardId of requested) await access.assertUsable(input.actor, yardId);
-    }
     const registered = new Set<string>();
     if (access) {
-      const { getMemoryYardRepositoryForTests } = await import("../yard/yard.service.js");
-      const { items } = await getMemoryYardRepositoryForTests().listYards({
-        tenantId: input.tenantId, limit: Number.MAX_SAFE_INTEGER, offset: 0,
-      });
-      for (const yard of items) {
+      const yards = await memoryYards(input.tenantId);
+      if ([...requested].some((yardId) => !yards.some((yard) => yard.id === yardId))) throw yardNotFoundError();
+      for (const yard of yards) {
         if (yard.financialAccountId === account.id) registered.add(yard.id);
       }
     }
@@ -249,10 +244,12 @@ export class InMemoryFinancialAccountRepository implements FinancialAccountRepos
 
   async linkedYardsByAccount(tenantId: string, accountIds: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>> {
     const result = new Map<string, readonly string[]>();
+    const yards = await memoryYards(tenantId);
     for (const accountId of accountIds) {
       const account = this.findAccount(tenantId, accountId);
       if (!account) continue;
-      result.set(accountId, [...(this.yardLinks.get(accountId) ?? [])].sort());
+      const registered = yards.filter((yard) => yard.financialAccountId === accountId).map((yard) => yard.id);
+      result.set(accountId, [...new Set([...(this.yardLinks.get(accountId) ?? []), ...registered])].sort());
     }
     return result;
   }
@@ -280,6 +277,11 @@ export class InMemoryFinancialAccountRepository implements FinancialAccountRepos
       (left, right) => right.createdAt.getTime() - left.createdAt.getTime() || (left.id < right.id ? 1 : left.id > right.id ? -1 : 0),
     );
   }
+}
+
+async function memoryYards(tenantId: string) {
+  const { getMemoryYardRepositoryForTests } = await import("../yard/yard.service.js");
+  return (await getMemoryYardRepositoryForTests().listYards({ tenantId, limit: Number.MAX_SAFE_INTEGER, offset: 0 })).items;
 }
 
 // B-LEG-M04-01 — busca textual de contas (nome/banco/número/documento), espelho do OR insensitive do Prisma.

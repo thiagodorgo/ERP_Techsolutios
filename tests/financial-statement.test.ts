@@ -296,6 +296,18 @@ test("T5 — totais do recorte == aggregate(group_by=none) para from/to e direct
   assert.equal(all.total, 3);
 });
 
+test("T5-centavos — o agregado e o saldo somam em centavos: muitos valores altos não perdem um centavo", async () => {
+  const { entries, accounts } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  for (let index = 0; index < 248; index += 1) {
+    await entries.create(ctx, { account_id: account.id, direction: "in", amount: 9_999_999_999.99, payment_method: "pix", occurred_at: "2026-06-01" });
+  }
+  const [total] = (await entries.aggregate(ctx, { group_by: "none", from: "2026-06-01", to: "2026-06-30" })).items;
+  assert.deepEqual([total!.count, total!.inflow, total!.net], [248, 2_479_999_999_997.52, 2_479_999_999_997.52]);
+  assert.equal((await entries.balance(ctx, account.id)).balance, 2_479_999_999_997.52);
+});
+
 // ---------------------------------------------------------------- T5b — payment_method/category
 
 test("T5b — recorte por payment_method e categoria confere com a soma direta (sem float)", async () => {

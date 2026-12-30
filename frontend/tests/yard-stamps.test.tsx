@@ -279,6 +279,9 @@ test("T-CB-10 a tela confere, aplica, desfaz e não sugere pátio marcado", asyn
     // O resumo vem antes de aplicar, e a conta antiga pede confirmação com justificativa.
     await press(button(container, "Conferir e aplicar"));
     assert.match(text(dialog(container)!), /2 registros para 1 pátio\..*Pátio Norte.*2 registros.*Títulos.*R\$\s?300,00.*Lançamentos.*R\$\s?120,00/);
+    const values = elements(dialog(container)!, (element) => element.getAttribute("aria-label") === "Valores por tipo")[0];
+    assert.ok(values);
+    assert.deepEqual(all(values, "b").map(text), ["Títulos", "Lançamentos"]);
     const applyButton = () => button(dialog(container)!, "Aplicar lote")!;
     assert.equal(applyButton().hasAttribute("disabled"), true, "conta antiga sem confirmação");
     await change(elements(dialog(container)!, (el) => el.localName === "input")[0], { checked: true });

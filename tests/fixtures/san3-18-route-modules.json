@@ -929,6 +929,7 @@
  "POST /api/v1/provider-vehicles": "{patios}",
  "POST /api/v1/purchase-orders": "{vehicles}",
  "POST /api/v1/purchase-orders/:purchaseOrderId/approve": "{vehicles}",
+ "POST /api/v1/purchase-orders/:purchaseOrderId/receive": "{vehicles}",
  "POST /api/v1/purchase-orders/:purchaseOrderId/reject": "{vehicles}",
  "POST /api/v1/purchase-quotes": "{vehicles}",
  "POST /api/v1/purchase-quotes/:quoteId/approve": "{vehicles}",

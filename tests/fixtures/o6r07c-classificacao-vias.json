@@ -3891,6 +3891,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/purchase-orders/:purchaseOrderId/receive": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/purchase-orders/:purchaseOrderId/reject": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1

@@ -30,6 +30,7 @@ import {
 } from "../src/modules/cheques/index.js";
 import type { ChequeActorContext } from "../src/modules/cheques/cheque.types.js";
 import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
+import { grantOrganizationScope } from "./helpers/organization-scope.js";
 
 function actor(tenantId = randomUUID()): ChequeActorContext {
   return {
@@ -560,7 +561,9 @@ function headersFor(tenant: { readonly id: string }, role = "finance"): Record<s
 }
 
 async function call(api: Api, tenant: { readonly id: string }, method: string, path: string, body?: unknown) {
-  const response = await fetch(`${api.baseUrl}${path}`, { method, headers: headersFor(tenant), body: body === undefined ? undefined : JSON.stringify(body) });
+  const headers = headersFor(tenant);
+  await grantOrganizationScope(tenant.id, headers["x-user-id"]);
+  const response = await fetch(`${api.baseUrl}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await response.text();
   return { status: response.status, body: text ? JSON.parse(text) : null };
 }

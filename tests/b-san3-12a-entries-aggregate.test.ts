@@ -24,6 +24,7 @@ import {
 import { resetChequeRuntimeForTests } from "../src/modules/cheques/index.js";
 import { computeFinancialSummary } from "../src/modules/financial-summary/index.js";
 import { BUSINESS_TIMEZONE } from "../src/config/business-time.js";
+import { grantOrganizationScope } from "./helpers/organization-scope.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-SAN3-12a — §4.5 e §4.7 do plano v3 (memória). O agregado do extrato somado NO SERVIDOR e agrupado no FUSO DO
@@ -204,8 +205,10 @@ test("A14/A15 (HTTP): GET /financial-entries/aggregate responde {groupBy,currenc
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
   const call = async (role: string, method: string, path: string, payload?: unknown) => {
+    const userId = randomUUID();
+    await grantOrganizationScope(tenant.id, userId);
     const response = await fetch(`${baseUrl}${path}`, {
-      method, headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": randomUUID(), "x-role": role },
+      method, headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": userId, "x-role": role },
       body: payload === undefined ? undefined : JSON.stringify(payload),
     });
     const text = await response.text();

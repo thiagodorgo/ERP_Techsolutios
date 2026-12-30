@@ -32,6 +32,7 @@ import {
 import { resetFinancialUowRuntimeForTests } from "../src/modules/financial-uow/index.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
+import { grantOrganizationScope } from "./helpers/organization-scope.js";
 
 const REASON = "yard_settlement_entry_immutable";
 
@@ -208,6 +209,7 @@ function headers(tenantId: string, roles: string): Record<string, string> {
 }
 
 async function call(baseUrl: string, method: string, path: string, head: Record<string, string>, body?: unknown): Promise<Reply> {
+  await grantOrganizationScope(head["x-tenant-id"], head["x-user-id"]);
   const response = await fetch(`${baseUrl}/api/v1${path}`, {
     method,
     headers: { "content-type": "application/json", ...head },

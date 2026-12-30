@@ -473,6 +473,34 @@
     {
       "screenId": "reports.financialTitles",
       "method": "GET",
+      "routeTemplate": "/api/v1/customers",
+      "sourceFile": "frontend/src/modules/registry/customers/customers.service.ts",
+      "reason": "FinancialReportPage.tsx exige customers:read para o filtro e para resolver seu rótulo. A operação mantém a permissão própria de cadastro e atende outras telas além do relatório."
+    },
+    {
+      "screenId": "reports.financialTitles",
+      "method": "GET",
+      "routeTemplate": "/api/v1/customers/:customerId",
+      "sourceFile": "frontend/src/modules/registry/customers/customers.service.ts",
+      "reason": "FinancialReportPage.tsx exige customers:read para o filtro e para resolver seu rótulo. A operação mantém a permissão própria de cadastro e atende outras telas além do relatório."
+    },
+    {
+      "screenId": "reports.financialTitles",
+      "method": "GET",
+      "routeTemplate": "/api/v1/suppliers",
+      "sourceFile": "frontend/src/modules/registry/suppliers/suppliers.service.ts",
+      "reason": "FinancialReportPage.tsx exige suppliers:read para o filtro e para resolver seu rótulo. A operação mantém a permissão própria de cadastro e atende outras telas além do relatório."
+    },
+    {
+      "screenId": "reports.financialTitles",
+      "method": "GET",
+      "routeTemplate": "/api/v1/suppliers/:supplierId",
+      "sourceFile": "frontend/src/modules/registry/suppliers/suppliers.service.ts",
+      "reason": "FinancialReportPage.tsx exige suppliers:read para o filtro e para resolver seu rótulo. A operação mantém a permissão própria de cadastro e atende outras telas além do relatório."
+    },
+    {
+      "screenId": "reports.financialTitles",
+      "method": "GET",
       "routeTemplate": "/api/v1/cost-centers",
       "sourceFile": "frontend/src/modules/registry/financial-classifications/financial-classifications.service.ts",
       "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/registry/financial-classifications/financial-classifications.service.ts:39."
