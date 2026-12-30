@@ -66,44 +66,10 @@ const STATUS_TABS: readonly { value: DamageStatusFilter; label: string }[] = [
 
 const SITUACAO_FILTER_LABEL: Record<DamageStatus, string> = { registrado: "Registrados", em_tratativa: "Em tratativa", resolvido: "Resolvidos" };
 
-const statusRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between" };
-const filterFieldStyle: CSSProperties = { minWidth: 200 };
-const filterGroupStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
-const costStripStyle: CSSProperties = {
-  display: "flex",
-  flexWrap: "wrap",
-  gap: "var(--space-16)",
-  alignItems: "baseline",
-  padding: "var(--space-8) var(--space-12)",
-  border: "1px solid var(--border-subtle)",
-  borderRadius: "var(--radius-6)",
-  background: "var(--surface-panel)",
-  fontSize: "var(--text-sm)",
-  color: "var(--text-secondary)",
-  fontVariantNumeric: "tabular-nums",
-};
-const costValueStyle: CSSProperties = { color: "var(--text-primary)", fontWeight: 700 };
+
 const bannerStyle: CSSProperties = { display: "flex", justifyContent: "space-between", gap: "var(--space-8)", alignItems: "center" };
-const menuWrapStyle: CSSProperties = { position: "relative", display: "inline-block" };
-const menuOverlayStyle: CSSProperties = { position: "fixed", inset: 0, zIndex: 40, background: "transparent", border: "none", cursor: "default" };
-const menuPanelStyle: CSSProperties = {
-  position: "absolute",
-  top: "calc(100% + 4px)",
-  right: 0,
-  zIndex: 41,
-  minWidth: 200,
-  display: "flex",
-  flexDirection: "column",
-  gap: "var(--space-4)",
-  padding: "var(--space-6)",
-  background: "var(--surface-panel)",
-  border: "1px solid var(--border-subtle)",
-  borderRadius: "var(--radius-6)",
-  boxShadow: "var(--shadow-overlay)",
-};
+
 const menuItemStyle: CSSProperties = {
   textAlign: "left",
   padding: "var(--space-6) var(--space-8)",
@@ -510,26 +476,26 @@ export function DanosPage() {
         />
       </div>
 
-      <div style={costStripStyle} aria-label="Custos da seleção">
+      <div className="pat-damages-cost-strip" aria-label="Custos da seleção">
         <span>Na seleção:</span>
         <span>
-          Custo estimado <span style={costValueStyle}>{formatValor(sumOf(listed, (damage) => damage.custoEstimado))}</span>
+          Custo estimado <span className="pat-damages-cost-value">{formatValor(sumOf(listed, (damage) => damage.custoEstimado))}</span>
         </span>
         <span>
-          Custo real <span style={costValueStyle}>{formatValor(sumOf(listed, (damage) => damage.custoReal))}</span>
+          Custo real <span className="pat-damages-cost-value">{formatValor(sumOf(listed, (damage) => damage.custoReal))}</span>
         </span>
       </div>
 
-      <div style={filterRowStyle}>
-        <div style={statusRowStyle}>
+      <div className="pat-damages-filter-row">
+        <div className="pat-teams-filter-row">
           {STATUS_TABS.map((tab) => (
             <Button key={tab.value} type="button" size="sm" variant={dense.status === tab.value ? "primary" : "ghost"} aria-pressed={dense.status === tab.value} onClick={() => dense.setStatus(tab.value)}>
               {tab.label}
             </Button>
           ))}
         </div>
-        <div style={filterGroupStyle}>
-          <div style={filterFieldStyle}>
+        <div className="pat-fuel-filter-row">
+          <div className="pat-damages-filter-field">
             <Select label="Gravidade" value={gravidadeFilter ?? ""} onChange={(event) => setParams({ gravidade: event.target.value })}>
               <option value="">Todas as gravidades</option>
               {DAMAGE_GRAVIDADE_OPTIONS.map((option) => (
@@ -539,7 +505,7 @@ export function DanosPage() {
               ))}
             </Select>
           </div>
-          <div style={filterFieldStyle}>
+          <div className="pat-damages-filter-field">
             <Select label="Viatura" value={vehicleFilter} onChange={(event) => setParams({ vehicle: event.target.value })}>
               <option value="">Todas as viaturas</option>
               {vehicles.map((vehicle) => (
@@ -556,7 +522,7 @@ export function DanosPage() {
       <Card
         title="Danos"
         action={
-          <span style={countStyle}>
+          <span className="pat-vehicles-count">
             {dense.total} registro(s) · pela data do dano
             {pagination.total > items.length ? ` · janela: primeiros ${items.length} de ${pagination.total}` : ""}
           </span>
@@ -822,7 +788,7 @@ function StatusTransitionMenu({
   if (transitions.length === 0) return null;
 
   return (
-    <span ref={wrapRef} style={menuWrapStyle}>
+    <span ref={wrapRef} className="pat-maintenance-menu-wrap">
       <Button
         type="button"
         size="sm"
@@ -836,10 +802,10 @@ function StatusTransitionMenu({
       </Button>
       {open ? (
         <>
-          <button type="button" aria-hidden tabIndex={-1} style={menuOverlayStyle} onClick={() => setOpen(false)} />
+          <button type="button" aria-hidden tabIndex={-1} className="pat-maintenance-menu-overlay" onClick={() => setOpen(false)} />
           <div
             role="menu"
-            style={menuPanelStyle}
+            className="pat-fines-menu-panel"
             aria-label={`Próxima situação do dano ${formatDamageDate(damage.data)}`}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
