@@ -56,7 +56,7 @@ export function useImpoundPayment(processId: string, enabled: boolean) {
     update();
   }, []);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (onRead?: (payment: ImpoundPayment | null, history: readonly ImpoundPayment[]) => void) => {
     if (!enabled || !processId || !activeContext) return;
     const requestId = ++requestSeq.current;
     setState((prev) => ({ ...prev, loading: true, error: null }));
@@ -67,6 +67,7 @@ export function useImpoundPayment(processId: string, enabled: boolean) {
       ]);
       commit(requestId, () => {
         setState({ payment, history, loading: false, loaded: true, error: null });
+        onRead?.(payment, history);
       });
     } catch (cause) {
       const refusal = impoundPaymentReadError(cause);
@@ -109,10 +110,17 @@ export function useImpoundPayment(processId: string, enabled: boolean) {
       }
     }
     if (currentConsult.current !== consultId) return;
-    if (outcome !== "unavailable" && outcome !== "access_denied") await reload();
+    let refreshProcess = outcome === "confirmed";
+    if (outcome !== "unavailable" && outcome !== "access_denied") {
+      await reload((payment, history) => {
+        if (outcome !== "unknown_response" || !paymentId) return;
+        const consulted = payment?.id === paymentId ? payment : history.find((entry) => entry.id === paymentId);
+        refreshProcess = consulted?.status === "settled" && consulted.appliedCents > 0;
+      });
+    }
     if (currentConsult.current !== consultId) return;
     setRequery({ busy: false, outcome, paymentId });
-    return outcome;
+    return refreshProcess;
   }, [activeContext, context, enabled, paymentId, processId, reload]);
 
   return { ...state, denied: state.error?.denied ?? false, reload, requery, consult, context, tenantId: activeContext?.tenantId ?? "" };

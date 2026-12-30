@@ -158,12 +158,13 @@ test("[M03-06c] cobrança liquidada não oferece consulta", async () => {
 test("[M03-06c] resposta perdida relê a cobrança e não afirma que nada mudou", async () => {
   seed([...BOTH, "impound_payments:requery"]);
   let status = "pending";
+  let dossier = 0;
   server(() => status);
   requeryReply = () => {
     status = "settled";
     throw new TypeError("Failed to fetch");
   };
-  const view = await mount(providers(h(OnlinePaymentPanel, { processId: "proc-a" })));
+  const view = await mount(providers(h(OnlinePaymentPanel, { processId: "proc-a", onConfirmed: () => { dossier += 1; } })));
   try {
     await press(button(view.container, /Consultar pagamento/), "Consultar pagamento");
     assert.doesNotMatch(text(view.container), /Nada foi alterado/);
@@ -172,6 +173,7 @@ test("[M03-06c] resposta perdida relê a cobrança e não afirma que nada mudou"
     assert.notEqual(postIndex, -1);
     assert.ok(requests.slice(postIndex + 1).some((entry) => entry.method === "GET" && entry.path.endsWith("/online-payment")));
     assert.equal(button(view.container, /Consultar pagamento/), undefined, "a cobrança relida já foi quitada");
+    assert.equal(dossier, 1, "a baixa verificada pela leitura atualiza também o saldo do processo");
   } finally {
     await view.unmount();
   }

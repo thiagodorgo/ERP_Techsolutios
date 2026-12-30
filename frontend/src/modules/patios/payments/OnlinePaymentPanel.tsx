@@ -208,7 +208,7 @@ export function OnlinePaymentPanel({ processId, onConfirmed }: { readonly proces
   const canConsult = screen && can("impound_payments:requery") && view.requery.outcome !== "access_denied";
   const consultInHeader = canConsult && view.payment !== null && CONSULTABLE.includes(view.payment.status);
   async function consultAndRefresh(): Promise<void> {
-    if ((await view.consult()) === "confirmed") onConfirmed?.();
+    if (await view.consult()) onConfirmed?.();
   }
   // Só com a leitura boa em mãos: sem saber se há cobrança, não se oferece gerar outra.
   const actions = view.loaded && !view.error ? (
