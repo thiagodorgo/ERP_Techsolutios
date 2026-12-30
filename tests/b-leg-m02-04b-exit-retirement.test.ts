@@ -478,9 +478,9 @@ test("T-15 ciência do retirante valida identidade recusa coerente e observaçã
 test("T-20 comparação devolve allowlist exata com retirante sem documento", async () => {
   const h = await createExitHarness();
   const view = await h.yard.getYardChecklistComparison(h.actor, h.processId);
-  // E2.8: exatamente os campos da 04a + releaseId, recipientPartyId, recipientName, recipientVersion e
-  // exitProofStatus. Nem um campo a mais (nada de documento, testemunhas, anexos ou tenant).
+  // E2.8 e 04c: resposta exata, inclusive a ciência da saída; sem documento, testemunhas, anexos ou tenant.
   assert.deepEqual(Object.keys(view).sort(), [
+    "acknowledgement",
     "acknowledgementStatus",
     "differences",
     "entryRunId",
@@ -495,6 +495,7 @@ test("T-20 comparação devolve allowlist exata com retirante sem documento", as
     "state",
   ]);
   assert.equal(view.exitProofStatus, "not_final");
+  assert.equal(view.acknowledgement, null);
   assert.equal(view.recipientPartyId, h.recipientPartyId);
   assert.equal(view.recipientName, "Quem Retira");
   assert.equal(view.recipientVersion, 0);

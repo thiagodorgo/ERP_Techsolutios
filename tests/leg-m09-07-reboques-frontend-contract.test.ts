@@ -40,7 +40,9 @@ test("B-LEG-M09-07 mostra KPIs clicáveis, validade do GET único e affordances 
   assert.match(page, /\bgetReboque\b/);
   assert.match(page, /label="Autorizado até"/);
   assert.match(page, /<Pencil size=\{14\}/);
-  assert.match(page, /placeholder="Buscar reboques…"/);
+  assert.match(page, /usePaletteSource\(canRead && !listLoading && !listError \? paletteSource : null\)/);
+  assert.match(page, /dense\.setSearch\(item\.plate\)/);
+  assert.doesNotMatch(page, /placeholder="Buscar reboques…"/);
   assert.match(modal, /reboque\?\.authorizedUntil/);
 });
 

@@ -1,6 +1,10 @@
 {
   "schemaVersion": 1,
   "rotulos": {
+    "client_action_id": "Identificador da operação",
+    "nf_number": "Número da nota fiscal",
+    "received_at": "Data de recebimento",
+    "due_date": "Data de vencimento",
     "daily_service_catalog_id": "Serviço de diária",
     "recipient_name": "Nome de quem retira",
     "recipient_phone": "Telefone de quem retira",
@@ -1257,6 +1261,25 @@
       "teste": "tests/b-cad-compra-patio-criterio-db.test.ts",
       "rotas": [
         "POST /api/v1/purchase-orders"
+      ]
+    },
+    "purchaseOrderReceipt": {
+      "classe": "CADASTRO",
+      "exige": [
+        "client_action_id",
+        "nf_number",
+        "received_at",
+        "due_date",
+        "items"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/purchase-orders/purchase-order.validators.ts",
+        "funcao": "parseReceivePurchaseOrderInput"
+      },
+      "tela": null,
+      "teste": "tests/b-frota-compras-db.test.ts",
+      "rotas": [
+        "POST /api/v1/purchase-orders/:purchaseOrderId/receive"
       ]
     },
     "inventoryItem": {

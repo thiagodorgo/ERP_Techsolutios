@@ -21,7 +21,7 @@ const { InMemoryFinancialPeriodCloseRepository } =
 const { PrismaFinancialTitleRepository } =
   await import("../src/modules/financial-titles/financial-title-prisma.repository.js");
 
-const fleetSources = ["fuel_log", "maintenance_order", "fine", "insurance_policy"];
+const fleetSources = ["fuel_log", "maintenance_order", "fine", "insurance_policy", "purchase_order_receipt"];
 
 function actor(): FinancialTitleActorContext {
   return {

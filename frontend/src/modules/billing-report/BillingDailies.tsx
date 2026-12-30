@@ -6,7 +6,7 @@ import { DenseTable, type DenseColumn } from "../../components/dense-list";
 import { formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../components/patterns";
 import { Skeleton } from "../../components/ui";
 import { usePermissions } from "../../providers/PermissionProvider";
-import { CELL, FinancePrintPortal, HEAD, TABLE } from "../finance/accounts/AccountStatementPrint";
+import { FinancePrintPortal } from "../finance/accounts/FinancePrintPortal";
 import { ActionAlerts, ActiveFilterChips, ExportButton, FiltersButton, PrintButton, ProcessReportStyles } from "../process-reports/pages/ProcessMovementsPage";
 import { canExportProcessReport } from "../process-reports/process-reports.service";
 import { useOnline } from "../report-common/useOnline";
@@ -171,6 +171,12 @@ const DAILIES_PRINT_HEADERS = [
   "Entrada", "Saída", "Placa", "Marca", "Modelo", "Tipo Veículo", "Val.Unit.", "Dias", "Val.Total",
 ];
 
+const DAILIES_PRINT_CSS = `
+.billing-dailies-print table { width: 100%; border-collapse: collapse; font-size: 10px; margin-bottom: 12px; }
+.billing-dailies-print th, .billing-dailies-print td { border: 1px solid currentColor; padding: 3px 5px; text-align: left; vertical-align: top; }
+.billing-dailies-print thead th { font-weight: 700; }
+`;
+
 function DailiesPrint({ report, filters, scopes, onDone }: {
   readonly report: BillingReport;
   readonly filters: BillingFilters;
@@ -184,31 +190,32 @@ function DailiesPrint({ report, filters, scopes, onDone }: {
   ].filter(Boolean).join(" · ");
   return (
     <FinancePrintPortal name="billing-dailies" orientation="landscape" onDone={onDone}>
-      <section aria-label="Folha de diárias do mês">
+      <section className="billing-dailies-print" aria-label="Folha de diárias do mês">
+        <style>{DAILIES_PRINT_CSS}</style>
         <h1>Faturamento mensal de guarda</h1>
         <p>{scope}</p>
-        <table style={TABLE}>
-          <thead><tr>{DAILIES_PRINT_HEADERS.map((title) => <th key={title} scope="col" style={{ ...CELL, ...HEAD }}>{title}</th>)}</tr></thead>
+        <table>
+          <thead><tr>{DAILIES_PRINT_HEADERS.map((title) => <th key={title} scope="col">{title}</th>)}</tr></thead>
           <tbody>{report.items.map((row) => {
             const rates = [...new Set(row.lines.flatMap((line) => line.days && line.unitAmount ? [line.unitAmount] : []))];
             return (
               <tr key={row.key}>
-                <td style={CELL}>{formatInstantDay(row.enteredAt)}</td>
-                <td style={CELL}>{formatInstantDay(row.exitedAt)}</td>
-                <td style={CELL}>{row.plate ?? "—"}</td>
-                <td style={CELL}>{row.brand ?? "—"}</td>
-                <td style={CELL}>{row.model ?? "—"}</td>
-                <td style={CELL}>{row.vehicleTypeName ?? "—"}</td>
-                <td style={CELL}>{rates.length ? rates.map((rate) => formatMoney(rate, report.currency)).join(" / ") : "—"}</td>
-                <td style={CELL}>{integer(row.days ?? 0)}</td>
-                <td style={CELL}>{formatMoney(row.amount, report.currency)}</td>
+                <td>{formatInstantDay(row.enteredAt)}</td>
+                <td>{formatInstantDay(row.exitedAt)}</td>
+                <td>{row.plate ?? "—"}</td>
+                <td>{row.brand ?? "—"}</td>
+                <td>{row.model ?? "—"}</td>
+                <td>{row.vehicleTypeName ?? "—"}</td>
+                <td>{rates.length ? rates.map((rate) => formatMoney(rate, report.currency)).join(" / ") : "—"}</td>
+                <td>{integer(row.days ?? 0)}</td>
+                <td>{formatMoney(row.amount, report.currency)}</td>
               </tr>
             );
           })}</tbody>
           <tfoot><tr>
-            <th colSpan={7} scope="row" style={CELL}>Totais</th>
-            <td style={CELL}>{integer(report.totals.days ?? 0)}</td>
-            <td style={CELL}>{formatMoney(report.totals.total, report.currency)}</td>
+            <th colSpan={7} scope="row">Totais</th>
+            <td>{integer(report.totals.days ?? 0)}</td>
+            <td>{formatMoney(report.totals.total, report.currency)}</td>
           </tr></tfoot>
         </table>
       </section>

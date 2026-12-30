@@ -17,6 +17,7 @@ const drills = {
   "20270111050100_add_legacy_cutover_admissions": ["legacy_cutover_admissions"],
   "20270111050200_add_legacy_cutover_preparation": ["legacy_cutover_states"],
   "20270111080000_add_legacy_cutover_notices": ["legacy_cutover_notices"],
+  "20270112000000_add_purchase_order_received_status": ["purchase_orders"],
 } as const;
 
 async function snapshot(db: Client, tables: readonly string[]) {
@@ -150,6 +151,15 @@ test("AB: cada prefixo abortado restaura o catálogo e as concessões", { timeou
             await db.query(sql);
             const committed = await snapshot(db, tables);
             assert.notDeepEqual(committed, baseline, "o commit deve mudar o catálogo");
+            if (name === "20270112000000_add_purchase_order_received_status") {
+              assert.deepEqual(committed, {
+                ...baseline,
+                definitions: baseline.definitions.map((definition) =>
+                  definition.name === "purchase_orders_status_check"
+                    ? { ...definition, definition: definition.definition.replace("'ordered'::text, 'canceled'::text", "'ordered'::text, 'received'::text, 'canceled'::text") }
+                    : definition),
+              });
+            }
             if (name === "20270111050000_add_legacy_cutover_operational_mode") {
               assert.deepEqual(committed.cutover.map(({ state }) => state.operational_mode), ["FROZEN_FOR_LOAD"]);
             }
@@ -162,7 +172,7 @@ test("AB: cada prefixo abortado restaura o catálogo e as concessões", { timeou
         } else {
           await db.query(sql);
         }
-        if (name === "20270111080000_add_legacy_cutover_notices") break;
+        if (name === "20270112000000_add_purchase_order_received_status") break;
       }
     } finally {
       await db.end();
