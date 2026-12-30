@@ -109,6 +109,9 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:tenant.accessProfiles",
 ];
 
+/** Telas de localização de pessoas e veículos: só o Admin da Plataforma libera, pessoa a pessoa; nenhum papel as herda. */
+export const LOCATION_SCREEN_KEYS = ["screen:telemetry.rastreamento", "screen:telemetry.quilometragem"] as const;
+
 export const FLEET_SCREEN_PERMISSION_KEYS = [
   "screen:registry.vehicles",
   "screen:fleet.fuel",
@@ -612,7 +615,7 @@ export const LEGACY_ACCESS_ROLE_PERMISSIONS = Object.fromEntries(
       ? [
           ...profile.permissions,
           ...TENANT_SCREEN_PERMISSION_KEYS.filter(
-            (permission) => !(FLEET_SCREEN_PERMISSION_KEYS as readonly string[]).includes(permission),
+            (permission) => !([...FLEET_SCREEN_PERMISSION_KEYS, ...LOCATION_SCREEN_KEYS] as readonly string[]).includes(permission),
           ),
         ]
       : profile.permissions,

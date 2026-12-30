@@ -4,6 +4,7 @@ import {
   LEGACY_ACCESS_PERMISSION_KEYS,
   LEGACY_ACCESS_ROLE_KEYS,
   LEGACY_ACCESS_ROLE_PERMISSIONS,
+  LOCATION_SCREEN_KEYS,
   type LegacyAccessRole,
 } from "./legacy-access.catalog.js";
 import { ADMIN_INHERITANCE_BASELINE } from "./admin-inheritance.baseline.js";
@@ -646,7 +647,7 @@ export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter
 );
 
 function withoutFleetScreenPermissions(permissions: readonly Permission[]): Permission[] {
-  const fleetScreens = new Set<string>(FLEET_SCREEN_PERMISSION_KEYS);
+  const fleetScreens = new Set<string>([...FLEET_SCREEN_PERMISSION_KEYS, ...LOCATION_SCREEN_KEYS]);
   return permissions.filter((permission) => !fleetScreens.has(permission));
 }
 
@@ -2188,7 +2189,7 @@ for (const role of DEFAULT_ROLES) {
     FINANCE_SUBSCREEN_READ[screen].every((read) => permissions.includes(read)),
   );
   rolePermissions[role] = [...new Set([
-    ...permissions.filter((key) => !Object.hasOwn(FINANCE_SUBSCREEN_READ, key) && key !== "screen:telemetry.rastreamento" && key !== "screen:telemetry.quilometragem"),
+    ...permissions.filter((key) => !Object.hasOwn(FINANCE_SUBSCREEN_READ, key) && !(LOCATION_SCREEN_KEYS as readonly string[]).includes(key)),
     ...screens,
     ...registryScreenGrants.filter(([action]) => permissions.includes(action)).map(([, screen]) => screen),
   ])];

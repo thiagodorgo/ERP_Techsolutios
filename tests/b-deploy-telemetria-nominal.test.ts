@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
+import { isValidPermission, ROLE_PERMISSIONS, type Role } from "../src/modules/core-saas/permissions/catalog.js";
+import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
+import { LOCATION_SCREEN_KEYS } from "../src/modules/core-saas/permissions/fleet-grant-authority.js";
+import { LEGACY_ACCESS_ROLE_KEYS, LEGACY_ACCESS_ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
+import { legacyUserPermissionSheet } from "../src/modules/legacy-import/legacy-user-reconciliation.js";
+import { LegacyUserReactivationRepository } from "../src/modules/legacy-import/legacy-user-reactivation.repository.js";
 import { deriveScreenPermissions } from "../src/modules/navigation/screen-access.registry.js";
 import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
 
@@ -9,6 +14,52 @@ test("F8: telas de localização não são herdadas por nenhum papel", () => {
   for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
     for (const key of keys) assert.equal(permissions.includes(key as never), false, `${role}: ${key}`);
   }
+});
+test("F8: papéis legados não sugerem telas de localização, e as chaves seguem válidas no catálogo", () => {
+  assert.deepEqual([...LOCATION_SCREEN_KEYS], keys);
+  for (const [role, permissions] of Object.entries(LEGACY_ACCESS_ROLE_PERMISSIONS)) {
+    for (const key of keys) assert.equal(permissions.includes(key), false, `${role}: ${key}`);
+  }
+  for (const key of keys) assert.equal(isValidPermission(key), true, key);
+});
+test("F8: ficha da conciliação não lista telas de localização, nem as já gravadas na conta", () => {
+  const { permissions } = legacyUserPermissionSheet({
+    sourceKey: "1", mappedRoleKeys: LEGACY_ACCESS_ROLE_KEYS, mappedPermissionKeys: [...keys, "payables:read"], withheldCapabilities: [],
+  } as never);
+  assert.ok(permissions.includes("payables:read"));
+  for (const key of keys) assert.equal(permissions.includes(key), false, key);
+});
+test("F8: ficha de reativação não mostra nem aprova telas de localização já gravadas", async () => {
+  const [tenantId, userId, id, yardId] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  let writes = 0;
+  const write = async () => { writes++; return { id: randomUUID(), count: 1 }; };
+  const account = {
+    id, user_id: null, status: "blocked_historical", normalized_email: "historical@example.invalid",
+    import_batch: { dry_run: false }, historical_record: { payload: { us_autoridade: 0, us_nome: "Pessoa sintética" } },
+    mapped_role_keys: ["legacy_yard_operator"], mapped_permission_keys: keys, withheld_capabilities: [],
+    organization_mapping_version: "org-v1", permission_mapping_version: "map-v1", permission_mapping_issue: null,
+  };
+  const tx = {
+    $executeRaw: async () => 0,
+    legacyUserReconciliation: { findFirst: async () => account, update: write },
+    user: { findFirst: async () => ({ id: userId }), findMany: async () => [], create: write, updateMany: write },
+    role: { findMany: async () => [{ id: "papel", key: "legacy_yard_operator", role_permissions: [] }] },
+    yard: { findMany: async () => [{ id: yardId, name: "Pátio sintético" }] },
+    permission: { findMany: async ({ where }: { where: { key: { in: string[] } } }) => where.key.in.map((key) => ({ id: key, key })) },
+    userRoleAssignment: { createMany: write }, userPermissionGrant: { createMany: write }, userAccessScope: { createMany: write },
+    auditLog: { findFirst: async () => null, create: write },
+  };
+  const client = { $transaction: async (operation: (client: typeof tx) => unknown) => operation(tx) };
+  const repository = new LegacyUserReactivationRepository(client as never);
+  const sheet = await repository.readSheet(tenantId, id);
+  assert.equal(sheet.canApprove, true);
+  for (const key of keys) assert.equal((sheet.permissions as string[]).includes(key), false, key);
+  const decided = sheet.permissions.map((key) => ({ key: key as string, decision: "approved" as const }));
+  const extra = keys.map((key) => ({ key, decision: "approved" as const }));
+  await assert.rejects(repository.approve({ tenantId, userId }, id, {
+    version: sheet.version, reason: "Revisão sintética", yardIds: [yardId], permissions: [...decided, ...extra],
+  }), { reason: "legacy_user_permission_review_incomplete" });
+  assert.equal(writes, 0);
 });
 test("F8: ação e módulos não derivam liberação nominal", () => {
   const derived = deriveScreenPermissions(["telemetry:read"], ["vehicles", "telemetry"]);
@@ -62,3 +113,22 @@ for (const path of ["/telemetry/track", "/telemetry/km"]) {
     }
   });
 }
+
+test("F8: a liberação nominal continua abrindo as telas de localização, só para quem a recebeu", async () => {
+  for (const key of ["super_admin", "platform_admin", "tenant_admin", "manager", "legacy_yard_operator"]) {
+    for (const granted of [true, false]) {
+      const service = new PersistentAuthorizationService(
+        { listByUserForTenant: async () => [{ role: { id: key, key } }] },
+        { listPermissionsByRoleId: async () => ROLE_PERMISSIONS[key as Role].map((permission) => ({ permission: { key: permission } })) },
+        { findStatusForTenant: async () => ({ status: "active" }) },
+        { listByUserForTenant: async () => (granted ? keys : []).map((permission) => ({
+          effect: "allow" as const, starts_at: new Date("2026-01-01T00:00:00Z"), expires_at: null, revoked_at: null, permission: { key: permission },
+        })) },
+        () => new Date("2026-12-20T12:00:00Z"),
+        async () => ["vehicles", "telemetry"],
+      );
+      const { permissions } = await service.resolveForActor({ tenantId: randomUUID(), userId: randomUUID() });
+      for (const permission of keys) assert.equal((permissions as readonly string[]).includes(permission), granted, `${key} ${permission}`);
+    }
+  }
+});

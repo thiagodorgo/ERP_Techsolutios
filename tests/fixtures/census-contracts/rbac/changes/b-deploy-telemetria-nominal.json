@@ -113,6 +113,8 @@
       "kind": "revoke",
       "role": "legacy_finance",
       "permission": "screen:telemetry.quilometragem"
-    }
+    },
+    { "kind": "catalog-only", "key": "screen:telemetry.quilometragem", "after": "screen:group.panel" },
+    { "kind": "catalog-only", "key": "screen:telemetry.rastreamento", "after": "screen:telemetry.dispositivos" }
   ]
 }

@@ -55,6 +55,14 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
         .forEach((permission) => knownScreenPermissions.add(permission));
     }
 
+    // Retirada sem papel nomeado vale para todos: as telas de localização (20261230182500) só abrem por liberação nominal.
+    const removedFromAll = statement.match(/p\.key IN \(([^)]+)\)/)?.[1];
+    if (/\bDELETE FROM role_permissions/.test(statement) && removedFromAll && !/\br\./.test(statement)) {
+      const removed = sqlStringList(removedFromAll);
+      for (const rolePermissions of permissionsByRole.values()) removed.forEach((permission) => rolePermissions.delete(permission));
+      continue;
+    }
+
     if (/p\.key LIKE 'screen:%'/.test(statement) && arrayTargets) {
       for (const role of sqlStringList(arrayTargets)) {
         if (!legacyRoles.has(role)) continue;
