@@ -19,12 +19,21 @@ import {
 } from "../modules/auth/auth.adapter";
 import { confirmForcedEnrollment, startForcedEnrollment, storeCompletedSecondFactorSession, takeSecondFactorChallenge, verifySecondFactor } from "../modules/auth/auth.service";
 import type { AuthSession, SecondFactorChallenge, SecondFactorEnrollment } from "../modules/auth/types";
+import { platformStartPageGroups, resolveStartRoute } from "../modules/account/start-page";
 import { isPlatformAdmin } from "../navigation/types";
 import { useAuth } from "../providers/AuthProvider";
 import type { LoginNotice } from "./ChangePasswordPage";
 import { SecondFactorEnrollmentStep } from "./login/SecondFactorEnrollmentStep";
 import { SecondFactorPasswordStep } from "./login/SecondFactorPasswordStep";
 import { SecondFactorStep } from "./login/SecondFactorStep";
+
+async function signedInDestination(session: AuthSession): Promise<string> {
+  if (!isPlatformAdmin(session.user)) return "/select-context";
+  const destinations = platformStartPageGroups(session.user).flatMap((group) => group.items.map((item) => item.path));
+  const fallback = destinations.includes("/platform/tenants") ? "/platform/tenants" : destinations[0] ?? "/platform/tenants";
+  if (!session.tenant?.id) return fallback;
+  return resolveStartRoute({ token: session.accessToken, tenantId: session.tenant.id }, session.user, fallback, "platform");
+}
 
 // Login web · alvo: docs/claude-code-handoff/Login.dc.html (card único centrado).
 
@@ -83,7 +92,7 @@ export function LoginPage() {
         navigate("/change-password", { replace: true });
         return;
       }
-      navigate(isPlatformAdmin(session.user) ? "/platform/tenants" : "/select-context");
+      navigate(await signedInDestination(session));
     } catch (currentError) {
       if (currentError instanceof SecondFactorChallengeError) {
         setChallenge(currentError.challenge);
@@ -148,7 +157,7 @@ export function LoginPage() {
     setError("");
     try {
       const session = await verifySecondFactor(challenge.challengeToken, code);
-      window.location.assign(isPlatformAdmin(session.user) ? "/platform/tenants" : "/select-context");
+      window.location.assign(await signedInDestination(session));
     } catch (currentError) {
       setError(currentError instanceof Error ? currentError.message : "Não foi possível confirmar agora. Tente de novo.");
     } finally {
@@ -240,7 +249,7 @@ export function LoginPage() {
               onFinish={() => {
                 if (!completedSession) return;
                 storeCompletedSecondFactorSession(completedSession);
-                window.location.assign(isPlatformAdmin(completedSession.user) ? "/platform/tenants" : "/select-context");
+                void signedInDestination(completedSession).then((path) => window.location.assign(path));
               }}
             />
           ) : challenge?.purpose === "enroll" && challenge.origin === "tenant_switch" ? (

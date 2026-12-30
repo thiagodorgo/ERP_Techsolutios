@@ -1,5 +1,6 @@
 // B-CONFIGURACOES-USUARIO — a "Tela inicial": a lista é o próprio menu da pessoa (mesmo cálculo do shell), e a escolha só
 // vale enquanto a tela continuar nele. O servidor continua sendo a autoridade de acesso.
+import { platformMenuGroups } from "../../navigation/platformNavigation";
 import { buildSidebarNav, computeHiddenNavPaths } from "../../layouts/appSidebarNav";
 import type { ReportNavigationMenu } from "../navigation/report-navigation.access";
 import { adaptBackendNavigationMenu } from "../navigation/navigation.adapter";
@@ -40,23 +41,34 @@ async function readMenu(context: AccountContext): Promise<ReportNavigationMenu> 
   };
 }
 
-/** O menu só é pedido a quem escolheu uma tela inicial. */
-async function readChoice(context: AccountContext) {
-  const path = (await getAccountPreferences(context))?.startPage;
-  return path ? { path, menu: await readMenu(context) } : undefined;
+export function platformStartPageGroups(user: StartPageUser): readonly StartPageGroup[] {
+  return platformMenuGroups({ roles: user.roles ?? [], permissions: user.permissions });
 }
 
-/** A preferência só vale para tela que a pessoa pode abrir; sem preferência, sem acesso ou sem resposta, a do perfil. */
-export async function resolveStartRoute(context: AccountContext, user: StartPageUser, fallback: string): Promise<string> {
+async function readChoice(context: AccountContext, user: StartPageUser, scope: "tenant" | "platform"): Promise<string | undefined> {
+  const path = (await getAccountPreferences(context))?.startPage;
+  if (!path) return undefined;
+  const groups = scope === "platform" ? platformStartPageGroups(user) : startPageGroups(user, await readMenu(context));
+  return groups.some((group) => group.items.some((item) => item.path === path)) ? path : undefined;
+}
+
+/** A escolha só vale enquanto o destino estiver no menu efetivo. */
+export async function resolveStartRoute(
+  context: AccountContext,
+  user: StartPageUser,
+  fallback: string,
+  scope: "tenant" | "platform" = "tenant",
+): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const chosen = await Promise.race([
-    readChoice(context).catch(() => undefined),
-    new Promise<undefined>((resolve) => {
-      timer = setTimeout(() => resolve(undefined), PREFERENCE_TIMEOUT_MS);
-    }),
-  ]);
-  clearTimeout(timer);
-  if (!chosen) return fallback;
-  const allowed = startPageGroups(user, chosen.menu).some((group) => group.items.some((item) => item.path === chosen.path));
-  return allowed ? chosen.path : fallback;
+  try {
+    const chosen = await Promise.race([
+      readChoice(context, user, scope).catch(() => undefined),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), PREFERENCE_TIMEOUT_MS);
+      }),
+    ]);
+    return chosen ?? fallback;
+  } finally {
+    clearTimeout(timer);
+  }
 }

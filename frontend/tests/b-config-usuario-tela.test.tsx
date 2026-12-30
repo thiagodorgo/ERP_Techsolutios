@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { elements, installMiniDom, text, type MiniDomElement } from "./helpers/mini-dom";
+import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
 
 // B-CONFIGURACOES-USUARIO (F4 e engrenagem) — "Minhas configurações" nos dois shells, com o servidor dublado.
 process.env.VITE_USE_MOCKS = "false";
@@ -128,9 +128,7 @@ test("B-CONFIG-USUARIO T-11: engrenagem nos dois shells, só as seções que fun
       assert.equal(gear(view.container)[0].getAttribute("aria-current"), "page");
       assert.deepEqual(
         sections(view.container),
-        scope === "tenant"
-          ? ["Meu perfil", "Aparência", "Segurança", "Preferências de trabalho", "Ajuda"]
-          : ["Meu perfil", "Aparência", "Segurança", "Ajuda"],
+        ["Meu perfil", "Aparência", "Segurança", "Preferências de trabalho", "Ajuda"],
       );
       assert.equal(elements(view.container, (el) => el.getAttribute("aria-label") === "Aparência das telas").length, 0, "o menu antigo saiu");
       const card = elements(view.container, (el) => (el.getAttribute("class") ?? "") === "ps-sb__info")[0];
@@ -263,4 +261,37 @@ test("B-CONFIG-USUARIO: o recorte nunca deixa borda vazia", () => {
   assert.equal(place.height, 512);
   assert.equal(place.dy, 0);
   assert.equal(place.dx, 0, "empurrado até o limite, a borda esquerda da imagem encosta na do quadro");
+});
+
+test("CA-12: o console oferece a tela inicial pelas permissoes da plataforma", async () => {
+  seed({ startPage: "/platform/health" });
+  const view = await mount("/platform/minhas-configuracoes", "platform");
+  try {
+    const work = button(view.container, "Preferências de trabalho");
+    assert.ok(work, "a preferencia de entrada precisa estar disponivel");
+    await click(work);
+    const options = elements(view.container, (el) => el.localName === "option");
+    assert.ok(options.some((el) => el.getAttribute("value") === "/platform/health"));
+    assert.ok(options.every((el) => (el.getAttribute("value") ?? "").startsWith("/platform/") || el.getAttribute("value") === ""));
+    assert.doesNotMatch(text(view.container), /Itens por página/);
+    const select = elements(view.container, (el) => el.localName === "select")[0];
+    assert.ok(select);
+    await act(async () => {
+      const onChange = propsOf(select).onChange as (event: { target: { value: string } }) => void;
+      onChange({ target: { value: "/platform/tenants" } });
+    });
+    await click(button(view.container, "Salvar"));
+    assert.deepEqual(patches(), [{ startPage: "/platform/tenants" }]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("CA-12: a preferencia salva abre no console enquanto existir no menu efetivo", async () => {
+  const { resolveStartRoute } = await import("../src/modules/account/start-page");
+  seed({ startPage: "/platform/health" });
+  const context = { tenantId: mockSession.tenant?.id };
+  const user = { roles: ["Super Admin"], permissions: ["platform:tenants:read", "platform:health:read"] };
+  assert.equal(await resolveStartRoute(context, user, "/platform/tenants", "platform"), "/platform/health");
+  assert.equal(await resolveStartRoute(context, { ...user, permissions: ["platform:tenants:read"] }, "/platform/tenants", "platform"), "/platform/tenants");
 });

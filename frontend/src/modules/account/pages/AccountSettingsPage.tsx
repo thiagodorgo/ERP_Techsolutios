@@ -96,8 +96,6 @@ function AccountSettings({
     (section === "perfil" && nickname.trim() !== savedNickname) ||
     (section === "aparencia" && (scheme !== savedScheme || sidebarStart !== savedStart || textSize !== savedTextSize || listDensity !== savedDensity)) ||
     (section === "trabalho" && (startPage !== savedPage || pageSize !== savedSize));
-  // O console da plataforma não tem listas com itens por página nem a tela inicial da organização.
-  const sections = SECTIONS.filter(([key]) => scope !== "platform" || key !== "trabalho");
 
   // Saiu da tela com a prévia na tela: a cor volta à guardada.
   const revert = useRef<ThemeColor | null>(null);
@@ -145,7 +143,7 @@ function AccountSettings({
       } else if (section === "trabalho") {
         await patchAccountPreferences(context, {
           ...(startPage !== savedPage ? { startPage: startPage || null } : {}),
-          ...(pageSize !== savedSize ? { pageSize } : {}),
+          ...(scope === "tenant" && pageSize !== savedSize ? { pageSize } : {}),
         });
       } else {
         // Num pedido só: ou tudo entra, ou nada. A cor vai à parte, porque pode ficar só neste navegador.
@@ -225,7 +223,7 @@ function AccountSettings({
           {failure ? <StaleDataBanner lastUpdatedAt={loadedAt} onRetry={() => void reload()} /> : null}
           <div className="cfg">
             <nav className="cfg__menu" aria-label="Seções das configurações">
-              {sections.map(([key, label, Icon]) => (
+              {SECTIONS.map(([key, label, Icon]) => (
                 <button key={key} type="button" aria-current={section === key ? "true" : undefined} onClick={() => goTo(key)}>
                   <Icon size={18} aria-hidden="true" />
                   {label}
@@ -253,6 +251,7 @@ function AccountSettings({
               {section === "seguranca" ? <SecuritySection context={context} scope={scope} /> : null}
               {section === "trabalho" ? (
                 <WorkSection
+                  scope={scope}
                   startPage={startPage}
                   pageSize={pageSize}
                   onStartPageChange={(value) => {
