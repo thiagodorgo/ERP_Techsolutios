@@ -439,6 +439,7 @@ class LocalDevAuthRepository implements AuthRepository {
           'checklist_runs:read',
           'checklist_runs:update',
           'checklist_runs:complete',
+          'checklist_runs:acknowledge',
         ],
         scope: 'tenant',
       ),

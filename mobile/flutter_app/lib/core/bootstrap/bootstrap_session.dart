@@ -321,6 +321,7 @@ const devBootstrapSession = BootstrapSession(
     'checklist_runs:read',
     'checklist_runs:update',
     'checklist_runs:complete',
+    'checklist_runs:acknowledge',
   }),
   expenseCategories: [
     ExpenseCategorySnapshot(

@@ -229,16 +229,25 @@ class WorkOrder extends Equatable {
   final String? attendedVehicleColor;
   final DateTime? slaDueAt;
 
-  /// A chegada ao local está validada? Em conflito (o servidor pode ter recusado a chegada) não está, até resolver.
+  /// A chegada ao local está comprovada? Em conflito (o servidor pode ter recusado a chegada) não está, até resolver.
+  /// Lista fechada, sem caso padrão: situação nova não compila até alguém decidir.
   bool get _arrivalValidated =>
       syncStatus != SyncStatus.conflict &&
       switch (status) {
         WorkOrderStatus.scheduled ||
         WorkOrderStatus.dispatched ||
         WorkOrderStatus.enRoute => false,
-        // Cancelada pode ter sido antes ou depois da chegada.
+        // Só se chega a estas passando por "No local", no app e no servidor (a lista do servidor não traz `arrivedAt`).
+        WorkOrderStatus.arrived ||
+        WorkOrderStatus.inService ||
+        WorkOrderStatus.paused ||
+        WorkOrderStatus.completed => true,
+        // Estas não provam a chegada por si: só com a hora dela.
+        WorkOrderStatus.pendingApproval ||
+        WorkOrderStatus.approved ||
+        WorkOrderStatus.rejected ||
+        WorkOrderStatus.exception ||
         WorkOrderStatus.cancelled => arrivedAt != null,
-        _ => true,
       };
 
   /// Decisão do dono (30/12) — o ÚNICO ponto que decide como a placa do veículo atendido aparece. Os asteriscos servem

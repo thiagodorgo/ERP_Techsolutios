@@ -815,11 +815,21 @@ class WorkOrderRepository extends ChangeNotifier {
     return action;
   });
 
+  /// A chegada recusada continua recusada até "Confirmar a placa de novo": mexer na OS antes disso não a tira do
+  /// conflito (senão a placa reapareceria inteira). A fila não muda.
+  Future<SyncStatus> _syncStatusAfterEdit(String localId) async =>
+      checkinRedoPendingLocalIds(
+        await _syncQueue.actionsForTenant(_session.activeTenant.tenantId),
+      ).contains(localId)
+      ? SyncStatus.conflict
+      : SyncStatus.pending;
+
   Future<WorkOrderMutationResult> _updateStatusLocked(
     String localId,
     WorkOrderStatus newStatus, {
     String? lastDigits,
   }) async {
+    final syncStatus = await _syncStatusAfterEdit(localId);
     final idx = _orders.indexWhere((o) => o.localId == localId);
     if (idx == -1) throw StateError('WorkOrder $localId not found');
 
@@ -831,7 +841,7 @@ class WorkOrderRepository extends ChangeNotifier {
     final now = DateTime.now().toUtc();
     final updated = wo.copyWith(
       status: newStatus,
-      syncStatus: SyncStatus.pending,
+      syncStatus: syncStatus,
       updatedAt: now,
       startedAt: newStatus == WorkOrderStatus.inService ? now : wo.startedAt,
       arrivedAt: newStatus == WorkOrderStatus.arrived ? now : wo.arrivedAt,
@@ -888,6 +898,7 @@ class WorkOrderRepository extends ChangeNotifier {
     String? teamId,
     String? teamName,
   }) async {
+    final syncStatus = await _syncStatusAfterEdit(localId);
     final idx = _orders.indexWhere((o) => o.localId == localId);
     if (idx == -1) throw StateError('WorkOrder $localId not found');
 
@@ -906,7 +917,7 @@ class WorkOrderRepository extends ChangeNotifier {
       vehiclePlate: _normalized(vehiclePlate),
       teamId: normalizedTeamId,
       teamName: _normalized(teamName),
-      syncStatus: SyncStatus.pending,
+      syncStatus: syncStatus,
       updatedAt: now,
     );
 
@@ -956,6 +967,7 @@ class WorkOrderRepository extends ChangeNotifier {
     required bool deliveryComplete,
     String? message,
   }) async {
+    final syncStatus = await _syncStatusAfterEdit(localId);
     final idx = _orders.indexWhere((o) => o.localId == localId);
     if (idx == -1) throw StateError('WorkOrder $localId not found');
 
@@ -979,7 +991,7 @@ class WorkOrderRepository extends ChangeNotifier {
     final now = DateTime.now().toUtc();
     final updated = wo.copyWith(
       status: WorkOrderStatus.completed,
-      syncStatus: SyncStatus.pending,
+      syncStatus: syncStatus,
       completedAt: now,
       updatedAt: now,
     );

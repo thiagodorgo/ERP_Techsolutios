@@ -290,6 +290,43 @@ void main() {
     );
   });
 
+  test(
+    'chegada recusada: começar o atendimento não revela a placa nem tira a OS do conflito',
+    () async {
+      final wo = _wo().copyWith(attendedVehiclePlateMasked: 'ABC1D**');
+      final store = InMemoryWorkOrderLocalStore([wo]);
+      final queue = InMemorySyncQueueRepository();
+      final repo = WorkOrderRepository(
+        session: _session,
+        syncQueue: queue,
+        actionFactory: SyncActionFactory(),
+        localStore: store,
+      );
+      await repo.load(seedIfEmpty: false);
+      await repo.updateStatus(
+        wo.localId,
+        WorkOrderStatus.arrived,
+        lastDigits: '42',
+      );
+      await WorkOrderSyncReplayService(
+        queue: queue,
+        api: _ServidorQueRecusa(),
+        entityUpdater: buildWorkOrderSyncEntityUpdater(store),
+      ).replayTenant(_tenant);
+      await repo.refreshLocalState();
+
+      for (final proximo in [
+        WorkOrderStatus.inService,
+        WorkOrderStatus.paused,
+      ]) {
+        final depois = (await repo.updateStatus(wo.localId, proximo)).workOrder;
+        expect(depois.status, proximo);
+        expect(depois.syncStatus, SyncStatus.conflict);
+        expect(depois.attendedVehiclePlateForDisplay, 'ABC1D**');
+      }
+    },
+  );
+
   group('B-SAN3-26 M5 — a recusa não trava a fila e tem saída', () {
     test(
       'conflito sem reenvio; o pull não apaga o cartão; o redo desfaz a chegada e aposenta as 2 ações',

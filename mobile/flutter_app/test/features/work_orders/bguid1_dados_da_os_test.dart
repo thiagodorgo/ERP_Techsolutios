@@ -521,23 +521,38 @@ void main() {
     }
 
     test('D7c — a placa por situação da OS', () {
-      String? placa(WorkOrderStatus s) =>
-          _woCompleta(status: s).attendedVehiclePlateForDisplay;
-      for (final s in [
-        WorkOrderStatus.scheduled,
-        WorkOrderStatus.dispatched,
-        WorkOrderStatus.enRoute,
-        WorkOrderStatus.cancelled,
-      ]) {
-        expect(placa(s), 'ABC1D**', reason: s.name);
-      }
-      for (final s in [
+      // Só o que prova a chegada por si; e, com a hora da chegada, tudo o que não vem antes dela.
+      const provam = {
         WorkOrderStatus.arrived,
         WorkOrderStatus.inService,
         WorkOrderStatus.paused,
         WorkOrderStatus.completed,
-      ]) {
-        expect(placa(s), 'ABC1D23', reason: s.name);
+      };
+      const antes = {
+        WorkOrderStatus.scheduled,
+        WorkOrderStatus.dispatched,
+        WorkOrderStatus.enRoute,
+      };
+      for (final s in WorkOrderStatus.values) {
+        final semHora = _woCompleta(status: s);
+        final comHora = semHora.copyWith(arrivedAt: DateTime.utc(2026, 11, 2));
+        expect(
+          semHora.attendedVehiclePlateForDisplay,
+          provam.contains(s) ? 'ABC1D23' : 'ABC1D**',
+          reason: '${s.name} sem a hora da chegada',
+        );
+        expect(
+          comHora.attendedVehiclePlateForDisplay,
+          antes.contains(s) ? 'ABC1D**' : 'ABC1D23',
+          reason: '${s.name} com a hora da chegada',
+        );
+        expect(
+          comHora
+              .copyWith(syncStatus: SyncStatus.conflict)
+              .attendedVehiclePlateForDisplay,
+          'ABC1D**',
+          reason: '${s.name} em conflito',
+        );
       }
       final noLocal = _woCompleta(status: WorkOrderStatus.arrived);
       // Recusada pelo servidor: em conflito e, desfeita, de volta à rota.
