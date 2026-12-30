@@ -1,0 +1,113 @@
+import { ApiError, apiRequest } from "../../../services/api/client";
+import { auctionActionErrorMessage } from "./auction.adapter";
+import { AuctionActionError } from "./auction.service";
+import type { AuctionApiContext } from "./auction.types";
+
+export const RESULT_FILE_MAX_BYTES = 1_048_576;
+export class ResultFileError extends Error {}
+export type ResultFileLine = {
+  readonly row: number;
+  readonly outcome: string;
+  readonly round: string;
+  readonly amount: string;
+  readonly issue: string | null;
+};
+export type ResultFilePreview = {
+  readonly name: string;
+  readonly content: string;
+  readonly lines: readonly ResultFileLine[];
+  readonly hasReturn: boolean;
+};
+export type ResultImportReceipt = {
+  readonly total: number;
+  readonly applied: number;
+  readonly replayed: number;
+  readonly rejected: number;
+  readonly pending: number;
+  readonly repeatedFile: boolean;
+  readonly rows: readonly { readonly row: number; readonly label: string; readonly message: string | null }[];
+};
+
+// Prévia estrutural do mesmo CSV de result-import: BOM, vírgula/ponto e vírgula,
+// aspas escapadas e quebra de linha dentro do campo. A decisão de negócio é do servidor.
+function records(content: string, delimiter: string) {
+  const rows: { cells: string[]; closed: boolean }[] = [];
+  let cells: string[] = [], cell = "", quoted = false;
+  const input = content.replace(/^\uFEFF/, "");
+  for (let i = 0; i < input.length; i++) {
+    const char = input[i];
+    if (char === '"' && quoted && input[i + 1] === '"') { cell += '"'; i++; }
+    else if (char === '"') quoted = !quoted;
+    else if (char === delimiter && !quoted) { cells.push(cell); cell = ""; }
+    else if ((char === "\n" || char === "\r") && !quoted) {
+      if (char === "\r" && input[i + 1] === "\n") i++;
+      rows.push({ cells: [...cells, cell], closed: true }); cells = []; cell = "";
+    } else cell += char;
+  }
+  rows.push({ cells: [...cells, cell], closed: !quoted });
+  return rows.filter((row) => !row.closed || row.cells.length > 1 || row.cells[0]?.trim());
+}
+
+export function previewResultFile(name: string, content: string): ResultFilePreview {
+  if (new TextEncoder().encode(content).length > RESULT_FILE_MAX_BYTES) throw new ResultFileError("O arquivo deve ter até 1 MB. Divida-o em arquivos menores.");
+  let rows = records(content, ",");
+  if (rows[0]?.cells.length === 1 && rows[0].cells[0]?.includes(";")) rows = records(content, ";");
+  const header = rows[0];
+  const columns = header?.closed ? header.cells.map((cell) => cell.trim()) : [];
+  if (!columns.includes("outcome") || !columns.includes("round_number")) throw new ResultFileError("O cabeçalho deve informar resultado e rodada no formato do arquivo de resultados.");
+  if (rows.length < 2) throw new ResultFileError("O arquivo não contém resultados para conferir.");
+  const lines = rows.slice(1).map(({ cells, closed }, index): ResultFileLine => {
+    const value = (key: string) => (cells[columns.indexOf(key)] ?? "").trim();
+    const outcome = value("outcome");
+    const round = value("round_number");
+    const issue = !closed ? "Campo com aspas não fechadas." : cells.length !== columns.length ? "Quantidade de campos diferente do cabeçalho."
+      : !["SOLD", "DESERTED", "NO_PAYMENT"].includes(outcome) ? "Resultado não reconhecido."
+      : !Number.isInteger(Number(round)) || Number(round) < 1 ? "Rodada inválida."
+      : !value("lot_id") && !value("process_id") ? "Veículo ou lote não informado." : null;
+    return { row: index + 2, outcome, round, amount: value("sold_amount"), issue };
+  });
+  return { name: name.replace(/^.*[\\/]/, ""), content, lines, hasReturn: lines.some((line) => line.outcome === "DESERTED" || line.outcome === "NO_PAYMENT") };
+}
+
+export function resultOutcomeLabel(outcome: string): string {
+  return ({ SOLD: "Arrematado", DESERTED: "Deserto", NO_PAYMENT: "Sem pagamento" } as Record<string, string>)[outcome] ?? "Não reconhecido";
+}
+
+const LINE_MESSAGES: Readonly<Record<string, string>> = {
+  CSV_INVALID_QUOTES: "Campo com aspas não fechadas.", CSV_COLUMN_COUNT: "Quantidade de campos diferente do cabeçalho.",
+  OUTCOME_INVALID: "Resultado não reconhecido.", ROUND_INVALID: "Rodada inválida.", PROCESS_MISSING: "Veículo ou lote não informado.",
+  LOT_NOT_IN_EVENT: "O veículo não está no lote ativo deste leilão.", LOT_NOT_FOUND: "Lote não encontrado neste leilão.",
+  LOT_PROCESS_MISMATCH: "O lote e o veículo informados não correspondem.", RESULT_DIFFERS: "O resultado difere do já registrado. Confira a venda antes de continuar.",
+};
+
+function record(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+export function adaptResultImportReceipt(value: unknown): ResultImportReceipt {
+  const data = record(record(value).data);
+  const counts = [data.row_count, data.applied_count, data.replayed_count, data.rejected_count];
+  const labels: Readonly<Record<string, string>> = { APPLIED: "Registrado", REPLAYED: "Já registrado", REJECTED: "Recusado", INTERRUPTED: "A conferir", PENDING: "A conferir" };
+  if (!counts.every((n) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0) || !Array.isArray(data.rows)) throw new Error("Não foi possível ler o recibo. Confira os veículos antes de reenviar o arquivo.");
+  const [total, applied, replayed, rejected] = counts as number[];
+  const rows = data.rows.map((value) => {
+    const row = record(value);
+    if (typeof row.row !== "number" || !Number.isSafeInteger(row.row) || row.row < 2 || typeof row.status !== "string" || !labels[row.status]) throw new Error("Não foi possível ler o recibo. Confira os veículos antes de reenviar o arquivo.");
+    const message = row.status === "REJECTED" || row.status === "INTERRUPTED" || row.status === "PENDING"
+      ? LINE_MESSAGES[String(row.code)] ?? auctionActionErrorMessage(typeof row.code === "string" ? row.code.toLowerCase() : null, 422) : null;
+    return { row: row.row, label: labels[row.status]!, message };
+  });
+  if (applied! + replayed! + rejected! > total! || rows.length !== total || new Set(rows.map((r) => r.row)).size !== rows.length) throw new Error("O recibo está incompleto. Confira os veículos antes de reenviar o arquivo.");
+  return { total: total!, applied: applied!, replayed: replayed!, rejected: rejected!, pending: total! - applied! - replayed! - rejected!, repeatedFile: data.created === false, rows };
+}
+
+export async function importResultFile(context: AuctionApiContext, eventId: string, file: ResultFilePreview, signal: AbortSignal): Promise<ResultImportReceipt> {
+  try {
+    return adaptResultImportReceipt(await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/result-import`, {
+      ...context, method: "POST", signal, body: { file_name: file.name, content: file.content },
+    }));
+  } catch (error) {
+    if (error instanceof ApiError) throw new AuctionActionError(error.status, error.reason ?? null);
+    throw error;
+  }
+}

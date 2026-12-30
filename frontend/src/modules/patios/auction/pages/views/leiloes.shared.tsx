@@ -20,6 +20,7 @@ import {
 } from "../../auction.adapter";
 import type { AuctionClassification, AuctionEventListItem, AuctionFunnelProcessRow, AuctionLotRow, AuctionReleasedRow } from "../../auction.types";
 import { EventLotActions, type EventLotAccess } from "../../components/EventLotActions";
+import { EventResultImport } from "../../components/EventResultImport";
 import { EnviadoPorFora } from "../../components/EnviadoPorFora";
 import { RetiradosPanel } from "../../components/RetiradosPanel";
 import { EnvioLeiloeiro } from "./EnvioLeiloeiro";
@@ -390,6 +391,7 @@ export function EventDetail({ model, item }: { readonly model: LeiloesViewModel;
         </div>
       </div>
       <EventLotTable key={item.id} eventId={item.id} access={item.status === "CANCELLED" ? undefined : model.lotAccess} detail={detail} lotCount={item.lotCount} onMore={model.onMoreLots} onRetry={model.onRetryLots} />
+      {item.status !== "CANCELLED" && model.lotAccess ? <EventResultImport eventId={item.id} access={model.lotAccess} /> : null}
       <EnvioLeiloeiro model={model} item={item} vehicleCount={vehicleCount} />
       <EventActions model={model} item={item} situation={situation} />
     </div>
