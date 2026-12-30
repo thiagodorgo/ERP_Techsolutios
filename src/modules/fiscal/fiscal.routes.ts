@@ -171,6 +171,12 @@ export function createFiscalRouter(
       send(response, await documentController.listCteForProcess(request));
     }),
   );
+  router.post(
+    "/impound-processes/:processId/cte",
+    requirePermission(CTE_TRANSPORT_PERMISSIONS[0]),
+    requirePermission(CTE_TRANSPORT_PERMISSIONS[1]),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.issueCte(request))),
+  );
   router.get(
     "/impound-processes/:processId/cte/transport-confirmation",
     requirePermission(CTE_TRANSPORT_PERMISSIONS[0]),

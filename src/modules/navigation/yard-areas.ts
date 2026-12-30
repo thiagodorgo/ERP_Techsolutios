@@ -877,6 +877,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     reach: ["fiscal_documents:issue", "screen:patios:processo:cte"],
     evidence: "tests/b-leg-m07-03-cte-route-source-db.test.ts",
   }, [
+    "POST /impound-processes/:processId/cte",
     "GET /impound-processes/:processId/cte/transport-confirmation",
     "PUT /impound-processes/:processId/cte/transport-confirmation",
   ]),

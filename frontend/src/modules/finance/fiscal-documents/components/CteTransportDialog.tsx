@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Modal } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
-import { confirmCteTransport, type CteMunicipality, type CteTransportConfirmation } from "../cte-process.service";
-import type { FiscalApiContext } from "../fiscal-documents.types";
+import { confirmCteTransport, requestCteIssue, type CteMunicipality, type CteTransportConfirmation } from "../cte-process.service";
+import { newClientActionId, RECIPIENT_LABEL } from "../fiscal-documents.labels";
+import { FISCAL_RECIPIENT_ROLES, type FiscalApiContext, type FiscalRecipientRole } from "../fiscal-documents.types";
 
 export type CteTransportSuggestions = {
   readonly originCity?: string | null;
@@ -23,6 +24,10 @@ export function CteTransportDialog({ context, processId, current, suggestions, o
 }) {
   const [origin, setOrigin] = useState(() => current?.origin ?? suggestedMunicipality(suggestions.originCity));
   const [destination, setDestination] = useState(() => current?.destination ?? suggestedMunicipality(suggestions.destinationCity));
+  const [recipientRole, setRecipientRole] = useState<FiscalRecipientRole | "">("");
+  const [stateRegistration, setStateRegistration] = useState("");
+  const issueAction = useRef(newClientActionId());
+  const routeUnchanged = current && origin === current.origin && destination === current.destination;
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<{ message: string; reload: boolean } | null>(null);
   const sending = useRef(false);
@@ -63,6 +68,31 @@ export function CteTransportDialog({ context, processId, current, suggestions, o
     }
   }
 
+  async function checkIssue() {
+    if (sending.current || !current || !routeUnchanged || !recipientRole || problem?.reload) return;
+    sending.current = true;
+    setBusy(true);
+    setProblem(null);
+    try {
+      await requestCteIssue(context, processId, current, recipientRole, stateRegistration, issueAction.current);
+      if (active.current) setProblem({ message: "Consulte a situação do documento na ficha.", reload: true });
+    } catch (error) {
+      if (!active.current) return;
+      const reason = error instanceof ApiError ? error.reason : undefined;
+      const message = reason === "cte_dispatch_closed"
+        ? "A emissão de CT-e está indisponível."
+        : reason === "recipient_fields_missing"
+          ? "Confira o cadastro do tomador e a inscrição estadual, quando exigida."
+          : reason === "cte_route_requires_nfse"
+            ? "O transporte no mesmo município segue a emissão de NFS-e."
+            : "Não foi possível conferir a emissão. Revise o trajeto e o tomador.";
+      setProblem({ message, reload: reason === "cte_route_confirmation_mismatch" });
+    } finally {
+      sending.current = false;
+      if (active.current) setBusy(false);
+    }
+  }
+
   function handleKeys(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === "Escape" && !busy) {
       event.stopPropagation();
@@ -88,9 +118,37 @@ export function CteTransportDialog({ context, processId, current, suggestions, o
           <p>Confira os municípios do transporte. A confirmação salva o trajeto para o documento fiscal.</p>
           <MunicipalityFields label="Origem" value={origin} onChange={setOrigin} disabled={busy} />
           <MunicipalityFields label="Destino" value={destination} onChange={setDestination} disabled={busy} />
+          {routeUnchanged && (
+            <fieldset disabled={busy} className="rp-janela__campos cte-transport-fields">
+              <legend>Dados para emissão</legend>
+              <label className="ui-field">
+                <span>Tomador</span>
+                <select className="ui-input" value={recipientRole} onChange={(event) => {
+                  const role = FISCAL_RECIPIENT_ROLES.find((value) => value === event.target.value);
+                  setRecipientRole(role ?? "");
+                  setStateRegistration("");
+                  issueAction.current = newClientActionId();
+                }}>
+                  <option value="">Selecione</option>
+                  {FISCAL_RECIPIENT_ROLES.map((role) => <option key={role} value={role}>{RECIPIENT_LABEL[role]}</option>)}
+                </select>
+              </label>
+              {recipientRole === "OWNER" && <label className="ui-field">
+                <span>Inscrição estadual do proprietário com CNPJ</span>
+                <input className="ui-input" value={stateRegistration} onChange={(event) => {
+                  setStateRegistration(event.target.value);
+                  issueAction.current = newClientActionId();
+                }} />
+              </label>}
+            </fieldset>
+          )}
           {problem && <div role="alert" className="pat-banner pat-banner--error">{problem.message}</div>}
           <footer className="rp-janela__rodape">
             <button type="button" className="ui-button ui-button--secondary" onClick={onClose} disabled={busy}>Voltar</button>
+            {routeUnchanged && !problem?.reload && (
+              <button type="button" className="ui-button ui-button--secondary" disabled={busy || !recipientRole}
+                onClick={() => void checkIssue()}>Conferir emissão</button>
+            )}
             {problem?.reload
               ? <button type="button" className="ui-button ui-button--primary" onClick={onReload}>Atualizar trajeto</button>
               : <button type="submit" className="ui-button ui-button--primary" disabled={busy}>

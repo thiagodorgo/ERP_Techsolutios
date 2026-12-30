@@ -74,7 +74,7 @@ function toConfirmedRoute(confirmation: StoredCteTransportRoute) {
   return { tenantId, processId, confirmationVersion: String(version), confirmedAt, origin, destination };
 }
 
-function sameMunicipality(left: CTeMunicipality, right: CTeMunicipality): boolean {
+export function sameMunicipality(left: CTeMunicipality, right: CTeMunicipality): boolean {
   return left.city === right.city && left.uf === right.uf && left.ibge === right.ibge;
 }
 
