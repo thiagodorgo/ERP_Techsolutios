@@ -58,6 +58,8 @@ export function toAuctionLotWithProcessDto(
   processRestricted: boolean,
 ) {
   return { ...toAuctionLotDto(lot),
+    close_reason: lot.closeReason ?? null,
+    closed_at: lot.closedAt?.toISOString() ?? null,
     process: process ? {
       plate: process.plate,
       vehicle_label: process.vehicleLabel,

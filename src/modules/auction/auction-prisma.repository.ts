@@ -423,8 +423,8 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     }
     // Ω5P PR-13a — EDICT-GATE sob o lock: um strike só conta com um certame REAL designado (edital registrado) p/ a
     // rodada (fecha R-omega5p-pr12-ciclo1). Ausente ⇒ 409 auction_edict_missing ANTES do INSERT do strike.
-    const edictRows = await this.client.$queryRaw<Array<{ edict_reference: string | null }>>`
-      SELECT edict_reference FROM auction_edicts
+    const edictRows = await this.client.$queryRaw<Array<{ edict_reference: string | null; event_id: string | null }>>`
+      SELECT edict_reference, event_id FROM auction_edicts
       WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid AND round_number = ${input.roundNumber}
       LIMIT 1
     `;
@@ -476,6 +476,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       occurredAt: input.occurredAt,
       actorId: input.actorId,
     });
+    if (edictRows[0].event_id) await this.closeDesertedLot(input, edictRows[0].event_id);
     // PR-12 SÓ mantém o ledger de strikes — NÃO auto-reclassifica a sucata (D-Ω5P-AUC / R-omega5p-pr12-ciclo1: a
     // reciclagem AUCTION_ELIGIBLE→DIRECT_RECYCLING destrói patrimônio de 3º ⇒ tolerância-zero; fica p/ o PR-13, gated
     // no AUCTION_EDICT >= 15 d.u. por rodada). O processo SEGUE AUCTION_ELIGIBLE mesmo com strikeCount >= maxAttempts.
@@ -1146,7 +1147,19 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     await this.appendEventTx(input.tenantId, input.processId, { custody_seq_head: desertClosed.seq, custody_hash_head: desertClosed.hash }, {
       type: "STATUS_CHANGE", payload: { from: input.expectedFrom, to: "ACTIVE_CUSTODY", reason: "deserted_after_lot" }, occurredAt: input.occurredAt, actorId: input.actorId,
     });
+    await this.closeDesertedLot(input, desertEdict?.eventId);
     return { status: "ACTIVE_CUSTODY", attempts: await this.listAttempts(input.tenantId, input.processId), edicts: await this.listEdicts(input.tenantId, input.processId) };
+  }
+
+  private async closeDesertedLot(input: RecordAttemptInput | DesertAfterLotInput, eventId: string | undefined): Promise<void> {
+    if (!eventId) return;
+    await this.client.auctionLot.updateMany({
+      where: {
+        tenant_id: input.tenantId, process_id: input.processId, event_id: eventId,
+        status: "PLANNED", withdrawn_at: null, created_at: { lte: input.occurredAt },
+      },
+      data: { status: "CANCELLED", close_reason: "DESERTED", closed_at: input.occurredAt, updated_by: input.actorId },
+    });
   }
 
 
@@ -1198,7 +1211,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     const row = await this.client.auctionLot.findFirst({
       where: { tenant_id: tenantId, event_id: eventId, withdrawn_at: null, status: "PLANNED", ...lotRef },
     });
-    return row ? mapLot(row) : undefined;
+    return row ? lotFromDb(row) : undefined;
   }
 
   // Relê o lote DEPOIS da trava do processo e o segura até o fim: uma retirada em andamento é esperada e, confirmada,
@@ -1223,7 +1236,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       where: { tenant_id: tenantId, event_id: eventId, id: lotId },
     });
     if (!row) return undefined;
-    return mapLot(row);
+    return lotFromDb(row);
   }
 
   // B-LEG-M06-04 §2.5 — withdrawLotAtomic: marca o lote WITHDRAWN (withdrawn_at+reason+by). Append-only.
@@ -1235,7 +1248,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     if (!canAccessRequiredYard(scope, locked.yard_id)) throw auctionLotNotFound();
     const lot = await this.getLotById(input.tenantId, input.eventId, input.lotId);
     if (!lot || lot.processId !== input.processId) throw auctionLotNotFound();
-    if (lot.withdrawnAt) {
+    if (lot.withdrawnAt || lot.closedAt) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_withdrawn", "This lot was already withdrawn.");
     }
     if (locked.status !== input.expectedProcessStatus) {
@@ -1265,7 +1278,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       },
     });
     await enqueueAuctionLotManualWithdrawalNotice(this.client, input);
-    return mapLot(updated);
+    return lotFromDb(updated);
   }
 
   // B-LEG-M06-04 §2.3 — getResultImportBySha256: idempotência de arquivo.
@@ -2032,30 +2045,13 @@ function lotFromDb(row: NonNullable<LotDbRow>): AuctionLotRecord {
     withdrawnAt: row.withdrawn_at ?? undefined,
     withdrawReason: row.withdraw_reason ?? undefined,
     withdrawnBy: row.withdrawn_by ?? undefined,
+    closeReason: row.close_reason === "DESERTED" ? row.close_reason : undefined,
+    closedAt: row.closed_at ?? undefined,
     createdBy: row.created_by, updatedBy: row.updated_by,
     balanceSnapshot: row.balance_snapshot?.toFixed(2) ?? null,
     balanceAsOf: row.balance_as_of != null ? (row.balance_as_of instanceof Date ? row.balance_as_of.toISOString().slice(0, 10) : String(row.balance_as_of)) : null,
     balanceAsOfSource: row.balance_as_of_source ?? null,
     createdAt: row.created_at, updatedAt: row.updated_at };
-}
-
-// B-LEG-M06-04 — mapLot from Prisma model (includes new fields)
-function mapLot(row: { id: string; tenant_id: string; event_id: string; process_id: string; classification: string | null; legacy_classification_label: string | null; status: string; lot_number?: string | null; withdrawn_at?: Date | null; withdraw_reason?: string | null; withdrawn_by?: string | null; balance_snapshot?: Prisma.Decimal | null; balance_as_of?: Date | null; balance_as_of_source?: string | null; created_by: string; updated_by: string; created_at: Date; updated_at: Date }): AuctionLotRecord {
-  return {
-    id: row.id, tenantId: row.tenant_id, eventId: row.event_id, processId: row.process_id,
-    classification: row.classification as AuctionLotRecord["classification"],
-    legacyClassificationLabel: row.legacy_classification_label,
-    status: row.status as AuctionLotRecord["status"],
-    lotNumber: row.lot_number ?? undefined,
-    withdrawnAt: row.withdrawn_at ?? undefined,
-    withdrawReason: row.withdraw_reason ?? undefined,
-    withdrawnBy: row.withdrawn_by ?? undefined,
-    balanceSnapshot: row.balance_snapshot?.toFixed(2) ?? null,
-    balanceAsOf: row.balance_as_of != null ? (row.balance_as_of instanceof Date ? row.balance_as_of.toISOString().slice(0, 10) : String(row.balance_as_of)) : null,
-    balanceAsOfSource: row.balance_as_of_source ?? null,
-    createdBy: row.created_by, updatedBy: row.updated_by,
-    createdAt: row.created_at, updatedAt: row.updated_at,
-  };
 }
 
 // Filial de outra organização (ou inexistente) responde 404 indistinguível, antes da FK composta virar erro 500.
@@ -2256,7 +2252,7 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
   list(tenantId: string, query: AuctionEventListQuery, scope?: AuctionEventReadScope) {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
       const where = { AND: [buildAuctionEventWhere(tenantId, query), auctionEventScopeWhere(scope?.events)] };
-      const lotScope = { status: "PLANNED", withdrawn_at: null, ...auctionLotScopeWhere(tenantId, scope?.processes) };
+      const lotScope = { OR: [{ status: "PLANNED" }, { close_reason: "DESERTED" }], withdrawn_at: null, ...auctionLotScopeWhere(tenantId, scope?.processes) };
       const orderBy: Prisma.AuctionEventOrderByWithRelationInput[] = query.sort === "id" ? [{ id: query.order }]
         : query.sort === "edict_on" || query.sort === "classification"
           ? [{ [query.sort]: { sort: query.order, nulls: "last" } }, { id: "asc" }]
@@ -2354,8 +2350,15 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
       if (await new PrismaAuctionRepository(tx).areDebtsSettled(tenantId, processId)) {
         throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", "Process debts are already settled.");
       }
-      const existing = await tx.auctionLot.findFirst({ where: { tenant_id: tenantId, event_id: eventId, process_id: processId, status: "PLANNED", withdrawn_at: null } });
-      if (existing) return { lot: lotFromDb(existing), created: false };
+      const existing = await tx.auctionLot.findFirst({
+        where: { tenant_id: tenantId, event_id: eventId, process_id: processId,
+          OR: [{ status: "PLANNED", withdrawn_at: null }, { closed_at: { not: null } }] },
+        orderBy: [{ status: "desc" }, { created_at: "desc" }],
+      });
+      if (existing?.status === "PLANNED") return { lot: lotFromDb(existing), created: false };
+      if (existing) {
+        throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_closed_in_event", "Process already has a closed lot in this event.");
+      }
       const other = await tx.auctionLot.findFirst({ where: { tenant_id: tenantId, process_id: processId, status: "PLANNED", withdrawn_at: null } });
       if (other) throw new AuctionError(409, "AUCTION_CONFLICT", "process_already_lotted", "Process already has an active lot.");
       requireNewAuctionLotClassification([processId], { classification, legacyLabel });
@@ -2411,7 +2414,8 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
   hasWithdrawnLotInEvent(tenantId: string, eventId: string, processId: string): Promise<boolean> {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
       const count = await tx.auctionLot.count({
-        where: { tenant_id: tenantId, event_id: eventId, process_id: processId, withdrawn_at: { not: null } },
+        where: { tenant_id: tenantId, event_id: eventId, process_id: processId,
+          OR: [{ withdrawn_at: { not: null } }, { closed_at: { not: null } }] },
       });
       return count > 0;
     });
@@ -2485,11 +2489,11 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
         const existing = await tx.auctionLot.findFirst({
           where: {
             tenant_id: tenantId, event_id: eventId, process_id: pid,
-            OR: [{ status: "PLANNED", withdrawn_at: null }, { withdrawn_at: { not: null } }],
+            OR: [{ status: "PLANNED", withdrawn_at: null }, { withdrawn_at: { not: null } }, { closed_at: { not: null } }],
           },
-          orderBy: { withdrawn_at: { sort: "asc", nulls: "first" } },
+          orderBy: [{ status: "desc" }, { withdrawn_at: { sort: "asc", nulls: "first" } }],
         });
-        if (existing && !existing.withdrawn_at) { items.push({ lot: lotFromDb(existing), created: false }); continue; }
+        if (existing && existing.status === "PLANNED" && !existing.withdrawn_at) { items.push({ lot: lotFromDb(existing), created: false }); continue; }
         if (existing) {
           throw auctionReadinessLotError([{ process_id: pid, reasons: ["lot_already_closed_in_event"] }]);
         }
@@ -2576,7 +2580,7 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
       const base: AuctionEventListQuery = { search: "", sort: "auction_on", order: "asc", offset: 0, limit: Number.MAX_SAFE_INTEGER, includeCancelled: false, today: query.today };
       const eventScope = auctionEventScopeWhere(scope.events);
-      const lotScope = { status: "PLANNED", withdrawn_at: null, ...auctionLotScopeWhere(tenantId, scope.processes) };
+      const lotScope = { OR: [{ status: "PLANNED" }, { close_reason: "DESERTED" }], withdrawn_at: null, ...auctionLotScopeWhere(tenantId, scope.processes) };
       const whereFor = (extra: Partial<AuctionEventListQuery>) => ({
         AND: [buildAuctionEventWhere(tenantId, { ...base, ...extra }), eventScope],
       });

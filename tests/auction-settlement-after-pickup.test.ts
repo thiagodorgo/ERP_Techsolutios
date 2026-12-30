@@ -42,7 +42,7 @@ async function setup() {
       tenantId, kind: "PERSON", displayName: "Pessoa Teste", documentType: "CPF", documentKey: "00000000001",
       identityConfidence: "CONFIRMED", isActive: true, documents: [], contacts: [], kinds: [],
     });
-    await pickupService.authorizePickup(actor, processId, { winner_party_id: winner.id, collector_party_id: winner.id });
+    await pickupService.authorizePickup(actor, processId, { winner_party_id: winner.id, collector_party_id: winner.id, transport: { modality: "DRIVEN" } });
     await pickupService.recordPickup(actor, processId);
   }
   let closings = 0;

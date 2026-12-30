@@ -309,7 +309,7 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     const items = await Promise.all(rows.slice(query.offset, query.offset + query.limit).map(async (event) => ({
       event,
       lotCount: (await this.visibleLots(tenantId, event.id, scope?.processes))
-        .filter((lot) => lot.status === "PLANNED" && !lot.withdrawnAt).length,
+        .filter((lot) => (lot.status === "PLANNED" || lot.closeReason === "DESERTED") && !lot.withdrawnAt).length,
     })));
     return { items, total: rows.length };
   }
@@ -358,6 +358,9 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     await this.assertTransferClear(tenantId, processId);
     const existing = this.lots.find((row) => row.tenantId === tenantId && row.eventId === eventId && row.processId === processId && row.status === "PLANNED" && !row.withdrawnAt);
     if (existing) return { lot: existing, created: false };
+    if (this.lots.some((row) => row.tenantId === tenantId && row.eventId === eventId && row.processId === processId && row.closedAt)) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_closed_in_event", "Process already has a closed lot in this event.");
+    }
     if (this.lots.some((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED" && !row.withdrawnAt)) throw new AuctionError(409, "AUCTION_CONFLICT", "process_already_lotted", "Process already has an active lot.");
     requireNewAuctionLotClassification([processId], { classification, legacyLabel });
     const now = new Date();
@@ -386,7 +389,7 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
 
   async hasWithdrawnLotInEvent(tenantId: string, eventId: string, processId: string): Promise<boolean> {
     return this.lots.some((lot) => lot.tenantId === tenantId && lot.eventId === eventId
-      && lot.processId === processId && Boolean(lot.withdrawnAt));
+      && lot.processId === processId && Boolean(lot.withdrawnAt || lot.closedAt));
   }
 
   async findActiveLotForProcess(tenantId: string, processId: string): Promise<{ eventId: string; lotId: string } | undefined> {
@@ -418,6 +421,12 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
       }
     }
     return marked;
+  }
+
+  closeDesertedLot(input: RecordAttemptInput | DesertAfterLotInput, eventId: string | undefined): void {
+    for (const lot of this.lots) {
+      if (lotMatchesDesertedResult(lot, input, eventId)) markLotDeserted(lot, input);
+    }
   }
 
   private lastLotNumber(tenantId: string, eventId: string): bigint {
@@ -465,9 +474,9 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
       const same = this.lots.find((r) => r.tenantId === tenantId && r.eventId === eventId && r.processId === pid && r.status === "PLANNED" && !r.withdrawnAt);
       if (same) { items.push({ lot: same, created: false }); continue; }
       const withdrawn = this.lots.some((r) => r.tenantId === tenantId && r.eventId === eventId
-        && r.processId === pid && Boolean(r.withdrawnAt));
+        && r.processId === pid && Boolean(r.withdrawnAt || r.closedAt));
       if (withdrawn) {
-        throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_closed_in_event", `Process ${pid} has a withdrawn lot in this event.`);
+        throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_closed_in_event", `Process ${pid} has a closed lot in this event.`);
       }
       const other = this.lots.find((r) => r.tenantId === tenantId && r.processId === pid && r.status === "PLANNED" && !r.withdrawnAt);
       if (other) throw new AuctionError(409, "AUCTION_CONFLICT", "process_already_lotted", `Process ${pid} already has an active lot.`);
@@ -555,7 +564,9 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     const eventIsVisible = (row: AuctionEventRecord) => canReadBranchResource(scope.events, row.branchId);
     const lotCounts = new Map<string, number>();
     for (const lot of await this.visibleLots(tenantId, undefined, scope.processes)) {
-      if (lot.status === "PLANNED" && !lot.withdrawnAt) lotCounts.set(lot.eventId, (lotCounts.get(lot.eventId) ?? 0) + 1);
+      if ((lot.status === "PLANNED" || lot.closeReason === "DESERTED") && !lot.withdrawnAt) {
+        lotCounts.set(lot.eventId, (lotCounts.get(lot.eventId) ?? 0) + 1);
+      }
     }
     const countLots = (id: string) => lotCounts.get(id) ?? 0;
     const countRows = (extra: Partial<AuctionEventListQuery>) =>
@@ -1104,6 +1115,22 @@ export function buildAuctionSaleClosedEventPayload(roundNumber: number): { reado
   return { event: "auction_closed", round: roundNumber, outcome: "SOLD" };
 }
 
+function lotMatchesDesertedResult(
+  lot: AuctionLotRecord, input: RecordAttemptInput | DesertAfterLotInput, eventId: string | undefined,
+): boolean {
+  return lot.tenantId === input.tenantId && lot.processId === input.processId
+    && lot.eventId === eventId
+    && lot.status === "PLANNED" && !lot.withdrawnAt && lot.createdAt <= input.occurredAt;
+}
+
+function markLotDeserted(lot: AuctionLotRecord, input: RecordAttemptInput | DesertAfterLotInput): void {
+  lot.status = "CANCELLED";
+  lot.closeReason = "DESERTED";
+  lot.closedAt = input.occurredAt;
+  lot.updatedAt = input.occurredAt;
+  lot.updatedBy = input.actorId ?? lot.updatedBy;
+}
+
 export function auctionLotNotFound(): AuctionError {
   return new AuctionError(404, "AUCTION_LOT_NOT_FOUND", "lot_not_found", "Auction lot was not found.");
 }
@@ -1503,6 +1530,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       processId: input.processId,
       event: { type: "AUCTION_CLOSED", payload: buildAuctionClosedEventPayload(attempt, maskEdictReference(edict.edictReference)), occurredAt: input.occurredAt, actorId: input.actorId },
     });
+    if (edict.eventId) this.closeDesertedLot(input, edict.eventId);
     // PR-12 SÓ mantém o ledger de strikes — NÃO auto-reclassifica a sucata (D-Ω5P-AUC / R-omega5p-pr12-ciclo1: a
     // reciclagem AUCTION_ELIGIBLE→DIRECT_RECYCLING destrói patrimônio de 3º ⇒ tolerância-zero; fica p/ o PR-13, gated
     // no AUCTION_EDICT >= 15 d.u. por rodada). O processo SEGUE AUCTION_ELIGIBLE mesmo com strikeCount >= maxAttempts.
@@ -2018,7 +2046,15 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       setFrozenAt: false,
       event: { type: "STATUS_CHANGE", payload: { from: input.expectedFrom, to: "ACTIVE_CUSTODY", reason: "deserted_after_lot" }, occurredAt: input.occurredAt, actorId: input.actorId },
     });
+    this.closeDesertedLot(input, lottedEdict?.eventId);
     return { status: "ACTIVE_CUSTODY", attempts: this.attemptsFor(input.tenantId, input.processId), edicts: this.edictsFor(input.tenantId, input.processId) };
+  }
+
+  private closeDesertedLot(input: RecordAttemptInput | DesertAfterLotInput, eventId: string | undefined): void {
+    this.eventRepository?.closeDesertedLot(input, eventId);
+    for (const lot of this.lotsById.values()) {
+      if (lotMatchesDesertedResult(lot, input, eventId)) markLotDeserted(lot, input);
+    }
   }
 
   async relotAtomic(input: RelotForResaleInput): Promise<AuctionStateSnapshot> {
@@ -2061,7 +2097,6 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (findActiveSoldRound(this.attemptsFor(input.tenantId, input.processId)) !== undefined) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_already_sold", "An effective auction sale cannot be withdrawn.");
     }
-    await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt);
     await this.impound.applyTransition({
       tenantId: input.tenantId,
       processId: input.processId,
@@ -2071,6 +2106,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       setFrozenAt: false,
       event: { type: "STATUS_CHANGE", payload: { from: input.expectedFrom, to: "ACTIVE_CUSTODY", reason: "settled_before_auction" }, occurredAt: input.occurredAt, actorId: input.actorId },
     });
+    await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt);
     // B-LEI-RETIRADA-QUITADO — a retirada à mão também marca o lote.
     const withdrawnLotIds = this.markActiveLotsWithdrawn(input.tenantId, input.processId, input.actorId, input.occurredAt);
     return { status: "ACTIVE_CUSTODY", attempts: this.attemptsFor(input.tenantId, input.processId), edicts: this.edictsFor(input.tenantId, input.processId), withdrawnLotIds };
@@ -2093,9 +2129,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     // Arremate vigente (não superado por inadimplência): o lote fica como está — espelha o repositório Prisma.
     if (findActiveSoldRound(this.attemptsFor(input.tenantId, input.processId)) !== undefined) return { withdrawn: false, lotIds: [] };
     const isAuctionSituation = process.status === "AUCTION_ELIGIBLE" || process.status === "AUCTION_PREP";
-    const lotIds = this.markActiveLotsWithdrawn(input.tenantId, input.processId, input.actorId, input.occurredAt);
     if (isAuctionSituation) {
-      await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt);
       await this.impound.applyTransition({
         tenantId: input.tenantId,
         processId: input.processId,
@@ -2105,7 +2139,9 @@ export class InMemoryAuctionRepository implements AuctionRepository {
         setFrozenAt: false,
         event: { type: "STATUS_CHANGE", payload: { from: process.status, to: "ACTIVE_CUSTODY", reason: "settled_before_auction" }, occurredAt: input.occurredAt, actorId: input.actorId },
       });
+      await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt);
     }
+    const lotIds = this.markActiveLotsWithdrawn(input.tenantId, input.processId, input.actorId, input.occurredAt);
     return { withdrawn: lotIds.length > 0, lotIds };
   }
 
@@ -2162,7 +2198,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (!lot || lot.tenantId !== input.tenantId || lot.eventId !== input.eventId || lot.processId !== input.processId) {
       throw auctionLotNotFound();
     }
-    if (lot.withdrawnAt) {
+    if (lot.withdrawnAt || lot.closedAt) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_withdrawn", "This lot was already withdrawn.");
     }
     if (process.status !== input.expectedProcessStatus) {
@@ -2335,6 +2371,8 @@ export class InMemoryAuctionRepository implements AuctionRepository {
   }
 
   async recordAuctionPickupAtomic(input: RecordAuctionPickupInput): Promise<RecordAuctionPickupResult> {
+    const { getMemoryImpoundDocumentRepositoryForTests } = await import("../impound/impound.document.service.js");
+    const documents = getMemoryImpoundDocumentRepositoryForTests();
     const deps = this.requirePickupDeps();
     const process = await this.lockedPickupProcess(input.tenantId, input.processId, input.scope);
     const existing = this.pickups.find((row) => row.tenantId === input.tenantId && row.processId === input.processId);
@@ -2358,6 +2396,14 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       recordedBy: input.actorId,
       termTemplateVersion: AUCTION_PICKUP_TERM_TEMPLATE_VERSION,
     };
+    const act = {
+      pickupId: pickup.id,
+      authorizationId: authorization.id,
+      collectorPartyId: pickup.pickedUpByPartyId,
+      roundNumber: authorization.soldRound,
+      pickedUpAt: pickup.pickedUpAt,
+    };
+    const releasePayload = documents.buildReleasePayloadAtPickup(input.tenantId, input.processId, act, authorization);
     const work = async (): Promise<RecordAuctionPickupResult> => {
       await this.impound.applyTransition({
         tenantId: input.tenantId, processId: input.processId, expectedFrom: decision.from, to: decision.to,
@@ -2366,19 +2412,8 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       });
       await deps.vacateSpots(input.tenantId, input.processId, input.actorId);
       this.pickups.push(pickup);
-      // B-LEG-M06-06 (G1) — o modo memória espelha o Prisma (createAuctionReleaseTermAtPickup na transação da
-      // retirada): registrar a retirada faz nascer a V1 do termo de liberação com o retrato do dia, ancora o
-      // ato para a impressão e grava a trilha. Sem isto a impressão devolve pickup_not_recorded em memória.
-      const { getMemoryImpoundDocumentRepositoryForTests } = await import("../impound/impound.document.service.js");
-      const documents = getMemoryImpoundDocumentRepositoryForTests();
       documents.registerProcessForTests(input.tenantId, input.processId, { yardId: process.yardId ?? null });
-      await documents.createAuctionReleaseTermAtPickup(input.tenantId, input.processId, input.actorId, {
-        pickupId: pickup.id,
-        authorizationId: authorization.id,
-        collectorPartyId: pickup.pickedUpByPartyId,
-        roundNumber: authorization.soldRound,
-        pickedUpAt: pickup.pickedUpAt,
-      });
+      documents.createAuctionReleaseTermAtPickup(input.tenantId, input.processId, input.actorId, act, releasePayload);
       return { pickup, created: true };
     };
     if (exceptionReason === null) return work();

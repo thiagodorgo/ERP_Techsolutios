@@ -624,6 +624,8 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   color: var(--color-status-info);
 }
 
+.ui-alert__action { flex: 0 0 auto; align-self: center; margin-inline-start: auto; }
+
 .ui-overlay {
   position: fixed;
   inset: 0;
@@ -9771,15 +9773,61 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 
 /* Painel analítico (aparência B) */
 .leiloes-bi { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-12); margin-bottom: var(--space-16); }
-.leiloes-bi__card { padding: var(--space-16); border: 1px solid var(--border-subtle); border-radius: var(--radius-8); background: var(--surface-panel); }
 .leiloes-bi--agenda { margin-top: var(--space-16); }
+.leiloes-bi__card { padding: var(--space-16); border: 1px solid var(--border-subtle); border-radius: var(--radius-8); background: var(--surface-panel); }
 .leiloes-bi__tit { margin: 0 0 var(--space-12); font-size: var(--text-sm); font-weight: 800; color: var(--text-primary); }
 .leiloes-bi__vazio { margin: 0; font-size: var(--text-xs); color: var(--text-muted); }
 .leiloes-bi__nota { margin: var(--space-8) 0 0; font-size: var(--text-xs); color: var(--text-muted); }
-@media (max-width: 1100px) { .leiloes-bi { grid-template-columns: 1fr; } }
-@media (min-width: 850px) and (max-width: 1100px) {
-  .leiloes-bi--graficos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.leiloes-data-relativa { margin-left: var(--space-6); color: var(--text-secondary); font-size: var(--text-xs); }
+.leiloes-event-dates .pat-ab-detail-val { overflow-wrap: normal; }
+.leiloes-event-name { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.leiloes-page > [data-aviso-desenho-unico] { margin-block-end: var(--space-12); }
+.leiloes-retirada-curta { display: none; }
+@media (max-width: 1100px) {
+  .leiloes-bi { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .leiloes-bi__card--funil { grid-column: 1 / -1; }
+  .leiloes-event-table {
+    container-type: inline-size;
+    --leiloes-col-data: 98px;
+    --leiloes-col-classe: 105px;
+    --leiloes-col-situacao: 165px;
+    --leiloes-col-filial: 0px;
+    --leiloes-col-total: 54px;
+    --leiloes-col-detalhe: 30px;
+  }
+  @container (min-width: 602px) {
+    /* Evita dividir a largura livre do nome com a posição oculta da Filial no colspan do detalhe. */
+    .leiloes-event-table > .pat-ab-table > colgroup > col:nth-child(2) { width: 20%; }
+  }
+  .leiloes-event-table > .pat-ab-table > thead > tr > th,
+  .leiloes-event-table > .pat-ab-table > tbody > .pat-ab-row > td { padding-inline: var(--space-8); }
+  .leiloes-event-table > .pat-ab-table > thead > tr > th:is(:first-child, :nth-child(7)),
+  .leiloes-event-table > .pat-ab-table > tbody > .pat-ab-row > td:is(:first-child, :nth-child(7)) { padding-inline: var(--space-4); }
+  .leiloes-event-table > .pat-ab-table > thead > tr > th:nth-child(3) .dense-sort-btn svg { display: none; }
+  .leiloes-data-relativa,
+  .leiloes-event-table > .pat-ab-table > colgroup > col:nth-child(6),
+  .leiloes-event-table > .pat-ab-table > thead > tr > th:nth-child(6),
+  .leiloes-event-table > .pat-ab-table > tbody > .pat-ab-row > td:nth-child(6) { display: none; }
+  .leiloes-event-detail > .pat-ab-detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .leiloes-event-history { grid-column: 1 / -1; }
+  .leiloes-event-dates .pat-ab-detail-field { flex-wrap: wrap; }
+  .leiloes-retirada-completa { display: none; }
+  .leiloes-retirada-curta { display: inline; }
+}
+@media (max-width: 780px) { .leiloes-bi { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 880px) and (max-width: 1100px) {
+  .leiloes-page > .pat-kpi-row--5:not(.leiloes-retirados-blocos) {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: var(--space-8);
+  }
+  .leiloes-page > .pat-kpi-row--5:not(.leiloes-retirados-blocos) .pat-kpi { padding: var(--space-10); }
+  .leiloes-page > .pat-kpi-row--5:not(.leiloes-retirados-blocos) .pat-kpi__head {
+    min-height: calc(var(--space-32) * 2);
+    align-content: start;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+  }
+  .leiloes-page > .pat-kpi-row--5:not(.leiloes-retirados-blocos) .pat-kpi__tag { max-width: 100%; white-space: normal; }
 }
 
 /* Agenda (aparência C) */
@@ -9819,8 +9867,16 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .leiloes-retirados-nota { margin: 0; padding: var(--space-8) var(--space-16) var(--space-12); font-size: var(--text-xs); color: var(--text-muted); }
 .leiloes-filtro-card { margin-bottom: var(--space-12); padding: var(--space-12) var(--space-16); border: 1px solid var(--border-subtle); border-radius: var(--radius-8); background: var(--surface-panel-muted); }
 .leiloes-form { display: grid; gap: var(--space-12); }
-.leiloes-form__cols { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-12); }
-@media (max-width: 560px) { .leiloes-form__cols { grid-template-columns: 1fr; } }
+.ui-modal--lg:has(> .ui-modal__body > .leiloes-cadastro-janela) { width: min(860px, 96vw); }
+.leiloes-form__grade-janela { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-16); align-items: start; }
+.leiloes-form__campo-largo { grid-column: span 2; }
+.leiloes-cancelamento__resumo { margin: 0; display: grid; gap: var(--space-4); overflow-wrap: anywhere; }
+.leiloes-cancelamento__resumo dt { color: var(--text-secondary); font-size: var(--text-xs); }
+.leiloes-cancelamento__resumo dd { margin: 0 0 var(--space-8); font-size: var(--text-sm); }
+@media (max-width: 620px) {
+  .leiloes-form__grade-janela { grid-template-columns: minmax(0, 1fr); }
+  .leiloes-form__campo-largo { grid-column: auto; }
+}
 .leiloes-form__footer { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-4); }
 .leiloes-form__erro { margin: 0; padding: var(--space-8) var(--space-12); border-radius: var(--radius-8); font-size: var(--text-sm); color: var(--color-status-danger); background: color-mix(in srgb, var(--color-status-danger) 10%, var(--surface-panel)); border: 1px solid color-mix(in srgb, var(--color-status-danger) 30%, var(--border-subtle)); }
 .leiloes-form__aviso { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
@@ -9841,13 +9897,6 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 
 /* B-LEG-M06-LOTE-ENVIO (F6) — quadro e janelas "Envio ao leiloeiro" (detalhe do leilão). Só tokens. */
 .leiloes-envio__tabela { overflow-x: auto; container-type: inline-size; }
-.leiloes-lista__situacao { display: flex; align-items: center; gap: var(--space-8); font-size: var(--text-xs); color: var(--text-secondary); }
-.leiloes-lista__situacao select { padding: var(--space-4) var(--space-8); border: 1px solid var(--border-subtle); border-radius: var(--radius-8); background: var(--surface-panel); color: var(--text-primary); font: inherit; }
-.leiloes-lista__data-relativa { margin-inline-start: var(--space-6); color: var(--text-secondary); font-size: var(--text-xs); }
-.leiloes-lista__nome { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.2; white-space: normal; }
-@media (max-width: 1100px) {
-  .leiloes-lista__data-relativa { display: none; }
-}
 .leiloes-envio__tabela .pat-ab-table { min-width: 490px; }
 .leiloes-envio__tabela :is(th, td) { padding-inline: var(--space-8); }
 .leiloes-envio__tabela .pat-ab-table th { letter-spacing: normal; }
@@ -9898,9 +9947,10 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 @media (max-width: 640px) {
   .leiloes-envio-janela .leiloes-envio-janela__previa { grid-template-columns: 1fr; }
 }
+.leiloes-envio-janela .leiloes-envio__quadro { align-self: stretch; overflow-wrap: anywhere; }
 .leiloes-envio-janela .leiloes-form__footer .pat-btn { min-height: 44px; }
 .leiloes-envio__resumo { display: grid; gap: var(--space-8); margin: 0; }
-.leiloes-envio__resumo > div { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: var(--space-8); font-size: var(--text-sm); }
+.leiloes-envio__resumo > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: var(--space-8); font-size: var(--text-sm); }
 .leiloes-envio__resumo dt { color: var(--text-secondary); }
 .leiloes-envio__resumo dd { margin: 0; font-weight: 700; color: var(--text-primary); overflow-wrap: anywhere; }
 .leiloes-envio__quadro { display: grid; gap: var(--space-8); padding: var(--space-12) var(--space-16); border: 1px solid var(--border-subtle); border-radius: var(--radius-8); background: var(--surface-panel-muted); font-size: var(--text-sm); color: var(--text-secondary); }

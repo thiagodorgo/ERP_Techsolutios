@@ -11,7 +11,7 @@ import { PrismaPresentationRepository } from "./impound.presentation-prisma.repo
 import { toPresentationActs } from "./impound.presentation.dto.js";
 import { entryCorrectedNotice } from "./impound-billing-entry.js";
 import { snapshotExitInspection, type ImpoundDocumentRepository } from "./impound.document.repository.js";
-import { buildAuctionCommitmentSnapshot, buildAuctionReleaseSnapshot } from "./impound.document-auction-term.js";
+import { buildAuctionCommitmentSnapshot, buildAuctionReleaseSnapshot, readAuctionReleaseAuthorization } from "./impound.document-auction-term.js";
 import { AUCTION_RELEASE_TERM_TITLE, ImpoundDocumentError, assertSafeDocumentPayload } from "./impound.document.types.js";
 import type {
   AuctionCommitmentIssuance,
@@ -417,8 +417,6 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
       select: { transport_snapshot: true, party_snapshot: true },
     });
     // O retirante e o transporte saem do retrato CONGELADO da autorização (o papel reimprime o ato, T-B02).
-    const collector = readPartySnapshotSlot(authorization?.party_snapshot, "collector");
-    const transport = (authorization?.transport_snapshot ?? {}) as Record<string, unknown>;
     const [vehicleType, uop, auctioneerName, ownerDocument] = await Promise.all([
       process.vehicle_type_id ? this.client.vehicleType.findFirst({ where: { tenant_id: tenantId, id: process.vehicle_type_id }, select: { name: true } }) : null,
       process.uop_id ? this.client.branch.findFirst({ where: { tenant_id: tenantId, id: process.uop_id }, select: { name: true } }) : null,
@@ -428,13 +426,7 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
     return buildAuctionReleaseSnapshot({
       issuer,
       auctioneerName,
-      retriever: {
-        name: jsonStr(collector?.displayName),
-        document: jsonStr(collector?.documentKey),
-        foreign: collector?.documentType === "FOREIGN",
-        phone: firstContactPhone(collector),
-      },
-      transport: { modality: jsonStr(transport.modality), plate: jsonStr(transport.plate), carrierName: jsonStr(transport.carrierName) },
+      ...readAuctionReleaseAuthorization(authorization?.party_snapshot, authorization?.transport_snapshot),
       vehicle: {
         enteredAt: process.entered_at,
         origin: uop?.name ?? null,
@@ -832,36 +824,6 @@ function mapPrint(record: {
 }
 
 // ── B-LEG-M06-06 (06b · retrato) — auxiliares PUROS da resolução Prisma ──
-/** String não vazia de um valor JSON desconhecido; o resto vira ausência legítima (null). */
-function jsonStr(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const text = value.trim();
-  return text === "" ? null : text;
-}
-
-/** Slot (winner/collector) do party_snapshot CONGELADO da autorização de retirada; nunca o cadastro vivo. */
-function readPartySnapshotSlot(
-  partySnapshot: unknown,
-  slot: "winner" | "collector",
-): { displayName?: unknown; documentType?: unknown; documentKey?: unknown; contacts?: unknown } | null {
-  if (partySnapshot === null || typeof partySnapshot !== "object" || Array.isArray(partySnapshot)) return null;
-  const value = (partySnapshot as Record<string, unknown>)[slot];
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-  return value as { displayName?: unknown; documentType?: unknown; documentKey?: unknown; contacts?: unknown };
-}
-
-/** Primeiro telefone vigente do retrato congelado da pessoa (contacts já filtrado por isCurrent no ato). */
-function firstContactPhone(collector: { contacts?: unknown } | null): string | null {
-  const contacts = collector?.contacts;
-  if (!Array.isArray(contacts)) return null;
-  for (const contact of contacts) {
-    if (contact === null || typeof contact !== "object") continue;
-    const phone = jsonStr((contact as Record<string, unknown>).phone);
-    if (phone !== null) return phone;
-  }
-  return null;
-}
-
 /** Endereço do timbre no formato do molde antigo: `logradouro, número - bairro - cidade - UF`, sem parte vazia. */
 function joinTermAddress(street: string | null, number: string | null, district: string | null, city: string | null, state: string | null): string | null {
   const first = [street, number].map((part) => part?.trim() ?? "").filter((part) => part !== "").join(", ");

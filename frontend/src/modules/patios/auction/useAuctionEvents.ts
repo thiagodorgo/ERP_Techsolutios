@@ -87,7 +87,6 @@ export function useAuctionEvents(filters: AuctionEventFilters, funnel: FunnelQue
   const [loading, setLoading] = useState(false);
   const [stale, setStale] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
-
   const currentRead = useRef<AbortController | undefined>(undefined);
   const committedReload = useRef<UseAuctionEventsResult["refresh"] | undefined>(undefined);
 

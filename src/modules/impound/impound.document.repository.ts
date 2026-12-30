@@ -36,6 +36,7 @@ import {
   buildAuctionReleaseSnapshot,
   MEMORY_DEFAULT_COMMITMENT_DAY,
   MEMORY_DEFAULT_RELEASE_DAY,
+  readAuctionReleaseAuthorization,
 } from "./impound.document-auction-term.js";
 
 export interface ImpoundDocumentRepository {
@@ -488,17 +489,27 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     this.registerAuctionReleaseActForTests(tenantId, processId, act);
   }
 
-  // B-LEG-M06-06 (G1) — espelho em memória do createAuctionReleaseTermAtPickup do Prisma: o registro da
-  // retirada cria a V1 do termo de liberação com o retrato do dia (issuedAt = instante do ato), ancora o ato
-  // para a impressão e grava a trilha de ato com ids opacos. O modo memória é o padrão de desenvolvimento:
-  // sem este passo a retirada devolve created=true e a impressão morre em pickup_not_recorded.
-  async createAuctionReleaseTermAtPickup(tenantId: string, processId: string, actorId: string, act: AuctionReleaseAct): Promise<void> {
+  buildReleasePayloadAtPickup(
+    tenantId: string,
+    processId: string,
+    act: AuctionReleaseAct,
+    authorization: { readonly partySnapshot: unknown; readonly transport: unknown },
+  ): DocumentPayload {
     const day = this.auctionTermDayData.get(`${tenantId}:${processId}`)?.release ?? MEMORY_DEFAULT_RELEASE_DAY;
-    const payload = assertSafeDocumentPayload({
+    return assertSafeDocumentPayload({
       roundNumber: act.roundNumber,
       sourceAct: { kind: "AUCTION_PICKUP", id: act.pickupId },
-      snapshot: buildAuctionReleaseSnapshot(day, act.pickedUpAt),
+      snapshot: buildAuctionReleaseSnapshot({
+        ...day,
+        ...readAuctionReleaseAuthorization(authorization.partySnapshot, authorization.transport),
+      }, act.pickedUpAt),
     });
+  }
+
+  // Recebe o retrato validado antes da transição de custódia.
+  createAuctionReleaseTermAtPickup(
+    tenantId: string, processId: string, actorId: string, act: AuctionReleaseAct, payload: DocumentPayload,
+  ): void {
     const row: ImpoundProcessDocument = {
       id: randomUUID(), tenantId, documentId: randomUUID(), processId,
       documentType: "AUCTION_RELEASE_TERM", title: AUCTION_RELEASE_TERM_TITLE, version: 1, reason: undefined,

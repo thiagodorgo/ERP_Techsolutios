@@ -8,7 +8,7 @@ import test from "node:test";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
-import { getMemoryAuctionRepositoryForTests, resetAuctionRuntimeForTests } from "../src/modules/auction/auction.service.js";
+import { getMemoryAuctionEventRepositoryForTests, getMemoryAuctionRepositoryForTests, resetAuctionRuntimeForTests } from "../src/modules/auction/auction.service.js";
 import { createMemoryChargeService, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
 import { resetNotificationRuntimeForTests } from "../src/modules/impound/impound.notifications.service.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
@@ -99,16 +99,25 @@ async function seedEligible() {
   return { tenantId, processId: opened.id, impound, auction, base };
 }
 
-async function seedLotted(roundNumber = 1) {
+async function seedLotted(roundNumber = 1, linkEvent = false) {
   const ctx = await seedEligible();
   const { tenantId, processId, impound, auction, base } = ctx;
   const prepTime = new Date("2026-01-01T12:00:00.000Z");
-  await auction.registerEdictAtomic({ ...base, roundNumber, classification: "CONSERVED", edictReference: `EDITAL-${roundNumber}`, publishedAt: new Date("2026-01-02T12:00:00.000Z"), businessDays: 15, occurredAt: prepTime });
+  const events = getMemoryAuctionEventRepositoryForTests();
+  const actorId = randomUUID();
+  const eventFields = {
+    name: "Leilão de teste", branchId: null, auctionOn: prepTime, edictOn: prepTime,
+    classification: "CONSERVED" as const, legacyClassificationLabel: null,
+  };
+  const first = linkEvent ? await events.create(tenantId, actorId, randomUUID(), eventFields) : undefined;
+  const eventId = first?.event.id;
+  const lot = eventId ? (await events.addLot(tenantId, eventId, processId, actorId, "CONSERVED", null)).lot : undefined;
+  await auction.registerEdictAtomic({ ...base, roundNumber, eventId, classification: "CONSERVED", edictReference: `EDITAL-${roundNumber}`, publishedAt: new Date("2026-01-02T12:00:00.000Z"), businessDays: 15, occurredAt: prepTime });
   await auction.setAppraisalAtomic({ ...base, roundNumber, appraisalAmount: "10000.00", minBidAmount: "5000.00" });
   await auction.prepareAuctionAtomic({ ...base, expectedFrom: "AUCTION_ELIGIBLE", roundNumber, occurredAt: prepTime });
   await auction.lotAuctionAtomic({ ...base, expectedFrom: "AUCTION_PREP", roundNumber, occurredAt: prepTime });
   const state = await auction.getState(tenantId, processId);
-  return { tenantId, processId, impound, auction, base, custodySeq: state?.custodySeqHead ?? -1 };
+  return { tenantId, processId, impound, auction, base, custodySeq: state?.custodySeqHead ?? -1, events, eventFields, actorId, lot };
 }
 
 const pathFor = (processId: string) => `/api/v1/impound-processes/${processId}/auction/deserted`;
@@ -132,6 +141,95 @@ test("LD1/LD2 · leilão sem lance depois do lote grava DESERTED, retorna ao pá
       JSON.stringify(response.body),
     );
   });
+});
+
+test("T-LOTE-DESERTO · o resultado sem lance encerra o lote do evento", async () => {
+  const ctx = await seedLotted(1, true);
+  const initialLot = ctx.lot;
+  assert.ok(initialLot);
+  await withApp(async (baseUrl) => {
+    const response = await call(baseUrl, pathFor(ctx.processId), ctx.tenantId, {
+      round_number: 1, custody_seq: ctx.custodySeq,
+    });
+    assert.equal(response.status, 200);
+  });
+  const lot = await ctx.auction.getLotById(ctx.tenantId, initialLot.eventId, initialLot.id);
+  assert.equal(lot?.status, "CANCELLED");
+  assert.equal(lot.closeReason, "DESERTED");
+  assert.ok(lot.closedAt instanceof Date);
+  assert.equal(await ctx.auction.findActiveLotInEvent(ctx.tenantId, initialLot.eventId, { lotId: initialLot.id }), undefined);
+  await assert.rejects(
+    () => ctx.events.addLot(ctx.tenantId, initialLot.eventId, ctx.processId, ctx.actorId, "CONSERVED", null),
+    (error: unknown) => (error as { reason?: string }).reason === "lot_already_closed_in_event",
+  );
+  const { event } = await ctx.events.create(ctx.tenantId, ctx.actorId, randomUUID(), ctx.eventFields);
+  const added = await ctx.events.addLot(ctx.tenantId, event.id, ctx.processId, ctx.actorId, "CONSERVED", null);
+  assert.equal(added.created, true);
+});
+
+test("J1-EDITAL-SEM-EVENTO · deserto preserva o lote de outro evento", async () => {
+  const ctx = await seedLotted();
+  const { event } = await ctx.events.create(ctx.tenantId, ctx.actorId, randomUUID(), {
+    ...ctx.eventFields, auctionOn: new Date("2027-01-15T12:00:00.000Z"),
+  });
+  const { lot } = await ctx.events.addLot(ctx.tenantId, event.id, ctx.processId, ctx.actorId, "CONSERVED", null);
+  await withApp(async (baseUrl) => {
+    const response = await call(baseUrl, pathFor(ctx.processId), ctx.tenantId, {
+      round_number: 1, custody_seq: ctx.custodySeq,
+    });
+    assert.equal(response.status, 200);
+  });
+  const persisted = await ctx.auction.getLotById(ctx.tenantId, event.id, lot.id);
+  assert.equal(persisted?.status, "PLANNED");
+  assert.equal(persisted.closeReason, undefined);
+  assert.equal((await ctx.auction.findActiveLotInEvent(ctx.tenantId, event.id, { lotId: lot.id }))?.id, lot.id);
+  const repeated = await ctx.events.addLot(ctx.tenantId, event.id, ctx.processId, ctx.actorId, "CONSERVED", null);
+  assert.equal(repeated.lot.id, lot.id);
+  assert.equal(repeated.created, false);
+});
+
+test("T-LOTE-DESERTO-ANTES · fecha o lote vinculado ao edital quando o processo ainda está elegível", async () => {
+  const ctx = await seedEligible();
+  const events = getMemoryAuctionEventRepositoryForTests();
+  const actorId = randomUUID();
+  const { event } = await events.create(ctx.tenantId, actorId, randomUUID(), {
+    name: "Leilão de teste", branchId: null, auctionOn: new Date("2026-01-10"), edictOn: new Date("2026-01-02"),
+    classification: "CONSERVED", legacyClassificationLabel: null,
+  });
+  const { lot } = await events.addLot(ctx.tenantId, event.id, ctx.processId, actorId, "CONSERVED", null);
+  await ctx.auction.registerEdictAtomic({ ...ctx.base, actorId, eventId: event.id, roundNumber: 1,
+    classification: "CONSERVED", edictReference: "EDITAL-1", publishedAt: new Date("2026-01-02"), businessDays: 15, occurredAt: lot.createdAt });
+  const result = await ctx.auction.recordAttemptAtomic({
+    ...ctx.base, actorId, roundNumber: 1, expectedFrom: "AUCTION_ELIGIBLE", occurredAt: lot.createdAt,
+  });
+  assert.equal(result.attempt.outcome, "DESERTED");
+  assert.equal((await ctx.auction.getLotById(ctx.tenantId, event.id, lot.id))?.closeReason, "DESERTED");
+  assert.equal(await events.hasActiveLot(ctx.tenantId, ctx.processId), false);
+});
+
+test("T-RETIRADA-MEMORIA · se a transição recusa, a suspensão e o lote continuam abertos", async (t) => {
+  const ctx = await seedEligible();
+  const startedAt = new Date("2026-01-02T12:00:00.000Z");
+  const occurredAt = new Date("2026-01-03T12:00:00.000Z");
+  const events = getMemoryAuctionEventRepositoryForTests();
+  const actorId = randomUUID();
+  const { event } = await events.create(ctx.tenantId, actorId, randomUUID(), {
+    name: "Leilão de teste", branchId: null, auctionOn: occurredAt, edictOn: startedAt,
+    classification: "CONSERVED", legacyClassificationLabel: null,
+  });
+  await events.addLot(ctx.tenantId, event.id, ctx.processId, actorId, "CONSERVED", null);
+  await ctx.impound.openDailySuspension(ctx.tenantId, ctx.processId, startedAt, "AUCTION");
+  const refusal = new Error("transition refused by custody");
+  t.mock.method(ctx.impound, "applyTransition", async () => { throw refusal; });
+  await assert.rejects(() => ctx.auction.withdrawSettledAtomic({
+    ...ctx.base, expectedFrom: "AUCTION_ELIGIBLE", occurredAt,
+  }), refusal);
+  await assert.rejects(() => ctx.auction.withdrawAfterFullSettlementAtomic({
+    ...ctx.base, occurredAt,
+  }), refusal);
+  const [suspension] = await ctx.impound.listDailySuspensions(ctx.tenantId, ctx.processId);
+  assert.equal(suspension?.to, undefined);
+  assert.equal(await events.hasActiveLot(ctx.tenantId, ctx.processId), true);
 });
 
 test("LD5/LD6 · recusa rodada diferente, resultado existente e leitura ausente/inválida/velha", async () => {
