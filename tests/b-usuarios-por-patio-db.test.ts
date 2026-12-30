@@ -975,8 +975,8 @@ if (!connectionString) {
 
     await t.test("dois administradores se reduzindo ao mesmo tempo: um passa, o outro recebe last_org_wide_admin", async () => {
       const { tenantId, patio } = await preparar("corrida-admins-t15");
-      const a = await administradorDe(h!, tenantId);
-      const b = await administradorDe(h!, tenantId);
+      const a = await administradorDe(h!, tenantId, { senhaPropria: true });
+      const b = await administradorDe(h!, tenantId, { senhaPropria: true });
       let pedidos: Promise<Resposta>[] = [];
       // As linhas das duas pessoas presas: os dois pedidos já estão dentro da transação quando a barreira solta.
       await admin.$transaction(async (tx: any) => {
@@ -991,8 +991,8 @@ if (!connectionString) {
 
     await t.test("dois administradores: o primeiro se reduz, o segundo (agora o único) não", async () => {
       const { tenantId, patio } = await preparar("dois-admins-t15");
-      const a = await administradorDe(h!, tenantId);
-      const b = await administradorDe(h!, tenantId);
+      const a = await administradorDe(h!, tenantId, { senhaPropria: true });
+      const b = await administradorDe(h!, tenantId, { senhaPropria: true });
       assert.equal((await reduzir(a, a.userId, patio)).status, 200, "o primeiro reduz; o outro ainda administra a empresa inteira");
       const resposta = await reduzir(b, b.userId, patio);
       assert.deepEqual([resposta.status, motivo(resposta)], [409, "last_org_wide_admin"], resposta.texto);

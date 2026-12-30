@@ -264,15 +264,7 @@ for (const example of [
   });
 }
 
-test("P-GRUPO-COBERTURA-CONVITE-PENDENTE: só a conta que concluiu o convite cobre a saída", async () => {
-  const fixture = await joinedScenario();
-  const { origin, entrant, group } = fixture;
-  const grant = await makeGrant(origin, entrant, "tenant_admin");
-  const pair = { tenant_id: entrant.tenantId, user_id: entrant.userId };
-  await h.admin.localAuthCredential.update({
-    where: { tenant_id_user_id: pair },
-    data: { must_change_password: true },
-  });
+async function invitationDelivery() {
   const [{ AccountSecurityService }, { PrismaAccountSecurityRepository }, { getAccountSecurityRootSecret }] = await Promise.all([
     import("../src/modules/auth/services/account-security.service.js"),
     import("../src/modules/auth/repositories/account-security.repository.js"),
@@ -288,22 +280,153 @@ test("P-GRUPO-COBERTURA-CONVITE-PENDENTE: só a conta que concluiu o convite cob
     },
     getAccountSecurityRootSecret(),
   );
-  await security.issueInvitation(entrant.tenantId, entrant.userId, entrant.userId);
-  assert.ok(invitation);
+  return {
+    async issue(tenantId: string, userId: string) {
+      invitation = undefined;
+      await security.issueInvitation(tenantId, userId, userId);
+      assert.ok(invitation);
+      return invitation;
+    },
+    accept: (token: string) => security.acceptInvitation(token, "SenhaDefinitiva!2027"),
+  };
+}
 
+const futureLock = new Date("2100-01-01T00:00:00Z");
+const expiredLock = new Date("2024-01-01T00:00:00Z");
+
+async function lockSecondFactor(pair: { tenant_id: string; user_id: string }) {
+  return h.admin.mfaEnrollment.create({
+    data: {
+      ...pair, status: "active", verified_at: new Date(),
+      encrypted_secret: "fixture", secret_iv: "fixture", secret_auth_tag: "fixture",
+      locked_until: futureLock,
+    },
+  });
+}
+
+test("P-GRUPO-COBERTURA-CONVITE-PENDENTE · saída exige senha própria desbloqueada", async () => {
+  const fixture = await joinedScenario();
+  const { origin, entrant, group } = fixture;
+  const grant = await makeGrant(origin, entrant, "tenant_admin");
+  const pair = { tenant_id: entrant.tenantId, user_id: entrant.userId };
+  const credential = { tenant_id_user_id: pair };
+  await h.admin.localAuthCredential.update({
+    where: credential,
+    data: { must_change_password: true },
+  });
+  const invitation = await invitationDelivery();
+  await invitation.issue(entrant.tenantId, entrant.userId);
   const tenants = [origin.tenantId, entrant.tenantId];
-  const membershipsBefore = await snapshotOpening(group.id, tenants);
-  const refusal = await putMembers(fixture, [entrant.tenantId]);
-  assert.equal(refusal.status, 409, JSON.stringify(refusal.body.error));
-  assert.equal(refusal.body.error.reason, "member_without_own_admin");
-  assert.deepEqual(await snapshotOpening(group.id, tenants), membershipsBefore);
-  await assertGrantState(entrant.tenantId, grant.userId, true);
 
-  await security.acceptInvitation(invitation, "SenhaDefinitiva!2027");
+  async function assertRefusalPreservesCoverage() {
+    const membershipsBefore = await snapshotOpening(group.id, tenants);
+    const accountsBefore = await tenantSnapshot(entrant.tenantId);
+    const refusal = await putMembers(fixture, [entrant.tenantId]);
+    assert.equal(refusal.status, 409, JSON.stringify(refusal.body.error));
+    assert.equal(refusal.body.error.reason, "member_without_own_admin");
+    assert.deepEqual(await snapshotOpening(group.id, tenants), membershipsBefore);
+    assert.deepEqual(await tenantSnapshot(entrant.tenantId), accountsBefore);
+    await assertGrantState(entrant.tenantId, grant.userId, true);
+  }
+
+  await assertRefusalPreservesCoverage();
+  const revoked = await h.admin.userInvitation.updateMany({
+    where: { ...pair, used_at: null, revoked_at: null },
+    data: { revoked_at: new Date() },
+  });
+  assert.equal(revoked.count, 1);
+  await assertRefusalPreservesCoverage();
+
+  await invitation.accept(await invitation.issue(entrant.tenantId, entrant.userId));
+  await h.admin.localAuthCredential.update({
+    where: credential, data: { locked_until: futureLock },
+  });
+  await assertRefusalPreservesCoverage();
+  await h.admin.localAuthCredential.update({
+    where: credential, data: { locked_until: expiredLock },
+  });
+  const enrollment = await lockSecondFactor(pair);
+  await assertRefusalPreservesCoverage();
+  await h.admin.mfaEnrollment.update({
+    where: { id: enrollment.id }, data: { locked_until: expiredLock },
+  });
   const allowed = await putMembers(fixture, [entrant.tenantId]);
   assert.equal(allowed.status, 200, JSON.stringify(allowed.body.error));
   await assertGrantState(entrant.tenantId, grant.userId, false);
 });
+
+for (const operation of ["inativar", "trocar perfil", "reduzir alcance"] as const) {
+  test("P-GRUPO-COBERTURA-CONVITE-PENDENTE · " + operation + " exige substituto utilizável", async () => {
+    const target = await novaOrganizacao(h, "cobertura-edicao", { roleKey: "tenant_admin" });
+    const tenantId = target.tenantId;
+    await h.admin.tenant.update({ where: { id: tenantId }, data: { modules: [...TODOS_OS_MODULOS] } });
+    const actor = await administradorDe(h, tenantId);
+    await h.admin.userAccessScope.create({
+      data: {
+        tenant_id: tenantId, user_id: actor.userId, scope_type: "ORGANIZATION",
+        created_by: actor.userId, updated_by: actor.userId,
+      },
+    });
+    const substitute = await novoUsuario(h, tenantId, "substituto", "tenant_admin");
+    const pair = { tenant_id: tenantId, user_id: substitute.userId };
+    const credential = { tenant_id_user_id: pair };
+    await h.admin.localAuthCredential.update({ where: credential, data: { must_change_password: true } });
+    const invitation = await invitationDelivery();
+    await invitation.issue(tenantId, substitute.userId);
+    const revoked = await h.admin.userInvitation.updateMany({
+      where: { ...pair, used_at: null, revoked_at: null }, data: { revoked_at: new Date() },
+    });
+    assert.equal(revoked.count, 1);
+
+    const targetPath = "/api/v1/users/" + target.userId;
+    const yard = operation === "reduzir alcance" ? await yardForCoverage(tenantId) : null;
+    const change = () => yard
+      ? call(h, targetPath + "/access-scope", {
+        method: "PUT", body: { scopes: [{ scope_type: "YARD", resource_id: yard.id }] }, headers: actor.headers,
+      })
+      : call(h, targetPath, {
+        method: "PATCH",
+        body: operation === "inativar" ? { status: "inactive" } : { roles: ["operator"] },
+        headers: actor.headers,
+      });
+
+    async function assertRefusalPreservesAccount() {
+      const before = await tenantSnapshot(tenantId);
+      const refusal = await change();
+      assert.equal(refusal.status, 409, JSON.stringify(refusal.body.error));
+      assert.equal(refusal.body.error.reason, "last_org_wide_admin");
+      assert.deepEqual(await tenantSnapshot(tenantId), before);
+    }
+
+    await assertRefusalPreservesAccount();
+    await invitation.accept(await invitation.issue(tenantId, substitute.userId));
+    await h.admin.localAuthCredential.update({ where: credential, data: { locked_until: futureLock } });
+    await assertRefusalPreservesAccount();
+    await h.admin.localAuthCredential.update({ where: credential, data: { locked_until: expiredLock } });
+    const enrollment = await lockSecondFactor(pair);
+    await assertRefusalPreservesAccount();
+    await h.admin.mfaEnrollment.update({ where: { id: enrollment.id }, data: { locked_until: expiredLock } });
+
+    const allowed = await change();
+    assert.equal(allowed.status, 200, JSON.stringify(allowed.body.error));
+    const after = await tenantSnapshot(tenantId);
+    if (operation === "inativar") {
+      assert.equal(after.users.find(({ id }) => id === target.userId)?.status, "inactive");
+    } else if (yard) {
+      assert.equal(after.scopes.find(({ user_id }) => user_id === target.userId)?.yard_id, yard.id);
+    } else {
+      const assigned = after.assignments.filter(({ user_id }) => user_id === target.userId);
+      assert.equal(assigned.length, 1);
+      const role = await h.admin.role.findUniqueOrThrow({ where: { id: assigned[0]!.role_id } });
+      assert.equal(role.key, "operator");
+    }
+  });
+}
+
+async function yardForCoverage(tenantId: string) {
+  const branchId = await insertFilialSql(h.admin, tenantId);
+  return h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "Pátio", address: "Rua Um" } });
+}
 
 test("T-8A · saída da origem da marca recusa e grupo vazio com cobertura própria passa", async () => {
   const fixture = await joinedScenario(true);
@@ -412,9 +535,9 @@ test("T-8A · falha da trilha de queda desfaz vínculo, conta, sessões e trilha
 test("T-8B · saída agendada impede desativação, rebaixamento e redução de alcance do administrador que fica", async () => {
   const fixture = await joinedScenario();
   const tenantId = fixture.entrant.tenantId;
-  const grantedAdmin = await administradorDe(h, tenantId);
+  const grantedAdmin = await administradorDe(h, tenantId, { senhaPropria: true });
   await registerGrant(fixture.origin, tenantId, grantedAdmin.userId);
-  const own = await administradorDe(h, tenantId);
+  const own = await administradorDe(h, tenantId, { senhaPropria: true });
   const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: await insertFilialSql(h.admin, tenantId), name: "Pátio", address: "Rua Um" } });
   await recordSession(tenantId, own.userId);
   const scheduled = await putMembers(fixture, [tenantId], fixture.day);
@@ -452,7 +575,7 @@ test("T-8B · a remoção olha a segunda data, depois de uma primeira saída cob
   const otherOrigin = await novaOrganizacao(h, "segunda-saida", { roleKey: "tenant_admin" });
   await addMembership(fixture.group.id, otherOrigin.tenantId);
   const tenantId = fixture.entrant.tenantId;
-  const actor = await administradorDe(h, tenantId);
+  const actor = await administradorDe(h, tenantId, { senhaPropria: true });
   await registerGrant(fixture.origin, tenantId, actor.userId);
   await makeGrant(otherOrigin, fixture.entrant, "tenant_admin");
   const firstExit = await putMembers(fixture, [tenantId, otherOrigin.tenantId], fixture.day);
@@ -809,7 +932,7 @@ test("T-8B · troca conta o administrador que a sucessão cria no destino antes 
 test("T-8B · agendamento e desativação simultâneos preservam a cobertura administrativa", async () => {
   const fixture = await joinedScenario();
   const tenantId = fixture.entrant.tenantId;
-  const actor = await administradorDe(h, tenantId);
+  const actor = await administradorDe(h, tenantId, { senhaPropria: true });
   await registerGrant(fixture.origin, tenantId, actor.userId);
   const target = fixture.entrant.userId;
   let requests: Promise<Awaited<ReturnType<typeof call>>[]> | undefined;
