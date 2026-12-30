@@ -59,21 +59,20 @@ class WorkOrderMutationResult {
 /// da OS (nunca id local) + o motivo. Mantido como callback opcional para o
 /// repositório não depender do módulo de telemetria (e não quebrar os testes que
 /// o constroem sem telemetria).
-typedef ServiceRefusalTelemetryHook = Future<void> Function({
-  required String tenantId,
-  required String? workOrderServerId,
-  required String reason,
-});
+typedef ServiceRefusalTelemetryHook =
+    Future<void> Function({
+      required String tenantId,
+      required String? workOrderServerId,
+      required String reason,
+    });
 
 enum WorkOrderPullOutcome { success, cached, error, pulling }
 
 /// B-SAN3-13 — gancho para trabalho pendente que mora FORA das tabelas de OS (vistoria e materiais do prestador,
 /// ramos 4 e 5 do §2.3 do plano v3). O provider o compõe; ausente = `false` (declarado, R10). Ciclo 2 (C2-02, RQ-2):
 /// recebe o MESMO instantâneo da fila que a reconciliação acabou de ler (uma fonte, sem releitura).
-typedef WorkOrderExternalPendingWork = Future<bool> Function(
-  WorkOrder order,
-  List<SyncAction> actions,
-);
+typedef WorkOrderExternalPendingWork =
+    Future<bool> Function(WorkOrder order, List<SyncAction> actions);
 
 /// B-SAN3-13 (R2-6, CA-24) — como cada ação da fila offline aponta para a OS. O ramo 1 da retenção casa QUALQUER
 /// ação, de QUALQUER tipo, por qualquer uma destas chaves — a tabela abaixo não decide a retenção, ela PROVA que
@@ -1425,9 +1424,9 @@ class WorkOrderRepository extends ChangeNotifier {
 
   Future<List<WorkOrderEvidence>> loadEvidence(String workOrderLocalId) async {
     final tenantId = _session.activeTenant.tenantId;
-    final records = (await _localStore.loadEvidence(workOrderLocalId))
-        .where((item) => item.tenantId == tenantId)
-        .toList(growable: false);
+    final records = (await _localStore.loadEvidence(
+      workOrderLocalId,
+    )).where((item) => item.tenantId == tenantId).toList(growable: false);
     if (records.isEmpty) return records;
     final queueStates = {
       for (final action in await _syncQueue.actionsForTenant(tenantId))

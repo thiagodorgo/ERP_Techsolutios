@@ -473,8 +473,9 @@ class _WorkOrderExecuteScreenState
           .updateStatus(wo.localId, next, lastDigits: lastDigits);
     } on StateError catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message.toString())));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message.toString())));
     } finally {
       if (mounted) {
         setState(() {
@@ -641,7 +642,8 @@ class _WorkOrderExecuteScreenState
             const Expanded(
               child: PermissionBlockedState(
                 title: 'Ação não permitida',
-                message: 'Seu perfil não tem permissão para alterar o status desta OS. Fale com o administrador da sua organização.',
+                message:
+                    'Seu perfil não tem permissão para alterar o status desta OS. Fale com o administrador da sua organização.',
               ),
             ),
           ],
@@ -738,7 +740,8 @@ class _WorkOrderExecuteScreenState
                         data.hasQueuedTowRuns)
                       const SyncStatusBanner(
                         status: SyncStatus.pending,
-                        message: 'Alterações locais aguardando sincronização com o servidor.',
+                        message:
+                            'Alterações locais aguardando sincronização com o servidor.',
                       ),
                     if (data.isTow && MobileGates.towIntake.permite(session))
                       _TowSendBanner(wo: wo),
@@ -908,17 +911,17 @@ class _WorkOrderExecuteScreenState
                               title: Text(
                                 _lockTitle(data),
                                 style: TextStyle(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onErrorContainer,
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onErrorContainer,
                                 ),
                               ),
                               subtitle: Text(
                                 _lockMessage(data),
                                 style: TextStyle(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onErrorContainer,
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onErrorContainer,
                                 ),
                               ),
                             ),
@@ -1142,7 +1145,8 @@ class _RotaPatioCard extends ConsumerWidget {
               ] else if (chegada.status != SyncStatus.synced) ...[
                 const SyncStatusBanner(
                   status: SyncStatus.pending,
-                  message: 'Alterações locais aguardando sincronização com o servidor.',
+                  message:
+                      'Alterações locais aguardando sincronização com o servidor.',
                 ),
                 const SizedBox(height: 12),
               ],
@@ -1230,11 +1234,13 @@ class _TowSendBanner extends ConsumerWidget {
         ),
         TowSend.descartada => const SyncStatusBanner(
           status: SyncStatus.failed,
-          message: 'A pré-entrada não foi enviada porque foi descartada. Abra a conclusão.',
+          message:
+              'A pré-entrada não foi enviada porque foi descartada. Abra a conclusão.',
         ),
         TowSend.gestor => const SyncStatusBanner(
           status: SyncStatus.failed,
-          message: 'A pré-entrada não foi enviada porque foi mantida a versão do gestor. Abra a conclusão.',
+          message:
+              'A pré-entrada não foi enviada porque foi mantida a versão do gestor. Abra a conclusão.',
         ),
         TowSend.indisponivel => const SizedBox.shrink(),
         TowSend.enviada => const SyncStatusBanner(
