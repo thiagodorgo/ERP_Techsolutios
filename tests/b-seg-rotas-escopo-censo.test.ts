@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test, { after, before } from "node:test";
 
-const TETO_LEGADO = 565;
+const TETO_LEGADO = 545;
 
 const SEM_ATOR_FORA_401_403: ReadonlyArray<readonly [string, number, string]> = [];
 const ANEXOS_SEM_ATOR = [
@@ -118,6 +118,28 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "POST /api/v1/maintenance-orders/:maintenanceOrderId/items",
     "PATCH /api/v1/maintenance-orders/:maintenanceOrderId/items/:itemId",
     "DELETE /api/v1/maintenance-orders/:maintenanceOrderId/items/:itemId",
+    // Abertura, sugestão de odômetro e conta a pagar da manutenção; multas e avarias inteiras: a mesma prova.
+    "GET /api/v1/fines",
+    "POST /api/v1/fines",
+    "GET /api/v1/fines/:fineId",
+    "PATCH /api/v1/fines/:fineId",
+    "GET /api/v1/damages",
+    "POST /api/v1/damages",
+    "GET /api/v1/damages/:damageId",
+    "PATCH /api/v1/damages/:damageId",
+    "GET /api/v1/damages/:damageId/attachments",
+    "POST /api/v1/damages/:damageId/attachments",
+    "DELETE /api/v1/damages/:damageId/attachments/:attachmentId",
+    "GET /api/v1/damages/:damageId/attachments/:attachmentId/download",
+    "POST /api/v1/damages/:damageId/discount-decision",
+    "GET /api/v1/fines/:id/payable",
+    "POST /api/v1/fines/:id/payable",
+    "DELETE /api/v1/fines/:id/payable",
+    "POST /api/v1/maintenance-orders",
+    "GET /api/v1/maintenance-orders/odometer-suggestion",
+    "GET /api/v1/maintenance-orders/:id/payable",
+    "POST /api/v1/maintenance-orders/:id/payable",
+    "DELETE /api/v1/maintenance-orders/:id/payable",
     "PATCH /api/v1/yards/:yardId",
     "PUT /api/v1/parties/legal-entities/branches/:targetId/:partyId",
     // Y: provedor por pátio; leitura e troca só no alcance de quem pede (tests/b-prov-f3-assignments-db.test.ts).

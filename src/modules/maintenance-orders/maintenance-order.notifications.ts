@@ -14,6 +14,8 @@ const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
  * de-duplicates on `(tenant_id, recipient_user_id, idempotency_key)`, running
  * this twice yields exactly one notification per (order, recipient).
  *
+ * B-VIATURA-PATIO-BASE — cada pessoa só é avisada das manutenções que veria na lista: as das viaturas do alcance dela.
+ *
  * Reuses existing storage only (Notification) — no new persistence.
  */
 export type RunMaintenanceDueNotificationsContext = {
@@ -40,6 +42,12 @@ export async function runMaintenanceDueNotifications(
   const effectiveByVehicle = context.resolveEffectiveOdometerByVehicle
     ? await context.resolveEffectiveOdometerByVehicle(dueOrders.map((order) => order.vehicleId))
     : undefined;
+  const seenBy = new Map<string, ReadonlySet<string>>();
+  if (dueOrders.length > 0) {
+    for (const userId of context.recipientUserIds) {
+      seenBy.set(userId, new Set((await context.repository.listDuePreventive(context.tenantId, now, until, userId)).map(({ id }) => id)));
+    }
+  }
   const created: Notification[] = [];
 
   for (const order of dueOrders) {
@@ -51,6 +59,7 @@ export async function runMaintenanceDueNotifications(
       effectiveOdometer >= order.nextDueOdometer;
 
     for (const recipientUserId of context.recipientUserIds) {
+      if (!seenBy.get(recipientUserId)?.has(order.id)) continue;
       if (dateDue) {
         created.push(await context.notificationService.createNotification({
           tenantId: context.tenantId,

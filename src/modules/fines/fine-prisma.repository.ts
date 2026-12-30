@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { vehicleReachFilter } from "../vehicles/vehicle-reach.js";
 import type {
   CreateFineInput,
   Fine,
@@ -55,7 +56,7 @@ export class PrismaFineRepository implements FineRepository {
   }
 
   async list(input: ListFinesInput): Promise<ListFinesResult> {
-    const where = buildWhere(input);
+    const where = await this.visibleWhere(input.tenantId, input.visibleTo, buildWhere(input));
     const [items, total] = await Promise.all([
       this.client.fine.findMany({
         where,
@@ -74,15 +75,18 @@ export class PrismaFineRepository implements FineRepository {
     };
   }
 
-  async findById(tenantId: string, fineId: string): Promise<Fine | undefined> {
+  async findById(tenantId: string, fineId: string, visibleTo?: string): Promise<Fine | undefined> {
     const fine = await this.client.fine.findFirst({
-      where: {
-        tenant_id: tenantId,
-        id: fineId,
-      },
+      where: await this.visibleWhere(tenantId, visibleTo, { tenant_id: tenantId, id: fineId }),
     });
 
     return fine ? mapFineRecord(fine) : undefined;
+  }
+
+  // `AND`: a busca já traz o seu próprio `OR`.
+  private async visibleWhere(tenantId: string, visibleTo: string | undefined, where: Prisma.FineWhereInput): Promise<Prisma.FineWhereInput> {
+    const reach = await vehicleReachFilter(this.client, tenantId, visibleTo);
+    return reach ? { AND: [where, reach] } : where;
   }
 
   async update(input: UpdateFineInput): Promise<Fine | undefined> {
@@ -123,9 +127,9 @@ export class PrismaFineRepository implements FineRepository {
     }
   }
 
-  async listDue(tenantId: string, now: Date, until: Date): Promise<Fine[]> {
+  async listDue(tenantId: string, now: Date, until: Date, visibleTo?: string): Promise<Fine[]> {
     const items = await this.client.fine.findMany({
-      where: {
+      where: await this.visibleWhere(tenantId, visibleTo, {
         tenant_id: tenantId,
         is_active: true,
         status: { notIn: [...FINE_FINAL_NOTIFICATION_STATUSES] },
@@ -133,7 +137,7 @@ export class PrismaFineRepository implements FineRepository {
           { prazo_recurso: { gte: now, lte: until } },
           { prazo_pagamento: { gte: now, lte: until } },
         ],
-      },
+      }),
       orderBy: [{ prazo_pagamento: "asc" }, { prazo_recurso: "asc" }, { created_at: "asc" }],
     });
 
@@ -152,16 +156,16 @@ export class RlsPrismaFineRepository implements FineRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFineRepository(tx).list(input));
   }
 
-  findById(tenantId: string, fineId: string): Promise<Fine | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFineRepository(tx).findById(tenantId, fineId));
+  findById(tenantId: string, fineId: string, visibleTo?: string): Promise<Fine | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFineRepository(tx).findById(tenantId, fineId, visibleTo));
   }
 
   update(input: UpdateFineInput): Promise<Fine | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFineRepository(tx).update(input));
   }
 
-  listDue(tenantId: string, now: Date, until: Date): Promise<Fine[]> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFineRepository(tx).listDue(tenantId, now, until));
+  listDue(tenantId: string, now: Date, until: Date, visibleTo?: string): Promise<Fine[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFineRepository(tx).listDue(tenantId, now, until, visibleTo));
   }
 }
 

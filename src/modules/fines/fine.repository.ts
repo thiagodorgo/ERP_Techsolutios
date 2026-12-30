@@ -15,10 +15,11 @@ export const FINE_FINAL_NOTIFICATION_STATUSES = ["paga", "cancelada", "deferida"
 export interface FineRepository {
   create(input: CreateFineInput): Promise<Fine>;
   list(input: ListFinesInput): Promise<ListFinesResult>;
-  findById(tenantId: string, fineId: string): Promise<Fine | undefined>;
+  /** Com `visibleTo`, a multa fora do alcance da pessoa responde como inexistente. Em memória não há alcance. */
+  findById(tenantId: string, fineId: string, visibleTo?: string): Promise<Fine | undefined>;
   update(input: UpdateFineInput): Promise<Fine | undefined>;
-  /** R3.2 — non-final fines with a `prazo_recurso` OR `prazo_pagamento` in [now, until]. */
-  listDue(tenantId: string, now: Date, until: Date): Promise<Fine[]>;
+  /** R3.2 — non-final fines with a `prazo_recurso` OR `prazo_pagamento` in [now, until]. `visibleTo` = só as que a pessoa vê. */
+  listDue(tenantId: string, now: Date, until: Date, visibleTo?: string): Promise<Fine[]>;
   reset?(): void;
 }
 
@@ -70,7 +71,7 @@ export class InMemoryFineRepository implements FineRepository {
     };
   }
 
-  async findById(tenantId: string, fineId: string): Promise<Fine | undefined> {
+  async findById(tenantId: string, fineId: string, _visibleTo?: string): Promise<Fine | undefined> {
     const fine = this.fines.get(fineId);
     return fine?.tenantId === tenantId ? fine : undefined;
   }
@@ -108,7 +109,7 @@ export class InMemoryFineRepository implements FineRepository {
     return updated;
   }
 
-  async listDue(tenantId: string, now: Date, until: Date): Promise<Fine[]> {
+  async listDue(tenantId: string, now: Date, until: Date, _visibleTo?: string): Promise<Fine[]> {
     return this.sortedFines().filter(
       (fine) =>
         fine.tenantId === tenantId &&

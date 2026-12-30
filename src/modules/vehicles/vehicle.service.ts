@@ -78,7 +78,7 @@ export class VehicleService {
     return vehicle;
   }
 
-  /** Leitura das rotas de `/vehicles`, com o recorte por pátio de base; os demais módulos usam `get`. */
+  /** Leitura com o recorte por pátio de base: rotas de `/vehicles`, manutenção, multa e avaria. Quem só valida a referência usa `get`. */
   async getVisible(actor: VehicleActorContext, vehicleId: string): Promise<Vehicle> {
     const vehicle = await this.repository.findVisibleById(actor, parseRequiredUuid(vehicleId, "vehicleId"));
 
