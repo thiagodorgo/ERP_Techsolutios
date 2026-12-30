@@ -6,11 +6,6 @@ import { interpretResendInvitationError } from "../users.adapter";
 import { resendInvitation } from "../users.service";
 import type { User, UsersApiContext } from "../users.types";
 
-// B-SENHA-CONVITE (F4) — "Reenviar convite": confirmar → o servidor envia um link novo → aviso. Molde:
-// `ResetPasswordFlow` (mesmo modal, carregando e erro em frase fixa). Quem decide se pode é o servidor.
-
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-
 type ResendState = { readonly status: "idle" | "loading" | "sent" } | { readonly status: "error"; readonly message: string };
 
 export function ResendInvitationFlow({
@@ -61,7 +56,7 @@ export function ResendInvitationFlow({
           de valer.
         </p>
       )}
-      <footer style={footerStyle}>
+      <footer className="ondas-resendinvitationflow-1" >
         {state.status === "sent" ? (
           <Button type="button" onClick={onClose}>
             Fechar

@@ -3,11 +3,6 @@ import type { CSSProperties } from "react";
 import { Alert, Button, Modal } from "../../../components/ui";
 import type { InvitationOutcome } from "../users.adapter";
 
-// B-SENHA-CONVITE (F4) — o resultado do convite por e-mail depois de criar um usuário (Usuários) ou um administrador
-// (console). Molde: `TemporaryPasswordDialog` (mesmo modal e mesmo rodapé). "Reenviar convite" só quando há quem trate.
-
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-
 export function InvitationResultDialog({
   outcome,
   onResend,
@@ -29,7 +24,7 @@ export function InvitationResultDialog({
       ) : (
         <p role="status">{outcome.message}</p>
       )}
-      <footer style={footerStyle}>
+      <footer className="ondas-invitationresultdialog-1" >
         <Button type="button" variant={canResend ? "ghost" : "primary"} onClick={onClose}>
           Fechar
         </Button>

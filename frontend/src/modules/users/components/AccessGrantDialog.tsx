@@ -8,18 +8,7 @@ import { canPersistUserAccessScope, grantUserAccess, initialUserAccessScopes, li
 import { useUserYardOptions } from "../useUserYardOptions";
 import type { User, UserAccessScopeEntry, UserAccessScopeOptionList, UserAccessScopeType, UsersApiContext } from "../users.types";
 import { UserAccessScopeField } from "./UserAccessScopeField";
-
-// B-APP-ORG-2S (S3, plano 1.7.1 §2.1 e 1.8 §3.1) — "Dar acesso a este login neste pátio". Abre depois da recusa
-// `email_in_group` da criação: o e-mail é o da tentativa (só leitura) e o operador confirma o nome. O perfil é fixo no
-// servidor (Técnico de Campo) e a senha é a que a pessoa já usa: este pátio não gera senha para um login que já existe.
-// Nenhuma frase revela o outro pátio (1.7.2 §2.4).
-// B-USUARIOS-POR-PATIO F2 — "dar acesso" também grava ONDE a pessoa trabalha (mesma régua da criação): empresa inteira,
-// filial ou pátio.
-
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const hintStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 const NAME_MAX = 160;
-const formGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "var(--space-12)" };
 
 // B-USUARIOS-POR-PATIO F2 — máscara do CPF no "dar acesso" (a rota também exige CPF).
 function cpfInput(value: string): string {
@@ -123,12 +112,12 @@ export function AccessGrantDialog({
           </div>
         ) : null}
 
-        <p style={hintStyle}>
+        <p className="ondas-accessgrantdialog-1" >
           O login que já existe no grupo passa a ter acesso a este pátio, com o perfil Técnico de Campo. A pessoa entra com a
           mesma senha que já usa.
         </p>
 
-        <div style={formGrid}>
+        <div className="ondas-accessgrantdialog-2" >
         <Input id="access-grant-email" label="E-mail" type="email" value={email} readOnly disabled />
         <div>
           <Input
@@ -190,7 +179,7 @@ export function AccessGrantDialog({
           onRetry={() => { yardOptions.retry(); setScopeAttempt((attempt) => attempt + 1); }}
         />
 
-        <footer style={footerStyle}>
+        <footer className="ondas-accessgrantdialog-3" >
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

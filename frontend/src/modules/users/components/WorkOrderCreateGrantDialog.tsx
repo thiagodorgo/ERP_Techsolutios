@@ -1,3 +1,4 @@
+import { StatePanel } from "../../../components/patterns";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Input, Modal } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
@@ -49,7 +50,7 @@ export function WorkOrderCreateGrantDialog({ user, context, baseAllowed, onClose
   return <div ref={dialogRoot} className="work-order-grant-dialog"><Modal title="Inserir chamado" size="lg" open onClose={onClose}>
     <p>{user.name}</p>
     {grants ? <p>Acesso efetivo: {effective ? "ligado" : "desligado"}</p> : error || forbidden ? null : <p>Consultando liberação…</p>}
-    {forbidden ? <Alert title="Acesso não permitido" tone="warning">O seu acesso não permite mudar esta liberação. Peça ao administrador.</Alert> : null}
+    {forbidden ? <StatePanel tone="forbidden" title="Acesso não permitido" detail="O seu acesso não permite mudar esta liberação. Peça ao administrador." /> : null}
     {error ? <Alert title="Não foi possível concluir" tone="danger">{error}</Alert> : null}
     {notice ? <p role="status">{notice}</p> : null}
     {grants ? <div className="form-section">

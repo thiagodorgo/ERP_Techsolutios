@@ -5,12 +5,6 @@ import { usePasswordReset } from "../usePasswordReset";
 import type { User, UsersApiContext } from "../users.types";
 import { TemporaryPasswordDialog } from "./TemporaryPasswordDialog";
 
-// B-APP-ORG-2S (S3, plano 1.8.3 §2.3) — "Redefinir senha": confirmar → o servidor gera a provisória → o diálogo a mostra
-// UMA vez → fechar descarta o valor (`dismiss` do hook). Carregando, erro (frase fixa por motivo) e sem permissão.
-// O gatilho é o botão "Redefinir senha" do diálogo "Editar usuário" (`UserFormModal`, Emenda 1.8.3.4).
-
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-
 export function ResetPasswordFlow({
   user,
   context,
@@ -52,7 +46,7 @@ export function ResetPasswordFlow({
         Redefinir a senha de <strong>{user.name}</strong>? A senha atual deixa de valer, as sessões abertas são encerradas e o
         sistema gera uma senha provisória para você entregar.
       </p>
-      <footer style={footerStyle}>
+      <footer className="ondas-resetpasswordflow-1" >
         <Button type="button" variant="ghost" onClick={close} disabled={loading}>
           Cancelar
         </Button>

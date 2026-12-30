@@ -11,10 +11,6 @@ import { readSuppliersCatalog } from "../../registry/suppliers/suppliers.service
 import { useTowDriverRead } from "../user-as-tow-driver-access";
 import type { User, UsersApiContext } from "../users.types";
 
-// B-LEG-M09-06d — "Usar como guincheiro". Pop-up em PAISAGEM: campos em colunas, botões à vista sem rolar. Nome,
-// prestador e pátio são obrigatórios; o equipamento usual é opcional e só do prestador escolhido. Nada é inferido.
-const fields: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "var(--space-16)", alignItems: "start" };
-
 const readSuppliers = (context: UsersApiContext, options: ApiReadOptions) =>
   readSuppliersCatalog(context, { limit: DENSE_LIST_FETCH_LIMIT }, options);
 const readYards = (context: UsersApiContext, options: ApiReadOptions) =>
@@ -121,7 +117,7 @@ export function UserAsTowDriverDialog({ user, context, mayRequestVehicles, onCat
               <Alert title="Não foi possível cadastrar" tone="danger">{error}</Alert>
             </div>
           ) : null}
-          <div style={fields}>
+          <div className="ondas-userastowdriverdialog-1" >
             <Input id="tow-user-name" label="Nome completo *" value={fullName} autoComplete="off" onChange={(event) => setFullName(event.target.value)} />
             {suppliers.status === "unavailable" ? (
               <UnavailableCatalog id="tow-user-supplier" label="Prestador *" retry={suppliers.retry} />

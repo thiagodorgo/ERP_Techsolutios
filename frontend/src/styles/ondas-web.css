@@ -600,3 +600,11 @@
 .ondas-userformmodal-9 {
   grid-column: 1 / -1;
 }
+
+.ondas-auditoria-ator { display: inline-flex; align-items: center; gap: var(--space-8); white-space: nowrap; }
+
+.ondas-visao-org { background: var(--surface-panel); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.ondas-visao-org--ativa { border: 1px solid color-mix(in srgb, var(--color-status-info) 45%, var(--surface-panel)); background: color-mix(in srgb, var(--color-status-info) 7%, var(--surface-panel)); }
+.ondas-visao-org-icone { flex-shrink: 0; margin-top: 2px; color: var(--text-secondary); }
+.ondas-usuario-reset { min-height: 38px; }
+.ondas-usuario-reset--afastado { margin-right: auto; }
