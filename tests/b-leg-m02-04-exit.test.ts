@@ -114,6 +114,10 @@ test("T-04W-1 e T-04W-2: a vistoria web inicia sem a chave genérica e reaprovei
     answers: [{ componentId: template.components[0]!.id, value: "A", metadata: {} }],
   });
   assert.equal(saved.answers[0]?.value, "A");
+  const completed = await checklists.completeRun(actor, exit.id, { hasDivergence: false });
+  assert.equal(completed.run.status, "completed");
+  await assert.rejects(start, { statusCode: 409, reason: "yard_checklist_already_active" });
+  assert.equal((await checklists.getRun(actor, exit.id)).run.status, "completed");
 });
 
 test("T-02 preserva SNA km combustível assinatura e recusa com duas testemunhas", () => {
