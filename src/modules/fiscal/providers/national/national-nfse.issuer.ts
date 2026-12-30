@@ -38,7 +38,8 @@ type NationalActionChannel = NationalCancellationIssuer & {
   readonly signCancellation: (request: ReturnType<typeof buildNationalCancellationRequest>) => Promise<string>;
 };
 
-type NationalNfseChannelResolver = {
+export type NationalNfseChannelResolver = {
+  readonly assertChannelOpen?: AssertNfseChannelOpen;
   /** Resolve dados oficiais e a credencial do issuerSettingId dentro do tenantId da própria nota. */
   readonly resolveDps: (document: FiscalDocument) => Promise<NationalDpsChannel | undefined>;
   readonly resolveAction: (context: NfseIssuerContext & { readonly tenantId: string }) => Promise<NationalActionChannel | undefined>;
@@ -99,7 +100,8 @@ export class NationalNfseIssuer implements NfseIssuerPort {
     throw new NfseDispatchClosedError();
   }
 
-  async issue(request: NfseIssueRequest, document?: FiscalDocument, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseIssueOutcome> {
+  async issue(request: NfseIssueRequest, document?: FiscalDocument, workerGate?: AssertNfseChannelOpen): Promise<NfseIssueOutcome> {
+    const assertChannelOpen = this.operationGate(workerGate);
     if (document?.providerCode !== "NATIONAL") throw new NfseDispatchClosedError();
     await assertChannelOpen?.();
     const channel = await this.channels.resolveDps(document);
@@ -120,7 +122,8 @@ export class NationalNfseIssuer implements NfseIssuerPort {
     return result.kind === "confirmed" ? { ...result, dpsId: signed.dpsId } : result;
   }
 
-  async lookupNationalDps(dpsId: string, document?: FiscalDocument, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseNationalLookupResult> {
+  async lookupNationalDps(dpsId: string, document?: FiscalDocument, workerGate?: AssertNfseChannelOpen): Promise<NfseNationalLookupResult> {
+    const assertChannelOpen = this.operationGate(workerGate);
     if (document?.providerCode !== "NATIONAL" || document.dpsId !== dpsId) return { found: false };
     await assertChannelOpen?.();
     const channel = await this.channels.resolveDps(document);
@@ -129,7 +132,8 @@ export class NationalNfseIssuer implements NfseIssuerPort {
     return new NationalNfseAdapter(channel.client, undefined, assertChannelOpen).lookupDps({ dpsId, xml });
   }
 
-  async queryStatus(context: NfseIssuerContext, target: NfseStatusTarget, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseStatusResult> {
+  async queryStatus(context: NfseIssuerContext, target: NfseStatusTarget, workerGate?: AssertNfseChannelOpen): Promise<NfseStatusResult> {
+    const assertChannelOpen = this.operationGate(workerGate);
     const accessKey = "externalId" in target ? target.externalId : undefined;
     if (!isValidAccessKey(accessKey)) return { kind: "processing" };
     await assertChannelOpen?.();
@@ -147,7 +151,10 @@ export class NationalNfseIssuer implements NfseIssuerPort {
       throw new NfseDispatchClosedError();
     }
     const accessKey = request.target.externalId;
+    const assertChannelOpen = this.operationGate();
+    await assertChannelOpen?.();
     const channel = await this.resolveOriginalIssuer(request.issuer);
+    await assertChannelOpen?.();
     let signed: string;
     try {
       const unsigned = buildNationalCancellationRequest(accessKey, channel, request.reason, channel.applicationVersion, this.now());
@@ -156,17 +163,27 @@ export class NationalNfseIssuer implements NfseIssuerPort {
     } catch {
       throw new NfseDispatchClosedError();
     }
-    return new NationalNfseAdapter(channel.client).cancel(accessKey, channel, request.reason, signed);
+    return new NationalNfseAdapter(channel.client, undefined, assertChannelOpen).cancel(accessKey, channel, request.reason, signed);
   }
 
   async lookupCancel(
-    context: NfseIssuerContext, _stableKey: string, target?: NfseStatusTarget, assertChannelOpen?: AssertNfseChannelOpen,
+    context: NfseIssuerContext, _stableKey: string, target?: NfseStatusTarget, workerGate?: AssertNfseChannelOpen,
   ): Promise<NfseCancelLookupResult> {
+    const assertChannelOpen = this.operationGate(workerGate);
     if (!target || !("externalId" in target) || !isValidAccessKey(target.externalId)) return { found: false };
     await assertChannelOpen?.();
     const channel = await this.resolveOriginalIssuer(context);
     const event = await new NationalNfseAdapter(channel.client, undefined, assertChannelOpen).queryCancellation(target.externalId, channel);
     return event.kind === "accepted" ? { found: true, outcome: "accepted", providerEventId: event.providerEventId } : { found: false };
+  }
+
+  private operationGate(workerGate?: AssertNfseChannelOpen): AssertNfseChannelOpen | undefined {
+    const channelGate = this.channels.assertChannelOpen;
+    if (!channelGate) return workerGate;
+    return async () => {
+      await workerGate?.();
+      await channelGate.call(this.channels);
+    };
   }
 
   private async resolveOriginalIssuer(context: NfseIssuerContext | undefined): Promise<NationalActionChannel> {

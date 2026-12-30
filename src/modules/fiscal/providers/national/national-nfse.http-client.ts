@@ -128,10 +128,10 @@ export class NationalNfseHttpClient {
       "/nfse/" + key + "/eventos/" + CANCELLATION_EVENT_TYPE + "/" + Number(CANCELLATION_EVENT_SEQUENCE), undefined, assertChannelOpen);
   }
 
-  async cancel(key: string, body: string): Promise<NationalNfseHttpResult> {
+  async cancel(key: string, body: string, assertChannelOpen?: AssertNfseChannelOpen): Promise<NationalNfseHttpResult> {
     assertValidAccessKey(key);
     assertPayloadWithinLimit(body);
-    return this.#send("cancel", "POST", "/nfse/" + key + "/eventos", body);
+    return this.#send("cancel", "POST", "/nfse/" + key + "/eventos", body, assertChannelOpen);
   }
 
   async #send(
