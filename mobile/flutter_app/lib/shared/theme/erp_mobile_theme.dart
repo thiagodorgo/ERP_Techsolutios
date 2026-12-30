@@ -45,7 +45,7 @@ class ErpMobileTheme {
       tertiary: c.informacao,
       onTertiary: c.superficie,
       error: c.erro,
-      onError: brightness == Brightness.light ? c.superficie : c.sobreAcao,
+      onError: c.sobreCheio,
       errorContainer: c.erroFundo,
       onErrorContainer: c.textoSobreEstado(c.erro),
       surface: c.superficie,

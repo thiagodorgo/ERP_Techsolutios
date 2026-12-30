@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../shared/ui/campo_kit.dart';
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../shared/ui/erp_components.dart';
@@ -392,21 +393,19 @@ class _RequiredHint extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (missing.isEmpty) return const SizedBox.shrink();
-    final scheme = Theme.of(context).colorScheme;
-    return Card(
+    return CampoCartaoTom(
       key: const Key('tow-intake-required'),
-      color: scheme.errorContainer,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
+      tom: CampoTom.erro,
+      builder: (_) => const Padding(
+        padding: EdgeInsets.all(12),
         child: Row(
           children: [
-            Icon(Icons.info_outline, color: scheme.onErrorContainer),
-            const SizedBox(width: 8),
+            Icon(Icons.info_outline),
+            SizedBox(width: 8),
             Expanded(
               child: Text(
                 'Preencha os campos obrigatórios (marcados com *) para enviar a '
                 'pré-entrada.',
-                style: TextStyle(color: scheme.onErrorContainer),
               ),
             ),
           ],

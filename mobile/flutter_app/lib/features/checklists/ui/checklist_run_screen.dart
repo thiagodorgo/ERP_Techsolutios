@@ -659,9 +659,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                                 child: Container(
                                   padding: const EdgeInsets.all(12),
                                   decoration: BoxDecoration(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.errorContainer,
+                                    color: context.psCores.erroFundo,
                                     borderRadius: BorderRadius.circular(12),
                                   ),
                                   child: Row(
@@ -671,18 +669,19 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                                       Icon(
                                         Icons.error_outline,
                                         size: 20,
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.onErrorContainer,
+                                        color: context.psCores.textoSobreEstado(
+                                          context.psCores.erro,
+                                        ),
                                       ),
                                       const SizedBox(width: 8),
                                       Expanded(
                                         child: Text(
                                           data.blockedNotice!,
                                           style: TextStyle(
-                                            color: Theme.of(
-                                              context,
-                                            ).colorScheme.onErrorContainer,
+                                            color: context.psCores
+                                                .textoSobreEstado(
+                                                  context.psCores.erro,
+                                                ),
                                           ),
                                         ),
                                       ),
