@@ -63,7 +63,7 @@ export function LegacyPayoutHistoryContent(props: LegacyPayoutHistoryContentProp
     props.onFilters(next);
   };
   const heading = (actions?: React.ReactNode) => (
-    <PageHeader kicker="FINANCEIRO" title="Repasse" subtitle="Consulte os repasses e as partes gravadas no sistema antigo." actions={actions} />
+    <PageHeader kicker="FINANCEIRO" title="Repasse" subtitle={page?.groups[0]?.warning ?? "Consulte os repasses gravados no sistema antigo."} actions={actions} />
   );
   if (status === "forbidden") {
     return (
@@ -113,7 +113,7 @@ export function LegacyPayoutHistoryContent(props: LegacyPayoutHistoryContentProp
         {status === "empty" ? <StatePanel embedded tone="empty" title={filtered ? "Nenhum repasse antigo com estes filtros" : "Nenhum repasse do sistema antigo"} detail={filtered ? "Mude ou limpe os filtros para ver outros." : "Não há repasse gravado pelo sistema antigo para mostrar aqui."} /> : null}
         {status === "ready" && page && rows ? (
           <>
-            <p className="rp-nota rep-ant-aviso">{page.groups[0]?.warning}</p>
+            {embedded ? {embedded ? <p className="rp-nota rep-ant-aviso">{page.groups[0]?.warning}</p> : null} : null}
             {rows.length === 0 ? <StatePanel embedded tone="empty" title="Nenhum repasse carregado atende ao filtro" detail={page.nextCursor ? "Carregue mais registros para continuar a consulta." : "Remova o filtro para ver os demais repasses."} /> : (
               <div className="rep-ant-tabela">
                 <DenseTable
@@ -158,9 +158,9 @@ function LegacySummary({ page, filtered, loadedFilter, onReset, onSelect }: {
   return (
     <div className="pat-kpi-row pat-kpi-row--4 rep-ant-indicadores" role="group" aria-label="Resumo dos repasses antigos">
       <KpiStatCard value={page ? integer(page.total) : "—"} label="Repasses antigos" hint={filtered || loadedFilter ? "Limpar filtros" : "No resultado da consulta"} ariaLabel="Repasses gravados: ver todos" onClick={filtered || loadedFilter ? onReset : undefined} />
-      <KpiStatCard value={value} label="Valor total" hint="Valores gravados nos repasses carregados" ariaLabel="Valor total: filtrar repasses com valor gravado" pressed={loadedFilter === "amount"} onClick={groups ? () => onSelect("amount") : undefined} />
-      <KpiStatCard value={parts === undefined ? "—" : integer(parts)} label="Partes" hint="Nos repasses carregados" ariaLabel="Partes: filtrar repasses com partes" pressed={loadedFilter === "parts"} onClick={groups ? () => onSelect("parts") : undefined} />
-      <KpiStatCard value={missing === undefined ? "—" : integer(missing)} label="Sem situação" hint="Nos repasses carregados" pressed={loadedFilter === "missingStatus"} onClick={groups ? () => onSelect("missingStatus") : undefined} />
+      <KpiStatCard value={value} label="Valor total" hint="Dos valores carregados" ariaLabel="Valor total: filtrar repasses com valor gravado" pressed={loadedFilter === "amount"} onClick={groups ? () => onSelect("amount") : undefined} />
+      <KpiStatCard value={parts === undefined ? "—" : integer(parts)} label="Partes" hint="Nos carregados" ariaLabel="Partes: filtrar repasses com partes" pressed={loadedFilter === "parts"} onClick={groups ? () => onSelect("parts") : undefined} />
+      <KpiStatCard value={missing === undefined ? "—" : integer(missing)} label="Sem situação" hint="Nos carregados" pressed={loadedFilter === "missingStatus"} onClick={groups ? () => onSelect("missingStatus") : undefined} />
     </div>
   );
 }
@@ -243,7 +243,7 @@ const COLUMNS: readonly DenseColumn<LegacyPayoutGroup>[] = [
   { key: "amount", header: "Valor", width: "78px", align: "right", tabular: true, render: (group) => cellText(group, "amount") },
   { key: "tax", header: "Impostos", width: "68px", align: "right", tabular: true, render: (group) => cellText(group, "tax") },
   {
-    key: "record", header: "Registro", width: "78px",
+    key: "record", header: "Registro", width: "84px",
     render: (group) => <StatusPill sm label={cellText(group, "record")}
       bg={group.incomplete ? "var(--tela-aviso-fundo)" : "var(--tela-neutro-fundo)"}
       fg={group.incomplete ? "var(--tela-aviso-forte)" : "var(--tela-texto-2)"} />,
