@@ -98,7 +98,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 
 const ALL = ["customers:read", "customers:create", "customers:update", "suppliers:read", "suppliers:create", "suppliers:update"];
 
-async function mount(Page: () => React.ReactElement, permissions: readonly string[] = ALL) {
+async function mount(Page: () => React.ReactElement, permissions: readonly string[] = ALL, waitForRequests = true) {
   calls = [];
   dom.storage.clear();
   dom.intervals.length = 0;
@@ -116,7 +116,7 @@ async function mount(Page: () => React.ReactElement, permissions: readonly strin
       </MemoryRouter>,
     );
   });
-  await settle();
+  if (waitForRequests) await settle();
   return {
     container,
     unmount: async () => {
@@ -416,6 +416,62 @@ test("T-FPARTESB-CLIENTE-101: a busca lateral abre cliente além da primeira cen
     await settle();
     assert.deepEqual(rowIds(page.container), ["extra-97"]);
     assert.match(text(detail(page.container)!), /Cliente Fora da Janela/);
+  } finally {
+    await page.unmount();
+    reset();
+  }
+});
+
+test("T-FPARTESBB-BUSCA-PAGINADA: uma letra abre todos os clientes encontrados, com páginas do servidor", async () => {
+  reset();
+  moreCustomers = Array.from({ length: 25 }, (_, index) => ({
+    ...CUSTOMERS[0]!, id: "ana-" + index, name: "Ana Silva",
+  }));
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const page = await mount(ClientesPage);
+  try {
+    await press(card(page.container, "Inativos"), "Inativos");
+    for (const query of ["A", "Ana Silva"]) {
+      const matches = await findPaletteItems(query);
+      assert.ok(matches.some(({ label }) => label === "Ana Silva"), `sugestão esperada para "${query}", recebidas: ${matches.length}`);
+      const all = matches.find(({ label }) => label === "Ver todos os 25 clientes");
+      assert.ok(all, "a lista completa precisa estar acessível pela busca");
+      await act(async () => all.open());
+      await settle();
+      assert.deepEqual(rowIds(page.container), Array.from({ length: 20 }, (_, index) => "ana-" + index).sort());
+      await press(byAria(page.container, "Próxima página"), "Próxima página");
+      assert.deepEqual(rowIds(page.container), ["ana-20", "ana-21", "ana-22", "ana-23", "ana-24"]);
+    }
+  } finally {
+    await page.unmount();
+    reset();
+  }
+});
+
+test("T-FPARTESBB-BUSCA-REDE: a sidebar mostra falha de rede e não anuncia busca vazia", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const originalFrame = globalThis.requestAnimationFrame;
+  const originalCancel = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  t.after(() => {
+    globalThis.requestAnimationFrame = originalFrame;
+    globalThis.cancelAnimationFrame = originalCancel;
+  });
+  reset();
+  const { CommandPalette } = await import("../src/components/command-palette/CommandPalette");
+  const page = await mount(() => <><ClientesPage /><CommandPalette open onClose={() => {}} destinations={[]} /></>, ALL, false);
+  try {
+    const input = byAria(page.container, "Buscar destino");
+    assert.ok(input);
+    listMode = "fail";
+    await act(async () => {
+      (propsOf(input).onChange as (event: unknown) => void)({ target: { value: "Ana" } });
+    });
+    await act(async () => t.mock.timers.tick(200));
+    const rendered = text(byClass(page.container, "command-palette")[0]!);
+    assert.doesNotMatch(rendered, /Nenhum resultado/);
+    assert.match(rendered, /Não foi possível pesquisar/);
   } finally {
     await page.unmount();
     reset();

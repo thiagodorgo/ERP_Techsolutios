@@ -75,14 +75,14 @@ export function useDenseListControls(options: DenseListControlsOptions) {
     [state.sort, update],
   );
 
-  const clearSearchAndStatus = useCallback(() => update({ search: "", status: "all", page: 1 }), [update]);
+  const searchAcrossStatuses = useCallback((search: string) => update({ search, status: "all", page: 1 }), [update]);
 
   return {
     ...state,
     pageSizeOptions: config.pageSizeOptions,
     hasActiveFilters: state.search.trim().length > 0 || state.status !== "all",
     setSearch, setStatus, setPage, setPageSize, toggleSort,
-    clearSearchAndStatus,
+    searchAcrossStatuses,
   };
 }
 

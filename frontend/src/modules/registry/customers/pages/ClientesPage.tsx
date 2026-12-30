@@ -182,20 +182,35 @@ function ClientesScreen() {
     else dense.setPage(1);
   }
 
-  const clearSearchAndStatus = dense.clearSearchAndStatus;
+  const searchAcrossStatuses = dense.searchAcrossStatuses;
   const findCustomers = useCallback(async (search: string) => {
-    const result = await listCustomersFromApi(context, { search, limit: 8, sort: "name" });
-    return result.items.map(({ id, name }) => ({
+    const result = await listCustomersFromApi(context, { search, limit: 7, sort: "name" });
+    if (result.source === "fallback" || result.source === "denied") throw new Error(result.fallbackReason);
+
+    const suggestions = result.items.map(({ id, name }) => ({
       id,
       label: name,
       open: () => {
         setFilter({ kind: "customer", value: id, name });
         setExpandedId(id);
-        clearSearchAndStatus();
+        searchAcrossStatuses("");
       },
     }));
-  }, [clearSearchAndStatus, context]);
-  usePaletteSource(canRead && source !== "denied" ? findCustomers : null);
+    const matches = result.pagination.total;
+    if (matches > 1) {
+      suggestions.unshift({
+        id: "all-customers",
+        label: `Ver todos os ${matches.toLocaleString("pt-BR")} clientes`,
+        open: () => {
+          setFilter(null);
+          setExpandedId(null);
+          searchAcrossStatuses(search);
+        },
+      });
+    }
+    return suggestions;
+  }, [context, searchAcrossStatuses]);
+  usePaletteSource(canRead && source !== "denied" ? findCustomers : null, 1);
 
   const pressed = (card: CardFilter) => filter?.kind === "card" && filter.value === card;
 

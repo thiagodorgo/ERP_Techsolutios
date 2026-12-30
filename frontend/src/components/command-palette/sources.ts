@@ -12,24 +12,25 @@ export type PaletteItem = {
 
 export type PaletteSource = (query: string) => readonly PaletteItem[] | Promise<readonly PaletteItem[]>;
 
-const sources = new Set<PaletteSource>();
+const sources = new Map<PaletteSource, number>();
 const MIN_QUERY = 2;
 const MAX_ITEMS = 8;
 
-export function registerPaletteSource(source: PaletteSource): () => void {
-  sources.add(source);
+export function registerPaletteSource(source: PaletteSource, minQuery = MIN_QUERY): () => void {
+  sources.set(source, minQuery);
   return () => void sources.delete(source);
 }
 
 /** Registra enquanto a tela está montada. `source` precisa ser estável (`useCallback`); `null` não registra. */
-export function usePaletteSource(source: PaletteSource | null): void {
-  useEffect(() => (source ? registerPaletteSource(source) : undefined), [source]);
+export function usePaletteSource(source: PaletteSource | null, minQuery = MIN_QUERY): void {
+  useEffect(() => (source ? registerPaletteSource(source, minQuery) : undefined), [source, minQuery]);
 }
 
-/** Os itens da tela aberta para o texto digitado. Fonte que falha fica de fora, sem derrubar o resto da busca. */
-export async function findPaletteItems(query: string): Promise<PaletteItem[]> {
+/** Os itens da tela aberta e a indicação de falha, preservando resultados das demais fontes. */
+export async function findPaletteItems(query: string, onError?: () => void): Promise<PaletteItem[]> {
   const term = query.trim();
-  if (term.length < MIN_QUERY) return [];
-  const found = await Promise.allSettled([...sources].map(async (source) => source(term)));
+  const eligible = [...sources].filter(([, minQuery]) => term.length >= minQuery);
+  const found = await Promise.allSettled(eligible.map(async ([source]) => source(term)));
+  if (found.some((result) => result.status === "rejected")) onError?.();
   return found.flatMap((result) => (result.status === "fulfilled" ? result.value : [])).slice(0, MAX_ITEMS);
 }

@@ -27,6 +27,7 @@ export function CommandPaletteView({
   inputRef,
   panelRef,
   repeated,
+  searchStatus,
   onQueryChange,
   onKeyDown,
   onSelect,
@@ -38,6 +39,7 @@ export function CommandPaletteView({
   panelRef?: RefObject<HTMLDivElement | null>;
   /** Nomes que se repetem entre os destinos da pessoa: só eles mostram o módulo embaixo. */
   repeated?: ReadonlySet<string>;
+  searchStatus?: "loading" | "failed" | undefined;
   onQueryChange: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
   onSelect: (destination: CommandDestination) => void;
@@ -64,6 +66,9 @@ export function CommandPaletteView({
         </div>
 
         <div className="command-palette__popup">
+          {searchStatus === "failed" ? (
+            <p className="command-palette__empty" role="alert">Não foi possível pesquisar os itens desta tela. Tente novamente.</p>
+          ) : null}
           {results.length > 0 ? (
             <ul className="command-palette__list" id={LIST_ID} role="listbox" aria-label="Destinos">
               {results.map((destination, index) => (
@@ -84,9 +89,11 @@ export function CommandPaletteView({
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : searchStatus === "loading" ? (
+            <p className="command-palette__empty" role="status">Buscando…</p>
+          ) : searchStatus !== "failed" ? (
             <p className="command-palette__empty">Nenhum resultado</p>
-          )}
+          ) : null}
         </div>
     </div>
   );
@@ -122,13 +129,14 @@ export function CommandPalette({
   );
   const repeated = useMemo(() => repeatedLabels(destinations), [destinations]);
   // Itens da tela aberta (vêm antes dos destinos). `for` guarda o texto a que pertencem: resposta atrasada não aparece.
-  const [found, setFound] = useState<{ readonly for: string; readonly items: readonly PaletteItem[] }>({ for: "", items: [] });
+  const [found, setFound] = useState<{ readonly for: string; readonly items: readonly PaletteItem[]; readonly failed: boolean } | null>(null);
   useEffect(() => {
     if (!open) return;
     let active = true;
     const timer = setTimeout(() => {
-      void findPaletteItems(query).then((items) => {
-        if (active) setFound({ for: query, items });
+      let failed = false;
+      void findPaletteItems(query, () => { failed = true; }).then((items) => {
+        if (active) setFound({ for: query, items, failed });
       });
     }, 200);
     return () => {
@@ -138,7 +146,7 @@ export function CommandPalette({
   }, [open, query]);
   const results = useMemo<readonly CommandDestination[]>(
     () => [
-      ...(found.for === query ? found.items.map((item) => ({ label: item.label, path: `item:${item.id}`, group: "", open: item.open })) : []),
+      ...(found?.for === query ? found.items.map((item) => ({ label: item.label, path: `item:${item.id}`, group: "", open: item.open })) : []),
       ...filterDestinations(destinations, query),
     ],
     [destinations, found, query],
@@ -148,6 +156,7 @@ export function CommandPalette({
   useEffect(() => {
     if (!open) return;
     setQuery("");
+    setFound(null);
     setActiveIndex(0);
     const id = requestAnimationFrame(() => inputRef.current?.focus());
     return () => cancelAnimationFrame(id);
@@ -210,7 +219,12 @@ export function CommandPalette({
       inputRef={inputRef}
       panelRef={panelRef}
       repeated={repeated}
-      onQueryChange={setQuery}
+      searchStatus={found?.for === query ? (found.failed ? "failed" : undefined) : (query.trim() ? "loading" : undefined)}
+      onQueryChange={(value) => {
+        setFound(null);
+        setQuery(value);
+        setActiveIndex(0);
+      }}
       onKeyDown={onKeyDown}
       onSelect={go}
     />
