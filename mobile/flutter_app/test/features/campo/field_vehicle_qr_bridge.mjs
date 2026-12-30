@@ -45,15 +45,11 @@ const qr = sheet.props.children.find(({ type }) => type === QrCode);
 assert.ok(qr, "a folha de impressão contém um QR");
 const label = QrCode(qr.props).props.value;
 
-const scanned = process.argv[2];
-if (scanned === undefined) {
-  console.log(JSON.stringify({ label }));
-} else {
-  const service = new WorkOrderService(orders);
-  const handler = createFieldVehicleQrHandler(async () => service, "work_orders:read");
+const service = new WorkOrderService(orders);
+const handler = createFieldVehicleQrHandler(async () => service, "work_orders:read");
+async function resolve(readerId, scanned) {
   let status = 200;
   let body;
-  const readerId = process.argv[3] === "other" ? "outro-operador" : userId;
   await handler({
     actor: { userId: readerId },
     tenantContext: { tenantId, userId: readerId, roles: ["technician"], permissions: ["work_orders:read", "mobile:tow:access"] },
@@ -63,5 +59,14 @@ if (scanned === undefined) {
     status(value) { status = value; return this; },
     json(value) { body = value; return this; },
   });
-  console.log(JSON.stringify({ status, body }));
+  return { status, body };
 }
+
+const invalid = code.slice(0, -1) + (code.endsWith("A") ? "Q" : "A");
+console.log(JSON.stringify({
+  label,
+  invalid,
+  assigned: await resolve(userId, code),
+  other: await resolve("outro-operador", code),
+  tampered: await resolve(userId, invalid),
+}));
