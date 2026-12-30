@@ -6,7 +6,7 @@ import {
   formatLastSeen,
   getFieldLocationStatusLabel,
 } from "../operations-map.adapter";
-import { getAvatarColor, getFieldLocationGroupColor, getInitials, TECH_STALE_HEX } from "../map/mapMarkers";
+import { getAvatarColor, getInitials } from "../map/mapMarkers";
 import type { FieldLocationItem } from "../operations-map.types";
 
 /**
@@ -17,7 +17,7 @@ import type { FieldLocationItem } from "../operations-map.types";
  *
  * LGPD/plano §6(e): a COORDENADA NUMÉRICA aparece SOMENTE aqui (paridade com o protótipo do dono;
  * mesma superfície de permissão do pin — field_location:read). Nunca em log/console/lista/toast.
- * O rótulo de status é o REAL ("Pausado"/"Bloqueado"…, D-MAPA-PIXEL div. 3), colorido pelo grupo.
+ * O rótulo de status é o real ("Pausado", "Bloqueado"…, D-MAPA-PIXEL div. 3).
  * "OS atual" vira link para a própria OS (divergência 6 registrada: gestão de despacho mora na
  * tela Despachos).
  */
@@ -35,7 +35,6 @@ export function OperationsTechnicianDetailPopover({
 }) {
   const reference = now ?? new Date();
   const statusLabel = getFieldLocationStatusLabel(location.status);
-  const statusColor = location.isStale ? TECH_STALE_HEX : getFieldLocationGroupColor(location.status);
   const lastSeen = formatLastSeen(location.capturedAt, reference);
 
   return (
@@ -62,7 +61,7 @@ export function OperationsTechnicianDetailPopover({
       <dl className="opmap-detail__dg">
         <div>
           <dt>Status</dt>
-          <dd style={{ color: statusColor }}>{statusLabel}</dd>
+          <dd>{statusLabel}</dd>
         </div>
         <div>
           <dt>Último visto</dt>
