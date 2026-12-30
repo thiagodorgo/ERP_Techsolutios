@@ -39,7 +39,19 @@ mesmas checagens de papel, permissão, autorização e lote corrente.
 
 ## Depois da abertura
 
-Congelamento, captura, reentrada e reconciliação — F2, dependente de F1 verde.
+Os POSTs sob o mesmo prefixo exigem papel de plataforma e `platform:legacy-import:run`,
+com `clientActionId`, `reasonCode` e `reasonNote` por ato.
+
+1. `freeze-after-open` grava o congelamento e o evento na mesma transação.
+2. `capture-after-open` exige dreno comprovado, inclui fatos no instante T0 e
+   revalida a alçada financeira quando a captura encontra dinheiro ou fiscal.
+3. `events/:eventId/confirm-reentry` recebe `destinationRef`. Confirma o
+   destino verificado pela fonte, com a decisão já registrada no ledger.
+4. `finalize-after-open` exige conciliação nova e verde da própria captura,
+   todos os destinos confirmados e prova de reativação com contagem e digest iguais.
+
+Sem fontes operacionais de alçada, dreno, fatos, destino ou conciliação, a
+composição de produção responde 503 para os quatro atos.
 
 ## Avisos que chegaram fechado
 

@@ -190,3 +190,95 @@ test("F1: pre-open readiness requires the rehearsal reference", () => {
   assert.throws(() => foldRollbackState("BEFORE_OPEN", [...approvals, { eventType: "PREOPEN_READY" }]),
     invalidTransition);
 });
+test("T-16/T-19 · captura inclui T0, exige alçada financeira e veda replay confirmado", async () => {
+  const { planAfterOpenCapture } = await import("../src/modules/legacy-import/rollback.service.js");
+  const scope = { tenantId: "org", importBatchId: "batch", rollbackId: "return" };
+  const t0 = "2027-01-01T03:42:15.271Z";
+  const payment = {
+    kind: "payment", sourceRef: "internal-ref-1", occurredAt: t0,
+    confirmed: true, cents: 500, decision: "KEEP_ERP_CONFIRMED",
+  } as const;
+  const fiscal = { ...payment, kind: "fiscal", sourceRef: "internal-ref-2", cents: 0 } as const;
+  const custody = {
+    ...payment, kind: "custody", sourceRef: "internal-ref-3", cents: 0,
+    decision: "REENTER_OLD", occurredAt: "2027-01-01T03:42:15.270Z",
+  } as const;
+  const plan = planAfterOpenCapture(scope, t0, [payment, custody, fiscal]);
+  assert.equal(plan.facts.length, 2);
+  assert.equal(plan.financeRequired, true);
+  assert.equal(plan.totalCents, 500);
+  assert.ok(plan.facts.every(({ decision }) => decision === "KEEP_ERP_CONFIRMED"));
+  assert.ok(!JSON.stringify(plan).includes("internal-ref-"));
+  assert.equal(planAfterOpenCapture(scope, t0, [fiscal, payment]).captureDigest, plan.captureDigest);
+  assert.throws(() => planAfterOpenCapture(scope, t0, [{ ...payment, decision: "REENTER_OLD" }]),
+    { reason: "legacy_rollback_confirmed_effect_replay" });
+});
+
+test("CA-2912-07 · captura aguarda dreno, revalida Financeiro e finaliza só sua própria conciliação", async () => {
+  const { executeAfterOpenRollback } = await import("../src/modules/legacy-import/rollback.service.js");
+  type Ports = import("../src/modules/legacy-import/rollback.service.js").AfterOpenRollbackPorts;
+  const scope = { tenantId: "org", importBatchId: "batch", rollbackId: "return" };
+  const t0 = "2027-01-01T03:42:15.271Z";
+  const state = { mode: "OPEN", phase: "AFTER_OPEN", batchId: scope.importBatchId, t0 };
+  const events = ["REQUESTED", "PLATFORM_APPROVED", "GROUP_APPROVED"].map((eventType) =>
+    ({ ...scope, eventType, metadata: {} as Record<string, unknown>, sourceOccurredAt: new Date("2027-01-01T04:00Z") }));
+  const observed: string[] = [];
+  let drained = false;
+  let finance = false;
+  let correctCapture = false;
+  let verifiedDestination = false;
+  const ports: Ports = {
+    state, events,
+    async revalidateApprovals(financialRequired) {
+      observed.push(financialRequired ? "finance" : "group");
+      return !financialRequired || finance;
+    },
+    async verifyDrain() { return drained; },
+    async readFacts(boundary) {
+      assert.equal(boundary, t0);
+      observed.push("capture");
+      return [{
+        kind: "payment", sourceRef: "internal-payment", occurredAt: t0,
+        confirmed: true, cents: 500, decision: "KEEP_ERP_CONFIRMED",
+      }];
+    },
+    async verifyReentry() { return verifiedDestination; },
+    async readReconciliation(capture) {
+      const measurement = { count: 6, digest: "e".repeat(64) };
+      return {
+        ...scope, captureDigest: correctCapture ? capture.captureDigest : "f".repeat(64),
+        reportRef: "reconciliation_1", measuredAt: new Date("2027-01-01T05:00Z"),
+        report: { batchId: scope.importBatchId, status: "ready", integritySha256: "d".repeat(64), blockers: [] },
+        reactivation: { before: measurement, after: measurement },
+      };
+    },
+    async freezeWrites() { state.mode = "FROZEN_FOR_ROLLBACK"; },
+    async append(writes) {
+      events.push(...writes.map((write) => ({ ...scope, ...write, sourceOccurredAt: new Date("2027-01-01T04:00Z") })));
+    },
+  };
+  await executeAfterOpenRollback(ports, scope, { eventType: "WRITES_FROZEN" });
+  assert.deepEqual([state.mode, state.phase, events.at(-1)?.eventType], ["FROZEN_FOR_ROLLBACK", "AFTER_OPEN", "WRITES_FROZEN"]);
+  const capture = { eventType: "EVENTS_CAPTURED" } as const;
+  await assert.rejects(() => executeAfterOpenRollback(ports, scope, capture), { reason: "legacy_rollback_drain_pending" });
+  assert.deepEqual(observed, ["group"]);
+  drained = true;
+  await assert.rejects(() => executeAfterOpenRollback(ports, scope, capture), { reason: "legacy_rollback_not_approved" });
+  assert.equal(events.at(-1)?.eventType, "WRITES_FROZEN");
+  assert.deepEqual(observed, ["group", "capture", "finance"]);
+  finance = true;
+  await executeAfterOpenRollback(ports, scope, capture);
+  const fact = events.at(-1)!;
+  assert.equal(fact.eventType, "REENTRY_PENDING");
+  const confirm = { eventType: "REENTRY_CONFIRMED", factRef: String(fact.metadata.factRef), destinationRef: "erp_1" } as const;
+  const finalize = { eventType: "FINALIZED" } as const;
+  await assert.rejects(() => executeAfterOpenRollback(ports, scope, finalize), { reason: "legacy_rollback_invalid_transition" });
+  await assert.rejects(() => executeAfterOpenRollback(ports, scope, confirm), { reason: "legacy_rollback_not_approved" });
+  verifiedDestination = true;
+  await executeAfterOpenRollback(ports, scope, confirm);
+  await assert.rejects(() => executeAfterOpenRollback(ports, scope, finalize), { reason: "legacy_rollback_reconciliation_pending" });
+  assert.equal(events.at(-1)?.eventType, "REENTRY_CONFIRMED");
+  correctCapture = true;
+  await executeAfterOpenRollback(ports, scope, finalize);
+  assert.deepEqual(events.slice(-2).map(({ eventType }) => eventType), ["RECONCILED", "FINALIZED"]);
+});

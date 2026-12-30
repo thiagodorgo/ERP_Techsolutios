@@ -19,7 +19,7 @@ import {
   validateRollbackClientActionId,
   validateRollbackRef,
 } from "./rollback.validators.js";
-import type { BeforeOpenReopeningAction } from "./rollback.service.js";
+import type { AfterOpenAction, BeforeOpenReopeningAction } from "./rollback.service.js";
 
 export const LEGACY_ROLLBACK_PERMISSIONS = {
   read: "legacy_import:read",
@@ -116,6 +116,54 @@ export function createLegacyRollbackRouter(
     "/legacy-import/batches/:batchId/rollback/:rollbackId/finalize-before-open",
     requirePermission(LEGACY_ROLLBACK_PERMISSIONS.run),
     advanceBeforeOpen("FINALIZED"),
+  );
+
+  const executeAfterOpen = (eventType: AfterOpenAction["eventType"]) =>
+    handleAsyncRoute(async (request, response) => {
+      const actor = request.actor;
+      if (!actor || !request.tenantContext?.roles.some(isPlatformRole)) {
+        throw new CoreSaasError(403, "FORBIDDEN", "platform_role_required", "Acesso não permitido.");
+      }
+      const { batchId, rollbackId } = readRollbackParams(request);
+      const body = request.body;
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        throw new TypeError("legacy_rollback_invalid_request");
+      }
+      const fields = ["reasonCode", "reasonNote", "clientActionId"];
+      assertNoForbiddenRollbackField(body, eventType === "REENTRY_CONFIRMED" ? [...fields, "destinationRef"] : fields);
+      const action: AfterOpenAction = eventType === "REENTRY_CONFIRMED" ? {
+        eventType, factRef: validateRollbackRef(request.params.eventId, "event_ref"),
+        destinationRef: validateRollbackRef(body.destinationRef, "destination_ref"),
+      } : { eventType };
+      const service = await resolveService?.();
+      if (!service?.executeAfterOpen) return sendError(response, 503, "legacy_rollback_unavailable");
+      const result = await service.executeAfterOpen(actor.tenantId, batchId, rollbackId, action, {
+        actorUserId: actor.userId,
+        clientActionId: validateRollbackClientActionId(body.clientActionId),
+        ...sanitizeRollbackReason(body.reasonCode, body.reasonNote),
+      });
+      sendResult(response, { data: result });
+    });
+
+  router.post(
+    "/legacy-import/batches/:batchId/rollback/:rollbackId/freeze-after-open",
+    requirePermission(LEGACY_ROLLBACK_PERMISSIONS.run),
+    executeAfterOpen("WRITES_FROZEN"),
+  );
+  router.post(
+    "/legacy-import/batches/:batchId/rollback/:rollbackId/capture-after-open",
+    requirePermission(LEGACY_ROLLBACK_PERMISSIONS.run),
+    executeAfterOpen("EVENTS_CAPTURED"),
+  );
+  router.post(
+    "/legacy-import/batches/:batchId/rollback/:rollbackId/events/:eventId/confirm-reentry",
+    requirePermission(LEGACY_ROLLBACK_PERMISSIONS.run),
+    executeAfterOpen("REENTRY_CONFIRMED"),
+  );
+  router.post(
+    "/legacy-import/batches/:batchId/rollback/:rollbackId/finalize-after-open",
+    requirePermission(LEGACY_ROLLBACK_PERMISSIONS.run),
+    executeAfterOpen("FINALIZED"),
   );
 
   return router;

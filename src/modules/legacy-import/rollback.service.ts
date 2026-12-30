@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { stableRollbackEvent } from "./rollback.repository.js";
 import {
   isCutoverEventType,
   validateCutoverEventMetadata,
@@ -15,6 +17,7 @@ export type RollbackScope = {
 type RollbackLedgerEvent = Partial<RollbackScope> & {
   readonly eventType: string;
   readonly metadata?: unknown;
+  readonly sourceOccurredAt?: Date;
 };
 
 export type RollbackCapture = RollbackScope & {
@@ -145,7 +148,8 @@ export class LegacyRollbackConflict extends Error {
   readonly statusCode = 409;
 
   constructor(readonly reason: "cutover_not_frozen" | "legacy_rollback_batch_conflict" | "legacy_rollback_not_approved" |
-    "legacy_rollback_invalid_transition" | "idempotency_conflict") {
+    "legacy_rollback_invalid_transition" | "idempotency_conflict" | "legacy_rollback_capture_invalid" |
+    "legacy_rollback_confirmed_effect_replay" | "legacy_rollback_drain_pending" | "legacy_rollback_reconciliation_pending") {
     super(reason);
   }
 }
@@ -220,4 +224,242 @@ export async function advanceBeforeOpenReopening(
   }
   await ports.append(action.eventType, metadata);
   return { phase: "BEFORE_OPEN", status: action.eventType };
+}
+
+export type RollbackFactKind = "custody" | "payment" | "fiscal" | "dispatch";
+export type RollbackFactDecision = "REENTER_OLD" | "KEEP_ERP_CONFIRMED" | "FIX_FORWARD_ERP";
+export type AfterOpenFact = {
+  readonly kind: RollbackFactKind;
+  readonly sourceRef: string;
+  readonly occurredAt: string;
+  readonly confirmed: boolean;
+  readonly cents: number;
+  readonly decision: RollbackFactDecision;
+};
+
+export type AfterOpenCapture = RollbackCapture & {
+  readonly financeRequired: boolean;
+  readonly facts: readonly { readonly factRef: string; readonly decision: RollbackFactDecision }[];
+};
+
+export function planAfterOpenCapture(
+  scope: RollbackScope, t0: string, observations: readonly AfterOpenFact[],
+): AfterOpenCapture {
+  const start = Date.parse(t0);
+  if (!Number.isFinite(start)) throw new LegacyRollbackConflict("legacy_rollback_capture_invalid");
+  const facts = new Map<string, Omit<AfterOpenFact, "sourceRef">>();
+  let cents = 0n;
+  let financeRequired = false;
+  for (const { sourceRef, ...fact } of observations) {
+    const occurredAt = Date.parse(fact.occurredAt);
+    if (!Number.isFinite(occurredAt) || !Number.isSafeInteger(fact.cents) ||
+        !["custody", "payment", "fiscal", "dispatch"].includes(fact.kind) || !sourceRef ||
+        typeof fact.confirmed !== "boolean" ||
+        !["REENTER_OLD", "KEEP_ERP_CONFIRMED", "FIX_FORWARD_ERP"].includes(fact.decision)) {
+      throw new LegacyRollbackConflict("legacy_rollback_capture_invalid");
+    }
+    if (occurredAt < start || (fact.kind === "dispatch" && !fact.confirmed)) continue;
+    const financial = fact.kind === "payment" || fact.kind === "fiscal";
+    if ((financial || fact.kind === "dispatch") && fact.confirmed && fact.decision === "REENTER_OLD") {
+      throw new LegacyRollbackConflict("legacy_rollback_confirmed_effect_replay");
+    }
+    const factRef = rollbackDigest({ scope, kind: fact.kind, sourceRef });
+    const normalized = { ...fact, occurredAt: new Date(occurredAt).toISOString() };
+    const existing = facts.get(factRef);
+    if (existing) {
+      if (stableRollbackEvent(existing) !== stableRollbackEvent(normalized)) {
+        throw new LegacyRollbackConflict("legacy_rollback_capture_invalid");
+      }
+      continue;
+    }
+    facts.set(factRef, normalized);
+    cents += BigInt(fact.cents);
+    financeRequired ||= financial;
+  }
+  const totalCents = Number(cents);
+  if (!Number.isSafeInteger(totalCents)) throw new LegacyRollbackConflict("legacy_rollback_capture_invalid");
+  const ordered = [...facts].sort(([left], [right]) => left.localeCompare(right));
+  const captureDigest = rollbackDigest({ scope, t0: new Date(start).toISOString(), facts: ordered });
+  return {
+    ...scope,
+    captureRef: captureDigest,
+    captureDigest,
+    totalCents,
+    financeRequired,
+    factRefs: ordered.map(([factRef]) => factRef),
+    facts: ordered.map(([factRef, { decision }]) => ({ factRef, decision })),
+  };
+}
+
+function rollbackDigest(value: unknown): string {
+  return createHash("sha256").update(stableRollbackEvent(value)).digest("hex");
+}
+
+export type AfterOpenAction =
+  | { readonly eventType: "WRITES_FROZEN" | "EVENTS_CAPTURED" | "FINALIZED" }
+  | { readonly eventType: "REENTRY_CONFIRMED"; readonly factRef: string; readonly destinationRef: string };
+
+type ReentryDecision = AfterOpenCapture["facts"][number];
+
+export type AfterOpenResult = { readonly phase: "AFTER_OPEN"; readonly status: AfterOpenAction["eventType"] };
+
+export type AfterOpenReconciliation = RollbackReconciliation & {
+  readonly measuredAt: Date;
+  readonly reactivation: {
+    readonly before: { readonly count: number; readonly digest: string };
+    readonly after: { readonly count: number; readonly digest: string };
+  };
+};
+
+type AfterOpenWrite = {
+  readonly eventType: CutoverEventType;
+  readonly metadata: Record<string, unknown>;
+};
+
+export type AfterOpenRollbackPorts = {
+  readonly state: { readonly mode: string; readonly phase: string; readonly batchId: string; readonly t0: string | null } | null;
+  readonly events: readonly RollbackLedgerEvent[];
+  revalidateApprovals(financialRequired: boolean): Promise<boolean>;
+  verifyDrain(frozenAt: Date): Promise<boolean>;
+  readFacts(t0: string): Promise<readonly AfterOpenFact[]>;
+  verifyReentry(fact: ReentryDecision, destinationRef: string): Promise<boolean>;
+  readReconciliation(capture: RollbackCapture): Promise<AfterOpenReconciliation | undefined>;
+  freezeWrites(): Promise<void>;
+  append(
+    writes: readonly AfterOpenWrite[], capture?: RollbackCapture, reconciliation?: RollbackReconciliation,
+  ): Promise<void>;
+};
+
+export function readStoredAfterOpenCapture(scope: RollbackScope, events: readonly RollbackLedgerEvent[]) {
+  const record = events.find(({ eventType }) => eventType === "EVENTS_CAPTURED");
+  if (!record) return undefined;
+  const data = validateCutoverEventMetadata(record.eventType, record.metadata);
+  const factRefs = events.filter(({ eventType }) => eventType === "REENTRY_PENDING").map((event) => {
+    const decision = validateCutoverEventMetadata(event.eventType, event.metadata);
+    if (typeof decision.factRef !== "string") invalidTransition();
+    return decision.factRef;
+  });
+  if (typeof data.captureRef !== "string" || typeof data.captureDigest !== "string" ||
+      typeof data.totalCents !== "number" || data.eventCount !== factRefs.length ||
+      (data.financeRequired !== 0 && data.financeRequired !== 1)) invalidTransition();
+  return {
+    capture: { ...scope, factRefs, captureRef: data.captureRef, captureDigest: data.captureDigest, totalCents: data.totalCents },
+    financeRequired: data.financeRequired === 1,
+    capturedAt: record.sourceOccurredAt,
+  };
+}
+
+export function readStoredAfterOpenReconciliation(
+  scope: RollbackScope, capture: RollbackCapture | undefined, events: readonly RollbackLedgerEvent[],
+): RollbackReconciliation | undefined {
+  const record = events.find(({ eventType }) => eventType === "RECONCILED");
+  if (!record || !capture) return undefined;
+  const data = validateCutoverEventMetadata(record.eventType, record.metadata);
+  if (typeof data.reportRef !== "string" || typeof data.reportDigest !== "string" || data.blockerCount !== 0) invalidTransition();
+  return {
+    ...scope, captureDigest: capture.captureDigest, reportRef: data.reportRef,
+    report: { batchId: scope.importBatchId, status: "ready", integritySha256: data.reportDigest, blockers: [] },
+  };
+}
+
+function sameReactivation(
+  reactivation: AfterOpenReconciliation["reactivation"],
+): boolean {
+  const { before, after } = reactivation;
+  return Number.isSafeInteger(before.count) && before.count >= 0 && before.count === after.count &&
+    /^[a-f0-9]{64}$/.test(before.digest) && before.digest === after.digest;
+}
+
+/** The caller holds the organization lock and commits the ledger and policy together. */
+export async function executeAfterOpenRollback(
+  ports: AfterOpenRollbackPorts, scope: RollbackScope, action: AfterOpenAction,
+): Promise<AfterOpenResult> {
+  const { state, events } = ports;
+  const expectedMode = action.eventType === "WRITES_FROZEN" ? "OPEN" : "FROZEN_FOR_ROLLBACK";
+  if (state?.phase !== "AFTER_OPEN" || state.mode !== expectedMode || !state.t0) {
+    throw new LegacyRollbackConflict("cutover_not_frozen");
+  }
+  if (state.batchId !== scope.importBatchId) throw new LegacyRollbackConflict("legacy_rollback_batch_conflict");
+  const stored = readStoredAfterOpenCapture(scope, events);
+  const reconciliation = readStoredAfterOpenReconciliation(scope, stored?.capture, events);
+  const current = foldRollbackState("AFTER_OPEN", events, stored?.capture, reconciliation);
+
+  switch (action.eventType) {
+    case "WRITES_FROZEN":
+      if (current.status !== "GROUP_APPROVED" && current.status !== "FINANCE_APPROVED") break;
+      if (!await ports.revalidateApprovals(false)) throw new LegacyRollbackConflict("legacy_rollback_not_approved");
+      await ports.freezeWrites();
+      await ports.append([{ eventType: action.eventType, metadata: {} }]);
+      return { phase: "AFTER_OPEN", status: action.eventType };
+    case "EVENTS_CAPTURED": {
+      if (current.status !== "WRITES_FROZEN") break;
+      const frozenAt = events.at(-1)?.sourceOccurredAt;
+      if (!frozenAt || !Number.isFinite(frozenAt.getTime()) || !await ports.verifyDrain(frozenAt)) {
+        throw new LegacyRollbackConflict("legacy_rollback_drain_pending");
+      }
+      const capture = planAfterOpenCapture(scope, state.t0, await ports.readFacts(state.t0));
+      if (!await ports.revalidateApprovals(capture.financeRequired)) {
+        throw new LegacyRollbackConflict("legacy_rollback_not_approved");
+      }
+      await ports.append([
+        {
+          eventType: action.eventType,
+          metadata: {
+            captureRef: capture.captureRef, captureDigest: capture.captureDigest,
+            eventCount: capture.facts.length, totalCents: capture.totalCents, financeRequired: Number(capture.financeRequired),
+          },
+        },
+        ...capture.facts.map(({ factRef, decision }) => ({
+          eventType: "REENTRY_PENDING" as const, metadata: { factRef, decisionCode: decision },
+        })),
+      ], capture);
+      return { phase: "AFTER_OPEN", status: action.eventType };
+    }
+    case "REENTRY_CONFIRMED": {
+      if (!stored || (current.status !== "REENTRY_PENDING" && current.status !== "REENTRY_CONFIRMED")) break;
+      const pending = events.find(({ eventType, metadata }) =>
+        eventType === "REENTRY_PENDING" && validateCutoverEventMetadata(eventType, metadata).factRef === action.factRef);
+      const alreadyConfirmed = events.some(({ eventType, metadata }) =>
+        eventType === "REENTRY_CONFIRMED" && validateCutoverEventMetadata(eventType, metadata).factRef === action.factRef);
+      if (!pending || alreadyConfirmed) break;
+      const decision = validateCutoverEventMetadata(pending.eventType, pending.metadata).decisionCode as RollbackFactDecision;
+      if (!await ports.verifyReentry({ factRef: action.factRef, decision }, action.destinationRef)) {
+        throw new LegacyRollbackConflict("legacy_rollback_not_approved");
+      }
+      await ports.append([{
+        eventType: action.eventType,
+        metadata: { factRef: action.factRef, destinationRef: action.destinationRef, decisionCode: decision },
+      }], stored.capture);
+      return { phase: "AFTER_OPEN", status: action.eventType };
+    }
+    case "FINALIZED": {
+      if (!stored || current.confirmed !== current.captured ||
+          (current.status !== "EVENTS_CAPTURED" && current.status !== "REENTRY_CONFIRMED")) break;
+      if (!await ports.revalidateApprovals(stored.financeRequired)) {
+        throw new LegacyRollbackConflict("legacy_rollback_not_approved");
+      }
+      const report = await ports.readReconciliation(stored.capture);
+      const lastDestination = events.filter(({ eventType }) => eventType === "REENTRY_CONFIRMED").at(-1);
+      const reconciledAfter = lastDestination?.sourceOccurredAt ?? stored.capturedAt;
+      if (!report || !reconciledAfter || !(report.measuredAt.getTime() > reconciledAfter.getTime()) ||
+          report.tenantId !== scope.tenantId || report.importBatchId !== scope.importBatchId ||
+          report.rollbackId !== scope.rollbackId || report.captureDigest !== stored.capture.captureDigest ||
+          report.report.batchId !== scope.importBatchId || report.report.status !== "ready" ||
+          report.report.blockers.length !== 0 || !/^[a-f0-9]{64}$/.test(report.report.integritySha256) ||
+          !sameReactivation(report.reactivation)) {
+        throw new LegacyRollbackConflict("legacy_rollback_reconciliation_pending");
+      }
+      const writes: AfterOpenWrite[] = [
+        { eventType: "RECONCILED", metadata: { reportRef: report.reportRef, reportDigest: report.report.integritySha256, blockerCount: 0 } },
+        { eventType: "FINALIZED", metadata: {} },
+      ];
+      // Validate binding and evidence before calling the persistence port.
+      foldRollbackState("AFTER_OPEN", [
+        ...events, ...writes.map((entry) => ({ ...scope, ...entry })),
+      ], stored.capture, report);
+      await ports.append(writes, stored.capture, report);
+      return { phase: "AFTER_OPEN", status: action.eventType };
+    }
+  }
+  throw new LegacyRollbackConflict("legacy_rollback_invalid_transition");
 }

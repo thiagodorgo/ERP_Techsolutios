@@ -46,7 +46,10 @@ const metadataByEvent: Record<CutoverEventType, Readonly<Record<string, Metadata
   LEGACY_REOPEN_AUTHORIZED: {},
   LEGACY_REOPEN_CONFIRMED: { confirmationRef: opaqueRef },
   WRITES_FROZEN: {},
-  EVENTS_CAPTURED: { eventCount: count, totalCents: cents, captureDigest: digest, captureRef: opaqueRef },
+  EVENTS_CAPTURED: {
+    eventCount: count, totalCents: cents, captureDigest: digest, captureRef: opaqueRef,
+    financeRequired: count,
+  },
   REENTRY_PENDING: { decisionCode: decision, factRef: opaqueRef },
   REENTRY_CONFIRMED: { decisionCode: decision, factRef: opaqueRef, destinationRef: opaqueRef },
   RECONCILED: { reportRef: opaqueRef, reportDigest: digest, blockerCount: count },

@@ -1,7 +1,9 @@
 import type { Request } from "express";
 
 import { UUID_PATTERN } from "../auth/services/session-liveness.service.js";
-import { foldRollbackState, type BeforeOpenReopeningAction, type LegacyRollbackState } from "./rollback.service.js";
+import {
+  foldRollbackState, type AfterOpenAction, type AfterOpenResult, type BeforeOpenReopeningAction, type LegacyRollbackState,
+} from "./rollback.service.js";
 import type { RollbackExecuteContext } from "./rollback.repository.js";
 
 export type LegacyRollbackReadModel = {
@@ -17,6 +19,9 @@ export type LegacyRollbackService = {
     tenantId: string, batchId: string, rollbackId: string,
     action: BeforeOpenReopeningAction, context: RollbackExecuteContext,
   ): Promise<{ readonly phase: "BEFORE_OPEN"; readonly status: BeforeOpenReopeningAction["eventType"] }>;
+  executeAfterOpen?(
+    tenantId: string, batchId: string, rollbackId: string, action: AfterOpenAction, context: RollbackExecuteContext,
+  ): Promise<AfterOpenResult>;
 };
 
 export type LegacyRollbackServiceResolver = () => Promise<LegacyRollbackService>;
