@@ -378,14 +378,14 @@ export function ProfileList({
   }
   const showUserCounts = roles.some(({ userCount }) => userCount !== undefined);
   return (
-    <table className="pat-ab-table" aria-label="Perfis de acesso">
+    <table className="pat-ab-table access-profiles-table" aria-label="Perfis de acesso">
       <thead>
         <tr>
           <th style={{ width: showUserCounts ? "30%" : "38%" }}>Perfil</th>
-          <th style={{ width: "20%" }}>Tipo</th>
-          <th style={{ width: "16%" }} className="dense-col-right">Ações</th>
-          <th style={{ width: "18%" }} className="dense-col-right">Telas do menu</th>
-          {showUserCounts ? <th className="dense-col-right">Usuários por perfil</th> : null}
+          <th style={{ width: showUserCounts ? "18%" : "20%" }}>Tipo</th>
+          <th style={{ width: showUserCounts ? "12%" : "16%" }} className="dense-col-right">Ações</th>
+          <th style={{ width: showUserCounts ? "16%" : "18%" }} className="dense-col-right">Telas do menu</th>
+          {showUserCounts ? <th style={{ width: "15%" }} className="dense-col-right">Usuários por perfil</th> : null}
           <th style={{ width: 40 }} aria-label="Abrir" />
         </tr>
       </thead>
@@ -403,12 +403,12 @@ export function ProfileList({
                 title: role.label,
                 content: (
                   <>
-                    <strong style={{ color: "var(--text-strong)" }}>{role.label}</strong>
+                    <span style={{ color: "var(--text-strong)" }}>{role.label}</span>
                     {isBroadAccess(role) ? (
-                      <>
+                      <span className="access-profiles-table__badge">
                         {" "}
                         <StatusPill sm label="acesso amplo" bg="var(--tela-perigo-fundo)" fg="var(--tela-perigo)" />
-                      </>
+                      </span>
                     ) : null}
                   </>
                 ),
@@ -615,7 +615,7 @@ function LegacyProfiles({ items, onlyUnmatched }: { readonly items: readonly Leg
       </thead>
       <tbody>
         {visible.map(({ label, roles, status, accounts }) => (
-          <tr key={JSON.stringify([label, roles, status])} className="pat-ab-row">
+          <tr key={JSON.stringify([label, roles, status])} className="pat-ab-row pat-ab-row--static">
             <td>{label === "Perfil não informado" ? label : `Perfil antigo ${label}`}</td>
             <td>{status === "mapped" ? roles.map((role) => enrichRole(role, []).label).join(", ")
               : status === "unmatched" ? "Sem correspondência" : "Em análise"}</td>
