@@ -113,7 +113,7 @@ export function LegacyPayoutHistoryContent(props: LegacyPayoutHistoryContentProp
         {status === "empty" ? <StatePanel embedded tone="empty" title={filtered ? "Nenhum repasse antigo com estes filtros" : "Nenhum repasse do sistema antigo"} detail={filtered ? "Mude ou limpe os filtros para ver outros." : "Não há repasse gravado pelo sistema antigo para mostrar aqui."} /> : null}
         {status === "ready" && page && rows ? (
           <>
-            {embedded ? {embedded ? <p className="rp-nota rep-ant-aviso">{page.groups[0]?.warning}</p> : null} : null}
+            {embedded ? <p className="rp-nota rep-ant-aviso">{page.groups[0]?.warning}</p> : null}
             {rows.length === 0 ? <StatePanel embedded tone="empty" title="Nenhum repasse carregado atende ao filtro" detail={page.nextCursor ? "Carregue mais registros para continuar a consulta." : "Remova o filtro para ver os demais repasses."} /> : (
               <div className="rep-ant-tabela">
                 <DenseTable
