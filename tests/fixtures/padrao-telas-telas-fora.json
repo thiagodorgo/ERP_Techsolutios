@@ -129,9 +129,6 @@
       "estado-antigo",
       "estilo-local"
     ],
-    "/cadastros/profissionais": [
-      "estilo-local"
-    ],
     "/patios/patios": [
       "sem-acesso",
       "desatualizado",
@@ -388,7 +385,6 @@
     "/relatorios/edital-notificacao": 3,
     "/cadastros/orgaos-unidades": 13,
     "/patios/unidades-autoridade": 13,
-    "/cadastros/profissionais": 9,
     "/patios/patios": 6,
     "/patios/patios/:yardId": 227,
     "/patios/processos": 8,

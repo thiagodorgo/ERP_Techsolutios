@@ -1,5 +1,4 @@
 import { AlertTriangle, CheckCircle2, IdCard, MapPinOff, Pencil, Plus } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -42,13 +41,6 @@ const CONSENT_TABS: readonly { value: OperatorProfileConsentFilter; label: strin
   { value: "with", label: "Consentiram" },
   { value: "without", label: "Sem consentimento" },
 ];
-
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
-const filterLabelStyle: CSSProperties = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em" };
-const filterGroupStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-8)" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const monoStyle: CSSProperties = { fontFamily: "var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)", fontSize: "var(--text-xs)" };
-const cellStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-6)", whiteSpace: "nowrap" };
 
 // Filtro ligado por um indicador ou por uma barra do gráfico: um de cada vez, com o mesmo chip.
 type KpiKind = "active" | "no-cnh" | "expired" | "no-consent";
@@ -176,7 +168,7 @@ export function ProfissionaisPage() {
         // nem no detalhe; só ao editar (detalhe sob demanda).
         const status = formatCnhStatus(profile.hasCnh, profile.cnhExpiresAt, todayAsDate);
         return (
-          <span style={cellStyle}>
+          <span className="pat-operator-profiles-cell">
             {profile.hasCnh && profile.cnhCategory ? <span>Cat. {profile.cnhCategory}</span> : null}
             <StatusPill sm label={status.label} {...PILL_TONES[status.tone]} />
           </span>
@@ -321,15 +313,15 @@ export function ProfissionaisPage() {
       <Card
         title="Profissionais cadastrados"
         action={
-          <span style={countStyle}>
+          <span className="pat-vehicles-count">
             {dense.total} registro(s)
             {truncated ? ` · nos primeiros ${items.length} de ${total}` : ""}
           </span>
         }
       >
-        <div style={filterRowStyle}>
-          <span style={filterGroupStyle}>
-          <span style={filterLabelStyle}>Situação</span>
+        <div className="pat-teams-filter-row">
+          <span className="pat-tag-label">
+          <span className="pat-operator-profiles-filter-label">Situação</span>
           <div className="pat-os-tabs" role="tablist" aria-label="Filtrar profissionais por situação">
             {ACTIVE_TABS.map((tab) => (
               <button
@@ -348,8 +340,8 @@ export function ProfissionaisPage() {
             ))}
           </div>
           </span>
-          <span style={filterGroupStyle}>
-          <span style={filterLabelStyle}>Rastreamento</span>
+          <span className="pat-tag-label">
+          <span className="pat-operator-profiles-filter-label">Rastreamento</span>
           <div className="pat-os-tabs" role="tablist" aria-label="Filtrar profissionais por consentimento de rastreamento">
             {CONSENT_TABS.map((tab) => (
               <button
@@ -456,7 +448,7 @@ function ProfileDetail({
           <DetailProp label="Profissional"><strong>{getOperatorProfileDisplayName(profile)}</strong></DetailProp>
           {profile.fullName ? null : (
             <DetailProp label="Usuário">
-              <code style={monoStyle} title={profile.userId}>{formatUserIdShort(profile.userId)}</code>
+              <code className="pat-operator-profiles-mono" title={profile.userId}>{formatUserIdShort(profile.userId)}</code>
             </DetailProp>
           )}
           <DetailProp label="Telefone">{profile.phone ?? "—"}</DetailProp>
