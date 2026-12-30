@@ -30,15 +30,7 @@ const SERVER_FIELD_ERRORS: Record<string, { readonly field: ServiceItemField; re
   duplicate_name: { field: "name", message: "Já existe um serviço com este nome." },
 };
 
-const gridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-  alignItems: "start",
-  gap: "var(--space-12)",
-};
-
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 export function ServiceFormModal({
   service,
@@ -198,7 +190,7 @@ export function ServiceFormModal({
           </Alert>
         ) : null}
 
-        <div style={gridStyle}>
+        <div className="pat-service-catalog-grid">
           <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={120} autoComplete="off" />
           <Field id={FIELD_ID.category} label="Categoria" required value={category} onChange={setCategory} error={fieldErrors.category} maxLength={80} />
           {/* Ω3F-2b — tipo de serviço (dirige campos dinâmicos + exigência de destino no form de OS) */}
@@ -316,7 +308,7 @@ export function ServiceFormModal({
           </label>
         </div>
 
-        <footer style={footerStyle} className="exit-process-footer">
+        <footer className="pat-form-footer exit-process-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

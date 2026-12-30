@@ -13171,3 +13171,9 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-operator-profiles-mono { font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: var(--text-xs); }
 
 .pat-operator-profiles-cell { display: inline-flex; align-items: center; gap: var(--space-6); white-space: nowrap; }
+
+.pat-service-catalog-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: var(--space-12); }
+
+.pat-service-catalog-table-scroll { overflow-x: auto; contain: inline-size; }
+
+.pat-service-catalog-description { white-space: pre-wrap; overflow-wrap: anywhere; }
