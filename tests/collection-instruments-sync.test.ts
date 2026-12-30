@@ -98,6 +98,25 @@ test("Coleta aceita app antigo e conserva as leituras da fila na versão corrigi
     assert.equal((await sync({ ...neverSynced, payload: { ...neverSynced.payload, run_id: fresh.id } })).accepted.length, 1);
   });
 
+  await t.test("Chave de coleta não grava em outra vistoria depois do reinício", async () => {
+    const source = await create();
+    const target = (await repository.createRun({
+      tenantId: actor.tenantId, actorUserId: actor.userId, checklistId: template.id, role: "generic", answers: [],
+    }, template)).run;
+    const original = action("collection-odometer", 58_423);
+    const apply = (entry: typeof original) => syncMobileChecklistActions(actor, { actions: [entry] }, async () => service);
+    assert.equal((await apply({ ...original, payload: { ...original.payload, run_id: source.id } })).accepted.length, 1);
+    resetMobileChecklistSyncRuntimeForTests();
+    const changed = await apply({ ...original, payload: { run_id: target.id, component_id: template.components[0]!.id, value: 58_424 } });
+    assert.equal(changed.conflicts.length, 1, JSON.stringify(changed));
+    assert.deepEqual((await repository.getRun(actor.tenantId, target.id))?.answers, []);
+    const ownKey = await syncMobileChecklistActions({ ...actor, userId: randomUUID() }, {
+      actions: [{ ...original, payload: { run_id: target.id, component_id: template.components[0]!.id, value: 58_424 } }],
+    }, async () => service);
+    assert.equal(ownKey.accepted.length, 1, JSON.stringify(ownKey));
+    assert.equal((await repository.getRun(actor.tenantId, target.id))?.answers[0]?.value, 58_424);
+  });
+
   const denied = await syncMobileChecklistActions(
     { ...actor, tenantId: randomUUID() },
     { actions: [action("collection-odometer", 123)] },

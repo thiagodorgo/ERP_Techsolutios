@@ -998,37 +998,41 @@ export class PrismaChecklistRepository implements ChecklistRepository {
       client_action_id: collectionReceiptKey(receipt.userId, receipt.actionId),
     };
     if (receipt && key) {
-      const claimed = await receipts.createMany({
+      const claimed = receipt.checkOnly ? 0 : (await receipts.createMany({
         data: [{ ...key, actor_user_id: receipt.userId, action_type: "checklist.collection" }],
         skipDuplicates: true,
-      });
-      if (!claimed.count) {
+      })).count;
+      if (!claimed) {
         const saved = await receipts.findFirst({
           where: { ...key, actor_user_id: receipt.userId, action_type: "checklist.collection" },
         });
-        if (!saved?.result_ref) throw collectionActionConflictError();
-        const snapshot = JSON.parse(saved.result_ref) as StoredCollectionReceipt;
-        if (snapshot.run?.id !== data.runId || snapshot.fingerprint !== receipt.fingerprint) {
-          throw collectionActionConflictError();
+        if (receipt.checkOnly) {
+          if (saved) throw collectionActionConflictError();
+        } else {
+          if (!saved?.result_ref) throw collectionActionConflictError();
+          const snapshot = JSON.parse(saved.result_ref) as StoredCollectionReceipt;
+          if (snapshot.run?.id !== data.runId || snapshot.fingerprint !== receipt.fingerprint) {
+            throw collectionActionConflictError();
+          }
+          return {
+            ...existing,
+            run: {
+              ...existing.run,
+              ...snapshot.run,
+              collectionOdometerActionId: snapshot.run.collectionOdometerActionId ?? undefined,
+              collectionFuelActionId: snapshot.run.collectionFuelActionId ?? undefined,
+              collectionOdometerState: snapshot.run.collectionOdometerState ?? undefined,
+              collectionFuelState: snapshot.run.collectionFuelState ?? undefined,
+              updatedAt: new Date(snapshot.run.updatedAt),
+            },
+            answers: snapshot.answers.map((answer) => ({
+              ...answer,
+              createdAt: new Date(answer.createdAt),
+              updatedAt: new Date(answer.updatedAt),
+            })),
+            replayed: true,
+          };
         }
-        return {
-          ...existing,
-          run: {
-            ...existing.run,
-            ...snapshot.run,
-            collectionOdometerActionId: snapshot.run.collectionOdometerActionId ?? undefined,
-            collectionFuelActionId: snapshot.run.collectionFuelActionId ?? undefined,
-            collectionOdometerState: snapshot.run.collectionOdometerState ?? undefined,
-            collectionFuelState: snapshot.run.collectionFuelState ?? undefined,
-            updatedAt: new Date(snapshot.run.updatedAt),
-          },
-          answers: snapshot.answers.map((answer) => ({
-            ...answer,
-            createdAt: new Date(answer.createdAt),
-            updatedAt: new Date(answer.updatedAt),
-          })),
-          replayed: true,
-        };
       }
     }
 
@@ -1095,7 +1099,7 @@ export class PrismaChecklistRepository implements ChecklistRepository {
     }
 
     const details = await this.getRun(data.tenantId, data.runId);
-    if (key && receipt) {
+    if (key && receipt && !receipt.checkOnly) {
       if (!details) throw collectionActionConflictError();
       const { id, collectionOdometerKm, collectionFuelLevel, collectionOdometerActionId,
         collectionFuelActionId, collectionOdometerState, collectionFuelState, updatedAt } = details.run;

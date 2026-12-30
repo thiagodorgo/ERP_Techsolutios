@@ -166,7 +166,8 @@ export type CollectionMobileAction = {
 };
 
 export type UpdateRunData = {
-  readonly collectionReceipt?: CollectionMobileAction & { readonly userId: string };
+  // Fora da coleta, o sync só confere se a chave já pertence a uma leitura de coleta.
+  readonly collectionReceipt?: CollectionMobileAction & { readonly userId: string; readonly checkOnly?: boolean };
   readonly collectionInstruments?: CollectionInstrumentUpdate;
   readonly collectionReadingIds?: ReadonlySet<string>;
   readonly supplementalAnswers?: readonly UpsertChecklistAnswerInput[];
@@ -888,8 +889,8 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     const receipt = data.collectionReceipt;
     const key = receipt && JSON.stringify([data.tenantId, collectionReceiptKey(receipt.userId, receipt.actionId)]);
     const previous = key && this.collectionReceipts.get(key);
-    if (previous) {
-      if (previous.details.run.id !== data.runId || previous.fingerprint !== receipt?.fingerprint) {
+    if (previous && receipt) {
+      if (receipt.checkOnly || previous.details.run.id !== data.runId || previous.fingerprint !== receipt.fingerprint) {
         throw collectionActionConflictError();
       }
       return { ...structuredClone(previous.details), replayed: true };
@@ -918,7 +919,9 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     this.upsertAnswers(data.tenantId, updated.id, answers, now);
 
     const details = this.buildRunDetails(updated);
-    if (key && receipt) this.collectionReceipts.set(key, { fingerprint: receipt.fingerprint, details: structuredClone(details) });
+    if (key && receipt && !receipt.checkOnly) {
+      this.collectionReceipts.set(key, { fingerprint: receipt.fingerprint, details: structuredClone(details) });
+    }
     return details;
   }
 

@@ -979,7 +979,8 @@ export class ChecklistService {
     // profundidade); aqui ela vale para QUALQUER repositório, inclusive os de teste.
     const existing = await this.assertRunMutationScope(actor, runId);
     await this.assertRunWriteAuthorized(actor, existing.run, "checklist_runs:update");
-    if (!mobileAction) assertChecklistRunFieldWritable(existing.run);
+    const collection = isCollectionInspection(existing.run);
+    if (!mobileAction || !collection) assertChecklistRunFieldWritable(existing.run);
     assertChecklistRunStatusTransition(input.status);
     const template = await this.repository.getTemplateForRun(actor.tenantId, existing.run.templateId);
     // B-LEG-M02-04b-serv (E2.10): a assinatura `responsible` da saída vigente é CARIMBADA PELO SERVIDOR com o
@@ -992,7 +993,6 @@ export class ChecklistService {
       : undefined;
     const collectionReadingIds = new Set<string>();
     const supplementalAnswers: UpdateChecklistRunInput["answers"][number][] = [];
-    const collection = isCollectionInspection(existing.run);
     const answers = input.answers.flatMap((answer) => {
       const component = template?.components.find((item) => item.id === answer.componentId);
       if (!component && template && mobileAction && !mobileAction.preserveAnswerValue && collection &&
@@ -1024,7 +1024,7 @@ export class ChecklistService {
       answerChannel: input.answerChannel,
       supplementalAnswers,
       collectionReadingIds,
-      collectionReceipt: mobileAction && { ...mobileAction, userId: actor.userId },
+      collectionReceipt: mobileAction && { ...mobileAction, userId: actor.userId, checkOnly: !collection },
     });
 
     if (!run) {

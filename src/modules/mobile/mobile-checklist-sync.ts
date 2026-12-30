@@ -596,12 +596,12 @@ async function handleAnswer(
   const updated = await service.updateRun(actor, runId, {
     answerChannel: "sync",
     answers: [{ ...answer, expectedVersion }],
-  }, collection ? {
+  }, {
     actionId: action.client_action_id,
     fingerprint: createHash("sha256").update(fingerprintAction(action)).digest("hex"),
     capturedAt: action.local_created_at,
-    preserveAnswerValue: canonicalType === "checklist.item_note",
-  } : undefined);
+    preserveAnswerValue: collection && canonicalType === "checklist.item_note",
+  });
 
   return updated.replayed ? alreadyAppliedResult(action, updated) : acceptedResult(action, updated);
 }

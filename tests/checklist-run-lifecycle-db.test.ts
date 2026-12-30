@@ -132,6 +132,16 @@ if (!connectionString) {
       assert.equal(replay?.run.collectionOdometerKm, first?.run.collectionOdometerKm);
       assert.equal(replay?.run.collectionFuelLevel, "full");
       await assert.rejects(() => apply("A", 58423, "full"), { reason: "checklist_collection_action_conflict" });
+      const otherRun = await createRun(ctx, seed);
+      await assert.rejects(() => ctx.repo.updateRun({
+        tenantId: seed.tenantId, runId: otherRun.id,
+        answers: [{ componentId: seed.observationId, value: "Leitura de outro formulário", metadata: {} }],
+        collectionReceipt: {
+          userId: seed.userId, actionId: "A", fingerprint: "outro formulário",
+          capturedAt: new Date().toISOString(), checkOnly: true,
+        },
+      }), { reason: "checklist_collection_action_conflict" });
+      assert.deepEqual((await ctx.repo.getRun(seed.tenantId, otherRun.id))?.answers, []);
       const current = await ctx.repo.getRun(seed.tenantId, run.id);
       assert.equal(current?.run.collectionOdometerKm, 58421);
       assert.equal(current?.run.collectionFuelLevel, "quarter");
