@@ -447,7 +447,7 @@ function DossieContent({
         {/* B-FECHA-RECEPCAO-TELA — no topo da aba de vistoria nas três formas da janela: "inspection" (A) e "vistorias" (B/C). */}
         {inspectionReading && onOpenReception && (effectiveTab === "inspection" || effectiveTab === "vistorias") ? (
           <RecepcaoPanel
-            key={process.id}
+            key={`recepcao-${process.id}`}
             processId={process.id}
             context={context}
             status={process.status}
