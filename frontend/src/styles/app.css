@@ -8110,6 +8110,13 @@ button.opmap-os--atd {
   .field-expenses-list .pat-ab-row td {
     padding-inline: 8px;
   }
+  .field-expenses-list .pat-ab-row td:last-child {
+    padding-inline: 6px;
+  }
+  .field-expenses-list .pat-ab-row .pat-pill {
+    max-inline-size: 100%;
+    white-space: normal;
+  }
 }
 .pat-ab-row td:last-child { padding: 0 8px; text-overflow: clip; }
 /* Colunas de dinheiro à direita e tabulares, espelho das regras de .dense-table (B-SAN3-12b, E3/R-E3-4) */
