@@ -438,7 +438,9 @@ test("T-E12 simular retirada: a data vai ao servidor, limpar restaura, resposta 
   const view = await mountGuia(PROJECT);
   try {
     await release(isStatement, json(200, statementBody()));
-    assert.ok(dateInput(view.container), "com a permissão o controle aparece");
+    assert.equal(dateInput(view.container), undefined, "o filtro começa fechado");
+    await click(buttonByText(view.container, "Filtrar"));
+    assert.ok(dateInput(view.container), "com a permissão o controle aparece ao abrir o filtro");
 
     await pickDate(view.container, "2026-12-20");
     await pickDate(view.container, "2026-12-25");

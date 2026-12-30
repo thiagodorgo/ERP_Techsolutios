@@ -117,6 +117,12 @@ export function GuiaDebitos({
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [showProjectionControls, setShowProjectionControls] = useState(false);
+  const projectionAction = canProject && onAsOfDateChange && !denied && !printing ? (
+    <button type="button" className="pat-btn" aria-expanded={showProjectionControls} onClick={() => setShowProjectionControls((current) => !current)}>
+      {asOfDate ? "Filtrar · 1" : "Filtrar"}
+    </button>
+  ) : null;
 
   const launchAction =
     canCreate && !denied ? (
@@ -135,8 +141,9 @@ export function GuiaDebitos({
     <div className="m03-guia-debitos">
       <Card
         title="Guia de débitos"
-        action={fiscalAction ? (
+        action={fiscalAction || projectionAction ? (
           <div className="work-orders-actions">
+            {projectionAction}
             {fiscalAction}
             {launchAction}
           </div>
@@ -174,7 +181,7 @@ export function GuiaDebitos({
             onToggle={(id) => setExpandedId((current) => (current === id ? null : id))}
             canCreate={canCreate}
             onLaunch={onLaunch}
-            canProject={canProject}
+            canProject={canProject && showProjectionControls}
             asOfDate={asOfDate}
             onAsOfDateChange={onAsOfDateChange}
             stale={stale}
@@ -274,12 +281,17 @@ function GuideBody({
         </span>
       ),
     },
-    { key: "cobranca", header: "Cobrança", width: 140, render: (line) => (line.kind === "DAILY" ? `Diária · ${getDailyWindowLabel(model)}` : getBillingModeLabel(line)) },
-    { key: "data", header: "Data", width: 102, tabular: true, render: (line) => (line.kind === "DAILY" ? `ref. ${formatRefDate(line.refDate)}` : formatDate(line.createdAt)) },
-    { key: "informada", header: "Informada", width: 82, align: "right", tabular: true, render: (line) => line.informedQuantity ?? "—" },
-    { key: "franquia", header: "Franquia", width: 74, align: "right", tabular: true, render: (line) => line.franchiseApplied ?? "—" },
-    { key: "teto", header: "Teto", width: 58, align: "right", tabular: true, render: (line) => line.capApplied ?? "—" },
-    { key: "cobrada", header: "Cobrada", width: 72, align: "right", tabular: true, render: (line) => line.quantity },
+    ...(printing ? [{
+      key: "cobranca", header: "Cobrança", width: 140,
+      render: (line: ChargeLine) => line.kind === "DAILY" ? `Diária · ${getDailyWindowLabel(model)}` : getBillingModeLabel(line),
+    }] : []),
+    { key: "data", header: "Data", width: 102, tabular: true, render: (line) => (line.kind === "DAILY" ? formatRefDate(line.refDate) : formatDate(line.createdAt)) },
+    ...(printing ? ([
+      { key: "informada", header: "Informada", width: 82, align: "right", tabular: true, render: (line) => line.informedQuantity ?? "—" },
+      { key: "franquia", header: "Franquia", width: 74, align: "right", tabular: true, render: (line) => line.franchiseApplied ?? "—" },
+      { key: "teto", header: "Teto", width: 58, align: "right", tabular: true, render: (line) => line.capApplied ?? "—" },
+      { key: "cobrada", header: "Cobrada", width: 72, align: "right", tabular: true, render: (line) => line.quantity },
+    ] satisfies readonly DenseColumn<ChargeLine>[]) : []),
     { key: "unitario", header: "Unitário", width: 114, align: "right", tabular: true, render: (line) => formatMoney(line.unitAmount, line.currency) },
     { key: "total", header: "Total", width: 114, align: "right", tabular: true, render: (line) => formatMoney(line.totalAmount, line.currency) },
     {
@@ -347,7 +359,7 @@ function GuideBody({
         <StatePanel tone="empty" title="Nenhum encargo neste filtro" detail="Limpe o filtro para ver todos os encargos do processo." actions={<StatePanelAction label="Limpar filtro" variant="secondary" onClick={() => onFilter(null)} />} embedded />
       ) : (
         <>
-          <div className="m03-guia-debitos__rolagem">
+          <div className={printing ? "m03-guia-debitos__rolagem" : "m03-guia-debitos__rolagem m03-guia-debitos__rolagem--compacta"}>
             <DenseTable
               columns={columns}
               rows={page}

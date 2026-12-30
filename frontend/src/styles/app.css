@@ -9335,6 +9335,15 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
   overflow-wrap: anywhere;
   text-overflow: clip;
 }
+.m03-guia-debitos .m03-guia-debitos__rolagem--compacta > .pat-ab-table {
+  min-width: 510px;
+}
+.m03-guia-debitos .m03-guia-debitos__rolagem--compacta .pat-ab-row > td:nth-child(3),
+.m03-guia-debitos .m03-guia-debitos__rolagem--compacta .pat-ab-row > td:nth-child(4) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-overflow: clip;
+}
 /* fim B-LEG-M03-03e */
 
 /* P-FICHA-PROCESSO-ESTOURA-LARGURA-390 — ficha do processo em tela estreita: uma coluna, nada passa da borda */
