@@ -51,7 +51,7 @@ import { TransicaoFsmPanel } from "../components/TransicaoFsmPanel";
 import { VacateSpotModal } from "../components/VacateSpotModal";
 import { VehicleLookupPanel } from "../components/VehicleLookupPanel";
 import { VincularOsModal } from "../components/VincularOsModal";
-import { YardExitComparisonPanel } from "../components/YardExitComparisonPanel";
+import { YardExitInspectionPanel } from "../components/YardExitInspectionPanel";
 import { InTransitPill, YardTransferCard } from "../components/YardTransferCard";
 import type { DossieSections, ProcessoDossieViewProps } from "../components/aparencias/processoDossie.shared";
 import { ProcessoDossieViewC } from "../components/aparencias/ProcessoDossieViewC";
@@ -205,6 +205,8 @@ function ProcessoDossiePageContent() {
     loading: checklistLoading,
     error: checklistError,
     denied: checklistDenied,
+    read: checklistRead,
+    notFound: checklistNotFound,
     reload: reloadChecklist,
   } = useProcessChecklistRuns(processId);
   const { items: historyItems, loading: historyLoading, error: historyError, reload: reloadHistory } = useCustodyHistory(processId);
@@ -375,7 +377,16 @@ function ProcessoDossiePageContent() {
               </Card>
             </>
           )}
-          <YardExitComparisonPanel key={process.id} processId={process.id} context={context} exitRequired={releaseRequiresExitInspection(release)} runs={checklistRuns} />
+          <YardExitInspectionPanel
+            processId={process.id}
+            context={context}
+            exitRequired={releaseRequiresExitInspection(release)}
+            runs={checklistRuns}
+            read={checklistRead}
+            denied={checklistDenied || checklistNotFound}
+            error={checklistError}
+            onReload={() => void reloadChecklist()}
+          />
           <LegacyPhotosSection processId={process.id} context={context} />
         </div>
       ),

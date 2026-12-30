@@ -1457,6 +1457,35 @@ export function adaptYardChecklistComparison(response: unknown): YardChecklistCo
   };
 }
 
+export type YardExitInspectionAction =
+  | { readonly kind: "hidden" | "start" | "empty" | "invalid" }
+  | { readonly kind: "summary"; readonly status: ChecklistRunStatus }
+  | { readonly kind: "open"; readonly runId: string; readonly status: ChecklistRunStatus };
+
+export function yardExitInspectionAction(
+  processId: string,
+  runs: readonly ChecklistRunSummaryItem[],
+  permissions: readonly string[],
+): YardExitInspectionAction {
+  if (!permissions.includes("impound:read") || !permissions.includes("checklist_runs:read")) {
+    return { kind: "hidden" };
+  }
+
+  const exitRuns = runs.filter((run) => run.role === "custody_exit" && !run.historical);
+  const current = exitRuns.filter((run) => run.supersededByRunId === null && run.currentRunId === null);
+  if (exitRuns.some((run) => run.relatedEntityType !== "impound_process" || run.relatedEntityId !== processId) ||
+      (exitRuns.length > 0 && current.length !== 1)) {
+    return { kind: "invalid" };
+  }
+
+  const canOpenRuntime = permissions.includes("checklist_runs:create");
+  const run = current[0];
+  if (run) {
+    return canOpenRuntime ? { kind: "open", runId: run.id, status: run.status } : { kind: "summary", status: run.status };
+  }
+  return { kind: canOpenRuntime && permissions.includes("impound:yard_checklist_create") ? "start" : "empty" };
+}
+
 export function selectCurrentYardExitRun(response: unknown, processId: string): ChecklistRunSummaryItem | null {
   const items = readArray(readRecord(response)?.items);
   if (!items) throw new ChecklistRunContractError("lista de vistorias inválida");

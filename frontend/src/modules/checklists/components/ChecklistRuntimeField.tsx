@@ -21,6 +21,7 @@ import type {
 import { ChecklistAttachmentList } from "./ChecklistAttachmentList";
 import { ChecklistEvidencePhotos } from "./ChecklistEvidencePhotos";
 import { ChecklistAttachmentUploader } from "./ChecklistAttachmentUploader";
+import { YardExitSignatureField } from "./YardExitSignatureField";
 
 export function ChecklistRuntimeField({
   context,
@@ -31,6 +32,7 @@ export function ChecklistRuntimeField({
   allAttachments,
   markers,
   runStatus,
+  yardExit,
   comparison,
   comparisonLoading,
   validationError,
@@ -50,6 +52,7 @@ export function ChecklistRuntimeField({
   readonly allAttachments: readonly ChecklistAttachment[];
   readonly markers: readonly ChecklistMarker[];
   readonly runStatus?: ChecklistRunStatus;
+  readonly yardExit?: boolean;
   readonly comparison?: ChecklistRunComparison | null;
   readonly comparisonLoading?: boolean;
   readonly validationError?: string;
@@ -77,6 +80,22 @@ export function ChecklistRuntimeField({
   );
 
   function renderField() {
+    if (yardExit && typeof component.config.signatureRole === "string") {
+      if (disabled || !runId) {
+        return <EvidenceBlock title="Assinatura" context={context} runId={runId} componentId={component.id} attachments={attachments} disabled onAttachmentUploaded={onAttachmentUploaded} />;
+      }
+      return (
+        <YardExitSignatureField
+          context={context}
+          runId={runId}
+          componentId={component.id}
+          role={component.config.signatureRole}
+          value={value}
+          onChange={onChange}
+          onAttachmentUploaded={onAttachmentUploaded}
+        />
+      );
+    }
     if (component.type === "observation") {
       return (
         <label className="ui-field">

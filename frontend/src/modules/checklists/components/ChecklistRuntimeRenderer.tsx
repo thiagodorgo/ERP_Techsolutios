@@ -89,6 +89,7 @@ export function ChecklistRuntimeRenderer({
           allAttachments={attachments}
           markers={markers.filter((marker) => marker.componentId === component.id)}
           runStatus={run?.status}
+          yardExit={run?.role === "custody_exit" && run.relatedEntityType === "impound_process"}
           comparison={comparison}
           comparisonLoading={comparisonLoading}
           validationError={validationErrorByComponent.get(component.id)}

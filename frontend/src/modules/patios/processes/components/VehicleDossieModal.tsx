@@ -54,7 +54,7 @@ import { DossiePrintDocument } from "./DossiePrintDocument";
 import { EvaluationSheet } from "./EvaluationSheet";
 import { buildInspectionVersionChain, InspectionCorrectionDialog, InspectionSection, type CorrectionSubmitResult } from "./InspectionSection";
 import { InspectionPhotosPanel } from "./InspectionPhotosPanel";
-import { YardExitComparisonPanel } from "./YardExitComparisonPanel";
+import { YardExitInspectionPanel } from "./YardExitInspectionPanel";
 import { LegacyPhotosSection } from "./LegacyPhotosSection";
 import { IntegritySeal } from "./IntegritySeal";
 import { ProcessIdentityCard } from "./ProcessIdentityCard";
@@ -229,6 +229,8 @@ export type VehicleDossieViewProps = {
   readonly canReadChecklist: boolean;
   readonly checklistRuns: readonly ChecklistRunSummaryItem[];
   readonly checklistLoading: boolean;
+  readonly checklistRead?: boolean;
+  readonly checklistNotFound?: boolean;
   readonly checklistError: string | null;
   readonly checklistDenied: boolean;
   readonly historyItems: readonly CustodyHistoryItem[];
@@ -276,9 +278,9 @@ function PendingNotice({ correction }: { readonly correction: DossieCorrectionPr
 }
 
 /** A comparação saída × entrada na janela: lê a liberação só para saber se o quadro precisa aparecer. */
-function LinkedYardExitComparison({ processId, context, runs }: { readonly processId: string; readonly context: ProcessesApiContext; readonly runs: readonly ChecklistRunSummaryItem[] }) {
-  const exitRequired = useYardExitRequired(context, processId);
-  return <YardExitComparisonPanel processId={processId} context={context} exitRequired={exitRequired} runs={runs} />;
+function LinkedYardExitInspection(props: Omit<Parameters<typeof YardExitInspectionPanel>[0], "exitRequired">) {
+  const exitRequired = useYardExitRequired(props.context, props.processId);
+  return <YardExitInspectionPanel {...props} exitRequired={exitRequired} />;
 }
 
 /**
@@ -317,6 +319,8 @@ function DossieContent({
   canReadChecklist,
   checklistRuns,
   checklistLoading,
+  checklistRead = false,
+  checklistNotFound = false,
   checklistError,
   checklistDenied,
   historyItems,
@@ -500,7 +504,18 @@ function DossieContent({
           <EvaluationSheet key={`ficha-${process.id}`} processId={process.id} view={inspection} context={context} onChanged={onReload} />
         ) : null}
 
-        {effectiveTab === "inspection" || effectiveTab === "vistorias" ? <LinkedYardExitComparison key={process.id} processId={process.id} context={context} runs={checklistRuns} /> : null}
+        {effectiveTab === "inspection" || effectiveTab === "vistorias" ? (
+          <LinkedYardExitInspection
+            key={process.id}
+            processId={process.id}
+            context={context}
+            runs={checklistRuns}
+            read={checklistRead}
+            denied={checklistDenied || checklistNotFound}
+            error={checklistError}
+            onReload={onReloadChecklist}
+          />
+        ) : null}
 
         {effectiveTab === "photos" && !unreadable ? (
           <Card title="Fotos do veículo">
@@ -628,6 +643,7 @@ export function VehicleDossieModal({
     denied: checklistDenied,
     loaded: checklistLoaded,
     read: checklistRead,
+    notFound: checklistNotFound,
     loadedAt: checklistLoadedAt,
     reload: reloadChecklist,
   } = useProcessChecklistRuns(processId, canRead);
@@ -808,6 +824,8 @@ export function VehicleDossieModal({
         canReadChecklist={canReadChecklist}
         checklistRuns={checklistRuns}
         checklistLoading={checklistLoading}
+        checklistRead={checklistRead}
+        checklistNotFound={checklistNotFound}
         checklistError={checklistError}
         checklistDenied={checklistDenied}
         historyItems={historyItems}
