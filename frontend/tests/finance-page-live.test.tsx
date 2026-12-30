@@ -2159,7 +2159,7 @@ test("[M13-01 01c] o Financeiro abre o relatório com os filtros da aba, só par
   }
 });
 
-test("[M13-01 01c] o relatório leva a busca aplicada e o recorte da lista nas três visões", async () => {
+test("[M13-01 01c] o relatório leva o recorte da lista nas três visões com a busca de títulos na lateral", async () => {
   const permissions = [...FINANCE, "reports:read", "reports:money:read"];
   // As chaves `screen:*` vêm do menu do servidor; sem a resposta dele a página cai na visão A.
   const menu: Override = (call) => call.url.startsWith("/navigation/menu")
@@ -2170,11 +2170,12 @@ test("[M13-01 01c] o relatório leva a busca aplicada e o recorte da lista nas t
     try {
       assert.equal(pageRoot(probe.container)?.getAttribute("data-aparencia"), appearance);
       const box = all(probe.container, (el) => el.localName === "input" && /pat-os-search/.test(el.parentNode && "getAttribute" in el.parentNode ? ((el.parentNode as MiniElement).getAttribute("class") ?? "") : ""))[0];
-      await type(box, "Alfa");
+      assert.equal(box, undefined, appearance);
       await press(all(probe.container, (el) => el.localName === "button" && /Relatório e exportação/.test(text(el)))[0]);
       const opened = new URL(lastLocation, "http://x");
       assert.equal(opened.pathname, "/relatorios/financeiro", appearance);
-      assert.ok([...opened.searchParams.values()].includes("Alfa"), `${appearance}: ${lastLocation}`);
+      assert.equal(opened.searchParams.get("view"), "receivable_open", appearance);
+      assert.equal(opened.searchParams.has("search"), false, appearance);
       // Só a visão C recorta a lista (vencidos, hoje e 7 dias) sem indicador escolhido.
       // O dia é o de São Paulo: das 21h à meia-noite o relógio UTC do CI já está no dia seguinte.
       const limit = new Date(Date.now() + 7 * 86_400_000).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });

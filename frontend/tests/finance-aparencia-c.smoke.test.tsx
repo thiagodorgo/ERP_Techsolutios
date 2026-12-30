@@ -136,7 +136,7 @@ test("C: painel com 4 passos, contagens, busca e contador", () => {
   assert.match(toolbar, /2 · Conciliar<span class="financeiro-bc__tab-count">14</);
   assert.match(toolbar, /3 · Ressalvas<span class="financeiro-bc__tab-count">3</);
   assert.match(toolbar, /Extrato completo/);
-  assert.match(toolbar, /class="pat-os-search"/);
+  assert.doesNotMatch(toolbar, /class="pat-os-search"/);
   assert.match(toolbar, /pat-os-count">1 título</);
 });
 
