@@ -10735,7 +10735,7 @@ model AuctionSaleWinnerVersion {
   party_id    String   @db.Uuid
   role_id     String   @db.Uuid
   previous_id String?  @db.Uuid
-  reason      String?
+  reason      String
   recorded_by String   @db.Uuid
   recorded_at DateTime @db.Timestamptz(6)
 

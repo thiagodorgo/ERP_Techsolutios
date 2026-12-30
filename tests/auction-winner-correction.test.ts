@@ -38,7 +38,9 @@ async function fixture() {
 test("corrigir o arrematante preserva a versão anterior, o motivo e o autor", async () => {
   const ctx = await fixture();
   try {
-    const initial = await ctx.call({ winner_party_id: ctx.first.id });
+    const withoutReason = await ctx.call({ winner_party_id: ctx.first.id });
+    assert.deepEqual([withoutReason.status, withoutReason.body.error?.reason], [422, "winner_reason_required"]);
+    const initial = await ctx.call({ winner_party_id: ctx.first.id, reason: "Conferencia do arrematante informado no retorno" });
     assert.equal(initial.status, 201, JSON.stringify(initial.body));
     const replay = await ctx.call({ winner_party_id: ctx.first.id });
     assert.equal(replay.status, 200);
@@ -68,7 +70,7 @@ test("quem informou o arrematante não autoriza e a autorização anterior não 
   const actor = (userId: string) => ({ tenantId: ctx.tenantId, userId, roles: ["manager"] as const, permissions: ["impound:read", "impound:transition", "auction:record_result", "auction:pickup"] as const });
   const body = { winner_party_id: ctx.first.id, collector_party_id: ctx.first.id };
   try {
-    await ctx.service.recordWinner(actor(ctx.actorId), ctx.processId, { winner_party_id: ctx.first.id });
+    await ctx.service.recordWinner(actor(ctx.actorId), ctx.processId, { winner_party_id: ctx.first.id, reason: "Conferencia do retorno" });
     await assert.rejects(ctx.service.authorizePickup(actor(ctx.actorId), ctx.processId, body), { statusCode: 403, reason: "self_pickup_forbidden" });
     const authorization = await ctx.service.authorizePickup(actor(ctx.otherId), ctx.processId, body);
     await ctx.service.recordWinner(actor(ctx.actorId), ctx.processId, { winner_party_id: ctx.second.id, reason: "Correção do retorno" });
@@ -84,7 +86,7 @@ test("não corrige depois da saída e falha ao registrar papel restaura a pessoa
   const ctx = await fixture();
   try {
     const actor = { tenantId: ctx.tenantId, userId: ctx.actorId, roles: ["manager"] as const, permissions: ["auction:record_result", "impound:transition"] as const };
-    await ctx.service.recordWinner(actor, ctx.processId, { winner_party_id: ctx.first.id });
+    await ctx.service.recordWinner(actor, ctx.processId, { winner_party_id: ctx.first.id, reason: "Conferencia do retorno" });
     const roles = getMemoryProcessPartyRoleRepositoryForTests();
     const before = JSON.stringify(await roles.listByProcess(ctx.tenantId, ctx.processId));
     const original = roles.create;

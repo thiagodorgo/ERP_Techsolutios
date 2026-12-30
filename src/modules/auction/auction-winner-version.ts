@@ -12,8 +12,8 @@ export type RecordAuctionWinnerInput = {
 };
 export type RecordAuctionWinnerResult = { readonly winner: AuctionWinnerVersion; readonly created: boolean };
 
-export function assertWinnerCorrectionReason(previous: AuctionWinnerVersion | undefined, input: RecordAuctionWinnerInput, hasPreviousRole = false): void {
-  if ((previous || hasPreviousRole) && !input.reason?.trim()) {
+export function assertWinnerCorrectionReason(_previous: AuctionWinnerVersion | undefined, input: RecordAuctionWinnerInput, _hasPreviousRole = false): void {
+  if (!input.reason?.trim()) {
     throw new AuctionError(422, "AUCTION_INVALID", "winner_reason_required", "Informe o motivo da correção ou da confirmação do arrematante.");
   }
 }

@@ -59,7 +59,7 @@ if (!process.env.DATABASE_URL) {
         return { status: reply.status, body: await reply.json() as { data?: { id: string; previousId?: string | null; interrupted?: boolean; rows?: { status: string; reason: string | null }[] }; error?: { reason?: string } } };
       };
       const winnerPath = `/impound-processes/${process.id}/auction/winner`;
-      const first = await post(winnerPath, { winner_party_id: firstParty.id });
+      const first = await post(winnerPath, { winner_party_id: firstParty.id, reason: "Conferencia do retorno" });
       assert.equal(first.status, 201, JSON.stringify(first.body));
       const roleBefore = await db.processPartyRole.findMany({ where: { tenant_id: tenant.id, process_id: process.id }, orderBy: { id: "asc" } });
       const originalCreate = PrismaProcessPartyRoleRepository.prototype.create;

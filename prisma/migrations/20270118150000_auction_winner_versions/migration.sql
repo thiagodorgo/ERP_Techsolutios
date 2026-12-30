@@ -6,7 +6,7 @@ SET LOCAL lock_timeout = '5s';
 CREATE TABLE auction_sale_winner_versions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id UUID NOT NULL,
   process_id UUID NOT NULL, sale_id UUID NOT NULL, party_id UUID NOT NULL, role_id UUID NOT NULL,
-  previous_id UUID, reason TEXT, recorded_by UUID NOT NULL, recorded_at TIMESTAMPTZ(6) NOT NULL,
+  previous_id UUID, reason TEXT NOT NULL, recorded_by UUID NOT NULL, recorded_at TIMESTAMPTZ(6) NOT NULL,
   CONSTRAINT auction_winner_versions_tenant_id_key UNIQUE (tenant_id, id),
   CONSTRAINT auction_winner_versions_sale_id_key UNIQUE (tenant_id, sale_id, id),
   CONSTRAINT auction_winner_versions_process_fkey FOREIGN KEY (tenant_id, process_id) REFERENCES impound_processes(tenant_id, id) ON DELETE RESTRICT,
@@ -15,7 +15,7 @@ CREATE TABLE auction_sale_winner_versions (
   CONSTRAINT auction_winner_versions_role_fkey FOREIGN KEY (tenant_id, role_id) REFERENCES process_party_roles(tenant_id, id) ON DELETE RESTRICT,
   CONSTRAINT auction_winner_versions_actor_fkey FOREIGN KEY (tenant_id, recorded_by) REFERENCES users(tenant_id, id) ON DELETE RESTRICT,
   CONSTRAINT auction_winner_versions_previous_fkey FOREIGN KEY (tenant_id, sale_id, previous_id) REFERENCES auction_sale_winner_versions(tenant_id, sale_id, id) ON DELETE RESTRICT,
-  CONSTRAINT auction_winner_versions_reason_chk CHECK (previous_id IS NULL OR (reason IS NOT NULL AND length(trim(reason)) BETWEEN 1 AND 1000)),
+  CONSTRAINT auction_winner_versions_reason_chk CHECK (length(trim(reason)) BETWEEN 1 AND 1000),
   CONSTRAINT auction_winner_versions_not_self_chk CHECK (previous_id IS DISTINCT FROM id)
 );
 CREATE UNIQUE INDEX auction_winner_versions_root_key ON auction_sale_winner_versions(tenant_id, sale_id) WHERE previous_id IS NULL;
