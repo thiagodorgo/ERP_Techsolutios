@@ -384,6 +384,7 @@ test("[IV-07] saldo da seleção atual ignora prévia atrasada", async () => {
 test("[IV-08] detalhe mostra retirados quando o evento tem zero ativos", async () => {
   await withPage(MANAGE, async (container) => {
     await openRow(container, "evt-sem");
+    await openRow(container, "retirado");
     assert.match(text(container), /Retirado do leilão em/);
   }, () => {
     lots = [{ id: "retirado", process_id: "p-retirado", plate: "ZZZ2Z22", status: "PLANNED", withdrawn_at: "2026-03-01T00:00:00Z" }];

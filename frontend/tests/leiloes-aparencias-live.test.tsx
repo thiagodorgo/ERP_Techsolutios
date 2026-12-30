@@ -346,7 +346,8 @@ test("[T-10] a lista mostra o retirado com a data e conta só os ativos no lote"
     const html = serialize(container);
     assert.match(html, /2 no lote · 1 retirado/, "o cabeçalho conta só os ativos e avisa o retirado");
     assert.doesNotMatch(html, /3 no lote/, "o retirado não infla a contagem do lote");
-    assert.match(html, /Retirado do leilão: débitos quitados em 24\/02\/2026/, "o retirado mostra o motivo e a data");
+    await press(row(container, "lot-3"));
+    assert.match(serialize(container), /Retirado do leilão: débitos quitados em 24\/02\/2026/, "o retirado mostra o motivo e a data");
   } finally {
     await unmount();
   }
@@ -367,6 +368,7 @@ test("[T-10b] retirado por outro motivo mostra a frase genérica com a data", as
   }) as typeof fetch;
   try {
     await press(row(container, "evt-draft"));
+    await press(row(container, "lot-3x"));
     assert.match(serialize(container), /Retirado do leilão em 24\/02\/2026/, "outro motivo usa a frase genérica com a data");
   } finally {
     globalThis.fetch = installed;

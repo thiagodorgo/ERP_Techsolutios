@@ -120,33 +120,36 @@ export function EnviarLoteModal({ resend, event, dispatch, auctioneerName, busy,
           if (!busy) onSubmit();
         }}
       >
-        <div className="leiloes-form__cols">
-          <Resumo
-            rows={[
+        <div className="leiloes-envio__colunas">
+          <section className="leiloes-envio__quadro">
+            <h3>Leilão e pacote</h3>
+            <Resumo rows={[
               ["Leilão", event.name],
               ["Data do leilão", formatDateBr(event.auctionOn)],
-              ["Leiloeiro", auctioneerName ?? "—"],
-              ["Vai para o e-mail", dispatch.recipientEmail ?? "—"],
               ["Veículos no pacote", dispatch.itemCount === null ? "—" : String(dispatch.itemCount)],
-            ]}
-          />
-          <div className="leiloes-envio__quadro">
-            <strong>O que o leiloeiro recebe</strong>
-            <ul>
-              <li>Um link para baixar o pacote, válido por 7 dias</li>
-              <li>Um link para confirmar que recebeu</li>
-              {resend ? <li>Os links do envio anterior deixam de valer</li> : null}
-            </ul>
+            ]} />
             {dispatch.missingPhotoLots === null ? (
               <p className="leiloes-form__aviso">A lista de lotes sem foto está indisponível para este pacote.</p>
             ) : dispatch.missingPhotoLots.length > 0 ? (
               <p className="leiloes-form__aviso">Lotes sem foto · {dispatch.missingPhotoLots.join(", ")}</p>
             ) : null}
-            <strong>Quem mais recebe</strong>
+          </section>
+          <section className="leiloes-envio__quadro">
+            <h3>Destinatário</h3>
+            <Resumo rows={[
+              ["Leiloeiro", auctioneerName ?? "—"],
+              ["Vai para o e-mail", dispatch.recipientEmail ?? "—"],
+            ]} />
+            <p>Uma cópia vai para quem pode enviar os lotes desta filial.</p>
+          </section>
+          <section className="leiloes-envio__quadro">
+            <h3>O que o leiloeiro recebe</h3>
             <ul>
-              <li>Uma cópia vai para quem pode enviar os lotes desta filial</li>
+              <li>Um link para baixar o pacote, válido por 7 dias</li>
+              <li>Um link para confirmar que recebeu</li>
+              {resend ? <li>Os links do envio anterior deixam de valer</li> : null}
             </ul>
-          </div>
+          </section>
         </div>
         <Recusa error={error} />
         <Rodape busy={busy} onClose={onClose} label={resend ? "Reenviar ao leiloeiro" : "Enviar ao leiloeiro"} />

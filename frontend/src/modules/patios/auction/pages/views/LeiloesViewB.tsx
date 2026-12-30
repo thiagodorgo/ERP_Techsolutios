@@ -76,14 +76,14 @@ export function LeiloesViewB({ model }: { readonly model: LeiloesViewModel }) {
           </section>
         </div>
       ) : null}
+      <LeiloesListCard model={model} />
       {ready ? (
-        <div className="leiloes-bi" aria-label="Agenda e próximos passos">
+        <div className="leiloes-bi leiloes-bi--agenda" aria-label="Agenda e próximos passos">
           <NextEventCard model={model} />
           <AptosBlock model={model} />
           <MiniCalendar model={model} />
         </div>
       ) : null}
-      <LeiloesListCard model={model} />
     </div>
   );
 }
