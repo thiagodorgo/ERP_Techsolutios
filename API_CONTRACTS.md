@@ -2811,6 +2811,8 @@ Quando o lote tem um resumo de repasses válido no ponto de retomada, a resposta
 por versão. Contagens de leitura e acervo diferentes deixam o relatório `blocked`. Um resumo de versão 1
 com formato inválido também bloqueia o relatório e fica fora da resposta. O relatório omite o resumo
 quando o lote ainda não tem esse dado ou quando a versão é desconhecida.
+A carga que solicita a projeção de repasses M05 só conclui com um resumo de versão 1 persistido,
+válido e com contagens de leitura e acervo iguais.
 
 
 ## 5-bis. Acervo do sistema velho — resumo e filtros de pessoas (B-LEG-M11-08b-0)

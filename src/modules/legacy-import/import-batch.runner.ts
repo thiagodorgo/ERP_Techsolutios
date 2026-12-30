@@ -704,7 +704,8 @@ export class LegacyImportBatchRunner {
       }
       batch = await this.requireBatch(safeInput.tenantId, batch.id);
       const checkpointData = checkpointFields(batch.checkpoint);
-      if (inspectM05PayoutSummary(checkpointData.m05PayoutSummary).blocked) {
+      const m05PayoutSummary = inspectM05PayoutSummary(checkpointData.m05PayoutSummary);
+      if (m05PayoutSummary.blocked || (safeInput.m05Projection && !m05PayoutSummary.summary)) {
         throw new Error("legacy_m05_archive_count_mismatch");
       }
       const nextCheckpoint: {

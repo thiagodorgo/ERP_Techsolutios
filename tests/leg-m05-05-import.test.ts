@@ -419,7 +419,11 @@ test("B-LEG-M05-05 T-09 / T-REP-RESUMO-REPLAY: resumo íntegro fecha, uma linha 
   const repository = {
     findBatch: async () => ({ ...batch, target_yard_legacy_id: null, source_snapshot: "snapshot", extractor_version: "1",
       transformer_version: "1", dictionary_version: "1", scope: "archive" }),
-    projectM05Archive: async () => { batch = { ...batch, checkpoint: { ...batch.checkpoint, m05PayoutSummary: projectedSummary } }; },
+    projectM05Archive: async () => {
+      if (projectedSummary !== undefined) {
+        batch = { ...batch, checkpoint: { ...batch.checkpoint, m05PayoutSummary: projectedSummary } };
+      }
+    },
     countOpenBlockingIssues: async () => 0,
     resumeBatch: async (_tenant: string, _batch: string, input: { checkpoint: typeof batch.checkpoint; state: string }) => {
       assert.equal(input.state, "done");
@@ -453,4 +457,11 @@ test("B-LEG-M05-05 T-09 / T-REP-RESUMO-REPLAY: resumo íntegro fecha, uma linha 
   await assert.rejects(runner.run(input), /legacy_m05_archive_count_mismatch/);
   assert.equal(finishes, 2);
   assert.deepEqual(batch.checkpoint, { nextTableIndex: 27, marker: 42, m05PayoutSummary: projectedSummary });
+
+  projectedSummary = undefined;
+  const checkpointWithoutPayoutEvidence = { nextTableIndex: 27, marker: 42 };
+  batch = { ...batch, checkpoint: checkpointWithoutPayoutEvidence };
+  await assert.rejects(runner.run(input), /legacy_m05_archive_count_mismatch/);
+  assert.equal(finishes, 2);
+  assert.deepEqual(batch.checkpoint, checkpointWithoutPayoutEvidence);
 });

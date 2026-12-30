@@ -110,6 +110,14 @@ test("T-15/T-19/T-20 createApp: recorte da fonte aprovada, ensaio sem escrita e 
       assert.equal(input.actorUserId, userId);
       assert.deepEqual(input.sourceOrganizationMap, approval.sourceOrganizationMap);
       fiscalYards.push({ rows: input.rows, paidYardSourceKeys: input.paidYardSourceKeys });
+      assert.ok(batch && typeof batch.checkpoint === "object" && !Array.isArray(batch.checkpoint));
+      batch = { ...batch, checkpoint: {
+        ...batch.checkpoint,
+        m05PayoutSummary: {
+          version: 1, rowsRead: 1, rowsArchived: 1, draftsCreated: 0,
+          issuesByCode: { M05_E01: 0, M05_E02: 0, M05_E03: 0, M05_E04: 0, M05_E05: 0, M05_E06: 0 },
+        },
+      } };
       return { archived: 1, held: 0, tables: [], payoutDecisions: [] };
     },
     async resumeBatch(_org, _batchId, input) {
