@@ -13133,3 +13133,9 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-supplier-heading { font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 0; }
 
 .pat-vehicles-count { font-size: var(--text-sm); color: var(--text-secondary); font-weight: 700; }
+
+.pat-vehicle-types-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: var(--space-12); }
+
+.pat-vehicle-types-muted { color: var(--text-secondary); }
+
+.pat-vehicle-types-description-cell { max-width: 320px; display: inline-block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }

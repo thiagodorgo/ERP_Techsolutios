@@ -129,9 +129,6 @@
       "estado-antigo",
       "estilo-local"
     ],
-    "/cadastros/tipos-veiculo": [
-      "estilo-local"
-    ],
     "/cadastros/profissionais": [
       "estilo-local"
     ],
@@ -391,7 +388,6 @@
     "/relatorios/edital-notificacao": 3,
     "/cadastros/orgaos-unidades": 13,
     "/patios/unidades-autoridade": 13,
-    "/cadastros/tipos-veiculo": 6,
     "/cadastros/profissionais": 9,
     "/patios/patios": 6,
     "/patios/patios/:yardId": 227,
