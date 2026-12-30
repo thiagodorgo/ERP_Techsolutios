@@ -195,7 +195,7 @@ export function PlatformHealthView({ data, onRetry }: { readonly data: PlatformH
         )}
       </Card>
 
-      <ObservabilityNote detail="O tempo em operação, a latência p95, os erros, o tamanho da fila, as integrações e o último backup aguardam dados de observabilidade." />
+      <ObservabilityNote detail="O tempo em operação, a velocidade de resposta, os erros, o tamanho da fila, as integrações e o último backup aguardam dados de observabilidade." />
     </section>
   );
 }

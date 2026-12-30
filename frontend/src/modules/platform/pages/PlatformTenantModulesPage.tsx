@@ -191,7 +191,7 @@ function TenantModulesScreen({ tenantId }: { readonly tenantId: string }) {
                     <strong>{module.name}</strong>
                   </button>
                   <Badge tone={!module.availableInPlan ? "danger" : enabledModules.includes(module.key) ? "success" : "default"}>
-                    {!module.availableInPlan ? "bloqueado" : enabledModules.includes(module.key) ? "Ligado" : "Desligado"}
+                    {!module.availableInPlan ? "Bloqueado" : enabledModules.includes(module.key) ? "Ligado" : "Desligado"}
                   </Badge>
                 </header>
                 {openModule === module.key ? <p>{module.description || "Descrição indisponível."}</p> : null}
