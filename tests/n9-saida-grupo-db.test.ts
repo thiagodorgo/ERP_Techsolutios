@@ -382,11 +382,11 @@ for (const operation of ["inativar", "trocar perfil", "reduzir alcance"] as cons
     const yard = operation === "reduzir alcance" ? await yardForCoverage(tenantId) : null;
     const change = () => yard
       ? call(h, targetPath + "/access-scope", {
-        method: "PUT", body: { scopes: [{ scope_type: "YARD", resource_id: yard.id }] }, headers: actor.headers,
+        method: "PUT", body: { scopes: [{ scope_type: "YARD", resource_id: yard.id }], expected_scopes: [] }, headers: actor.headers,
       })
       : call(h, targetPath, {
         method: "PATCH",
-        body: operation === "inativar" ? { status: "inactive" } : { roles: ["operator"] },
+        body: operation === "inativar" ? { status: "inactive" } : { roles: ["operator"], expected_roles: ["tenant_admin"] },
         headers: actor.headers,
       });
 
