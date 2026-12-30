@@ -500,3 +500,39 @@ test("os textos antigos mandam para Registrar saída, Outro pátio da empresa", 
   assert.ok(messageFor(new ApiError(409, "x", "C", "yard_transfer_unavailable")).includes(phrase));
   for (const [status, reason, expected] of REFUSALS) assert.equal(processExitErrorMessage(reason, status), expected);
 });
+
+test("J1-3 ficha: atualização de troca encerrada preserva a observação da chegada", async () => {
+  reset();
+  openTransfer = TRANSFER;
+  reach = [FROM, TO];
+  await withApp(FICHA, RECEIVER, async (page) => {
+    await until(page, "Em remoção");
+    await settle();
+    await press(page, "confirmar-chegada");
+    const before = dialog(page);
+    assert.ok(before, "a ficha abriu a janela");
+    await change(campo(before, "plateConfirmed"), { checked: true });
+    await change(campo(before, "divergenceNote"), { value: "Retrovisor quebrado" });
+    assert.equal(propsOf(campo(before, "divergenceNote")!).value, "Retrovisor quebrado");
+
+    const dossierReads = () => calls.filter(({ method, path }) => method === "GET" && path === `/impound-processes/${PROCESS}`).length;
+    const beforePoll = dossierReads();
+    openTransfer = null;
+    await act(async () => { for (const tick of dom.intervals) tick.fn?.(); });
+    await settle();
+
+    assert.ok(dossierReads() > beforePoll, "a ficha recebeu a atualização");
+    assert.equal(action(page, "confirmar-chegada"), undefined, "o cartão da troca saiu da ficha");
+    const after = dialog(page);
+    assert.equal(after ? propsOf(campo(after, "divergenceNote")!).value : undefined,
+      "Retrovisor quebrado", "a atualização da ficha deve preservar a observação");
+    assert.ok(after, "a janela continua aberta");
+    assert.match(seen(after), /Esta troca já foi encerrada por outra pessoa/);
+    const note = propsOf(campo(after, "divergenceNote")!);
+    assert.equal(note.readOnly, true, "a observação preservada fica somente para leitura");
+    assert.equal(note.disabled, false, "a observação pode ser selecionada e copiada");
+    assert.equal(propsOf(action(after, "gravar-chegada")!).disabled, true);
+    await submit(after);
+    assert.deepEqual(posts(), [], "a ficha já sabe que a troca encerrou e não envia");
+  });
+});

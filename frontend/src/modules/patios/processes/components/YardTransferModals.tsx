@@ -90,15 +90,18 @@ function TransferWindow({ title, transfer, failure, saving, submitLabel, submitA
   );
 }
 
-export function YardTransferArrivalModal({ transfer, context, onClose }: WindowProps) {
+export function YardTransferArrivalModal({ transfer, context, onClose, transferClosed = false }: WindowProps & {
+  readonly transferClosed?: boolean;
+}) {
   const [plateConfirmed, setPlateConfirmed] = useState(false);
   const [note, setNote] = useState("");
   const [confirmed, setConfirmed] = useState<ApiErrorYardTransferArrival>(() => ({
     vehiclePlate: transfer.vehiclePlate || null, toSpotId: transfer.toSpotId, toSpotCode: transfer.toSpotCode, available: true,
   }));
-  const [closed, setClosed] = useState(false);
+  const [rejectedAsClosed, setRejectedAsClosed] = useState(false);
   const [clientActionId] = useState(newEntryClientActionId);
   const { saving, failure, setFailure, send } = useSending(onClose);
+  const closed = transferClosed || rejectedAsClosed;
   const blocked = closed || !confirmed.available;
   const submit = () => {
     if (!plateConfirmed) {
@@ -116,22 +119,22 @@ export function YardTransferArrivalModal({ transfer, context, onClose }: WindowP
         return error.current.available ? error.message : "A vaga indicada não está mais reservada para este veículo. Confira a reserva antes de confirmar a chegada.";
       }
       if (error instanceof ProcessExitError && error.reason === "yard_transfer_closed") {
-        setClosed(true);
+        setRejectedAsClosed(true);
         setPlateConfirmed(false);
       }
     });
   };
   const shown = { ...transfer, vehiclePlate: confirmed.vehiclePlate, toSpotCode: confirmed.toSpotCode ?? "Indisponível" };
   return (
-    <TransferWindow title="Confirmar chegada do veículo" transfer={shown} failure={failure} saving={saving} blocked={blocked} submitLabel="Confirmar chegada" submitAction="gravar-chegada" onClose={onClose} onSubmit={submit}>
+    <TransferWindow title="Confirmar chegada do veículo" transfer={shown} failure={closed ? "Esta troca já foi encerrada por outra pessoa." : failure} saving={saving} blocked={blocked} submitLabel="Confirmar chegada" submitAction="gravar-chegada" onClose={onClose} onSubmit={submit}>
       <label style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, cursor: "pointer" }}>
         <input type="checkbox" checked={plateConfirmed} onChange={(event) => setPlateConfirmed(event.target.checked)} disabled={saving || blocked} data-campo="plateConfirmed" />
         <span>{confirmed.vehiclePlate ? <>Conferi a placa {confirmed.vehiclePlate} e a vaga indicada *</> : "Conferi o veículo sem placa e a vaga indicada *"}</span>
       </label>
       <label className="ui-field">
         <span>Observação da chegada</span>
-        <textarea className="ui-input" rows={3} maxLength={TEXT_LIMIT} value={note} onChange={(event) => setNote(event.target.value)} disabled={saving} data-campo="divergenceNote" />
-        <small>Opcional. Escreva aqui se algo chegou diferente.</small>
+        <textarea className="ui-input" rows={3} maxLength={TEXT_LIMIT} value={note} onChange={(event) => setNote(event.target.value)} readOnly={closed} disabled={saving} data-campo="divergenceNote" />
+        <small>{closed ? "Selecione o texto para copiar a observação." : "Opcional. Escreva aqui se algo chegou diferente."}</small>
       </label>
     </TransferWindow>
   );
