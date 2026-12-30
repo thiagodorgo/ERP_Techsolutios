@@ -19,7 +19,7 @@ const cases = [
   {
     path: "/cadastros/tipos-veiculo",
     endpoint: "/vehicle-types",
-    item: { id: "tipo-1", name: "Automóvel urbano", description: "Descrição cadastrada", category: "CAR", isActive: true },
+    item: { id: "tipo-1", name: "Automóvel urbano", description: "Descrição cadastrada", category: "CAR", isActive: true, createdAt: "2026-12-01T12:00:00Z" },
     permissions: ["vehicle_types:read", "vehicle_types:manage"],
     edit: /Editar/,
     input: "#vehicle-type-field-name",
@@ -29,7 +29,7 @@ const cases = [
   {
     path: "/cadastros/financeiras",
     endpoint: "/financial-institutions",
-    item: { id: "financeira-1", name: "Banco Exemplo", aliases: ["Nome cadastrado"], isActive: true, isGlobal: false, processCount: 2 },
+    item: { id: "financeira-1", name: "Banco Exemplo", aliases: ["Nome cadastrado"], isActive: true, isGlobal: false, processCount: 2, createdAt: "2026-12-03T12:00:00Z", createdByName: "Pessoa Exemplo" },
     permissions: ["financial_institutions:read", "financial_institutions:manage", "screen:registry.financialInstitutions"],
     edit: /Editar/,
     input: "#financial-institution-name",
@@ -39,7 +39,7 @@ const cases = [
   {
     path: "/cadastros/equipes",
     endpoint: "/teams",
-    item: { id: "equipe-1", name: "Equipe de atendimento", notes: "Observações cadastradas", type: "operational", isActive: true, members: [] },
+    item: { id: "equipe-1", name: "Equipe de atendimento", notes: "Observações cadastradas", type: "operational", isActive: true, branchId: "filial-central", leaderUserId: "pessoa-equipe", members: [], createdAt: "2026-12-07T12:00:00Z" },
     permissions: ["teams:read", "teams:update"],
     edit: /Editar/,
     input: "#team-field-name",
