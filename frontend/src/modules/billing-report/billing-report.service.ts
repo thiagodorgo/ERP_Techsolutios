@@ -87,11 +87,21 @@ export async function fetchBillingServices(filters: BillingFilters, context?: Bi
 
 /** Todas as linhas do recorte, página a página: o papel leva o mesmo conjunto da tela. */
 export async function fetchAllBillingItems(filters: BillingFilters, context?: BillingApiContext): Promise<readonly BillingItem[]> {
-  const items: BillingItem[] = [];
+  const items = new Map<string, BillingItem>();
+  let total: number | undefined;
   for (let offset = 0; ; offset += SERVICE_PAGE_SIZE) {
     const page = await fetchBillingReport({ ...filters, limit: SERVICE_PAGE_SIZE, offset }, context);
-    items.push(...page.items);
-    if (page.items.length === 0 || offset + page.items.length >= page.total) return items;
+    total ??= page.total;
+    const expectedPageSize = Math.min(SERVICE_PAGE_SIZE, total - offset);
+    if (page.offset !== offset || page.limit !== SERVICE_PAGE_SIZE || page.total !== total ||
+        expectedPageSize <= 0 || page.items.length !== expectedPageSize) {
+      throw new Error("Conjunto de impressão incompleto ou alterado.");
+    }
+    for (const item of page.items) {
+      if (items.has(item.key)) throw new Error("Conjunto de impressão incompleto ou alterado.");
+      items.set(item.key, item);
+    }
+    if (items.size === total) return [...items.values()];
   }
 }
 

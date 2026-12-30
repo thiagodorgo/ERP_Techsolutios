@@ -283,3 +283,33 @@ test("imprimir busca todas as páginas com os mesmos filtros e sai no molde anti
   assert.equal(prints, 0);
   await failing.close();
 });
+
+test("T-04c-06 não imprime Serviços quando a paginação está incompleta ou mudou", async (t) => {
+  const many: BillingRow[] = Array.from({ length: 201 }, (_, index) => ({
+    ...ROWS[0]!, processId: `p-${String(index).padStart(3, "0")}`,
+  }));
+  type Page = ReturnType<typeof payload>;
+  const brokenPages: readonly [string, (page: Page) => Page][] = [
+    ["página vazia antes do fim", (page) => ({ ...page, items: [] })],
+    ["registro repetido", (page) => ({ ...page, items: payload(new URLSearchParams({ limit: "1" }), many).items })],
+    ["mudança da contagem", (page) => ({ ...page, total: page.total - 1, items: [] })],
+  ];
+  for (const [name, change] of brokenPages) {
+    await t.test(name, async () => {
+      billing = normal;
+      const page = await mount({ url: CHOSEN });
+      try {
+        billing = (query) => {
+          const report = payload(query, many);
+          return json(query.get("offset") === "200" ? change(report) : report);
+        };
+        await press(button(page.root, /^Imprimir/), "imprimir");
+        assert.equal(prints, 0);
+        assert.match(plain(page.root), /Não foi possível preparar a impressão/);
+      } finally {
+        billing = normal;
+        await page.close();
+      }
+    });
+  }
+});
