@@ -10245,10 +10245,11 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 [data-screen="payouts"] .ui-chip { line-height: 1.2; }
 [data-screen="payouts"] .ui-column-bars__bar { width: 18%; max-width: 20px; }
 [data-screen="payouts"] .ui-column-bars__label { overflow-wrap: anywhere; }
+[data-screen="payouts"] .pat-kpi__value { white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 1200px) {
-  [data-screen="payouts"] .process-report-table:not([data-repasse-antigo] *) > .pat-ab-table :is(col, th, td:not([colspan])):is(:nth-child(3), :nth-child(6), :nth-child(8), :nth-child(9), :nth-child(10)) {
-    display: none;
-  }
+  [data-screen="payouts"] .pat-kpi__value { font-size: var(--text-lg); }
+  [data-screen="payouts"] .payouts-table > .pat-ab-table { min-width: 440px; }
+  [data-screen="payouts"] .payouts-table .pat-ab-detail-cell { overflow-wrap: anywhere; }
 }
 
 /* B-MAPA-AWS F7 — sugestões de endereço (components/patterns/AddressSuggestInput). */

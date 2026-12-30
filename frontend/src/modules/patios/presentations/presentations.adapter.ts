@@ -130,7 +130,12 @@ export function presentationDueLabel(item: PresentationItem, serverNow: Date | s
   if (days === 0) return "vence hoje";
   return `vence em ${plural(days, "dia")}`;
 }
-export function presentationNotificationLabel(notification: PresentationNotification | null): string { return notification ? notification.status === "ISSUED" ? `Emitida ${formatInstantDate(notification.issuedAt)}` : "Devida" : "—"; }
+export function presentationNotificationLabel(notification: PresentationNotification | null): string {
+  if (!notification) return "—";
+  if (notification.status !== "ISSUED") return "Devida";
+  const date = formatInstantDate(notification.issuedAt);
+  return date === "—" ? "Emitida" : `Emitida ${date}`;
+}
 export function presentationVehicleLabel(vehicle: PresentationVehicle): string { return [vehicle.brand, vehicle.model, vehicle.color].filter(Boolean).join(" · ") || "Veículo sem identificação"; }
 const CHANNEL_LABELS: Record<PresentationChannel, string> = { POSTAL: "Postal", SNE: "SNE", EDICT: "Edital", IN_PERSON: "Presencial" };
 export function presentationNotificationDetail(notification: PresentationNotification | null): string {

@@ -1,5 +1,5 @@
-import { CheckCircle2, HandCoins, Landmark, Lock, ReceiptText, RefreshCw } from "lucide-react";
-import React, { useMemo, useState } from "react";
+import { Landmark, Lock, RefreshCw } from "lucide-react";
+import React, { useMemo, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { ColumnBars } from "../../../../components/charts/DayBars";
@@ -80,7 +80,7 @@ export function PayoutsContent(props: PayoutsContentProps) {
         <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar os repasses." />
       ) : (
         <>
-          {props.stale ? <StaleDataBanner lastUpdatedAt={props.updatedAt} onRetry={props.onRetry} /> : <UpdatedLine at={props.list ? props.updatedAt : null} onRefresh={props.onRetry} />}
+          {props.stale ? <StaleDataBanner lastUpdatedAt={props.updatedAt} onRetry={props.onRetry} /> : null}
           <Indicators {...props} />
           <RetainedBanner {...props} />
           {props.summary && props.summary.months.length > 0 ? <Months {...props} summary={props.summary} /> : null}
@@ -96,30 +96,30 @@ function UpdatedLine({ at, onRefresh }: { readonly at: string | null; readonly o
   const time = formatClockTime(at);
   if (!time) return null;
   return (
-    <p style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, margin: 0, fontSize: 12, color: "var(--text-secondary)" }}>
+    <p style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, margin: 0, padding: "8px 12px", fontSize: 12, color: "var(--text-secondary)" }}>
       <span>Só pagamentos quitados · Atualizado às {time}</span>
       <button type="button" className="pat-link" onClick={onRefresh}><RefreshCw size={12} aria-hidden="true" /> Atualizar</button>
     </p>
   );
 }
 
-const INDICATORS: readonly { readonly view: PayoutView; readonly total: "toPay" | "settled" | "retained" | "monthFees"; readonly icon: typeof Lock; readonly color: string; readonly unit: readonly [string, string] }[] = [
-  { view: "to_pay", total: "toPay", icon: HandCoins, color: "var(--color-core-primary)", unit: ["parte", "partes"] },
-  { view: "settled", total: "settled", icon: CheckCircle2, color: "var(--color-status-success)", unit: ["parte", "partes"] },
-  { view: "retained", total: "retained", icon: Lock, color: "var(--color-status-danger)", unit: ["valor parado", "valores parados"] },
-  { view: "month_fees", total: "monthFees", icon: ReceiptText, color: "var(--color-status-warning)", unit: ["pagamento", "pagamentos"] },
+const INDICATORS: readonly { readonly view: PayoutView; readonly total: "toPay" | "settled" | "retained" | "monthFees"; readonly unit: readonly [string, string] }[] = [
+  { view: "to_pay", total: "toPay", unit: ["parte", "partes"] },
+  { view: "settled", total: "settled", unit: ["parte", "partes"] },
+  { view: "retained", total: "retained", unit: ["valor parado", "valores parados"] },
+  { view: "month_fees", total: "monthFees", unit: ["pagamento", "pagamentos"] },
 ];
 
 function Indicators({ filters, summary, onFilters }: PayoutsContentProps) {
   return (
     <div className="pat-kpi-row pat-kpi-row--4">
-      {INDICATORS.map(({ view, total, icon, color, unit }) => {
+      {INDICATORS.map(({ view, total, unit }) => {
         const value = summary?.[total];
         const pressed = filters.view === view;
         const alert = view === "retained" && value !== undefined && value.count > 0;
         return (
           <KpiStatCard
-            key={view} icon={icon} iconColor={color} iconBg="var(--surface-subtle)" value={formatMoney(value?.amount)} label={VIEW_LABEL[view]} hint={value ? plural(value.count, unit) : undefined}
+            key={view} value={formatMoney(value?.amount)} label={VIEW_LABEL[view]} hint={value ? plural(value.count, unit) : undefined}
             ariaLabel={`${VIEW_LABEL[view]}: ${pressed ? "mostrar todos" : "ver só estes"}`} pressed={pressed} border={pressed ? "var(--color-status-info)" : alert ? "var(--color-status-danger)" : undefined}
             onClick={() => onFilters({ view: pressed ? undefined : view })}
           />
@@ -151,7 +151,7 @@ function Months({ filters, summary, onFilters }: PayoutsContentProps & { readonl
         {MONTH_PARTS.map(({ key, tone, label }) => <span key={key} className="pat-dash-legend__item"><i className={`pat-dash-legend__swatch ui-column-bars__bar--${tone}`} style={{ width: 8 }} aria-hidden="true" />{label}</span>)}
       </div>
       <ColumnBars
-        ariaLabel="Filtrar por mês" height={150} barHeight={92} pressedKey={filters.month ?? null} onSelect={(month) => onFilters({ month: month === filters.month ? undefined : month })}
+        ariaLabel="Filtrar por mês" height={122} barHeight={76} pressedKey={filters.month ?? null} onSelect={(month) => onFilters({ month: month === filters.month ? undefined : month })}
         items={summary.months.map((month) => ({
           key: month.month,
           label: `${monthLabel(month.month, "short")}\n${formatMoney(month.gross)}`,
@@ -191,9 +191,17 @@ function payoutTabs(archive: NonNullable<PayoutsContentProps["archive"]>) {
 }
 
 const PAYOUT_SITUATIONS = ["to_pay", "settled", "retained"] as const;
+const COMPACT_TABLE = "(max-width: 1200px)";
+
+function subscribeToTableWidth(change: () => void) {
+  const media = window.matchMedia?.(COMPACT_TABLE);
+  media?.addEventListener("change", change);
+  return () => media?.removeEventListener("change", change);
+}
 
 function PayoutsList(props: PayoutsContentProps) {
   const { filters, list, status } = props;
+  const compact = useSyncExternalStore(subscribeToTableWidth, () => window.matchMedia?.(COMPACT_TABLE)?.matches ?? false, () => false);
   const filtered = Boolean(filters.view || filters.yardId || filters.plate || filters.month);
   const first = list ? (list.page - 1) * list.pageSize : 0;
   return (
@@ -226,9 +234,9 @@ function PayoutsList(props: PayoutsContentProps) {
       ) : null}
       {status === "ready" && list ? (
         <>
-          <div className="process-report-table">
+          <div className="process-report-table payouts-table">
             <DenseTable
-              rows={list.items} keyForRow={(row) => row.id} columns={COLUMNS} sort={null} onSort={() => undefined} expandedKey={props.expandedId} onRowClick={(row) => props.onExpand(row.id)} cellTitle={cellText}
+              rows={list.items} keyForRow={(row) => row.id} columns={compact ? COMPACT_COLUMNS : COLUMNS} detailColumnWidth={compact ? 30 : undefined} sort={null} onSort={() => undefined} expandedKey={props.expandedId} onRowClick={(row) => props.onExpand(row.id)} cellTitle={cellText}
               renderDetail={(row) => <PayoutRowDetail row={row} state={props.detail} permissions={props.permissions} onRetry={props.onRetryDetail} />}
             />
           </div>
@@ -238,6 +246,7 @@ function PayoutsList(props: PayoutsContentProps) {
           />
         </>
       ) : null}
+      {list && !props.stale ? <UpdatedLine at={props.updatedAt} onRefresh={props.onRetry} /> : null}
     </section>
   );
 }
@@ -257,6 +266,14 @@ const COLUMNS: readonly DenseColumn<PayoutRow>[] = [
   { key: "amount", header: "Parte", width: "98px", align: "right", tabular: true, render: cell("amount") },
   { key: "status", header: "Situação", width: "118px", render: (row) => <Chip tone={STATUS_TONE[row.status]}>{STATUS_LABEL[row.status]}</Chip> },
 ];
+
+const COMPACT_WIDTHS: Readonly<Record<string, string>> = {
+  date: "16%", plate: "13%", yard: "auto", paid: "16%", amount: "15%", status: "20%",
+};
+const COMPACT_COLUMNS = COLUMNS.flatMap((column) => {
+  const width = COMPACT_WIDTHS[column.key];
+  return width ? [{ ...column, width }] : [];
+});
 
 function cellText(row: PayoutRow, key: string): string {
   switch (key) {
