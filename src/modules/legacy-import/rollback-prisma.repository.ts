@@ -3,7 +3,10 @@ import { isDeepStrictEqual } from "node:util";
 import { withTenantRls } from "../../database/rls.js";
 import { validateCutoverEventMetadata, type CutoverEventType } from "./cutover-events.js";
 import { computeRollbackEventIntegrity, type RollbackExecuteContext } from "./rollback.repository.js";
-import { executeBeforeOpenRollback, foldRollbackState, LegacyRollbackConflict, type RollbackScope } from "./rollback.service.js";
+import {
+  advanceBeforeOpenReopening, executeBeforeOpenRollback, foldRollbackState, LegacyRollbackConflict,
+  type BeforeOpenReopeningAction, type RollbackScope,
+} from "./rollback.service.js";
 import { readCutoverPolicy } from "./cutover-write-gate.js";
 
 type Scope = { readonly tenantId: string; readonly importBatchId: string; readonly rollbackId: string };
@@ -72,6 +75,11 @@ export type RevalidateRollbackApprovals = (
   events: readonly LegacyCutoverEvent[],
 ) => Promise<boolean>;
 
+export type BeforeOpenReopeningAuthority = {
+  revalidateGroupManager(tx: Prisma.TransactionClient, scope: RollbackScope, actorUserId: string): Promise<boolean>;
+  verifyTechnicalConfirmation(tx: Prisma.TransactionClient, scope: RollbackScope, confirmationRef: string): Promise<boolean>;
+};
+
 function prismaRollbackExecutor(
   tx: Prisma.TransactionClient,
   scope: Scope,
@@ -139,7 +147,9 @@ export function runPrismaRollbackBeforeOpen(
 }
 
 /** Serviço Prisma da volta: leitura do estado dobrado e execução antes da abertura. */
-export function createPrismaLegacyRollbackService(client: PrismaClient, revalidate?: RevalidateRollbackApprovals) {
+export function createPrismaLegacyRollbackService(
+  client: PrismaClient, revalidate?: RevalidateRollbackApprovals, reopening?: BeforeOpenReopeningAuthority,
+) {
   return {
     async readState(tenantId: string, batchId: string, rollbackId: string) {
       const events = await withTenantRls(client, tenantId, (tx) =>
@@ -150,6 +160,17 @@ export function createPrismaLegacyRollbackService(client: PrismaClient, revalida
     },
     async executeBeforeOpen(tenantId: string, batchId: string, rollbackId: string, context: RollbackExecuteContext) {
       return runPrismaRollbackBeforeOpen(client, { tenantId, importBatchId: batchId, rollbackId }, context, revalidate);
+    },
+    async advanceBeforeOpen(
+      tenantId: string, batchId: string, rollbackId: string,
+      action: BeforeOpenReopeningAction, context: RollbackExecuteContext,
+    ) {
+      const scope = { tenantId, importBatchId: batchId, rollbackId };
+      return withTenantRls(client, tenantId, (tx) => advanceBeforeOpenReopening({
+        ...prismaRollbackExecutor(tx, scope, context, revalidate),
+        revalidateGroupManager: () => reopening?.revalidateGroupManager(tx, scope, context.actorUserId) ?? Promise.resolve(false),
+        verifyTechnicalConfirmation: (ref) => reopening?.verifyTechnicalConfirmation(tx, scope, ref) ?? Promise.resolve(false),
+      }, scope, action), { isolationLevel: "ReadCommitted" });
     },
   };
 }

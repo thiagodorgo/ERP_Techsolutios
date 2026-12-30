@@ -13,9 +13,19 @@
    - registra a execução lógica em `PREOPEN_EXECUTED`;
    - marca o lote `rolled_back` (`LegacyImportBatch.state`);
    - mantém a política corrente em `FROZEN_FOR_ROLLBACK`, com a carga suspensa.
-4. A reabertura do sistema anterior exige autorização do grupo e confirmação do
-   responsável técnico (decisões do dono §21 e §23). A integração desses atos
-   ainda é necessária para chegar a `FINALIZED`.
+4. Os três atos seguintes usam pedidos POST separados sob
+   `/api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/`:
+   - `authorize-legacy-reopen` exige sessão do gestor e revalidação do vínculo
+     vigente pela fonte de alçada. Registra `LEGACY_REOPEN_AUTHORIZED`.
+   - `confirm-legacy-reopen` exige sessão de plataforma com permissão de executar
+     a volta. O corpo contém a referência opaca `confirmationRef`, verificada
+     na fonte do responsável técnico. Registra `LEGACY_REOPEN_CONFIRMED`.
+   - `finalize-before-open` exige a mesma autoridade de plataforma e a
+     confirmação técnica no ledger. Registra `FINALIZED`.
+
+   Os três pedidos aceitam `reasonCode` e `reasonNote`. Sem a fonte de alçada ou
+   a confirmação verificável, o ato correspondente é recusado. As requisições
+   registram os atos e preservam o congelamento do ERP.
 
 ### Comando do operador
 

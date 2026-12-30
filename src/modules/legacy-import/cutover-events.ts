@@ -44,7 +44,7 @@ const metadataByEvent: Record<CutoverEventType, Readonly<Record<string, Metadata
   PREOPEN_READY: { rehearsalRef: opaqueRef },
   PREOPEN_EXECUTED: {},
   LEGACY_REOPEN_AUTHORIZED: {},
-  LEGACY_REOPEN_CONFIRMED: {},
+  LEGACY_REOPEN_CONFIRMED: { confirmationRef: opaqueRef },
   WRITES_FROZEN: {},
   EVENTS_CAPTURED: { eventCount: count, totalCents: cents, captureDigest: digest, captureRef: opaqueRef },
   REENTRY_PENDING: { decisionCode: decision, factRef: opaqueRef },

@@ -144,7 +144,8 @@ export class LegacyRollbackConflict extends Error {
   readonly code = "CONFLICT";
   readonly statusCode = 409;
 
-  constructor(readonly reason: "cutover_not_frozen" | "legacy_rollback_batch_conflict" | "legacy_rollback_not_approved") {
+  constructor(readonly reason: "cutover_not_frozen" | "legacy_rollback_batch_conflict" | "legacy_rollback_not_approved" |
+    "legacy_rollback_invalid_transition" | "idempotency_conflict") {
     super(reason);
   }
 }
@@ -181,4 +182,42 @@ export async function executeBeforeOpenRollback(
   await ports.markBatchRolledBack(scope.tenantId, scope.importBatchId);
   await ports.deactivateCutover(scope.tenantId);
   return { status: "executed", phase: "BEFORE_OPEN" };
+}
+
+export type BeforeOpenReopeningAction =
+  | { readonly eventType: "LEGACY_REOPEN_AUTHORIZED" | "FINALIZED" }
+  | { readonly eventType: "LEGACY_REOPEN_CONFIRMED"; readonly confirmationRef: string };
+
+export type BeforeOpenReopeningPorts = Pick<RollbackExecutePorts, "readCurrentCutover" | "readEvents" | "append"> & {
+  revalidateGroupManager(): Promise<boolean>;
+  verifyTechnicalConfirmation(confirmationRef: string): Promise<boolean>;
+};
+
+export async function advanceBeforeOpenReopening(
+  ports: BeforeOpenReopeningPorts, scope: RollbackScope, action: BeforeOpenReopeningAction,
+): Promise<{ readonly phase: "BEFORE_OPEN"; readonly status: BeforeOpenReopeningAction["eventType"] }> {
+  const cutover = await ports.readCurrentCutover();
+  if (cutover?.mode !== "FROZEN_FOR_ROLLBACK" || cutover.phase !== "BEFORE_OPEN") {
+    throw new LegacyRollbackConflict("cutover_not_frozen");
+  }
+  if (cutover.batchId !== scope.importBatchId) {
+    throw new LegacyRollbackConflict("legacy_rollback_batch_conflict");
+  }
+  const { status } = foldRollbackState("BEFORE_OPEN", await ports.readEvents());
+  if (beforeOpenTransitions[status] !== action.eventType) {
+    throw new LegacyRollbackConflict("legacy_rollback_invalid_transition");
+  }
+  const metadata: Record<string, unknown> = {};
+  if (action.eventType === "LEGACY_REOPEN_AUTHORIZED" && !await ports.revalidateGroupManager()) {
+    throw new LegacyRollbackConflict("legacy_rollback_not_approved");
+  }
+  if (action.eventType === "LEGACY_REOPEN_CONFIRMED") {
+    metadata.confirmationRef = action.confirmationRef;
+    validateCutoverEventMetadata(action.eventType, metadata);
+    if (!await ports.verifyTechnicalConfirmation(action.confirmationRef)) {
+      throw new LegacyRollbackConflict("legacy_rollback_not_approved");
+    }
+  }
+  await ports.append(action.eventType, metadata);
+  return { phase: "BEFORE_OPEN", status: action.eventType };
 }
