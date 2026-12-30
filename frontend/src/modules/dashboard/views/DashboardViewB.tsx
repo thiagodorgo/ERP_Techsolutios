@@ -1,3 +1,4 @@
+import { FilterChip } from "../../../components/patterns";
 import type { ReactNode } from "react";
 
 import { CategoryDonut, Sparkline } from "../../../components/charts";
@@ -17,7 +18,6 @@ import {
   EventsCard,
   FieldCard,
   fieldLabel,
-  FilterChip,
   KPI_QUEUE_FILTER,
   KpiPanel,
   queueWorkOrderId,

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
 
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
-import { Alert, Button, ErrorState, Modal, Skeleton } from "../../../components/ui";
+import { Button, Modal, Skeleton } from "../../../components/ui";
 import { resolveFrontendRoles } from "../../auth/auth.adapter";
 import { ApiError } from "../../../services/api/client";
 import { useAuth } from "../../../providers/AuthProvider";
@@ -350,12 +350,10 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
           {archive.lookup === null ? <Skeleton lines={4} /> : null}
           {archive.lookup?.source === "api" ? <LegacyArchiveDetail key={archive.lookup.record.id} record={archive.lookup.record} /> : null}
           {archive.lookup !== null && archive.lookup.source === "forbidden" ? (
-            <ErrorState title="Acesso não permitido" detail="Seu perfil não tem permissão para ler este registro no arquivo do sistema antigo." />
+            <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem permissão para ler este registro no arquivo do sistema antigo." />
           ) : null}
           {archive.lookup !== null && archive.lookup.source !== "api" && archive.lookup.source !== "forbidden" ? (
-            <Alert title="Não foi possível abrir o registro no arquivo" tone="warning">
-              <Button type="button" size="sm" variant="secondary" onClick={() => void openArchive(archive.issue)}>Tentar novamente</Button>
-            </Alert>
+            <StatePanel tone="error" title="Não foi possível abrir o registro no arquivo" detail="Verifique a conexão e tente novamente." actions={<StatePanelAction label="Tentar novamente" onClick={() => void openArchive(archive.issue)} />} />
           ) : null}
         </Modal>
       ) : null}

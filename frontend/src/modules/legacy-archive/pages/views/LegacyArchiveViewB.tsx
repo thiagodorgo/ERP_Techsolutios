@@ -1,7 +1,7 @@
 import { AlertTriangle, Archive, ArrowRight, Scale, Send, TrendingDown, TrendingUp, type LucideIcon } from "lucide-react";
 
 import { CategoryDonut, ColumnBars } from "../../../../components/charts";
-import { AnalyticCard } from "../../../work-orders/pages/views/work-orders.shared";
+import { AnalyticCard } from "../../../../components/patterns";
 import { legacyMonthShort, legacyUserSituationLabel } from "../../legacy-archive.labels";
 import type { LegacyUserSituation } from "../../legacy-archive.types";
 import {

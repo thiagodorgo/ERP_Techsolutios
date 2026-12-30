@@ -1,3 +1,4 @@
+import { FilterChip } from "../../../components/patterns";
 import { AlertTriangle, FileCheck, LayoutGrid, UserX, WifiOff, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -10,7 +11,6 @@ import {
   buildPriorityQueue,
   DashHeader,
   DashStatusStrip,
-  FilterChip,
   groupRecentEvents,
   KpiPanel,
   REGISTRY,

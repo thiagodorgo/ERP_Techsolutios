@@ -272,7 +272,7 @@ function EstoqueDetailPageForContext() {
         </Alert>
       ) : null}
 
-      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={state.loading || movementsLoading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--auto" aria-busy={state.loading || movementsLoading || undefined}>
         {cartoes.map((cartao) => {
           const pressed = cartao.filtro === null ? filtro === null : filtro?.kind === cartao.filtro.kind;
           const marcado = pressed && cartao.filtro !== null;

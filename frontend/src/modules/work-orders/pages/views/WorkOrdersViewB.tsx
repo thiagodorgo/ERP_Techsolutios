@@ -1,9 +1,8 @@
 import { CategoryDonut, ColumnBars, type ColumnBarTone } from "../../../../components/charts";
-import { PageHeader } from "../../../../components/patterns";
+import { AnalyticCard, PageHeader } from "../../../../components/patterns";
 import { WORK_ORDER_PRIORITY_LABEL, WORK_ORDER_STATUS_LABEL } from "../../work-orders-row.logic";
 import {
   AgendaCell,
-  AnalyticCard,
   ClientCell,
   clientCellTitle,
   CodeCell,

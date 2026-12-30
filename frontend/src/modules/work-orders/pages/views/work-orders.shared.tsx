@@ -469,19 +469,6 @@ export function WorkOrdersKpiGrid({
   );
 }
 
-/** Cartão da faixa analítica (classes `.pat-an-card` de Pátios e do Financeiro). */
-export function AnalyticCard({ title, hint, className, children }: { readonly title: string; readonly hint?: string; readonly className?: string; readonly children: ReactNode }) {
-  return (
-    <article className={className ? `pat-an-card ${className}` : "pat-an-card"}>
-      <div className="pat-an-card__title">
-        <span>{title}</span>
-        {hint ? <small>{hint}</small> : null}
-      </div>
-      {children}
-    </article>
-  );
-}
-
 // =============================== Lista: barra, chip, tabela ===============================
 
 /** Busca + abas (A e B) + contagem, a barra de ferramentas de hoje (`.pat-os-toolbar`). */

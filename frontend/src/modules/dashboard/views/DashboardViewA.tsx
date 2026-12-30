@@ -1,3 +1,4 @@
+import { FilterChip } from "../../../components/patterns";
 import {
   BlockEmpty,
   BlockTable,
@@ -8,7 +9,6 @@ import {
   DispatchesCard,
   EventsCard,
   FieldCard,
-  FilterChip,
   KPI_QUEUE_FILTER,
   KpiPanel,
   RegistryStrip,

@@ -1,9 +1,9 @@
-import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Lock, Map as MapIcon, Plus, Send, Wrench, X, type LucideIcon } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Lock, Map as MapIcon, Plus, Send, Wrench, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { TrendChart } from "../../../components/charts";
 import { DenseExpandableRow, type DenseCell } from "../../../components/dense-list";
-import { InitialsAvatar, KpiStatCard, PageHeader, StatusPill, type KpiStatTag } from "../../../components/patterns";
+import { FilterChip, InitialsAvatar, KpiStatCard, PageHeader, StatePanel, StatePanelAction, StatusPill, type KpiStatTag } from "../../../components/patterns";
 import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
 import type { DispatchListItem } from "../../operations/dispatches/dispatches.types";
 import type { FieldLocationItem } from "../../operations/map/operations-map.types";
@@ -262,20 +262,13 @@ export function DashStatusStrip({ model }: { readonly model: DashboardViewModel 
 /** "Acesso não permitido" DENTRO de um bloco (403 de uma fonte secundária). */
 export function BlockForbidden({ children }: { readonly children: ReactNode }) {
   return (
-    <div className="apardash-bloq" data-state="forbidden" role="note">
-      <Lock size={16} aria-hidden="true" />
-      <span>
-        <b>Acesso não permitido.</b> {children}
-      </span>
-    </div>
+    <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail={children} />
   );
 }
 
 export function BlockEmpty({ children, state = "empty" }: { readonly children: ReactNode; readonly state?: "empty" | "error" }) {
   return (
-    <div className="pat-dash-empty" data-state={state}>
-      {children}
-    </div>
+    <StatePanel embedded tone={state} title={state === "error" ? "Não foi possível carregar" : "Nenhum registro"} detail={children} />
   );
 }
 
@@ -302,22 +295,11 @@ export function SkeletonRows({ cols, rows = 3 }: { readonly cols: number; readon
 export function SummaryFailure({ model }: { readonly model: DashboardViewModel }) {
   if (model.summary.status === "forbidden") {
     return (
-      <div className="apardash-acesso" data-state="forbidden" role="alert">
-        <span className="apardash-acesso__ic" aria-hidden="true">
-          <Lock size={24} />
-        </span>
-        <h2>Acesso não permitido</h2>
-        <p>Seu perfil não tem acesso aos indicadores do Dashboard nesta organização. Fale com o administrador da organização se precisar deles.</p>
-      </div>
+      <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso aos indicadores do Dashboard nesta organização. Fale com o administrador da organização se precisar deles." />
     );
   }
   return (
-    <div role="alert" className="pat-banner pat-banner--error" data-state="error">
-      <span>{model.summary.reason ?? "Não foi possível carregar os indicadores do painel agora."}</span>
-      <button type="button" className="pat-link" onClick={model.onRetry}>
-        Tentar novamente
-      </button>
-    </div>
+    <StatePanel tone="error" title="Não foi possível carregar os indicadores" detail={model.summary.reason ?? "Não foi possível carregar os indicadores do painel agora."} actions={<StatePanelAction label="Tentar novamente" onClick={model.onRetry} />} />
   );
 }
 
@@ -520,21 +502,6 @@ export function KpiPanel({
         </button>
       </div>
     </section>
-  );
-}
-
-/** O filtro ativo acima da lista; sai com um clique. */
-export function FilterChip({ label, onClear }: { readonly label: string | null; readonly onClear: () => void }) {
-  if (!label) return null;
-  return (
-    <div className="pat-filtro-chip-bar">
-      <span className="pat-filtro-chip" data-filtro-ativo="">
-        <span>{`Filtro: ${label}`}</span>
-        <button type="button" aria-label="Limpar filtro" onClick={onClear}>
-          <X size={11} aria-hidden="true" />
-        </button>
-      </span>
-    </div>
   );
 }
 
