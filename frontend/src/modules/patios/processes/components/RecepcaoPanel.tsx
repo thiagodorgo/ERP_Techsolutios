@@ -330,12 +330,13 @@ export function RecepcaoPanel({
   const values = current ? receptionValuesOf(current.inspection) : emptyReceptionValues();
   const missingFields = RECEPTION_STATE_FIELDS.filter((field) => !values[field.key].trim());
   const photos = current ? buildRequiredEntryProgress(current) : null;
-  const noRequiredPhotos = photos?.required === 0;
+  const noRequiredPhotos = current?.requiredSets.length === 0;
   const photosDone = photos !== null && photos.done === photos.required;
   const completed = Boolean(current?.inspection.completedAt);
   const ready = completed && (current?.complete ?? false);
   const open = (target: ReceptionTarget) => (canInspect ? () => onOpen(target) : undefined);
-  const situation = ready ? "Vistoria concluída" : completed ? "Falta foto" : current ? "Vistoria em andamento" : "Vistoria não iniciada";
+  const situation = ready ? "Vistoria concluída" : completed ? (noRequiredPhotos ? "Dados pendentes" : "Falta foto") : current ? "Vistoria em andamento" : "Vistoria não iniciada";
+  const requiredWork = noRequiredPhotos ? "os dados" : "os dados e as fotos";
 
   return (
     <Card title="Recepção do veículo" action={<Chip tone={ready ? "success" : "warning"}>{situation}</Chip>}>
@@ -376,10 +377,12 @@ export function RecepcaoPanel({
           {ready
             ? "A vistoria está pronta. Falta ativar a custódia do veículo."
             : completed
-              ? "Uma foto obrigatória está faltando: envie outra no lugar dela para liberar a custódia."
+              ? (noRequiredPhotos
+                  ? "Confira os dados da vistoria antes de ativar a custódia."
+                  : "Uma foto obrigatória está faltando: envie outra no lugar dela para liberar a custódia.")
               : canInspect
-                ? "Complete os dados e as fotos para liberar a custódia do veículo."
-                : "Seu perfil só consulta a vistoria. Quem faz a vistoria no pátio completa os dados e as fotos."}
+                ? `Complete ${requiredWork} para liberar a custódia do veículo.`
+                : `Seu perfil só consulta a vistoria. Quem faz a vistoria no pátio completa ${requiredWork}.`}
         </p>
         {canInspect ? (
           <Button type="button" onClick={() => onOpen(completed ? "conclusao" : "dados")}>
@@ -881,21 +884,25 @@ function ReceptionWindow({
           <section className="recepcao__fotos" aria-label="Fotos obrigatórias">
             <header>
               <h3>Fotos obrigatórias</h3>
-              <Chip tone={donePhotos === rows.length ? "success" : "danger"}>{`${donePhotos} de ${rows.length}`}</Chip>
+              {view.requiredSets.length > 0 ? (
+                <Chip tone={donePhotos === view.requiredSets.length ? "success" : "danger"}>{`${donePhotos} de ${view.requiredSets.length}`}</Chip>
+              ) : null}
             </header>
-            <ul>
-              {rows.map((row) => (
-                <ReceptionPhotoRow
-                  key={row.position.code}
-                  position={row.position}
-                  done={row.photos.length > 0}
-                  state={photos[row.position.code]}
-                  canSend={canSendPhotos}
-                  onChoose={(file) => choosePhoto(row.position.code, file)}
-                  onRetry={(state) => void sendPhoto(row.position.code, state.file, state.actionId)}
-                />
-              ))}
-            </ul>
+            {view.requiredSets.length === 0 ? <p>Nenhuma foto obrigatória</p> : (
+              <ul>
+                {rows.map((row) => (
+                  <ReceptionPhotoRow
+                    key={row.position.code}
+                    position={row.position}
+                    done={row.photos.length > 0}
+                    state={photos[row.position.code]}
+                    canSend={canSendPhotos}
+                    onChoose={(file) => choosePhoto(row.position.code, file)}
+                    onRetry={(state) => void sendPhoto(row.position.code, state.file, state.actionId)}
+                  />
+                ))}
+              </ul>
+            )}
           </section>
         </div>
 

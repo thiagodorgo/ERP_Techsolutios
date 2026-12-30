@@ -79,8 +79,9 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 const refusal = (status: number, reason: string) => json(status, { error: { code: "IMPOUND", reason, message: "technical message" } });
 
 /** O servidor simulado: guarda a vistoria e registra tudo o que a tela mandou. */
-function createServer(initial?: { inspection?: Json; photos?: string[]; status?: string }) {
+function createServer(initial?: { inspection?: Json; photos?: string[]; status?: string; requiredSets?: readonly string[] }) {
   let revision = 1;
+  const requiredSets = initial?.requiredSets ?? SETS.map(([code]) => code);
   const server = {
     status: initial?.status ?? "RECEPTION",
     inspection: (initial?.inspection ? { id: "insp-1", processId: ID, inspectedAt: "2026-12-20T12:00:00.000Z", signatureStatus: "ABSENT", ...initial.inspection } : null) as Json | null,
@@ -99,8 +100,8 @@ function createServer(initial?: { inspection?: Json; photos?: string[]; status?:
     view: () => ({
       inspection: server.inspection,
       photos: server.photos,
-      requiredSets: SETS.map(([code]) => code),
-      complete: Boolean(server.inspection?.completedAt) && SETS.every(([code]) => server.photos.some((photo) => photo.position === code)),
+      requiredSets,
+      complete: Boolean(server.inspection?.completedAt) && requiredSets.every((code) => server.photos.some((photo) => photo.position === code)),
       draftRevision: server.revision(),
       stages: [{ code: "ENTRY", label: "Entrada" }],
       positions: SETS.map(([code, label, howTo]) => ({ stage: "ENTRY", code, label, howTo, recommended: false, compareKey: code })),
@@ -140,7 +141,7 @@ function createServer(initial?: { inspection?: Json; photos?: string[]; status?:
     if (path === `${base}/inspection` && method === "PUT") return server.save(body);
     if (path === `${base}/inspection/versions`) return json(200, { data: { currentVersion: 1, items: [] } });
     if (path === `${base}/inspection/complete`) {
-      const missing = Object.keys(COMPLETE_DRAFT).some((key) => !server.inspection?.[key]) || SETS.some(([code]) => !server.photos.some((photo) => photo.position === code));
+      const missing = Object.keys(COMPLETE_DRAFT).some((key) => !server.inspection?.[key]) || requiredSets.some((code) => !server.photos.some((photo) => photo.position === code));
       if (missing) return refusal(409, "reception_inspection_incomplete");
       server.inspection = { ...server.inspection!, completedAt: server.inspection!.completedAt ?? "2026-12-20T13:00:00.000Z" };
       return json(200, { data: server.inspection });
@@ -199,10 +200,7 @@ async function mount(node: unknown) {
 }
 
 test("Recepção sem fotos obrigatórias não exibe contagem vazia nem selo de conclusão", async () => {
-  const server = createServer({ inspection: {} });
-  server.intercept = (method, path) => method === "GET" && path === `/impound-processes/${ID}/inspection`
-    ? json(200, { ...server.view(), requiredSets: [] })
-    : undefined;
+  createServer({ inspection: {}, requiredSets: [] });
 
   function Panel() {
     const reading = useInspectionReading(CONTEXT, ID, null, true);
@@ -214,8 +212,27 @@ test("Recepção sem fotos obrigatórias não exibe contagem vazia nem selo de c
     const photos = button(mounted.container, "Abrir as fotos obrigatórias na vistoria");
     assert.match(visible(photos), /Nenhuma foto obrigatória/);
     assert.doesNotMatch(visible(photos), /0 de 0|Completo/);
+    assert.match(visible(mounted.container), /Complete os dados para liberar a custódia/);
   } finally {
     await mounted.unmount();
+  }
+});
+
+test("Recepção sem fotos obrigatórias conclui e ativa a custódia sem enviar foto", async () => {
+  const server = createServer({ inspection: COMPLETE_DRAFT, requiredSets: [] });
+  const page = await openDialog();
+  try {
+    const section = elements(page.container, (el) => el.localName === "section" && el.getAttribute("aria-label") === "Fotos obrigatórias")[0];
+    assert.ok(section);
+    assert.match(visible(section), /Nenhuma foto obrigatória/);
+    assert.doesNotMatch(visible(section), /0 de 0/);
+    assert.equal(buttons(section, "Escolher foto").length, 0);
+    await press(page.container, "Concluir vistoria");
+    await press(page.container, "Ativar custódia");
+    assert.equal(server.status, "ACTIVE_CUSTODY");
+    assert.equal(server.log.filter(({ method, path }) => method === "POST" && path.endsWith("/inspection/photos")).length, 0);
+  } finally {
+    await page.unmount();
   }
 });
 
