@@ -497,7 +497,7 @@ if (!connectionString) {
       const widen = await requestJson(baseUrl, `/api/v1/users/${org.adminUserId}`, {
         method: "PATCH",
         headers: await adminHeaders(org),
-        body: { roles: ["tenant_admin", "operator"] },
+        body: { roles: ["tenant_admin", "operator"], expected_roles: ["tenant_admin"] },
       });
 
       assert.equal(widen.status, 200);
@@ -707,7 +707,7 @@ if (!connectionString) {
       const response = await requestJson(baseUrl, `/api/v1/users/${target.id}`, {
         method: "PATCH",
         headers: await adminHeaders(org),
-        body: { name: "Alvo renomeado", roles: ["operator", "auditor"], status: "inactive" },
+        body: { name: "Alvo renomeado", roles: ["operator", "auditor"], status: "inactive", expected_roles: ["auditor"] },
       });
 
       assert.equal(response.status, 200);

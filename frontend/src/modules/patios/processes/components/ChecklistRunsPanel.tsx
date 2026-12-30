@@ -13,10 +13,11 @@ import { formatDateTime, getChecklistRunStatusLabel, getChecklistRunStatusTone }
 import type { ChecklistRunSummaryItem, InspectionVersionItem } from "../processes.types";
 import { CorrectionReasonField } from "./CorrectionReasonField";
 import { WebCollectionSeal } from "../../../checklists/components/WebCollectionSeal";
+import { formatCollectionFuel, formatCollectionOdometer } from "../../../checklists/collection-instruments";
 import {
   changedLaudoFields,
   correctionReasonError,
-  INSPECTION_LAUDO_FIELDS,
+  inspectionLaudoFields,
   InspectionLaudoGrid,
   inspectionVersionAct,
   laudoText,
@@ -156,6 +157,10 @@ export function ChecklistRunsPanel({
                               rótulo genérico só quando o backend não resolve o nome. */}
                           <span style={primaryStyle}>{run.templateName ?? "Checklist do guincho"}</span>
                           <small style={legendStyle}>{`${showStage ? `${runStageLabel(run.role)} · ` : ""}Formulário v${run.templateVersion}`}</small>
+                          {run.collectionInstruments ? <small style={legendStyle}>
+                            Hodômetro: {formatCollectionOdometer(run.collectionInstruments.odometerKm)}
+                            {" · "}Combustível: {formatCollectionFuel(run.collectionInstruments.fuelLevel)}
+                          </small> : null}
                           {run.collectionJustification ? <WebCollectionSeal justification={run.collectionJustification} /> : null}
                           {isSuperseded && currentInList && (
                             <small style={legendStyle}>
@@ -408,10 +413,10 @@ export function vistoriaIndicators(rows: readonly VistoriaRow[], now: Date = new
   const previous = rows.filter((row) => !row.current).length;
   const checklistsText = `${currentChecklists} ${currentChecklists === 1 ? "checklist" : "checklists"}`;
   return [
-    { key: "vigentes", icon: ClipboardList, color: "var(--color-status-info)", bg: "color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))", value: current.length, label: "Vistorias vigentes", hint: hasInspection ? `recepção e ${checklistsText}` : checklistsText },
+    { key: "vigentes", icon: ClipboardList, color: "var(--color-status-info)", bg: "color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))", value: current.length, label: "Vistorias vigentes", hint: hasInspection ? (currentChecklists > 0 ? `recepção e ${checklistsText}` : "recepção") : checklistsText },
     { key: "correcoes", icon: CheckCircle2, color: "var(--color-status-success)", bg: "color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))", value: done.length, label: "Correções concluídas", hint: last ? `última em ${dateOnly(last.when)}` : "nenhuma ainda" },
     { key: "aguardando", icon: Clock, color: "var(--color-status-warning)", bg: "color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))", value: awaiting.length, label: "Aguardando o guincheiro", hint: oldest ? `pedida ${daysAgoText(oldest.when, now)}` : "nenhuma em aberto" },
-    { key: "anteriores", icon: History, color: "var(--color-status-draft)", bg: "color-mix(in srgb, var(--color-status-draft) 12%, var(--surface-panel))", value: previous, label: previous === 1 ? "Versão anterior" : "Versões anteriores", hint: "preservadas, só consulta" },
+    { key: "anteriores", icon: History, color: "var(--color-status-draft)", bg: "color-mix(in srgb, var(--color-status-draft) 12%, var(--surface-panel))", value: previous, label: previous === 1 ? "Versão anterior" : "Versões anteriores", hint: "somente para consulta" },
   ];
 }
 
@@ -616,6 +621,7 @@ export type VistoriasCorrecoesPanelProps = {
   readonly loadedAt: string | null;
   readonly canReopen: boolean;
   readonly legacyRunIds?: ReadonlySet<string>;
+  readonly showAssessment?: boolean;
   readonly canCorrect: boolean;
   readonly locked: boolean;
   readonly focusKey?: string | null;
@@ -659,14 +665,21 @@ function rowActions(
 }
 
 /** A comparação embaixo da linha — campo a campo na recepção; dados da versão no checklist. */
-function ComparisonDetail({ row, chain, rows, actions }: { readonly row: VistoriaRow; readonly chain: readonly InspectionVersionItem[]; readonly rows: readonly VistoriaRow[]; readonly actions: ReactNode }) {
+function ComparisonDetail({ row, chain, rows, actions, showAssessment }: {
+  readonly row: VistoriaRow;
+  readonly chain: readonly InspectionVersionItem[];
+  readonly rows: readonly VistoriaRow[];
+  readonly actions: ReactNode;
+  readonly showAssessment: boolean;
+}) {
   const [all, setAll] = useState(false);
   let body: ReactNode = null;
   if (row.inspection) {
     const previous = previousInspectionVersion(chain, row.inspection);
     if (previous) {
-      const changed = new Set(changedLaudoFields(row.inspection, previous));
-      const fields = INSPECTION_LAUDO_FIELDS.filter((field) => all || changed.has(field.key));
+      const availableFields = inspectionLaudoFields(showAssessment);
+      const changed = new Set(changedLaudoFields(row.inspection, previous, showAssessment));
+      const fields = availableFields.filter((field) => all || changed.has(field.key));
       body = (
         <>
           <table className="ui-table" aria-label={`Comparação da versão ${previous.version} com a versão ${row.version}`}>
@@ -691,12 +704,12 @@ function ComparisonDetail({ row, chain, rows, actions }: { readonly row: Vistori
             </tbody>
           </table>
           <button type="button" className="pat-link" onClick={() => setAll((value) => !value)}>
-            {all ? "Mostrar só o que mudou" : `Mostrar os ${INSPECTION_LAUDO_FIELDS.length} campos`}
+            {all ? "Mostrar só o que mudou" : `Mostrar os ${availableFields.length} campos`}
           </button>
         </>
       );
     } else {
-      body = <InspectionLaudoGrid version={row.inspection} previous={null} />;
+      body = <InspectionLaudoGrid version={row.inspection} previous={null} showAssessment={showAssessment} />;
     }
     body = (
       <>
@@ -900,6 +913,7 @@ export function VistoriasCorrecoesPanel({
   loadedAt,
   canReopen,
   legacyRunIds = NO_LEGACY_RUNS,
+  showAssessment = false,
   canCorrect,
   locked,
   focusKey = null,
@@ -933,7 +947,7 @@ export function VistoriasCorrecoesPanel({
   const toggleFilter = (key: VistoriaFilter) => setFilter((current) => (current === key ? null : key));
 
   const columns: DenseColumn<VistoriaRow>[] = [
-    { key: "nome", header: "Vistoria", width: "28%", render: (row) => <b>{row.name}</b> },
+    { key: "nome", header: "Vistoria", width: "28%", render: (row) => row.name },
     { key: "versao", header: "Versão", width: "13%", render: (row) => versionChip(row) },
     { key: "situacao", header: "Situação", width: "22%", render: (row) => <CellChip tone={row.statusTone}>{row.statusLabel}</CellChip> },
     { key: "quando", header: "Quando", tabular: true, width: "13%", render: (row) => shortDateTime(row.when) },
@@ -941,7 +955,7 @@ export function VistoriasCorrecoesPanel({
   ];
 
   const table = (
-    <div style={tableFrame}>
+    <div style={tableFrame} className="pat-vistorias-versoes">
       <FilterChip filter={filter} onClear={() => setFilter(null)} />
       {listed.length === 0 ? (
         <StatePanel tone="empty" embedded title="Nenhuma versão neste filtro" detail="Tire o filtro para ver todas as versões." />
@@ -954,7 +968,7 @@ export function VistoriasCorrecoesPanel({
           onSort={() => undefined}
           expandedKey={expanded}
           onRowClick={(row) => setExpanded((current) => (current === row.key ? null : row.key))}
-          renderDetail={(row) => <ComparisonDetail row={row} chain={chain} rows={rows} actions={actionsFor(row)} />}
+          renderDetail={(row) => <ComparisonDetail row={row} chain={chain} rows={rows} actions={actionsFor(row)} showAssessment={showAssessment} />}
           cellTitle={(row, key) =>
             key === "nome" ? row.name : key === "ato" ? (row.reason ? `${row.act} · Motivo: ${row.reason}` : row.act) : key === "quando" ? formatDateTime(row.when) : undefined
           }

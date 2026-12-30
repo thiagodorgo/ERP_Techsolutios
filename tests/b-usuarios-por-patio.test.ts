@@ -160,3 +160,29 @@ test("T-18: a lista de perfis que o ator pode dar bate com a guarda de hierarqui
     assert.equal(assignable.includes("organization_view"), false, `${ator} nunca dá a Visão da organização pela lista`);
   }
 });
+
+test("a busca do seletor de pessoas filtra pelo nome e mantém o DTO enxuto", async () => {
+  const registro = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const { id: tenantId } = registro.createTenant({ name: "Organização" });
+  const admin = registro.createUser({ tenantId, name: "Admin", email: "admin@example.com", roles: ["tenant_admin"] });
+  const bia = registro.createUser({ tenantId, name: "Beatriz Operadora", email: "bia@example.com", roles: ["technician"] });
+  const office = registro.createUser({ tenantId, name: "Beatriz Operação", email: "operacao@example.com", roles: ["operator"] });
+  registro.createUser({ tenantId, name: "Ana", email: "beatriz@example.com", roles: ["operator"] });
+  const server: Server = createApp(new MemoryCoreSaasAdapter(registro)).listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    const options = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/users/options`;
+    const headers = { "x-tenant-id": tenantId, "x-user-id": admin.id, "x-roles": "tenant_admin" };
+    const query = await fetch(`${options}?search=BEATRIZ`, { headers });
+    assert.equal(query.status, 200);
+    assert.deepEqual(await query.json(), { data: [office, bia].map((user) => ({ id: user.id, name: user.name, active: true, hasTeam: false })) });
+    const dispatchOptions = await fetch(`${options}?search=BEA&purpose=dispatch`, { headers });
+    assert.equal(dispatchOptions.status, 200);
+    assert.deepEqual(await dispatchOptions.json(), { data: [{ id: bia.id, name: bia.name, active: true, hasTeam: false }] });
+    const optionsWithoutSearch = await fetch(options, { headers });
+    const { data } = await optionsWithoutSearch.json() as { data: readonly unknown[] };
+    assert.equal(data.length, 4);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});

@@ -1081,3 +1081,102 @@ Persistencia B-109: repositório em memoria com interface substituivel. Nao houv
 Prisma ou migration. Auditoria em memoria sanitizada e auditoria persistente
 best-effort sao acionadas na decisao. Uma notificacao segura e criada para o
 solicitante, com `actionUrl` para `/work-orders/:id` quando existe vinculo de OS.
+
+## Frota
+
+### Abastecimento com combustível do estoque
+
+`GET /api/v1/inventory-items?is_active=true` fornece as opções ao perfil com
+`inventory_items:read`. O seletor do posto interno usa os itens ativos com
+`isFuel=true` e percorre as páginas antes de apresentar as opções.
+
+`POST /api/v1/fuel-logs` aceita `stockItemId` quando `stationType` é `internal`.
+O identificador pertence a um item de combustível da organização. O vínculo é
+opcional para preservar o uso existente de posto interno sem baixa. Com item
+informado, lançamento e baixa de estoque são gravados na mesma transação. A
+repetição com o mesmo `clientActionId` e conteúdo devolve o lançamento existente.
+Trocar o item informando a mesma chave retorna conflito.
+
+Para `paymentMode=paid_now` com módulo Financeiro ativo e
+`financial_entries:create`, o formulário envia `financialAccountId` e
+`paymentMethod` no mesmo POST que registra o gasto. A baixa ocorre na mesma
+transação. Sem a chave de lançamento financeiro, o gasto segue para
+confirmação do Financeiro.
+
+### Consumo da Frota e custo de uma ordem de serviço
+
+`GET /api/v1/fuel-logs/fleet-consumption` recebe `from` e `through` no formato
+`AAAA-MM-DD`. Sem datas, consulta do primeiro dia do mês até hoje. A chave
+`fuel_logs:read` e a tela `screen:fleet.fuel` são necessárias. A consulta limita
+as ocorrências ao alcance de pátios da sessão.
+Abastecimento e o relatório financeiro usam essa leitura no resumo **Custos da frota**.
+Os filtros de documento, parte e situação das listas não recortam o resumo da Frota.
+
+O resumo retorna `costCents`, `recoveredCents`, `netCents`,
+`unpricedFuelCount` e `unpricedFuelIds`. `groups` traz os totais por competência
+(`month`), viatura (`vehicleId`) e pátio do lançamento (`yardId`, que pode ser
+`null`). `byVehicle` e `byYard` trazem os totais da dimensão com `id` e
+`label`, e `byType` traz `id`, `label` e `costCents` por origem efetiva.
+Valores monetários são centavos inteiros. O pátio vem do título gravado com o
+gasto. O alcance restrito exclui origens sem esse pátio. O prêmio do seguro
+entra no início da vigência e a multa na data da infração. O pedágio exige uma
+despesa de viagem aprovada com viatura vinculada.
+
+`GET /api/v1/work-orders/:workOrderId/fleet-cost` exige leitura da OS. A
+composição (`byType` e `lines`) segue o alcance da sessão. Com leitura de
+Abastecimento e acesso à sua tela, ou leitura financeira, a resposta inclui
+`costCents`, `unpricedFuelCount` e os valores da composição. Os demais
+recebem tipos e referências dos lançamentos, com as chaves monetárias omitidas.
+O pátio da OS vale para um item vinculado sem pátio próprio. O link do RDV
+exige acesso ao relatório. A aba **Informações gerais** consome essa projeção.
+
+### Recebimento de pedido de compra
+
+`GET /api/v1/purchase-orders/:purchaseOrderId` devolve `items[].remainingQuantity`
+como texto com três casas decimais nos pedidos aprovados, feitos ou recebidos,
+quando a sessão possui `purchase_orders:receive`. O saldo usa os recebimentos
+gravados. Com a mesma permissão, a lista inclui esse saldo para os pedidos
+recebidos, permitindo distinguir **Recebido em parte** de **Recebido**. A situação
+armazenada continua `received` nos dois casos.
+O detalhe inclui os nomes do pátio, de quem pediu e de quem aprovou quando
+disponíveis, a unidade de estoque vinculada ao item e as notas dos recebimentos.
+Cada nota tem o vencimento quando o título ativo está no pátio do pedido.
+A visibilidade dos valores segue a propriedade `costsVisible`.
+
+`POST /api/v1/purchase-orders/:purchaseOrderId/receive` exige as chaves
+`screen:fleet.purchase-orders` e `purchase_orders:receive`. O corpo inclui
+`clientActionId`, `nf_number`, `nf_series` (opcional), `received_at`, `due_date`
+e `items`, com `orderItemId` e `quantity` decimal em texto. As datas são
+informadas no formato `AAAA-MM-DD`. Cada envio contém só o que chegou naquela
+entrega. Pedido cancelado após aprovação não aceita novo recebimento.
+
+O servidor calcula o valor a pagar, grava a entrada de estoque e retorna os
+identificadores do recebimento e do título. Ao repetir o `clientActionId`, a
+resposta traz os efeitos já gravados. `titleAmount` é `null` para quem não pode
+ver custos.
+
+### Rascunhos e decisões de compra
+
+`POST /api/v1/purchase-orders` e `POST /api/v1/purchase-quotes` recebem título,
+fornecedor e itens. Pedidos também exigem pátio. `quantity` e `unitValue` são
+textos decimais, com até três e duas casas, respectivamente. A edição por
+`PATCH` envia somente os campos alterados. Quando uma edição altera os itens,
+envia a lista atual do rascunho. Valor de item ocultado pelo servidor fica
+ausente na edição.
+
+Para enviar a cotação à aprovação, `PATCH /api/v1/purchase-quotes/:quoteId`
+recebe apenas `{ "status": "submitted" }`. O detalhe autenticado devolve
+`canDecide` à sessão com `purchase_quotes:approve`, após conferir a pendência,
+quem criou e quem enviou. `POST .../approve` e `POST .../reject` confirmam
+novamente essas condições. A rejeição recebe `reason`.
+
+O detalhe do pedido também apresenta `canDecide` a quem tem
+`purchase_orders:approve`. A decisão cabe a outro integrante do Financeiro ou
+administrador da organização, conforme a pendência. O motivo da rejeição é
+enviado em `reason`.
+
+`PATCH /api/v1/purchase-orders/:purchaseOrderId` com `{ "status": "canceled" }`
+cancela pedido em rascunho, aprovado, feito ou rejeitado. A anulação de cotação
+usa `PATCH /api/v1/purchase-quotes/:quoteId` com `{ "status": "void" }` nos
+estados rascunho, aprovado ou rejeitado. Cada solicitação envia só a mudança de
+estado.

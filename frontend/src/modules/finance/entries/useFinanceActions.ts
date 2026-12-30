@@ -22,6 +22,7 @@ export const BAIXA_PAYMENT_METHODS: readonly { readonly value: BaixaPaymentMetho
 ];
 
 const PAYMENT_LABELS: Readonly<Record<string, string>> = {
+  counter_received: "Recebido no balcão",
   pix: "Pix",
   transfer: "Transferência",
   boleto: "Boleto",
@@ -67,6 +68,7 @@ export function suggestedAmount(openBalance: number | null, abatementText: strin
 
 export type BaixaFields = {
   readonly accountId: string;
+  readonly yardId?: string;
   readonly amountText: string;
   /** Data civil `YYYY-MM-DD` do recebimento/pagamento. */
   readonly date: string;
@@ -82,7 +84,15 @@ export type BaixaFields = {
 export function payPayloadFor(fields: BaixaFields, clientActionId: string): PayFinancialTitlePayload | null {
   const amount = parseMoneyInput(fields.amountText);
   if (!fields.accountId || !fields.financialCategoryId || !Number.isFinite(amount) || amount <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(fields.date)) return null;
-  const base = { account_id: fields.accountId, amount, payment_method: fields.method, occurred_at: fields.date, client_action_id: clientActionId, financial_category_id: fields.financialCategoryId };
+  const base = {
+    account_id: fields.accountId,
+    ...(fields.yardId ? { yard_id: fields.yardId } : {}),
+    amount,
+    payment_method: fields.method,
+    occurred_at: fields.date,
+    client_action_id: clientActionId,
+    financial_category_id: fields.financialCategoryId,
+  };
   if (!fields.abatementText?.trim()) return base;
   const abatement = parseMoneyInput(fields.abatementText);
   const reason = fields.abatementReason?.trim() ?? "";

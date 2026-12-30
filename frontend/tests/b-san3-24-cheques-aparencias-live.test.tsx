@@ -173,48 +173,62 @@ async function press(el: MiniDomElement | undefined) {
   await settle();
 }
 
-const OPTIONS = [
-  ["A", "A · Abas do Financeiro"],
-  ["B", "B · Visão analítica"],
-  ["C", "C · Agenda do bom para"],
-] as const;
-
-test("A10 escolher A, B e C no menu real ⇒ a raiz vale a letra escolhida, com as mesmas linhas e as mesmas ações", async () => {
+test("A10 o desenho único conserva os cheques e suas ações fora do seletor", async () => {
   const { container, unmount } = await mount();
   try {
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A", "sem nada guardado abre na A");
-    const seen: Record<string, { rows: string[]; actions: string[] }> = {};
-    for (const [letter, label] of OPTIONS) {
-      await press(menuItem(container, label));
-      assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), letter, `escolhi ${label}`);
-      await press(row(container, "chq-dep-in"));
-      seen[letter] = { rows: rowKeys(container), actions: detailActions(container) };
-      await press(row(container, "chq-dep-in"));
-    }
-    assert.deepEqual(seen.A.rows, ["chq-dep-in", "chq-dep-out", "chq-reg"]);
-    assert.deepEqual(seen.B, seen.A, "B mostra as mesmas linhas e ações da A");
-    assert.deepEqual(seen.C, seen.A, "C mostra as mesmas linhas e ações da A");
-    assert.deepEqual(seen.A.actions, ["Compensar", "Devolver"]);
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
+    assert.equal(menuItem(container, "Visão analítica"), undefined);
+    assert.deepEqual(rowKeys(container), ["chq-dep-in", "chq-dep-out", "chq-reg"]);
+    await press(row(container, "chq-dep-in"));
+    assert.deepEqual(detailActions(container), ["Compensar", "Devolver"]);
+    await press(row(container, "chq-dep-in"));
+    assert.deepEqual(detailActions(container), []);
   } finally {
     await unmount();
   }
 });
 
-test("A10/A6c em cada aparência, compensar o cheque EMITIDO confirma 'Sai R$' e nunca 'Entra'", async () => {
+test("A10/A6c compensar o cheque emitido confirma o valor que sai", async () => {
   const { container, unmount } = await mount();
   try {
-    for (const [letter, label] of OPTIONS) {
-      await press(menuItem(container, label));
-      assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), letter);
-      await press(row(container, "chq-dep-out"));
-      await press(button(container, "Compensar"));
-      const box = dialog(container);
-      assert.ok(box, `${letter}: a confirmação abriu`);
-      assert.match(text(box!), /Sai R\$/, letter);
-      assert.doesNotMatch(text(box!), /Entra/, letter);
-      await press(button(container, "Voltar"));
-      await press(row(container, "chq-dep-out"));
-    }
+    await press(row(container, "chq-dep-out"));
+    await press(button(container, "Compensar"));
+    const box = dialog(container);
+    assert.ok(box, "a confirmação abriu");
+    assert.match(text(box), /Sai R\$/);
+    assert.doesNotMatch(text(box), /Entra/);
+    await press(button(container, "Voltar"));
+    assert.equal(dialog(container), undefined);
+    assert.equal(calls.some(({ method }) => method !== "GET"), false);
+  } finally {
+    await unmount();
+  }
+});
+
+test("CA-14 D3 Cheques: direção, agenda e Depositar hoje filtram a lista analítica", async (context) => {
+  const RealDate = Date;
+  const now = RealDate.UTC(2026, 10, 9, 12);
+  globalThis.Date = new Proxy(RealDate, {
+    construct: (target, args) => Reflect.construct(target, args.length ? args : [now]),
+  });
+  context.after(() => { globalThis.Date = RealDate; });
+  const { container, unmount } = await mount();
+  try {
+    const legacyOption = menuItem(container, "B · Visão analítica");
+    if (legacyOption) await press(legacyOption);
+    assert.match(text(pageRoot(container)!), /Agenda do bom para/);
+    const exactButton = (name: string) => elements(container, (el) => el.localName === "button" && text(el).trim() === name)[0];
+    const depositToday = () => elements(container, (el) => el.getAttribute("aria-label")?.startsWith("Depositar hoje:") === true)[0];
+    await press(exactButton("A pagar"));
+    assert.ok(calls.some(({ url }) => new URL(url, "http://test").searchParams.get("direction") === "issued"));
+    await press(depositToday());
+    assert.equal(depositToday()?.getAttribute("aria-pressed"), "true");
+    assert.deepEqual(rowKeys(container), ["chq-reg"]);
+    const date = elements(container, (el) => el.getAttribute("aria-label")?.startsWith("09/11:") === true)[0];
+    await press(date);
+    assert.equal(date.getAttribute("aria-pressed"), "true");
+    assert.deepEqual(rowKeys(container), ["chq-reg"]);
+    assert.equal(calls.some(({ method }) => method !== "GET"), false);
   } finally {
     await unmount();
   }

@@ -230,7 +230,7 @@ test("07d desativar pede confirmação e envia uma vez só", async () => {
 
 test("07d saldo parcial diz o recorte e, sem nenhuma conta inteira, diz sem acesso em vez de R$ 0,00", async () => {
   const partial = (totalBalance: number, accountCount: number) => (call: Call) => (call.path === "/financial-summary" ? json(200, { data: { ...SUMMARY, cash: { totalBalance, accountCount, currency: "BRL", consolidated: false } } }) : null);
-  for (const [url, appearance, card] of [["/finance?aba=contas", "A", /^Saldo das contas do seu acesso/], ["/finance", "A", /^Saldo em caixa/], ["/finance", "B", null]] as const) {
+  for (const [url, appearance, card] of [["/finance?aba=contas", "A", /^Saldo das contas do seu acesso/], ["/finance", "A", /^Saldo em caixa/], ["/finance", "B", /^Saldo em caixa/]] as const) {
     const text = (root: Parameters<typeof plain>[0]) => (card ? (button(root, card)?.getAttribute("aria-label") ?? "").replace(/\u00a0/g, " ") : plain(all(root, "aside")[0]));
     const some = await mount(FinanceiroPage, { url, appearance, respond: partial(70, 1) });
     assert.match(text(some.container), /R\$ 70,00.*só 1 conta ativa do seu acesso/, `${url} ${appearance}`);

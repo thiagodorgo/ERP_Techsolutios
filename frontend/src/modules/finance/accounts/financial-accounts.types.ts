@@ -17,6 +17,8 @@ export type FinancialAccount = {
   readonly agency?: string | null;
   readonly accountNumber?: string | null;
   readonly active: boolean;
+  readonly yardIds?: readonly string[];
+  readonly hasMoreYards?: boolean;
   readonly createdAt: string;
 };
 

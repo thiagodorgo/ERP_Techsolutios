@@ -24,7 +24,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const path = String(input).replace(/^.*\/api\/v1/, "");
   const method = init?.method ?? "GET";
   calls.push(`${method} ${path}`);
-  let data: unknown = { id: "q-1", shareLink: link, costsVisible };
+  let data: unknown = { ...quote, shareLink: link, costsVisible };
   if (path.endsWith("/share/revoke")) { link = { status: "revoked", expiresAt: "2027-01-05T12:00:00Z" }; data = { revoked: true }; }
   else if (path.endsWith("/share")) { link = { status: "active", expiresAt: "2027-01-05T12:00:00Z" }; data = { token: "codigo-ficticio", expiresAt: link.expiresAt }; }
   return new Response(JSON.stringify({ data }), { status: 200, headers: { "content-type": "application/json" } });

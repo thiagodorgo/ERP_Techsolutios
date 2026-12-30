@@ -121,6 +121,7 @@ export function readLegacyPresentationClosure(snapshot: unknown): LegacyPresenta
 }
 
 export type PresentationHistory = {
+  readonly authorNames?: ReadonlyMap<string, string>;
   readonly presentation: ImpoundPresentation;
   readonly versions: readonly ImpoundPresentationVersion[];
   readonly notification?: PresentationListItem["notification"];
@@ -152,6 +153,7 @@ export type CompletePresentationInput = {
   readonly presentedAt: Date;
   readonly reason: string;
   readonly proofId: string;
+  readonly expectedVersion: number;
   readonly actorId: string;
 };
 
@@ -172,6 +174,7 @@ export type VoidPresentationInput = {
   readonly presentationId: string;
   readonly reason: string;
   readonly proofId: string;
+  readonly expectedVersion: number;
   readonly occurredAt: Date;
   readonly actorId: string;
 };

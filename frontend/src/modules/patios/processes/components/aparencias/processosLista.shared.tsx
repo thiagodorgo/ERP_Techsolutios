@@ -40,6 +40,8 @@ export type ProcessosViewProps = {
   readonly onRetry: () => void;
   /** Sobe a cada releitura da lista: as contagens dos cartões são lidas de novo junto. */
   readonly countsRevision?: number;
+  /** Pátio filtrado: os cartões contam o mesmo recorte da lista. */
+  readonly yardId?: string;
   readonly emptyTitle?: string;
   readonly emptyDetail: string;
   readonly columns: readonly DenseColumn<ProcessListItem>[];

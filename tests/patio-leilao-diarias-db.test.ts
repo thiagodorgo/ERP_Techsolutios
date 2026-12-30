@@ -194,8 +194,8 @@ if (!connectionString) {
         VALUES (${tenant.id}::uuid, ${user.id}::uuid, 'ORGANIZATION', ${user.id}::uuid, ${user.id}::uuid)
       `;
       const [process] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
-        VALUES (${tenant.id}::uuid, ${profile.id}::uuid, 'Autoridade', true, 'Placa adulterada', ${options.status ?? "ACTIVE_CUSTODY"}, ${enteredAt}, ${frozenAt}, 0, NULL)
+        INSERT INTO impound_processes (owner_name, vehicle_plate, vehicle_model, vehicle_color, tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
+        VALUES ('Pessoa proprietária', 'ABC1D23', 'Modelo sintético', 'Prata', ${tenant.id}::uuid, ${profile.id}::uuid, 'Autoridade', true, 'Placa adulterada', ${options.status ?? "ACTIVE_CUSTODY"}, ${enteredAt}, ${frozenAt}, 0, NULL)
         RETURNING id`;
       const payload = { from: null, to: "IN_REMOVAL" };
       const prevHash = genesisHash(tenant.id, process.id);
@@ -226,8 +226,8 @@ if (!connectionString) {
     const frozenAt = options.frozenAt ?? null;
     const processId = await withTenantRls(client, base.tenantId, async (tx) => {
       const [process] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
-        VALUES (${base.tenantId}::uuid, ${base.profileId}::uuid, 'Autoridade', true, 'Placa adulterada', ${options.status}, ${enteredAt}, ${frozenAt}, 0, NULL)
+        INSERT INTO impound_processes (owner_name, vehicle_plate, vehicle_model, vehicle_color, tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
+        VALUES ('Pessoa proprietária', 'ABC1D23', 'Modelo sintético', 'Prata', ${base.tenantId}::uuid, ${base.profileId}::uuid, 'Autoridade', true, 'Placa adulterada', ${options.status}, ${enteredAt}, ${frozenAt}, 0, NULL)
         RETURNING id`;
       const payload = { from: null, to: "IN_REMOVAL" };
       const prevHash = genesisHash(base.tenantId, process.id);

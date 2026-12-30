@@ -87,6 +87,8 @@ if (!url) {
 
   async function seed(org: Org = own, { paidOn = "2026-06-14", key = randomUUID(), importedAt }: Seed = {}): Promise<string> {
     const process = await admin.impoundProcess.create({ data: {
+      owner_name: "Pessoa proprietária",
+      vehicle_color: "Prata",
       tenant_id: org.tenantId, profile_id: org.profileId, yard_id: org.yardId, origin_authority: "Autoridade",
       vehicle_plate: randomUUID().slice(0, 7).toUpperCase(), vehicle_brand: "Marca", vehicle_model: "Modelo", status: "ACTIVE_CUSTODY", entered_at: ENTRY,
       regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10, regime_notice_edict_day: 30, regime_auction_eligible_day: 60,
@@ -178,9 +180,14 @@ if (!url) {
     const seen = await review(own, standing.processId);
     assert.equal(seen.effect!.reversedDailies, 5, "a prévia avisa do estorno");
     assert.equal(seen.currentPaidStop!.openAmount, "225.00", "e a aba não diz que não há nada a pagar");
+    const counterBefore = await charges.getSettlementPreview(own.actor, standing.processId, NOW);
+    assert.deepEqual([counterBefore.kind, counterBefore.amount, counterBefore.reversedDailyCount],
+      ["reconciliation", "0.00", 5], "o balcão indica acerto, sem cobrar de novo o que o antigo recebeu");
     const corrected = await register(own, standing.processId, standing.id);
     assert.deepEqual(corrected.effect, { reversedDailies: 5, postedDailies: 0, postingBlocked: false });
     assert.deepEqual(await dailies(standing.processId), [[], "0.00"], "inclusive as de depois do dia da parada");
+    const counterAfter = await charges.getSettlementPreview(own.actor, standing.processId, NOW);
+    assert.deepEqual([counterAfter.amount, counterAfter.reversedDailyCount], ["0.00", 0]);
     assert.equal(await sweep(own, standing.processId, plus(60 * DAY)), 0);
 
     const paid = await old();
@@ -431,5 +438,25 @@ if (!url) {
     assert.deepEqual(await dailies(processId), [["15", "16", "17", "18", "19"], "225.00"], "a diária já lançada não é zerada");
     assert.equal(await sweep(own, processId, plus(5 * DAY)), 5, "a conta segue: 20 a 24");
     assert.deepEqual(await dailies(processId), [["15", "16", "17", "18", "19", "20", "21", "22", "23", "24"], "450.00"]);
+  });
+
+  test("P-1223-A1: o registro da baixa usa a hora da escrita, mesmo em transação iniciada antes da conferência", async () => {
+    const processId = await seed();
+    const removalId = await charge(processId, "150.00");
+    await role.client.$transaction(async (tx) => {
+      await setTenantRlsContext(tx, own.tenantId);
+      await register(own, processId);
+      await new PrismaChargeRepository(tx).settleProcess({
+        tenantId: own.tenantId, processId, estornos: [], actorId: own.userId,
+        occurredAt: plus(-DAY), onlyChargeIds: [removalId],
+      });
+      const [row] = await tx.$queryRaw<Array<{ registeredAfterTransactionStart: boolean }>>`
+        SELECT updated_at > transaction_timestamp() AS "registeredAfterTransactionStart"
+        FROM process_charges WHERE tenant_id = ${own.tenantId}::uuid AND id = ${removalId}::uuid
+      `;
+      assert.equal(row?.registeredAfterTransactionStart, true);
+    });
+    assert.equal(await engineStop(own, processId), null);
+    assert.deepEqual(await dailies(processId), [["15", "16", "17", "18", "19"], "225.00"]);
   });
 }

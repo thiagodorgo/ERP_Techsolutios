@@ -388,6 +388,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
       .filter((workOrder) => !input.from || workOrder.createdAt >= input.from)
       .filter((workOrder) => !input.to || workOrder.createdAt <= input.to)
       .filter((workOrder) => matchesSearch(workOrder, input.search))
+      .filter((workOrder) => matchesDispatchSearch(workOrder, input.dispatchSearch))
       // B-SAN3-13 — o escopo do ator (predicado do guard) e a E1 ("Só as abertas"): mais dois filtros em cadeia, que
       // só restringem — a mesma semântica que o `AND` por cláusula do Prisma (`buildWhere`).
       .filter((workOrder) => !input.assignedToActor || matchesAssignedToActor(workOrder, input.assignedToActor))
@@ -1162,6 +1163,21 @@ export function duplicateWorkOrderError(): WorkOrderError {
     "duplicate_work_order",
     "A work order with this client_action_id already exists for this organization.",
   );
+}
+
+function matchesDispatchSearch(workOrder: WorkOrder, search: string | undefined): boolean {
+  if (!search) return true;
+  const plate = workOrder.serviceDetails?.plate;
+  return workOrder.code.toLowerCase().includes(search.toLowerCase())
+    || (typeof plate === "string" && dispatchSearchPlates(search).includes(plate));
+}
+
+// The attended vehicle plate may have been saved with a hyphen by an older client.
+export function dispatchSearchPlates(search: string): readonly string[] {
+  const plate = search.toUpperCase().replace(/[-\s]/g, "");
+  return /^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(plate)
+    ? [plate, `${plate.slice(0, 3)}-${plate.slice(3)}`].flatMap((candidate) => [candidate, candidate.toLowerCase()])
+    : [];
 }
 
 function matchesSearch(workOrder: WorkOrder, search: string | undefined): boolean {

@@ -4,8 +4,11 @@ import { listWorkOrdersFromApi } from "../../work-orders/work-orders.service";
 import {
   adaptDispatchResponse,
   adaptDispatchesResponse,
+  calculateDispatchesSummary,
   enrichDispatchesWithWorkOrders,
+  filterDispatches,
 } from "./dispatches.adapter";
+import { inDispatchGroup, type DispatchGroup } from "./dispatches-view.logic";
 import { getMockDispatchDetail, getMockDispatchesData } from "./dispatches.mock";
 import type {
   DispatchCreatePayload,
@@ -30,24 +33,39 @@ import type {
 // entidade inline (`id`/`code` constante) em ramo de falha (`catch`/`.catch(`/`??`/`||`). O que o guard não prova: ramo de
 // falha escrito de outra forma (ex.: `if (!ok) return {…}`), identidade por outra chave ou valor não constante, e dado de
 // demonstração fora da convenção `*.mock.ts`/`mocks/`.
-//
-// `dispatches.types.ts` não muda (fora do permitido): o 403 da lista se distingue pela razão; o detalhe ganha o
-// tipo `DispatchDetailResult` aqui mesmo, aditivo.
 
 const EMPTY_PAGINATION: DispatchPagination = { limit: 20, offset: 0, total: 0 };
 
+type DispatchListQuery = Partial<DispatchesFilters> & { readonly group?: DispatchGroup };
+
 export async function listDispatchesFromApi(
   context: DispatchesApiContext,
-  params: Partial<DispatchesFilters> = {},
+  params: DispatchListQuery = {},
   // Ω3F-7 (pós-análise M1) — `enrich:false` PULA o GET da lista inteira de OS que anexa código/título/
   // prioridade aos despachos. A aba Mobile da OS só lê status+timestamps do despacho, então enriquecer era
   // 1 request extra (a lista completa) para ganho zero. A página de Despachos segue enriquecendo (default).
-  options: { readonly enrich?: boolean } = {},
+  options: {
+    readonly enrich?: boolean;
+    readonly pagination?: Pick<DispatchPagination, "limit" | "offset">;
+    readonly includeSummary?: boolean;
+  } = {},
 ): Promise<DispatchesData> {
-  if (isMockMode()) return getMockDispatchesData("mock");
+  if (isMockMode()) {
+    const data = getMockDispatchesData("mock");
+    if (!options.pagination) return data;
+    const { limit, offset } = options.pagination;
+    const filtered = filterDispatches(data.items, { search: "", status: "all", priority: "all", operatorUserId: "", ...params });
+    const matching = filtered.filter((item) => inDispatchGroup(item, params.group ?? "all"));
+    return {
+      ...data,
+      items: matching.slice(offset, offset + limit),
+      pagination: { total: matching.length, limit, offset },
+      summary: options.includeSummary ? calculateDispatchesSummary(filtered) : undefined,
+    };
+  }
 
   try {
-    const response = await apiRequest<unknown>(`/operations/dispatches${buildQuery(params)}`, context);
+    const response = await apiRequest<unknown>(`/operations/dispatches${buildQuery(params, options.pagination, options.includeSummary)}`, context);
     const data = adaptDispatchesResponse(response, "api");
     const items = options.enrich === false ? data.items : await enrichWithWorkOrdersIfAllowed(context, data.items);
     return { ...data, items };
@@ -145,11 +163,22 @@ async function enrichWithWorkOrdersIfAllowed(context: DispatchesApiContext, item
   }
 }
 
-function buildQuery(params: Partial<DispatchesFilters>): string {
+function buildQuery(
+  params: DispatchListQuery,
+  pagination?: Pick<DispatchPagination, "limit" | "offset">,
+  includeSummary?: boolean,
+): string {
   const query = new URLSearchParams();
   if (params.status && params.status !== "all") query.set("status", params.status);
   if (params.search) query.set("search", params.search);
+  if (params.group && params.group !== "all") query.set("group", params.group);
+  if (params.priority && params.priority !== "all") query.set("priority", params.priority);
+  if (includeSummary) query.set("includeSummary", "true");
   if (params.operatorUserId) query.set("operatorUserId", params.operatorUserId);
   if (params.workOrderId) query.set("workOrderId", params.workOrderId);
+  if (pagination) {
+    query.set("limit", String(pagination.limit));
+    query.set("offset", String(pagination.offset));
+  }
   return query.size ? `?${query.toString()}` : "";
 }

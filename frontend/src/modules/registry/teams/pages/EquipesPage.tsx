@@ -4,10 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
-import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
+import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, sortItems, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { ApiError } from "../../../../services/api/client";
 import { useKeptList } from "../../../../hooks/useKeptList";
@@ -315,6 +316,20 @@ function EquipesContent() {
     defaultSort: { key: "name", dir: "asc" },
   });
 
+  const paletteSource = (search: string) =>
+    sortItems(filterTeams(shownTeams, { search, isActive: dense.status }), columns, dense.sort)
+      .slice(0, dense.pageSize)
+      .map((item) => ({
+        id: item.id,
+        label: item.name,
+        open: () => {
+          dense.setSearch(search);
+          setExpandedTeamId(item.id);
+          void loadTeamDetail(item.id);
+        },
+      }));
+  usePaletteSource(canRead ? paletteSource : null);
+
   // Ações no detalhe, nunca na linha (D-PADRAO-BLOCOS-CLICAVEIS).
   function renderActions(team: Team): ReactNode {
     if (!canUpdate) return null;
@@ -343,15 +358,10 @@ function EquipesContent() {
       title="Equipes"
       subtitle="Equipes de campo e departamentos da organização, com líder, integrantes e situação."
       actions={
-        canRead ? (
-          <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome da equipe…" />
-            {canCreate ? (
-              <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
-                <Plus size={15} aria-hidden /> Nova equipe
-              </button>
-            ) : null}
-          </>
+        canRead && canCreate ? (
+          <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
+            <Plus size={15} aria-hidden /> Nova equipe
+          </button>
         ) : undefined
       }
     />
@@ -422,6 +432,7 @@ function EquipesContent() {
         ))}
       </div>
 
+      <FilterChip label={dense.search ? `Busca: ${dense.search}` : null} onClear={() => { dense.setSearch(""); setExpandedTeamId(null); }} />
       <FilterChip label={showDepartments ? "departamentos" : null} onClear={toggleDepartments} />
       <FilterChip label={showUsersWithoutTeam ? "usuários sem equipe" : null} onClear={() => setShowUsersWithoutTeam(false)} />
       <FilterChip label={typeFilter ? `tipo ${getTeamTypeLabel(typeFilter as Team["type"])}` : null} onClear={() => toggleType(typeFilter!)} />

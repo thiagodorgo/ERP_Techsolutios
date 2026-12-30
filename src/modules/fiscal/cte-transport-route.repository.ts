@@ -1,25 +1,33 @@
-import type { Prisma } from "@prisma/client";
+import { withTenantRls } from "../../database/rls.js";
+import { canAccessScopedResource, scopeFromPersistedRows } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import type {
   CTeTransportRouteRepository,
   CTeTransportRouteScope,
   StoredCteTransportRoute,
 } from "./cte-transport-route.js";
 import { FiscalDocumentError } from "./fiscal-document.types.js";
+import { lockFiscalActorScope } from "./fiscal.service.js";
 
 // Recebe o tx escopado do ato autorizado. Confirmação e reserva usam a mesma trava de processo.
 export class PrismaCteTransportRouteRepository implements CTeTransportRouteRepository {
   constructor(private readonly tx: Prisma.TransactionClient) {}
 
-  async lockProcess({ tenantId, processId }: CTeTransportRouteScope): Promise<void> {
-    const [process] = await this.tx.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM impound_processes
+  async lockProcess(scope: CTeTransportRouteScope): Promise<void> {
+    await this.readProcessYard(scope, true);
+  }
+
+  async readProcessYard({ tenantId, processId }: CTeTransportRouteScope, lock: boolean): Promise<string | null> {
+    const [process] = await this.tx.$queryRaw<Array<{ yard_id: string | null }>>`
+      SELECT yard_id FROM impound_processes
       WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
-      FOR UPDATE
+      ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty}
     `;
     if (!process) {
-      throw new FiscalDocumentError(404, "NOT_FOUND", "cte_route_process_not_found",
-        "Processo não encontrado para confirmação do trajeto.");
+      throw cteRouteProcessNotFound();
     }
+    return process.yard_id;
   }
 
   async findLatest({ tenantId, processId }: CTeTransportRouteScope): Promise<StoredCteTransportRoute | null> {
@@ -56,4 +64,41 @@ export class PrismaCteTransportRouteRepository implements CTeTransportRouteRepos
       },
     });
   }
+}
+
+export type CteTransportRouteAction<T> = (repository: CTeTransportRouteRepository) => Promise<T>;
+
+export type CteTransportRouteWork = <T>(
+  scope: CTeTransportRouteScope,
+  userId: string,
+  write: boolean,
+  action: CteTransportRouteAction<T>,
+) => Promise<T>;
+
+export function prismaCteTransportRouteWork(client: PrismaClient): CteTransportRouteWork {
+  return (scope, userId, write, action) => withTenantRls(client, scope.tenantId,
+    (tx) => runCteTransportRouteInTx(tx, scope, userId, write, action), { isolationLevel: "ReadCommitted" });
+}
+
+export async function runCteTransportRouteInTx<T>(
+  tx: Prisma.TransactionClient,
+  scope: CTeTransportRouteScope,
+  userId: string,
+  write: boolean,
+  action: CteTransportRouteAction<T>,
+): Promise<T> {
+  const repository = new PrismaCteTransportRouteRepository(tx);
+  const yardId = await repository.readProcessYard(scope, write);
+  if (!yardId || (write && !await lockFiscalActorScope(tx, { tenantId: scope.tenantId, userId }, yardId))) {
+    throw cteRouteProcessNotFound();
+  }
+  const reach = await resolveCanonicalUserAccessScopes(tx, userId, scope.tenantId)
+    .then(scopeFromPersistedRows).catch(() => { throw cteRouteProcessNotFound(); });
+  if (!canAccessScopedResource(reach, { yardId })) throw cteRouteProcessNotFound();
+  return action(repository);
+}
+
+function cteRouteProcessNotFound() {
+  return new FiscalDocumentError(404, "NOT_FOUND", "cte_route_process_not_found",
+    "Processo não encontrado para confirmação do trajeto.");
 }

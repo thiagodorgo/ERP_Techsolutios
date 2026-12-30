@@ -221,4 +221,40 @@ if (!connectionString) {
     assert.equal((await chamar(m, administrador, `/approvals/${aprovacao.semPatio}/approve`, "POST", { note: "ok" })).status, 200);
     assert.equal((await chamar(m, empresa, `/approvals/${aprovacao.p2}/reject`, "POST", { reason: "não" })).status, 200);
   });
+
+  test("T-CENTRAL-ATOMICIDADE-DB · rota reverte aprovação, aviso e auditoria quando a emissão falha", async () => {
+    const m = await mundo();
+    const { administrador, p1 } = m.pessoas;
+    const os = await novaOs(m, "Ordem para conferir aviso", { yard_id: m.p1, status: "completed" });
+    const id = await pedirAprovacao(m, administrador.userId, os);
+    const path = `/approvals/${id}/approve`;
+    const avisos = { tenant_id: m.org, recipient_user_id: administrador.userId, idempotency_key: `${id}:approved` };
+    const trilha = { tenant_id: m.org, action: "approval.approved", entity_id: os };
+    const { PrismaNotificationRepository } = await import("../src/modules/notifications/notification-prisma.repository.js");
+    const create = PrismaNotificationRepository.prototype.create;
+    let falhasInjetadas = 0;
+    PrismaNotificationRepository.prototype.create = async function (input) {
+      const aviso = await create.call(this, input);
+      if (input.tenantId === m.org && input.idempotencyKey === avisos.idempotency_key) {
+        // Queda da infraestrutura depois do INSERT: é a falha que a rota devolve como 500 (um `Error` qualquer vira 400).
+        falhasInjetadas += 1;
+        throw new Error("Connection terminated unexpectedly");
+      }
+      return aviso;
+    };
+    try {
+      assert.equal((await chamar(m, p1, path, "POST", { note: "Conferido" })).status, 500);
+    } finally {
+      PrismaNotificationRepository.prototype.create = create;
+    }
+    assert.equal(falhasInjetadas, 1, "a falha tem de acontecer depois de o aviso ser gravado, dentro da decisão");
+    const registro = await m.h.admin.operationalApproval.findFirstOrThrow({ where: { id, tenant_id: m.org } });
+    assert.equal(registro.status, "pending_approval");
+    assert.equal(registro.decided_at, null);
+    assert.equal(await m.h.admin.notification.count({ where: avisos }), 0);
+    assert.equal(await m.h.admin.auditLog.count({ where: trilha }), 0);
+    assert.equal((await chamar(m, p1, path, "POST", { note: "Conferido" })).status, 200);
+    assert.equal(await m.h.admin.notification.count({ where: avisos }), 1);
+    assert.equal(await m.h.admin.auditLog.count({ where: trilha }), 1);
+  });
 }

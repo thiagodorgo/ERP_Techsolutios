@@ -58,7 +58,7 @@ if (!connectionString) {
       import("../src/modules/auth/services/jwt.service.js"),
     ]);
     signAccessToken = jwt.signAccessToken;
-    permissions = catalog.ROLE_PERMISSIONS.tenant_admin as readonly string[];
+    permissions = [...catalog.ROLE_PERMISSIONS.tenant_admin];
     server = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(role.client), role.client)).listen(0, "127.0.0.1");
     baseUrl = await getBaseUrl(server);
   });
@@ -154,16 +154,24 @@ if (!connectionString) {
     const ids: string[] = [];
     for (const key of permissions) ids.push((await ensurePermission(admin as never, key)).id);
     await admin.rolePermission.createMany({ data: ids.map((permission_id) => ({ role_id: roleRow.id, permission_id })), skipDuplicates: true });
-    const signIn = async (who: { id: string; email: string }, yardId?: string): Promise<Actor> => {
+    const signIn = async (who: { id: string; email: string }, scope: "legacy" | "organization" | { readonly yardId: string }): Promise<Actor> => {
       await admin.userRoleAssignment.create({ data: { tenant_id, user_id: who.id, role_id: roleRow.id } });
-      await admin.userAccessScope.create({ data: { tenant_id, user_id: who.id, created_by: who.id, updated_by: who.id, ...(yardId ? { scope_type: "YARD", yard_id: yardId } : { scope_type: "ORGANIZATION" }) } });
+      if (scope !== "legacy") {
+        await admin.userAccessScope.create({ data: {
+          tenant_id, user_id: who.id, created_by: who.id, updated_by: who.id,
+          ...(scope === "organization" ? { scope_type: "ORGANIZATION" } : { scope_type: "YARD", yard_id: scope.yardId }),
+        } });
+      }
       const session = await admin.authSession.create({ data: { tenant_id, user_id: who.id, refresh_token_hash: randomUUID(), expires_at: new Date(Date.now() + 3_600_000) } });
       return { tenantId: tenant_id, userId: who.id, token: await signAccessToken({ user_id: who.id, tenant_id, email: who.email, roles: ["tenant_admin"], session_id: session.id }) };
     };
-    const actor = await signIn(user);
+    const actor = await signIn(user, "organization");
+    const legacyBranch = await signIn(await admin.user.create({ data: {
+      tenant_id, branch_id: branch.id, name: "Operação da filial", email: `filial-${tag}@gates-saida.test`, status: "active",
+    } }), "legacy");
     // Mesma filial, mesmo perfil e as mesmas chaves: só o pátio muda.
     const otherYard = await admin.yard.create({ data: { tenant_id, branch_id: branch.id, name: "Outro pátio", address: "Rua Exemplo, 2", city_ibge_code: "3550308", financial_account_id: account.id } });
-    const scoped = async (name: string, yardId: string) => signIn(await admin.user.create({ data: { tenant_id, name, email: `${name}-${tag}@gates-saida.test`, status: "active" } }), yardId);
+    const scoped = async (name: string, yardId: string) => signIn(await admin.user.create({ data: { tenant_id, name, email: `${name}-${tag}@gates-saida.test`, status: "active" } }), { yardId });
     const sameYard = await scoped("mesmopatio", yard.id);
     const elsewhere = await scoped("outropatio", otherYard.id);
     const withoutRelease = await scoped("semliberacao", yard.id);
@@ -197,6 +205,9 @@ if (!connectionString) {
       VALUES (${tenant_id}::uuid, 'PERSON', 'Quem Retira', 'NONE', 'PROVISIONAL') RETURNING id`;
 
     const process = await admin.impoundProcess.create({ data: {
+      owner_name: "Pessoa proprietária",
+      vehicle_model: "Modelo sintético",
+      vehicle_color: "Prata",
       tenant_id, profile_id: profile.id, yard_id: yard.id, vehicle_type_id: vehicleType.id, origin_authority: "Autoridade",
       vehicle_plate: `G${tag.slice(0, 6).toUpperCase()}`, status: "ACTIVE_CUSTODY", entered_at: new Date(Date.now() - 2 * 3_600_000),
       regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10, regime_notice_edict_day: 30, regime_auction_eligible_day: 60,
@@ -205,7 +216,7 @@ if (!connectionString) {
     } });
     await admin.processCharge.create({ data: { tenant_id, process_id: process.id, kind: "REMOVAL", quantity: 1, unit_amount: "290.00", total_amount: "290.00", currency: "BRL" } });
     return {
-      tenantId: tenant_id, actor, sameYard, elsewhere, withoutRelease, processId: process.id,
+      tenantId: tenant_id, actor, sameYard, elsewhere, withoutRelease, legacyBranch, processId: process.id,
       accountId: account.id, partyId: party[0]!.id as string, componentId: component!.id as string,
       conditionId: condition!.id as string,
     };
@@ -222,11 +233,13 @@ if (!connectionString) {
 
   /** Pátio alheio da mesma organização recebe, em cada porta da saída, o mesmo 404 de um identificador inexistente, sem efeito. */
   async function assertYardScope<T>(
-    own: Awaited<ReturnType<typeof seed>>, runId: string, attachmentId: string, stamp: Json, divergence: Json,
+    own: Awaited<ReturnType<typeof seed>>, otherOrganization: Actor, runId: string, entryRunId: string, attachmentId: string, stamp: Json, divergence: Json,
     writeEffects: () => Promise<T>,
   ): Promise<void> {
     const doors = (processId: string, run: string): ReadonlyArray<readonly [string, string, Json?]> => [
       ["GET", `impound-processes/${processId}/checklist-runs`],
+      ["POST", `impound-processes/${processId}/checklist-runs`, { phase: "entry" }],
+      ["POST", `impound-processes/${processId}/yard-exit-checklist`, {}],
       ["GET", `impound-processes/${processId}/yard-checklist-comparison`],
       ["GET", `impound-processes/${processId}/charges/statement`],
       ["GET", `impound-processes/${processId}/exit-documents/transport-authorization`],
@@ -242,6 +255,8 @@ if (!connectionString) {
       ...(await snapshot(own.processId)),
       prints: await admin.processDocumentPrint.count({ where: { tenant_id: own.tenantId } }),
       acknowledgements: await admin.checklistAcknowledgement.count({ where: { tenant_id: own.tenantId } }),
+      linkedRuns: await admin.impoundProcessChecklistLink.count({ where: { tenant_id: own.tenantId, process_id: own.processId } }),
+      processRuns: await admin.checklistRun.count({ where: { tenant_id: own.tenantId, related_entity_type: "impound_process", related_entity_id: own.processId } }),
       run: await admin.checklistRun.findUniqueOrThrow({ where: { id: runId }, select: { status: true } }),
     });
     const { file_url: signaturePath } = await admin.checklistAttachment.findUniqueOrThrow({
@@ -252,34 +267,39 @@ if (!connectionString) {
       "organização": own.tenantId,
       "caminho interno da assinatura": signaturePath,
       "credencial": own.elsewhere.token,
+      "credencial de outra organização": otherOrganization.token,
       "assinatura em base64": PNG.toString("base64"),
     };
     const before_ = await effects();
     const unknown = doors(randomUUID(), randomUUID());
+    const readers = [own.sameYard, own.actor, own.legacyBranch];
     for (const [index, [method, route, body]] of doors(own.processId, runId).entries()) {
-      if (route.endsWith("/download")) {
-        const denied = await publicError(await request(own.elsewhere, method, route), 404, downloadMarkers, route);
-        const missing = await publicError(await request(own.elsewhere, method, unknown[index]![1]), 404, downloadMarkers, route);
-        assert.deepEqual(denied, missing, "download alheio e inexistente têm o mesmo erro público");
-        const allowed = await request(own.sameYard, method, route);
-        assert.equal(allowed.status, 200, `controle ${route}`);
-        assert.deepEqual(Buffer.from(await allowed.arrayBuffer()), PNG, "controle: os bytes sintéticos existem e são legíveis");
-        continue;
-      }
-      const shape = (reply: Reply) => [reply.status, reply.body.error?.code, reply.body.error?.reason, reply.body.error?.message];
       const checklistWrite = method === "POST" && route.startsWith("mobile/checklist-runs/");
-      const beforeWrite = checklistWrite ? await writeEffects() : undefined;
-      const denied = await call(own.elsewhere, method, route, body);
-      assert.equal(denied.status, 404, `${method} ${route} ${JSON.stringify(denied.body)}`);
+      const download = route.endsWith("/download");
+      const beforeWrite = checklistWrite || download ? await writeEffects() : undefined;
+      const denied = await publicError(await request(own.elsewhere, method, route, body), 404, downloadMarkers, route);
       if (checklistWrite) assert.deepEqual(await writeEffects(), beforeWrite, `${route}: recusa do pátio`);
-      const missing = await call(own.elsewhere, method, unknown[index]![1], body);
-      assert.deepEqual(shape(denied), shape(missing), `${method} ${route}: alheio e inexistente têm de ser iguais`);
-      if (checklistWrite) assert.deepEqual(await writeEffects(), beforeWrite, `${route}: UUID inexistente`);
-      // Controle: a mesma porta atende quem é do pátio (a ciência fica para o percurso principal).
+      const missing = await publicError(await request(own.elsewhere, method, unknown[index]![1], body), 404, downloadMarkers, route);
+      assert.deepEqual(denied, missing, `${method} ${route}: alheio e inexistente têm de ser iguais`);
+      const foreign = await publicError(await request(otherOrganization, method, route, body), 404, downloadMarkers, route);
+      assert.deepEqual(foreign, missing, `${method} ${route}: outra organização e inexistente têm de ser iguais`);
+      if (download) {
+        const entryDownload = (id: string) => `mobile/checklist-runs/${entryRunId}/attachments/${id}/download`;
+        const differentRun = await publicError(await request(own.sameYard, "GET", entryDownload(attachmentId)), 404, downloadMarkers, route);
+        const missingAttachment = await publicError(await request(own.sameYard, "GET", entryDownload(randomUUID())), 404, downloadMarkers, route);
+        assert.deepEqual(differentRun, missingAttachment, "Anexo de outra vistoria tem a mesma resposta que anexo inexistente.");
+      }
+      if (checklistWrite || download) assert.deepEqual(await writeEffects(), beforeWrite, `${route}: recusa sem efeito`);
+
       if (method === "GET") {
-        const allowed = await fetch(`${baseUrl}/api/v1/${route}`, { headers: { authorization: `Bearer ${own.sameYard.token}` } });
-        assert.equal(allowed.status, 200, `controle ${route}`);
-        await allowed.arrayBuffer();
+        for (const reader of readers) {
+          const allowed = await request(reader, method, route);
+          assert.equal(allowed.status, 200, `controle ${route}`);
+          const bytes = await allowed.arrayBuffer();
+          if (route.endsWith("/download")) {
+            assert.deepEqual(Buffer.from(bytes), PNG, "controle: os bytes sintéticos existem e são legíveis");
+          }
+        }
       }
     }
     assert.deepEqual(await effects(), before_, "pátio alheio não pode deixar efeito");
@@ -322,7 +342,12 @@ if (!connectionString) {
     await ok(call(actor, "PATCH", entryRoute, { answers: [{ componentId: own.conditionId, value: "S" }] }));
     await ok(call(actor, "POST", `${entryRoute}/complete`, {}));
 
-    const run = await ok(call(actor, "POST", `impound-processes/${processId}/checklist-runs`, { phase: "exit" }));
+    await trava("RELEASE_GUARD_FAILED", "yard_exit_inspection_pending");
+    const beforeExit = await snapshot(processId);
+    await refused(call(actor, "POST", `impound-processes/${processId}/checklist-runs`, { phase: "exit" }), 422, "YARD_EXIT_ROUTE_REQUIRED", "yard_exit_route_required");
+    assert.deepEqual(await snapshot(processId), beforeExit);
+    assert.equal(await admin.checklistRun.count({ where: { tenant_id: own.tenantId, related_entity_id: processId, role: "custody_exit" } }), 0);
+    const run = await ok(call(actor, "POST", `impound-processes/${processId}/yard-exit-checklist`, {}));
     const runRoute = `mobile/checklist-runs/${run.id}`;
     const runWhere = { tenant_id: own.tenantId, run_id: run.id };
     const orderBy = { id: "asc" } as const;
@@ -418,7 +443,7 @@ if (!connectionString) {
     assert.equal(pendingProof.exitProofStatus, "not_final", "sem a ciência a vistoria não é final");
     assert.deepEqual(pendingProof.differences, [{ componentKey: "estado", label: "Estado", entryValue: "S", exitValue: "N" }]);
 
-    await assertYardScope(own, run.id, attachment.id, stamp, divergence, writeEffects);
+    await assertYardScope(own, stranger.actor, run.id, entry.id, attachment.id, stamp, divergence, writeEffects);
     await trava("RELEASE_GUARD_FAILED", "yard_exit_inspection_pending");
 
     await refusedWrite("divergence", divergence, 409, "CHECKLIST_RUN_LOCKED", "checklist_run_locked");
@@ -542,7 +567,18 @@ if (!connectionString) {
     // O mesmo ator que recebeu 403 tem sessão e alcance válidos para a rota de leitura.
     const listed = await call(own.withoutRelease, "GET", `${documents}/prints`);
     assert.equal(listed.status, 200, "controle de sessão e alcance com impound:read");
-    assert.deepEqual(listed.body, { data: [printed.body.data], meta: { limit: 20, nextBefore: null } });
+    // O vagão de documentos de saída do trem versiona o termo: a lista acrescenta term (documento e
+    // versão) por item e snapshotPrintIds no meta; documentId é o documento, não a linha da versão.
+    // O termo é conferido contra o documento versionado
+    // no banco (impound_process_documents), não copiado da própria resposta.
+    const termDoc = await admin.impoundProcessDocument.findFirstOrThrow({
+      where: { tenant_id: own.tenantId, process_id: processId, document_type: "TRANSPORT_AUTHORIZATION" },
+      orderBy: { version: "desc" },
+    });
+    assert.deepEqual(listed.body, {
+      data: [{ ...printed.body.data, term: { documentId: termDoc.document_id, version: termDoc.version } }],
+      meta: { limit: 20, nextBefore: null, snapshotPrintIds: [printed.body.data.id] },
+    });
     const done = await ok(consume());
     assert.equal(done.id, started.id);
     assert.equal(done.status, "COMPLETED");

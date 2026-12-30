@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { applyTitlePaymentInUnit, assertTitlePaymentPeriodInUnit, createAbatementInUnit, titleHasPendingChequeError } from "./title-settlement-in-unit.js";
 export { applyTitlePaymentInUnit, assertTitlePaymentPeriodInUnit, type TitlePaymentInUnitInput } from "./title-settlement-in-unit.js";
 import { env } from "../../config/env.js";
@@ -68,6 +69,7 @@ import {
   titleRestoreConflictError,
   yardSettlementEntryImmutableError,
   type AccountReader,
+  type FinancialAccountReadSnapshot,
   type FinancialAccountRef,
   type FinancialEntryAggregateReader,
   type FinancialEntryReplayReader,
@@ -108,6 +110,7 @@ import {
   parseDirection,
   parseFilterToken,
   parseLimit,
+  assertOccurredAtNotInFuture,
   parseOccurredAt,
   parseOffset,
   parseOptionalCategory,
@@ -383,6 +386,13 @@ export class FinancialEntryService {
     cashOutReverseBlocked: cashOutReverseBlockedError,
   });
 
+  async postingYards(actor: FinancialEntryActorContext, financialAccountId: string) {
+    const accountId = parseRequiredUuid(financialAccountId, "financialAccountId").toLowerCase();
+    const access = this.extras.yardAccess;
+    if (!access?.postingYards) throw accountNotFoundError();
+    return access.postingYards(actor, accountId);
+  }
+
   async list(actor: FinancialEntryActorContext, query: RawRecord): Promise<ListFinancialEntryResult> {
     const input: ListFinancialEntryInput = {
       tenantId: actor.tenantId,
@@ -395,8 +405,8 @@ export class FinancialEntryService {
       paymentMethod: parseFilterToken(query.payment_method ?? query.paymentMethod),
       reconciled: parseOptionalFilterBoolean(query.reconciled),
       divergenceType: parseFilterToken(query.divergence_type ?? query.divergenceType),
-      occurredFrom: parseOptionalFilterDate(query.from ?? query.occurredFrom),
-      occurredTo: parseOptionalFilterDate(query.to ?? query.occurredTo),
+      occurredFrom: parseOptionalFilterDate(query.from ?? query.occurredFrom, "from"),
+      occurredTo: parseOptionalFilterDate(query.to ?? query.occurredTo, "to"),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     };
@@ -425,6 +435,8 @@ export class FinancialEntryService {
       await this.resolveActiveHistoryCategory(actor.tenantId, financialCategoryId);
     }
     const yardId = await this.resolveEntryYard(actor, account.id, parseOptionalUuid(body.yard_id ?? body.yardId, "yardId"));
+
+    assertOccurredAtNotInFuture(occurredAt);
 
     // CHOKEPOINT (D-Ω4-A3) — toda escrita de lançamento atravessa ANTES de gravar (competência fechada
     // → 422 period_closed). Mesma tabela financial_period_closes do título (chokepoint reusado).
@@ -819,7 +831,11 @@ export class FinancialEntryService {
       toDate: windowTo,
     };
     const reader = this.extras.aggregateReader ?? (this.repository as unknown as FinancialEntryAggregateReader);
-    return { groupBy, currency: "BRL", timezone: BUSINESS_TIMEZONE, items: await reader.aggregate(input) };
+    const groupedItems = await reader.aggregate(input);
+    const currencies = new Set(groupedItems.map(({ currency }) => currency));
+    const currency = currencies.size > 1 ? null : (groupedItems[0]?.currency ?? "BRL");
+    const items = currency === null ? groupedItems : groupedItems.map(({ currency: _currency, ...item }) => item);
+    return { groupBy, currency, timezone: BUSINESS_TIMEZONE, items };
   }
 
   // LIQUIDAÇÃO (Ω4-4 → Título; B-O6R-02 F3, Ω6R-DIN-001 — fecha P-Ω4-4-LIQUID-ATOMIC) — TUDO-OU-NADA:
@@ -874,6 +890,7 @@ export class FinancialEntryService {
       await this.classifyPaymentReplayBeforePayability(actor, attempt);
     }
 
+    assertOccurredAtNotInFuture(occurredAt);
     await this.assertAccountReachable(actor, accountId); // antes de dizer situação ou moeda da conta
     const account = await this.resolveActiveAccount(actor.tenantId, accountId);
 
@@ -1033,25 +1050,23 @@ export class FinancialEntryService {
 
   // Saldo/Extrato: opening_balance + Σ(in ativos) − Σ(out ativos), SOMADO no backend (front nunca soma).
   async balance(actor: FinancialEntryActorContext, financialAccountId: string): Promise<FinancialAccountBalance> {
-    const account = await this.accountReader.findAccount(actor.tenantId, parseRequiredUuid(financialAccountId, "financialAccountId"));
-    if (!account) {
-      throw accountNotFoundError();
-    }
-    if (!(await this.accountView(actor, account.id)).consolidated) {
-      return { accountId: account.id, currency: account.currency, openingBalance: null, in: null, out: null, balance: null, consolidated: false };
-    }
-    const { inflow, outflow } = await this.repository.sumByAccount(actor.tenantId, account.id);
-    return {
-      accountId: account.id,
-      currency: account.currency,
-      openingBalance: account.openingBalance,
-      // B3 (pós-análise): arredonda os componentes ANTES e deriva o saldo deles → in/out/balance sempre
-      // reconciliam (opening + in − out == balance), sem drift de 1 centavo em casos float-adversariais.
-      in: roundMoney(inflow),
-      out: roundMoney(outflow),
-      balance: roundMoney(roundMoney(account.openingBalance) + roundMoney(inflow) - roundMoney(outflow)),
-      consolidated: true,
-    };
+    return this.readAccountSnapshot(actor, financialAccountId, async ({ account, consolidated, sumEntries }) => {
+      if (!consolidated) {
+        return { accountId: account.id, currency: account.currency, openingBalance: null, in: null, out: null, balance: null, consolidated: false };
+      }
+      const { inflow, outflow } = await sumEntries();
+      return {
+        accountId: account.id,
+        currency: account.currency,
+        openingBalance: account.openingBalance,
+        // B3 (pós-análise): arredonda os componentes ANTES e deriva o saldo deles → in/out/balance sempre
+        // reconciliam (opening + in − out == balance), sem drift de 1 centavo em casos float-adversariais.
+        in: roundMoney(inflow),
+        out: roundMoney(outflow),
+        balance: roundMoney(roundMoney(account.openingBalance) + roundMoney(inflow) - roundMoney(outflow)),
+        consolidated: true,
+      };
+    });
   }
 
   // B-LEG-M04-04 F1 (A2) — extrato com saldo corrente por linha + totais do recorte. NÃO usa
@@ -1061,80 +1076,89 @@ export class FinancialEntryService {
   // linha EXIBIDA (asc ou desc) e cai no saldo de fronteira quando a página vem vazia (E-3). `accountBalance`
   // é o saldo COMPLETO da conta (campo separado, E-4).
   async statement(actor: FinancialEntryActorContext, financialAccountId: string, query: RawRecord): Promise<FinancialStatementResult> {
-    let account = await this.accountReader.findAccount(actor.tenantId, parseRequiredUuid(financialAccountId, "financialAccountId"));
-    if (!account) {
-      throw accountNotFoundError();
-    }
-    const view = await this.accountView(actor, account.id);
-    const print = query.print === "true";
+    return this.readAccountSnapshot(actor, financialAccountId, async ({ account, consolidated, visibleYardIds, readStatement }) => {
+      const print = query.print === "true";
 
-    const input: FinancialStatementInput = {
-      print,
-      tenantId: actor.tenantId,
-      ...(view.consolidated ? {} : { yardIds: view.visibleYardIds }),
-      accountId: account.id,
-      // Datas CIVIS do negócio (YYYY-MM-DD), inclusivas; inválida → 400 invalid_from/invalid_to (mesmo
-      // parser ESTRITO do agregado — não o leniente do filtro de listagem).
-      from: parseAggregateDate(query.from, "from"),
-      to: parseAggregateDate(query.to, "to"),
-      direction: parseFilterToken(query.direction),
-      reconciled: parseOptionalFilterBoolean(query.reconciled),
-      divergenceType: parseFilterToken(query.divergence_type ?? query.divergenceType),
-      paymentMethod: parseFilterToken(query.payment_method ?? query.paymentMethod),
-      category: parseFilterToken(query.category),
-      limit: print ? STATEMENT_PRINT_MAX_ROWS : parseStatementLimit(query.limit),
-      offset: print ? 0 : parseOffset(query.offset),
-      ordering: parseStatementOrdering(query.ordering),
-    };
+      const input: FinancialStatementInput = {
+        print,
+        tenantId: actor.tenantId,
+        ...(consolidated ? {} : { yardIds: visibleYardIds }),
+        accountId: account.id,
+        // Datas CIVIS do negócio (YYYY-MM-DD), inclusivas; inválida → 400 invalid_from/invalid_to (mesmo
+        // parser ESTRITO do agregado — não o leniente do filtro de listagem).
+        from: parseAggregateDate(query.from, "from"),
+        to: parseAggregateDate(query.to, "to"),
+        direction: parseFilterToken(query.direction),
+        reconciled: parseOptionalFilterBoolean(query.reconciled),
+        divergenceType: parseFilterToken(query.divergence_type ?? query.divergenceType),
+        paymentMethod: parseFilterToken(query.payment_method ?? query.paymentMethod),
+        category: parseFilterToken(query.category),
+        limit: print ? STATEMENT_PRINT_MAX_ROWS : parseStatementLimit(query.limit),
+        offset: print ? 0 : parseOffset(query.offset),
+        ordering: parseStatementOrdering(query.ordering),
+      };
 
-    const reader = this.extras.statementReader ?? (this.repository as unknown as FinancialStatementReader);
-    const page = await reader.listStatement(input, Math.round(roundMoney(account.openingBalance) * 100));
-    if (print && page.total > STATEMENT_PRINT_MAX_ROWS) {
-      throw new FinancialEntryError(
-        422, "FINANCIAL_ENTRY_UNPROCESSABLE", "statement_print_limit",
-        "Mais de 2.000 lançamentos: refine os filtros para imprimir o extrato.",
-      );
-    }
-    account = page.snapshotAccount ?? account;
-    const openingBalanceCents = Math.round(roundMoney(account.openingBalance) * 100);
-    const limit = print ? page.total : input.limit;
+      const page = await readStatement(input, Math.round(roundMoney(account.openingBalance) * 100));
+      if (print && page.total > STATEMENT_PRINT_MAX_ROWS) {
+        throw new FinancialEntryError(
+          422, "FINANCIAL_ENTRY_UNPROCESSABLE", "statement_print_limit",
+          "Mais de 2.000 lançamentos: refine os filtros para imprimir o extrato.",
+        );
+      }
+      const accountView = page.snapshotAccount ?? account;
+      const openingBalanceCents = Math.round(roundMoney(accountView.openingBalance) * 100);
+      const limit = print ? page.total : input.limit;
+      // A página seguinte só continua se as versões das linhas e o alcance coincidirem.
+      const snapshot = print || page.revision === undefined ? undefined : createHash("sha256")
+        .update(JSON.stringify([
+          actor.tenantId, actor.userId, accountView.id, accountView.name, accountView.isActive, accountView.currency,
+          consolidated ? openingBalanceCents : null, consolidated, [...visibleYardIds].sort(),
+          input.from, input.to, input.direction, input.reconciled, input.divergenceType,
+          input.paymentMethod, input.category, input.ordering, page.revision,
+        ])).digest("hex");
+      if (!print && query.snapshot !== undefined && query.snapshot !== snapshot) {
+        throw new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "statement_snapshot_changed", "O extrato mudou. Volte à primeira página.");
+      }
 
-    if (!view.consolidated) {
+      if (!consolidated) {
+        return {
+          consolidated: false,
+          account: { id: accountView.id, name: accountView.name, currency: accountView.currency, isActive: accountView.isActive, openingBalance: null },
+          openingBalanceCents: null,
+          snapshot,
+          items: page.items.map((item) => ({ entry: item.entry, saldoCorrenteCents: null })),
+          totals: null,
+          closingBalanceCents: null,
+          accountBalanceCents: null,
+          limit,
+          offset: input.offset,
+          total: page.total,
+        };
+      }
+
+      const closingBalanceCents =
+        page.items.length > 0 ? page.items[page.items.length - 1]!.saldoCorrenteCents : page.boundaryBalanceCents;
+
       return {
-        consolidated: false,
-        account: { id: account.id, name: account.name, currency: account.currency, isActive: account.isActive, openingBalance: null },
-        openingBalanceCents: null,
-        items: page.items.map((item) => ({ entry: item.entry, saldoCorrenteCents: null })),
-        totals: null,
-        closingBalanceCents: null,
-        accountBalanceCents: null,
+        consolidated: true,
+        account: {
+          id: accountView.id,
+          name: accountView.name,
+          currency: accountView.currency,
+          isActive: accountView.isActive,
+          openingBalance: accountView.openingBalance,
+        },
+        openingBalanceCents,
+        snapshot,
+        items: page.items,
+        totals: page.totals,
+        closingBalanceCents,
+        accountBalanceCents: page.accountBalanceCents,
         limit,
         offset: input.offset,
         total: page.total,
       };
-    }
-
-    const closingBalanceCents =
-      page.items.length > 0 ? page.items[page.items.length - 1]!.saldoCorrenteCents : page.boundaryBalanceCents;
-
-    return {
-      consolidated: true,
-      account: {
-        id: account.id,
-        name: account.name,
-        currency: account.currency,
-        isActive: account.isActive,
-        openingBalance: account.openingBalance,
-      },
-      openingBalanceCents,
-      items: page.items,
-      totals: page.totals,
-      closingBalanceCents,
-      accountBalanceCents: page.accountBalanceCents,
-      limit,
-      offset: input.offset,
-      total: page.total,
-    };
+    });
   }
 
   // Conta OBRIGATÓRIA e ATIVA (P-Ω4-ACCOUNT-ACTIVE): inexistente → 400 invalid_account_reference;
@@ -1178,6 +1202,26 @@ export class FinancialEntryService {
 
   private async canSeeEntry(actor: FinancialEntryActorContext, entry: FinancialEntry): Promise<boolean> {
     return canSeeFinancialRow(await this.extras.yardAccess?.resolveScope(actor), entry.yardId);
+  }
+
+  private async readAccountSnapshot<T>(
+    actor: FinancialEntryActorContext,
+    financialAccountId: string,
+    read: (snapshot: FinancialAccountReadSnapshot) => Promise<T>,
+  ): Promise<T> {
+    const id = parseRequiredUuid(financialAccountId, "financialAccountId");
+    const reader = this.extras.statementReader ?? (this.repository as unknown as FinancialStatementReader);
+    if (this.extras.yardAccess !== undefined && reader.withAccountSnapshot !== undefined) {
+      return reader.withAccountSnapshot(actor, id, read);
+    }
+    const account = await this.accountReader.findAccount(actor.tenantId, id);
+    if (!account) throw accountNotFoundError();
+    const view = await this.accountView(actor, account.id);
+    return read({
+      account, ...view,
+      readStatement: (input, openingBalanceCents) => reader.listStatement(input, openingBalanceCents),
+      sumEntries: () => this.repository.sumByAccount(actor.tenantId, id),
+    });
   }
 
   private async accountView(
@@ -1532,7 +1576,7 @@ const memoryAccountReader: AccountReader = {
   },
 };
 
-export function createMemoryFinancialEntryService(): FinancialEntryService {
+export function createMemoryFinancialEntryService(yardAccess?: FinancialYardAccess): FinancialEntryService {
   // Chokepoint REUSADO: mesmo repositório InMemory de fechamento de período do título (um período fechado
   // bloqueia título E lançamento). Título via createMemoryFinancialTitleService (mesmo singleton de títulos).
   return new FinancialEntryService(
@@ -1548,6 +1592,7 @@ export function createMemoryFinancialEntryService(): FinancialEntryService {
       abatementReader: memoryAbatementRepository,
       financialCategoryResolver: memoryClassificationResolver,
       statementReader: memoryEntryRepository,
+      yardAccess,
     },
   );
 }
@@ -1562,7 +1607,8 @@ export function getMemoryFinancialAbatementRepositoryForTests(): InMemoryFinanci
 
 export async function createDefaultFinancialEntryService(): Promise<FinancialEntryService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
-    return createMemoryFinancialEntryService();
+    const { memoryFinancialYardAccess } = await import("./financial-yard-memory.repository.js");
+    return createMemoryFinancialEntryService(memoryFinancialYardAccess);
   }
   defaultServicePromise ??= createPrismaFinancialEntryService();
   return defaultServicePromise;

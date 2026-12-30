@@ -314,6 +314,20 @@ test("F2 trocar valor preenchido mostra os dois e só grava depois de confirmar"
   await page.unmount();
 });
 
+test("Hodômetro sugerido pela coleta só aparece enquanto o campo da recepção estiver vazio", async () => {
+  const suggestion = { ...SUGGESTION, hodometro: "58421", hodometroOrigem: "coleta" };
+  const server = withSuggestion(createServer({ inspection: {} }), () => json(200, { data: { suggestion } }));
+  const page = await openDialog();
+  assert.match(visible(page.container), /No app: 58421/);
+  await fill(page.container, "odometerKm", "58503");
+  assert.equal(buttons(page.container, /Usar resposta do app:.*[oô]metro/i).length, 0);
+  await press(page.container, "Usar todas nos campos vazios");
+  assert.equal(valueOf(page.container, "odometerKm"), "58503,0");
+  assert.equal(server.inspection?.odometerKm, "58503.0");
+  assert.deepEqual(server.puts().flatMap((body) => body.odometer_km === undefined ? [] : [body.odometer_km]), ["58503"]);
+  await page.unmount();
+});
+
 test("F2 resposta que não cabe no campo não é cortada nem oferecida", async () => {
   withSuggestion(createServer({ inspection: {} }), () => json(200, { data: { suggestion: { ...SUGGESTION, lataria: "x".repeat(501), hodometro: "muito" } } }));
   const page = await openDialog();

@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "id": "ecargafin2bb-2812-t13",
+  "reason": "Leituras da conciliação financeira M04 e atualização da severidade da espera reaproveitada.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.persistM04ArchiveUnit\ttx.legacyImportIssue\tlegacyImportIssue.updateMany\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "Eleva a severidade de uma espera M04 já aberta, pelo ID e organização, na transação da unidade."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.readM04BatchArchiveEvidence\ttx.historicalRecord\thistoricalRecord.findMany\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Relê mapa, revisão, vínculo ou espera do M04 pelo recorte da organização, na transação que fecha e publica o relatório do lote."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.readM04BatchArchiveEvidence\ttx.historicalRecord\thistoricalRecord.findMany.include.links\thistorical_links\tPARAMETRO(tx)\t×1",
+      "reason": "Relê mapa, revisão, vínculo ou espera do M04 pelo recorte da organização, na transação que fecha e publica o relatório do lote."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.readM04BatchArchiveEvidence\ttx.legacyImportIssue\tlegacyImportIssue.findMany\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "Relê mapa, revisão, vínculo ou espera do M04 pelo recorte da organização, na transação que fecha e publica o relatório do lote."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.readM04BatchArchiveEvidence\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Relê mapa, revisão, vínculo ou espera do M04 pelo recorte da organização, na transação que fecha e publica o relatório do lote."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.readM04BatchLedgerEvidence\ttx.financialAccount\tfinancialAccount.findFirst\tfinancial_accounts\tPARAMETRO(tx)\t×1",
+      "reason": "Relê conta, título, baixa ou vínculo operacional do M04 pelo recorte da organização, na transação que fecha e publica o relatório do lote."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.readM04BatchLedgerEvidence\ttx.financialTitleLaunch\tfinancialTitleLaunch.findUnique\tfinancial_title_launches\tPARAMETRO(tx)\t×1",
+      "reason": "Relê conta, título, baixa ou vínculo operacional do M04 pelo recorte da organização, na transação que fecha e publica o relatório do lote."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.readM04BatchLedgerEvidence\ttx.financialTitleLaunch\tfinancialTitleLaunch.findUnique.select.titles\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "Relê conta, título, baixa ou vínculo operacional do M04 pelo recorte da organização, na transação que fecha e publica o relatório do lote."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.readM04BatchLedgerEvidence\ttx.financialTitleLaunch\tfinancialTitleLaunch.findUnique.select.titles.select.financial_entries\tfinancial_entries\tPARAMETRO(tx)\t×1",
+      "reason": "Relê conta, título, baixa ou vínculo operacional do M04 pelo recorte da organização, na transação que fecha e publica o relatório do lote."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.readM04BatchLedgerEvidence\ttx.financialTitleLaunch\tfinancialTitleLaunch.findUnique.select.titles.select.financial_entries.select.yard\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Relê conta, título, baixa ou vínculo operacional do M04 pelo recorte da organização, na transação que fecha e publica o relatório do lote."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.readM04BatchLedgerEvidence\ttx.financialTitleLaunch\tfinancialTitleLaunch.findUnique.select.titles.select.yard\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Relê conta, título, baixa ou vínculo operacional do M04 pelo recorte da organização, na transação que fecha e publica o relatório do lote."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.readM04BatchLedgerEvidence\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Relê conta, título, baixa ou vínculo operacional do M04 pelo recorte da organização, na transação que fecha e publica o relatório do lote."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.readM04BatchLedgerEvidence\ttx.yard\tyard.findFirst\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Relê conta, título, baixa ou vínculo operacional do M04 pelo recorte da organização, na transação que fecha e publica o relatório do lote."
+    }
+  ]
+}

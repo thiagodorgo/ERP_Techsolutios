@@ -54,6 +54,7 @@ export type OnlinePaymentIdentity = Readonly<{
   providerSessionId?: string;
   reference: string;
   ledgerReference?: string;
+  directAttempt?: { id: string; environment: "test" | "live"; accountId: string };
   account: IntentAccount;
   method: string;
 }>;
@@ -64,6 +65,7 @@ export type OnlinePaymentInput = OnlinePaymentIdentity & Readonly<{
   tenantId: string;
   grossCents: number;
   captures: readonly Capture[];
+  vehicleReversals?: readonly import("./vehicle-margin-adjustment.service.js").VehicleMarginReversal[];
   providerAdjustmentPending?: boolean;
   adjustment?: import("./impound-payment.types.js").TrustedImpoundPayment;
   registeredAt?: Date;
@@ -138,6 +140,8 @@ export interface OnlinePaymentUnitStore {
   saveReceipt(receipt: OnlinePaymentReceipt, isNew: boolean): Promise<void>;
   readActNumber(receiptId: string): Promise<number>;
   incrementAct(receiptId: string, actNumber: number): Promise<void>;
+  recordVehicleReversal?(input: { tenantId: string; receiptId: string; request: import("./vehicle-margin-adjustment.service.js").VehicleMarginReversal; occurredAt: Date; postingMonth: string }): Promise<string>;
+  recordVehicleMargin?(input: { tenantId: string; intentId: string; receiptId: string; installment: number; appliedCents: number; postingMonth: string }): Promise<void>;
   saveIntent(intent: ImpoundPaymentIntent, originalProviderId: string): Promise<void>;
   appendTrail(trail: OnlinePaymentTrail): Promise<void>;
 }
@@ -327,6 +331,10 @@ export async function recordOnlineSettlementInUnit(
   input: Extract<Parameters<typeof postSettlementMoneyInUnit>[1], { origin: "online" }>,
 ) {
   const { result } = await postSettlementMoneyInUnit(unit, input);
+  await unit.onlinePayments.recordVehicleMargin?.({
+    tenantId: input.tenantId, intentId: input.paymentIntentId, receiptId: input.receiptId,
+    installment: input.actNumber, appliedCents: input.amountCents, postingMonth: input.competencia,
+  });
   await unit.onlinePayments.incrementAct(input.receiptId, input.actNumber);
   return result;
 }
@@ -467,7 +475,23 @@ async function applyUnderLocks(
     previous.pendingCode && (previous.refundedObservedCents || previous.disputeId))) {
     return { outcome: "pending_reconciliation", receiptId: previous.id };
   }
-  if (plan.replay && previous) return { outcome: "applied", kind: "replay", receiptId: previous.id };
+  if (plan.replay && previous) {
+    const disputeEvents = input.directAttempt && plan.reversal
+      ? input.vehicleReversals?.filter(request => request.kind === "dispute_open" || request.kind === "dispute_lost") : undefined;
+    if (disputeEvents?.length && plan.reversal) {
+      const rollback = await unit.onlineSavepoint();
+      try {
+        // Replay of the receipt can still carry the missing opening or proof for the margin book.
+        await recordDirectVehicleReversals(unit, input.tenantId, previous.id, disputeEvents, plan.reversal, read.events,
+          (occurredAt, postedOn) => (postedOn ?? deriveBusinessDate(occurredAt)).slice(0, 7));
+      } catch (error) {
+        if (!(error instanceof ReversalBlocked)) throw error;
+        await rollback();
+        return { outcome: "pending_reconciliation", receiptId: previous.id };
+      }
+    }
+    return { outcome: "applied", kind: "replay", receiptId: previous.id };
+  }
   if (!plan.reversal && previous && !previous.pendingCode && input.grossCents <= previous.grossCents) {
     return { outcome: "pending_reconciliation", receiptId: previous.id };
   }
@@ -793,6 +817,10 @@ async function applyAdjustmentInUnit(
     const refundedGrossCents = (input.adjustment?.refunds ?? []).reduce((sum, row) =>
       sum + (effectiveMovements.has(row.movementId) ? row.amountCents : 0), 0);
     if (refundedGrossCents !== reversal.observed) throw new ReversalBlocked("online_reversal_pending");
+    if (input.directAttempt && input.vehicleReversals?.length) {
+      await recordDirectVehicleReversals(unit, tenantId, receiptId, input.vehicleReversals, reversal,
+        confirmed?.events ?? [], occurredAt => resolve(occurredAt).competencia);
+    }
     receipt = { ...receipt, pendingCode: null, refundedGrossCents,
       ...(reversal.result ? { disputeResult: reversal.result } : {}) };
   } catch (error) {
@@ -808,6 +836,32 @@ async function applyAdjustmentInUnit(
   }
   await saveAdjustment(unit, read, receipt, registeredAt, unlinked, reapplied);
   return { outcome: "applied", kind: "held", receiptId };
+}
+
+async function recordDirectVehicleReversals(
+  unit: SettlementUnitContext, tenantId: string, receiptId: string,
+  requests: NonNullable<OnlinePaymentInput["vehicleReversals"]>, reversal: ReversalPlan,
+  events: readonly OnlinePaymentMoneyEvent[], postingMonth: (occurredAt: Date, postedOn?: string) => string,
+) {
+  const record = unit.onlinePayments.recordVehicleReversal?.bind(unit.onlinePayments);
+  if (!record) throw new ReversalBlocked("vehicle_margin_adjustment_unavailable");
+  for (const request of requests) {
+    const fact = "movementId" in request
+      ? events.find((event): event is Exclude<OnlinePaymentMoneyEvent, { state: "observed" }> =>
+        event.providerMovementId === request.movementId && event.state !== "observed")
+      : undefined;
+    if ("movementId" in request && (!fact || fact.kind === "capture" || fact.kind === "dispute_credit" ||
+        request.returnedServiceCents !== fact.serviceCents)) throw new ReversalBlocked("vehicle_margin_movement_unconfirmed");
+    const occurredAt = fact?.occurredAt ?? reversal.disputedAt;
+    if (!occurredAt || ("disputeId" in request && request.disputeId !== reversal.disputeId) ||
+        (request.kind === "dispute_won" && reversal.result !== "won") ||
+        (request.kind === "dispute_lost" && reversal.result !== "lost")) {
+      throw new ReversalBlocked("vehicle_margin_dispute_unconfirmed");
+    }
+    const status = await record({ tenantId, receiptId, request, occurredAt,
+      postingMonth: postingMonth(occurredAt, fact?.state === "posted" ? fact.postingDate : undefined) });
+    if (status === "review") throw new ReversalBlocked("vehicle_margin_adjustment_divergent");
+  }
 }
 
 function matchDisputeCredit(credit: OnlinePaymentMoneyEvent, events: readonly OnlinePaymentMoneyEvent[]) {

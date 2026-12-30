@@ -28,7 +28,10 @@ export type AccountPreferences = {
   readonly pageSize?: PageSize;
   readonly textSize?: TextSize;
   readonly listDensity?: ListDensity;
+  /** O servidor só devolve pátio que a pessoa ainda alcança. */
+  readonly defaultYard?: string;
   readonly mutedNotifications?: readonly string[];
+  readonly listColumns?: Readonly<Record<string, readonly string[]>>;
 };
 
 export type PageSize = 20 | 50 | 100;
@@ -42,7 +45,10 @@ export type AccountPreferencesPatch = {
   readonly pageSize?: PageSize;
   readonly textSize?: TextSize | null;
   readonly listDensity?: ListDensity | null;
+  /** `null`: as listas voltam a abrir com todos os pátios da pessoa. */
+  readonly defaultYard?: string | null;
   readonly mutedNotifications?: readonly string[] | null;
+  readonly listColumns?: Readonly<Record<string, readonly string[]>> | null;
 };
 
 /** O telefone vem do cadastro de profissional; quem não tem recebe `null`. */
@@ -144,15 +150,15 @@ export async function revokeOtherAccountSessions(context: AccountContext): Promi
 
 // Ativação do segundo fator: senha ou código errados voltam como 401 e não podem ser repetidos sozinhos (cada repetição
 // contaria para o bloqueio). A leitura antes renova a sessão vencida; o pedido usa o token guardado, o mais novo.
-export async function startSecondFactor(context: AccountContext, currentPassword: string): Promise<{ readonly secret: string }> {
+export async function startSecondFactor(context: AccountContext, currentPassword: string): Promise<{ readonly secret: string; readonly otpauthUri?: string }> {
   await getAccountSecurity(context);
-  const data = await apiData<{ secret: string }>("/auth/mfa/enroll", {
+  const data = await apiData<{ secret: string; otpauth_uri?: string }>("/auth/mfa/enroll", {
     tenantId: context.tenantId,
     method: "POST",
     body: { currentPassword },
     retryOnUnauthorized: false,
   });
-  return { secret: data.secret };
+  return { secret: data.secret, otpauthUri: data.otpauth_uri };
 }
 
 export async function confirmSecondFactor(context: AccountContext, code: string): Promise<readonly string[]> {

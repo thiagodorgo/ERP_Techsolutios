@@ -496,7 +496,7 @@ for (const screen of [null, PROCESS_LIST_SCREEN, PROCESS_DETAIL_SCREEN]) {
         assert.ok(calls.some((call) => call.path === `/impound-processes/${PID}/events`));
       } else {
         assert.deepEqual(calls.filter((call) => call.path.startsWith(`/impound-processes/${PID}`)), []);
-        says(m, "Acesso não permitido.");
+        says(m, "Acesso não permitido");
       }
     } finally { await m.unmount(); }
   });

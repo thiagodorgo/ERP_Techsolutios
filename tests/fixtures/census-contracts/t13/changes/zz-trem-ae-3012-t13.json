@@ -1,0 +1,524 @@
+{
+  "schemaVersion": 1,
+  "id": "zz-trem-ae-3012-t13",
+  "reason": "Acessos autorizados dos vagões do trem AE de 30/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-queue.repository.ts\tPrismaAuthorityRemovalQueueRepository.findInTx\ttx\tRAW-SQL($executeRaw)\tauthority_removal_requests\tPARAMETRO(tx)\t×1",
+      "reason": "Fila de pedidos da autoridade: lê e limpa o aviso pela organização do ator e pelo alcance por pátio, sob withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-queue.repository.ts\tPrismaAuthorityRemovalQueueRepository.findInTx\ttx\tRAW-SQL($queryRaw)\tauthority_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "Fila de pedidos da autoridade: lê e limpa o aviso pela organização do ator e pelo alcance por pátio, sob withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-queue.repository.ts\tPrismaAuthorityRemovalQueueRepository.findInTx\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×2",
+      "reason": "Fila de pedidos da autoridade: lê e limpa o aviso pela organização do ator e pelo alcance por pátio, sob withTenantRls."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/expense-management/expense-management-prisma.repository.ts\t-.routeExpenseDestination\ttx.vehicle\tvehicle.findFirst\tvehicles\tPARAMETRO(tx)\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/expense-management/expense-management-prisma.repository.ts\t-.routeExpenseDestination\ttx.vehicle\tvehicle.findFirst\tvehicles\tPARAMETRO(tx)\t×2",
+      "reason": "Destino da despesa do relatório: frota ou financeiro, lido e gravado pela organização do relatório na mesma transação do sync."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/cte-profile.repository.ts\t-.resolveCurrentCteIssuerInTx\ttx\tRAW-SQL($queryRaw)\ttenant_fiscal_settings\tPARAMETRO(tx)\t×1",
+      "reason": "CT-e: emitente, perfil e rota lidos pela organização na transação do rascunho."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-sequence.repository.ts\t-.initializeCteSequenceInTx\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "Numeração do CT-e: iniciada e auditada pela organização, emitente e série na mesma transação."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-sequence.repository.ts\t-.initializeCteSequenceInTx\ttx.fiscalSequence\tfiscalSequence.createMany\tfiscal_sequences\tPARAMETRO(tx)\t×1",
+      "reason": "Numeração do CT-e: iniciada e auditada pela organização, emitente e série na mesma transação."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-sequence.repository.ts\t-.initializeCteSequenceInTx\ttx.fiscalSequence\tfiscalSequence.findUniqueOrThrow\tfiscal_sequences\tPARAMETRO(tx)\t×1",
+      "reason": "Numeração do CT-e: iniciada e auditada pela organização, emitente e série na mesma transação."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/impound-payment-prisma.repository.ts\t-.prismaExpiryScope\ttx\tRAW-SQL($executeRaw)\tvehicle_direct_charge_attempts\tPARAMETRO(tx)\t×1",
+      "reason": "Expiração da guia: fecha só a cobrança não enviada da mesma organização e guia, na transação da expiração."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/impound-payment-prisma.repository.ts\t-.prismaExpiryScope\ttx\tRAW-SQL($executeRaw)\tvehicle_direct_charge_outbox\tPARAMETRO(tx)\t×1",
+      "reason": "Expiração da guia: fecha só a cobrança não enviada da mesma organização e guia, na transação da expiração."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/impound-payment-prisma.repository.ts\t-.prismaExpiryScope\ttx\tRAW-SQL($queryRaw)\tvehicle_direct_charge_attempts\tPARAMETRO(tx)\t×1",
+      "reason": "Expiração da guia: fecha só a cobrança não enviada da mesma organização e guia, na transação da expiração."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/impound-payment-prisma.repository.ts\t-.prismaExpiryScope\ttx\tRAW-SQL($queryRaw)\tvehicle_direct_charge_outbox\tPARAMETRO(tx)\t×1",
+      "reason": "Expiração da guia: fecha só a cobrança não enviada da mesma organização e guia, na transação da expiração."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-connect-notice.prisma.ts\t-.insertNotice\ttx\tRAW-SQL($executeRaw)\tvehicle_connect_notice_inbox\tPARAMETRO(tx)\t×1",
+      "reason": "Conta e aviso do provedor: gravados e lidos pela organização, sob withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-connect-notice.prisma.ts\t-.recordVehicleMarginFeeEvidence\ttx\tRAW-SQL($executeRaw)\tvehicle_margin_fee_evidence\tPARAMETRO(tx)\t×1",
+      "reason": "Conta e aviso do provedor: gravados e lidos pela organização, sob withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-connect-notice.prisma.ts\t-.recordVehicleMarginFeeEvidence\ttx\tRAW-SQL($queryRaw)\tvehicle_margin_fee_evidence\tPARAMETRO(tx)\t×1",
+      "reason": "Conta e aviso do provedor: gravados e lidos pela organização, sob withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-connect.prisma.ts\t-.readVersion\ttx\tRAW-SQL($queryRaw)\tvehicle_connect_binding_versions\tPARAMETRO(tx)\t×1",
+      "reason": "Conta e aviso do provedor: gravados e lidos pela organização, sob withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-direct-charge.prisma.ts\t-.findAttemptForDispatch\ttx\tRAW-SQL($queryRaw)\tvehicle_connect_binding_versions\tPARAMETRO(tx)\t×1",
+      "reason": "Cobrança direta: guia, tentativa e saída travadas pela organização na mesma transação da reserva."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-direct-charge.prisma.ts\t-.findAttemptForDispatch\ttx\tRAW-SQL($queryRaw)\tvehicle_direct_charge_attempts\tPARAMETRO(tx)\t×1",
+      "reason": "Cobrança direta: guia, tentativa e saída travadas pela organização na mesma transação da reserva."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-direct-charge.prisma.ts\t-.findAttemptForDispatch\ttx\tRAW-SQL($queryRaw)\tvehicle_direct_charge_outbox\tPARAMETRO(tx)\t×1",
+      "reason": "Cobrança direta: guia, tentativa e saída travadas pela organização na mesma transação da reserva."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-direct-charge.prisma.ts\t-.reserveVehicleDirectChargeInTx\ttx\tRAW-SQL($executeRaw)\tvehicle_direct_charge_attempts\tPARAMETRO(tx)\t×1",
+      "reason": "Cobrança direta: guia, tentativa e saída travadas pela organização na mesma transação da reserva."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-direct-charge.prisma.ts\t-.reserveVehicleDirectChargeInTx\ttx\tRAW-SQL($executeRaw)\tvehicle_direct_charge_outbox\tPARAMETRO(tx)\t×1",
+      "reason": "Cobrança direta: guia, tentativa e saída travadas pela organização na mesma transação da reserva."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-direct-charge.prisma.ts\t-.reserveVehicleDirectChargeInTx\ttx\tRAW-SQL($queryRaw)\timpound_payment_intents\tPARAMETRO(tx)\t×2",
+      "reason": "Cobrança direta: guia, tentativa e saída travadas pela organização na mesma transação da reserva."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-direct-charge.prisma.ts\t-.reserveVehicleDirectChargeInTx\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Cobrança direta: guia, tentativa e saída travadas pela organização na mesma transação da reserva."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-direct-charge.prisma.ts\t-.reserveVehicleDirectChargeInTx\ttx\tRAW-SQL($queryRaw)\tvehicle_direct_charge_attempts\tPARAMETRO(tx)\t×2",
+      "reason": "Cobrança direta: guia, tentativa e saída travadas pela organização na mesma transação da reserva."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-direct-charge.prisma.ts\t-.reserveVehicleDirectChargeInTx\ttx\tRAW-SQL($queryRaw)\tvehicle_direct_charge_outbox\tPARAMETRO(tx)\t×2",
+      "reason": "Cobrança direta: guia, tentativa e saída travadas pela organização na mesma transação da reserva."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-direct-charge.prisma.ts\t-.reserveVehicleDirectChargeInTx\ttx.impoundPaymentIntent\timpoundPaymentIntent.findFirst\timpound_payment_intents\tPARAMETRO(tx)\t×1",
+      "reason": "Cobrança direta: guia, tentativa e saída travadas pela organização na mesma transação da reserva."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-direct-charge.prisma.ts\t-.reserveVehicleDirectChargeInTx\ttx.impoundPaymentIntent\timpoundPaymentIntent.findFirst.select.process\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Cobrança direta: guia, tentativa e saída travadas pela organização na mesma transação da reserva."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-direct-charge.prisma.ts\t-.reserveVehicleDirectChargeInTx\ttx.impoundPaymentLedger\timpoundPaymentLedger.findFirst\timpound_payment_ledgers\tPARAMETRO(tx)\t×1",
+      "reason": "Cobrança direta: guia, tentativa e saída travadas pela organização na mesma transação da reserva."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-direct-charge.prisma.ts\t-.reserveVehicleDirectChargeInTx\ttx.platformPayoutShareRate\tplatformPayoutShareRate.findFirst\tplatform_payout_share_rates\tPARAMETRO(tx)\t×1",
+      "reason": "Cobrança direta: guia, tentativa e saída travadas pela organização na mesma transação da reserva."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-adjustment.prisma.ts\t-.completeDisputeReturn\ttx\tRAW-SQL($executeRaw)\tvehicle_margin_return_requests\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-adjustment.prisma.ts\t-.completeDisputeReturn\ttx\tRAW-SQL($queryRaw)\tvehicle_margin_return_requests\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-adjustment.prisma.ts\t-.insertDisputeReturn\ttx\tRAW-SQL($executeRaw)\tvehicle_margin_return_requests\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-adjustment.prisma.ts\t-.reconcileLegacyDisputeReturn\ttx\tRAW-SQL($queryRaw)\timpound_payment_money_events\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-adjustment.prisma.ts\t-.reconcileLegacyDisputeReturn\ttx\tRAW-SQL($queryRaw)\timpound_payment_receipts\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-adjustment.prisma.ts\t-.reconcileLegacyDisputeReturn\ttx\tRAW-SQL($queryRaw)\tvehicle_margin_ledger_entries\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-adjustment.prisma.ts\t-.recordVehicleMarginReversalInTx\ttx\tRAW-SQL($executeRaw)\tvehicle_margin_dispute_events\tPARAMETRO(tx)\t×3",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-adjustment.prisma.ts\t-.recordVehicleMarginReversalInTx\ttx\tRAW-SQL($executeRaw)\tvehicle_margin_ledger_entries\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-adjustment.prisma.ts\t-.recordVehicleMarginReversalInTx\ttx\tRAW-SQL($executeRaw)\tvehicle_margin_return_requests\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-adjustment.prisma.ts\t-.recordVehicleMarginReversalInTx\ttx\tRAW-SQL($queryRaw)\timpound_payment_receipts\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-adjustment.prisma.ts\t-.recordVehicleMarginReversalInTx\ttx\tRAW-SQL($queryRaw)\tvehicle_direct_charge_attempts\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-adjustment.prisma.ts\t-.recordVehicleMarginReversalInTx\ttx\tRAW-SQL($queryRaw)\tvehicle_direct_charge_outbox\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-adjustment.prisma.ts\t-.recordVehicleMarginReversalInTx\ttx\tRAW-SQL($queryRaw)\tvehicle_margin_dispute_events\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-adjustment.prisma.ts\t-.recordVehicleMarginReversalInTx\ttx\tRAW-SQL($queryRaw)\tvehicle_margin_ledger_entries\tPARAMETRO(tx)\t×4",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-ledger.prisma.ts\t-.recordVehicleMarginInTx\ttx\tRAW-SQL($executeRaw)\tvehicle_margin_ledger_entries\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-ledger.prisma.ts\t-.recordVehicleMarginInTx\ttx\tRAW-SQL($queryRaw)\timpound_payment_receipts\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-ledger.prisma.ts\t-.recordVehicleMarginInTx\ttx\tRAW-SQL($queryRaw)\tvehicle_direct_charge_attempts\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-ledger.prisma.ts\t-.recordVehicleMarginInTx\ttx\tRAW-SQL($queryRaw)\tvehicle_direct_charge_outbox\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-ledger.prisma.ts\t-.recordVehicleMarginInTx\ttx\tRAW-SQL($queryRaw)\tvehicle_margin_ledger_entries\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-report.prisma.ts\t-.readDirectRows\ttx\tRAW-SQL($queryRaw)\tvehicle_direct_charge_attempts\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-report.prisma.ts\t-.readDirectRows\ttx\tRAW-SQL($queryRaw)\tvehicle_margin_dispute_events\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-report.prisma.ts\t-.readDirectRows\ttx\tRAW-SQL($queryRaw)\tvehicle_margin_fee_evidence\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-report.prisma.ts\t-.readDirectRows\ttx\tRAW-SQL($queryRaw)\tvehicle_margin_ledger_entries\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/vehicle-margin-report.prisma.ts\t-.readDirectRows\ttx\tRAW-SQL($queryRaw)\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Livro da margem: ato, ajuste, disputa e evidência gravados pela organização na transação da baixa ou do relatório."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.document-prisma.repository.ts\t-.prismaTransactionForwarders\texecutor.processDocumentPrint\tprocessDocumentPrint.findFirst.include.versioned_document\timpound_process_documents\tOUTRO(executor.processDocumentPrint)\t×1",
+      "reason": "Processo, documento e apresentação lidos sobre a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\tPrismaLegacyImportRepository.readM04BatchLedgerEvidence\ttx.financialEntry\tfinancialEntry.findMany\tfinancial_entries\tPARAMETRO(tx)\t×1",
+      "reason": "Conferência da carga: relê o razão pela organização da carga (whereTenant) na transação da reconciliação."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/purchase-orders/purchase-order-prisma.repository.ts\tPrismaPurchaseOrderStore.receiveInTransaction\ttx\tRAW-SQL($queryRaw)\tpurchase_orders\tPARAMETRO(tx)\t×1",
+      "reason": "Recebimento de compra: pedido, aprovação, recibo, estoque e título pela organização na transação aberta com withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/purchase-orders/purchase-order-prisma.repository.ts\tPrismaPurchaseOrderStore.receiveInTransaction\ttx.financialTitle\tfinancialTitle.findFirst\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "Recebimento de compra: pedido, aprovação, recibo, estoque e título pela organização na transação aberta com withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/purchase-orders/purchase-order-prisma.repository.ts\tPrismaPurchaseOrderStore.receiveInTransaction\ttx.operationalApproval\toperationalApproval.findFirst\toperational_approvals\tPARAMETRO(tx)\t×1",
+      "reason": "Recebimento de compra: pedido, aprovação, recibo, estoque e título pela organização na transação aberta com withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/purchase-orders/purchase-order-prisma.repository.ts\tPrismaPurchaseOrderStore.receiveInTransaction\ttx.purchaseOrder\tpurchaseOrder.updateMany\tpurchase_orders\tPARAMETRO(tx)\t×1",
+      "reason": "Recebimento de compra: pedido, aprovação, recibo, estoque e título pela organização na transação aberta com withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/purchase-orders/purchase-order-prisma.repository.ts\tPrismaPurchaseOrderStore.receiveInTransaction\ttx.purchaseOrderItem\tpurchaseOrderItem.findMany\tpurchase_order_items\tPARAMETRO(tx)\t×1",
+      "reason": "Recebimento de compra: pedido, aprovação, recibo, estoque e título pela organização na transação aberta com withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/purchase-orders/purchase-order-prisma.repository.ts\tPrismaPurchaseOrderStore.receiveInTransaction\ttx.purchaseOrderReceipt\tpurchaseOrderReceipt.create\tpurchase_order_receipts\tPARAMETRO(tx)\t×1",
+      "reason": "Recebimento de compra: pedido, aprovação, recibo, estoque e título pela organização na transação aberta com withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/purchase-orders/purchase-order-prisma.repository.ts\tPrismaPurchaseOrderStore.receiveInTransaction\ttx.purchaseOrderReceipt\tpurchaseOrderReceipt.create.data.items\tpurchase_order_receipt_items\tPARAMETRO(tx)\t×1",
+      "reason": "Recebimento de compra: pedido, aprovação, recibo, estoque e título pela organização na transação aberta com withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/purchase-orders/purchase-order-prisma.repository.ts\tPrismaPurchaseOrderStore.receiveInTransaction\ttx.purchaseOrderReceipt\tpurchaseOrderReceipt.create.include.items\tpurchase_order_receipt_items\tPARAMETRO(tx)\t×1",
+      "reason": "Recebimento de compra: pedido, aprovação, recibo, estoque e título pela organização na transação aberta com withTenantRls."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/charging/charge-locked-reader.ts\tnew PrismaChargeRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/charging/charge-locked-reader.ts\tnew PrismaChargeRepository(tx)\tPARAMETRO(tx)\t×2",
+      "reason": "Leitor de cobrança sobre a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/charging/charge-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/charging/charge-locked-reader.ts:new PrismaChargeRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "Leitor de cobrança sobre a transação já presa à organização pelo chamador.",
+      "reabre": "trem-z-2812-t13"
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/charging/charge-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/charging/charge.accrual.service.ts:new PrismaChargeRepository(client) PARAMETRO(client))\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/checklists/checklist-prisma.repository.ts\tnew PrismaChecklistApplicabilityRepository(this.clientasunknownasPrismaTypes.Transa)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Aplicabilidade do checklist lida sobre a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/checklists/checklist-prisma.repository.ts\tnew PrismaChecklistApplicabilityRepository(this.clientasunknownasPrismaTypes.Transa)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/expense-management/expense-management-prisma.repository.ts\tnew PrismaFuelLogRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/expense-management/expense-management-prisma.repository.ts\tnew PrismaFuelLogRepository(tx)\tPARAMETRO(tx)\t×2",
+      "reason": "Destino da despesa do relatório: frota ou financeiro, lido e gravado pela organização do relatório na mesma transação do sync."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/expense-management/expense-management-prisma.repository.ts\tnew PrismaMaintenanceOrderRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Destino da despesa do relatório: frota ou financeiro, lido e gravado pela organização do relatório na mesma transação do sync."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/financial-titles/financial-title-prisma.repository.ts\tnew PrismaFinancialTitleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Título financeiro gravado sobre a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/fiscal/cte-transport-route.repository.ts\tnew PrismaCteTransportRouteRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "CT-e: emitente, perfil e rota lidos pela organização na transação do rascunho."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor)))\t×1",
+      "reason": "Processo, documento e apresentação lidos sobre a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx)))\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaVehicleIdentityRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor)))\t×2",
+      "reason": "Processo, documento e apresentação lidos sobre a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaVehicleIdentityRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx)))\t×2",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor)))\t×1",
+      "reason": "Processo, documento e apresentação lidos sobre a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx)))\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaBranchRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaImpoundDocumentRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Processo, documento e apresentação lidos sobre a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaChecklistRepository(executor)\tPARAMETRO(executor)\t×2",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaChecklistRepository(executor)\tPARAMETRO(executor)\t×3",
+      "reason": "Processo, documento e apresentação lidos sobre a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(executor)\tPARAMETRO(executor)\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(executor)\tPARAMETRO(executor)\t×2",
+      "reason": "Processo, documento e apresentação lidos sobre a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaImpoundRepository(executor)\tPARAMETRO(executor)\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaImpoundRepository(executor)\tPARAMETRO(executor)\t×2",
+      "reason": "Processo, documento e apresentação lidos sobre a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.presentation-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×3",
+      "reason": "Processo, documento e apresentação lidos sobre a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound.presentation-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×3",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/purchase-orders/purchase-order-prisma.repository.ts\tnew PrismaInventoryRepository(effectClient)\tPARAMETRO(tx)\t×1",
+      "reason": "Recebimento de compra: pedido, aprovação, recibo, estoque e título pela organização na transação aberta com withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaChecklistRepository(this.clientasunknownasConstructorParamet)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Liberação lida sobre a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaChecklistRepository(this.clientasunknownasConstructorParamet)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×2",
+      "reason": "Liberação lida sobre a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×2",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaPresentationRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×2",
+      "reason": "Liberação lida sobre a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaPresentationRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×2",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaProcessPartyRoleRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Liberação lida sobre a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaProcessPartyRoleRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Liberação lida sobre a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew YardTransferReader(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×3",
+      "reason": "Liberação lida sobre a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew YardTransferReader(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×3",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    }
+  ]
+}

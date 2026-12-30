@@ -7,7 +7,7 @@ import test, { after } from "node:test";
 
 import { closeServer, getBaseUrl } from "./helpers/auth-identity-fixture.js";
 import {
-  desmontarMundoTriagem, linha, montarMundoTriagem, noConsole, novaCredencial, novaPlaca, type MundoTriagem,
+  juntarRevisados, desmontarMundoTriagem, linha, montarMundoTriagem, novaCredencial, novaPlaca, type MundoTriagem,
 } from "./helpers/triagem-mundo.js";
 const databaseUrl = process.env.DATABASE_URL;
 const SECRET = "segredo-sintetico-do-upload";
@@ -121,7 +121,7 @@ if (!databaseUrl) {
   }
 
   async function merge(m: MundoTriagem, from: string, to: string) {
-    const result = await noConsole(m, m.gestor, "POST", `/${from}/merge`, { targetCallId: to });
+    const result = await juntarRevisados(m, m.gestor, from, to);
     assert.equal(result.status, 200, JSON.stringify(result.body));
   }
 

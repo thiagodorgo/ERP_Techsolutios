@@ -159,8 +159,9 @@ async function exerciseAtomicUnit(t: TestContext, table: "financeiras" | "histor
   assert.deepEqual(await snapshot(), before);
 
   const runner = new LegacyImportBatchRunner(repository);
-  const done = await runner.run(resume);
-  assert.equal(done.state, "done");
+  await assert.rejects(runner.run(resume), /legacy_import_blocking_issues_open/);
+  const done = await admin.legacyImportBatch.findFirstOrThrow({ where: { tenant_id: tenantId, id: resume.existingBatchId } });
+  assert.equal(done.state, "failed");
   assert.equal(done.rows_read, 2n);
   assert.equal(m04CheckpointOf(done.checkpoint)?.nextUnitIndex, 1);
   const confirmed = await snapshot();
@@ -169,6 +170,6 @@ async function exerciseAtomicUnit(t: TestContext, table: "financeiras" | "histor
   assert.deepEqual(target.map(({ source_key, target_id }) => [source_key, target_id]), [["001", confirmed[1][0]?.id]]);
   assert.deepEqual(confirmed[3].map(({ reason }) => reason), ["m04_par_incompleto"]);
   assert.equal(confirmed[4].length, 2);
-  await runner.run(resume);
+  await assert.rejects(runner.run(resume), /legacy_import_blocking_issues_open/);
   assert.deepEqual(await snapshot(), confirmed);
 }

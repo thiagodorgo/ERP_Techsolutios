@@ -3,12 +3,9 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { Modal } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
-import { useScreenAppearance } from "../../appearance";
 import type { CashFlowPoint } from "../dashboard/financial-summary.types";
 import { useFinancialSummary } from "../dashboard/useFinancialSummary";
-import { FechamentoViewA } from "./components/FechamentoViewA";
 import { FechamentoViewB } from "./components/FechamentoViewB";
-import { FechamentoViewC } from "./components/FechamentoViewC";
 import type { FechamentoViewModel, PeriodFilter } from "./components/fechamento.shared";
 import { PeriodCloseConfirm } from "./components/PeriodCloseConfirm";
 import { periodActionsFor, type PermissionSet } from "./period-actions";
@@ -19,10 +16,10 @@ import { usePeriodActions } from "./usePeriodActions";
 import { usePeriodDetails, usePeriods } from "./usePeriods";
 
 // B-SAN3-24 (24b) — a tela de Fechamento do mês em `/finance/fechamento` (referência aprovada
-// `screen-refs/fechamento-periodo-3opcoes.reference.html`). CONTÊINER das 3 aparências (`useScreenAppearance("fechamento")`),
+// `screen-refs/fechamento-periodo-3opcoes.reference.html`). CONTÊINER do desenho único (B-CONFIGURACOES-USUARIO, F7: `FechamentoViewB`),
 // no molde da tela-modelo `FinanceiroPage`: lê as competências e o detalhe de cada uma (checklist ao vivo), e entrega dados
-// e ações a uma view PURA. Fechar e reabrir passam pela MESMA confirmação de 2 passos (`PeriodCloseConfirm`) nas 3
-// aparências. Depois de toda escrita a tela relê a lista e a competência. Estados §7: carregando, vazio (nenhum mês
+// e ações a uma view PURA. Fechar e reabrir passam pela MESMA confirmação de 2 passos (`PeriodCloseConfirm`).
+// Depois de toda escrita a tela relê a lista e a competência. Estados §7: carregando, vazio (nenhum mês
 // fechado), erro, acesso não permitido (rota guardada por `financial_period:read`; 403 do servidor) e desatualizado.
 
 /**
@@ -39,7 +36,6 @@ function FechamentoViewBLive({ model, enabled }: { readonly model: FechamentoVie
 
 export function FechamentoPage() {
   const { can } = usePermissions();
-  const { appearance } = useScreenAppearance("fechamento");
   const perms: PermissionSet = useMemo(() => ({ has: (permission: string) => can(permission) }), [can]);
   const canRead = can("financial_period:read");
   const periods = usePeriods({ enabled: canRead });
@@ -50,9 +46,9 @@ export function FechamentoPage() {
   const monthToClose = previousRow && previousRow.status !== "closed" ? previous : currentKey;
   const wanted = useMemo(() => {
     const keys = new Set<string>([monthToClose]);
-    if (appearance === "B") for (const row of rows.filter((item) => item.status === "closed" || item.status === "reopened").slice(0, 12)) keys.add(row.period);
+    for (const row of rows.filter((item) => item.status === "closed" || item.status === "reopened").slice(0, 12)) keys.add(row.period);
     return [...keys];
-  }, [appearance, monthToClose, rows]);
+  }, [monthToClose, rows]);
   const details = usePeriodDetails(wanted, { enabled: canRead });
 
   const [filter, setFilter] = useState<PeriodFilter>("all");
@@ -131,7 +127,7 @@ export function FechamentoPage() {
   const confirmDetail = confirm ? (details.details[confirm.period]?.detail ?? null) : null;
   return (
     <>
-      {appearance === "B" ? <FechamentoViewBLive model={model} enabled={canRead} /> : appearance === "C" ? <FechamentoViewC {...model} /> : <FechamentoViewA {...model} />}
+      <FechamentoViewBLive model={model} enabled={canRead} />
       {confirm ? (
         <Modal title={confirm.action === "close" ? `Fechar ${periodName(confirm.period).toLocaleLowerCase("pt-BR")}` : `Reabrir ${periodName(confirm.period).toLocaleLowerCase("pt-BR")}`} open onClose={() => setConfirm(null)}>
           {confirmDetail ? (

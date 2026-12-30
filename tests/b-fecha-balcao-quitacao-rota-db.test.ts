@@ -89,6 +89,9 @@ if (!connectionString) {
     const enteredAt = new Date(frozenAt.getTime() - 49 * HOUR);
     const process = await h.admin.impoundProcess.create({
       data: {
+        owner_name: "Pessoa proprietária",
+        vehicle_model: "Modelo sintético",
+        vehicle_color: "Prata",
         tenant_id: org.tenantId, profile_id: org.profileId, yard_id: yardId, origin_authority: "Autoridade sintética",
         vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`, status, entered_at: enteredAt, frozen_at: frozenAt,
         regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10, regime_auction_eligible_day: 60,
@@ -272,6 +275,34 @@ if (!connectionString) {
     await h.admin.$queryRawUnsafe("SELECT id FROM impound_processes WHERE id = $1::uuid FOR UPDATE NOWAIT", process.id);
   });
 
+  test("T-BALCAO-MEIO-DB: o CHECK admite o novo meio apenas no balcao", async () => {
+    const { h } = await world();
+    await h.admin.$transaction(async tx => {
+      await tx.$executeRaw`
+        CREATE TEMP TABLE expected_counter_method (
+          payment_method text NOT NULL,
+          origin text NOT NULL,
+          CONSTRAINT expected_method CHECK (
+            payment_method IN ('cash', 'pix', 'boleto', 'card', 'transfer')
+            OR (payment_method = 'counter_received' AND origin = 'counter')
+          )
+        ) ON COMMIT DROP
+      `;
+      const rules = await tx.$queryRaw<Array<{ conname: string; convalidated: boolean; definition: string }>>`
+        SELECT conname, convalidated, pg_get_constraintdef(oid) AS definition
+        FROM pg_constraint
+        WHERE (conrelid = 'impound_manual_settlements'::regclass AND conname = 'impound_manual_settlements_method_chk')
+           OR (conrelid = 'pg_temp.expected_counter_method'::regclass AND conname = 'expected_method')
+        ORDER BY conname
+      `;
+      assert.deepEqual(rules.map(rule => [rule.conname, rule.convalidated]), [
+        ["expected_method", true],
+        ["impound_manual_settlements_method_chk", true],
+      ]);
+      assert.equal(rules[1]!.definition, rules[0]!.definition);
+    });
+  });
+
   test("previa rota: o valor mostrado e aceito pelo ato, no total, com parte paga e no acerto de valor zero", async () => {
     const { h, a } = await world();
     const who = await person(a, "legacy_release_operator", a.yardX);
@@ -283,12 +314,26 @@ if (!connectionString) {
     // Total, com uma diária além do devido: a guia soma 350, o ato cobra 300 e estorna a que sobra.
     const total = await seedProcess(a, { dailies: 3 });
     assert.deepEqual(refusal(await pay(total.id, { amount: "350.00" })), [409, "amount_mismatch"], "o saldo da guia é recusado");
-    const paid = await pay(total.id);
+    const { createVehicleMarginReportRepository } = await import("../src/modules/impound-payments/vehicle-margin-report.prisma.js");
+    const report = createVehicleMarginReportRepository(h.role.client);
+    const before = await report.read(a.tenantId, { yardId: a.yardX });
+    const paid = await pay(total.id, { payment_method: "counter_received" });
     assert.equal(paid.status, 200, JSON.stringify(paid.body));
     assert.deepEqual([paid.body.data.settlement.amount, paid.body.data.estornoCount, paid.body.data.replayed], ["300.00", 1, false]);
+    assert.equal(paid.body.data.settlement.paymentMethod, "counter_received");
+    const manual = await h.admin.impoundManualSettlement.findUniqueOrThrow({
+      where: { id: paid.body.data.settlement.id },
+    });
+    assert.deepEqual([manual.origin, manual.payment_method, manual.amount.toFixed(2)], [
+      "counter", "counter_received", "300.00",
+    ]);
+    const after = await report.read(a.tenantId, { yardId: a.yardX });
+    assert.equal(after.totalCount - before.totalCount, 1);
+    assert.equal(after.totalReceivedCents - before.totalReceivedCents, 30_000);
+    assert.ok(after.rows.every(row => row.charged === false));
     const [entry] = await h.admin.$queryRawUnsafe<Array<Record<string, string>>>(
-      `SELECT amount::numeric(12,2)::text AS amount, account_id::text AS account, created_by::text AS who FROM financial_entries WHERE id = $1::uuid`, paid.body.data.settlement.entryId);
-    assert.deepEqual(entry, { amount: "300.00", account: a.accountId, who: who.userId });
+      `SELECT amount::numeric(12,2)::text AS amount, account_id::text AS account, created_by::text AS who, payment_method AS method FROM financial_entries WHERE id = $1::uuid`, paid.body.data.settlement.entryId);
+    assert.deepEqual(entry, { amount: "300.00", account: a.accountId, who: who.userId, method: "counter_received" });
     const done = (await preview(who, total.id)).body.data;
     assert.deepEqual([done.kind, done.amount, done.chargeCount, done.reversedDailyCount], ["nothing_due", "0.00", 0, 0]);
 

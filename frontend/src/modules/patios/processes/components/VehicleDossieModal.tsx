@@ -1,3 +1,4 @@
+import { EntryInspectionPrintAction } from "./documents/EntryInspectionPrintAction";
 import { Printer } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -7,6 +8,7 @@ import { Link } from "react-router-dom";
 import { PrintHoldBanner, type PrintReading } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, EmptyState, Modal, Skeleton, Tabs } from "../../../../components/ui";
 import { VehicleDrawingProvider, vehicleDrawingType } from "../../../../components/vehicle-drawing";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { ApiError } from "../../../../services/api/client";
@@ -25,6 +27,7 @@ import { canReadLegacyPayouts, LEGACY_PAYOUT_PERMISSIONS } from "../../../legacy
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
 import { NotificationsDossierSection } from "../../notifications/components/NotificationDispatchPanel";
+import { canReadProcessDossie } from "../dossie-access";
 import { deriveActiveHold, deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
 import { correctInspection } from "../processes.service";
 import type {
@@ -51,17 +54,17 @@ import { ChecklistReopenDialog, isAwaitingCorrection, VistoriasCorrecoesPanel } 
 import { ChecklistRunsPanel } from "./ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "./CustodyHistoryPanel";
 import { DossiePrintDocument } from "./DossiePrintDocument";
-import { EvaluationSheet } from "./EvaluationSheet";
+import { EVALUATION_PERMISSION, EvaluationSheet } from "./EvaluationSheet";
 import { buildInspectionVersionChain, InspectionCorrectionDialog, InspectionSection, type CorrectionSubmitResult } from "./InspectionSection";
 import { InspectionPhotosPanel } from "./InspectionPhotosPanel";
-import { YardExitComparisonPanel } from "./YardExitComparisonPanel";
+import { YardExitInspectionPanel } from "./YardExitInspectionPanel";
 import { LegacyPhotosSection } from "./LegacyPhotosSection";
 import { IntegritySeal } from "./IntegritySeal";
 import { ProcessIdentityCard } from "./ProcessIdentityCard";
 import { ProcessPeopleCard } from "./ProcessPeopleCard";
 import { ProcessStatusChip } from "./ProcessStatusChip";
 import { ProcessTimeline } from "./ProcessTimeline";
-import { InspectionReadingProvider, InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, useInspectionReading, type InspectionReading, type ReceptionTarget } from "./RecepcaoPanel";
+import { InspectionReadingProvider, InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, type InspectionReading, type ReceptionTarget } from "./RecepcaoPanel";
 import { TransicaoFsmPanel } from "./TransicaoFsmPanel";
 
 // Ω-VID PR-07 — Dossiê do veículo num modal GRANDE (Modal size="lg" do PR-06) com ABAS (Tabs do design system),
@@ -229,6 +232,8 @@ export type VehicleDossieViewProps = {
   readonly canReadChecklist: boolean;
   readonly checklistRuns: readonly ChecklistRunSummaryItem[];
   readonly checklistLoading: boolean;
+  readonly checklistRead?: boolean;
+  readonly checklistNotFound?: boolean;
   readonly checklistError: string | null;
   readonly checklistDenied: boolean;
   readonly historyItems: readonly CustodyHistoryItem[];
@@ -276,9 +281,13 @@ function PendingNotice({ correction }: { readonly correction: DossieCorrectionPr
 }
 
 /** A comparação saída × entrada na janela: lê a liberação só para saber se o quadro precisa aparecer. */
-function LinkedYardExitComparison({ processId, context, runs }: { readonly processId: string; readonly context: ProcessesApiContext; readonly runs: readonly ChecklistRunSummaryItem[] }) {
-  const exitRequired = useYardExitRequired(context, processId);
-  return <YardExitComparisonPanel processId={processId} context={context} exitRequired={exitRequired} runs={runs} />;
+function LinkedYardExitInspection(props: Omit<Parameters<typeof YardExitInspectionPanel>[0], "exitRequired">) {
+  const exitRequired = useYardExitRequired(props.context, props.processId);
+  return (
+    <>
+      <YardExitInspectionPanel {...props} exitRequired={exitRequired} />
+    </>
+  );
 }
 
 /**
@@ -317,6 +326,8 @@ function DossieContent({
   canReadChecklist,
   checklistRuns,
   checklistLoading,
+  checklistRead = false,
+  checklistNotFound = false,
   checklistError,
   checklistDenied,
   historyItems,
@@ -429,7 +440,7 @@ function DossieContent({
               processId={process.id}
               status={process.status}
               inspectionComplete={inspection?.complete ?? false}
-              canTransition={canTransition && (process.status !== "RECEPTION" || context.permissions?.includes("impound:receive") === true)}
+              canTransition={canTransition && (process.status !== "RECEPTION" || (context.permissions?.includes("impound:receive") === true && process.canReceiveVehicle === true))}
               eventsUnread={eventsUnread}
               onRetry={onReloadAll}
               context={context}
@@ -447,6 +458,7 @@ function DossieContent({
         {/* B-FECHA-RECEPCAO-TELA — no topo da aba de vistoria nas três formas da janela: "inspection" (A) e "vistorias" (B/C). */}
         {inspectionReading && onOpenReception && (effectiveTab === "inspection" || effectiveTab === "vistorias") ? (
           <RecepcaoPanel
+            key={`recepcao-${process.id}`}
             processId={process.id}
             context={context}
             status={process.status}
@@ -454,7 +466,10 @@ function DossieContent({
             canInspect={canInspect}
             canTransition={canTransition}
             canReceive={context.permissions?.includes("impound:receive") === true}
+            canConfirmDocuments={process.canConfirmReceptionDocuments === true}
             canRegisterPending={process.canRegisterReceptionPending === true}
+            canReceiveVehicle={process.canReceiveVehicle === true}
+            onReceiptChanged={onReloadAll}
             onOpen={onOpenReception}
           />
         ) : null}
@@ -465,7 +480,7 @@ function DossieContent({
 
         {effectiveTab === "inspection" && !correction && !unreadable ? (
           <Card title="Vistoria de recepção">
-            <InspectionSection view={inspection} context={context} />
+            <InspectionSection view={inspection} context={context} legacyGalleryOnly />
           </Card>
         ) : null}
 
@@ -474,11 +489,12 @@ function DossieContent({
             <SingleDesignNotice screenKey="vistoria-correcao" />
             {inspection && !unreadable && (!inspection.complete || !inspection.inspection.completedAt) ? (
               <Card title="Vistoria de recepção em andamento">
-                <InspectionSection view={inspection} context={context} />
+                <InspectionSection view={inspection} context={context} legacyGalleryOnly />
               </Card>
             ) : null}
             <VistoriasCorrecoesPanel
               chain={chain}
+              showAssessment={context.permissions?.includes(EVALUATION_PERMISSION)}
               runs={canReadChecklist ? checklistRuns : []}
               loading={checklistLoading || correction.versionsLoading}
               error={correction.versionsError ?? (canReadChecklist ? checklistError : null)}
@@ -497,11 +513,26 @@ function DossieContent({
           </div>
         ) : null}
 
+        {(effectiveTab === "inspection" || effectiveTab === "vistorias") && !unreadable && process.status !== "RECEPTION" ? (
+          <EntryInspectionPrintAction processId={process.id} context={context} completed={Boolean(inspection?.inspection.completedAt)} />
+        ) : null}
+
         {(effectiveTab === "inspection" || effectiveTab === "vistorias") && !unreadable ? (
           <EvaluationSheet key={`ficha-${process.id}`} processId={process.id} view={inspection} context={context} onChanged={onReload} />
         ) : null}
 
-        {effectiveTab === "inspection" || effectiveTab === "vistorias" ? <LinkedYardExitComparison key={process.id} processId={process.id} context={context} runs={checklistRuns} /> : null}
+        {effectiveTab === "inspection" || effectiveTab === "vistorias" ? (
+          <LinkedYardExitInspection
+            key={process.id}
+            processId={process.id}
+            context={context}
+            runs={checklistRuns}
+            read={checklistRead}
+            denied={checklistDenied || checklistNotFound}
+            error={checklistError}
+            onReload={onReloadChecklist}
+          />
+        ) : null}
 
         {effectiveTab === "photos" && !unreadable ? (
           <Card title="Fotos do veículo">
@@ -578,25 +609,31 @@ function DossieContent({
  * `onHoldChange` recebe o processo enquanto há janela ou aviso à vista (quem abre a ficha não troca de veículo por baixo) e
  * `null` quando não há. `otherRequested`: o endereço já pede outra ficha.
  */
-export function VehicleDossieModal({
-  processId,
-  onClose,
-  onHoldChange,
-  otherRequested = false,
-}: {
+type VehicleDossieModalProps = {
   readonly processId: string;
   readonly onClose: () => void;
   readonly onHoldChange?: (processId: string | null) => void;
   readonly otherRequested?: boolean;
-}) {
-  const { can } = usePermissions();
+};
+
+export function VehicleDossieModal(props: VehicleDossieModalProps) {
+  const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const canRead = can("impound:read");
+  const identity = JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId, props.processId]);
+  return <VehicleDossieContent key={identity} {...props} />;
+}
+
+function VehicleDossieContent({ processId, onClose, onHoldChange, otherRequested = false }: VehicleDossieModalProps) {
+  const { can, permissions } = usePermissions();
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  const canRead = canReadProcessDossie(permissions, session?.user.backendRoles);
   const canUpdate = can("impound:update");
   const canCreateCharge = can("charging:create") && can("screen:impound_charges");
   const canTransition = can("impound:transition");
   const canReadChecklist = can("checklist_runs:read");
-  const canReadLegacyPayout = canReadLegacyPayouts(LEGACY_PAYOUT_PERMISSIONS.filter((permission) => can(permission)));
+  const canReadLegacyPayout = can("impound:read") && can("screen:patios.processDetail")
+    && canReadLegacyPayouts(LEGACY_PAYOUT_PERMISSIONS.filter((permission) => can(permission)));
   const canReopenChecklist = can("checklist_runs:reopen");
   const canCorrectInspection = can("impound:inspect");
   const orgName = activeContext?.tenantName ?? null;
@@ -605,8 +642,7 @@ export function VehicleDossieModal({
   const [chargeModalOpen, setChargeModalOpen] = useState(false);
   const [manualNoteWindowOpen, setManualNoteWindowOpen] = useState(false);
 
-  const { process, events, eventsUnread, verify, inspection: dossieInspection, read: processRead, unreadParts, yardName, currentSpot, spotUnread, loading, error, notFound, reload, context } = useProcessDossie(processId, canRead);
-  const inspectionReading = useInspectionReading(context, process?.id, dossieInspection, Boolean(process) && !loading);
+  const { process, events, eventsUnread, verify, inspectionReading, read: processRead, unreadParts, yardName, currentSpot, spotUnread, loading, error, notFound, denied, reload, context } = useProcessDossie(processId, canRead);
   const inspection = inspectionReading.view;
 
   const {
@@ -629,6 +665,7 @@ export function VehicleDossieModal({
     denied: checklistDenied,
     loaded: checklistLoaded,
     read: checklistRead,
+    notFound: checklistNotFound,
     loadedAt: checklistLoadedAt,
     reload: reloadChecklist,
   } = useProcessChecklistRuns(processId, canRead);
@@ -740,7 +777,6 @@ export function VehicleDossieModal({
       void reloadStatement();
       void reloadChecklist();
       void reloadHistory();
-      inspectionReading.retry();
     },
   );
   const printReady = printReading.state === "read" && isDossiePrintReady({
@@ -788,7 +824,7 @@ export function VehicleDossieModal({
     <VehicleDrawingProvider value={vehicleType === undefined ? null : vehicleDrawingType(vehicleType)}>
       <Modal title="Dossiê do veículo" open size="lg" onClose={onClose}>
       <VehicleDossieView
-        canRead={canRead}
+        canRead={canRead && !denied}
         loading={loading}
         error={error}
         notFound={notFound}
@@ -809,6 +845,8 @@ export function VehicleDossieModal({
         canReadChecklist={canReadChecklist}
         checklistRuns={checklistRuns}
         checklistLoading={checklistLoading}
+        checklistRead={checklistRead}
+        checklistNotFound={checklistNotFound}
         checklistError={checklistError}
         checklistDenied={checklistDenied}
         historyItems={historyItems}
@@ -898,12 +936,11 @@ export function VehicleDossieModal({
           vehicleDetail={reception.detail}
           status={reception.status}
           context={context}
-          canTransition={canTransition && can("impound:receive")}
+          canTransition={canTransition && can("impound:receive") && process?.id === reception.processId && process.canReceiveVehicle === true}
           initialTarget={reception.target}
           onClose={() => setReception(null)}
           onChanged={() => {
             reloadAll();
-            inspectionReading.retry();
           }}
         />
       ) : null}

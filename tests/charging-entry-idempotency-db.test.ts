@@ -64,6 +64,28 @@ if (!adminUrl) {
     });
   });
 
+  test("P-M03-03C: a isenção gravada no banco exige razão", async () => {
+    const fixture = await seed();
+    const { tenantId, actorUserId, processId } = fixture;
+    const actionId = randomUUID();
+    await assert.rejects(admin.$executeRaw`
+      INSERT INTO charge_entry_receipts
+        (tenant_id, actor_user_id, client_action_id, process_id, request_hash, exempt, exemption_reason, result_charge_ids)
+      VALUES
+        (${tenantId}::uuid, ${actorUserId}::uuid, ${actionId}, ${processId}::uuid, ${"a".repeat(64)}, true, NULL, '[]'::jsonb)
+    `, (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /23514/);
+      assert.match(error.message, /charge_entry_receipts_exemption_shape/);
+      return true;
+    });
+    assert.deepEqual(await counts(processId), { charges: 0, receipts: 0, events: 0 });
+    const valid = await repository.registerEntryComposition({
+      ...draft(fixture), charges: [], exemptionReason: "Isenção autorizada",
+    });
+    assert.equal(valid.receipt.exemptionReason, "Isenção autorizada");
+  });
+
   test("charging-entry-idempotency-db — hash/processo divergente", async () => {
     const fixture = await seed();
     const input = draft(fixture);
@@ -189,8 +211,11 @@ if (!adminUrl) {
 
   test("charging-entry-idempotency-db — falha injetada no recibo reverte pela rota real", async () => {
     const fixture = await seed();
-    const faultRepository = new RlsPrismaChargeRepository(receiptFailingClient(role.client));
-    const service = new ChargeService(faultRepository, async () => undefined, async () => undefined);
+    const { mapTariffRecord } = await import("../src/modules/tariffs/tariff-prisma.repository.js");
+    const tariff = mapTariffRecord(await admin.tariff.findUniqueOrThrow({ where: { id: fixture.tariffId } }));
+    const faults = { chargeWrites: 0 };
+    const faultRepository = new RlsPrismaChargeRepository(receiptFailingClient(role.client, faults));
+    const service = new ChargeService(faultRepository, async () => tariff, async () => ({ freeAllowance: null, quantityCap: null }));
     const app = express();
     app.use(express.json());
     app.use("/api/v1", createChargeRouter(async () => service));
@@ -201,7 +226,7 @@ if (!adminUrl) {
     await new Promise<void>((resolve) => server.once("listening", resolve));
     try {
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-      const response = await fetch(`${base}/api/v1/impound-processes/${fixture.processId}/entry-charges`, {
+      const post = (body: object) => fetch(`${base}/api/v1/impound-processes/${fixture.processId}/entry-charges`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -210,9 +235,23 @@ if (!adminUrl) {
           "x-role": "tenant_admin",
           "x-permissions": "charging:create,charging:entry_items,screen:impound_charges",
         },
-        body: JSON.stringify({ clientActionId: randomUUID(), exemptionReason: "Ordem administrativa válida" }),
+        body: JSON.stringify(body),
       });
+      const response = await post({ clientActionId: randomUUID(), exemptionReason: "Ordem administrativa válida" });
       assert.equal(response.status, 400, await response.text());
+      assert.deepEqual(await counts(fixture.processId), { charges: 0, receipts: 0, events: 0 });
+
+      const removal = { kind: "REMOVAL", serviceCatalogId: fixture.serviceCatalogId };
+      const additional = { kind: "ADDITIONAL", serviceCatalogId: fixture.serviceCatalogId };
+      const invalid = await post({ clientActionId: randomUUID(), items: [removal, { ...additional, informedQuantity: "0" }] });
+      assert.equal(invalid.status, 422);
+      assert.equal((await invalid.json()).error.details.itemIndex, 1);
+      assert.equal(faults.chargeWrites, 0);
+      assert.deepEqual(await counts(fixture.processId), { charges: 0, receipts: 0, events: 0 });
+
+      const failed = await post({ clientActionId: randomUUID(), items: [removal, additional] });
+      assert.equal(failed.status, 400, await failed.text());
+      assert.equal(faults.chargeWrites, 2);
       assert.deepEqual(await counts(fixture.processId), { charges: 0, receipts: 0, events: 0 });
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -426,7 +465,7 @@ if (!adminUrl) {
     return row!;
   }
 
-  function receiptFailingClient(client: any): any {
+  function receiptFailingClient(client: any, faults: { chargeWrites: number }): any {
     const bind = (target: any, value: any) => typeof value === "function" ? value.bind(target) : value;
     return new Proxy(client, {
       get(target, property) {
@@ -435,6 +474,19 @@ if (!adminUrl) {
           if (typeof work !== "function") return target.$transaction(work, options);
           return target.$transaction(async (tx: any) => work(new Proxy(tx, {
             get(transaction, modelName) {
+              if (modelName === "processCharge") {
+                return new Proxy(transaction.processCharge, {
+                  get(model, operation) {
+                    if (operation !== "create") return bind(model, Reflect.get(model, operation));
+                    return async (args: any) => {
+                      const created = await model.create(args);
+                      faults.chargeWrites++;
+                      if (faults.chargeWrites === 2) throw new Error("second_charge_write_injected_failure");
+                      return created;
+                    };
+                  },
+                });
+              }
               if (modelName !== "chargeEntryReceipt") return bind(transaction, Reflect.get(transaction, modelName));
               return new Proxy(transaction.chargeEntryReceipt, {
                 get(model, operation) {

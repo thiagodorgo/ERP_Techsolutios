@@ -34,6 +34,7 @@ const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { FiliaisPage } = await import("../src/modules/registry/branches/pages/FiliaisPage");
 const { BranchFormModal } = await import("../src/modules/registry/branches/components/BranchFormModal");
+const { findPaletteItems } = await import("../src/components/command-palette/sources");
 const {
   adaptBranchesResponse,
   countBranchesByUf,
@@ -119,7 +120,7 @@ const FILIAL_A = makeBranch({
 const FILIAL_B = makeBranch({ id: "fil-b", name: "Filial Belo Horizonte", code: "BH-01", cnpj: "12345678000195", city: "Belo Horizonte", state: "MG" });
 const FILIAL_C = makeBranch({ id: "fil-c", name: "Filial Curitiba", code: "CWB-01", status: "inactive", city: "Curitiba", state: "PR" });
 
-type FetchState = { branches: Branch[] };
+type FetchState = { branches: Branch[]; refused?: boolean; freshDetail?: Branch };
 
 function freshState(): FetchState {
   return { branches: [FILIAL_A, FILIAL_B, FILIAL_C].map((branch) => ({ ...branch })) };
@@ -137,13 +138,26 @@ function installFetch(state: FetchState) {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     const raw = String(input).replace(/^.*\/api\/v1/, "");
-    const path = new URL(`http://x${raw}`).pathname;
+    const url = new URL(`http://x${raw}`);
+    const path = url.pathname;
     calls.push({ method, url: path, body: init?.body instanceof FormData ? init.body : init?.body ? (JSON.parse(String(init.body)) as unknown) : null });
 
     if (method === "GET" && path === "/branches") {
-      return json(200, { data: toBranchListDto({ items: state.branches, total: state.branches.length, limit: 100, offset: 0 }) });
+      if (state.refused) return apiError(403, "permission_required");
+      const search = url.searchParams.get("search") ?? "";
+      const matches = state.branches.filter((branch) => {
+        if (!search) return true;
+        const digits = search.replace(/\D/g, "");
+        return branch.name.toLowerCase().includes(search.toLowerCase()) ||
+          branch.code.toLowerCase().includes(search.toLowerCase()) || (digits.length >= 2 && Boolean(branch.cnpj?.includes(digits)));
+      });
+      return json(200, { data: toBranchListDto({ items: matches, total: matches.length, limit: 100, offset: 0 }) });
     }
     const byId = /^\/branches\/([^/]+)$/.exec(path);
+    if (byId && method === "GET") {
+      const branch = state.freshDetail?.id === byId[1] ? state.freshDetail : state.branches.find((item) => item.id === byId[1]);
+      return branch ? json(200, { data: toBranchDto(branch) }) : apiError(404, "not_found");
+    }
     if (byId && method === "PATCH") {
       const branch = state.branches.find((item) => item.id === byId[1]);
       if (!branch) return apiError(404, "not_found");
@@ -269,8 +283,8 @@ async function mount(node: React.ReactElement) {
   };
 }
 
-const mountPage = () =>
-  mount(h(MemoryRouter, { initialEntries: ["/cadastros/filiais"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(FiliaisPage))))));
+const mountPage = (url = "/cadastros/filiais") =>
+  mount(h(MemoryRouter, { initialEntries: [url] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(FiliaisPage))))));
 
 type Item = ReturnType<typeof adaptBranchesResponse>["items"][number];
 
@@ -389,10 +403,15 @@ test("B-LEG-M12-11b: página — coluna CNPJ, linha que abre o detalhe (t3-10), 
     assert.match(text(rows(page.container)[0]), /Belo Horizonte/, "a filial filtrada é a B");
     await press(byAriaPrefix(page.container, "Limpar filtro"), "chip que limpa o filtro de UF");
 
-    // t3-01 — busca por CNPJ (dígitos) na barra de busca.
-    const search = all(page.container, (el) => el.localName === "input" && (el.getAttribute("placeholder") ?? "").startsWith("Buscar"))[0];
-    await type(search, "11.222", "barra de busca");
+    const searches = all(page.container, (el) => el.localName === "input" && (el.getAttribute("placeholder") ?? "").startsWith("Buscar"));
+    assert.equal(searches.length, 0, "a tela usa o resultado da busca da barra lateral");
+    // t3-01 — a barra lateral consulta o servidor e abre o resultado na lista.
+    const results = await findPaletteItems("11.222");
+    assert.deepEqual(results.map(({ id }) => id), ["fil-a"]);
+    await act(async () => results[0].open());
+    await settle();
     assert.equal(rows(page.container).length, 1, "busca por CNPJ filtra a lista");
+    assert.equal(detailRows(page.container).length, 1, "a seleção abre o detalhe na lista");
     // A coluna "Filial" mostra o nome fantasia quando existe (a razão social fica no detalhe).
     assert.equal(rows(page.container)[0].getAttribute("data-row-key"), "fil-a", "a filial achada pelo CNPJ é a A");
   } finally {
@@ -408,6 +427,60 @@ test("B-LEG-M12-11b: sem branches:read a página mostra 'Acesso não permitido' 
     assert.match(text(page.container), /Acesso não permitido/, "a página bloqueia o acesso");
     assert.match(text(page.container), /Seu perfil não pode ver os dados das filiais/, "mensagem em linguagem de negócio");
     assert.equal(rows(page.container).length, 0, "nenhuma linha renderizada");
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("T-R28: aviso de situação da Receita abre a filial e mostra a data guardada", async () => {
+  seed();
+  const state = freshState();
+  state.branches[1] = {
+    ...state.branches[1],
+    receitaStatus: "BAIXADA",
+    receitaStatusDate: new Date("2026-12-02T00:00:00Z"),
+    receitaCheckedAt: new Date("2026-12-03T15:00:00Z"),
+  };
+  installFetch(state);
+  const page = await mountPage();
+  try {
+    const warning = all(page.container, (el) => el.localName === "button" && text(el).includes("Baixada"))[0];
+    await press(warning, "aviso de situação na Receita");
+    assert.match(text(detailRows(page.container)[0]), /Baixada · consulta de 03\/12\/2026/);
+    await press(rowForKey(page.container, "fil-a"), "filial sem consulta");
+    assert.equal(detailRows(page.container).length, 1);
+    assert.match(text(detailRows(page.container)[0]), /Sem consulta à Receita/);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("P-RASCUNHO-NA-RECUSA: lê o detalhe atual e mostra só o texto digitado quando a atualização recusa a leitura", async () => {
+  seed();
+  const state = freshState();
+  state.freshDetail = { ...FILIAL_A, name: "Nome atualizado no servidor" };
+  installFetch(state);
+  const page = await mountPage();
+  try {
+    await press(rowForKey(page.container, "fil-a"), "filial da lista");
+    await press(byText(page.container, "Editar dados da empresa"), "editar filial");
+    const name = inputById(page.container, "branch-field-name");
+    assert.ok(name);
+    assert.equal(propsOf(name).value, "Nome atualizado no servidor");
+    await type(name, "Rascunho de quem edita", "nome da filial");
+    state.refused = true;
+    const refresh = dom.intervals.find(({ fn, ms }) => fn && ms === 30_000)?.fn;
+    assert.ok(refresh, "atualização automática da tela");
+    await act(async () => refresh());
+    await settle();
+    assert.match(text(page.container), /Acesso não permitido/);
+    assert.match(text(page.container), /Edição interrompida/);
+    assert.match(text(page.container), /O texto que você digitou está aqui para copiar/);
+    const draft = all(page.container, (el) => el.localName === "textarea");
+    assert.deepEqual(draft.map((el) => propsOf(el).value), ["Rascunho de quem edita"], "só o que foi digitado fica à vista");
+    assert.equal(rows(page.container).length, 0);
+    assert.equal(inputById(page.container, "branch-field-name"), undefined);
+    assert.equal(calls.filter(({ method }) => method === "PATCH").length, 0, "nada foi gravado");
   } finally {
     await page.unmount();
   }
@@ -440,7 +513,8 @@ test("B-LEG-M12-11b: modal — CNPJ abre mascarado, DV inválido bloqueia o envi
     assert.equal(patches.length, 1, "PATCH enviado com CNPJ válido");
     const body = patches[0].body as Record<string, unknown>;
     assert.equal(body.cnpj, "12345678000195", "o PATCH leva só os 14 dígitos (sem máscara)");
-    assert.equal(body.companyEmail, "financeiro@matriz.example", "o e-mail da empresa preservado no PATCH (t3-08)");
+    assert.deepEqual(body, { cnpj: "12345678000195" }, "a alteração de CNPJ preserva o e-mail e os demais campos sem reenviá-los");
+    assert.equal(state.branches.find(({ id }) => id === "fil-a")?.companyEmail, "financeiro@matriz.example", "o e-mail continua gravado");
   } finally {
     await modal.unmount();
   }

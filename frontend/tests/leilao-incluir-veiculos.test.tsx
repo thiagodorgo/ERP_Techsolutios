@@ -332,7 +332,7 @@ test("[IV-06] escolhe no máximo 500 por vez, lendo todas as páginas", async ()
 
 test("[J1] seleção em massa pela faixa de tempo no pátio, sem busca local", async () => {
   await withPage(MANAGE, async (container) => {
-    assert.equal(buttons(container, "Filtrar").length, 0, "o campo de busca não abre pelo cabeçalho de leilões");
+    assert.equal(elements(container, (el) => el.localName === "input" && el.getAttribute("type") === "search").length, 0, "a busca fica só na barra lateral");
     await openWindow(container);
     await press(buttons(dialog(container), /Até 180 dias/)[0], "faixa até 180 dias");
     assert.deepEqual(rowKeys(container), ["p-1"]);
@@ -399,6 +399,7 @@ test("[IV-07] saldo da seleção atual ignora prévia atrasada", async () => {
 test("[IV-08] detalhe mostra retirados quando o evento tem zero ativos", async () => {
   await withPage(MANAGE, async (container) => {
     await openRow(container, "evt-sem");
+    await openRow(container, "retirado");
     assert.match(text(container), /Retirado do leilão em/);
   }, () => {
     lots = [{ id: "retirado", process_id: "p-retirado", plate: "ZZZ2Z22", status: "PLANNED", withdrawn_at: "2026-03-01T00:00:00Z" }];

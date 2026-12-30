@@ -82,7 +82,7 @@ export function AppearanceSection({ scheme, sidebarStart, onSchemeChange, onSide
     <>
       <section className="pat-card" aria-labelledby="cfg-esquema">
         <h2 className="cfg__titulo" id="cfg-esquema">Esquema de cores</h2>
-        <p className="cfg__sub">Clique para ver na hora. Vale para o menu, a moldura das telas e a tela de entrada.</p>
+        <p className="cfg__sub">Clique para ver na hora. Vale para todo o sistema e para a tela de entrada. O que você imprime continua com fundo branco.</p>
         <div className="cfg-esquemas" role="radiogroup" aria-labelledby="cfg-esquema">
           {THEME_COLORS.map((option) => (
             <button

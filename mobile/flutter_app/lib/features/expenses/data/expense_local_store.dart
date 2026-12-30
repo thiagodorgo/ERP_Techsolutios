@@ -185,6 +185,7 @@ class ExpenseReportCodec {
       'fuel_liters': item.fuelLiters,
       'odometer_km': item.odometerKm,
       'damage_description': item.damageDescription,
+      'maintenance_description': item.maintenanceDescription,
       'receipts': item.receipts.map(_receiptToJson).toList(growable: false),
     };
   }
@@ -204,6 +205,7 @@ class ExpenseReportCodec {
       fuelLiters: json['fuel_liters'] as String?,
       odometerKm: json['odometer_km'] as String?,
       damageDescription: json['damage_description'] as String?,
+      maintenanceDescription: json['maintenance_description'] as String?,
       receipts: ((json['receipts'] as List<dynamic>?) ?? const <dynamic>[])
           .map((receipt) => _receiptFromJson(receipt as Map<String, dynamic>))
           .toList(growable: false),

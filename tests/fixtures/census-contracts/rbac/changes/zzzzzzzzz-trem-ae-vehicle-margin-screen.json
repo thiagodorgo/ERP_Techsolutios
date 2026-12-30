@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-ae-vehicle-margin-screen",
+  "reason": "A tela Margem de veículos é do núcleo e abre por padrão. A chave nasce só como identidade, sem concessão de fábrica, para que possa ser negada a uma pessoa.",
+  "decisionRef": "8e01d80f6",
+  "operations": [
+    { "kind": "catalog-only", "key": "screen:reports.vehicleMargin", "after": "fiscal_documents:manual_entry" }
+  ]
+}

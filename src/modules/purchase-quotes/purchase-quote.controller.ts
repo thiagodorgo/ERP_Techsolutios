@@ -30,7 +30,9 @@ export class PurchaseQuoteController {
 
   async get(request: Request) {
     const [service, actor, costsVisible] = await this.resolveServiceWithActor(request);
-    return { data: toPurchaseQuoteDetailDto(await service.get(actor, readRouteParam(request.params.quoteId)), costsVisible) };
+    const quote = await service.get(actor, readRouteParam(request.params.quoteId));
+    const canDecide = await service.mayDecide(actor, quote);
+    return { data: toPurchaseQuoteDetailDto({ ...quote, canDecide }, costsVisible) };
   }
 
   async update(request: Request) {

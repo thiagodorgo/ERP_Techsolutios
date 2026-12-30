@@ -378,6 +378,10 @@ async function seedProcess(h: Harness, removalAmount: string, exitAmount: string
     const table = await tx.priceTable.create({ data: { tenant_id: tenant.id, name: `Tabela ${marker}`, currency: "BRL", status: "published", is_active: true } });
     const tariff = await tx.tariff.create({ data: { tenant_id: tenant.id, price_table_id: table.id, service_catalog_id: service.id, name: "Remocao", unit_price: exitAmount, currency: "BRL", origin: "test", status: "active", is_active: true } });
     const process = await tx.impoundProcess.create({ data: {
+      owner_name: "Pessoa proprietária",
+      vehicle_plate: "ABC1D23",
+      vehicle_model: "Modelo sintético",
+      vehicle_color: "Prata",
       tenant_id: tenant.id, profile_id: profile.id, yard_id: yard.id, origin_authority: "Autoridade", vehicle_unidentified: true,
       unidentified_reason: "Teste", status: "ACTIVE_CUSTODY", entered_at: new Date(), custody_seq_head: 1,
       custody_hash_head: "b".repeat(64), regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5,

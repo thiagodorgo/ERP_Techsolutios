@@ -397,7 +397,7 @@ if (!connectionString) {
       }
       assert.deepEqual(reason(await approve(who, processId, number)), [422, "release_document_required"], `${label}: sem documento`);
       assert.deepEqual(reason(await approve(who, processId, { ...number, document_id: "não é id" })), [422, "release_document_required"], label);
-      for (const authority_reference of [undefined, "", "   "]) {
+      for (const authority_reference of [undefined, "", "   ", "---", " / … "]) {
         assert.deepEqual(reason(await approve(who, processId, { authority_reference, document_id: good })), [422, "authority_reference_required"], `${label}: sem número`);
       }
     }
@@ -563,7 +563,7 @@ if (!connectionString) {
       });
       const [approved, deleted] = [await approval, await deletion];
       const [state] = await query(
-        `SELECT r.authority_approved_at IS NOT NULL AS approved, t.deleted_at IS NOT NULL AS deleted
+        `SELECT r.authority_approved_at IS NOT NULL AS approved, (t.purge_requested_at IS NOT NULL OR t.deleted_at IS NOT NULL) AS deleted
            FROM impound_releases r JOIN attachments t ON t.id = $2::uuid WHERE r.process_id = $1::uuid`, id, documentId);
       assert.notEqual(state.approved, state.deleted, `rodada ${round}: ou autorizou, ou apagou`);
       assert.deepEqual(

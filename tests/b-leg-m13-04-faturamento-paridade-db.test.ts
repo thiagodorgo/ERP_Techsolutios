@@ -156,10 +156,11 @@ function seedCustody(db: PrismaClient, tenantId: string) {
     const profile = await tx.jurisdictionProfile.create({ data: { ...tenant, name: "Perfil de teste", scope: "PUBLIC_AGREEMENT" } });
     const custodyHash = "a".repeat(64);
     const [process] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified,
-        unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
-      VALUES (${tenantId}::uuid, ${profile.id}::uuid, ${yard.id}::uuid, 'Autoridade sintética', true,
-        'Veículo sintético sem placa', 'ACTIVE_CUSTODY', ${enteredAt}, 1, ${custodyHash})
+      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_plate,
+        vehicle_model, vehicle_color, owner_name, status, entered_at, custody_seq_head, custody_hash_head)
+      VALUES (${tenantId}::uuid, ${profile.id}::uuid, ${yard.id}::uuid, 'Autoridade sintética',
+        ${`M13P${randomUUID().slice(0, 6).replace(/-/g, "").toUpperCase()}`},
+        'Modelo', 'Cinza', 'Proprietario Teste', 'ACTIVE_CUSTODY', ${enteredAt}, 1, ${custodyHash})
       RETURNING id`;
     assert.ok(process);
     await tx.custodyEvent.create({ data: {

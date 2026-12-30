@@ -706,8 +706,8 @@ async function seedCustody(h: Harness, tag: string, enteredAt: Date): Promise<Se
     const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO yards (tenant_id, branch_id, name, address) VALUES (${tenant.id}::uuid, ${branch!.id}::uuid, 'Pátio', 'Rua 1') RETURNING id`;
     const [process] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
-      VALUES (${tenant.id}::uuid, ${profile.id}::uuid, ${yard!.id}::uuid, 'Autoridade', true, 'Placa adulterada', 'ACTIVE_CUSTODY', ${enteredAt}, NULL, 1, ${custodyHash})
+      INSERT INTO impound_processes (owner_name, vehicle_plate, vehicle_model, vehicle_color, tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
+      VALUES ('Pessoa proprietária', 'ABC1D23', 'Modelo sintético', 'Prata', ${tenant.id}::uuid, ${profile.id}::uuid, ${yard!.id}::uuid, 'Autoridade', true, 'Placa adulterada', 'ACTIVE_CUSTODY', ${enteredAt}, NULL, 1, ${custodyHash})
       RETURNING id`;
     await tx.$queryRaw`
       INSERT INTO custody_events (tenant_id, process_id, seq, type, payload, occurred_at, prev_hash, hash)

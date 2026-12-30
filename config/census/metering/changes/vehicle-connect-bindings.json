@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "vehicle-connect-bindings",
+  "reason": "Vínculos de provedores e seu histórico por empresa seguem a classificação do censo de conexões de provedores.",
+  "decisionRef": "EM-GLOBAL-custo-no-rateio",
+  "operations": [
+    { "kind": "include", "table": "vehicle_connect_accounts" },
+    { "kind": "include", "table": "vehicle_connect_binding_versions" }
+  ]
+}

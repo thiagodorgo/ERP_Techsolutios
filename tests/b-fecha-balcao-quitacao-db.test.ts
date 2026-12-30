@@ -82,8 +82,8 @@ if (!connectionString) {
 
   async function seedProcess(org: Organization, entry: Date, yardId = org.yardX, cap: keyof Organization["profiles"] = "SIX_MONTHS"): Promise<string> {
     const processId = await one(
-      `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_unidentified, unidentified_reason, status, entered_at, origin_authority)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, true, 'Aguardando vistoria', 'ACTIVE_CUSTODY', $4, 'Órgão') RETURNING id`,
+      `INSERT INTO impound_processes (owner_name, vehicle_plate, vehicle_model, vehicle_color, tenant_id, profile_id, yard_id, vehicle_unidentified, unidentified_reason, status, entered_at, origin_authority)
+       VALUES ('Pessoa proprietária', 'ABC1D23', 'Modelo sintético', 'Prata', $1::uuid, $2::uuid, $3::uuid, true, 'Aguardando vistoria', 'ACTIVE_CUSTODY', $4, 'Órgão') RETURNING id`,
       org.tenantId, org.profiles[cap], yardId, entry);
     await admin.$executeRawUnsafe(
       `INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, currency) VALUES ($1::uuid, $2::uuid, 'REMOVAL', 1, 200, 200, 'BRL')`,
@@ -99,9 +99,20 @@ if (!connectionString) {
 
   async function waive(processId: string, position: number, description?: string): Promise<void> {
     const dailies = (await services.charge.list(world.operator, processId)).filter((line) => line.kind === "DAILY");
+    if (description === undefined) {
+      // c89f8ef06 (DAILY_WAIVER_REQUIRES_DESCRIPTION): a criação de dispensa integral agora exige descrição;
+      // as dispensas sem descrição destes casos são registros históricos, gravados direto como no caso
+      // [null, ...] do teste "linha ja gravada com texto do sistema" (o mesmo critério do teste irmão
+      // b-fecha-balcao-quitacao.test.ts ajustado no próprio c89f8ef06).
+      await admin.$executeRawUnsafe(
+        `INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, currency, adjustment_of_charge_id)
+         VALUES ($1::uuid, $2::uuid, 'ADJUSTMENT', 1, 50, -50, 'BRL', $3::uuid)`,
+        world.tenantId, processId, dailies[position]!.id);
+      return;
+    }
     await services.charge.createManual(world.operator, processId, {
       kind: "ADJUSTMENT", unit_amount: "50.00", total_amount: "-50.00", adjustment_of_charge_id: dailies[position]!.id,
-      ...(description === undefined ? {} : { description }),
+      description,
     });
   }
 

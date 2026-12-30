@@ -5,6 +5,7 @@ import { Card } from "../../../../../components/ui";
 import type { ReleaseView } from "../../../release/release.types";
 import { formatDate, NO_SERVER_DATA } from "../../processes.adapter";
 import { photoPositionLabel } from "../../recepcao.logic";
+import type { DossieSectionId } from "./ProcessoDossieViewC";
 import { InspectionAbsence } from "../RecepcaoPanel";
 import type { ImpoundStatus, InspectionView, LegalRestriction, OperationalProfile, ProcessDetail, VerifyResult } from "../../processes.types";
 
@@ -15,6 +16,7 @@ import type { ImpoundStatus, InspectionView, LegalRestriction, OperationalProfil
 /** As seções que o contêiner monta (painéis com estado e ações próprios). */
 export type DossieSections = {
   readonly vehicleLookup: ReactNode;
+  readonly cte?: ReactNode;
   readonly identity: ReactNode;
   readonly integrity: ReactNode;
   readonly timeline: ReactNode;
@@ -46,6 +48,7 @@ export type ProcessoDossieViewProps = {
   readonly documentsCount: number | null | undefined;
   /** Seção pedida pelo endereço (ex.: `vistoria` para `#vistoria-fotos`). */
   readonly initialSection: string | null;
+  readonly onOpenSections?: (ids: readonly DossieSectionId[]) => void;
   readonly now: Date;
   /** Ação do cartão de restrições (encerrar), montada pela página. */
   readonly restrictionsAction?: ReactNode;
@@ -172,7 +175,7 @@ export function ReleaseChecksCard({ release, failed, status }: { readonly releas
   if (failed) body = <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Não foi possível consultar a liberação agora.</p>;
   else if (release === undefined) body = <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Carregando…</p>;
   else if (release === null) body = <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>{noReleaseText(status)}</p>;
-  else if (release.checks.length === 0) body = <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>A liberação está aberta e o servidor não devolveu nenhuma conferência.</p>;
+  else if (release.checks.length === 0) body = <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>A liberação está aberta e o sistema ainda não apresentou as conferências.</p>;
   else {
     body = (
       <ul style={{ margin: 0, paddingLeft: 0, listStyle: "none", display: "grid", gap: 6 }}>

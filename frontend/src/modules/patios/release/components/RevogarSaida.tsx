@@ -28,6 +28,7 @@ export function RevogarSaida({
   context,
   vehicle,
   canRevoke,
+  isApprovalAuthor,
   returnProcessId,
   onChanged,
 }: {
@@ -35,6 +36,7 @@ export function RevogarSaida({
   readonly context: ReleaseApiContext;
   readonly vehicle: string;
   readonly canRevoke: boolean;
+  readonly isApprovalAuthor: boolean;
   /** O processo em que o veículo voltou, lido da linha do tempo deste. */
   readonly returnProcessId: string | null;
   readonly onChanged: () => void;
@@ -65,6 +67,13 @@ export function RevogarSaida({
     );
   }
   if (!canRevoke) return null;
+  if (isApprovalAuthor) {
+    return (
+      <p role="status" style={block}>
+        {exitRevocationErrorMessage("release_authority_self_revert")}
+      </p>
+    );
+  }
 
   const ready = reference.trim().length > 0 && reason.trim().length > 0;
   const close = () => (busy ? undefined : setOpen(false));

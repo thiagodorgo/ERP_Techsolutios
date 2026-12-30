@@ -1,7 +1,11 @@
 import { timingSafeEqual } from "node:crypto";
-import { Router, type Request } from "express";
+import { Router, type Request, type RequestHandler } from "express";
 import type { PrismaClient } from "@prisma/client";
 
+import { env } from "../../config/env.js";
+import { OWNER_ANTI_ABUSE_DEFAULTS } from "../portal-shared/anti-abuse.js";
+import { ipHash } from "../portal-shared/portal-crypto.js";
+import { InMemoryTokenBucketStore, TokenBucket } from "../portal-shared/token-bucket.js";
 import { withTenantRls } from "../../database/rls.js";
 import { createLogger } from "../../infra/logging/logger.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
@@ -114,9 +118,28 @@ async function resolveToken(repository: AuctionLotPublicRepository, envelope: st
   return equalHash(row.token_hash, opened.nonceHash) ? { tenantId: opened.tenantId, row } : null;
 }
 
-export function createAuctioneerLinkRouter(repository: AuctionLotPublicRepository, store: AuctionLotArtifactStore): Router {
+export function createAuctioneerLinkRouter(
+  repository: AuctionLotPublicRepository,
+  store: AuctionLotArtifactStore,
+  rateClock: () => number = Date.now,
+): Router {
   const router = Router();
-  router.get("/links/:envelope", handleAsyncRoute(async (request, response) => {
+  const config = OWNER_ANTI_ABUSE_DEFAULTS.ipBucket;
+  const rateLimit = new TokenBucket(new InMemoryTokenBucketStore(), config);
+  const retryAfter = String(Math.ceil(config.refillIntervalMs / config.refillTokens / 1000));
+  const limitByOrigin: RequestHandler = (request, response, next) => {
+    const now = rateClock();
+    const ip = request.ip || request.socket.remoteAddress || "unknown";
+    const key = ipHash(env.PORTAL_LOG_SECRET, ip);
+    if (!rateLimit.wouldAllow(key, now)) {
+      response.set(SAFE_HEADERS).set("Retry-After", retryAfter).status(429)
+        .json({ error: { reason: "rate_limited" } });
+      return;
+    }
+    rateLimit.consume(key, now);
+    next();
+  };
+  router.get("/links/:envelope", limitByOrigin, handleAsyncRoute(async (request, response) => {
     const resolved = await resolveToken(repository, request.params.envelope as string);
     if (!resolved) return unavailable(response);
     // Relativo ao próprio link (`…/links/<envelope>`): o action leva o mesmo envelope que já está na URL e resolve para
@@ -128,7 +151,7 @@ export function createAuctioneerLinkRouter(repository: AuctionLotPublicRepositor
       `<h1>Lote disponível</h1><form method=post action="${action}"><button>${label}</button></form></html>`,
     );
   }));
-  router.post("/links/:envelope/download", handleAsyncRoute(async (request, response) => {
+  router.post("/links/:envelope/download", limitByOrigin, handleAsyncRoute(async (request, response) => {
     const resolved = await resolveToken(repository, request.params.envelope as string);
     if (!resolved || resolved.row.kind !== "DOWNLOAD" || !resolved.row.artifact_ref) return unavailable(response);
     let source: Awaited<ReturnType<AuctionLotArtifactStore["open"]>>;
@@ -153,7 +176,7 @@ export function createAuctioneerLinkRouter(repository: AuctionLotPublicRepositor
     response.set({ ...SAFE_HEADERS, "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="lote-${resolved.row.event_id}-v${resolved.row.version}.zip"` });
     await pipeFileToResponse(response, stream);
   }));
-  router.post("/links/:envelope/confirm", handleAsyncRoute(async (request, response) => {
+  router.post("/links/:envelope/confirm", limitByOrigin, handleAsyncRoute(async (request, response) => {
     const resolved = await resolveToken(repository, request.params.envelope as string);
     if (!resolved || resolved.row.kind !== "CONFIRM") return unavailable(response);
     if (!(await repository.confirm(resolved.tenantId, resolved.row.token_id, ipPrefix(request)))) return unavailable(response);

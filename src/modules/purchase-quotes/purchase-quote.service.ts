@@ -10,7 +10,7 @@ import {
 import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/user-access-scope.service.js";
 import { resolveCostsVisibleForActor } from "../inventory/inventory.service.js";
 import type { ApprovalService } from "../work-orders/approval.service.js";
-import type { ApprovalActorContext, ApprovalAuditContext } from "../work-orders/approval.types.js";
+import { ApprovalError, type ApprovalActorContext, type ApprovalAuditContext } from "../work-orders/approval.types.js";
 import { keepHiddenUnitValues, type HiddenValueRefusals } from "../purchase-orders/purchase-hidden-value.js";
 import { InMemoryPurchaseQuoteRepository, type PurchaseQuoteRepository, type PurchaseQuoteShareMarkers, type PurchaseQuoteStore } from "./purchase-quote.repository.js";
 import {
@@ -133,6 +133,18 @@ export class PurchaseQuoteService {
       const markers = await store.readShareMarkers(actor.tenantId, id, quote.yard_id);
       return { ...quote, shareLink: markers ? projectShareLink(markers, new Date()) : null };
     });
+  }
+
+  async mayDecide(actor: PurchaseQuoteActorContext, quote: PurchaseQuote): Promise<boolean | undefined> {
+    if (!actor.permissions.includes(PURCHASE_QUOTE_PERMISSIONS.approve)) return undefined;
+    if (quote.status !== "submitted" || !quote.approval_id || actor.userId === quote.requested_by) return false;
+    try {
+      const approval = await (await this.deps.resolveApprovals()).get(actor, quote.approval_id);
+      return approval.status === "pending_approval" && actor.userId !== approval.requestedByUserId;
+    } catch (error) {
+      if (error instanceof ApprovalError && error.statusCode === 404) return false;
+      throw error;
+    }
   }
 
   async share(actor: PurchaseQuoteActorContext, quoteId: string): Promise<{ token: string; expiresAt: string }> {

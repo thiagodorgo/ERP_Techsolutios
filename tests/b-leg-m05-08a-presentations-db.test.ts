@@ -6,7 +6,7 @@ import { toPresentationHistoryDto } from "../src/modules/impound/impound.present
 import { PrismaPresentationRepository } from "../src/modules/impound/impound.presentation-prisma.repository.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
-test("M05-08a T-A02: contador de vencidas sem aviso considera a declaração histórica", async () => {
+test("M05-08a T-A02/T-A04: o aviso histórico conta e a baixa não reabre custódia nem cria diária", async () => {
   const url = process.env.DATABASE_URL;
   assert.ok(url);
   const client = createPrismaClient(url);
@@ -119,18 +119,57 @@ test("M05-08a T-A02: contador de vencidas sem aviso considera a declaração his
         },
         select: { id: true },
       });
+      const processScope = { tenant_id: tenantId, process_id: legacy.processId };
+      const custodyAndCharges = async () => ({
+        process: await tx.impoundProcess.findFirstOrThrow({
+          where: { tenant_id: tenantId, id: legacy.processId },
+          select: { status: true, yard_id: true, entered_at: true },
+        }),
+        // A saída física saiu de impound_processes.released_at para o ato imutável process_exits
+        // (B-LEG-M01-01a); a custódia reaberta apareceria aqui como um ato novo.
+        exits: await tx.processExit.findMany({ where: processScope, orderBy: { id: "asc" } }),
+        releases: await tx.impoundRelease.findMany({ where: processScope, orderBy: { id: "asc" } }),
+        charges: await tx.processCharge.findMany({ where: processScope, orderBy: { id: "asc" } }),
+        spots: await tx.yardSpot.findMany({
+          where: { tenant_id: tenantId, current_process_id: legacy.processId }, orderBy: { id: "asc" },
+        }),
+        ledgers: await tx.impoundPaymentLedger.findMany({
+          where: { tenant_id: tenantId, intent: processScope }, orderBy: { id: "asc" },
+        }),
+      });
+      const before = await custodyAndCharges();
+      assert.equal(before.process.status, "RELEASED_FOR_REPAIR");
+      const beforeEvents = await tx.custodyEvent.count({ where: processScope });
       await repo.complete({
-        tenantId, processId: legacy.processId, presentationId: legacy.id,
+        tenantId, processId: legacy.processId, presentationId: legacy.id, expectedVersion: 1,
         actorId, presentedAt: closedAt, reason: "Baixa comprovada no ERP", proofId: proof.id,
       });
+      assert.deepEqual(await custodyAndCharges(), before, "a baixa altera apenas a obrigação e sua trilha");
+      const events = await tx.custodyEvent.findMany({ where: processScope, orderBy: { seq: "asc" } });
+      assert.equal(events.length, beforeEvents + 1);
+      assert.equal(events.at(-1)?.type, "PRESENTATION");
       const closedPage = await repo.list({ ...query, state: "PRESENTED", notified: true, limit: 1 });
       assert.deepEqual([closedPage.total, closedPage.items[0]?.presentation.id], [1, legacy.id]);
-      const closed = await repo.history(tenantId, legacy.processId, legacy.id);
+      const closed = await repo.historyWithAuthors(tenantId, legacy.processId, legacy.id);
       assert.ok(closed);
       assert.deepEqual(toPresentationHistoryDto(closed).acts, [
         { kind: "NOTIFIED", occurredAt: null, actorId: null, reason: null, proofId: null, originLabel: "importado do sistema antigo" },
-        { kind: "PRESENTED", occurredAt: closedAt.toISOString(), actorId, reason: "Baixa comprovada no ERP", proofId: proof.id },
+        { kind: "PRESENTED", occurredAt: closedAt.toISOString(), actorId, authorName: "Operador de teste", reason: "Baixa comprovada no ERP", proofId: proof.id },
       ]);
+      const correctedAt = new Date("2026-12-03T15:00:00.000Z");
+      const revisedDueAt = "2026-12-11T23:59:59.999-03:00";
+      await repo.correct({
+        tenantId, processId: flag.processId, presentationId: flag.id, expectedVersion: 1,
+        actorId, occurredAt: correctedAt, reason: "Prazo confirmado no termo", patch: { dueAt: revisedDueAt },
+      });
+      const corrected = await repo.historyWithAuthors(tenantId, flag.processId, flag.id);
+      assert.ok(corrected);
+      const versions = toPresentationHistoryDto(corrected).versions;
+      assert.deepEqual(versions.map(({ version, kind, authorName }) => ({ version, kind, authorName })), [
+        { version: 1, kind: "LEGACY_IMPORT", authorName: undefined },
+        { version: 2, kind: "CORRECTION", authorName: "Operador de teste" },
+      ]);
+      assert.equal(versions[1]?.snapshot.dueAt, revisedDueAt);
       throw rollback;
     }, { timeout: 15000 }), error => error === rollback);
   } finally {

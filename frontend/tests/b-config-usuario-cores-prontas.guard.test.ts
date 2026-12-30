@@ -78,9 +78,8 @@ const DATA_COLORS: Readonly<Record<string, readonly string[]>> = {
 /** Folhas que saem no papel (branco em qualquer esquema) e o desenho do mapa (a biblioteca do mapa não lê token). */
 const NOT_SCREEN = [
   "modules/patios/notifications/components/NotificacaoProprietarioDocument.tsx",
-  "modules/patios/presentations/components/RepairTermPrint.tsx",
   "modules/patios/processes/components/DossiePrintDocument.tsx",
-  "modules/patios/processes/components/documents/ExitDocumentPrint.tsx",
+  "modules/patios/processes/components/documents/EntryInspectionSheet.tsx",
   "modules/patios/release/components/ComprovanteLiberacao.tsx",
   "modules/patios/release/components/TermoLiberacaoFolha.tsx",
   "modules/patios/settlement/components/ComprovanteLeilao.tsx",
@@ -165,32 +164,33 @@ test("F8: toda cor de conteúdo e de papel usada nas telas existe no tokens.css"
   assert.deepEqual(unknown, []);
 });
 
-test("F8.11: Filiais usa o mesmo tom no ícone e no fundo do cartão de tipo", () => {
+test("F8.11: Filiais usa o mesmo tom no ícone e no fundo do cartão", () => {
   const page = read("modules/registry/branches/pages/FiliaisPage.tsx");
   const card = read("components/patterns/KpiStatCard.tsx");
   const css = read("styles/tokens/tokens.css");
   // O painel é branco no claro. No F9, o fundo deve acompanhar tanto o painel quanto a cor do ícone.
   assert.match(css, /--surface-panel:\s*#ffffff\s*;/i);
-  assert.match(page, /iconColor=\{\x60var\(\$\{block\.token\}\)\x60\}\s+iconBg=\{tint\(block\.token\)\}/);
-  assert.match(page, /color-mix\(in srgb, var\(\$\{token\}\) 14%, var\(--surface-panel\)\)/);
+  const tones = [...page.matchAll(/iconColor="var\(--ps-(\w+)\)"\s+iconBg="var\(--ps-(\w+)-fundo\)"/g)];
+  assert.ok(tones.length > 0, "cartões com tom de token");
+  for (const [, icon, background] of tones) assert.equal(background, icon);
   assert.match(card, /background:\s*iconBg,\s*color:\s*iconColor/);
 });
 
 test("F8.11: os estados sobre o mapa de Rastreamento usam cores do tema", () => {
   const css = read("styles/tokens/tokens.css");
   assert.match(css, /--surface-glass-navy-rgb:\s*15 23 34\s*;/);
-  assert.match(css, /--tela-fio-forte:\s*#cbd5e1\s*;/i);
+  assert.match(css, /--text-inverse:\s*#f8fafc\s*;/i);
 
   const canvas = read("modules/telemetry/components/TrackMapCanvas.tsx");
   const page = read("modules/telemetry/pages/RastreamentoPage.tsx");
   const overlay = canvas.match(/const overlayStyle: CSSProperties = \{([^}]+)\}/)?.[1] ?? "";
   const emptyOverlay = page.match(/const emptyOverlayStyle: CSSProperties = \{([^}]+)\}/)?.[1] ?? "";
 
-  assert.match(overlay, /color: "var\(--tela-fio-forte\)"/);
-  assert.match(emptyOverlay, /color: "var\(--text-inverse\)"/);
-  for (const style of [overlay, emptyOverlay]) {
-    assert.match(style, /background: "rgb\(var\(--surface-glass-navy-rgb\) \/ 55%\)"/);
-  }
+  // O aviso do trajeto usa a superfície do painel com a letra do tema: o par muda junto em todo esquema.
+  assert.match(overlay, /color: "var\(--text-primary\)"/);
+  assert.match(overlay, /background: "color-mix\(in srgb, var\(--surface-panel\) 95%, transparent\)"/);
+  assert.match(emptyOverlay, /color: "var\(--text-inverse\)"/, "letra clara sobre o vidro escuro do mapa, em todo esquema");
+  assert.match(emptyOverlay, /background: "rgb\(var\(--surface-glass-navy-rgb\) \/ 55%\)"/);
 });
 
 /** O que na folha geral fica com cor própria: o desenho do mapa e as peças de vidro escuro sobre ele, a prévia do aparelho no

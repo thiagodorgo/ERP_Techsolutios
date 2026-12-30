@@ -65,6 +65,7 @@ export function useUsers(filters: UsersFilters) {
     error: state.error,
     forbidden: state.forbidden,
     stale: state.stale,
+    readyForContext: state.contextKey === contextKey && state.lastUpdatedAt !== null,
     lastUpdatedAt: state.lastUpdatedAt,
     refresh,
   };

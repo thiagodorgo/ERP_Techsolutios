@@ -1,10 +1,12 @@
-// B-LEG-M13-01 (fatia 01c) — quatro relatórios de contas. Todo número vem pronto do servidor; a tela não soma dinheiro.
+// B-LEG-M13-01 (fatia 01c) — quatro relatórios de contas. Totais do recorte sempre vêm do servidor.
 import { apiBlobRequest, apiRequest } from "../../services/api/client";
 import { downloadReportResponses, fetchScopes, type ReportFile } from "../process-reports/process-reports.service";
 
 export const FINANCIAL_REPORT_PATH = "/reports/financial-titles";
 export const FINANCIAL_EXPORT_JOBS_PATH = "/reports/exports";
 export const FINANCIAL_PAGE_SIZE = 50;
+// FINANCIAL_TITLE_CURRENCIES limita os títulos financeiros a BRL no contrato v1.
+export const FINANCIAL_REPORT_CURRENCY = "BRL";
 
 export type FinancialView = "receivable_open" | "receivable_paid" | "payable_open" | "payable_paid";
 export type OpenDateBasis = "due" | "issue";
@@ -41,11 +43,19 @@ export type FinancialRow = {
   readonly paymentDate: string | null;
 };
 
+export type FinancialReportCurrencyTotals = {
+  readonly currency: string;
+  readonly totalAmount: string;
+  readonly totalPaidAmount: string;
+};
+
 export type FinancialReport = {
   readonly items: readonly FinancialRow[];
   readonly total: number;
-  readonly totalAmount: string;
-  readonly totalPaidAmount: string;
+  readonly totalAmount: string | null;
+  readonly totalPaidAmount: string | null;
+  readonly currency?: string | null;
+  readonly totalsByCurrency?: readonly FinancialReportCurrencyTotals[];
   readonly pendingReviewCount: number;
   readonly limit: number;
   readonly offset: number;
@@ -58,6 +68,10 @@ export const VIEWS: readonly { readonly id: FinancialView; readonly label: strin
   { id: "payable_paid", label: "Contas pagas", short: "Pagas", paid: true },
 ];
 export const isPaidView = (view: FinancialView): boolean => view === "receivable_paid" || view === "payable_paid";
+
+export function financialReportTotal(report: FinancialReport, view: FinancialView): string | null {
+  return isPaidView(view) ? report.totalPaidAmount : report.totalAmount;
+}
 
 const ID_PARAMS: Readonly<Record<IdFilterKey, readonly [string, string]>> = {
   partyId: ["pessoa", "party_id"], branchId: ["filial", "branch_id"], yardId: ["patio", "yard_id"], uopId: ["uop", "uop_id"], authorityId: ["delegacia", "authority_id"],
@@ -166,15 +180,27 @@ export function adaptFinancialScopes(input: unknown): FinancialScopes {
 export function adaptFinancialReport(input: unknown): FinancialReport {
   const raw = record(record(input)?.data);
   if (!raw || !Array.isArray(raw.items)) throw outOfContract();
+  const totalsByCurrency = raw.totalsByCurrency === undefined ? undefined : readCurrencyTotals(raw.totalsByCurrency);
   return {
     items: raw.items.map(adaptRow),
     total: count(raw.total),
-    totalAmount: money(raw.totalAmount),
-    totalPaidAmount: money(raw.totalPaidAmount),
+    totalAmount: raw.totalAmount == null ? null : money(raw.totalAmount),
+    totalPaidAmount: raw.totalPaidAmount == null ? null : money(raw.totalPaidAmount),
+    ...(totalsByCurrency === undefined ? {} : { currency: text(raw.currency), totalsByCurrency }),
     pendingReviewCount: count(raw.pendingReviewCount),
     limit: count(raw.limit),
     offset: count(raw.offset),
   };
+}
+
+function readCurrencyTotals(input: unknown): readonly FinancialReportCurrencyTotals[] {
+  if (!Array.isArray(input)) throw outOfContract();
+  return input.map((raw) => {
+    const group = record(raw);
+    const currency = text(group?.currency);
+    if (!group || !currency || !/^[A-Z]{3}$/.test(currency)) throw outOfContract();
+    return { currency, totalAmount: money(group.totalAmount), totalPaidAmount: money(group.totalPaidAmount) };
+  });
 }
 
 function adaptRow(input: unknown): FinancialRow {

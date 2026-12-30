@@ -107,3 +107,24 @@ test("T-CV-01 confirma duas versões, classifica por IBGE e recusa a anterior pa
   });
   assert.deepEqual(await resolveCteTransportRouteForUse(repository, current.route), current);
 });
+
+test("T-CV-prod repetir a confirmação a partir da mesma versão não cria outra e edição antiga é recusada", async () => {
+  const stored: StoredCteTransportRoute[] = [];
+  const repository: CTeTransportRouteRepository = {
+    async lockProcess() {},
+    async findLatest() { return stored.at(-1) ?? null; },
+    async insert(confirmation) { stored.push(confirmation); },
+  };
+  const input = {
+    ...context, confirmedByUserId: "user-1", confirmedAt: confirmedRoute.confirmedAt,
+    origin: confirmedRoute.origin, destination: confirmedRoute.destination,
+  };
+  const first = await confirmCteTransportRoute(repository, input, 0);
+  assert.equal(first.route.confirmationVersion, "1");
+  assert.deepEqual(await confirmCteTransportRoute(repository, input, 0), first);
+  assert.equal(stored.length, 1);
+  const correction = { ...input, destination: { city: "Recife", uf: "PE", ibge: "2611606" } };
+  await assert.rejects(confirmCteTransportRoute(repository, correction, 0), { reason: "cte_route_confirmation_changed" });
+  const second = await confirmCteTransportRoute(repository, correction, 1);
+  assert.equal(second.route.confirmationVersion, "2");
+});

@@ -28,12 +28,18 @@ export function toFieldDispatchDto(dispatch: FieldDispatch) {
   };
 }
 
-export function toFieldDispatchListDto(result: ListFieldDispatchesResult) {
+export function toFieldDispatchListDto(result: ListFieldDispatchesResult, names?: ReadonlyMap<string, string>) {
   return {
     items: result.items.map((dispatch) => ({
       id: dispatch.id,
       workOrderId: dispatch.workOrderId,
+      ...(dispatch.workOrder ? {
+        workOrderCode: dispatch.workOrder.code,
+        workOrderTitle: dispatch.workOrder.title,
+        priority: dispatch.workOrder.priority,
+      } : {}),
       operatorUserId: dispatch.operatorUserId,
+      operatorName: names?.get(dispatch.operatorUserId) ?? null,
       towVehicleId: dispatch.towVehicleId,
       status: dispatch.status,
       observation: dispatch.observation ?? null,
@@ -41,6 +47,7 @@ export function toFieldDispatchListDto(result: ListFieldDispatchesResult) {
       createdAt: dispatch.createdAt.toISOString(),
       updatedAt: dispatch.updatedAt.toISOString(),
     })),
+    ...(result.summary ? { summary: result.summary } : {}),
     pagination: {
       limit: result.limit,
       offset: result.offset,
@@ -66,9 +73,14 @@ export function toFieldDispatchEventDto(event: FieldDispatchEvent) {
   };
 }
 
-export function toFieldDispatchDetailDto(dispatch: FieldDispatch, timeline: readonly FieldDispatchEvent[]) {
+export function toFieldDispatchDetailDto(
+  dispatch: FieldDispatch,
+  timeline: readonly FieldDispatchEvent[],
+  operatorName?: string,
+) {
   return {
     ...toFieldDispatchDto(dispatch),
+    operatorName: operatorName ?? null,
     timeline: timeline.map(toFieldDispatchEventDto),
   };
 }

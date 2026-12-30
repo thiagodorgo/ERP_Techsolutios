@@ -1,0 +1,35 @@
+{
+  "issuedAt": "Emitido em 29/12/2026 - 12:04:05",
+  "filterLabels": ["Forma Pagto.", "Histórico", "Cent.Custo", "Origem", "Caixa", "Período Selecionado"],
+  "footer": ["Pendentes de conferência: 3", "Totais", "Registros:", "Total:"],
+  "views": {
+    "receivable_open": {
+      "title": "Relação de Contas a Receber",
+      "headers": ["Documento", "Parcela", "Vencimento", "Cliente/Parceiro", "Valor", "Tipo Documento", "Histórico"],
+      "cells": ["NF 7", "2/3", "10/12/2026", "Pessoa Fictícia", "R$ 1.234,50", "Boleto", "Guarda"],
+      "party": "Cliente",
+      "total": "R$ 9.999,99"
+    },
+    "receivable_paid": {
+      "title": "Relação de Contas Recebidas",
+      "headers": ["Documento", "Parcela", "Pagamento", "Cliente/Parceiro", "Valor Pago", "Tipo Documento", "Histórico"],
+      "cells": ["NF 7", "2/3", "11/12/2026", "Pessoa Fictícia", "R$ 1.000,00", "Boleto", "Guarda"],
+      "party": "Cliente",
+      "total": "R$ 8.888,88"
+    },
+    "payable_open": {
+      "title": "Relação de Contas a Pagar",
+      "headers": ["Documento", "Parcela", "Vencimento", "Fornecedor", "Descrição da Despesa", "Valor", "Tipo Documento", "Histórico"],
+      "cells": ["NF 7", "2/3", "10/12/2026", "Pessoa Fictícia", "Descrição fictícia do serviço prestado no pátio", "R$ 1.234,50", "Boleto", "Guarda"],
+      "party": "Fornecedor",
+      "total": "R$ 9.999,99"
+    },
+    "payable_paid": {
+      "title": "Relação de Contas Pagas",
+      "headers": ["Documento", "Parcela", "Pagamento", "Fornecedor", "Descrição", "Valor Pago", "Tipo Documento", "Histórico"],
+      "cells": ["NF 7", "2/3", "11/12/2026", "Pessoa Fictícia", "Descrição fictícia do serviço prestado no pátio", "R$ 1.000,00", "Boleto", "Guarda"],
+      "party": "Fornecedor",
+      "total": "R$ 8.888,88"
+    }
+  }
+}

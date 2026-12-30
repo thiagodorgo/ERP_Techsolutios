@@ -303,15 +303,15 @@ if (!url) {
     assert.deepEqual(await scopeRows(watched), before, "nenhuma escrita recusada alterou o banco (autopromoção negada)");
 
     // Controle positivo do restrito: dentro do alcance, sobre alvo gerenciável → 200.
-    const inside = await call("PUT", scopePath(idOf("tGrant")), "actorA", { scopes: [{ scope_type: "YARD", resource_id: s.yards.XA }] });
+    const inside = await call("PUT", scopePath(idOf("tGrant")), "actorA", { expected_scopes: [{ scope_type: "YARD", resource_id: s.yards.XA }], scopes: [{ scope_type: "YARD", resource_id: s.yards.XA }] });
     assert.equal(inside.status, 200);
     assert.deepEqual(inside.json.data?.scopes, [{ scopeType: "YARD", resourceId: s.yards.XA }]);
 
     // Controle positivo do ator ORGANIZATION: concede ORGANIZATION e edita o próprio escopo.
-    const orgGrant = await call("PUT", scopePath(idOf("tGrantOrg")), "actorOrg", { scopes: [{ scope_type: "ORGANIZATION" }] });
+    const orgGrant = await call("PUT", scopePath(idOf("tGrantOrg")), "actorOrg", { expected_scopes: [{ scope_type: "YARD", resource_id: s.yards.XA }], scopes: [{ scope_type: "ORGANIZATION" }] });
     assert.equal(orgGrant.status, 200);
     assert.deepEqual(orgGrant.json.data?.scopes, [{ scopeType: "ORGANIZATION", resourceId: null }]);
-    const orgSelf = await call("PUT", scopePath(idOf("actorOrg")), "actorOrg", { scopes: [{ scope_type: "ORGANIZATION" }] });
+    const orgSelf = await call("PUT", scopePath(idOf("actorOrg")), "actorOrg", { expected_scopes: [{ scope_type: "ORGANIZATION" }], scopes: [{ scope_type: "ORGANIZATION" }] });
     assert.equal(orgSelf.status, 200);
     // O próprio usuário (restrito) continua lendo o próprio escopo.
     assert.equal((await call("GET", scopePath(idOf("actorA")), "actorA")).status, 200);

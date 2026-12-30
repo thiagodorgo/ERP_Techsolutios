@@ -245,6 +245,7 @@ export const PERMISSION_CATALOG = [
   // B-LEG-M02-01 — porta dedicada para criar a vistoria de pátio server-driven. Não reutiliza
   // impound:inspect nem checklist_runs:create, pois ambas abrem superfícies genéricas adicionais.
   "impound:yard_checklist_create",
+  "impound:yard_exit_checklist_execute",
   "impound:allocate",
   // Ω5P PR-09 (D-Ω5P-NOTIF-03) — registrar EMISSÃO/DISPENSA de notificações legais (ato probatório do rito do
   // art. 328). Distribuição espelha impound:transition/inspect (gestão+admins). A DUE-marking é do SISTEMA (job).
@@ -594,6 +595,8 @@ export const DELEGATED_ONLY_PERMISSIONS = [
   "fiscal_documents:refresh",
   "fiscal_documents:cancel",
   "fiscal_documents:archive_rejected",
+  "fiscal_documents:manual_entry",
+  "screen:reports.vehicleMargin",
 ] as const;
 
 // B-LEG-M10-04b (D-DONO 12/12) e B-LEG-M02-12 (12a) — chaves DELEGATED_ONLY não são herdadas por
@@ -1097,7 +1100,7 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|B-LEG-M04-07a|8e01d80f6|decisoes-dono\.md:(491|722|3767|1186|1206|1212|1216|1217|1393|1437|1579|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3424|3429))$/;
+const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|B-LEG-M04-07a|8e01d80f6|decisoes-dono\.md:(491|722|3767|1186|1206|1212|1216|1217|1393|1386|1437|1579|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3424|3429))$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "platform:payout-share:manage", roles: ["super_admin", "platform_admin"], decisionRef: "decisoes-dono.md:491" },
@@ -1140,6 +1143,8 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "screen:patios.judicialRemovals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "screen:patios.otherDestinations", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "screen:patios:processo:nfse", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  // B-LEG-M07-03 (03a-2) — entre os administradores, só o da organização recebe a tela de CT-e (P-03-2).
+  { permission: "screen:patios:processo:cte", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1386" },
   // B-LEG-M02-13 (13b) — D-DONO-1412-RESPOSTAS: a seção Ficha de Avaliação NÃO nasce bloqueada; os três admins veem.
   { permission: "screen:patios:processo:ficha-avaliacao", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1437" },
   { permission: "screen:reports.processMovements", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
@@ -1155,6 +1160,8 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   // F19 — Configuração fiscal: tela de cadastro pela mesma regra; ler e gravar seguem em fiscal_config:manage, que os três já têm.
   { permission: "screen:tenant.fiscalConfiguration", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
   { permission: "auction:send_lot", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1963" },
+  // D-DONO-1812-PERMISSOES-LEGADO: o administrador da organização cobre o Operador de pátio ausente na saída.
+  { permission: "impound:yard_exit_checklist_execute", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2000" },
   { permission: "damages:approve_discount", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2027" },
   { permission: "purchase_orders:approve", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2193" },
   // D-DONO-2012-ADMIN-TELAS-CADASTRO (decisoes-dono.md:2201-2202, 20/12): "sim, libera para os três administradores".
@@ -1172,6 +1179,9 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
 ];
 
 export const ADMIN_POST_MARK_WITHDRAWN = [
+  // A saída do veículo é ato da organização: a chave para no administrador dela.
+  { permission: "impound:yard_exit_checklist_execute", role: "super_admin", decisionRef: "decisoes-dono.md:2000" },
+  { permission: "impound:yard_exit_checklist_execute", role: "platform_admin", decisionRef: "decisoes-dono.md:2000" },
   // Triagem: as duas chaves são reservadas ao administrador da organização, não à plataforma.
   { permission: "authority_removals:read", role: "super_admin", decisionRef: "decisoes-dono.md:1951" },
   { permission: "authority_removals:receive", role: "super_admin", decisionRef: "decisoes-dono.md:1951" },
@@ -1213,6 +1223,9 @@ export const ADMIN_POST_MARK_WITHDRAWN = [
   // B-LEG-M09-02 (02b) — a tela Órgãos e unidades é da organização; as permissões de dado não mudam.
   { permission: "screen:registry.authorityUnits", role: "super_admin", decisionRef: "decisoes-dono.md:1212" },
   { permission: "screen:registry.authorityUnits", role: "platform_admin", decisionRef: "decisoes-dono.md:1212" },
+  // B-LEG-M07-03 (03a-2) — a tela de CT-e é da organização: a plataforma não a herda (P-03-2).
+  { permission: "screen:patios:processo:cte", role: "super_admin", decisionRef: "decisoes-dono.md:1386" },
+  { permission: "screen:patios:processo:cte", role: "platform_admin", decisionRef: "decisoes-dono.md:1386" },
 ] as const;
 
 export function isAdminRole(role: string): role is AdminRole {
@@ -1297,6 +1310,7 @@ const BASE_ROLE_PERMISSIONS = {
     "fiscal_documents:read",
     "fiscal_documents:issue",
     "screen:patios:processo:nfse",
+    "screen:patios:processo:cte",
     "fiscal_config:manage",
     "notifications:read",
     "notifications:update",
@@ -1843,6 +1857,7 @@ const BASE_ROLE_PERMISSIONS = {
     "fiscal_documents:read",
     "fiscal_documents:issue",
     "screen:patios:processo:nfse",
+    "screen:patios:processo:cte",
     // B-LEG-M03-01 — preserva a tela de Serviços já concedida ao Financeiro; o novo gate exige poder + tela.
     "screen:billing_catalog",
     "screen:financial_receipt_detail",

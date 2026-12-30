@@ -1,5 +1,7 @@
 import type { DenseColumn } from "../../../components/dense-list";
 import { DenseTable } from "../../../components/dense-list";
+import { StatePanel } from "../../../components/patterns";
+import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 import { getNotificationCategory, NOTIFICATION_CATEGORY_LABELS } from "../notification.adapter";
 import { formatNotifyAt } from "../scheduled-notification.adapter";
 import type { NotificationItem } from "../notification.types";
@@ -16,7 +18,6 @@ const COLUMNS: DenseColumn<NotificationItem>[] = [
   {
     key: "title",
     header: "Título",
-    width: "28%",
     render: (item) => (item.status === "unread" ? <strong>{item.title}</strong> : <span>{item.title}</span>),
   },
   {
@@ -40,18 +41,20 @@ export function NotificationList({
   emptyDetail,
 }: {
   notifications: NotificationItem[];
-  onArchive: (notification: NotificationItem) => void;
-  onMarkRead: (notification: NotificationItem) => void;
+  onArchive?: (notification: NotificationItem) => void;
+  onMarkRead?: (notification: NotificationItem) => void;
   onOpen: (notification: NotificationItem) => void;
   expandedId?: string | null;
   onToggle?: (notification: NotificationItem) => void;
   emptyDetail?: string;
 }) {
+  const compact = useNarrowScreen("(max-width: 1024px)");
+
   if (notifications.length === 0) {
     return (
-      <p className="notificacoes-vazio" data-state="empty">
-        <strong>Nenhuma notificação encontrada</strong> {emptyDetail ?? "A central exibirá eventos relevantes da sua organização aqui."}
-      </p>
+      <StatePanel tone="empty" embedded title="Nenhuma notificação encontrada"
+        detail={emptyDetail ?? "Os avisos da sua organização aparecem aqui."}
+      />
     );
   }
 
@@ -59,7 +62,7 @@ export function NotificationList({
     <DenseTable
       rows={notifications}
       keyForRow={(item) => item.id}
-      columns={COLUMNS}
+      columns={compact ? COLUMNS.filter(({ key }) => key !== "category") : COLUMNS}
       cellTitle={(item, key) => (key === "title" ? `${item.title} — ${item.message}` : key === "createdAt" ? formatNotifyAt(item.createdAt) : undefined)}
       sort={null}
       onSort={NOOP_SORT}

@@ -1,5 +1,5 @@
 import { Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from "react";
 import { useNavigate } from "react-router-dom";
 
 import type { ReportNavigationSession } from "../../modules/navigation/report-navigation.access";
@@ -12,7 +12,15 @@ import {
   resolvePaletteKey,
   type CommandDestination,
 } from "./logic";
-import { searchPaletteItems, usePaletteSourceRevision, type PaletteSearchResult } from "./sources";
+import {
+  collectPaletteItems,
+  eligiblePaletteSources,
+  getPaletteSources,
+  getServerPaletteSources,
+  searchPaletteItems,
+  subscribePaletteSources,
+  type PaletteSearchResult,
+} from "./sources";
 
 const LIST_ID = "command-palette-list";
 
@@ -28,6 +36,7 @@ export function CommandPaletteView({
   inputRef,
   panelRef,
   repeated,
+  searchStatus,
   onQueryChange,
   onKeyDown,
   onSelect,
@@ -40,6 +49,7 @@ export function CommandPaletteView({
   panelRef?: RefObject<HTMLDivElement | null>;
   /** Nomes que se repetem entre os destinos da pessoa: só eles mostram o módulo embaixo. */
   repeated?: ReadonlySet<string>;
+  searchStatus?: "loading" | "failed" | undefined;
   onQueryChange: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
   onSelect: (destination: CommandDestination) => void;
@@ -66,6 +76,9 @@ export function CommandPaletteView({
         </div>
 
         <div className="command-palette__popup">
+          {searchStatus === "failed" ? (
+            <p className="command-palette__empty" role="alert">Não foi possível pesquisar os itens desta tela. Tente novamente.</p>
+          ) : null}
           {results.length > 0 ? (
             <ul className="command-palette__list" id={LIST_ID} role="listbox" aria-label="Destinos">
               {results.map((destination, index) => (
@@ -120,7 +133,7 @@ export function CommandPalette({
   groupPanelOrganizations?: number | null;
 }) {
   const navigate = useNavigate();
-  const { roles, can } = usePermissions();
+  const { roles, can, activeContext } = usePermissions();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -131,36 +144,44 @@ export function CommandPalette({
     [provided, roles, can, reportSession, groupPanelOrganizations],
   );
   const repeated = useMemo(() => repeatedLabels(destinations), [destinations]);
-  const sourceRevision = usePaletteSourceRevision();
-  // Itens da tela aberta (vêm antes dos destinos). `for` guarda o texto a que pertencem: resposta atrasada não aparece.
-  const [found, setFound] = useState<(PaletteSearchResult & { readonly for: string; readonly revision: number }) | null>(null);
+  const registered = useSyncExternalStore(subscribePaletteSources, getPaletteSources, getServerPaletteSources);
+  const [found, setFound] = useState<{
+    readonly query: string;
+    readonly context: typeof activeContext;
+    readonly bySource: PaletteSearchResult;
+  } | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const searchState = found?.for === query && found.revision === sourceRevision ? (found.failed ? "failed" : "idle") : query.trim().length >= 2 ? "loading" : "idle";
+  // A lista visível acompanha a inscrição atual de cada fonte, sem esperar outra consulta.
+  const current = found?.query === query && found.context === activeContext ? found.bySource : null;
+  const { items, failed } = useMemo(() => collectPaletteItems(current, registered), [current, registered]);
+  const loading = eligiblePaletteSources(query, registered).some((source) => !current?.has(source));
+  const searchState = failed ? "failed" : loading ? "loading" : "idle";
   useEffect(() => {
-    if (!open) return;
+    if (!open || eligiblePaletteSources(query, registered).length === 0) return;
     let active = true;
     const timer = setTimeout(() => {
-      void searchPaletteItems(query).then((result) => {
-        if (active) setFound({ for: query, revision: sourceRevision, ...result });
+      void searchPaletteItems(query, registered).then((bySource) => {
+        if (active) setFound({ query, context: activeContext, bySource });
       });
     }, 200);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [open, query, attempt, sourceRevision]);
+  }, [open, query, attempt, activeContext, registered]);
   const results = useMemo<readonly CommandDestination[]>(
     () => [
-      ...(found?.for === query && found.revision === sourceRevision ? found.items.map((item) => ({ label: item.label, path: `item:${item.id}`, group: "", open: item.open })) : []),
+      ...items.map((item) => ({ label: item.label, path: `item:${item.id}`, group: "", open: item.open })),
       ...filterDestinations(destinations, query),
     ],
-    [destinations, found, query, sourceRevision],
+    [destinations, items, query],
   );
 
   // Ao abrir: limpa a busca, reseta a seleção e prende o foco no input.
   useEffect(() => {
     if (!open) return;
     setQuery("");
+    setFound(null);
     setActiveIndex(0);
     const id = requestAnimationFrame(() => inputRef.current?.focus());
     return () => cancelAnimationFrame(id);

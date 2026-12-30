@@ -7,6 +7,7 @@ import test from "node:test";
 import type { Permission } from "../src/modules/core-saas/permissions/catalog.js";
 import type { Tenant } from "../src/modules/core-saas/types/core-saas.types.js";
 import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
+import { grantOrganizationScope } from "./helpers/organization-scope.js";
 
 // B-LEG-M04-02a — as rotas de título cobram a chave de EXCLUIR (T-A1), a matriz de perfis do catálogo
 // real (T-A2), o lado do título (T-A4), o recorte da lista por lado (T-A5) e o 404 de outra organização
@@ -75,7 +76,7 @@ test("T-07A-02: a baixa exige a tela do lado da conta", async () => {
     const settle = (screen: Permission) => requestJson(baseUrl, `/api/v1/financial-titles/${payable}/pay`, {
       method: "POST",
       headers: permissionHeaders(tenantA, "legacy_finance", [screen, "financial_entries:create", "financial_titles:read"]),
-      body: { account_id: accountId, amount: 100, payment_method: "pix", occurred_at: "2027-03-10" },
+      body: { account_id: accountId, amount: 100, payment_method: "pix", occurred_at: "2026-03-10" },
     });
     assert.equal((await settle("screen:finance.receivables")).status, 403);
     assert.equal((await settle("screen:finance.payables")).status, 201);
@@ -92,7 +93,7 @@ test("T-TOP-03: as cinco rotas exigem a tela do lado efetivo do título", async 
       const deniedId = await createTitle(baseUrl, tenantA, denied);
       const allowedBody = await titleBody(tenantA, allowed);
       const deniedBody = await titleBody(tenantA, denied);
-      const payment = { account_id: allowedBody.account_id, amount: 100, payment_method: "pix", occurred_at: "2027-03-10" };
+      const payment = { account_id: allowedBody.account_id, amount: 100, payment_method: "pix", occurred_at: "2026-03-10" };
       const routes = (side: string, id: string, body: typeof allowedBody) => [
         ["GET", `/financial-titles?view=${side}_open`, undefined, 200],
         ["GET", `/financial-titles/next-document?direction=${side}`, undefined, 200],
@@ -212,12 +213,11 @@ test("G-02 · ações incompletas das telas consumidoras não autorizam a lista"
 test("G-02 e G-01 · HEAD exige a mesma autorização que GET nas leituras financeiras", async () => {
   await withTitleApi(async ({ baseUrl, tenantA }) => {
     const accountId = await seedMemoryTitleAccount(tenantA.id);
-    const head = async (path: string, permissions: readonly Permission[]) => (
-      await fetch(`${baseUrl}/api/v1${path}`, {
-        method: "HEAD",
-        headers: permissionHeaders(tenantA, "legacy_finance", permissions),
-      })
-    ).status;
+    const head = async (path: string, permissions: readonly Permission[]) => {
+      const headers: Record<string, string> = permissionHeaders(tenantA, "legacy_finance", permissions);
+      await grantOrganizationScope(headers["x-tenant-id"], headers["x-user-id"]);
+      return (await fetch(`${baseUrl}/api/v1${path}`, { method: "HEAD", headers })).status;
+    };
     assert.equal(await head("/financial-accounts", ["financial_accounts:read"]), 403);
     const stampAccess = ["financial_accounts:read", "financial_titles:update", "financial_entries:update"] as const;
     assert.equal(await head("/financial-accounts", stampAccess), 200);
@@ -529,7 +529,7 @@ async function titleBody(tenant: Tenant, direction: "receivable" | "payable") {
     party_type: direction === "receivable" ? "customer" : "supplier",
     party_name: direction === "receivable" ? "Cliente 02a" : "Fornecedor 02a",
     amount: 100,
-    due_date: "2027-03-10",
+    due_date: "2026-03-10",
     issue_date: "2027-01-10",
   };
 }
@@ -557,6 +557,7 @@ async function requestJson(
   path: string,
   options: { readonly method?: string; readonly headers?: Record<string, string>; readonly body?: unknown } = {},
 ) {
+  await grantOrganizationScope(options.headers?.["x-tenant-id"], options.headers?.["x-user-id"]);
   const response = await fetch(`${baseUrl}${path}`, {
     method: options.method ?? "GET",
     headers: { "content-type": "application/json", ...options.headers },

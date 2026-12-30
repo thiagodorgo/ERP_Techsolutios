@@ -132,8 +132,9 @@ test("T-44 pago e saldo do servidor; o simulador some sem a permissão e aparece
   assert.match(html, /R\$\s*12,34/);
   assert.match(html, /Saldo devido/);
   assert.match(html, /R\$\s*187,66/);
-  assert.doesNotMatch(renderGuia({ canProject: false, onAsOfDateChange: () => {} }), /Retirar em/);
-  assert.match(renderGuia({ canProject: true, onAsOfDateChange: () => {} }), /Retirar em/);
+  assert.doesNotMatch(renderGuia({ canProject: false, onAsOfDateChange: () => {} }), /Retirar em|Filtrar/);
+  // A data da simulação fica recolhida no botão Filtrar.
+  assert.match(renderGuia({ canProject: true, onAsOfDateChange: () => {} }), /aria-expanded="false"[^>]*>Filtrar</);
   const blocked = renderGuia({ statement: { ...STATEMENT, asOfSource: "requested", projectionBlocked: "no_current_tariff" } });
   assert.match(blocked, /Simulação indisponível/);
   assert.match(renderGuia({ stale: true, lastUpdatedAt: "2026-07-27T12:00:00.000Z" }), /Dados desatualizados/);
@@ -203,7 +204,7 @@ test("T-09 a tela manda e repete a chave e mostra repetição, conflito e incert
   const CONFLICT = "Este envio já foi registrado com outros dados. Confira a guia antes de tentar de novo.";
   const UNCERTAIN = "Não deu para confirmar se a cobrança foi gravada. Tente de novo aqui: ela não será lançada duas vezes.";
 
-  async function open(replies: Array<() => Promise<Response>>) {
+  async function open(replies: Array<() => Promise<Response>>, currency = "BRL") {
     const seen = { bodies: [] as Record<string, unknown>[], refreshed: 0, done: 0, closed: 0 };
     globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
       seen.bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
@@ -214,7 +215,7 @@ test("T-09 a tela manda e repete a chave e mostra repetição, conflito e incert
     await act(async () => {
       root.render(
         <LancamentoChargeModal
-          processId="p1" lines={STATEMENT.lines} currency="BRL" context={{}}
+          processId="p1" lines={STATEMENT.lines} currency={currency} context={{}}
           onClose={() => { seen.closed += 1; }} onDone={() => { seen.done += 1; }} onRefresh={() => { seen.refreshed += 1; }}
         />,
       );
@@ -222,6 +223,11 @@ test("T-09 a tela manda e repete a chave e mostra repetição, conflito e incert
     const field = (label: string) => elements(elements(dom.doc.body, (el) => el.localName === "label" && text(el).startsWith(label))[0]!, (el) => el.localName === "input")[0]!;
     const type = (label: string, value: string) =>
       act(async () => (propsOf(field(label)).onChange as (event: unknown) => void)({ target: { value }, currentTarget: { value } }));
+    const select = (label: string, value: string) => act(async () => {
+      const wrapper = elements(dom.doc.body, (el) => el.localName === "label" && text(el).startsWith(label))[0]!;
+      const control = elements(wrapper, (el) => el.localName === "select")[0]!;
+      (propsOf(control).onChange as (event: unknown) => void)({ target: { value } });
+    });
     const button = (label: string) => elements(dom.doc.body, (el) => el.localName === "button" && text(el) === label)[0];
     const submit = () =>
       act(async () => {
@@ -230,7 +236,7 @@ test("T-09 a tela manda e repete a chave e mostra repetição, conflito e incert
     const alert = () => elements(dom.doc.body, (el) => el.getAttribute("role") === "alert").map(text).join("");
     await type("Descrição", "Içamento");
     await type("Valor unitário", "100,00");
-    return { seen, type, button, submit, alert, unmount: () => act(async () => root.unmount()) };
+    return { seen, field, type, select, button, submit, alert, unmount: () => act(async () => root.unmount()) };
   }
 
   await t.test("rede caída e 5xx: incerteza, guia recarregada, e o reenvio repete a mesma chave", async () => {
@@ -269,6 +275,48 @@ test("T-09 a tela manda e repete a chave e mostra repetição, conflito e incert
     await view.submit();
     assert.deepEqual([view.seen.done, view.alert()], [1, ""], "o 201 segue como hoje: recarrega e fecha pelo onDone");
     await view.unmount();
+  });
+
+  await t.test("P-03-9 mostra por que o desconto de transporte foi recusado e permite corrigir o valor", async () => {
+    const view = await open([refusal(422, "transport_discount_exceeds_net"), json(201, { data: { id: "ajuste" } })]);
+    try {
+      await view.select("Tipo de encargo", "ADJUSTMENT");
+      await view.select("Encargo a corrigir", "l-removal");
+      await view.type("Valor do ajuste", "-150,01");
+      await view.submit();
+      assert.equal(view.alert(), "Não foi possível lançarO desconto excede o valor líquido do transporte. Reduza o desconto.");
+      assert.equal(view.field("Valor do ajuste").getAttribute("aria-invalid"), "true");
+      const alertId = view.field("Valor do ajuste").getAttribute("aria-describedby");
+      assert.ok(alertId);
+      assert.equal(elements(dom.doc.body, (el) => el.getAttribute("id") === alertId)[0]?.getAttribute("role"), "alert");
+      assert.equal(propsOf(view.button("Registrar encargo")!).disabled, true);
+      await view.submit();
+      assert.equal(view.seen.bodies.length, 1);
+      assert.deepEqual([view.seen.refreshed, view.seen.done, view.seen.closed], [0, 0, 0]);
+      await view.type("Valor do ajuste", "-150,00");
+      assert.equal(view.alert(), "");
+      assert.equal(view.field("Valor do ajuste").getAttribute("aria-invalid"), null);
+      await view.submit();
+      assert.deepEqual(view.seen.bodies.map((body) => body.total_amount), ["-150.01", "-150.00"]);
+      assert.deepEqual([view.seen.done, view.alert()], [1, ""]);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  await t.test("P-03-9 informa quando a moeda do desconto difere da moeda do transporte", async () => {
+    const view = await open([refusal(422, "transport_discount_currency_mismatch")], "USD");
+    try {
+      await view.select("Tipo de encargo", "ADJUSTMENT");
+      await view.select("Encargo a corrigir", "l-removal");
+      await view.type("Valor do ajuste", "-10,00");
+      await view.submit();
+      assert.equal(view.alert(), "Não foi possível lançarO desconto precisa usar a mesma moeda da cobrança do transporte.");
+      assert.equal(view.seen.bodies[0]?.currency, "USD");
+      assert.deepEqual([view.seen.refreshed, view.seen.done, view.seen.closed], [0, 0, 0]);
+    } finally {
+      await view.unmount();
+    }
   });
 
   await t.test("falha inesperada do banco chega como 400 invalid_request: também é incerteza; o 400 de valor é recusa", async () => {

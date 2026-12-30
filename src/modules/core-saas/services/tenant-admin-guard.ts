@@ -8,6 +8,33 @@ import { isPlatformRole, ORGANIZATION_VIEW_ROLE, RoleNotAssignableError, TENANT_
 import { accessManagementPowers, minActorRoleRank, minTenantRoleRank, resetTargetRank, targetOfficeRank } from "../permissions/role-hierarchy.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
 
+// B-USERS-SEG-DESATIVADO (A6) — os dois conjuntos de chaves de papel são iguais, sem ordem e sem repetição.
+export function hasSameRoleKeys(current: readonly string[], next: readonly string[]): boolean {
+  const currentKeys = new Set(current);
+  const nextKeys = new Set(next);
+
+  if (currentKeys.size !== nextKeys.size) {
+    return false;
+  }
+
+  for (const key of currentKeys) {
+    if (!nextKeys.has(key)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+export function assertRoleSnapshot(expected: readonly string[] | null | undefined, held: readonly string[]): void {
+  if (expected === null) {
+    throw new CoreSaasError(428, "PRECONDITION_REQUIRED", "user_roles_snapshot_required", "Read the roles before replacing them.");
+  }
+  if (expected !== undefined && !hasSameRoleKeys(expected, held)) {
+    throw new CoreSaasError(409, "CONFLICT", "user_roles_stale", "The roles changed after they were read.");
+  }
+}
+
 // -----------------------------------------------------------------------------------------------
 // B-USERS-ACESSO-SEG (S3, Achado 2 do plano original, passo 1) — a TRAVA DO ADMINISTRADOR, numa
 // decisão só, usada pelos dois caminhos de `updateUser` (memória e Prisma). O que ela recusa:

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { Map as MlMap, GeoJSONSource, MapGeoJSONFeature, Popup as MlPopup, PopupOptions } from "maplibre-gl";
 
-import { AWS_MAP_ATTRIBUTION_CONTROL, loadOperationalMapStyle } from "../map/mapStyle";
+import { loadOperationalMapStyle } from "../map/mapStyle";
 import {
   OPERATIONS_MAP_SOURCE_ID,
   OPERATIONS_MAP_ANIMATION_MS,
@@ -26,7 +26,7 @@ import {
   type WorkOrderRouteFeatureCollection,
 } from "../map/routeLines";
 import type { MapViewState } from "../hooks/useMapViewMemory";
-import type { FieldLocationItem, OperationsMapPadding, OperationsMapWorkOrderPin } from "../operations-map.types";
+import type { FieldLocationItem, OperationsMapFocusTarget, OperationsMapPadding, OperationsMapWorkOrderPin } from "../operations-map.types";
 import type { WorkOrderPriority } from "../../../work-orders/work-orders.types";
 
 /**
@@ -67,8 +67,8 @@ type Props = {
   // J-MAPAS-10 — memória da visão: câmera inicial (salva > Brasil z4) + save no moveend.
   readonly initialView?: MapViewState;
   readonly onMoveEnd?: (view: MapViewState) => void;
-  // J-MAPAS-10 — pan imperativo da página (card "Em Atendimento", detalhe do técnico). `key` muda a cada pedido.
-  readonly panTarget?: { readonly lng: number; readonly lat: number; readonly key: number } | null;
+  // A posição e a aproximação são pedidas explicitamente pela página.
+  readonly panTarget?: OperationsMapFocusTarget | null;
   // J-MAPAS-10 — popup do marker de OS: a página fornece o conteúdo React; bump em closePopupSignal fecha.
   readonly renderWorkOrderPopup?: (workOrderId: string) => ReactNode;
   readonly closePopupSignal?: number;
@@ -154,7 +154,7 @@ export function OperationsMapLibreCanvas({
       try {
         const maplibregl = (await import("maplibre-gl")).default;
         await import("maplibre-gl/dist/maplibre-gl.css");
-        const style = await loadOperationalMapStyle();
+        const style = await loadOperationalMapStyle(undefined, "pt");
         if (cancelled || !containerRef.current) return;
         maplibreglRef.current = maplibregl;
 
@@ -165,13 +165,16 @@ export function OperationsMapLibreCanvas({
           style,
           center: view ? [view.lng, view.lat] : [-52.5, -15.5],
           zoom: view ? view.z : 4,
-          attributionControl: AWS_MAP_ATTRIBUTION_CONTROL,
+          attributionControl: { compact: false },
+          locale: {
+            "NavigationControl.ZoomIn": "Aproximar",
+            "NavigationControl.ZoomOut": "Afastar",
+          },
           dragRotate: false,
           pitchWithRotate: false,
         });
         mapRef.current = map;
-        // Controles no canto inferior direito (retenção deliberada da entrega SPRINT POLISH:
-        // Navigation+Fullscreen não existem no protótipo, mas foram pedidos/aprovados pelo dono).
+        // Zoom e crédito compartilham o canto livre definido no CSS do Mapa Operacional.
         map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
         map.touchZoomRotate.disableRotation();
 
@@ -250,10 +253,12 @@ export function OperationsMapLibreCanvas({
   // --- pan imperativo da página (card de atendimento / detalhe do técnico) ---
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !readyRef.current || !panTarget) return;
-    map.easeTo({ center: [panTarget.lng, panTarget.lat], duration: 400 });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [panTarget?.key]);
+    if (!map || status !== "ready" || !panTarget) return;
+    const zoom = panTarget.minimumZoom === undefined
+      ? map.getZoom()
+      : Math.max(map.getZoom(), panTarget.minimumZoom);
+    map.easeTo({ center: [panTarget.lng, panTarget.lat], zoom, duration: 400 });
+  }, [panTarget, status]);
 
   // --- fechar o popup sob comando da página (ex.: alocação concluída, Esc) ---
   useEffect(() => {

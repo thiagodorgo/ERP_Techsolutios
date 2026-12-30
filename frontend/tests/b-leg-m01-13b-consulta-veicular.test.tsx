@@ -223,7 +223,7 @@ async function choose(container: MiniDomNode, letter: "A" | "B" | "C") {
 
 // O painel mora na seção "Identificação" da Ficha; dentro dele, "Última consulta" abre o detalhe.
 async function revealIdentification(container: MiniDomNode) {
-  const target = elements(container, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === "ident")[0];
+  const target = elements(container, (el) => el.localName === "button" && el.getAttribute("data-row-key") === "ident")[0];
   assert.ok(target, "seção Identificação");
   await press(target);
 }

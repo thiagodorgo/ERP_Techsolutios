@@ -308,7 +308,9 @@ export type ProcessDetail = ProcessListItem & {
   readonly operationalProfile?: OperationalProfile | null;
   readonly regimeEntryCompositionRequired: boolean;
   /** FP-7: o servidor diz se quem está lendo pode registrar a pendência do recebimento. */
+  readonly canConfirmReceptionDocuments?: boolean;
   readonly canRegisterReceptionPending?: boolean;
+  readonly canReceiveVehicle?: boolean;
 };
 
 export type ProcessAuctionLink = { readonly id: string | null; readonly name: string | null; readonly lotId: string | null };
@@ -419,6 +421,7 @@ export type InspectionPhotoPositionDescriptor = {
 // Vistoria de recepção (art. 14 §1º). §2.8: fileUrl é o único link de mídia (console autenticado).
 export type InspectionPhotoItem = {
   readonly id: string;
+  readonly presentationId?: string;
   readonly stage: InspectionPhotoStage | null;
   readonly position: string | null;
   readonly set: string;
@@ -470,6 +473,7 @@ export type InspectionData = {
 // null quando não há vistoria registrada (404 IMPOUND_INSPECTION_NOT_FOUND → EmptyState honesto).
 /** F2 — o que a vistoria de entrada feita no app sugere para cada campo; `null` = o app não respondeu esse campo. */
 export type EntrySuggestion = {
+  readonly hodometroOrigem?: "coleta";
   readonly pneus: string | null;
   readonly equipamentosAusentes: string | null;
   readonly lataria: string | null;
@@ -610,6 +614,7 @@ export type PartyRegistrySearchResult = {
   readonly pageSize: number;
 };
 export type RegisterProcessPartyBody = {
+  readonly client_action_id?: string;
   readonly role: ProcessPartyRole;
   readonly party_id?: string;
   readonly display_name?: string;
@@ -825,6 +830,7 @@ export type YardExitChecklistRun = {
 };
 
 export type ChecklistRunSummaryItem = {
+  readonly collectionInstruments?: import("../../checklists/collection-instruments").CollectionInstruments;
   readonly id: string;
   readonly templateId: string;
   // Ω-VID PR-08 — nome do formulário (rótulo público que o guincheiro já vê no app) → identidade da linha na aba
@@ -867,7 +873,11 @@ export type CustodyHistoryItem = {
 export type InspectionVersionState = "ORIGINAL" | "CORRECTION";
 
 /** O laudo congelado numa versão (os campos que se comparam entre versões). */
-export type InspectionLaudo = {
+export type InspectionAssessmentFields = Pick<InspectionData,
+  "doorCount" | "manufactureYear" | "plateCondition" | "fuelType" | "fuelQuantity" | "hasKey"
+>;
+
+export type InspectionLaudo = InspectionAssessmentFields & {
   readonly inspectedAt: string;
   readonly agentName: string | null;
   readonly bodyworkState: string | null;

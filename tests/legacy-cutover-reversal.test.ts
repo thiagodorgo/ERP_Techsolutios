@@ -34,7 +34,7 @@ test("T-10B-EST-REV: corte recusa estorno manual antes do período e da volta à
   const enteredAt = new Date(now.getTime() - 3_600_000);
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade",
     unidentifiedReason: "Veículo sintético", completedAt: enteredAt, actorId: userId,
   });

@@ -1,5 +1,6 @@
 import { isMockMode } from "../../config/env";
 import { ApiError, apiRequest } from "../../services/api/client";
+import { adaptOperatorProfilesResponse, getOperatorProfileDisplayName } from "../registry/operator-profiles/operator-profiles.adapter";
 import { adaptAccess, adaptDevices, adaptKm, adaptRefusals, adaptTrack } from "./telemetry.adapter";
 import type {
   TelemetryAccessView,
@@ -44,6 +45,36 @@ function mapTelemetryError<T>(error: unknown): TelemetryData<T> {
     if (error.status === 422) return emptyTelemetry<T>("invalid_window");
   }
   return emptyTelemetry<T>("fallback");
+}
+
+type TelemetryProfessional = { readonly id: string; readonly name: string };
+const PROFESSIONALS_PAGE_SIZE = 100;
+
+export async function listTelemetryProfessionals(
+  context: TelemetryApiContext,
+  signal: AbortSignal,
+): Promise<TelemetryData<TelemetryProfessional>> {
+  if (isMockMode()) return emptyTelemetry("mock");
+  const options = new Map<string, TelemetryProfessional>();
+  const query = new URLSearchParams({ is_active: "true", limit: String(PROFESSIONALS_PAGE_SIZE) });
+  try {
+    let total = 0;
+    let offset = 0;
+    do {
+      const data = await apiRequest<unknown>(`/operator-profiles?${query}`, { ...context, signal });
+      const page = adaptOperatorProfilesResponse(data);
+      for (const profile of page.items) {
+        const name = getOperatorProfileDisplayName(profile);
+        if (name !== "—") options.set(profile.id, { id: profile.id, name });
+      }
+      total = page.pagination.total;
+      offset += PROFESSIONALS_PAGE_SIZE;
+      query.set("offset", String(offset));
+    } while (offset < total);
+    return { items: [...options.values()], source: "api" };
+  } catch (error) {
+    return mapTelemetryError(error);
+  }
 }
 
 // Quilometragem (GET /telemetry/km) — EXIGE professionalId no backend; o chamador só invoca com um selecionado.

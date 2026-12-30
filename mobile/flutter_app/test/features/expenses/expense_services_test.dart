@@ -31,6 +31,59 @@ void main() {
     expect(totals.kind, ExpenseSettlementKind.receivable);
   });
 
+  test('soma os itens e compara o adiantamento em centavos', () {
+    final report = ExpenseReport(
+      localId: 'pc-centavos',
+      tenantId: 'tenant-a',
+      employeeId: 'employee-1',
+      policyVersion: 'v1',
+      status: ExpenseReportStatus.draft,
+      advance: const ExpenseAdvance(tenantId: 'tenant-a', amount: 0.30),
+      items: [
+        for (final amount in [0.10, 0.20])
+          ExpenseItem(
+            localId: 'item-$amount',
+            tenantId: 'tenant-a',
+            categoryId: 'maintenance',
+            amount: amount,
+            date: DateTime.utc(2026, 6, 11),
+          ),
+      ],
+    );
+
+    final totals = const ExpenseTotalsCalculator().calculate(report);
+    expect(totals.total, 0.30);
+    expect(totals.difference, 0);
+    expect(totals.kind, ExpenseSettlementKind.zero);
+  });
+
+  test('soma registros antigos sem criar diferença abaixo de um centavo', () {
+    final report = ExpenseReport(
+      localId: 'pc-legado-centavos',
+      tenantId: 'tenant-a',
+      employeeId: 'employee-1',
+      policyVersion: 'v1',
+      status: ExpenseReportStatus.draft,
+      advance: const ExpenseAdvance(tenantId: 'tenant-a', amount: 0.30),
+      items: [
+        for (final (index, amount) in [0.10, 0.194999, 0.005001].indexed)
+          ExpenseItem(
+            localId: 'item-$index',
+            tenantId: 'tenant-a',
+            categoryId: 'maintenance',
+            amount: amount,
+            date: DateTime.utc(2026, 6, 11),
+          ),
+      ],
+    );
+
+    expect(expenseItemsTotalCents(report.items), 30);
+    final totals = const ExpenseTotalsCalculator().calculate(report);
+    expect(totals.total, 0.30);
+    expect(totals.difference, 0);
+    expect(totals.kind, ExpenseSettlementKind.zero);
+  });
+
   test('detects refund when advance is greater than total', () {
     final report = ExpenseReport(
       localId: 'pc-1',

@@ -72,6 +72,7 @@ import { PrismaApprovalRepository } from "./approval-prisma.repository.js";
 import { assertApprovalRequestOnlyOnCompletion, completionApprovalRequestInput, type ApprovalRepository } from "./approval.repository.js";
 import {
   completionEventInput,
+  dispatchSearchPlates,
   duplicateWorkOrderError,
   formatWorkOrderCode,
   nextWorkOrderCursor,
@@ -1504,6 +1505,14 @@ function buildWhere(input: ListWorkOrdersInput): Prisma.WorkOrderWhereInput {
         { customer_phone: { contains: input.search, mode: "insensitive" } },
         { service_address: { contains: input.search, mode: "insensitive" } },
         { service_city: { contains: input.search, mode: "insensitive" } },
+      ],
+    });
+  }
+  if (input.dispatchSearch) {
+    and.push({
+      OR: [
+        { code: { contains: input.dispatchSearch, mode: "insensitive" } },
+        ...dispatchSearchPlates(input.dispatchSearch).map((plate) => ({ service_details: { path: ["plate"], equals: plate } })),
       ],
     });
   }

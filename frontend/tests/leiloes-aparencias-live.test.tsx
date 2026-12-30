@@ -33,6 +33,7 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Routes, Route, useLocation } = await import("react-router-dom");
 const { LeiloesPage } = await import("../src/modules/patios/auction/pages/LeiloesPage");
+const { findPaletteItems } = await import("../src/components/command-palette/sources");
 const { AppearanceChoices } = await import("./helpers/appearance-choices");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
@@ -86,12 +87,12 @@ function installFetch(summaryStatus = 200) {
   }) as typeof fetch;
 }
 
-function seedSessionAndContext() {
+function seedSessionAndContext(permissions = PERMISSIONS) {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...PERMISSIONS] } });
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...permissions] } });
   dom.storage.set(
     "erp-techsolutions.active-context",
-    JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: BRANCH_ID, branchName: "Matriz", role: "Gestor Operacional", permissions: PERMISSIONS, enabledModules: ["patios"], scope: "tenant" }),
+    JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: BRANCH_ID, branchName: "Matriz", role: "Gestor Operacional", permissions, enabledModules: ["patios"], scope: "tenant" }),
   );
 }
 
@@ -156,8 +157,9 @@ async function captureCsv(run: () => Promise<void>): Promise<readonly string[]> 
   return Promise.all(blobs.map((blob) => blob.text()));
 }
 
-async function mount(entry = "/patios/leiloes", summaryStatus = 200) {
-  seedSessionAndContext();
+async function mount(entry = "/patios/leiloes", summaryStatus = 200, permissions = PERMISSIONS, savedAppearance?: string) {
+  seedSessionAndContext(permissions);
+  if (savedAppearance) dom.storage.set(appearanceKey(), JSON.stringify({ leiloes: savedAppearance }));
   installFetch(summaryStatus);
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
@@ -181,6 +183,28 @@ async function mount(entry = "/patios/leiloes", summaryStatus = 200) {
     },
   };
 }
+
+test("T-LEILOES-P5 · cadastro, correção e cancelamento usam a grade de três colunas", async () => {
+  const { container, unmount } = await mount();
+  try {
+    const check = async (label: string, fields: string[]) => {
+      await press(buttonText(container, label));
+      const dialog = dialogs(container)[0];
+      assert.ok(dialog);
+      assert.ok(hasClass(dialog, "ui-modal--lg"), label);
+      const grid = elements(dialog, (el) => hasClass(el, "leiloes-form__grade-janela"))[0];
+      assert.ok(grid, label);
+      for (const id of fields) assert.ok(elements(grid, (el) => el.getAttribute("id") === id)[0], id);
+      await press(ariaButton(dialog, "Fechar"));
+    };
+    await check("Novo leilão", ["leilao-nome", "leilao-data", "leilao-edital", "leilao-classe"]);
+    await press(row(container, "evt-draft"));
+    await check("Corrigir dados", ["corrigir-nome", "corrigir-data", "corrigir-edital", "corrigir-classe"]);
+    await check("Cancelar leilão", ["cancelar-motivo"]);
+  } finally {
+    await unmount();
+  }
+});
 
 test("[LL1] desenho único (B), sem menu de aparência; os indicadores e a lista vêm do servidor e a lista é pedida uma vez", async () => {
   const { container, unmount } = await mount();
@@ -225,6 +249,119 @@ test("[LL3] a linha abre o detalhe embaixo (um por vez) e só então pede a tril
     assert.equal(detailRows(container).length, 1, "um detalhe por vez");
     await press(row(container, "evt-pub"));
     assert.equal(detailRows(container).length, 0, "re-clique fecha o detalhe");
+  } finally {
+    await unmount();
+  }
+});
+
+test("T-LEILOES-PLURAL · a agenda distingue um edital e vários leilões ou editais", async () => {
+  const { container, unmount } = await mount();
+  try {
+    const agenda = elements(container, (el) => el.getAttribute("aria-label") === "Calendário do mês")[0];
+    assert.ok(agenda);
+    const labels = elements(agenda, (el) => hasClass(el, "ui-chip")).map((el) => text(el).trim());
+    assert.deepEqual(labels, ["1 leilão", "1 edital", "2 leilões", "3 editais"]);
+  } finally {
+    await unmount();
+  }
+});
+
+test("T-LEILOES-DETALHE-ERRO · falha nos veículos é visível e permite tentar de novo", async () => {
+  const { container, unmount } = await mount();
+  const installed = globalThis.fetch;
+  let attempts = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (/^.*\/api\/v1\/auction-events\/evt-draft\/lots(\?|$)/.test(String(input)) && ++attempts === 1) {
+      return json(503, { error: { code: "UNAVAILABLE" } });
+    }
+    return installed(input, init);
+  }) as typeof fetch;
+  try {
+    await press(row(container, "evt-draft"));
+    assert.match(text(container), /Não foi possível carregar os veículos do leilão/);
+    assert.doesNotMatch(text(container), /Nenhum veículo foi incluído/);
+    await press(buttonText(container, "Tentar de novo"));
+    assert.equal(attempts, 2);
+    assert.ok(row(container, "lot-1"));
+  } finally {
+    globalThis.fetch = installed;
+    await unmount();
+  }
+});
+
+test("T-LEILOES-BARRA-LISTA · situação na barra da lista e busca só no menu lateral", async () => {
+  const { container, unmount } = await mount();
+  try {
+    const situation = elements(container, (el) => el.localName === "select" && el.getAttribute("aria-label") === "Situação do leilão")[0];
+    assert.ok(situation, "A situação precisa estar na barra da lista");
+    // "Filtrar" abre só a escolha da filial; a busca por texto fica no menu lateral.
+    const textInputs = () => elements(container, (el) => el.localName === "input" && !["checkbox", "radio"].includes(String(propsOf(el).type ?? "")));
+    assert.equal(textInputs().length, 0, "a aba não oferece outra busca por texto");
+    await press(buttonText(container, "Filtrar"));
+    assert.ok(elements(container, (el) => el.localName === "option" && text(el) === "Todas as filiais")[0], "o filtro da filial abre");
+    assert.equal(textInputs().length, 0, "o filtro aberto também não traz busca por texto");
+    await act(async () => {
+      (propsOf(situation).onChange as (event: unknown) => void)({ currentTarget: { value: "draft" } });
+    });
+    await settle();
+    assert.ok(countCalls(/^GET \/auction-events\?[^ ]*situation=draft/) >= 1);
+  } finally {
+    await unmount();
+  }
+});
+
+test("T-LEILOES-BUSCA-LATERAL · encontra pelo nome além da primeira página e abre o evento", async () => {
+  const { container, unmount } = await mount();
+  const installed = globalThis.fetch;
+  const distantEvent = { ...AUCTION_EVENTS[0]!, id: "4f677810-452e-4f1f-b1bb-d0aabb901160", name: "Leilão Serra do Mar" };
+  const searches: Array<{ situation: string | null; search: string }> = [];
+  let finishEarlierList!: (response: Response) => void;
+  const earlierList = new Promise<Response>((resolve) => { finishEarlierList = resolve; });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://localhost");
+    const search = url.searchParams.get("search");
+    if (url.pathname.endsWith("/auction-events") && (search === "Serra do Mar" || search === distantEvent.id)) {
+      searches.push({ situation: url.searchParams.get("situation"), search });
+      return json(200, { items: [distantEvent], total: 1 });
+    }
+    if (url.pathname.endsWith("/auction-events") && url.searchParams.get("situation") === "draft") return earlierList;
+    if (url.pathname.endsWith(`/auction-events/${distantEvent.id}`)) {
+      return json(200, { ...eventDetail("evt-draft"), ...distantEvent });
+    }
+    return installed(input, init);
+  }) as typeof fetch;
+  try {
+    await press(ariaButton(container, "Em preparação:"));
+    assert.equal(row(container, distantEvent.id), undefined);
+    const results = await findPaletteItems("Serra do Mar");
+    assert.deepEqual(searches, [{ situation: "draft", search: "Serra do Mar" }], "a paleta consulta a lista do servidor no mesmo recorte");
+    const result = results.find((item) => item.id === distantEvent.id);
+    assert.equal(result?.label, distantEvent.name);
+    await act(async () => result?.open());
+    await settle();
+    assert.deepEqual(searches.at(-1), { situation: "draft", search: distantEvent.id });
+    assert.equal(row(container, distantEvent.id)?.getAttribute("aria-expanded"), "true");
+    assert.ok(calls.some((call) => call.startsWith(`GET /auction-events/${distantEvent.id}/lots`)));
+    await act(async () => finishEarlierList(json(200, { items: AUCTION_EVENTS, total: AUCTION_EVENTS.length })));
+    await settle();
+    assert.equal(row(container, distantEvent.id)?.getAttribute("aria-expanded"), "true", "a resposta anterior não substitui o resultado aberto");
+  } finally {
+    finishEarlierList(json(200, { items: [], total: 0 }));
+    globalThis.fetch = installed;
+    await unmount();
+  }
+});
+
+test("T-LEILOES-ENTENDI · o botão pertence ao aviso e dispensa a mensagem", async () => {
+  const { container, unmount } = await mount("/patios/leiloes", 200, PERMISSIONS, "A");
+  try {
+    const alert = elements(container, (el) => hasClass(el, "ui-alert") && text(el).includes("Esta tela agora tem um só desenho"))[0];
+    assert.ok(alert, "o aviso deve aparecer para quem tinha outra aparência");
+    const dismiss = buttonText(alert, "Entendi");
+    assert.ok(dismiss, "Entendi deve estar dentro do aviso");
+    await press(dismiss);
+    assert.equal(buttonText(container, "Entendi"), undefined);
+    assert.deepEqual(JSON.parse(dom.storage.get(appearanceKey()) ?? "{}"), { leiloes: "B" });
   } finally {
     await unmount();
   }
@@ -347,7 +484,8 @@ test("[T-10] a lista mostra o retirado com a data e conta só os ativos no lote"
     const html = serialize(container);
     assert.match(html, /2 no lote · 1 retirado/, "o cabeçalho conta só os ativos e avisa o retirado");
     assert.doesNotMatch(html, /3 no lote/, "o retirado não infla a contagem do lote");
-    assert.match(html, /Retirado do leilão: débitos quitados em 24\/02\/2026/, "o retirado mostra o motivo e a data");
+    await press(row(container, "lot-3"));
+    assert.match(serialize(container), /Retirado do leilão: débitos quitados em 24\/02\/2026/, "o retirado mostra o motivo e a data");
   } finally {
     await unmount();
   }
@@ -368,7 +506,36 @@ test("[T-10b] retirado por outro motivo mostra a frase genérica com a data", as
   }) as typeof fetch;
   try {
     await press(row(container, "evt-draft"));
+    await press(row(container, "lot-3x"));
     assert.match(serialize(container), /Retirado do leilão em 24\/02\/2026/, "outro motivo usa a frase genérica com a data");
+  } finally {
+    globalThis.fetch = installed;
+    await unmount();
+  }
+});
+
+test("T-LOTE-DESERTO-UI · mostra o lote sem lance no histórico e oculta ações de resultado", async () => {
+  const { container, unmount } = await mount("/patios/leiloes", 200, [...PERMISSIONS, "auction:record_result", "impound:transition"]);
+  const installed = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (/^.*\/api\/v1\/auction-events\/evt-draft\/lots(\?|$)/.test(String(input))) {
+      const { items } = eventLots("evt-draft") as { items: Record<string, unknown>[] };
+      const deserted = { ...items[0], id: "lot-deserto", status: "CANCELLED", close_reason: "DESERTED", closed_at: "2026-02-24T14:00:00Z" };
+      return json(200, { items: [...items, deserted], total: 4 });
+    }
+    return installed(input, init);
+  }) as typeof fetch;
+  try {
+    await press(row(container, "evt-draft"));
+    assert.match(text(container), /2 no lote · 1 sem lance · 1 retirado/);
+    await press(row(container, "lot-1"));
+    assert.ok(buttonText(container, "Arrematado"), "o usuário pode registrar resultado no lote ativo");
+    const deserted = row(container, "lot-deserto");
+    assert.ok(deserted);
+    assert.match(text(deserted), /Sem lance/);
+    await press(deserted);
+    assert.match(text(container), /Resultado em.*24\/02\/2026/);
+    assert.equal(buttonText(container, "Arrematado"), undefined);
   } finally {
     globalThis.fetch = installed;
     await unmount();

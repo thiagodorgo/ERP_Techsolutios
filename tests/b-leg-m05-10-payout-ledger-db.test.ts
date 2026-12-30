@@ -115,7 +115,8 @@ test("B-LEG-M05-10 (F1): o livro só conta o que foi pago, com organização e p
   const totals = async (view: PayoutLedgerFilter["view"], extra: Partial<PayoutLedgerFilter> = {}) => (await reader.list(whole, { ...FIRST_PAGE, view, ...extra }, now)).total;
   assert.deepEqual([await totals("to_pay"), await totals("settled"), await totals("retained"), await totals("month_fees"), await totals("month_taxes")], [1, 0, 3, 0, 3]);
   assert.equal(await totals("retained", { yardId: south }), 1);
-  assert.equal(await totals(undefined, { plate: "C1D" }), 3);
+  const byPlate = await reader.list(whole, { page: 2, pageSize: 1, plate: "C1D" }, now);
+  assert.deepEqual([byPlate.total, byPlate.totalAmount, byPlate.rows.length], [3, "93.00", 1]);
   assert.deepEqual([await totals(undefined, { month: "2026-06" }), await totals(undefined, { month: "2026-07" })], [1, 3], "o mês é o do pátio");
 
   const summary = await reader.summary(whole, now);

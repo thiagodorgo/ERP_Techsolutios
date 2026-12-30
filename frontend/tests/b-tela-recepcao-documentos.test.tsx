@@ -60,6 +60,7 @@ async function mount(canReceive = true, canTransition = canReceive) {
         canInspect: false,
         canTransition,
         canReceive,
+        canConfirmDocuments: canReceive,
         onOpen: () => {},
       }),
     ),

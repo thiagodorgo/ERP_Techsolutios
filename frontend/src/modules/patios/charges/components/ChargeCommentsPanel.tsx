@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Checkbox, EmptyState, Skeleton } from "../../../../components/ui";
 import { formatDateTime } from "../charges.adapter";
 import type { ChargeCommentView } from "../charges.types";
 
@@ -14,8 +14,6 @@ export function ChargeCommentsPanel({ comments, loading, error, saving, canRead,
   readonly onRetry: () => void;
   readonly onCreate: (body: string, alert: boolean) => Promise<boolean>;
 }) {
-  const [body, setBody] = useState("");
-  const [alert, setAlert] = useState(false);
   return <Card title="Observações da cobrança">
     {!canRead ? <EmptyState title="Sem acesso às observações" detail="Você não tem permissão para consultar esta seção." /> : <>
       {loading && comments.length === 0 ? <Skeleton lines={3} /> : null}
@@ -26,12 +24,43 @@ export function ChargeCommentsPanel({ comments, loading, error, saving, canRead,
         {comment.alert ? <span role="status"> · Alerta</span> : null}
         <p>{comment.body}</p>
       </li>)}</ul>
-      {canCreate ? <form onSubmit={(event) => { event.preventDefault(); void onCreate(body, alert).then((ok) => { if (ok) { setBody(""); setAlert(false); } }); }}>
-        <label htmlFor="charge-comment-body">Nova observação</label>
-        <textarea id="charge-comment-body" maxLength={2000} required value={body} onChange={(event) => setBody(event.currentTarget.value)} />
-        <label><input type="checkbox" checked={alert} onChange={(event) => setAlert(event.currentTarget.checked)} /> Marcar como alerta</label>
-        <Button type="submit" size="sm" disabled={saving || !body.trim()}>Registrar observação</Button>
-      </form> : null}
+      {canCreate ? <ChargeCommentForm label="Nova observação" saving={saving} onCreate={onCreate} /> : null}
     </>}
   </Card>;
+}
+
+export function ChargeCommentForm({ label, saving, onCreate }: {
+  readonly label: string;
+  readonly saving: boolean;
+  readonly onCreate: (body: string, alert: boolean) => Promise<boolean>;
+}) {
+  const [body, setBody] = useState("");
+  const [alert, setAlert] = useState(false);
+  const overLimit = [...body.trim()].length > 2000;
+
+  return (
+    <form
+      className="m03-charge-comment-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (saving || overLimit || !body.trim()) return;
+        void onCreate(body, alert).then((ok) => {
+          if (ok) {
+            setBody("");
+            setAlert(false);
+          }
+        });
+      }}
+    >
+      <label className="ui-field">
+        <span>{label}</span>
+        <textarea className="ui-input" rows={3} required aria-invalid={overLimit} value={body} onChange={(event) => setBody(event.currentTarget.value)} />
+      </label>
+      {overLimit ? <p role="alert">Use até 2.000 caracteres na observação.</p> : null}
+      <div className="m03-charge-comment-form__actions">
+        <Checkbox label="Marcar como alerta" checked={alert} onChange={(event) => setAlert(event.currentTarget.checked)} />
+        <Button type="submit" size="sm" disabled={saving || overLimit || !body.trim()}>Registrar observação</Button>
+      </div>
+    </form>
+  );
 }

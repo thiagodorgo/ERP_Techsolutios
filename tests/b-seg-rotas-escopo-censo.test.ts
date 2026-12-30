@@ -15,16 +15,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test, { after, before } from "node:test";
 
-const TETO_LEGADO = 577;
+const TETO_LEGADO = 575;
 
-// Medidas sem ator em 19/12 (bate de scripts/plat-perm-censo.mjs, app em memória). Portão herdado da entidade no serviço
-// (comentário de src/modules/attachments/attachment.routes.ts); revisão na pendência P-SEG-ROTAS-ANEXOS-SEM-ATOR.
-const SEM_ATOR_FORA_401_403: ReadonlyArray<readonly [string, number, string]> = [
-  ["DELETE /api/v1/attachments/:attachmentId", 400, "invalid_request"],
-  ["GET /api/v1/attachments", 400, "invalid_request"],
-  ["GET /api/v1/attachments/:attachmentId/download", 400, "invalid_request"],
-  ["POST /api/v1/attachments", 400, "invalid_request"],
-];
+const SEM_ATOR_FORA_401_403: ReadonlyArray<readonly [string, number, string]> = [];
+const ANEXOS_SEM_ATOR = [
+  ["DELETE /api/v1/attachments/:attachmentId", 401, "authentication_required"],
+  ["GET /api/v1/attachments", 401, "authentication_required"],
+  ["GET /api/v1/attachments/:attachmentId/download", 401, "authentication_required"],
+  ["POST /api/v1/attachments", 401, "authentication_required"],
+] as const;
 
 const PATIO_PLANILHA = "src/modules/price-tables/yard-price-sheet.service.ts#canAccessScopedResource";
 const PATIO_FISCAL = "src/modules/fiscal/fiscal.service.ts#canAccessScopedResource";
@@ -112,6 +111,8 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     motivo: "SESSAO_PROPRIA: telefone do usuário da sessão",
   });
   const rotasPatioDosTrens = [
+    "PATCH /api/v1/yards/:yardId",
+    "PUT /api/v1/parties/legal-entities/branches/:targetId/:partyId",
     // Y: provedor por pátio; leitura e troca só no alcance de quem pede (tests/b-prov-f3-assignments-db.test.ts).
     "GET /api/v1/provider-assignments",
     "POST /api/v1/provider-assignments",
@@ -237,6 +238,13 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "POST /api/v1/payouts/duplicate-refund-cases/:caseId/confirm",
     "POST /api/v1/payouts/holds/:holdId/releases",
     "POST /api/v1/payouts/reconciliation/:intentId",
+    // Vistoria de saída pela web: o alcance efetivo de quem pede confere o pátio do processo.
+    "POST /api/v1/impound-processes/:processId/yard-exit-checklist",
+    // CT-e do processo: a transação confere o pátio do processo antes de ler, confirmar o trajeto ou emitir.
+    "GET /api/v1/impound-processes/:processId/cte",
+    "POST /api/v1/impound-processes/:processId/cte",
+    "GET /api/v1/impound-processes/:processId/cte/transport-confirmation",
+    "PUT /api/v1/impound-processes/:processId/cte/transport-confirmation",
   ];
   for (const rota of rotasPatioDosTrens) assert.equal(instantaneo[rota]?.escopo, "PATIO", `${rota}: escopo de pátio`);
   const patio = Object.values(instantaneo).filter((valor) => valor.escopo === "PATIO");
@@ -252,7 +260,7 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
   // gestor de um só pátio usa dentro do alcance (404 fora dele); provadas em tests/b-usuarios-por-patio-db.test.ts.
   // + 1 das opções do vínculo da OS (B-LEG-M10-03 03a-B): GET /impound-processes/:processId/service-order-link/options
   // — o mesmo recorte de pátio do PUT (canAccessRequiredYard), provado em tests/b-leg-m10-03-service-order-link-db.test.ts.
-  assert.equal(patioAnterior.length, 121, "121 rotas PATIO (1 do diagnóstico de acesso por tela + 12 de anexos, selos e signatários, B-SEG-ANEXO-GENERICO + 1 do resumo de notas do pátio, B-LEG-M07-02 02c + 1 das opções do vínculo da OS, B-LEG-M10-03 + 4 do detalhe, histórico, correção e notificação da apresentação, B-LEG-M05-08d + 1 da criação de política de comissão, F18 + 6 do repasse do pátio, B-LEG-M05-01 + 5 das saídas do caixa, B-CAIXA-SAIDAS + 1 do vínculo da OS com o processo, B-LEG-M10-03 + 2 da projeção de caixa e do detalhe, B-LEG-M04-06 + 3 da troca de pátio, B-SAIDA-SEM-AUTORIZACAO + 2 do movimento e do histórico do caixa, B-PAGINA-DO-CAIXA F1 + 1 do completar e trocar o pátio da OS, demanda 26 F3 + 6 da triagem de pedidos da autoridade + 12 + 2 do transporte da liberação, B-LEG-M01-06a + 3 da retirada do arrematante, B-LEG-M06-05a + 1 da lista de recibos, B-LEG-M03-04 04d + 3 da conferência do sistema antigo, B-LEG-M03-CONFERENCIA-PERIODO F2 + 2 da abertura do processo, B-FECHA-RECEPCAO-TELA F0 + 1 do estorno da quitação, B-LEG-M03-08a + 2 das fotos do sistema antigo, B-LEILAO-ENVIO-E-RETORNO FA1 + 1 da prévia da quitação, B-FECHA-BALCAO-QUITACAO-TELA A + 4 da escrita da filial, B-SEG-FILIAL-ESCRITA + 2 da Visão da organização, B-USERS-CONCESSAO-PAINEL + 4 do lote e do caixa, B-J4 + 4 do caixa do balcão, B-FECHA-BALCAO-CAIXA C1a + 1 de desfazer a autorização da saída, B-AUTORIZACAO-INTERNA-DESFAZER + 1 dos pátios da nova OS, B-REQUISITOS-OS-PATIO + 20 de títulos e cheques, B-SEG-FINANCEIRO-PATIO + 3 das regras de vistoria por pátio, F21 + 1 dos contadores de mídia do sistema antigo, B-LEG-M02-15b + 3 do relatório de faturamento, B-LEG-M13-04 + 1 da entrega da remoção, B-LEG-M09-04 + 1 do edital mensal, B-LEG-M05-07 + 2 da troca administrada de e-mail, B-USUARIO-TROCA-EMAIL)");
+  assert.equal(patioAnterior.length, 123, "123 rotas PATIO (1 do diagnóstico de acesso por tela + 12 de anexos, selos e signatários, B-SEG-ANEXO-GENERICO + 1 do resumo de notas do pátio, B-LEG-M07-02 02c + 1 das opções do vínculo da OS, B-LEG-M10-03 + 4 do detalhe, histórico, correção e notificação da apresentação, B-LEG-M05-08d + 1 da criação de política de comissão, F18 + 6 do repasse do pátio, B-LEG-M05-01 + 5 das saídas do caixa, B-CAIXA-SAIDAS + 1 do vínculo da OS com o processo, B-LEG-M10-03 + 2 da projeção de caixa e do detalhe, B-LEG-M04-06 + 3 da troca de pátio, B-SAIDA-SEM-AUTORIZACAO + 2 do movimento e do histórico do caixa, B-PAGINA-DO-CAIXA F1 + 1 do completar e trocar o pátio da OS, demanda 26 F3 + 6 da triagem de pedidos da autoridade + 12 + 2 do transporte da liberação, B-LEG-M01-06a + 3 da retirada do arrematante, B-LEG-M06-05a + 1 da lista de recibos, B-LEG-M03-04 04d + 3 da conferência do sistema antigo, B-LEG-M03-CONFERENCIA-PERIODO F2 + 2 da abertura do processo, B-FECHA-RECEPCAO-TELA F0 + 1 do estorno da quitação, B-LEG-M03-08a + 2 das fotos do sistema antigo, B-LEILAO-ENVIO-E-RETORNO FA1 + 1 da prévia da quitação, B-FECHA-BALCAO-QUITACAO-TELA A + 4 da escrita da filial, B-SEG-FILIAL-ESCRITA + 2 da Visão da organização, B-USERS-CONCESSAO-PAINEL + 4 do lote e do caixa, B-J4 + 4 do caixa do balcão, B-FECHA-BALCAO-CAIXA C1a + 1 de desfazer a autorização da saída, B-AUTORIZACAO-INTERNA-DESFAZER + 1 dos pátios da nova OS, B-REQUISITOS-OS-PATIO + 20 de títulos e cheques, B-SEG-FINANCEIRO-PATIO + 3 das regras de vistoria por pátio, F21 + 1 dos contadores de mídia do sistema antigo, B-LEG-M02-15b + 3 do relatório de faturamento, B-LEG-M13-04 + 1 da entrega da remoção, B-LEG-M09-04 + 1 do edital mensal, B-LEG-M05-07 + 2 da troca administrada de e-mail, B-USUARIO-TROCA-EMAIL + 1 do seletor de pátios do lançamento + 1 do recebimento de compras)");
   for (const rota of [
     "GET /api/v1/authority-removals",
     "GET /api/v1/authority-removals/:callId",
@@ -297,12 +305,14 @@ test("SEG-ROTAS C07 · rotas sem ator fora de 401/403: só as da lista fechada, 
     .map(([rota, r]) => linhaSemAtor([rota, r.status, String(r.reason)]))
     .sort();
   assert.deepEqual(medidas, SEM_ATOR_FORA_401_403.map(linhaSemAtor).sort(), "lista fechada nos dois sentidos");
-  for (const [rota] of SEM_ATOR_FORA_401_403) {
+  for (const [rota, status, reason] of [...SEM_ATOR_FORA_401_403, ...ANEXOS_SEM_ATOR]) {
     const espaco = rota.indexOf(" ");
     const metodo = rota.slice(0, espaco);
     const url = amb.base + walk.preencherParametros(rota.slice(espaco + 1), () => "0b9f6a2e-1c3d-4e5f-8a7b-9c0d1e2f3a4b");
     const resposta = await fetch(url, { method: metodo, headers: { "content-type": "application/json" }, body: metodo === "GET" ? undefined : "{}" });
-    const corpo = (await resposta.json().catch(() => ({}))) as Record<string, unknown>;
-    assert.equal(Object.hasOwn(corpo, "data"), false, `${rota}: corpo sem dado`);
+    assert.equal(resposta.status, status, `${rota}: status sem ator`);
+    const corpo = (await resposta.json()) as { error?: { reason?: string }; data?: unknown };
+    assert.deepEqual(Object.keys(corpo), ["error"], `${rota}: corpo contém somente o erro`);
+    assert.equal(corpo.error?.reason, reason, `${rota}: motivo sem ator`);
   }
 });

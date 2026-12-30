@@ -25,6 +25,9 @@ type Row = {
   with_personal_data: boolean;
   printed_by: string;
   printed_at: Date;
+  term_id?: string | null;
+  term_version?: number | null;
+  versioned_document_id: string | null;
 };
 
 function map(row: Row): ProcessDocumentPrint {
@@ -39,6 +42,10 @@ function map(row: Row): ProcessDocumentPrint {
     withPersonalData: row.with_personal_data,
     printedBy: row.printed_by,
     printedAt: row.printed_at,
+    ...(row.term_id && row.term_version != null
+      ? { term: { documentId: row.term_id, version: row.term_version } }
+      : {}),
+    versionedDocumentId: row.versioned_document_id,
   };
 }
 
@@ -86,13 +93,18 @@ export class PrismaProcessDocumentPrintRepository implements ProcessDocumentPrin
     // O Date de JS truncaria para milissegundo e esconderia impressões do mesmo milissegundo; o
     // to_char devolve o microssegundo exato e a comparação de linha casa com a ordem da consulta.
     const cursor = input.before;
-    const sql = `SELECT id, tenant_id, process_id, document_type, party_id, party_role, party_role_id,
-                        with_personal_data, printed_by, printed_at,
-                        to_char(printed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') || 'Z' AS printed_at_exact
-                   FROM process_document_prints
-                  WHERE tenant_id = $1::uuid AND process_id = $2::uuid
-                  ${cursor ? "AND (printed_at, id) < ($3::timestamptz, $4::uuid)" : ""}
-                  ORDER BY printed_at DESC, id DESC
+    const sql = `SELECT p.id, p.tenant_id, p.process_id, p.document_type, p.party_id, p.party_role, p.party_role_id,
+                        p.with_personal_data, p.printed_by, p.printed_at, p.versioned_document_id,
+                        d.document_id AS term_id, d.version AS term_version,
+                        to_char(p.printed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') || 'Z' AS printed_at_exact
+                   FROM process_document_prints p
+                   LEFT JOIN impound_process_documents d
+                     ON d.tenant_id = p.tenant_id AND d.process_id = p.process_id
+                    AND d.id = p.versioned_document_id AND d.document_type = p.document_type
+                    AND p.document_type IN ('TRANSPORT_AUTHORIZATION', 'DRIVER_TERM', 'REPAIR_SHOP_TERM')
+                  WHERE p.tenant_id = $1::uuid AND p.process_id = $2::uuid
+                  ${cursor ? "AND (p.printed_at, p.id) < ($3::timestamptz, $4::uuid)" : ""}
+                  ORDER BY p.printed_at DESC, p.id DESC
                   LIMIT $${cursor ? 5 : 3}`;
     const params = cursor
       ? [input.tenantId, input.processId, cursor.printedAt, cursor.id, input.limit]

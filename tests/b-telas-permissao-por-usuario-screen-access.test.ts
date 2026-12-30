@@ -126,14 +126,16 @@ const knownInlineDifferences: Readonly<Record<string, Readonly<Record<string, st
   "logistics.dashboard": { 110: "tenant_admin" },
   // O núcleo abre no menu; a rota aceita dashboard:read ou dashboard:view sem gate individual.
   "tenant.dashboard": { "011": "field_dispatcher field_technician manager technician viewer" },
+  // Margem de veículos é do núcleo: abre no menu e na rota; a chave só nega.
+  "reports.vehicleMargin": { "011": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   // A rota aceita também tenant.manage ou tenant:manage e dispensa gate individual.
   "tenant.settings": { "011": "manager" },
   // billing:read abre menu e rota; o catálogo sem módulo não deriva o gate individual.
   "tenant.billing": { "011": "manager" },
   // Menu do núcleo sem ação; a rota exige users.read ou users:read.
   "tenant.usersWeb": { "011": "manager viewer", "010": "field_dispatcher field_technician technician" },
-  // Menu do núcleo sem ação; a rota exige leitura de auditoria.
-  "tenant.userAccess": { 110: "legacy_management_consultation", "011": "manager", "010": "field_dispatcher field_technician technician viewer" },
+  // Menu e rota exigem audit.read. A entrada é do núcleo e o diagnóstico do gestor não deriva chave de tela.
+  "tenant.userAccess": { "011": "manager" },
   // Menu do núcleo sem ação; a rota exige sessions:read.
   "tenant.userSessions": { 110: "legacy_management_consultation", "010": "field_dispatcher field_technician manager technician viewer" },
   // Entrada só de rota sem módulo para derivar gate individual; rota exige legacy_archive:read_media.
@@ -148,8 +150,6 @@ const knownInlineDifferences: Readonly<Record<string, Readonly<Record<string, st
   "inventory.items": { 110: "field_dispatcher field_technician legacy_management_consultation technician" },
   // Menu pelo Financeiro; a rota exige commissions:read ou commissions:read_own.
   "finance.commissions": { 110: "field_dispatcher legacy_management_consultation viewer" },
-  // Menu pelo módulo Auditoria; a rota exige ação de leitura de auditoria.
-  "tenant.auditWeb": { 110: "field_dispatcher field_technician legacy_management_consultation technician viewer" },
   // Menu pelo módulo Aprovações; a rota exige work_orders:read.
   "operations.approvals": { 110: "legacy_management_consultation" },
   // Menu pelo módulo Clientes; a rota exige customers:read.
@@ -196,7 +196,7 @@ const knownAdditionalDifferences: typeof knownInlineDifferences = {
   "patios.yards": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "patios.processes": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "patios.inspectionReview": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
-  "patios.authorityRemovals": { "sem:001": "field_dispatcher legacy_management_consultation manager tenant_admin viewer" },
+  "patios.authorityRemovals": { "sem:001": "legacy_management_consultation tenant_admin" },
   "patios.releases": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "patios.cash": { "sem:001": "manager tenant_admin" },
   "patios.otherDestinations": { "sem:001": "manager tenant_admin", "todos:110": "field_dispatcher field_technician legacy_management_consultation technician viewer" },
@@ -205,6 +205,8 @@ const knownAdditionalDifferences: typeof knownInlineDifferences = {
   "reports.stock": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "reports.billing": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "reports.noticeEdict": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  // Margem de veículos é do núcleo: a rota recorta por pátio e oculta os valores sem reports:money:read.
+  "reports.vehicleMargin": { "sem:011": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "patios.auctions": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "patios.notifications": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "patios.profiles": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },
@@ -248,7 +250,7 @@ const knownAdditionalDifferences: typeof knownInlineDifferences = {
   "tenant.settings": { "sem:011": "manager" },
   "tenant.billing": { "sem:011": "manager" },
   "tenant.usersWeb": { "sem:011": "manager viewer", "sem:010": "field_dispatcher field_technician technician" },
-  "tenant.userAccess": { "sem:011": "manager", "sem:010": "field_dispatcher field_technician technician viewer", "sem:110": "legacy_management_consultation" },
+  "tenant.userAccess": { "sem:011": "manager" },
   "tenant.userSessions": { "sem:010": "field_dispatcher field_technician manager technician viewer", "sem:110": "legacy_management_consultation" },
   "tenant.legacyArchiveMedia": { "sem:0-1": "manager" },
 };
@@ -338,7 +340,7 @@ test("G3 · diagnóstico, menu e autorização da rota web nas telas da organiza
     app.split(/<Route\b/).flatMap((declaration) => {
       const path = declaration.match(/^\s+path="([^"]+)"/)?.[1];
       if (!path) return [];
-      const guards = [...declaration.matchAll(/<PermissionGuard\s+permissions\s*=\s*\{\s*\[([^\]]*)\]\s*\}\s*>/g)]
+      const guards = [...declaration.matchAll(/<PermissionGuard\s+permissions\s*=\s*\{\s*\[([^\]]*)\]\s*\}(?:\s+requireExplicitPermission)?\s*>/g)]
         .map(([, values]) => permissionKeys(values!));
       assert.equal(
         guards.length,

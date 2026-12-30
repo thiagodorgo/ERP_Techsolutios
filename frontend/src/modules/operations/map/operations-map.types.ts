@@ -13,6 +13,12 @@ export type FieldLocationStatus =
 
 export type OperationsMapSource = "api" | "mock" | "fallback";
 
+export type OperationsMapFocusTarget = {
+  readonly lng: number;
+  readonly lat: number;
+  readonly minimumZoom?: number;
+};
+
 // J-MAPAS-6 (redesign) — padding de câmera do mapa em px, para os pins não ficarem escondidos
 // sob os rails de vidro / o card do 4º quadrante. Aplicado via map.setPadding (MapLibre) e como
 // padding do mapa. Compatível com maplibregl PaddingOptions.

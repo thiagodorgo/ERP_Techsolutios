@@ -1,22 +1,15 @@
 import { env } from "../../config/env.js";
-import type { FinancialYardAccess } from "../financial-entries/financial-entry.repository.js";
-import { financialYardSlice } from "../financial-entries/financial-yard-scope.js";
 import { InMemoryFinancialSummaryRepository, type FinancialSummaryRepository } from "./financial-summary.repository.js";
+import { resolveActorReach } from "../core-saas/access-scope/user-target-reach.js";
+import { financialYardSlice } from "../financial-entries/financial-yard-scope.js";
 import type { FinancialSummary, FinancialSummaryActorContext } from "./financial-summary.types.js";
 
 export class FinancialSummaryService {
-  constructor(private readonly repository: FinancialSummaryRepository, private readonly yardAccess?: FinancialYardAccess) {}
+  constructor(private readonly repository: FinancialSummaryRepository) {}
 
   // "now" fixado UMA vez aqui → todas as janelas (vencido/competência corrente/fluxo) usam a mesma referência.
   async getSummary(actor: FinancialSummaryActorContext): Promise<FinancialSummary> {
-    const scope = await this.yardAccess?.resolveScope(actor);
-    const reach = scope === undefined ? undefined : await this.yardAccess?.accountReach(actor);
-    return this.repository.getSummary({
-      tenantId: actor.tenantId,
-      now: new Date(),
-      ...financialYardSlice(scope),
-      ...(reach === undefined ? {} : { reach }),
-    });
+    return this.repository.getSummary({ tenantId: actor.tenantId, userId: actor.userId, now: new Date() });
   }
 }
 
@@ -29,7 +22,13 @@ export function createMemoryFinancialSummaryService(): FinancialSummaryService {
 
 export async function createDefaultFinancialSummaryService(): Promise<FinancialSummaryService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
-    return createMemoryFinancialSummaryService();
+    return new FinancialSummaryService({
+      async getSummary(input) {
+        if (input.userId === undefined) return memoryRepository.getSummary(input);
+        const scope = await resolveActorReach({ tenantId: input.tenantId, actorUserId: input.userId });
+        return memoryRepository.getSummary({ ...input, ...financialYardSlice(scope) });
+      },
+    });
   }
   defaultServicePromise ??= createPrismaFinancialSummaryService();
   return defaultServicePromise;
@@ -42,10 +41,6 @@ export function resetFinancialSummaryRuntimeForTests(): void {
 }
 
 async function createPrismaFinancialSummaryService(): Promise<FinancialSummaryService> {
-  const [{ createPrismaFinancialSummaryRepository }, { RlsPrismaFinancialYardAccess }, { prisma }] = await Promise.all([
-    import("./financial-summary-prisma.repository.js"),
-    import("../financial-entries/financial-entry-prisma.repository.js"),
-    import("../../database/prisma.js"),
-  ]);
-  return new FinancialSummaryService(await createPrismaFinancialSummaryRepository(), new RlsPrismaFinancialYardAccess(prisma));
+  const { createPrismaFinancialSummaryRepository } = await import("./financial-summary-prisma.repository.js");
+  return new FinancialSummaryService(await createPrismaFinancialSummaryRepository());
 }

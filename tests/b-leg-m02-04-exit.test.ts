@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import express from "express";
 
+import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
+import { createImpoundRouter } from "../src/modules/impound/impound.routes.js";
+import { closeServer, getBaseUrl } from "./helpers/auth-identity-fixture.js";
 import { compareYardEntryExit } from "../src/modules/checklists/yard-checklist-comparison.js";
 import { assertYardExitAcknowledgement, createMemoryChecklistService, getMemoryChecklistRepositoryForTests, resetChecklistRuntimeForTests } from "../src/modules/checklists/checklist.service.js";
 import { YARD_CHECKLIST_TEMPLATE_DEFINITIONS } from "../src/modules/checklists/yard-checklist.catalog.js";
 import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import {
+  ImpoundChecklistLinkService,
   createMemoryImpoundChecklistLinkService,
   getMemoryImpoundChecklistLinkRepositoryForTests,
   resetImpoundChecklistLinkRuntimeForTests,
@@ -63,6 +68,97 @@ test("T-01 cria saída custody_exit dos quatro tipos sem OS e preserva versões"
     assert.equal(resolved.entryRunId, entry.id);
     assert.equal(resolved.exitRunId, successor.id);
   }
+});
+
+
+test("T-04W-1 e T-04W-2: a vistoria web inicia sem a chave genérica e reaproveita a saída vinculada", async (t) => {
+  resetImpoundChecklistLinkRuntimeForTests();
+  const setup = yardActor();
+  const actor = { ...setup, roles: ["legacy_yard_operator"] as const, permissions: ROLE_PERMISSIONS.legacy_yard_operator };
+  const checklists = createMemoryChecklistService();
+  const links = getMemoryImpoundChecklistLinkRepositoryForTests();
+  const yardId = randomUUID();
+  const yard = new ImpoundChecklistLinkService(links, async () => checklists, {
+    listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: yardId }],
+  });
+  const draft = await checklists.createTemplate(setup, {
+    name: "Vistoria de saída", type: "custom", schema: { vehicleInspectionType: "CAR" },
+    components: [{ componentKey: "estado", type: "single_choice", label: "Estado", required: false, config: { options: ["S", "N", "A"] }, validationRules: {}, visibilityRules: {} }],
+  });
+  const template = await checklists.publishTemplate(setup, draft.id, undefined, regraSemEfeito());
+  const processId = randomUUID();
+  links.registerYardProcessForTests(actor.tenantId, processId, "CAR", { yardId, hasServiceOrder: false });
+  const otherProcessId = randomUUID();
+  links.registerYardProcessForTests(actor.tenantId, otherProcessId, "CAR", { yardId: randomUUID(), hasServiceOrder: false });
+  links.registerYardTemplateForTests(actor.tenantId, "CAR", "custody_yard", template.id);
+  links.registerYardTemplateForTests(actor.tenantId, "CAR", "custody_exit", template.id);
+  links.registerYardExitRecipientForTests(actor.tenantId, processId, randomUUID(), {
+    releaseId: randomUUID(), releaseCreatedAt: new Date(0),
+  });
+
+  assert.ok(actor.permissions.includes("impound:yard_exit_checklist_execute"));
+  for (const permission of ["impound:yard_checklist_create", "checklist_runs:create", "checklist_runs:update", "checklist_runs:complete", "checklist_runs:acknowledge"] as const) {
+    assert.equal(actor.permissions.includes(permission), false, permission);
+  }
+  for (const role of ["field_technician", "legacy_consultation"] as const) {
+    assert.equal((ROLE_PERMISSIONS[role] as readonly string[]).includes("impound:yard_exit_checklist_execute"), false, role);
+  }
+
+  const entry = await yard.createYardChecklistRun(setup, processId, { phase: "entry" });
+  const start = (target = processId) => yard.createYardChecklistRun(actor, target, { phase: "exit" }, { startExitOnly: true });
+  await assert.rejects(() => start(otherProcessId), { statusCode: 404, reason: "process_not_found" });
+  const app = express();
+  app.use(express.json(), attachAuthenticatedActor(), createImpoundRouter(undefined, undefined, async () => yard));
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => closeServer(server));
+  const url = (await getBaseUrl(server)) + "/impound-processes/" + processId + "/yard-exit-checklist";
+  const startViaApi = (role: string, permissions?: readonly string[]) => fetch(url, {
+    method: "POST",
+    headers: {
+      "x-tenant-id": actor.tenantId,
+      "x-user-id": actor.userId,
+      "x-role": role,
+      ...(permissions ? { "x-permissions": permissions.join(",") } : {}),
+    },
+  });
+  const denied = await startViaApi("tenant_admin", ["impound:read", "checklist_runs:read", "checklist_runs:create"]);
+  assert.equal(denied.status, 403, await denied.text());
+  const unreadable = await startViaApi("legacy_yard_operator", ["impound:yard_exit_checklist_execute"]);
+  assert.equal(unreadable.status, 403, await unreadable.text());
+  const generic = await fetch(url.replace("/yard-exit-checklist", "/checklist-runs"), {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-tenant-id": actor.tenantId, "x-user-id": actor.userId, "x-role": "tenant_admin" },
+    body: JSON.stringify({ phase: "exit" }),
+  });
+  assert.equal(generic.status, 422, "J2-1: a porta geral não abre a saída");
+  assert.equal((await yard.listChecklistRuns(actor, processId)).some(({ role }) => role === "custody_exit"), false);
+
+  const response = await startViaApi("legacy_yard_operator");
+  const result = await response.json() as { data?: { id: string; phase: string } };
+  assert.equal(response.status, 201, JSON.stringify(result));
+  assert.equal(result.data?.phase, "exit");
+  assert.ok(result.data?.id);
+  const { run: exit } = await checklists.getRun(actor, result.data.id);
+  assert.equal(exit.role, "custody_exit");
+  assert.equal((await yard.listChecklistRuns(actor, processId)).find(({ id }) => id === exit.id)?.id, exit.id);
+  await assert.rejects(start, { statusCode: 409, reason: "yard_checklist_already_active" });
+  await assert.rejects(checklists.updateRun(actor, entry.id, {
+    answers: [{ componentId: template.components[0]!.id, value: "S", metadata: {} }],
+  }), { statusCode: 403 });
+  const saved = await checklists.updateRun(actor, exit.id, {
+    answers: [{ componentId: template.components[0]!.id, value: "A", metadata: {} }],
+  });
+  assert.equal(saved.answers[0]?.value, "A");
+  const completed = await checklists.completeRun(actor, exit.id, { hasDivergence: false });
+  assert.equal(completed.run.status, "completed");
+  await assert.rejects(
+    () => yard.createYardChecklistRun(setup, processId, { phase: "exit" }, { startExitOnly: true }),
+    { statusCode: 409, reason: "yard_checklist_already_active" },
+    "o início web deve preservar a vistoria até para quem pode reabrir pela operação explícita",
+  );
+  await assert.rejects(start, { statusCode: 409, reason: "yard_checklist_already_active" });
+  assert.equal((await checklists.getRun(actor, exit.id)).run.status, "completed");
+  assert.equal((await yard.getYardChecklistComparison(actor, processId)).exitRunId, exit.id);
 });
 
 test("T-02 preserva SNA km combustível assinatura e recusa com duas testemunhas", () => {
@@ -281,4 +377,53 @@ test("T-10 matriz real separa executar reabrir e liberar", () => {
   assert.equal(ROLE_PERMISSIONS.field_technician.includes("impound:transition"), false);
   assert.ok(ROLE_PERMISSIONS.manager.includes("checklist_runs:reopen"));
   assert.ok(ROLE_PERMISSIONS.manager.includes("impound:transition"));
+});
+
+test("T04C-MODELO: comparação de duas vistorias concluídas conserva os rótulos da versão 2 após editar a 3", async () => {
+  const actor = yardActor();
+  const checklists = createMemoryChecklistService();
+  const links = getMemoryImpoundChecklistLinkRepositoryForTests();
+  const yard = createMemoryImpoundChecklistLinkService();
+  const component = { componentKey: "estado", type: "single_choice" as const, label: "Estado original", required: false,
+    config: { options: ["S", "N", "A"] }, validationRules: {}, visibilityRules: {} };
+  const draft = await checklists.createTemplate(actor, {
+    name: "Vistoria", type: "custom", schema: { vehicleInspectionType: "CAR" }, components: [component],
+  });
+  const template = await checklists.publishTemplate(actor, draft.id, undefined, regraSemEfeito());
+  assert.equal(template.version, 2);
+  const processId = randomUUID();
+  links.registerYardProcessForTests(actor.tenantId, processId, "CAR", { hasServiceOrder: false });
+  links.registerYardTemplateForTests(actor.tenantId, "CAR", "custody_yard", template.id);
+  links.registerYardTemplateForTests(actor.tenantId, "CAR", "custody_exit", template.id);
+  const entry = await yard.createYardChecklistRun(actor, processId, { phase: "entry" });
+  const exit = await yard.createYardChecklistRun(actor, processId, { phase: "exit" });
+  for (const [run, value] of [[entry, "S"], [exit, "A"]] as const) {
+    await checklists.updateRun(actor, run.id, { answers: [{ componentId: template.components[0]!.id, value, metadata: {} }] });
+  }
+  const repository = getMemoryChecklistRepositoryForTests();
+  for (const run of [entry, exit]) {
+    const completed = await repository.completeRun(actor.tenantId, run.id, actor.userId, "completed", { meterCompletion: false });
+    assert.equal(completed?.run.status, "completed");
+  }
+  const before = await yard.getYardChecklistComparison(actor, processId);
+  assert.deepEqual(before.differences, [{ componentKey: "estado", label: "Estado original", entryValue: "S", exitValue: "A" }]);
+  const renamed = await repository.updateTemplate({
+    tenantId: actor.tenantId, actorUserId: actor.userId, checklistId: template.id, expectedUpdatedAt: template.updatedAt,
+    components: [{ ...component, label: "Estado renomeado" }],
+  });
+  assert.ok(renamed);
+  assert.equal(renamed.template.version, 2);
+  assert.equal(renamed.template.components[0]?.label, "Estado renomeado");
+  assert.deepEqual((await yard.getYardChecklistComparison(actor, processId)).differences, before.differences);
+  const updated = await repository.updateTemplate({
+    tenantId: actor.tenantId, actorUserId: actor.userId, checklistId: template.id, expectedUpdatedAt: renamed.updatedAt,
+    components: [{ ...component, label: "Estado alterado", config: { options: ["S", "N", "A", "X"] } }],
+  });
+  assert.equal(updated?.template.version, 3);
+  assert.deepEqual((await yard.getYardChecklistComparison(actor, processId)).differences, before.differences);
+  for (const run of [entry, exit]) {
+    const comparison = await checklists.getComparison(actor, run.id);
+    assert.equal(comparison.template?.version, 2);
+    assert.equal(comparison.template?.components[0]?.label, "Estado original");
+  }
 });

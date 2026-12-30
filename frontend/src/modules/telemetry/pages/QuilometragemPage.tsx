@@ -10,16 +10,13 @@ import { Card, Skeleton } from "../../../components/ui";
 import { downloadCsv } from "../../../lib/csv";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ProfessionalPicker } from "../components/ProfessionalPicker";
-import { TELEMETRY_PERIOD_NOTE, TelemetryPeriodFilter } from "../components/TelemetryPeriodFilter";
+import { TelemetryPeriodPanel, TelemetryPeriodToggle } from "../components/TelemetryPeriodFilter";
 import { formatKm, formatPoints, formatTelemetryDay } from "../telemetry.adapter";
 import { DEFAULT_TELEMETRY_PERIOD } from "../telemetry.types";
 import type { TelemetryKmView, TelemetryPeriod } from "../telemetry.types";
 import { useTelemetryKm } from "../useTelemetryKm";
 import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
-const fieldStyle: CSSProperties = { minWidth: 220 };
-const noteStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", marginTop: "var(--space-6)" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
@@ -54,6 +51,7 @@ export function QuilometragemPage() {
   const { activeContext } = useTenantContext();
   const [professionalId, setProfessionalId] = useState("");
   const [period, setPeriod] = useState(DEFAULT_TELEMETRY_PERIOD);
+  const [periodOpen, setPeriodOpen] = useState(false);
   const [loaded, setLoaded] = useState<Loaded>(NOTHING_LOADED);
   const canExport = loaded.items.length > 0;
   // Cada consulta tem o seu resultado: ao trocar, a resposta anterior (mesmo atrasada) não aparece sob o filtro novo.
@@ -67,30 +65,24 @@ export function QuilometragemPage() {
         subtitle="Distância percorrida por profissional e por dia, somada a partir das leituras de localização consentidas."
         actions={
           loaded.forbidden ? undefined : (
-            <button
-              type="button"
-              className="pat-btn"
-              disabled={!canExport}
-              title={canExport ? "Exportar a quilometragem carregada" : "Nenhuma quilometragem carregada para exportar."}
-              onClick={() => exportKmCsv(loaded.items)}
-            >
-              <Download size={15} aria-hidden /> Exportar CSV
-            </button>
+            <>
+              <ProfessionalPicker value={professionalId} onChange={setProfessionalId} />
+              <TelemetryPeriodToggle open={periodOpen} onToggle={() => setPeriodOpen((open) => !open)} />
+              <button
+                type="button"
+                className="pat-btn"
+                disabled={!canExport}
+                title={canExport ? "Exportar a quilometragem carregada" : "Nenhuma quilometragem carregada para exportar."}
+                onClick={() => exportKmCsv(loaded.items)}
+              >
+                <Download size={15} aria-hidden /> Exportar CSV
+              </button>
+            </>
           )
         }
       />
 
-      {loaded.forbidden ? null : (
-        <Card title="Filtros">
-          <div style={filterRowStyle}>
-            <div style={fieldStyle}>
-              <ProfessionalPicker value={professionalId} onChange={setProfessionalId} />
-            </div>
-            <TelemetryPeriodFilter period={period} onChange={setPeriod} />
-          </div>
-          <p style={noteStyle}>{TELEMETRY_PERIOD_NOTE}</p>
-        </Card>
-      )}
+      {!loaded.forbidden && periodOpen ? <TelemetryPeriodPanel period={period} onChange={setPeriod} /> : null}
 
       <KmResult key={queryKey} professionalId={professionalId} period={period} onLoaded={setLoaded} />
     </section>
@@ -194,7 +186,7 @@ function KmResult({
     <>
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--3 telemetry-kpi-row" aria-busy={loading || undefined}>
         <KpiStatCard icon={Gauge} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown(formatKm(sumKm(rows)))} label="Quilometragem no período" hint={hint(`${formatPoints(points)} ponto(s) usado(s)`)} pressed={listFilter === null} onClick={() => applyFilter(null)} />
         <KpiStatCard icon={Route} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={shown(rows.filter((row) => row.kmTotal > 0).length)} label="Dias com deslocamento" hint={hint("com quilometragem registrada")} {...marked(MOVED)} onClick={() => toggleFilter(MOVED)} />
         <KpiStatCard icon={PauseCircle} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={shown(rows.filter((row) => row.kmTotal === 0).length)} label="Dias sem deslocamento" hint={hint("quilometragem zero")} {...marked(STILL)} onClick={() => toggleFilter(STILL)} />

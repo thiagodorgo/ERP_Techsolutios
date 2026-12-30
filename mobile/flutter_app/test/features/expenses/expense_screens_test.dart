@@ -64,6 +64,31 @@ void main() {
     },
   );
 
+  testWidgets('maintenance save stays within reach as its form scrolls', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 812);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(
+      const _TestApp(initialLocation: '/expenses/PC-local-1/items/new'),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Combustível'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Manutenção').last);
+    await tester.pumpAndSettle();
+
+    final save = find.widgetWithText(FilledButton, 'Salvar gasto');
+    expect(save.hitTestable(), findsOneWidget);
+    final initialPosition = tester.getCenter(save);
+    await tester.drag(find.byType(ListView), const Offset(0, -400));
+    await tester.pumpAndSettle();
+    expect(save.hitTestable(), findsOneWidget);
+    expect(tester.getCenter(save), initialPosition);
+  });
+
   testWidgets('submit screen blocks report with policy violations', (
     tester,
   ) async {

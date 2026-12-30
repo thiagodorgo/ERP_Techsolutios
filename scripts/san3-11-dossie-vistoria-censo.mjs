@@ -46,6 +46,17 @@ function listFiles(dir, acc = []) {
 }
 
 // ── L0 / L1 / L2 (AST sintática basta) ──
+/** Chaves do objeto, inclusive as do espalhamento condicional `...(x ? { chave } : {})`. */
+function objectKeys(object, sf) {
+  return object.properties.flatMap((p) => {
+    if (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) return [p.name.getText(sf)];
+    if (!ts.isSpreadAssignment(p)) return [];
+    let value = p.expression; while (ts.isParenthesizedExpression(value)) value = value.expression;
+    return ts.isConditionalExpression(value)
+      ? [value.whenTrue, value.whenFalse].flatMap((branch) => (ts.isObjectLiteralExpression(branch) ? objectKeys(branch, sf) : []))
+      : [];
+  });
+}
 function dtoKeys() {
   const sf = parse(DTO); const keys = [];
   walk(sf, (n) => {
@@ -54,7 +65,7 @@ function dtoKeys() {
         const arrow = m.arguments[0];
         if (arrow && ts.isArrowFunction(arrow)) {
           let body = arrow.body; if (ts.isParenthesizedExpression(body)) body = body.expression;
-          if (ts.isObjectLiteralExpression(body)) for (const p of body.properties) if (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) keys.push(p.name.getText(sf));
+          if (ts.isObjectLiteralExpression(body)) keys.push(...objectKeys(body, sf));
         }
       }
     });
@@ -70,7 +81,7 @@ function adapterKeys() {
   const sf = parse(ADAPTER); const keys = [];
   walk(sf, (n) => {
     if (ts.isFunctionDeclaration(n) && n.name?.text === "adaptChecklistRun") walk(n, (m) => {
-      if (ts.isReturnStatement(m) && m.expression && ts.isObjectLiteralExpression(m.expression)) for (const p of m.expression.properties) if (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) keys.push(p.name.getText(sf));
+      if (ts.isReturnStatement(m) && m.expression && ts.isObjectLiteralExpression(m.expression)) keys.push(...objectKeys(m.expression, sf));
     });
   });
   return keys;

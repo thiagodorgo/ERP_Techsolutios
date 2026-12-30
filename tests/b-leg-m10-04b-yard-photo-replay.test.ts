@@ -58,13 +58,15 @@ describe("T04B-26 — permissão nova bloqueada por padrão", () => {
     }
   });
 
-  it("lista de exclusão nominal contém as cinco chaves delegated-only", () => {
+  it("lista de exclusão nominal contém as sete chaves delegated-only", () => {
     assert.deepEqual([...DELEGATED_ONLY_PERMISSIONS], [
       "impound:record_entry_inspection",
       "screen:patios:termos:imprimir",
       "fiscal_documents:refresh",
       "fiscal_documents:cancel",
       "fiscal_documents:archive_rejected",
+      "fiscal_documents:manual_entry", // B-LEG-M07-05 (05a-2)
+      "screen:reports.vehicleMargin", // tela do núcleo; a chave serve para negar
     ]);
   });
 });
@@ -75,6 +77,23 @@ describe("entryDraftRevision — digest determinístico do rascunho", () => {
     const changed = entryDraftRevision({ ...inspectionFixture, observations: "nova" });
     assert.notEqual(base, changed);
   });
+
+  const assessmentChanges = {
+    doorCount: 4,
+    manufactureYear: 2018,
+    plateCondition: "Placa legível",
+    fuelType: "Gasolina comum",
+    fuelQuantity: "12.5",
+    hasKey: false,
+  } satisfies Partial<IntakeInspection>;
+
+  for (const [field, value] of Object.entries(assessmentChanges)) {
+    it(`P-PR886-DELTA P1 — inclui ${field} na revisão sem alterar data ou autor`, () => {
+      const revision = entryDraftRevision(inspectionFixture);
+      const edited = { ...inspectionFixture, [field]: value };
+      assert.notEqual(entryDraftRevision(edited), revision);
+    });
+  }
 
   it("é estável para o mesmo estado", () => {
     assert.equal(entryDraftRevision(inspectionFixture), entryDraftRevision({ ...inspectionFixture }));

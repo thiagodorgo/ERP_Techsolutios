@@ -559,6 +559,11 @@ class _WorkOrderConclusionScreenState
         cliente: data.summary.customer,
         minutosAtualizado: null,
         avisos: [
+          const CampoFaixa(
+            tom: CampoTom.informacao,
+            icone: Icons.local_shipping_outlined,
+            texto: 'O pátio ainda precisa conferir e receber o veículo.',
+          ),
           if (_towError != null)
             CampoFaixa(
               tom: CampoTom.erro,

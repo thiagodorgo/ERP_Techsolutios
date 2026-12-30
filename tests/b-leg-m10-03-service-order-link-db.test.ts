@@ -51,6 +51,22 @@ if (!databaseUrl) {
       process(yard1.id), process(yard1.id), process(yard1.id, "ACTIVE_CUSTODY"), process(yard2.id), process(null),
       os(yard1.id), os(yard1.id), os(yard2.id), os(null), os(null, b.tenantId),
     ]);
+    await t.test("P-IMPOUND-SEGUNDO-ADMIN: administrador legado usa o alcance efetivo no vínculo de OS", async () => {
+      const legacyAdmin = await novoUsuario(h!, a.tenantId, "link-admin-legado", "tenant_admin");
+      const role = await admin.role.findFirstOrThrow({ where: { tenant_id: a.tenantId, key: "tenant_admin" } });
+      await admin.rolePermission.createMany({
+        data: [{ role_id: role.id, permission_id: permission.id }],
+        skipDuplicates: true,
+      });
+      assert.equal(await admin.userAccessScope.count({ where: { tenant_id: a.tenantId, user_id: legacyAdmin.userId } }), 0);
+      const token = (await entrar(h!, { tenantId: a.tenantId, email: legacyAdmin.email, password: legacyAdmin.password })).accessToken;
+      const [target, order] = await Promise.all([process(yard2.id), os(yard2.id)]);
+      const options = await requestJson(h!.baseUrl, `/api/v1/impound-processes/${target.id}/service-order-link/options?search=${encodeURIComponent(order.code)}`, { headers: portador(token) });
+      assert.equal(options.status, 200, JSON.stringify(options.body));
+      assert.deepEqual(options.body.data.map((row: { id: string }) => row.id), [order.id]);
+      assert.equal((await put(token, target.id, order.id)).status, 200);
+      assert.equal((await admin.impoundProcess.findUniqueOrThrow({ where: { id: target.id } })).service_order_id, order.id);
+    });
     await t.test("T-B-OPTIONS: opcoes respeitam patio, vinculo e estado", async () => {
       const [target, occupied, valid, used, wrongYard, incomplete] = await Promise.all([
         process(yard1.id), process(yard1.id), os(yard1.id), os(yard1.id), os(yard2.id), os(yard1.id),

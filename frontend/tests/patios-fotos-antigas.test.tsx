@@ -107,11 +107,15 @@ test("T-FA2-01 lista por etapa e posição, pela rota protegida, e abre no visua
     assert.equal(images(view.container).length, 2);
     assert.ok(images(view.container).every((image) => String(propsOf(image).src).startsWith("blob:")), "nunca o caminho direto");
     assert.doesNotMatch(content, /segredo|tenant\/|FRONT|PHOTO_02|ENTRY|impound-processes/);
+    const strips = elements(view.container, (el) => el.localName === "ul" && propsOf(el)["aria-label"] === "Fotos do sistema antigo");
+    assert.equal(strips.length, 1, "entrada e saída dividem uma única faixa deslizante");
 
-    await click(buttons(view.container, /^Abrir Frente$/)[0]);
+    await click(buttons(view.container, /^Abrir foto: Frente$/)[0]);
     const gallery = text(dom.doc.body as unknown as MiniDomElement);
     assert.match(gallery, /Frente · Entrada/);
-    assert.match(gallery, /Veio do sistema antigo\s*1 de 2/);
+    assert.match(gallery, /Veio do sistema antigo.*Foto 1 de 2/);
+    await click(buttons(dom.doc.body as unknown as MiniDomElement, /^Próxima$/)[0]);
+    assert.match(text(dom.doc.body as unknown as MiniDomElement), /Traseira · Saída.*Foto 2 de 2/);
   } finally {
     await view.unmount();
   }
@@ -160,7 +164,7 @@ test("T-FA2-03 foto não disponível não é buscada; imagem com falha pode ser 
     assert.ok(!urls.some((url) => url.includes("/a1/file")), "indisponível não é buscada");
     assert.match(text(view.container), /Não foi possível carregar a foto/);
     fileStatus = 200;
-    await click(buttons(view.container, /^Tentar de novo: Traseira$/)[0]);
+    await click(buttons(view.container, /^Tentar carregar as fotos de novo$/)[0]);
     assert.equal(images(view.container).filter((image) => String(propsOf(image).src).startsWith("blob:")).length, 1);
   } finally {
     await view.unmount();

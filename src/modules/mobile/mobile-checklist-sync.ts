@@ -1,10 +1,14 @@
+import { createHash } from "node:crypto";
+import { isCollectionInspection } from "../checklists/collection-instruments.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { publicErrorMessage } from "../../infra/logging/public-error.js";
 import {
   toChecklistRunAnswerDto,
+  toChecklistRunAnswersDto,
   toChecklistRunDto,
 } from "../checklists/checklist.dto.js";
 import {
+  ChecklistAnswerConflictError,
   ChecklistError,
   type ChecklistRunAnswer,
 } from "../checklists/checklist.types.js";
@@ -210,6 +214,7 @@ const TERMINAL_CONFLICT_NEXT_ACTIONS: Readonly<Record<string, string>> = {
   // Vistoria cancelada não se reabre (não é prova de nada): o caminho é abrir outra pela ordem de serviço.
   checklist_run_cancelled: "stop_retrying_and_start_new_run",
   checklist_answer_conflict: "review_checklist_answer_conflict",
+  checklist_collection_action_conflict: "drop_duplicate_or_create_new_client_action_id",
   // B-LEG-M02-03a — outra ação (ou outro aparelho) já abriu a vistoria desta custódia e fase: NÃO é sucesso
   // falso nem reabertura. O `server_id` do conflito aponta a run que existe e o app a ADOTA (remapeamento
   // local→servidor) para seguir respondendo nela; repetir a criação devolve o mesmo conflito para sempre.
@@ -564,16 +569,28 @@ async function handleAnswer(
   const runId = await resolveRunId(service, actor, action);
   const details = await service.getRunForReplay(actor, runId);
   const componentId = parseRequiredString(readComponentId(action), "component_id");
-
-  const duplicate = details.answers.find(
+  const collection = isCollectionInspection(details.run);
+  const duplicate = !collection && details.answers.find(
     (answer) =>
       answer.componentId === componentId &&
       readSyncClientActionId(answer.metadata) === action.client_action_id,
   );
 
   if (duplicate) {
+    // O metadado legado só guarda a chave. O recibo do ator pode reservá-la para outra vistoria.
+    await service.assertNoCollectionReceipt(actor, action.client_action_id);
     return alreadyAppliedResult(action, details);
   }
+
+  const receipt = {
+    actionId: action.client_action_id,
+    fingerprint: createHash("sha256").update(fingerprintAction(action)).digest("hex"),
+    capturedAt: action.local_created_at,
+    preserveAnswerValue: collection && canonicalType === "checklist.item_note",
+  };
+  // Na coleta quem prova a repetição é o recibo do próprio ator (chave, vistoria e conteúdo iguais), não o metadado.
+  const replay = collection ? await service.findCollectionReplay(actor, runId, receipt) : null;
+  if (replay) return alreadyAppliedResult(action, replay);
 
   // B-O6R-07c-b1 (D-07c-IDEMP) — idempotência por `client_action_id` ANTES do escopo (é a mesma ação, já gravada
   // por quem podia); o escopo vem antes de qualquer escrita.
@@ -591,9 +608,9 @@ async function handleAnswer(
   const updated = await service.updateRun(actor, runId, {
     answerChannel: "sync",
     answers: [{ ...answer, expectedVersion }],
-  });
+  }, receipt);
 
-  return acceptedResult(action, updated);
+  return updated.replayed ? alreadyAppliedResult(action, updated) : acceptedResult(action, updated);
 }
 
 async function handleMarkerCreate(
@@ -751,7 +768,7 @@ async function handleAttachmentAttach(
     server_run_id: runId,
     server_state: {
       run: toChecklistRunDto(details.run),
-      answers: details.answers.map(toChecklistRunAnswerDto),
+      answers: toChecklistRunAnswersDto(details.run, details.answers),
     },
     attachment: {
       local_att_id: localAttId,
@@ -900,7 +917,7 @@ function acceptedResult(
     server_run_id: details.run.id,
     server_state: {
       run: toChecklistRunDto(details.run),
-      answers: details.answers.map(toChecklistRunAnswerDto),
+      answers: toChecklistRunAnswersDto(details.run, details.answers),
     },
   };
 }
@@ -917,7 +934,7 @@ function alreadyAppliedResult(
     server_run_id: details.run.id,
     server_state: {
       run: toChecklistRunDto(details.run),
-      answers: details.answers.map(toChecklistRunAnswerDto),
+      answers: toChecklistRunAnswersDto(details.run, details.answers),
     },
   };
 }
@@ -963,6 +980,13 @@ function actionErrorResult(
         conflict_type: error.reason,
         server_id: readRunId(action),
         local: sanitizeActionForConflict(action),
+        ...(error instanceof ChecklistAnswerConflictError && error.current ? {
+          remote: {
+            component_id: error.componentId,
+            version: error.current.version,
+            ...(error.current.value === null ? { value: null } : describeRejectedValue(error.current.value)),
+          },
+        } : {}),
         next_action: terminalNextAction ?? RETRIABLE_CONFLICT_NEXT_ACTION,
         retriable: terminalNextAction === undefined,
         ...(terminalNextAction ? { rejected_content: describeRejectedContent(action) } : {}),
@@ -1201,7 +1225,7 @@ function sanitizeActionForConflict(action: MobileChecklistAction): RawRecord {
   const { value, ...rest } = action.payload;
   return {
     type: action.type,
-    payload: { ...normalizePayload(rest), ...describeRejectedValue(value) },
+    payload: { ...normalizePayload(rest), ...(value === null ? { value: null } : describeRejectedValue(value)) },
     local_created_at: action.local_created_at,
   };
 }

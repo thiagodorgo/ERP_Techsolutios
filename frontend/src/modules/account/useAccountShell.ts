@@ -4,11 +4,12 @@ import { useEffect, useRef } from "react";
 
 import { chooseThemeColor, readPersonalThemeColor, syncPersonalThemeColor } from "../appearance/theme.storage";
 import { patchAccountPreferences, type SidebarStart } from "./account.service";
+import { setDefaultYard } from "./default-yard";
 import { setPreferredPageSize } from "./page-size";
-import { useAccount } from "./useAccount";
+import { useAccount, type AccountScope } from "./useAccount";
 
-export function useAccountShell(setCollapsed: (collapsed: boolean) => void) {
-  const { account, preferences, photoUrl, context, userId, key } = useAccount();
+export function useAccountShell(setCollapsed: (collapsed: boolean) => void, scope: AccountScope = "tenant") {
+  const { account, preferences, photoUrl, context, userId, key } = useAccount(scope);
   const appliedStart = useRef<{ key: string; value: SidebarStart | undefined } | null>(null);
 
   const legacyChecked = useRef<string | null>(null);
@@ -43,7 +44,8 @@ export function useAccountShell(setCollapsed: (collapsed: boolean) => void) {
 
   useEffect(() => {
     setPreferredPageSize(preferences?.pageSize);
-  }, [preferences]);
+    setDefaultYard(key, preferences?.defaultYard);
+  }, [preferences, key]);
 
   return { nickname: account?.nickname ?? null, photoUrl, textSize: preferences?.textSize ?? "default", listDensity: preferences?.listDensity ?? "comfortable" };
 }

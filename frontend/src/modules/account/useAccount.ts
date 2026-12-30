@@ -15,6 +15,8 @@ import {
   type AccountPreferences,
 } from "./account.service";
 
+export type AccountScope = "tenant" | "platform";
+
 export type AccountFailure = "error" | "forbidden" | "not-found";
 
 type AccountState = {
@@ -34,11 +36,12 @@ function failureFor(error: unknown): AccountFailure {
   return "error";
 }
 
-export function useAccount() {
+export function useAccount(scope: AccountScope = "tenant") {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const userId = session?.user?.id ?? "";
-  const tenantId = activeContext?.tenantId;
+  // A plataforma entra direto no console. A conta pertence à organização da sessão.
+  const tenantId = scope === "platform" ? session?.tenant?.id : activeContext?.tenantId;
   const token = session?.accessToken;
   const key = `${userId}:${tenantId ?? ""}`;
   const context = useMemo<AccountContext>(() => ({ token, tenantId }), [token, tenantId]);

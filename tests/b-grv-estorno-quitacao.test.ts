@@ -32,6 +32,7 @@ import {
 import { resetFinancialUowRuntimeForTests } from "../src/modules/financial-uow/index.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
+import { grantOrganizationScope } from "./helpers/organization-scope.js";
 
 const REASON = "yard_settlement_entry_immutable";
 
@@ -147,7 +148,7 @@ async function settledVehicle(tenantId: string): Promise<Settled> {
   const impound = getMemoryImpoundRepositoryForTests();
   const t0 = new Date(Date.now() - 3_600_000);
   const profileId = randomUUID();
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade solicitante",
     unidentifiedReason: "Aguardando vistoria de recepção", completedAt: t0, actorId: undefined,
   });
@@ -208,6 +209,7 @@ function headers(tenantId: string, roles: string): Record<string, string> {
 }
 
 async function call(baseUrl: string, method: string, path: string, head: Record<string, string>, body?: unknown): Promise<Reply> {
+  await grantOrganizationScope(head["x-tenant-id"], head["x-user-id"]);
   const response = await fetch(`${baseUrl}/api/v1${path}`, {
     method,
     headers: { "content-type": "application/json", ...head },

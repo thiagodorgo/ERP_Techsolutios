@@ -8,7 +8,6 @@ import { useAuth } from "../../../providers/AuthProvider";
 import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../components/patterns/StatePanel";
 import { WorkOrderActionBar } from "../components/WorkOrderActionBar";
-import { WorkOrderChecklistsPanel, useWorkOrderChecklistsAppearance } from "../components/WorkOrderChecklistsPanel";
 import { WorkOrderTabsShell } from "../components/WorkOrderTabsShell";
 import { AttachmentsTab } from "../components/tabs/AttachmentsTab";
 import { CommentsTab } from "../components/tabs/CommentsTab";
@@ -19,7 +18,7 @@ import { MapTab } from "../components/tabs/MapTab";
 import { MileageTab } from "../components/tabs/MileageTab";
 import { MobileTab } from "../components/tabs/MobileTab";
 import { QuoteTab } from "../components/tabs/QuoteTab";
-import { canAccessTab, findTab, resolveActiveTab, visibleTabs, type WorkOrderTabSlug } from "../tabs.config";
+import { resolveActiveTab, visibleTabs, type WorkOrderTabSlug } from "../tabs.config";
 import { useWorkOrderDetail } from "../useWorkOrderDetail";
 import type { WorkOrderDetailStatus } from "../work-orders.state";
 import type { WorkOrderDetail, WorkOrderEvent, WorkOrdersApiContext } from "../work-orders.types";
@@ -42,9 +41,8 @@ export function WorkOrderDetailPage() {
   const { permissions } = usePermissions();
   const { session } = useAuth();
 
-  // B-GUI-02 — a aba "Vistorias" só existe nas aparências B e C do painel; na A, `?aba=vistorias` cai em Informações gerais.
-  const appearance = useWorkOrderChecklistsAppearance();
-  const activeTab = resolveActiveTab(searchParams.get("aba"), appearance);
+  // Endereços antigos de Vistorias chegam a Informações gerais, onde fica o painel.
+  const activeTab = resolveActiveTab(searchParams.get("aba"));
 
   function selectTab(slug: WorkOrderTabSlug) {
     const next = new URLSearchParams(searchParams);
@@ -118,12 +116,9 @@ export function WorkOrderDetailView({
 }: WorkOrderDetailViewProps) {
   const navigate = useNavigate();
   // B-GUI-02 — a janela da OS (aparências B e C da lista) usa esta mesma View: lê a aparência aqui e herda a aba.
-  const appearance = useWorkOrderChecklistsAppearance();
-  const activeTab = resolveActiveTab(requestedTab, appearance);
+  const activeTab = resolveActiveTab(requestedTab);
   const backToList = onBack ?? (() => navigate("/work-orders"));
-  const canDecide = permissions.includes("work_orders:cancel") || permissions.includes("work_orders:approve");
-  const activeTabDef = findTab(activeTab);
-  const accessAllowed = canAccessTab(activeTabDef, permissions);
+  const canDecide = permissions.includes("work_orders:approve");
 
   if (loading && !workOrder) {
     return <div data-state="loading" style={loadingPanel}>Carregando ordem de serviço…</div>;
@@ -196,7 +191,7 @@ export function WorkOrderDetailView({
         <WorkOrderActionBar workOrder={workOrder} activeTab={activeTab} context={context} permissions={permissions} onRefresh={onRefresh} />
       </div>
 
-      <WorkOrderTabsShell tabs={visibleTabs(appearance)} activeTab={activeTab} accessAllowed={accessAllowed} onSelect={onSelectTab}>
+      <WorkOrderTabsShell tabs={visibleTabs()} activeTab={activeTab} permissions={permissions} onSelect={onSelectTab}>
         {/* Conteúdo por aba (C2: só abas acesas chegam aqui). Ω3F-3 acende "Financeiro"; as demais
             entram nos blocos seguintes. `accessAllowed=false` já é tratado pelo shell (§7). */}
         {activeTab === "financeiro" ? (
@@ -215,18 +210,9 @@ export function WorkOrderDetailView({
           <MapTab workOrder={workOrder} context={context} permissions={permissions} />
         ) : activeTab === "logs" ? (
           <LogsTab workOrderId={workOrder.id} context={context} permissions={permissions} />
-        ) : activeTab === "vistorias" ? (
-          <WorkOrderChecklistsPanel
-            workOrder={workOrder}
-            timeline={timeline}
-            context={context}
-            permissions={permissions}
-            appearance={appearance}
-            lastUpdatedAt={lastUpdatedAt}
-            onChanged={onRefresh}
-          />
         ) : (
           <GeneralInfoTab
+            key={JSON.stringify([currentUserId, context.tenantId, context.branchId, workOrder.id])}
             workOrder={workOrder}
             timeline={timeline}
             timelineUnavailable={timelineUnavailable}

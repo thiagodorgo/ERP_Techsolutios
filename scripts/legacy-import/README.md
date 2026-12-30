@@ -24,6 +24,12 @@ Execute `bash scripts/legacy-import/cutover.sh --dry-run <solicitacao.json>` com
 
 A saída é o relatório dos portões. Código 1 indica impedimentos ou falha de leitura. Código 2 indica modo, entrada ou configuração inválida. A abertura efetiva segue o rito autorizado da virada.
 
+## Ensaio seco do financeiro (M03)
+
+`node --import tsx scripts/legacy-import/m03-rehearsal.mjs --dry-run <recibo.json>` faz dois ensaios completos com dado fictício, em memória e sem conexão. Cada ensaio parte do vazio, interrompe a carga na segunda página, retoma, repete, confere chaves e centavos e volta à linha de base. Os dois precisam gerar o mesmo hash. Qualquer saída HTTP reprova o ensaio, e o recibo nunca é sobrescrito. As mesmas etapas rodam no PostgreSQL do CI em `tests/b-leg-m03-11d-rehearsal-db.test.ts`.
+
+O ensaio com o pacote real continua dependendo de ordem expressa.
+
 ## Encerramento pós-virada
 
 `closeout.mjs` é um adaptador estreito: `closeLegacyImport(service, actor, input)` exige o serviço autenticado (papel de plataforma + `platform:legacy-import:run`) e nunca abre conexão, nunca lê segredo e nunca executa backup/restore/corte/rollback. Execução direta do arquivo é proibida. O fechamento grava só a auditoria append-only; retenção é indefinida. Roteiro em `docs/migracao-legado/pos-virada.md`.

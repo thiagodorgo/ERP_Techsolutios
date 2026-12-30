@@ -1,28 +1,29 @@
 import { Ban, CheckCircle2, FileText, Pencil, Phone, RotateCcw, UserPlus, UserX } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
-import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
+import { DenseListPagination, DenseTable, useDenseListControls } from "../../../../components/dense-list";
 import { ActivePill, DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
+import { formatPhoneBr } from "../../../../lib/mascaras-br";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { PartyFinance } from "../../../finance/linked-records/PartyFinance";
 import { CustomerFormModal } from "../components/CustomerFormModal";
-import { filterCustomers, formatCustomerDate, formatCustomerLocation, getCustomerStatusLabel } from "../customers.adapter";
-import { getCustomer, updateCustomer } from "../customers.service";
-import type { Customer, CustomersApiContext, CustomersFilters, CustomersStatusFilter } from "../customers.types";
+import { formatCustomerDate, formatCustomerLocation, getCustomerStatusLabel } from "../customers.adapter";
+import { getCustomer, listCustomersFromApi, updateCustomer } from "../customers.service";
+import type { Customer, CustomerListSummary, CustomersApiContext, CustomersFilters, CustomersStatusFilter } from "../customers.types";
 import { useCustomers } from "../useCustomers";
 
-// Lista de "Clientes" (cadastro) — ligada ao endpoint real /api/v1/customers.
-// Carrega a janela de trabalho (limit) uma vez; busca/ordenação/paginação são client-side.
-// Tela-modelo: FinancialInstitutionsPage (cartões que filtram, gráfico que filtra, linha que abre o detalhe).
-const STABLE_FILTERS: CustomersFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
+const SUMMARY_QUERY: CustomersFilters = { search: "", isActive: "all", limit: 1, includeSummary: true };
+const SORTABLE_KEYS = ["name", "location", "status"];
+const DEFAULT_SORT = { key: "name", dir: "asc" } as const;
 
 const STATUS_TABS: readonly { value: CustomersStatusFilter; label: string }[] = [
   { value: "all", label: "Todos" },
@@ -31,32 +32,59 @@ const STATUS_TABS: readonly { value: CustomersStatusFilter; label: string }[] = 
 ];
 
 type CardFilter = "active" | "inactive" | "no-document" | "no-phone";
-type ListFilter = { readonly kind: "card"; readonly value: CardFilter } | { readonly kind: "city"; readonly value: string };
+type Location = CustomerListSummary["locations"][number];
+type ListFilter =
+  | { readonly kind: "card"; readonly value: CardFilter }
+  | { readonly kind: "city"; readonly value: string; readonly location: Location }
+  | { readonly kind: "customer"; readonly value: string; readonly name: string };
 
 const CARD_LABELS: Record<CardFilter, string> = { active: "Ativos", inactive: "Inativos", "no-document": "Sem documento", "no-phone": "Sem telefone" };
-const CARD_MATCHES: Record<CardFilter, (customer: Customer) => boolean> = {
-  active: (customer) => customer.isActive,
-  inactive: (customer) => !customer.isActive,
-  "no-document": (customer) => !customer.document,
-  "no-phone": (customer) => !customer.phone,
-};
+const SUMMARY_FIELDS = { active: "active", inactive: "inactive", "no-document": "noDocument", "no-phone": "noPhone" } as const;
 const TOP_CITIES = 8;
 
 /** Trocar de organização recomeça a tela: nada da anterior fica na lista, no filtro ou na janela aberta. */
 export function ClientesPage() {
+  const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  return <ClientesScreen key={activeContext?.tenantId ?? ""} />;
+  const scope = JSON.stringify([session?.sessionId, session?.user.id, activeContext?.tenantId, activeContext?.branchId, activeContext?.role, activeContext?.permissions]);
+  return <ClientesScreen key={scope} />;
 }
 
 function ClientesScreen() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { permissions } = usePermissions();
-  const { items: fetched, pagination, loading, error, source, refresh } = useCustomers(STABLE_FILTERS);
-  // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
-  useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
-
+  const canRead = permissions.includes("customers:read");
+  const canCreate = permissions.includes("customers:create");
+  const canUpdate = permissions.includes("customers:update");
+  const dense = useDenseListControls({ sortableKeys: SORTABLE_KEYS, defaultSort: DEFAULT_SORT });
   const [filter, setFilter] = useState<ListFilter | null>(null);
+  const { search, status, page, pageSize, sort } = dense;
+  const query = useMemo<CustomersFilters>(() => {
+    const card = filter?.kind === "card" ? filter.value : undefined;
+    return {
+      search,
+      isActive: card === "active" || card === "inactive" ? card : status,
+      sort: sort?.key,
+      direction: sort?.dir,
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+      customerId: filter?.kind === "customer" ? filter.value : undefined,
+      city: filter?.kind === "city" ? filter.location.city : undefined,
+      state: filter?.kind === "city" ? filter.location.state : undefined,
+      withoutDocument: card === "no-document",
+      withoutPhone: card === "no-phone",
+    };
+  }, [filter, page, pageSize, search, sort, status]);
+  const list = useCustomers(query, canRead);
+  const dashboard = useCustomers(SUMMARY_QUERY, canRead);
+  const { items: fetched, pagination, loading, error, source } = list;
+  const reloadList = list.refresh;
+  const reloadDashboard = dashboard.refresh;
+  const refresh = useCallback(async (background = false) => {
+    await Promise.all([reloadList(background), reloadDashboard(background)]);
+  }, [reloadList, reloadDashboard]);
+  useAutoRefresh(refresh, { enabled: canRead && Boolean(activeContext) });
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<Customer | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -69,13 +97,8 @@ function ClientesScreen() {
     items: fetched,
     total: pagination.total,
     failed,
-    scope: `${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`,
+    scope: JSON.stringify([query, canRead, source === "denied"]),
   });
-
-  // O servidor confere a chave literal; a tela usa a mesma lista da sessão.
-  const canRead = permissions.includes("customers:read");
-  const canCreate = permissions.includes("customers:create");
-  const canUpdate = permissions.includes("customers:update");
 
   const context = useMemo(
     () => ({
@@ -89,24 +112,25 @@ function ClientesScreen() {
   );
 
   const noData = failed && items.length === 0;
-  const truncatedHint = total > items.length ? `nos primeiros ${items.length}` : undefined;
-  // Sem dado (erro na leitura) o bloco mostra "—", nunca um zero fingido.
-  const shown = (card: CardFilter) => (noData ? "—" : items.filter(CARD_MATCHES[card]).length);
+  const shown = (card: CardFilter) => dashboard.summary?.[SUMMARY_FIELDS[card]] ?? "—";
+  const cities = useMemo(() => (dashboard.summary?.locations ?? [])
+    .map((location) => ({
+      location,
+      label: formatCustomerLocation(location),
+      key: JSON.stringify([location.city, location.state]),
+    }))
+    .filter(({ label }) => label !== "—")
+    .sort((a, b) => b.location.count - a.location.count || a.label.localeCompare(b.label, "pt-BR"))
+    .slice(0, TOP_CITIES), [dashboard.summary]);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const setPage = dense.setPage;
+  useEffect(() => {
+    if (!loading && source === "api" && page > totalPages) setPage(totalPages);
+  }, [loading, page, setPage, source, totalPages]);
 
-  const cities = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const customer of items) {
-      const city = formatCustomerLocation(customer);
-      if (city !== "—") counts.set(city, (counts.get(city) ?? 0) + 1);
-    }
-    return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "pt-BR")).slice(0, TOP_CITIES);
-  }, [items]);
-
-  const baseItems = useMemo(() => {
-    if (!filter) return items;
-    if (filter.kind === "card") return items.filter(CARD_MATCHES[filter.value]);
-    return items.filter((customer) => formatCustomerLocation(customer) === filter.value);
-  }, [filter, items]);
+  function keepSaved(saved?: Customer) {
+    if (saved && items.some((row) => row.id === saved.id)) applySaved(saved);
+  }
 
   function openCreate() {
     setEditing(null);
@@ -128,7 +152,7 @@ function ClientesScreen() {
     setActionError(null);
     try {
       const saved = await updateCustomer(context, customer.id, { isActive: !customer.isActive });
-      applySaved(saved ?? undefined);
+      keepSaved(saved ?? undefined);
       await refresh();
     } catch {
       setActionError(`Não foi possível ${customer.isActive ? "desativar" : "reativar"} o cliente ${customer.name}. Tente novamente.`);
@@ -138,28 +162,62 @@ function ClientesScreen() {
   }
 
   const columns: DenseColumn<Customer>[] = [
-    { key: "name", header: "Nome", width: "30%", sortable: true, sortValue: (customer) => customer.name, render: (customer) => <strong>{customer.name}</strong> },
-    { key: "document", header: "Documento", width: "24%", render: (customer) => customer.document ?? "—" },
-    { key: "phone", header: "Telefone", width: "20%", render: (customer) => customer.phone ?? "—" },
-    { key: "location", header: "Cidade/UF", width: "20%", sortable: true, sortValue: (customer) => customer.city, render: (customer) => formatCustomerLocation(customer) },
+    { key: "name", header: "Nome", sortable: true, render: (customer) => customer.name },
+    { key: "document", header: "Documento", width: "24%", tabular: true, render: (customer) => customer.document ?? "—" },
+    { key: "phone", header: "Telefone", width: "20%", tabular: true, render: (customer) => formatPhoneBr(customer.phone) || "—" },
+    { key: "location", header: "Cidade/UF", width: "16%", sortable: true, render: (customer) => formatCustomerLocation(customer) },
     {
       key: "status",
       header: "Situação",
-      width: "104px",
+      width: "96px",
       sortable: true,
-      sortValue: (customer) => getCustomerStatusLabel(customer.isActive),
       render: (customer) => <ActivePill active={customer.isActive} label={getCustomerStatusLabel(customer.isActive)} />,
     },
   ];
 
-  const dense = useDenseList<Customer>({ items: baseItems, columns, filter: filterCustomers, defaultSort: { key: "name", dir: "asc" } });
-
   function applyFilter(next: ListFilter | null) {
     setFilter((current) => (current && next && current.kind === next.kind && current.value === next.value ? null : next));
     setExpandedId(null);
-    dense.setPage(1);
+    if (next?.kind === "card" && (next.value === "active" || next.value === "inactive")) dense.setStatus("all");
+    else dense.setPage(1);
   }
+
+  const searchAcrossStatuses = dense.searchAcrossStatuses;
+  const findCustomers = useCallback(async (search: string) => {
+    const result = await listCustomersFromApi(context, { search, limit: 7, sort: "name" });
+    if (result.source === "fallback" || result.source === "denied") throw new Error(result.fallbackReason);
+
+    const suggestions = result.items.map(({ id, name }) => ({
+      id,
+      label: name,
+      open: () => {
+        setFilter({ kind: "customer", value: id, name });
+        setExpandedId(id);
+        searchAcrossStatuses("");
+      },
+    }));
+    const matches = result.pagination.total;
+    if (matches > 1) {
+      suggestions.unshift({
+        id: "all-customers",
+        label: `Ver todos os ${matches.toLocaleString("pt-BR")} clientes`,
+        open: () => {
+          setFilter(null);
+          setExpandedId(null);
+          searchAcrossStatuses(search);
+        },
+      });
+    }
+    return suggestions;
+  }, [context, searchAcrossStatuses]);
+  usePaletteSource(canRead && source !== "denied" ? findCustomers : null, 1);
+
   const pressed = (card: CardFilter) => filter?.kind === "card" && filter.value === card;
+
+  const filterLabel = filter?.kind === "card" ? CARD_LABELS[filter.value]
+    : filter?.kind === "city" ? `Cidade: ${formatCustomerLocation(filter.location)}`
+    : filter?.kind === "customer" ? (items[0]?.name ?? filter.name)
+    : dense.search || null;
 
   const header = (
     <PageHeader
@@ -167,21 +225,16 @@ function ClientesScreen() {
       title="Clientes"
       subtitle="Cadastro central de clientes da organização — contato, endereço e situação de atendimento."
       actions={
-        canRead ? (
-          <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, documento ou cidade…" />
-            {canCreate ? (
-              <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
-                <UserPlus size={15} aria-hidden /> Novo cliente
-              </button>
-            ) : null}
-          </>
+        canRead && source !== "denied" && canCreate ? (
+          <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
+            <UserPlus size={15} aria-hidden /> Novo cliente
+          </button>
         ) : null
       }
     />
   );
 
-  if (!canRead) {
+  if (!canRead || source === "denied") {
     return (
       <section className="page-stack work-orders-page">
         {header}
@@ -202,26 +255,29 @@ function ClientesScreen() {
       ) : null}
 
       <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
-        <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={shown("active")} label="Ativos" hint={truncatedHint} pressed={pressed("active")} onClick={() => applyFilter({ kind: "card", value: "active" })} />
-        <KpiStatCard icon={UserX} iconBg="var(--ps-superficie-2)" iconColor="var(--text-secondary)" value={shown("inactive")} label="Inativos" hint={truncatedHint} pressed={pressed("inactive")} onClick={() => applyFilter({ kind: "card", value: "inactive" })} />
-        <KpiStatCard icon={FileText} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={shown("no-document")} label="Sem documento" hint={truncatedHint} pressed={pressed("no-document")} onClick={() => applyFilter({ kind: "card", value: "no-document" })} />
-        <KpiStatCard icon={Phone} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown("no-phone")} label="Sem telefone" hint={truncatedHint} pressed={pressed("no-phone")} onClick={() => applyFilter({ kind: "card", value: "no-phone" })} />
+        <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={shown("active")} label="Ativos" pressed={pressed("active")} onClick={() => applyFilter({ kind: "card", value: "active" })} />
+        <KpiStatCard icon={UserX} iconBg="var(--ps-superficie-2)" iconColor="var(--text-secondary)" value={shown("inactive")} label="Inativos" pressed={pressed("inactive")} onClick={() => applyFilter({ kind: "card", value: "inactive" })} />
+        <KpiStatCard icon={FileText} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={shown("no-document")} label="Sem documento" pressed={pressed("no-document")} onClick={() => applyFilter({ kind: "card", value: "no-document" })} />
+        <KpiStatCard icon={Phone} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown("no-phone")} label="Sem telefone" pressed={pressed("no-phone")} onClick={() => applyFilter({ kind: "card", value: "no-phone" })} />
       </div>
 
       {cities.length > 0 ? (
-        <Card title="Clientes por cidade" action={truncatedHint ? <span>{truncatedHint}</span> : undefined}>
+        <Card title="Clientes por cidade">
           <ProportionBars
             ariaLabel="Clientes por cidade"
             pressedKey={filter?.kind === "city" ? filter.value : null}
-            onSelect={(city) => applyFilter({ kind: "city", value: city })}
-            items={cities.map(([city, count]) => ({ key: city, label: city, value: count, displayValue: String(count), color: "var(--color-status-info)" }))}
+            onSelect={(key) => {
+              const city = cities.find((entry) => entry.key === key);
+              if (city) applyFilter({ kind: "city", value: city.key, location: city.location });
+            }}
+            items={cities.map(({ key, label, location }) => ({ key, label, value: location.count, displayValue: String(location.count), color: "var(--color-status-info)" }))}
           />
         </Card>
       ) : null}
 
-      <FilterChip label={filter ? (filter.kind === "card" ? CARD_LABELS[filter.value] : `Cidade: ${filter.value}`) : null} onClear={() => applyFilter(null)} />
+      <FilterChip label={filterLabel} onClear={() => { if (filter) applyFilter(null); else dense.setSearch(""); }} />
 
-      <Card title="Clientes cadastrados" action={<span>{noData ? "—" : `${dense.total} registro(s)${truncatedHint ? ` · ${truncatedHint} de ${total}` : ""}`}</span>}>
+      <Card title="Clientes cadastrados" action={<span>{noData || (loading && items.length === 0) ? "—" : `${total} ${total === 1 ? "registro" : "registros"}`}</span>}>
         <div className="pat-os-tabs" role="tablist" aria-label="Filtrar clientes por situação">
           {STATUS_TABS.map((tab) => (
             <button
@@ -232,6 +288,7 @@ function ClientesScreen() {
               className={dense.status === tab.value ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
               onClick={() => {
                 setExpandedId(null);
+                if (filter?.kind === "customer" || (filter?.kind === "card" && (filter.value === "active" || filter.value === "inactive"))) setFilter(null);
                 dense.setStatus(tab.value);
               }}
             >
@@ -250,7 +307,7 @@ function ClientesScreen() {
             actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
           />
         ) : null}
-        {!loading && !failed && dense.total === 0 ? (
+        {!loading && !failed && total === 0 ? (
           <StatePanel
             embedded
             tone="empty"
@@ -259,15 +316,16 @@ function ClientesScreen() {
           />
         ) : null}
 
-        {dense.total > 0 ? (
+        {items.length > 0 ? (
           <>
             <DenseTable
-              rows={dense.visibleItems}
+              rows={items}
               keyForRow={(customer) => customer.id}
               columns={columns}
+              detailColumnWidth={32}
               sort={dense.sort}
               onSort={dense.toggleSort}
-              cellTitle={(customer, key) => ({ name: customer.name, document: customer.document ?? undefined, phone: customer.phone ?? undefined, location: formatCustomerLocation(customer) })[key]}
+              cellTitle={(customer, key) => ({ name: customer.name, document: customer.document ?? undefined, phone: formatPhoneBr(customer.phone) || undefined, location: formatCustomerLocation(customer) })[key]}
               onRowClick={(customer) => setExpandedId((current) => (current === customer.id ? null : customer.id))}
               expandedKey={expandedId}
               renderDetail={(customer) => (
@@ -286,10 +344,10 @@ function ClientesScreen() {
               page={dense.page}
               pageSize={dense.pageSize}
               pageSizeOptions={dense.pageSizeOptions}
-              total={dense.total}
-              totalPages={dense.totalPages}
-              pageStart={dense.pageStart}
-              pageEnd={dense.pageEnd}
+              total={total}
+              totalPages={totalPages}
+              pageStart={pagination.offset + 1}
+              pageEnd={pagination.offset + items.length}
               onPageChange={dense.setPage}
               onPageSizeChange={dense.setPageSize}
             />
@@ -304,7 +362,7 @@ function ClientesScreen() {
           context={context}
           onClose={closeModal}
           onSaved={(saved) => {
-            applySaved(saved);
+            keepSaved(saved);
             closeModal();
             void refresh();
           }}
@@ -361,7 +419,7 @@ function CustomerDetail({
         <div className="pat-ab-detail-col">
           <DetailProp label="Nome"><strong>{customer.name}</strong></DetailProp>
           <DetailProp label="Documento">{customer.document ?? "—"}</DetailProp>
-          <DetailProp label="Telefone">{customer.phone ?? "—"}</DetailProp>
+          <DetailProp label="Telefone">{formatPhoneBr(customer.phone) || "—"}</DetailProp>
           <DetailProp label="E-mail">{customer.email ?? "—"}</DetailProp>
           <DetailProp label="Situação">{getCustomerStatusLabel(customer.isActive)}</DetailProp>
           <DetailProp label="Cadastrado em">{formatCustomerDate(customer.createdAt)}</DetailProp>

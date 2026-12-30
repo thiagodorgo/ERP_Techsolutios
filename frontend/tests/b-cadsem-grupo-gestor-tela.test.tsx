@@ -12,7 +12,7 @@ const dom = installMiniDom();
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { CloudBillingDialogs } = await import("../src/modules/platform/cloud-billing/components/CloudBillingDialogs");
-const { CloudBillingViewA } = await import("../src/modules/platform/cloud-billing/views/CloudBillingViewA");
+const { CloudBillingViewB } = await import("../src/modules/platform/cloud-billing/views/CloudBillingViewB");
 const { cloudBillingActions } = await import("../src/modules/platform/cloud-billing/useCloudBillingActions");
 const { cloudBillingAccess } = await import("../src/modules/platform/cloud-billing/cloud-billing.access");
 const { mapGroupDetail } = await import("../src/modules/platform/cloud-billing/cloud-billing.adapter");
@@ -173,7 +173,7 @@ async function groupHtml(rowId: string, access = CAN_ALL, failed = false) {
   const details = fixture.fixtureGroupDetails();
   const model = state.buildCloudBillingView({ data: fixture.fixtureData(), series: fixture.fixtureSeries(), groupDetails: failed ? { ...details, g1: { state: "error" } } : details, ui, currentMonth: fixture.CURRENT_MONTH, today: fixture.TODAY });
   const noop = () => undefined;
-  const view = await mount(React.createElement(CloudBillingViewA, { model, access, onTarget: noop, onToggleRow: noop, onClearTarget: noop, onMode: noop, onSearch: noop, onMonth: noop, onAction: noop, onRetrySeries: noop }));
+  const view = await mount(React.createElement(CloudBillingViewB, { model, access, onTarget: noop, onToggleRow: noop, onClearTarget: noop, onMode: noop, onSearch: noop, onMonth: noop, onAction: noop, onRetrySeries: noop }));
   const html = text(view.container);
   await view.close();
   return html;

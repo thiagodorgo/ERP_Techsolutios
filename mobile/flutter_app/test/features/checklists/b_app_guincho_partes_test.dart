@@ -131,6 +131,7 @@ Widget _app({
   double escala = 1,
   InMemorySyncActionStore? fila,
   List<MobileChecklistField>? camposAlternativos,
+  Map<String, MobileChecklistAnswer> respostas = const {},
 }) {
   final store = InMemoryChecklistLocalStore(
     templates: [
@@ -158,7 +159,7 @@ Widget _app({
     ],
   );
   // Sem sinal, a entrega só abre quando a vistoria já está no aparelho.
-  if (kind == MobileChecklistRunKind.delivery) {
+  if (kind == MobileChecklistRunKind.delivery || respostas.isNotEmpty) {
     store.saveRun(
       MobileChecklistRun(
         localId: 'clrun-e_partes',
@@ -172,7 +173,7 @@ Widget _app({
         executedByUserId: _session.user.userId,
         startedAt: DateTime.utc(2026, 12, 25),
         syncStatus: SyncStatus.synced,
-        answers: const {},
+        answers: respostas,
       ),
     );
   }
@@ -256,6 +257,13 @@ Future<void> _avancar(WidgetTester tester) async {
   await tester.tap(find.byKey(const Key('vistoria-avancar')));
   await tester.pumpAndSettle();
 }
+
+Finder get _rolagem => find
+    .descendant(
+      of: find.byKey(const ValueKey('vistoria-parte-0')),
+      matching: find.byType(Scrollable),
+    )
+    .first;
 
 FilledButton _concluir(WidgetTester tester) => tester.widget<FilledButton>(
   find.widgetWithText(FilledButton, 'Concluir a coleta'),
@@ -352,7 +360,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(ChecklistColetaTela), findsOneWidget);
-    expect(find.text('Quilometragem'), findsOneWidget);
+    // O campo do modelo aparece uma vez só, no cartão das leituras.
+    expect(find.text('Km no hodômetro'), findsOneWidget);
+    expect(find.text('Quilometragem'), findsNothing);
     expect(find.textContaining('OS-2891'), findsOneWidget);
   });
 
@@ -367,7 +377,15 @@ void main() {
           await _abrir(tester, _app(kind: kind));
 
           expect(find.text('1 de 4 · Veículo'), findsOneWidget);
-          expect(find.text('Quilometragem'), findsOneWidget);
+          final coleta = kind == MobileChecklistRunKind.collection;
+          expect(
+            find.text('Km no hodômetro'),
+            coleta ? findsOneWidget : findsNothing,
+          );
+          expect(
+            find.text('Quilometragem'),
+            coleta ? findsNothing : findsOneWidget,
+          );
           expect(find.text('Foto da frente'), findsNothing);
           expect(find.textContaining('Concluir a '), findsNothing);
           expect(find.text('Marcar avarias'), findsOneWidget);
@@ -412,7 +430,13 @@ void main() {
       );
       await tester.enterText(find.byType(TextField), '58421');
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byType(Switch),
+        200,
+        scrollable: _rolagem,
+      );
       await tester.ensureVisible(find.byType(Switch));
+      await tester.pumpAndSettle();
       await tester.tap(find.byType(Switch));
       await tester.pumpAndSettle();
       final pendentes = (await fila.load())
@@ -432,6 +456,11 @@ void main() {
       expect(find.text('1 de 4 · Veículo'), findsOneWidget);
       expect(find.text('58421'), findsOneWidget);
       // O interruptor é desenhado a partir da resposta guardada.
+      await tester.scrollUntilVisible(
+        find.byType(Switch),
+        200,
+        scrollable: _rolagem,
+      );
       expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
       expect(find.byType(ChecklistRunScreen), findsOneWidget);
       expect(
@@ -455,6 +484,7 @@ void main() {
           ],
         ),
       );
+      expect(find.text('Lacre'), findsNothing);
       await tester.enterText(find.byType(TextField), '58421');
       await tester.pumpAndSettle();
       final antes = await fila.load();
@@ -467,13 +497,13 @@ void main() {
       router.go('/run?modelo=cl-alternativo');
       await tester.pumpAndSettle();
       expect(find.text('Lacre'), findsOneWidget);
-      expect(find.text('Quilometragem'), findsNothing);
       expect(find.text('58421'), findsNothing);
       expect(await fila.load(), antes);
 
       router.go('/run');
       await tester.pumpAndSettle();
-      expect(find.text('Quilometragem'), findsOneWidget);
+      expect(find.text('Lacre'), findsNothing);
+      expect(find.text('Km no hodômetro'), findsOneWidget);
       expect(find.text('58421'), findsOneWidget);
       expect(await fila.load(), antes);
     });
@@ -525,14 +555,15 @@ void main() {
     testWidgets('respondida a obrigatória, a última parte conclui', (
       tester,
     ) async {
+      fixarTela(tester, const Size(390, 812));
       await _abrir(
         tester,
         _app(
           campos: [
             _campo(
-              'f-km',
+              'f-lacre',
               MobileChecklistFieldType.text,
-              'Quilometragem',
+              'Lacre',
               1,
               obrigatorio: true,
             ),
@@ -540,8 +571,15 @@ void main() {
           ],
         ),
       );
-      await tester.enterText(find.byType(TextField), '10');
-      await tester.pump();
+      expect(find.text('Obrigatórios: 0/1'), findsOneWidget);
+      final lacre = find.widgetWithText(TextField, 'Digite o valor');
+      await tester.enterText(lacre, '10');
+      await tester.pumpAndSettle();
+      // O foco rola a lista até o campo; o contador fica acima da dobra.
+      expect(
+        find.text('Obrigatórios: 1/1', skipOffstage: false),
+        findsOneWidget,
+      );
       await _avancar(tester);
 
       expect(find.text('2 de 2 · Assinatura'), findsOneWidget);
@@ -557,9 +595,9 @@ void main() {
         _app(
           campos: [
             _campo(
-              'f-km',
+              'f-lacre',
               MobileChecklistFieldType.text,
-              'Quilometragem',
+              'Lacre',
               1,
               obrigatorio: true,
             ),
@@ -570,10 +608,70 @@ void main() {
       expect(find.textContaining(' de 1 · '), findsNothing);
       expect(find.byKey(const Key('vistoria-avancar')), findsNothing);
       expect(_concluir(tester).onPressed, isNull);
-      expect(
-        find.text('Falta preencher: Quilometragem (Veículo)'),
-        findsOneWidget,
+      expect(find.text('Falta preencher: Lacre (Veículo)'), findsOneWidget);
+    });
+
+    testWidgets('leitura já guardada como observação aparece no cartão', (
+      tester,
+    ) async {
+      final fila = InMemorySyncActionStore([]);
+      await _abrir(
+        tester,
+        _app(
+          fila: fila,
+          campos: [
+            _campo(
+              'f-km',
+              MobileChecklistFieldType.observation,
+              'Quilometragem',
+              1,
+            ),
+            _campos[2],
+          ],
+          respostas: {
+            'f-km': MobileChecklistAnswer(
+              fieldId: 'f-km',
+              observationText: '58421',
+              answeredAt: DateTime.utc(2026, 12, 29),
+            ),
+          },
+        ),
       );
+      // A parte Veículo continua, mesmo só com as leituras.
+      expect(find.text('1 de 2 · Veículo'), findsOneWidget);
+      expect(find.text('58421'), findsOneWidget);
+      expect(await fila.load(), isEmpty);
+
+      await tester.enterText(find.byType(TextField), '58422');
+      await tester.pumpAndSettle();
+      final payload = (await fila.load()).single.payload;
+      expect(payload['field_id'], 'f-km');
+      expect(payload['observation_text'], '58422');
+    });
+
+    testWidgets('segundo campo parecido segue como pergunta do modelo', (
+      tester,
+    ) async {
+      fixarTela(tester, const Size(390, 812));
+      await _abrir(
+        tester,
+        _app(
+          campos: [
+            _campos.first,
+            _campo(
+              'f-km2',
+              MobileChecklistFieldType.text,
+              'Odômetro',
+              2,
+              obrigatorio: true,
+            ),
+          ],
+        ),
+      );
+      expect(find.text('Km no hodômetro'), findsOneWidget);
+      expect(find.text('Quilometragem'), findsNothing);
+      expect(find.text('Odômetro'), findsOneWidget);
+      expect(find.text('Obrigatórios: 0/1'), findsOneWidget);
     });
 
     // D-DONO-2912-CHECKLISTS-UMA-TELA: a ordem montada na web vai em orderIndex.

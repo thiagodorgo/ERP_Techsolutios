@@ -6,9 +6,9 @@ export const FINANCE_TITLE_SCREENS = {
 } as const;
 
 export function hasFinanceTitleScreen(
-  permissions: readonly string[], backendRoles: readonly string[] | undefined, side: keyof typeof FINANCE_TITLE_SCREENS,
+  permissions: readonly string[], _backendRoles: readonly string[] | undefined, side: keyof typeof FINANCE_TITLE_SCREENS,
 ): boolean {
-  return !backendRoles?.some((role) => role.startsWith("legacy_")) || permissions.includes(FINANCE_TITLE_SCREENS[side].permission);
+  return permissions.includes(FINANCE_TITLE_SCREENS[side].permission);
 }
 
 export const FINANCE_SUBSCREENS = {

@@ -30,11 +30,28 @@ export type ListCustomersInput = {
   readonly tenantId: string;
   readonly isActive?: boolean;
   readonly search?: string;
+  readonly customerId?: string;
+  readonly city?: string | null;
+  readonly state?: string | null;
+  readonly withoutDocument?: boolean;
+  readonly withoutPhone?: boolean;
+  readonly sort?: "name" | "location" | "status";
+  readonly direction?: "asc" | "desc";
+  readonly includeSummary?: boolean;
   readonly limit: number;
   readonly offset: number;
 };
 
+export type CustomerListSummary = {
+  readonly active: number;
+  readonly inactive: number;
+  readonly noDocument: number;
+  readonly noPhone: number;
+  readonly locations: readonly { city: string | null; state: string | null; count: number }[];
+};
+
 export type ListCustomersResult = {
+  readonly summary?: CustomerListSummary;
   readonly items: readonly Customer[];
   readonly total: number;
   readonly limit: number;

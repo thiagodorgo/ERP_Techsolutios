@@ -7,6 +7,7 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
 import type { PersistentAuthorizationResolver } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import { CTE_TRANSPORT_PERMISSIONS } from "./cte-transport-route.js";
 import { FiscalController, type FiscalServiceResolver } from "./fiscal.controller.js";
 import { FiscalDocumentController, type FiscalDocumentServiceResolver } from "./fiscal-document.controller.js";
 import { createDefaultFiscalService } from "./fiscal.service.js";
@@ -47,6 +48,11 @@ export function createFiscalRouter(
   router.post("/fiscal/service-classifications/:classificationId/activate", requirePermission(FISCAL_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => send(response, await controller.activateServiceClassification(request))));
   router.post("/fiscal/tax-rules", requirePermission(FISCAL_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => send(response, await controller.createTaxRule(request))));
   router.post("/fiscal/issuer-settings", requirePermission(FISCAL_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => send(response, await controller.createIssuerSetting(request))));
+  router.post(
+    "/fiscal/cte-sequences",
+    requirePermission(FISCAL_PERMISSIONS.manage),
+    handleAsyncRoute(async (request, response) => send(response, await controller.initializeCteSequence(request))),
+  );
   // B-LEG-M07-02a — NFS-e por encargo do pátio. Path de 5 segmentos: sem colisão com charging
   // (/charges, /charges/statement, /charges/settle) nem release (/release/*); este router monta DEPOIS
   // deles em src/app.ts e antes do catch-all de /api/v1 (ordem conferida no censo san3-18).
@@ -156,6 +162,35 @@ export function createFiscalRouter(
     "/impound-nfse/summary",
     requirePermission(FISCAL_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => send(response, await documentController.readNfseSummary(request))),
+  );
+  router.get(
+    "/impound-processes/:processId/cte",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      response.setHeader("Cache-Control", "private, no-store");
+      send(response, await documentController.listCteForProcess(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/cte",
+    requirePermission(CTE_TRANSPORT_PERMISSIONS[0]),
+    requirePermission(CTE_TRANSPORT_PERMISSIONS[1]),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.issueCte(request))),
+  );
+  router.get(
+    "/impound-processes/:processId/cte/transport-confirmation",
+    requirePermission(CTE_TRANSPORT_PERMISSIONS[0]),
+    requirePermission(CTE_TRANSPORT_PERMISSIONS[1]),
+    handleAsyncRoute(async (request, response) => {
+      response.setHeader("Cache-Control", "private, no-store");
+      send(response, await documentController.readCteTransport(request));
+    }),
+  );
+  router.put(
+    "/impound-processes/:processId/cte/transport-confirmation",
+    requirePermission(CTE_TRANSPORT_PERMISSIONS[0]),
+    requirePermission(CTE_TRANSPORT_PERMISSIONS[1]),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.confirmCteTransport(request))),
   );
   router.get(
     "/impound-processes/:processId/fiscal-documents",

@@ -138,6 +138,19 @@ if (!connectionString) {
     const row = await admin.yard.findUniqueOrThrow({ where: { id: created.id }, select: { tenant_id: true, branch_id: true } });
     assert.deepEqual(row, { tenant_id: fx.tenantA, branch_id: fx.filialA });
     assert.deepEqual(await counts(), { a: before.a + 1, b: before.b });
+
+    const destino = await insertFilialSql(admin, fx.tenantA);
+    const repository = new RlsPrismaYardRepository(role.client);
+    const staleChange = await repository.updateYard({
+      tenantId: fx.tenantA, yardId: created.id, branchId: destino, expectedBranchId: destino,
+    });
+    assert.equal(staleChange, undefined, "uma origem antiga não grava");
+    assert.equal((await repository.findYardById(fx.tenantA, created.id))?.branchId, fx.filialA);
+
+    const confirmedChange = await repository.updateYard({
+      tenantId: fx.tenantA, yardId: created.id, branchId: destino, expectedBranchId: fx.filialA,
+    });
+    assert.equal(confirmedChange?.branchId, destino, "a origem atual pode ser trocada");
   });
 }
 

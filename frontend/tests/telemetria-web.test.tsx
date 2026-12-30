@@ -344,8 +344,9 @@ test("quilometragem (render): PT-BR, breadcrumb Telemetria, seletor + período 2
   assert.match(html, /Telemetria/);
   // Seletor de profissional obrigatório → sem seleção, estado honesto (endpoint não chamado).
   assert.match(html, /Selecione um profissional/);
-  // Período: par De/Até + nota do default de 24 horas.
-  assert.match(html, /24 horas/);
+  // Os campos de período só aparecem ao abrir o filtro.
+  assert.match(html, /aria-expanded="false"[^>]*>[^]*?Filtrar/);
+  assert.doesNotMatch(html, /24 horas/);
   // §2.8 — nada de coordenada/IP/tenant no DOM.
   assert.doesNotMatch(html, /latitude|longitude|\blat\b|\blng\b/i);
   assert.doesNotMatch(html, /ip_address/i);

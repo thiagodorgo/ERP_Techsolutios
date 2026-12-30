@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
-import { elements, installMiniDom, text, type MiniDomElement } from "./helpers/mini-dom";
+import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
 
 // B-MARCA-LOGIN-SIDEBAR (fatia S1) — o shell da organização (`AppShell`) montado de verdade, com a `Sidebar` da biblioteca.
 // A regra do menu não muda: o shell continua calculando o menu (`buildSidebarNav`) e as leituras dos contadores; a
@@ -154,8 +154,15 @@ const MENU_PROFILES: ReadonlyArray<readonly [string, string[]]> = [
 ];
 
 test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buildSidebarNav, na mesma ordem", async (t) => {
-  t.mock.method(globalThis, "fetch", async () => Response.json({ data: [] }));
-  const menu = { items: adaptBackendNavigationMenu(getMockNavigationMenu(undefined)), governedPaths: [], enabledModules: [] };
+  const response = getMockNavigationMenu(undefined);
+  t.mock.method(globalThis, "fetch", async (input: unknown) =>
+    Response.json(String(input).endsWith("/navigation/menu") ? response : { data: [] }));
+  const menu = {
+    items: adaptBackendNavigationMenu(response),
+    governedPaths: response.metadata?.governedPaths ?? [],
+    enabledModules: response.metadata?.enabledModules ?? [],
+    hasMetadata: true,
+  };
   // Com as rotas que negam fora do menu, cada perfil precisa de ao menos uma chave de um item dele.
   const permissions = [...BASE_PERMISSIONS, "notifications:read"];
   const backendRoles = mockSession.user.backendRoles;
@@ -177,7 +184,11 @@ test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buil
 });
 
 test("T-S3 um e só um item com aria-current='page', também no mapa (sem título visível) e em Aprovações", async (t) => {
-  t.mock.method(globalThis, "fetch", async () => Response.json({ data: [] }));
+  // A aba Cobranças só entra no menu com a chave de tela que o servidor devolve junto com o menu.
+  t.mock.method(globalThis, "fetch", async (input: unknown) =>
+    Response.json(String(input).endsWith("/navigation/menu")
+      ? { ...getMockNavigationMenu(), metadata: { allowedScreenPermissions: ["screen:finance.receivables"] } }
+      : { data: [] }));
   const cases: ReadonlyArray<readonly [string, string]> = [
     ["/dashboard", "Dashboard"],
     ["/operations/map", "Mapa Operacional"],
@@ -314,7 +325,38 @@ test("T-S11 a busca, na sidebar, abre a paleta de comandos", async () => {
   }
 });
 
-test("T-S12 o sino só aparece com notifications:read e leva a /notifications", async () => {
+test("T-S11b o menu que chega com a busca aberta não apaga o digitado; a troca de organização apaga", async (t) => {
+  seed({ roles: ["Administrador"] });
+  const completeMenus: Array<() => void> = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (!url.endsWith("/navigation/menu")) return Response.json({ data: [] });
+    return new Promise<Response>((resolve) => { completeMenus.push(() => resolve(Response.json(getMockNavigationMenu()))); });
+  });
+  const view = await mount("/dashboard");
+  t.after(view.unmount);
+  const field = () => elements(view.container, (el) => el.getAttribute("role") === "combobox")[0];
+  const options = () => elements(view.container, (el) => el.getAttribute("role") === "option");
+
+  await act(async () => elements(view.container, (el) => el.getAttribute("aria-keyshortcuts") === "Control+K")[0].click());
+  await act(async () => (propsOf(field()).onChange as (event: unknown) => void)({ target: { value: "ordens" } }));
+  assert.ok(completeMenus.length > 0, "o menu ainda está carregando");
+  assert.equal(options().length, 0, "sem menu, nenhum destino");
+
+  await act(async () => completeMenus.splice(0).forEach((complete) => complete()));
+  assert.equal(propsOf(field()).value, "ordens", "o digitado fica");
+  assert.ok(options().some((option) => text(option).includes("Ordens de Serviço")), "o menu novo entra no resultado");
+
+  await act(async () => {
+    const next = JSON.stringify({ ...JSON.parse(dom.storage.get(CONTEXT_KEY)!), tenantId: "org-destino" });
+    dom.storage.set(CONTEXT_KEY, next);
+    dom.win.dispatchEvent(Object.assign(new Event("storage"), { key: CONTEXT_KEY, newValue: next }));
+  });
+  assert.equal(propsOf(field()).value, "", "outra organização começa com a busca limpa");
+});
+
+test("T-S12 o sino só aparece com notifications:read e leva a /notifications", async (t) => {
+  t.mock.method(globalThis, "fetch", async (input: unknown) =>
+    Response.json(String(input).endsWith("/navigation/menu") ? getMockNavigationMenu() : { data: [] }));
   const bells = (root: MiniDomElement) =>
     elements(root, (el) => el.localName === "a" && el.getAttribute("href") === "/notifications" && el.closest("nav") === null);
   seed({ roles: ["Administrador"], permissions: [...BASE_PERMISSIONS, "notifications:read"] });
@@ -343,6 +385,7 @@ async function checkCountersAfterContextChange(change: () => void) {
   const pending: Array<{ endpoint: string; resolve: (response: Response) => void }> = [];
   globalThis.fetch = (input) => {
     const endpoint = new URL(String(input), "http://example.test").pathname;
+    if (endpoint.endsWith("/navigation/menu")) return Promise.resolve(Response.json(getMockNavigationMenu()));
     if (!endpoint.endsWith("/notifications/unread-count") && !endpoint.endsWith("/approvals/pending")) {
       return Promise.resolve(Response.json({ data: [] }));
     }

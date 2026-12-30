@@ -4,7 +4,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { moneyToCents } from "../charging/charge.validators.js";
 import { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransaction } from "../charging/charge.accrual.service.js";
-import { createLockedChargeReader } from "../charging/charge-locked-reader.js";
+import { createLockedChargeReader, readChargeBalanceInUnit } from "../charging/charge-locked-reader.js";
 import { evaluateYardExitProof, proofInputFromRunDetails } from "../checklists/yard-exit-proof.js";
 import { yardExitReleaseError } from "./yard-exit-release-error.js";
 import { assertPhysicalExitAllowedTx, hasActiveRenajudTx } from "../impound/impound-renajud.js";
@@ -18,7 +18,8 @@ import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user
 import { acceptedCustodyDocuments, custodyDocumentProofSelect, legacyCheckByWhere, storedCustodyDocumentWhere, type StoredCustodyDocument } from "./custody-document-proof.js";
 import { approvalProcessNotFound as processNotFound, documentRequired, releaseDocumentTypeFor, secondPersonRequired } from "./release-approval.js";
 import { syncCustodyDocumentReleaseRequirements } from "./release-document-requirements.prisma.js";
-import { activeAuctionLotError, assertCarrierAuthorized, onlineReversalPendingError, resolveCarrierFromRows, type ReleaseRepository } from "./release.repository.js";
+import { activeAuctionLotError, assertCarrierAuthorized, onlineReversalPendingError, resolveCarrierFromRows, untrackedRepairAbsenceStart, type ReleaseRepository } from "./release.repository.js";
+import { REPAIR_DAILY_SUSPENSION } from "../impound/impound.types.js";
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
 import { ALL_CONTENT, RECIPIENT_GROUP, TRANSPORT_GROUP, assertReleaseFresh, planContentWrite, releaseReplacedError } from "./release-version.js";
 import type { FieldVersionStamp, FieldVersions } from "./release.types.js";
@@ -467,7 +468,9 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       data: {
         satisfied: input.satisfied,
         note: input.note ?? null,
-        ...(input.attachmentId === undefined ? {} : { attachment_id: input.attachmentId }),
+        ...(input.attachmentId !== undefined
+          ? { attachment_id: input.attachmentId, attachment_automatic: false }
+          : {}),
         checked_by: input.actorId ?? null,
         checked_at: input.satisfied ? input.occurredAt : null,
       },
@@ -1002,17 +1005,8 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_reconciliation_pending", "Over-accrued daily charges must be reconciled before release.");
       }
     }
-    const counters = await this.client.$queryRaw<Array<{ daily_n: number; exigible_n: number; unsettled_n: number }>>`
-      SELECT
-        count(*) FILTER (WHERE kind = 'DAILY')::int AS daily_n,
-        count(*) FILTER (WHERE kind <> 'ADJUSTMENT' OR client_action_id IS NOT NULL)::int AS exigible_n,
-        count(*) FILTER (WHERE (kind <> 'ADJUSTMENT' OR client_action_id IS NOT NULL) AND settled_at IS NULL)::int AS unsettled_n
-      FROM process_charges
-      WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
-    `;
-    const consumeDailyCount = counters[0]?.daily_n ?? 0;
-    const consumeExigibleCount = counters[0]?.exigible_n ?? 0;
-    const unsettledCount = counters[0]?.unsettled_n ?? 0;
+    const { dailyCount: consumeDailyCount, exigibleCount: consumeExigibleCount, openCount: unsettledCount } =
+      await readChargeBalanceInUnit(this.client, input.tenantId, input.processId);
     if (consumeDailyCount < input.chargeBasis.expectedDailyCount) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_missing", "Required daily charges are still missing from the ledger.");
     }
@@ -1202,7 +1196,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
 
   // Ω5P PR-10b — SAÍDA atômica p/ reparo (art. 271 §2º). FOR UPDATE do processo (expectedFrom ACTIVE_CUSTODY) +
   // FOR UPDATE do dossiê + re-verifica aprovação+recipient+deadline sob lock (anti-TOCTOU) + status=RELEASED_FOR_REPAIR
-  // SEM tocar frozen_at (D-Ω5P-REL-07: a diária segue correndo) + STATUS_CHANGE na cadeia + vacate — tudo na MESMA tx.
+  // Suspende as diárias, registra a saída e libera a vaga na mesma transação.
   async exitForRepairAtomic(input: ExitForRepairInput): Promise<ReleaseView> {
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
@@ -1259,8 +1253,16 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     }
     await this.assertNoActiveAuctionLot(input.tenantId, input.processId);
     await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "ACTIVE_CUSTODY" }, to: { status: "RELEASED_FOR_REPAIR" } }, new YardTransferReader(this.client)); // renajud repair prisma
-    // status=RELEASED_FOR_REPAIR SEM tocar frozen_at (custódia jurídica ativa; T_stop só no RELEASED final).
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "RELEASED_FOR_REPAIR" } });
+    const currentSuspension = await this.client.impoundDailySuspension.findFirst({
+      where: { tenant_id: input.tenantId, process_id: input.processId, ended_at: null, reason: REPAIR_DAILY_SUSPENSION },
+      select: { id: true },
+    });
+    if (!currentSuspension) {
+      await this.client.impoundDailySuspension.create({
+        data: { tenant_id: input.tenantId, process_id: input.processId, started_at: input.occurredAt, reason: REPAIR_DAILY_SUSPENSION },
+      });
+    }
     // B-SAIDA-SEM-AUTORIZACAO (avisos) — a saída para reparo cria a obrigação de reapresentação com o prazo da
     // liberação, reusando a inserção existente (não duplica quando já existe a da mesma liberação).
     const { PrismaPresentationRepository } = await import("../impound/impound.presentation-prisma.repository.js");
@@ -1302,6 +1304,11 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (!release || !ACTIVE_STATUSES.includes(release.status) || release.kind !== "FOR_REPAIR") {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_for_repair_not_active", "No active for-repair release exists for this process.");
     }
+    const closed = await this.client.impoundDailySuspension.updateMany({
+      where: { tenant_id: input.tenantId, process_id: input.processId, ended_at: null, reason: REPAIR_DAILY_SUSPENSION },
+      data: { ended_at: input.occurredAt },
+    });
+    if (closed.count === 0) await this.recordUntrackedRepairAbsence(input);
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "ACTIVE_CUSTODY" } });
     await this.appendEventTx(input.tenantId, input.processId, locked, {
       type: "STATUS_CHANGE",
@@ -1324,6 +1331,31 @@ export class PrismaReleaseRepository implements ReleaseRepository {
   }
 
   // ── helpers ─────────────────────────────────────────────────────────────────────────────────────────────────
+  // A saída anterior ao registro da suspensão não tem intervalo: sem ele, a volta cobraria de uma vez os dias fora.
+  private async recordUntrackedRepairAbsence(input: ReturnFromRepairInput): Promise<void> {
+    const exit = await this.client.custodyEvent.findFirst({
+      where: {
+        tenant_id: input.tenantId, process_id: input.processId, type: "STATUS_CHANGE",
+        payload: { path: ["to"], equals: "RELEASED_FOR_REPAIR" },
+      },
+      orderBy: { seq: "desc" },
+      select: { occurred_at: true },
+    });
+    const lastDaily = await this.client.processCharge.findFirst({
+      where: { tenant_id: input.tenantId, process_id: input.processId, kind: "DAILY" },
+      orderBy: { created_at: "desc" },
+      select: { created_at: true },
+    });
+    const startedAt = untrackedRepairAbsenceStart(exit?.occurred_at, lastDaily?.created_at, input.occurredAt);
+    if (!startedAt) return;
+    await this.client.impoundDailySuspension.create({
+      data: {
+        tenant_id: input.tenantId, process_id: input.processId, started_at: startedAt, ended_at: input.occurredAt,
+        reason: REPAIR_DAILY_SUSPENSION,
+      },
+    });
+  }
+
   private async lockProcess(tenantId: string, processId: string): Promise<LockedProcessRow | undefined> {
     const rows = await this.client.$queryRaw<LockedProcessRow[]>`
       SELECT status, yard_id, entered_at, frozen_at, custody_seq_head, custody_hash_head
@@ -1647,6 +1679,7 @@ type CheckRecord = {
   readonly satisfied: boolean;
   readonly note: string | null;
   readonly attachment_id: string | null;
+  readonly attachment_automatic: boolean | null;
   readonly checked_by: string | null;
   readonly checked_at: Date | null;
   readonly created_at: Date;
@@ -1664,6 +1697,7 @@ function mapCheck(record: CheckRecord): ReleaseRequirementCheck {
     satisfied: record.satisfied,
     note: record.note ?? undefined,
     attachmentId: record.attachment_id ?? undefined,
+    attachmentAutomatic: record.attachment_automatic ?? undefined,
     checkedBy: record.checked_by ?? undefined,
     checkedAt: record.checked_at ?? undefined,
     createdAt: record.created_at,

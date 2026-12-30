@@ -4,7 +4,7 @@ import test from "node:test";
 import React from "react";
 import { renderToString } from "react-dom/server";
 
-import { APPEARANCE_SCREENS } from "../src/modules/appearance/appearance.registry";
+import { APPEARANCE_SCREENS, READY_SCREENS } from "../src/modules/appearance/appearance.registry";
 import type { AccessView, SessionView } from "../src/modules/sessions/sessions.types";
 import {
   UsersAnalyticsB,
@@ -61,10 +61,10 @@ const SESSIONS: readonly SessionView[] = [
 const KNOWN = { accesses: ACCESSES, sessions: SESSIONS };
 const UNKNOWN = { accesses: null, sessions: null };
 
-test("B-LEG-M11-06: Usuários registra as três aparências aprovadas no seletor pessoal", () => {
+test("B-LEG-M11-06: Usuários mantém a visão analítica fora do seletor pessoal", () => {
   const screen = APPEARANCE_SCREENS.find((candidate) => candidate.key === "usuarios");
-  assert.ok(screen);
-  assert.deepEqual(screen.options.map((option) => option.label), ["Padrão fiel com BI", "Analítica", "Saúde do acesso"]);
+  assert.equal(screen, undefined);
+  assert.equal(READY_SCREENS.usuarios, "B");
 });
 
 test("B-LEG-M11-06 (V1–V3): último acesso e sessões juntados pelo e-mail; recência por dia de São Paulo", () => {
@@ -197,6 +197,11 @@ test("B-LEG-M11-06 (V2/V4/V7): opção B — KPIs de acesso, painéis clicáveis
   const panels = renderToString(<UsersAnalyticsB {...props} />);
   for (const title of ["Perfis de acesso", "Último acesso", "Cadastros por mês", "Higiene do acesso"]) assert.match(panels, new RegExp(title));
   assert.doesNotMatch(panels, /Convites pendentes|Movimento|Entradas por dia/);
+  // Combinação de perfis: só a contagem. O alerta espera a decisão do dono (P-CONFIG-USUARIO-ALERTA-PERFIS).
+  const combination = panels.match(/<button[^>]*aria-label="Com mais de um perfil: 1 — filtrar a lista"[^>]*>/)?.[0] ?? "";
+  assert.ok(combination, "a contagem existe e filtra a lista");
+  assert.doesNotMatch(combination, /users-hygiene--/);
+  assert.doesNotMatch(panels, /confira se é intencional/);
   assert.ok(buttonCount(panels, /aria-pressed="false"/g) >= 15);
   // Sem a permissão das sessões, o número não vira zero: sai travado com o motivo.
   const locked = renderToString(<UsersKpisB {...panelProps(UNKNOWN)} />);

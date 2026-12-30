@@ -259,8 +259,9 @@ export function registerExitTests(group: "fluxos" | "disputas") {
     const org = options.org ?? a;
     const state = options.status ?? "ACTIVE_CUSTODY";
     const processId = await one(
-      `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, status, entered_at, origin_authority, incident_report_number, authority_case_number)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, 'Órgão', $7, $8) RETURNING id`,
+      // A quitação de balcão (recibo v2) exige identificação completa: proprietário, placa, modelo e cor.
+      `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, vehicle_model, vehicle_color, owner_name, status, entered_at, origin_authority, incident_report_number, authority_case_number)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'Modelo', 'Cinza', 'Proprietario Teste', $5, $6, 'Órgão', $7, $8) RETURNING id`,
       org.tenantId, options.profile ?? org.profile, options.yard ?? org.yardX, `SAI${String(++plates).padStart(4, "0")}`, state,
       state === "IN_REMOVAL" ? null : new Date(Date.now() - (options.days ?? 0) * DAY - HOUR), options.seizure?.report ?? null, options.seizure?.authority ?? null);
     if (options.removal === null) return processId;
@@ -927,6 +928,22 @@ export function registerExitTests(group: "fluxos" | "disputas") {
     });
 
     // ── T-02 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+    test("T-G01-db: a saída com documento aceita a diária de valor zero", async () => {
+      const processId = await vehicle({ removal: null });
+      await run(
+        `INSERT INTO process_charges (tenant_id, process_id, kind, period_seq, ref_date, quantity, unit_amount, total_amount, currency)
+         VALUES ($1::uuid, $2::uuid, 'DAILY', 1, CURRENT_DATE, 1, 0, 0, 'BRL')`, a.tenantId, processId);
+      assert.equal(await dueCents(processId), 0);
+      await ok("saída documentada sem débito", exit(people.supervisor, processId, {
+        ...(await release(processId)), confirmed_debt_amount: "0.00",
+      }), 201);
+      const row = await act(processId);
+      assert.deepEqual(
+        [Number(row.debt_open_amount), row.debt_snapshot.debtsSettled, row.debt_snapshot.openCount],
+        [0, true, 0],
+      );
+    });
+
     test("quem autoriza precisa do documento, e as travas de hoje continuam (documento)", async () => {
       const processId = await vehicle();
       const other = await vehicle();
@@ -1679,11 +1696,17 @@ export function registerExitTests(group: "fluxos" | "disputas") {
 
         const file = await vehicle();
         const fileBody = await release(file);
-        noServerError(`documento ${round}`, await whileLocked(file, both(round, [
+        const [removed, departed] = both(round, await whileLocked(file, both(round, [
           () => call(people.supervisor, "DELETE", `/attachments/${String(fileBody.document_id)}`), () => exit(people.supervisor, file, fileBody),
         ])));
-        const [{ deleted_at }] = await query(`SELECT deleted_at FROM attachments WHERE id = $1::uuid`, fileBody.document_id);
-        assert.notEqual(await left(file), deleted_at !== null, "ou saiu, ou apagou");
+        noServerError(`documento ${round}`, [removed!, departed!]);
+        // A exclusão marca o anexo (ele some na hora); a varredura apaga os bytes e grava `deleted_at` depois.
+        const [{ apagado }] = await query(
+          `SELECT purge_requested_at IS NOT NULL OR deleted_at IS NOT NULL AS apagado FROM attachments WHERE id = $1::uuid`, fileBody.document_id);
+        const saiu = await left(file);
+        const respostas = JSON.stringify([removed, departed].map((reply) => reason(reply!)));
+        assert.notEqual(saiu, apagado, `ou saiu, ou apagou ${respostas}`);
+        assert.deepEqual([removed!.status < 300, departed!.status < 300], [apagado, saiu], `a resposta diz o que o banco gravou ${respostas}`);
       }
       assert.equal(await deadlocks(), before, "sem impasse");
     });

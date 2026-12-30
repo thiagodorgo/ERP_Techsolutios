@@ -145,6 +145,7 @@ function buildQuery(filters: FinancialTitlesFilters): string {
   const query = new URLSearchParams();
   query.set("direction", filters.direction);
   if (filters.status) query.set("status", filters.status);
+  if (filters.search) query.set("search", filters.search);
   if (filters.partyType) query.set("party_type", filters.partyType);
   if (filters.overdue) query.set("overdue", "true");
   if (filters.costCenterId) query.set("cost_center_id", filters.costCenterId);

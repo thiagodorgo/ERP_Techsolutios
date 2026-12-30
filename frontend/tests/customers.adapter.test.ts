@@ -109,3 +109,16 @@ test("customers adapter valida obrigatorio, limites e filtra por situacao/busca"
   assert.equal(filterCustomers(items, { search: "campinas", isActive: "all" })[0].id, "a");
   assert.equal(filterCustomers(items, { search: "beta", isActive: "active" }).length, 0);
 });
+
+test("P-1215-N5: pontuação sozinha não lista clientes, e trechos de documento continuam pesquisáveis", async () => {
+  const { adaptCustomersResponse, filterCustomers } = await import("../src/modules/registry/customers/customers.adapter");
+  const { items } = adaptCustomersResponse([
+    { id: "a", name: "Cliente de exemplo A", document: "52998224725" },
+    { id: "b", name: "Cliente de exemplo B" },
+  ]);
+  for (const search of [".", "/", "-", " /.- "]) {
+    assert.deepEqual(filterCustomers(items, { search, isActive: "all" }).map(({ id }) => id), []);
+  }
+  assert.deepEqual(filterCustomers(items, { search: "982247", isActive: "all" }).map(({ id }) => id), ["a"]);
+  assert.deepEqual(filterCustomers(items, { search: "", isActive: "all" }).map(({ id }) => id), ["a", "b"]);
+});

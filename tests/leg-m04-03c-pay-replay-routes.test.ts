@@ -11,6 +11,7 @@ import { resetFinancialTitleRuntimeForTests } from "../src/modules/financial-tit
 import { resetFinancialEntryRuntimeForTests } from "../src/modules/financial-entries/index.js";
 import type { Tenant } from "../src/modules/core-saas/types/core-saas.types.js";
 import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
+import { grantOrganizationScope } from "./helpers/organization-scope.js";
 
 type SeedData = { readonly tenantA: Tenant; readonly tenantB: Tenant };
 type ApiContext = { readonly baseUrl: string; readonly seed: SeedData };
@@ -30,6 +31,7 @@ async function requestJson(
   pathName: string,
   options: { readonly method?: string; readonly headers?: Record<string, string>; readonly body?: unknown } = {},
 ) {
+  await grantOrganizationScope(options.headers?.["x-tenant-id"], options.headers?.["x-user-id"]);
   const response = await fetch(`${baseUrl}${pathName}`, {
     method: options.method ?? "GET",
     headers: { "content-type": "application/json", ...options.headers },

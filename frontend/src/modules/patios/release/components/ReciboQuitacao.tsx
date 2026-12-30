@@ -45,6 +45,7 @@ const RECEIPT_CSS = `
 .recibo-campos { display: grid; grid-template-columns: 125pt 145pt minmax(0, 1fr); row-gap: 6pt; margin: 0; }
 .recibo-campo { display: grid; grid-template-columns: 36pt minmax(0, 1fr); column-gap: 4pt; min-width: 0; }
 .recibo-campo[data-coluna="3"] { grid-template-columns: 46pt minmax(0, 1fr); grid-column: 3; }
+.recibo-campo[data-campo-documento] { grid-template-columns: minmax(46pt, max-content) minmax(0, 1fr); grid-column: 3; }
 .recibo-campo[data-largo] { grid-column: span 2; grid-template-columns: 50pt minmax(0, 1fr); }
 .recibo-campo dt { text-align: right; white-space: nowrap; }
 .recibo-campo dd { margin: 0; padding-right: 4pt; font-weight: 700; overflow-wrap: anywhere; }
@@ -168,7 +169,7 @@ export function ReciboFolha({ receipt, logoUrl }: { readonly receipt: Settlement
   const lines = displayLines(receipt);
   const showCap = lines.some((line) => line.quantityCap !== null);
   const showPeriod = receipt.billingPeriod.start !== null && receipt.billingPeriod.end !== null;
-  const fields: readonly (readonly [string, string | null, ("3" | "largo")?])[] = [
+  const fields: readonly (readonly [string, string | null, ("3" | "largo" | "documento")?])[] = [
     ["Entrada", entryDate(receipt.entry.date)],
     ["Hora", entry.time],
     ["Origem", receipt.origin],
@@ -180,8 +181,8 @@ export function ReciboFolha({ receipt, logoUrl }: { readonly receipt: Settlement
     ["Cor", vehicle.color],
     ["Chassi", vehicle.chassis],
     ["Renavam", vehicle.renavam, "3"],
-    ["Proprietário", receipt.payerName, "largo"],
-    ["CPF/CNPJ", payerDocument(receipt), "3"],
+    ["Proprietário", receipt.ownerName ?? receipt.payerName, "largo"],
+    [receipt.ownerName && receipt.ownerName !== receipt.payerName ? "CPF/CNPJ do pagador" : "CPF/CNPJ", payerDocument(receipt), "documento"],
   ];
 
   return (
@@ -212,7 +213,7 @@ export function ReciboFolha({ receipt, logoUrl }: { readonly receipt: Settlement
         <dl className="recibo-campos">
           {fields.map(([label, value, place]) => (
             <Fragment key={label}>
-              <div className="recibo-campo" data-coluna={place === "3" ? "3" : undefined} data-largo={place === "largo" ? "" : undefined}>
+              <div className="recibo-campo" data-coluna={place === "3" ? "3" : undefined} data-largo={place === "largo" ? "" : undefined} data-campo-documento={place === "documento" ? "" : undefined}>
                 <dt>{`${label}:`}</dt>
                 <dd>{value}</dd>
               </div>

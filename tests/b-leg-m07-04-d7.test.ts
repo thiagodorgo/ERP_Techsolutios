@@ -106,7 +106,7 @@ async function makeActiveProcess(tenantId: string): Promise<{ processId: string;
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
   const now = new Date();
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId, serviceOrderId: randomUUID(), profileId,
     originAuthority: "Autoridade solicitante", unidentifiedReason: "Aguardando vistoria de recepção",
     completedAt: now, actorId: undefined,
@@ -141,7 +141,7 @@ async function openAccruedProcess(tenantId: string): Promise<{ processId: string
   const charge = getMemoryChargeRepositoryForTests();
   const profileId = randomUUID();
   const enteredAt = new Date("2026-01-01T03:00:00.000Z"); // 01/01 00:00 em SP
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId, serviceOrderId: randomUUID(), profileId,
     originAuthority: "Autoridade de teste", unidentifiedReason: "Aguardando vistoria", completedAt: enteredAt, actorId: undefined,
   });

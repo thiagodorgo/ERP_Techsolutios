@@ -1,10 +1,74 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { Prisma } from "@prisma/client";
+import { assertTransportDiscountWithinNet, InMemoryChargeRepository } from "../src/modules/charging/charge.repository.js";
+import { parseMoney } from "../src/modules/charging/charge.validators.js";
+import { ChargeService } from "../src/modules/charging/charge.service.js";
+import { InMemoryImpoundRepository } from "../src/modules/impound/impound.repository.js";
 import { readSettledCteLedgerInTx } from "../src/modules/fiscal/cte-reservation.repository.js";
 import { reserveCteNumberInTx } from "../src/modules/fiscal/fiscal-sequence.repository.js";
 import { classifyConfirmedCteTransportRoute } from "../src/modules/fiscal/fiscal-document.types.js";
 import { buildRecipientFromRole, parseCteIssueBody } from "../src/modules/fiscal/fiscal-document.validators.js";
+
+test("P-03-9 recusa desconto acima do líquido do transporte sem gravar cobrança ou evento", async () => {
+  const tenantId = randomUUID();
+  const actor = { tenantId, userId: randomUUID() };
+  const impound = new InMemoryImpoundRepository();
+  const charges = new InMemoryChargeRepository(impound);
+  const service = new ChargeService(charges, async () => undefined, undefined, undefined, undefined,
+    undefined, undefined, async () => ({}));
+  const { id: processId } = await impound.openFromRemovalAtomic({
+    tenantId, serviceOrderId: randomUUID(), profileId: randomUUID(), originAuthority: "Autoridade",
+    unidentifiedReason: "Aguardando vistoria", completedAt: new Date(),
+  });
+  const transport = await charges.createManualCharge({
+    tenantId, processId, kind: "REMOVAL", unitAmount: "120.00", totalAmount: "120.00",
+    quantity: "1.00", currency: "BRL", occurredAt: new Date(),
+  });
+  const adjust = (amount: string) => service.createManual(actor, processId, {
+    kind: "ADJUSTMENT", unit_amount: amount, total_amount: `-${amount}`, adjustment_of_charge_id: transport.id,
+  });
+  const state = async () => ({
+    charges: await charges.listCharges({ tenantId, processId }),
+    events: await impound.listEvents(tenantId, processId),
+  });
+  const before = await state();
+  await assert.rejects(adjust("150.00"), {
+    statusCode: 422, reason: "transport_discount_exceeds_net",
+    message: "O desconto excede o valor líquido do transporte.",
+  });
+  assert.deepEqual(await state(), before);
+
+  await adjust("20.00");
+  const afterPartial = await state();
+  await assert.rejects(adjust("100.01"), { statusCode: 422, reason: "transport_discount_exceeds_net" });
+  assert.deepEqual(await state(), afterPartial);
+  assert.equal((await adjust("100.00")).totalAmount, "-100.00");
+});
+
+test("T-G2 P-03-9: soma do razão preserva um centavo em valores aceitos pelo parser", () => {
+  const transport = { id: "transporte", kind: "REMOVAL", currency: "BRL", totalAmount: "1.00" } as const;
+  const count = 9010;
+  const magnitude = "9999999999.98";
+  const adjustment = (totalAmount: string) => ({
+    id: randomUUID(), kind: "ADJUSTMENT" as const, adjustmentOfChargeId: transport.id, currency: "BRL",
+    totalAmount: parseMoney(totalAmount, "totalAmount", true),
+  });
+  const lines = [
+    transport, ...Array.from({ length: count }, () => adjustment(magnitude)), adjustment("-0.01"),
+    ...Array.from({ length: count }, () => adjustment(`-${magnitude}`)),
+  ];
+  const exactCents = lines.reduce((sum, line) => sum + BigInt(line.totalAmount.replace(".", "")), 0n);
+  assert.equal(exactCents, 99n);
+  const discount = {
+    ...adjustment("-1.00"), tenantId: randomUUID(), processId: randomUUID(),
+    quantity: "1.00", unitAmount: "1.00", occurredAt: new Date(),
+  };
+  assert.throws(() => assertTransportDiscountWithinNet(discount, lines),
+    { statusCode: 422, reason: "transport_discount_exceeds_net" });
+  assert.doesNotThrow(() => assertTransportDiscountWithinNet({ ...discount, totalAmount: "-0.99" }, lines));
+});
 
 const valid = {
   recipientRole: "OWNER",
@@ -101,9 +165,9 @@ test("T-02b um encargo pendente impede a reserva de todo o conjunto", async () =
     { statusCode: 422, reason: "charge_not_settled" });
 });
 
-test("T-04 CT-e congela telefone e IE do proprietário CNPJ sem afetar NFS-e", () => {
+function ownerRole() {
   const now = new Date("2026-12-29T10:00:00Z");
-  const role = {
+  return {
     id: "role", tenantId: key.tenantId, processId: ledgerScope.processId, partyId: "party",
     role: "OWNER", source: "test", effectiveAt: now, createdAt: now,
     snapshot: {
@@ -116,6 +180,10 @@ test("T-04 CT-e congela telefone e IE do proprietário CNPJ sem afetar NFS-e", (
       ],
     },
   };
+}
+
+test("T-04 CT-e congela telefone e IE do proprietário CNPJ sem afetar NFS-e", () => {
+  const role = ownerRole();
   assert.equal(buildRecipientFromRole(role).number, "S/N");
   assert.throws(() => buildRecipientFromRole(role, {}), { reason: "recipient_fields_missing", statusCode: 422 });
   const input = parseCteIssueBody({ ...valid, stateRegistration: " 123456789 " });
@@ -129,4 +197,116 @@ test("T-04 CT-e congela telefone e IE do proprietário CNPJ sem afetar NFS-e", (
   assert.throws(() => buildRecipientFromRole(withoutPhone, { stateRegistration: "123456789" }), /phone/);
   const foreign = { ...role, snapshot: { ...role.snapshot, documentType: "FOREIGN" as const } };
   assert.throws(() => buildRecipientFromRole(foreign, {}), { reason: "foreign_recipient_fiscal_review", statusCode: 422 });
+});
+
+test("T-08 confirma última autorização, audita uma vez e conserva contador no replay", async () => {
+  const { initializeCteSequenceInTx } = await import("../src/modules/fiscal/fiscal-sequence.repository.js");
+  const confirmedAt = new Date("2026-12-30T10:00:00Z");
+  const row = { confirmed_last_number: 41, next_number: 42, initialized_at: confirmedAt };
+  let stored = false;
+  const audits: Array<unknown> = [];
+  const tx = {
+    fiscalSequence: {
+      async createMany({ data }: { data: unknown }) {
+        if (stored) return { count: 0 };
+        assert.deepEqual(data, {
+          tenant_id: key.tenantId, issuer_document: key.issuerDocument,
+          document_type: "CTE", model: 57, series: key.series, environment: key.environment,
+          confirmed_last_number: 41, next_number: 42, confirmed_by: "actor", initialized_at: confirmedAt,
+        });
+        stored = true;
+        return { count: 1 };
+      },
+      async findUniqueOrThrow() { return row; },
+    },
+    auditLog: { async create(input: unknown) { audits.push(input); } },
+  } as unknown as Parameters<typeof initializeCteSequenceInTx>[0];
+  const input = { key, profileId: "profile", actorId: "actor", confirmedLastNumber: 41, now: confirmedAt };
+  assert.deepEqual(await initializeCteSequenceInTx(tx, input), {
+    confirmedLastNumber: 41, nextNumber: 42, initializedAt: confirmedAt, replayed: false,
+  });
+  assert.equal(audits.length, 1);
+  assert.deepEqual(audits[0], { data: {
+    tenant_id: key.tenantId, actor_user_id: "actor", action: "fiscal.cte_sequence.initialized",
+    entity: "fiscal_cte_profile", entity_id: "profile", created_at: confirmedAt,
+    metadata: { confirmedLastNumber: 41 },
+  } });
+  row.next_number = 44;
+  assert.equal((await initializeCteSequenceInTx(tx, input)).nextNumber, 44);
+  await assert.rejects(initializeCteSequenceInTx(tx, { ...input, confirmedLastNumber: 700 }), {
+    statusCode: 409, reason: "cte_sequence_confirmation_conflict",
+  });
+  assert.equal(audits.length, 1);
+});
+
+test("T-08 ignora contador histórico e identidade enviada no corpo", async () => {
+  const { parseCteSequenceBody } = await import("../src/modules/fiscal/fiscal-document.validators.js");
+  const profileId = "00000000-0000-4000-8000-000000000010";
+  assert.deepEqual(parseCteSequenceBody({ profile_id: profileId, confirmed_last_number: 41,
+    issuer_document: "externo", tenant_id: "externo", legacy_counter: 700 }), { profileId, confirmedLastNumber: 41 });
+  assert.throws(() => parseCteSequenceBody({ profile_id: profileId, legacy_counter: 700 }), {
+    statusCode: 422, reason: "cte_last_authorization_invalid",
+  });
+});
+
+test("T-08 exige gestão fiscal e alcance da organização antes de gravar", async () => {
+  const { FiscalService } = await import("../src/modules/fiscal/fiscal.service.js");
+  const { InMemoryFiscalRepository } = await import("../src/modules/fiscal/fiscal.repository.js");
+  const { FiscalError } = await import("../src/modules/fiscal/fiscal.types.js");
+  const { parseCteSequenceBody } = await import("../src/modules/fiscal/fiscal-document.validators.js");
+  const body = { profile_id: "00000000-0000-4000-8000-000000000010", confirmed_last_number: 41 };
+  const actor = { tenantId: key.tenantId, userId: "actor", roles: [], permissions: ["fiscal_config:manage"] };
+  let wholeOrganization = false;
+  const trace: string[] = [];
+  const tx = {} as Prisma.TransactionClient;
+  const service = new FiscalService(new InMemoryFiscalRepository(), undefined, undefined, {
+    async assertOrganizationWide(_actor, activeTx) {
+      assert.equal(activeTx, tx);
+      trace.push("scope");
+      if (!wholeOrganization) throw new FiscalError(403, "FORBIDDEN", "fiscal_scope_forbidden", "Escopo insuficiente.");
+    },
+  }, undefined, undefined, undefined, {
+    async initialize(_actor, raw, authorize) {
+      await authorize(tx);
+      const input = parseCteSequenceBody(raw);
+      trace.push("write");
+      return { confirmedLastNumber: input.confirmedLastNumber, nextNumber: input.confirmedLastNumber + 1,
+        initializedAt: new Date(0), replayed: false };
+    },
+  });
+
+  await assert.rejects(service.initializeCteSequence({ ...actor, permissions: [] }, body), { statusCode: 403 });
+  assert.deepEqual(trace, []);
+  await assert.rejects(service.initializeCteSequence(actor, body), { statusCode: 403 });
+  assert.deepEqual(trace, ["scope"]);
+  wholeOrganization = true;
+  assert.equal((await service.initializeCteSequence(actor, body)).nextNumber, 42);
+  assert.deepEqual(trace, ["scope", "scope", "write"]);
+});
+
+test("T-16 CT-e valida a IE antes de recusar a emissão fechada, sem gravar", async () => {
+  const { FiscalDocumentService } = await import("../src/modules/fiscal/fiscal-document.service.js");
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const processId = randomUUID();
+  const actor = { tenantId, userId, roles: ["finance"], permissions: ["fiscal_documents:issue", "screen:patios:processo:cte"] };
+  const role = { ...ownerRole(), tenantId, processId };
+  const repository = {
+    async findLatest() {
+      return { tenantId, processId, confirmedByUserId: userId, confirmedAt: new Date(),
+        version: 1, origin: valid.origin, destination: valid.destination };
+    },
+    async lockProcess() { assert.fail("O canal fechado não inicia escrita."); },
+    async insert() { assert.fail("O canal fechado não grava confirmação."); },
+  };
+  const service = new FiscalDocumentService(
+    {} as never, {} as never, { findActiveByRole: async () => [role] } as never, {} as never,
+    undefined, undefined, undefined, undefined, undefined, undefined,
+    (_scope, _user, write, action) => { assert.equal(write, false); return action(repository); },
+  );
+  const issue = (body: unknown) => Promise.resolve().then(() => service.issueCte(actor, processId, body));
+  const request = { ...valid, confirmationVersion: 1 };
+  await assert.rejects(issue(request), { statusCode: 422, reason: "recipient_fields_missing" });
+  await assert.rejects(issue({ ...request, stateRegistration: "123456789" }), { statusCode: 503, reason: "cte_dispatch_closed" });
+  await assert.rejects(issue({ ...request, confirmationVersion: 2 }), { statusCode: 422, reason: "cte_route_confirmation_mismatch" });
 });

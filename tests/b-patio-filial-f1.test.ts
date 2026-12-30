@@ -5,6 +5,7 @@ import test from "node:test";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
+import { effectiveReachFromRows } from "../src/modules/core-saas/access-scope/effective-reach.js";
 import type {
   PersistedUserAccessScope,
   UserAccessScopeReader,
@@ -49,11 +50,13 @@ function isYardError(statusCode: number, reason: string) {
   };
 }
 
-function restrictedService(scopes: readonly PersistedUserAccessScope[]): YardService {
+function restrictedService(scopes: readonly PersistedUserAccessScope[], legacyAdministrator = false): YardService {
   const reader: UserAccessScopeReader = {
     listByUserForTenant: async () => scopes,
   };
-  return new YardService(getMemoryYardRepositoryForTests(), reader);
+  return new YardService(getMemoryYardRepositoryForTests(), reader, undefined, () =>
+    Promise.resolve(effectiveReachFromRows(scopes.map((scope) => ({ ...scope, id: randomUUID() })), legacyAdministrator)),
+  );
 }
 
 test("T-01 · CA-01 · F1: criar pátio sem filial responde 422 branch_required e não grava", async () => {
@@ -175,4 +178,49 @@ test("T-05 · CA-05 · F1: ator restrito recebe 404 uniforme ao criar ou mover p
   // Dentro do escopo, segue funcionando.
   const ok = await restricted.create(a, { ...exigenciasDoPatio(), name: "P na F1", address: "Rua", branch_id: f1 });
   assert.equal(ok.branchId, f1);
+});
+
+test("A mudança de filial exige autorização na origem e no destino", async () => {
+  const wide = setup();
+  const a = actor();
+  const source = seedMemoryFilial(a.tenantId);
+  const target = seedMemoryFilial(a.tenantId);
+  const yard = await wide.create(a, { ...exigenciasDoPatio(), name: "Pátio", address: "Rua", branch_id: source });
+  const scopes: PersistedUserAccessScope[] = [{ scope_type: "YARD", yard_id: yard.id }, { scope_type: "BRANCH", branch_id: target }];
+  const writer = restrictedService(scopes);
+
+  await assert.rejects(() => writer.update(a, yard.id, { branch_id: target }), isYardError(404, "not_found"));
+  assert.equal((await wide.get(a, yard.id)).branchId, source);
+
+  scopes.push({ scope_type: "BRANCH", branch_id: source });
+  assert.equal((await writer.update(a, yard.id, { branch_id: target })).branchId, target);
+});
+
+test("Administrador legado sem concessão gravada pode editar a filial do pátio", async () => {
+  const wide = setup();
+  const a: YardActorContext = { ...actor(), roles: ["tenant_admin"] };
+  const source = seedMemoryFilial(a.tenantId);
+  const target = seedMemoryFilial(a.tenantId);
+  const yard = await wide.create(a, { ...exigenciasDoPatio(), name: "Pátio", address: "Rua", branch_id: source });
+
+  const admin = restrictedService([], true);
+  assert.equal((await admin.update(a, yard.id, { branch_id: target })).branchId, target);
+
+  const restrictedAdmin = restrictedService([{ scope_type: "BRANCH", branch_id: target }], true);
+  await assert.rejects(() => restrictedAdmin.update(a, yard.id, { branch_id: source }), isYardError(404, "not_found"));
+});
+
+test("A escrita preserva a filial atual se a origem mudou desde a leitura", async () => {
+  const wide = setup();
+  const a = actor();
+  const original = seedMemoryFilial(a.tenantId);
+  const current = seedMemoryFilial(a.tenantId);
+  const target = seedMemoryFilial(a.tenantId);
+  const yard = await wide.create(a, { ...exigenciasDoPatio(), name: "Pátio", address: "Rua", branch_id: current });
+  const repository = getMemoryYardRepositoryForTests();
+
+  assert.equal(await repository.updateYard({
+    tenantId: a.tenantId, yardId: yard.id, branchId: target, expectedBranchId: original,
+  }), undefined);
+  assert.equal((await wide.get(a, yard.id)).branchId, current);
 });

@@ -109,8 +109,8 @@ if (!connectionString) {
 
   async function newProcess(tenantId: string, profileId: string, yardId: string | null, enteredAt = "now() - interval '1 hour'"): Promise<string> {
     return one(
-      `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_unidentified, unidentified_reason, status, entered_at, origin_authority)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, true, 'Aguardando vistoria', 'ACTIVE_CUSTODY', ${enteredAt}, 'Órgão') RETURNING id`,
+      `INSERT INTO impound_processes (owner_name, vehicle_plate, vehicle_model, vehicle_color, tenant_id, profile_id, yard_id, vehicle_unidentified, unidentified_reason, status, entered_at, origin_authority)
+       VALUES ('Pessoa proprietária', 'ABC1D23', 'Modelo sintético', 'Prata', $1::uuid, $2::uuid, $3::uuid, true, 'Aguardando vistoria', 'ACTIVE_CUSTODY', ${enteredAt}, 'Órgão') RETURNING id`,
       tenantId,
       profileId,
       yardId,

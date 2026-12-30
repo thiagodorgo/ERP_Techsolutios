@@ -1,3 +1,4 @@
+import { SlidersHorizontal } from "lucide-react";
 import { Input } from "../../../components/ui";
 import { TELEMETRY_DEFAULT_WINDOW_HOURS } from "../telemetry.types";
 import type { TelemetryPeriod } from "../telemetry.types";
@@ -7,6 +8,26 @@ import type { TelemetryPeriod } from "../telemetry.types";
 // na tela. O filtro apenas coleta as datas; nunca trunca nem fabrica janela.
 
 export const TELEMETRY_PERIOD_NOTE = `Sem período selecionado: últimas ${TELEMETRY_DEFAULT_WINDOW_HOURS} horas.`;
+
+export function TelemetryPeriodToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" className="pat-btn" aria-expanded={open}
+      aria-controls={open ? "telemetria-periodo" : undefined} onClick={onToggle}>
+      <SlidersHorizontal size={15} aria-hidden /> Filtrar
+    </button>
+  );
+}
+
+export function TelemetryPeriodPanel({ period, onChange }: { period: TelemetryPeriod; onChange: (period: TelemetryPeriod) => void }) {
+  return (
+    <section id="telemetria-periodo" className="pat-filter-card" aria-label="Período">
+      <div className="pat-filter-grid">
+        <TelemetryPeriodFilter period={period} onChange={onChange} />
+      </div>
+      <p>{TELEMETRY_PERIOD_NOTE}</p>
+    </section>
+  );
+}
 
 export function TelemetryPeriodFilter({ period, onChange }: { period: TelemetryPeriod; onChange: (period: TelemetryPeriod) => void }) {
   return (

@@ -1,15 +1,19 @@
-import { CheckCircle2, MapPin, XCircle } from "lucide-react";
+import { MapPin } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { Chip } from "../../../../components/ui";
-import { approveOperationalApproval, listPendingApprovals, rejectOperationalApproval } from "../../approval.service";
+import { DetailProp, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
+import { Card, Chip, Skeleton } from "../../../../components/ui";
+import { ApiError } from "../../../../services/api/client";
+import { listPendingApprovals } from "../../approval.service";
 import { entityTypeLabel } from "../../approval.types";
+import { APPROVAL_STATUS_PILL, ApprovalDecisionPanel, useApprovalDecision } from "../../pages/ApprovalDecisionPanel";
 import type { OperationalApproval } from "../../approval.types";
 import { getWorkOrderChecklistLinkKey, getWorkOrderChecklistRoleLabel, getWorkOrderChecklistSourceLabel, workOrderYardLabel } from "../../work-orders.adapter";
 import { WorkOrderYardAction } from "../ChangeWorkOrderYardModal";
-import { WorkOrderChecklistsPanel, useWorkOrderChecklistsAppearance } from "../WorkOrderChecklistsPanel";
+import { WorkOrderChecklistsPanel } from "../WorkOrderChecklistsPanel";
+import { WorkOrderFleetCost } from "../WorkOrderFleetCost";
 import { WorkOrderRegistryLinksCard } from "../WorkOrderRegistryLinksCard";
 import type { WorkOrderDetail, WorkOrderEvent, WorkOrderPriority, WorkOrderStatus, WorkOrdersApiContext } from "../../work-orders.types";
 
@@ -138,8 +142,7 @@ export function GeneralInfoTab({
   onChecklistsChanged?: () => void;
 }) {
   const navigate = useNavigate();
-  const appearance = useWorkOrderChecklistsAppearance();
-  const showChecklistsPanel = permissions !== undefined && appearance === "A";
+  const showChecklistsPanel = permissions !== undefined;
   const sm = STATUS_META[workOrder.status];
   const initials = (workOrder.customerName ?? "OS").slice(0, 2).toUpperCase();
 
@@ -167,8 +170,8 @@ export function GeneralInfoTab({
         </div>
   );
 
-  const restOfLeft = (
-      <>
+  const overview = (
+      <div className="work-order-cost-overview" style={{ gridColumn: "1 / -1" }}>
 
         <div style={{ ...card, padding: 20 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
@@ -189,9 +192,13 @@ export function GeneralInfoTab({
 
         {/* C2: cadastros vinculados (cliente/viatura/equipe/serviço) */}
         <WorkOrderRegistryLinksCard workOrder={workOrder} />
+        {permissions?.includes("work_orders:read") ? (
+          <WorkOrderFleetCost workOrderId={workOrder.id} context={context}
+            permissions={permissions} />
+        ) : null}
 
         {/* timeline */}
-        <div style={{ ...card, padding: 20 }}>
+        <div className="work-order-cost-overview__history" style={{ ...card, padding: 20 }}>
           <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 14 }}>Histórico</div>
           {timelineUnavailable ? (
             <div data-state="error" style={{ fontSize: 12.5, color: "var(--tela-aviso)" }}>Histórico indisponível no momento.</div>
@@ -202,7 +209,7 @@ export function GeneralInfoTab({
               <div key={ev.id} style={{ display: "flex", gap: 12, paddingBottom: i < timeline.length - 1 ? 14 : 0 }}>
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
                   <div style={{ width: 9, height: 9, borderRadius: "50%", background: "var(--tela-info)", marginTop: 4 }} />
-                  {i < timeline.length - 1 ? <div style={{ width: 2, flex: 1, background: "var(--tela-fio)", marginTop: 2 }} /> : null}
+                  {i < timeline.length - 1 ? <div style={{ width: 2, flex: 1, background: "var(--tela-trilho)", marginTop: 2 }} /> : null}
                 </div>
                 <div style={{ flex: 1 }}>
                   <div style={{ fontSize: 13, fontWeight: 600, color: "var(--text-strong)" }}>{ev.message}</div>
@@ -212,18 +219,18 @@ export function GeneralInfoTab({
             ))
           )}
         </div>
-      </>
+      </div>
   );
 
-  const approvalPanel = <ApprovalPanel workOrderId={workOrder.id} workOrderCode={workOrder.code} context={context} canDecide={canDecide} />;
+  const approvalPanel = <ApprovalPanel workOrderId={workOrder.id} context={context} canDecide={canDecide} />;
 
   if (showChecklistsPanel) {
     // B-GUI-02, aparência A — a ordem da referência: a ficha da OS, o painel das vistorias em largura cheia, e o resto.
     return (
-      <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 16 }}>
+      <div className="os-informacoes work-order-general-grid">
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>{infoCard}</div>
         {approvalPanel}
-        <div style={{ gridColumn: "1 / -1", minWidth: 0 }}>
+        <div className="os-informacoes__vistorias">
           <WorkOrderChecklistsPanel
             workOrder={workOrder}
             timeline={timeline}
@@ -234,150 +241,91 @@ export function GeneralInfoTab({
             onChanged={onChecklistsChanged}
           />
         </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>{restOfLeft}</div>
+        {overview}
       </div>
     );
   }
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 16 }}>
+    <div className="os-informacoes work-order-general-grid">
       {/* left */}
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {infoCard}
-        {restOfLeft}
       </div>
 
       {/* right — aprovação operacional (real) */}
       {approvalPanel}
+      {overview}
     </div>
   );
 }
 
 function ApprovalPanel({
   workOrderId,
-  workOrderCode,
   context,
   canDecide,
 }: {
   workOrderId: string;
-  workOrderCode: string;
   context: Parameters<typeof listPendingApprovals>[0];
   canDecide: boolean;
 }) {
   const [approval, setApproval] = useState<OperationalApproval | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [rejecting, setRejecting] = useState(false);
-  const [reason, setReason] = useState("");
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const list = await listPendingApprovals(context, workOrderId);
-      setApproval(list[0] ?? null);
-    } catch {
-      setApproval(null);
-    }
-    setLoading(false);
-  }, [context, workOrderId]);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error" | "forbidden">("loading");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    setLoadState("loading");
+    void listPendingApprovals(context, workOrderId).then(
+      ([pending]) => {
+        if (!active) return;
+        setApproval(pending ?? null);
+        setLoadState("ready");
+      },
+      (error: unknown) => {
+        if (!active) return;
+        setApproval(null);
+        setLoadState(error instanceof ApiError && (error.status === 401 || error.status === 403) ? "forbidden" : "error");
+      },
+    );
+    return () => { active = false; };
+  }, [attempt, context, workOrderId]);
 
-  async function approve() {
-    if (!approval) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      const updated = await approveOperationalApproval(context, approval.id);
-      setApproval(updated);
-      setMessage(updated.safeMessage);
-    } catch {
-      setError("Não foi possível registrar a aprovação.");
-    }
-    setSubmitting(false);
-  }
+  const decision = useApprovalDecision(context, useCallback((updated: OperationalApproval) => {
+    setApproval(updated);
+    window.dispatchEvent(new Event("approvals:changed"));
+  }, []));
 
-  async function reject() {
-    if (!approval) return;
-    if (!reason.trim()) {
-      setError("Informe o motivo da reprovação.");
-      return;
-    }
-    setSubmitting(true);
-    setError(null);
-    try {
-      const updated = await rejectOperationalApproval(context, approval.id, reason);
-      setApproval(updated);
-      setMessage(updated.safeMessage);
-      setRejecting(false);
-    } catch {
-      setError("Não foi possível registrar a reprovação.");
-    }
-    setSubmitting(false);
-  }
-
-  const statusChip = (() => {
-    if (!approval || approval.status === "pending_approval") return { text: "Aguardando decisão", bg: "var(--tela-aviso-fundo)", color: "var(--tela-aviso-marca)" };
-    if (approval.status === "approved") return { text: "Aprovada", bg: "var(--tela-sucesso-fundo)", color: "var(--tela-ok-marca)" };
-    return { text: "Reprovada", bg: "var(--tela-perigo-fundo)", color: "var(--tela-perigo-marca)" };
-  })();
-
+  const status = approval ? APPROVAL_STATUS_PILL[approval.status] : null;
   return (
-    <div style={{ ...card, padding: 20, alignSelf: "flex-start" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
-        <div style={{ fontSize: 15, fontWeight: 800 }}>Aprovação operacional</div>
-        <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 10px", borderRadius: 99, background: statusChip.bg, color: statusChip.color }}>{statusChip.text}</span>
-      </div>
-      <div style={{ fontSize: 12.5, color: "var(--tela-texto-3)", marginBottom: 16, lineHeight: 1.45 }}>Decisão sobre a execução desta OS antes de liberar o faturamento.</div>
-
-      {loading ? (
-        <div style={{ fontSize: 12.5, color: "var(--tela-texto-4)" }}>Carregando aprovação…</div>
-      ) : !approval ? (
-        <div style={{ fontSize: 13, color: "var(--tela-texto-2)" }}>Nenhuma aprovação pendente para esta OS.</div>
-      ) : (
-        <>
-          <div style={{ border: "1px solid var(--tela-fio)", borderRadius: 12, overflow: "hidden", marginBottom: 16 }}>
-            {[
-              { k: "Entidade", v: `${entityTypeLabel(approval.entityType)} · ${workOrderCode}` },
-              { k: "Pendência", v: approval.pendingReason },
-              { k: "Solicitado por", v: `${approval.requestedBy} · ${fmtDate(approval.requestedAt)}` },
-              ...(approval.decidedBy ? [{ k: "Decidido por", v: `${approval.decidedBy} · ${fmtDate(approval.decidedAt)}` }] : []),
-              ...(approval.reason ? [{ k: "Motivo", v: approval.reason }] : []),
-            ].map((r, i, arr) => (
-              <div key={r.k} style={{ display: "flex", gap: 10, padding: "11px 14px", borderBottom: i < arr.length - 1 ? "1px solid var(--tela-neutro-fundo)" : "none" }}>
-                <span style={{ fontSize: 12, color: "var(--tela-texto-4)", width: 100, flexShrink: 0 }}>{r.k}</span>
-                <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-strong)" }}>{r.v}</span>
-              </div>
-            ))}
+    <div style={{ alignSelf: "start", minWidth: 0 }}>
+      <Card title="Aprovação operacional" action={status ? <StatusPill sm label={status.label} bg={status.bg} fg={status.fg} /> : null}>
+        {loadState === "loading" ? <Skeleton lines={3} /> : null}
+        {loadState === "forbidden" ? <StatePanel tone="forbidden" embedded title="Acesso não permitido" detail="Seu perfil não pode consultar esta aprovação." /> : null}
+        {loadState === "error" ? (
+          <StatePanel tone="error" embedded title="Não foi possível consultar a aprovação" detail="Tente carregar novamente."
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => setAttempt((current) => current + 1)} />}
+          />
+        ) : null}
+        {loadState === "ready" && !approval ? (
+          <StatePanel tone="empty" embedded title="Nenhuma aprovação pendente para esta OS" detail="Os pedidos aguardando decisão aparecem aqui." />
+        ) : null}
+        {loadState === "ready" && approval ? (
+          <div className="pat-ab-detail-content">
+            <div className="pat-ab-detail-col">
+              <DetailProp label="Tipo">{entityTypeLabel(approval.entityType)}</DetailProp>
+              {approval.recordNumber ? <DetailProp label="Número do registro">{approval.recordNumber}</DetailProp> : null}
+              <DetailProp label="Pendência">{approval.pendingReason}</DetailProp>
+              {approval.reason ? <DetailProp label="Motivo">{approval.reason}</DetailProp> : null}
+              {approval.requestedByName ? <DetailProp label="Solicitado por">{approval.requestedByName}</DetailProp> : null}
+              <DetailProp label="Solicitado em">{fmtDate(approval.requestedAt)}</DetailProp>
+              {approval.decidedByName ? <DetailProp label="Decidido por">{approval.decidedByName}</DetailProp> : null}
+              {approval.decidedAt ? <DetailProp label="Decidido em">{fmtDate(approval.decidedAt)}</DetailProp> : null}
+            </div>
+            <ApprovalDecisionPanel key={approval.id} approval={approval} canDecide={canDecide} decision={decision} />
           </div>
-
-          {message ? <div style={{ fontSize: 12.5, color: "var(--tela-ok-marca)", fontWeight: 600, marginBottom: 12 }}>{message}</div> : null}
-          {error ? <div style={{ fontSize: 12.5, color: "var(--tela-perigo-marca)", fontWeight: 600, marginBottom: 12 }}>{error}</div> : null}
-
-          {approval.status === "pending_approval" && canDecide ? (
-            rejecting ? (
-              <div>
-                <textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Motivo da reprovação (obrigatório)" rows={3} style={{ width: "100%", boxSizing: "border-box", border: "1px solid var(--tela-fio)", borderRadius: 10, padding: 10, fontSize: 13, fontFamily: "inherit", resize: "vertical", marginBottom: 10 }} />
-                <div style={{ display: "flex", gap: 10 }}>
-                  <button onClick={() => void reject()} disabled={submitting} style={{ flex: 1, padding: "11px", background: "var(--color-status-danger)", border: "none", borderRadius: 10, fontSize: 13.5, fontWeight: 700, color: "var(--tela-sobre-cor)", cursor: submitting ? "default" : "pointer", fontFamily: "inherit", opacity: submitting ? 0.6 : 1 }}>Confirmar reprovação</button>
-                  <button onClick={() => { setRejecting(false); setError(null); }} disabled={submitting} style={{ padding: "11px 16px", background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 10, fontSize: 13.5, fontWeight: 700, color: "var(--tela-texto)", cursor: "pointer", fontFamily: "inherit" }}>Cancelar</button>
-                </div>
-              </div>
-            ) : (
-              <div style={{ display: "flex", gap: 10 }}>
-                <button onClick={() => void approve()} disabled={submitting} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 7, padding: "11px", background: "var(--tela-sucesso-solido)", border: "none", borderRadius: 10, fontSize: 13.5, fontWeight: 700, color: "var(--tela-sobre-cor)", cursor: submitting ? "default" : "pointer", fontFamily: "inherit", opacity: submitting ? 0.6 : 1 }}><CheckCircle2 size={16} />Aprovar</button>
-                <button onClick={() => { setRejecting(true); setError(null); }} disabled={submitting} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 7, padding: "11px", background: "var(--surface-panel)", border: "1px solid var(--tela-perigo-borda)", borderRadius: 10, fontSize: 13.5, fontWeight: 700, color: "var(--tela-perigo-marca)", cursor: "pointer", fontFamily: "inherit" }}><XCircle size={16} />Reprovar</button>
-              </div>
-            )
-          ) : approval.status === "pending_approval" && !canDecide ? (
-            <div style={{ fontSize: 12, color: "var(--tela-texto-4)", textAlign: "center" }}>Você não tem permissão para decidir esta aprovação.</div>
-          ) : null}
-        </>
-      )}
+        ) : null}
+      </Card>
     </div>
   );
 }

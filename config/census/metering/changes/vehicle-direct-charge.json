@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "vehicle-direct-charge",
+  "reason": "Tentativas e fila de saída de cobrança por organização seguem a classificação do medidor de pagamentos de veículos.",
+  "decisionRef": "EM-GLOBAL-custo-no-rateio",
+  "operations": [
+    { "kind": "include", "table": "vehicle_direct_charge_attempts" },
+    { "kind": "include", "table": "vehicle_direct_charge_outbox" }
+  ]
+}

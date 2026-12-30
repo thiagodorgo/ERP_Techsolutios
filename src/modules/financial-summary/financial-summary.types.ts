@@ -16,6 +16,7 @@ export type FinancialSummaryActorContext = {
 
 export type FinancialSummaryInput = {
   readonly tenantId: string;
+  readonly userId?: string;
   readonly now: Date;
   // B-SEG-FINANCEIRO-PATIO (§4.4-2) — recorte de pátio de título/lançamento/cheque. Ausente = organização inteira.
   readonly yardIds?: readonly string[];

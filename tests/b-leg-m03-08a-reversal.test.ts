@@ -41,6 +41,7 @@ import { getMemoryFiscalDocumentRepositoryForTests } from "../src/modules/fiscal
 import { getMemoryImpoundRepositoryForTests, ImpoundService, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import { placeProcessInTenantYard, setTenantYardAccountIfEmpty } from "./helpers/grv-patio-conta-fixture.js";
+import { grantOrganizationScope } from "./helpers/organization-scope.js";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -62,7 +63,7 @@ async function world(enteredAt = new Date(Date.now() - HOUR)): Promise<World> {
   const tenantId = randomUUID();
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId,
     serviceOrderId: randomUUID(),
     profileId,
@@ -262,7 +263,7 @@ test("estorno: diária dispensada por pessoa continua dispensada", async () => {
   await addDailies(w, enteredAt, 1, 2);
   const daily = (await w.service.list(w.who, w.processId)).find((line) => line.periodSeq === 1)!;
   await w.service.createManual(w.who, w.processId, {
-    kind: "ADJUSTMENT", quantity: "1", unit_amount: "50.00", total_amount: "-50.00", adjustment_of_charge_id: daily.id,
+    kind: "ADJUSTMENT", quantity: "1", unit_amount: "50.00", total_amount: "-50.00", adjustment_of_charge_id: daily.id, description: "Dispensa autorizada",
   });
   const { receipt } = await pay(w, "50.00");
   assert.equal(receipt.estornoCount, 0);
@@ -310,6 +311,7 @@ test("estorno: mês fechado (o de hoje ou o do recebimento), conciliação e not
 
   const entries = await createDefaultFinancialEntryService();
   const finance = { ...w.who, roles: ["finance"], permissions: ["financial_entries:unreconcile"] };
+  await grantOrganizationScope(finance.tenantId, finance.userId);
   const conciliated = await entries.reconcile(finance, receipt.entryId, { reconciled: true, expected_reconciled: false, expected_reconciled_at: null });
   assert.equal(await reasonOf(() => undo(w, receipt.settlementId)), "422 entry_reconciled");
   await entries.reconcile(finance, receipt.entryId, {
@@ -427,6 +429,7 @@ test("estorno: o Financeiro não exclui nem estorna o recebimento desfeito nem o
   const { reversal } = await undo(w, receipt.settlementId);
   const entries = await createDefaultFinancialEntryService();
   const finance = { tenantId: w.tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: [...ROLE_PERMISSIONS.tenant_admin] };
+  await grantOrganizationScope(finance.tenantId, finance.userId);
   const before = await picture(w);
   for (const [label, act, expected] of [
     ["excluir o contra-lançamento", () => entries.delete(finance, reversal.counterEntryId), /^422 reversal_pair_immutable$/],

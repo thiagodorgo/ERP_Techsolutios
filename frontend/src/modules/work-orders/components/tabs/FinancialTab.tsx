@@ -485,7 +485,7 @@ export function FinancialTab({
                           </div>
                         )
                       ) : (
-                        <span style={{ fontSize: 11.5, color: "var(--tela-fio-forte)" }}>—</span>
+                        <span style={{ fontSize: 11.5, color: "var(--tela-texto-3)" }}>—</span>
                       )}
                     </td>
                   </tr>

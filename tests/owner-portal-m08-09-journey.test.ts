@@ -67,6 +67,8 @@ test("T-18/T-19/T-22/T-24: consulta mostra iniciais e a janela envia os dados ao
     }
     assert.equal((options.headers as Record<string, string>).authorization, "Bearer sessao-sintetica-" + lookups);
     if (url.endsWith("/dossier")) return respond(dossier);
+    // Pagamento desligado no servidor: a rota não existe e a jornada segue igual.
+    if (/\/portal\/v1\/owner\/payment-(intent|projection)/.test(url)) return respond({}, 404);
     assert.equal(url, "/portal/v1/owner/payer");
     assert.deepEqual(JSON.parse(String(options.body)), payer);
     attempts++;
@@ -77,7 +79,7 @@ test("T-18/T-19/T-22/T-24: consulta mostra iniciais e a janela envia os dados ao
     entryPoints: [entry], bundle: true, write: false, format: "iife",
     loader: { ".css": "empty" }, define: { "import.meta.url": JSON.stringify("file:///portal/main.js") },
   });
-  runInNewContext(bundle.outputFiles[0]!.text, { document: doc, window: win, navigator: win.navigator, fetch: fetchDouble, URL, Worker: WorkerDouble });
+  runInNewContext(bundle.outputFiles[0]!.text, { document: doc, window: win, navigator: win.navigator, fetch: fetchDouble, URL, URLSearchParams, AbortController, location: { hash: "", pathname: "/", search: "" }, Worker: WorkerDouble });
 
   const find = (predicate: (el: MiniDomElement) => boolean) => {
     const item = elements(app, predicate)[0];

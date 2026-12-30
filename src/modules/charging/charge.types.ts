@@ -370,7 +370,7 @@ export type ResumeDailiesAfterReversalInput = {
 };
 
 export type SettleResult = {
-  readonly settledTotal: string; // Σ net do ledger APÓS o estorno (canônico "0.00")
+  readonly settledTotal: string; // total do livro APÓS o estorno; excedente de desconto não abate outro encargo (canônico "0.00")
   readonly settledCount: number; // linhas exigíveis carimbadas settled_* neste passe
   readonly estornoCount: number; // ADJUSTMENTs de estorno criados neste passe (0 = já reconciliado)
   readonly chargeIds: readonly string[]; // ids exigíveis quitados (referências §2.8 no payload SETTLEMENT)
@@ -382,7 +382,7 @@ export type SettleResult = {
 export type ReleaseChargeState = {
   readonly debtsSettled: boolean; // nenhuma linha exigível (REMOVAL/DAILY/ADDITIONAL) com settled_at NULL
   readonly reconciliationConsistent: boolean; // toda DAILY sobre-acumulada tem estorno ADJUSTMENT
-  readonly settledTotal: string; // Σ net do ledger (canônico "0.00")
+  readonly settledTotal: string; // total do livro, mesma regra (canônico "0.00")
   readonly overAccruedDailyIds: readonly string[]; // DAILYs além do teto (asOf=min(now,frozen_at)) que EXIGEM estorno
   readonly persistedDailyCount: number; // nº de DAILY no ledger
   readonly nDueNow: number; // nDue (uncapped, time-based) AT now — freeze-retroactive se < persistedDailyCount
@@ -553,7 +553,7 @@ export type ManualSettlementReceiptV1 = {
   readonly partyName: string; // pagador: proprietário ?? condutor ?? placa ?? "Responsável não identificado"
   readonly paidAt: string; // ISO
   readonly lines: readonly ManualSettlementReceiptLine[];
-  readonly settledTotal: string; // Σ net do ledger APÓS o ato (campo legado)
+  readonly settledTotal: string; // total do livro APÓS o ato, mesma regra (campo legado)
   readonly settledCount: number;
   readonly estornoCount: number;
   readonly chargeIds: readonly string[]; // ids carimbados neste ato (campo legado)
@@ -613,6 +613,7 @@ export type ManualSettlementReceiptV2 = Omit<ManualSettlementReceiptV1, "version
   readonly lines: readonly ManualSettlementReceiptLineV2[];
   readonly letterhead: ManualSettlementReceiptLetterhead;
   readonly payer: ManualSettlementReceiptPayer;
+  readonly ownerName?: string;
   readonly entry: { readonly date: string | null; readonly time: string | null; readonly timezone: string };
   /** Só quando a entrada foi corrigida depois da saída: o recibo mostra a data nova com as diárias da antiga. */
   readonly entryNotice?: string;
@@ -651,6 +652,7 @@ export type SettlementReceiptSources = {
   readonly yardTimezone: string | null;
   /** Filial do pátio do processo; null = sem pátio ou pátio sem filial. */
   readonly branch: ManualSettlementReceiptLetterhead | null;
+  readonly ownerName?: string;
   readonly payer: { readonly role: "PAYER" | "OWNER"; readonly snapshot: { readonly displayName: string; readonly documentType: string; readonly documentKey?: string } } | null;
   /** Limite de quantidade do catálogo por service_catalog_id (null = sem limite configurado). */
   readonly catalogQuantityCaps: Readonly<Record<string, string | null>>;

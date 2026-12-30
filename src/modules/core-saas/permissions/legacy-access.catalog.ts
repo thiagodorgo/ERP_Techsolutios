@@ -146,6 +146,10 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   // B-LEG-M07-04a-2 — identidades para concessão individual; nenhum perfil as recebe aqui.
   "fiscal_documents:refresh",
   "fiscal_documents:archive_rejected",
+  // B-LEG-M07-05 (05a-2) — ação de lançar DF-e à mão: nasce BLOQUEADA para todos os papéis
+  // (D-DONO 12/12: toda permissão nova bloqueada; P-2 do M07-05 segue aberta). Só concessão individual.
+  "fiscal_documents:manual_entry",
+  "screen:reports.vehicleMargin", // tela do núcleo: abre por padrão; a chave serve para negar a uma pessoa
   "faq:read",
   "faq:manage",
   "help_articles:read",
@@ -187,6 +191,9 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   // B-LEG-M02-13 (13b) — seção Ficha de Avaliação do dossiê (D-DONO-1412-RESPOSTAS: chave LIBERADA aos admins,
   // fora do born-block; operacionais por concessão explícita em YARD_WORK/ROLE_PERMISSIONS + migração).
   "screen:patios:processo:ficha-avaliacao",
+  // B-LEG-M07-03 (03a-2) — chave de tela do CT-e; papel por P-03-2 (decisoes-dono.md:1386):
+  // tenant_admin, manager, finance + liberação individual; deny prevalece; escopo de pátio.
+  "screen:patios:processo:cte",
   ...TENANT_SCREEN_PERMISSION_KEYS,
 ] as const;
 
@@ -381,7 +388,13 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     name: "Operador de pátio",
     kind: "principal",
     // Vê o que o veículo deve (cobranças e extrato); não recebe, não lança e não vê recibo. Fora de YARD_WORK de propósito.
-    permissions: [...YARD_WORK, "charging:read", "screen:impound_charges", "charging:entry_items"], // B-J5-PERM-OPERADOR
+    permissions: [
+      ...YARD_WORK.filter((permission) => permission !== "impound:yard_checklist_create" &&
+        permission !== "checklist_runs:create" && permission !== "checklist_runs:update" &&
+        permission !== "checklist_runs:complete"),
+      "impound:yard_exit_checklist_execute", // D-DONO-2512-OPERADOR-PATIO-SO-WEB (decisoes-dono.md:3135)
+      "charging:read", "screen:impound_charges", "charging:entry_items",
+    ],
   },
   {
     key: "legacy_release_operator",
@@ -410,6 +423,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     kind: "principal",
     permissions: [
       ...YARD_WORK,
+      "impound:yard_exit_checklist_execute", // D-DONO-1812-PERMISSOES-LEGADO: soma o que o Operador faz
       "auction:appraise",
       "auction:pickup",
       "auction:reclaim",

@@ -21,6 +21,7 @@ import '../domain/checklist_models.dart';
 import '../domain/checklist_signature_answer.dart';
 import '../domain/signature_image.dart';
 import 'checklist_partes.dart';
+import 'collection_instruments_card.dart';
 import 'entrega_diferencas_card.dart';
 import 'vehicle_asset_helper.dart';
 
@@ -365,7 +366,18 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
         }
 
         final data = snapshot.data!;
-        final schema = data.schema;
+        // As partes, o título e o botão da fase valem só para OS de guincho.
+        final veiculo = data.workOrder;
+        final guincho =
+            vistoriaUsaPartes(widget.kind) &&
+            veiculo?.serviceType == WorkOrderServiceType.tow;
+        // D-DONO-2812-KM-COMBUSTIVEL-NA-ENTRADA: as leituras são do veículo
+        // recolhido; a vistoria do prestador segue só com o modelo dela.
+        final coleta =
+            guincho && widget.kind == MobileChecklistRunKind.collection;
+        final schema = coleta
+            ? optionalCollectionInstruments(data.schema)
+            : data.schema;
         final runId = data.runId;
 
         // "Aguardando despacho": o backend não devolveu run pré-criada. Pode ser
@@ -385,6 +397,9 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
         }
 
         final fields = schema.sortedFields;
+        final noCartao = coleta
+            ? collectionInstrumentIds(schema.fields)
+            : const <String>{};
         final totalRequired = schema.requiredFields.length;
         final answeredRequired = totalRequired == 0
             ? 0
@@ -393,11 +408,6 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                   .length;
         final vehicleType = _vehicleTypeFromAnswers(schema);
 
-        // As partes, o título e o botão da fase valem só para OS de guincho.
-        final veiculo = data.workOrder;
-        final guincho =
-            vistoriaUsaPartes(widget.kind) &&
-            veiculo?.serviceType == WorkOrderServiceType.tow;
         final grupos = guincho
             ? agruparPartes(fields)
             : const <GrupoVistoria>[];
@@ -477,8 +487,6 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
             (!emPartes ||
                 parte == 0 ||
                 grupos[parte].parte == ParteVistoria.avarias);
-        final coleta =
-            guincho && widget.kind == MobileChecklistRunKind.collection;
         final itens = <Widget>[
           if (emPartes)
             VistoriaParteIndicador(
@@ -508,7 +516,15 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
               modelo: veiculo.attendedVehicleModel,
               cor: veiculo.attendedVehicleColor,
             ),
-          for (final field in visiveis) cartaoDoCampo(field),
+          if (coleta && parte == 0)
+            CollectionInstrumentsCard(
+              key: ValueKey(runId),
+              fields: schema.fields,
+              answers: _answers,
+              onAnswer: (answer) => _onAnswer(repo, runId, answer, version),
+            ),
+          for (final field in visiveis)
+            if (!noCartao.contains(field.id)) cartaoDoCampo(field),
           if (!emPartes && !coleta) ...[
             Padding(padding: const EdgeInsets.only(top: 8), child: concluir),
             if (falta != null) Text(falta),

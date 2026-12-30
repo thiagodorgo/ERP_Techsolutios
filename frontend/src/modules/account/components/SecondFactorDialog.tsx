@@ -2,10 +2,12 @@
 // recuperação, mostrados uma vez. Senha, chave e códigos ficam só na memória desta janela.
 import { useState, type FormEvent } from "react";
 
+import { QrCode } from "../../../components/QrCode";
 import { PasswordInput } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
 import { confirmSecondFactor, startSecondFactor, type AccountContext } from "../account.service";
 import { AccountDialog } from "./AccountDialog";
+import { RecoveryCodesStep } from "./RecoveryCodesDialog";
 
 const FAILURES: Readonly<Record<string, string>> = {
   invalid_credentials: "A senha atual não confere.",
@@ -19,18 +21,14 @@ const failureMessage = (error: unknown) =>
 
 export function SecondFactorDialog({ context, onClose, onEnabled }: { readonly context: AccountContext; readonly onClose: () => void; readonly onEnabled: () => void }) {
   const [password, setPassword] = useState("");
-  const [secret, setSecret] = useState<string | null>(null);
+  const [enrollment, setEnrollment] = useState<Awaited<ReturnType<typeof startSecondFactor>> | null>(null);
   const [code, setCode] = useState("");
   const [recovery, setRecovery] = useState<readonly string[] | null>(null);
-  const [kept, setKept] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Com os códigos na tela, só sai quem disse que guardou: eles não aparecem de novo.
   const close = () => {
-    if (busy || (recovery && !kept)) return;
-    if (recovery) onEnabled();
-    else onClose();
+    if (!busy) onClose();
   };
 
   async function run(event: FormEvent, action: () => Promise<void>) {
@@ -49,43 +47,36 @@ export function SecondFactorDialog({ context, onClose, onEnabled }: { readonly c
 
   const alert = error ? <p className="cfg__erro" role="alert">{error}</p> : null;
 
-  if (recovery) {
-    return (
-      <AccountDialog title="Guarde os códigos de recuperação" onClose={close}>
-        <p>Cada código vale uma vez e serve para entrar se você ficar sem o celular. Eles não aparecem de novo.</p>
-        <ul className="cfg-codigos">
-          {recovery.map((item) => (
-            <li key={item}>
-              <code>{item}</code>
-            </li>
-          ))}
-        </ul>
-        <label className="cfg-marcar">
-          <input type="checkbox" data-foco="" checked={kept} onChange={(event) => setKept(event.target.checked)} />
-          Guardei os códigos em um lugar seguro
-        </label>
-        <div className="cfg-janela__acoes">
-          <button type="button" className="pat-btn pat-btn--primary" disabled={!kept} onClick={close}>Concluir</button>
-        </div>
-      </AccountDialog>
-    );
-  }
+  if (recovery) return <RecoveryCodesStep codes={recovery} onDone={onEnabled} />;
 
-  if (secret) {
+  if (enrollment) {
     return (
       <AccountDialog title="Cadastrar no aplicativo autenticador" onClose={close}>
         <form
           onSubmit={(event) =>
             void run(event, async () => {
               setRecovery(await confirmSecondFactor(context, code.trim()));
-              setSecret(null);
+              setEnrollment(null);
             })
           }
         >
           <div className="cfg-janela__colunas">
             <div>
-              <p>1. No aplicativo autenticador do celular, adicione uma conta e digite esta chave:</p>
-              <code className="cfg-chave">{secret.match(/.{1,4}/g)?.join(" ")}</code>
+              {enrollment.otpauthUri ? (
+                <>
+                  <p>1. Escaneie o código com o aplicativo autenticador do celular.</p>
+                  <QrCode size={156} value={enrollment.otpauthUri} label="QR code para cadastrar esta conta no aplicativo de códigos" />
+                  <details>
+                    <summary>Digitar a chave manualmente</summary>
+                    <code className="cfg-chave">{enrollment.secret.match(/.{1,4}/g)?.join(" ")}</code>
+                  </details>
+                </>
+              ) : (
+                <>
+                  <p>1. No aplicativo autenticador do celular, adicione uma conta e digite esta chave:</p>
+                  <code className="cfg-chave">{enrollment.secret.match(/.{1,4}/g)?.join(" ")}</code>
+                </>
+              )}
             </div>
             <label className="ui-field">
               <span>2. Digite o código que o aplicativo mostrar</span>
@@ -109,7 +100,7 @@ export function SecondFactorDialog({ context, onClose, onEnabled }: { readonly c
           void run(event, async () => {
             const enrollment = await startSecondFactor(context, password);
             setPassword("");
-            setSecret(enrollment.secret);
+            setEnrollment(enrollment);
           })
         }
       >

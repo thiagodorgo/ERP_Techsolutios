@@ -53,7 +53,7 @@ async function openWorld(entry: string, removal = true, model: Model = "ROLLING_
   };
   const profileId = randomUUID();
   const impound = getMemoryImpoundRepositoryForTests();
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade solicitante",
     unidentifiedReason: "Placa adulterada", completedAt: at(entry), actorId: undefined,
   });

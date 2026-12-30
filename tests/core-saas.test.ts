@@ -111,6 +111,9 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "fiscal_documents:cancel",
   "fiscal_documents:refresh",
   "fiscal_documents:archive_rejected",
+  "fiscal_documents:manual_entry", // B-LEG-M07-05 (05a-2)
+  "screen:reports.vehicleMargin", // tela do núcleo; a chave serve para negar a uma pessoa
+  "screen:patios:processo:cte", // B-LEG-M07-03 (decisoes-dono.md:1386): a tela de CT-e é da organização
   ...CHAVES_M01,
   "mobile:tow:intake",
   "auction:send_lot",
@@ -146,6 +149,7 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "screen:patios.yardPayoutRules", // B-LEG-M05-10: a seção do repasse segue as duas chaves acima
   "screen:finance.payouts", // B-LEG-M05-10 (F1): a tela Repasse, idem
   "impound:notice_edict", // B-LEG-M05-07 (decisoes-dono.md:2996): o edital mensal é da organização
+  "impound:yard_exit_checklist_execute", // decisoes-dono.md:2000: a saída é ato da organização; a plataforma não a recebe
   "work_orders:claim", // B-LEG-M09-04c: tomar o chamado é só do motorista (field_technician), nunca de administrador
   // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206) — reverse sai de super_admin e platform_admin (trem 20/12: a chave
   // já está na lista acima, pelo B-J4 #979; uma entrada só, senão a conta de bloqueadas fica com uma a mais).
@@ -203,6 +207,10 @@ test("mantem catalogo de permissoes integro", () => {
     "screen:registry.authorityUnits", // B-LEG-M09-02 (02b)
     "screen:reports.noticeEdict", // B-LEG-M05-07
     "screen:finance.payouts",
+    "screen:patios:processo:cte", // B-LEG-M07-03
+    "fiscal_documents:manual_entry", // B-LEG-M07-05
+    "impound:yard_exit_checklist_execute", // M02-04
+    "screen:reports.vehicleMargin",
   ]);
   assert.deepEqual(CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
   assert.equal(
@@ -1119,7 +1127,7 @@ test("PATCH /users/:id atualiza papeis e registra auditoria user.updated", async
       {
         method: "PATCH",
         headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
-        body: { roles: ["manager"] },
+        body: { roles: ["manager"], expected_roles: seed.viewerA.roles },
       },
     );
 
@@ -1266,7 +1274,7 @@ test("PATCH /users/:id ignora tenantId do body", async () => {
       {
         method: "PATCH",
         headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
-        body: { tenantId: seed.tenantB.id, roles: ["manager"] },
+        body: { tenantId: seed.tenantB.id, roles: ["manager"], expected_roles: seed.viewerA.roles },
       },
     );
 

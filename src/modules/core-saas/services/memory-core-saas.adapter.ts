@@ -11,6 +11,7 @@ import type {
   GrantedUserAccess,
   GrantUserAccessInput,
   ListTenantOptions,
+  LegacyRoleUsage,
   LegacyUserSummary,
   LoginCandidate,
   Tenant,
@@ -118,8 +119,21 @@ export class MemoryCoreSaasAdapter implements ICoreSaasService {
     return [];
   }
 
+  async listUsersWithSecondFactor(): Promise<readonly string[] | undefined> {
+    return undefined;
+  }
+
   async listLegacyUserSummariesForTenant(_tenantId: string): Promise<LegacyUserSummary[]> {
     return [];
+  }
+
+  async listLegacyRoleUsage(): Promise<readonly LegacyRoleUsage[]> {
+    return [];
+  }
+
+  async listUsersWithAdjustments(tenantId: string, visibleUserIds: readonly string[], at: Date): Promise<readonly string[]> {
+    return visibleUserIds.filter((id) => this.registry.listUserPermissionGrants(id, tenantId).some((grant) =>
+      grant.revokedAt === null && grant.startsAt <= at && (grant.expiresAt === null || grant.expiresAt > at)));
   }
 
   async getUserForTenant(userId: string, tenantId: string): Promise<User> {

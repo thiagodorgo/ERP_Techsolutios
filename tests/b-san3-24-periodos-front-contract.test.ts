@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { grantOrganizationScope } from "./helpers/organization-scope.js";
 
 // B-SAN3-24 (24b) — contrato da tela de Fechamento do mês CONTRA O SERVIDOR REAL (R-E2E-JWT, P-CONTRATO, P-ACESSO,
 // R-DISPUTA-DO-GET, R-COMPETENCIA-SP). Mesmo arnês do contrato de cheques: `createApp` em memória, usuários no
@@ -62,6 +63,7 @@ async function withApi(work: (api: Api) => Promise<void>): Promise<void> {
   const tokens = {} as Record<Role, string>;
   for (const role of ROLES) {
     const user = core.createUser({ tenantId: tenant.id, name: `Usuário ${role}`, email: `${role}-${randomUUID().slice(0, 8)}@b24.example.com`, roles: [role] });
+    await grantOrganizationScope(tenant.id, user.id);
     tokens[role] = await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: [role] });
   }
   const server: Server = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");
@@ -69,6 +71,7 @@ async function withApi(work: (api: Api) => Promise<void>): Promise<void> {
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
   process.env.VITE_API_BASE_URL = baseUrl;
   const adminId = randomUUID();
+  await grantOrganizationScope(tenant.id, adminId);
   const http = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(`${baseUrl}${path}`, {
       method,

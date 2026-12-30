@@ -172,7 +172,7 @@ if (!connectionString) {
         competencia: "2027-01",
       } });
       const entries = await createDefaultFinancialEntryService();
-      const payment = await entries.payTitle(owner, title.id, { amount: 10, account_id: account.id, payment_method: "pix", occurred_at: "2027-01-05T12:00:00.000Z" });
+      const payment = await entries.payTitle(owner, title.id, { amount: 10, account_id: account.id, payment_method: "pix", occurred_at: "2026-01-05T12:00:00.000Z" });
       for (const { label, operation } of [
         { label: "estorno", operation: () => entries.reverse(outsider, payment.id) },
         { label: "baixa", operation: () => entries.payTitle(outsider, title.id, { amount: 1, account_id: outsiderAccount.id, payment_method: "pix" }) },

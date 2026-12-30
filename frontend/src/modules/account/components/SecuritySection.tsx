@@ -6,6 +6,7 @@ import { useNavigate } from "react-router-dom";
 
 import { StatusPill } from "../../../components/patterns";
 import { ApiError } from "../../../services/api/client";
+import { PASSWORD_CHANGE_SESSION_WARNING } from "../../auth/auth.adapter";
 import { ACCOUNT_PATH, PLATFORM_ACCOUNT_PATH } from "../account.labels";
 import {
   getAccountSecurity,
@@ -18,6 +19,7 @@ import {
 import { useBlock } from "../useBlock";
 import { AccountDialog } from "./AccountDialog";
 import { BlockState } from "./BlockState";
+import { RecoveryCodesDialog } from "./RecoveryCodesDialog";
 import { SecondFactorDialog } from "./SecondFactorDialog";
 
 export function formatMoment(value: string): string {
@@ -26,7 +28,7 @@ export function formatMoment(value: string): string {
 
 const deviceIcon = (label: string) => (/android|iphone|ipad|ios|celular|aplicativo/i.test(label) ? Smartphone : Monitor);
 
-type Pending = { readonly kind: "password" } | { readonly kind: "others" } | { readonly kind: "one"; readonly device: AccountDevice } | { readonly kind: "activate" };
+type Pending = { readonly kind: "password" } | { readonly kind: "others" } | { readonly kind: "one"; readonly device: AccountDevice } | { readonly kind: "activate" } | { readonly kind: "recovery" };
 
 export function SecuritySection({ context, scope }: { readonly context: AccountContext; readonly scope: "tenant" | "platform" }) {
   const navigate = useNavigate();
@@ -79,7 +81,7 @@ export function SecuritySection({ context, scope }: { readonly context: AccountC
       <section className="pat-card cfg-linha" aria-labelledby="cfg-senha">
         <div>
           <h2 className="cfg__titulo" id="cfg-senha">Senha</h2>
-          <p className="cfg__sub">A senha nova vale em todas as suas organizações. Ao trocar, você sai de todos os aparelhos, inclusive deste.</p>
+          <p className="cfg__sub">{PASSWORD_CHANGE_SESSION_WARNING}</p>
         </div>
         <button type="button" className="pat-btn" onClick={() => ask({ kind: "password" })}>
           <KeyRound size={16} aria-hidden="true" />
@@ -103,10 +105,13 @@ export function SecuritySection({ context, scope }: { readonly context: AccountC
         </div>
         <BlockState block={security} label="o segundo fator" />
         {factor?.secondFactorActive ? (
-          <p className="cfg__texto">
-            Restam <b>{factor.recoveryCodesRemaining} {factor.recoveryCodesRemaining === 1 ? "código" : "códigos"} de recuperação</b>, que servem para entrar se você ficar sem o celular.
-            {factor.secondFactorRequired ? " O segundo fator é obrigatório para o seu perfil." : ""} Se perder o celular e os códigos, peça ajuda a quem administra os usuários.
-          </p>
+          <div className="cfg-linha">
+            <p className="cfg__texto">
+              Restam <b>{factor.recoveryCodesRemaining} {factor.recoveryCodesRemaining === 1 ? "código" : "códigos"} de recuperação</b>, que servem para entrar se você ficar sem o celular.
+              {factor.secondFactorRequired ? " O segundo fator é obrigatório para o seu perfil." : ""} Se perder o celular e os códigos, peça ajuda a quem administra os usuários.
+            </p>
+            <button type="button" className="pat-btn" onClick={() => ask({ kind: "recovery" })}>Códigos de recuperação</button>
+          </div>
         ) : null}
         {factor && !factor.secondFactorActive ? (
           <div className="cfg-linha">
@@ -200,7 +205,7 @@ export function SecuritySection({ context, scope }: { readonly context: AccountC
 
       {pending?.kind === "password" ? (
         <AccountDialog title="Trocar a senha?" onClose={close}>
-          <p>A senha muda em <b>todas as suas organizações</b>, e você sai de todos os aparelhos, inclusive deste. Salve o que estiver fazendo antes de continuar.</p>
+          <p>{PASSWORD_CHANGE_SESSION_WARNING} Salve o que estiver fazendo antes de continuar.</p>
           <div className="cfg-janela__acoes">
             <button type="button" className="pat-btn" data-foco="" onClick={close}>Cancelar</button>
             <button
@@ -216,7 +221,7 @@ export function SecuritySection({ context, scope }: { readonly context: AccountC
 
       {pending?.kind === "others" ? (
         <AccountDialog title="Sair dos outros aparelhos?" onClose={close}>
-          <p>Vale nesta organização. Só este aparelho continua conectado; nos outros, será preciso entrar de novo.</p>
+          <p>Esta ação encerra suas outras sessões em todos os pátios desta organização. Este aparelho continua conectado.</p>
           {confirmError}
           <div className="cfg-janela__acoes">
             <button type="button" className="pat-btn" data-foco="" disabled={busy} onClick={close}>Cancelar</button>
@@ -249,6 +254,8 @@ export function SecuritySection({ context, scope }: { readonly context: AccountC
           </div>
         </AccountDialog>
       ) : null}
+
+      {pending?.kind === "recovery" && factor ? <RecoveryCodesDialog remaining={factor.recoveryCodesRemaining} onClose={close} /> : null}
 
       {pending?.kind === "activate" ? (
         <SecondFactorDialog

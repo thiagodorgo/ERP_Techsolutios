@@ -51,6 +51,7 @@ export type CloudBillingAction =
   | { readonly kind: "retry" };
 
 export type CloudBillingViewProps = {
+  readonly notice?: ReactNode;
   readonly model: CloudBillingView;
   readonly access: CloudBillingAccess;
   /** Clicar num bloco que filtra a lista (indicador, barra, ponto, item do painel). */

@@ -8,6 +8,7 @@ const { default: React, act, useLayoutEffect } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, useLocation, useNavigate, useNavigationType } = await import("react-router-dom");
 const { App } = await import("../src/App");
+const { fixtureMenuResponse } = await import("./helpers/fixture-menu");
 
 const qrPath = "/patios/processos/qr/etiqueta-opaca";
 const nextQrPath = "/patios/processos/qr/outra-etiqueta";
@@ -53,6 +54,8 @@ async function mountApp(t: TestContext, permissions = readPermission) {
   }> = [];
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), "https://erp.example").pathname;
+    const menu = fixtureMenuResponse(input, init?.method);
+    if (menu) return menu;
     if (!path.startsWith("/api/v1/impound-qr/")) return json({ data: [] });
     return new Promise<Response>((respond, reject) => {
       requests.push({ path, method: init?.method, headers: new Headers(init?.headers), signal: init?.signal, respond, reject });

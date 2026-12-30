@@ -2,14 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
-import { useScreenAppearance } from "../modules/appearance";
+import { SingleDesignNotice } from "../modules/appearance";
 import { useDashboardData } from "../modules/dashboard/useDashboardData";
 import { useWorkOrderTimeseries } from "../modules/dashboard/useWorkOrderTimeseries";
 import type { BlockStatus, DashboardBlock, DashboardRowDetail, DashboardState, DashboardViewModel, DashboardWorkOrdersPage } from "../modules/dashboard/views/dashboard.view-model";
 import { criticalRowKey } from "../modules/dashboard/views/dashboard.shared";
-import { DashboardViewA } from "../modules/dashboard/views/DashboardViewA";
 import { DashboardViewB } from "../modules/dashboard/views/DashboardViewB";
-import { DashboardViewC } from "../modules/dashboard/views/DashboardViewC";
 import { useLastGood } from "../modules/finance/pages/financeiro.state";
 import { canAccessGovernedMenuPath, type ReportNavigationOutletContext } from "../modules/navigation/report-navigation.access";
 import type { OperationalApproval } from "../modules/work-orders/approval.types";
@@ -19,26 +17,23 @@ import { useAuth } from "../providers/AuthProvider";
 import { usePermissions } from "../providers/PermissionProvider";
 import { useTenantContext } from "../providers/TenantProvider";
 
-// Dashboard. B-APAR-DASH — esta página é o CONTÊINER das 3 aparências aprovadas pelo dono
-// (`screen-refs/dashboard-3opcoes.reference.html`: A · Padrão fiel, B · Analítica, C · Central de prioridades;
-// D-APARENCIA-POR-USUARIO, padrão A por D-APARENCIA-RESPOSTAS (b)), no padrão do `WorkOrdersPage` (#493) e do
-// `FinanceiroPage`: lê a aparência PESSOAL (`useScreenAppearance("dashboard")`), chama cada fonte UMA vez
-// (`useDashboardData` + `useWorkOrderTimeseries(30)`, com a auto-atualização de hoje; trocar de aparência NÃO repete
-// chamada; a B recorta 14 dias da MESMA série), monta UM modelo e entrega a uma view PURA. O que só uma aparência usa
-// é pedido na primeira vez que ela abre e fica guardado aqui: as aprovações pendentes da C e o detalhe da linha da B
-// (`GET /work-orders/:id`, só ao abrir a linha, guardado por id). O estado navegável fica na querystring (`?cartao=`,
-// `?linha=`). Nenhum número é fabricado (D-007): o resumo é fail-closed (`checkDashboardSummary`), o 403 de uma fonte
-// secundária vira "Acesso não permitido" dentro do bloco, e a falha em segundo plano mantém o último bom com a faixa
-// de dado desatualizado.
+// O painel reúne os indicadores, as tendências e a fila de prioridades em um desenho.
+// A lista e o detalhe compartilham o escopo da sessão. A URL guarda o indicador e a linha abertos.
 
 const LOCAL_DEFAULTS = { aba: "todas", etapa: null, dia: null, campo: null, bloco: "todas", rail: "campo" } as const;
 type LocalState = Pick<DashboardState, "aba" | "etapa" | "dia" | "campo" | "bloco" | "rail">;
 
 export function DashboardPage() {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  const scope = JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId]);
+  return <DashboardContent key={scope} />;
+}
+
+function DashboardContent() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { appearance } = useScreenAppearance("dashboard");
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
@@ -81,7 +76,7 @@ export function DashboardPage() {
   const series = useLastGood(timeseries.data, seriesGood);
   const seriesStatus: BlockStatus = !readWorkOrders || series.value.forbidden ? "forbidden" : timeseries.loading && !series.stale ? "loading" : series.value.source === "fallback" ? "error" : "ready";
 
-  // ---- Extras da C: pedidos só na primeira vez que a C abre, por organização; voltar à C não pede de novo. ----
+  // As aprovações e a página de OS complementam os dados do painel.
   // As OS do tipo "OS sem operador" (Emenda 1 ao §2 / Emenda 4): a função VIVA do serviço de OS, `listWorkOrdersFromApi`,
   // SEM `limit` (o serviço de OS é PROIBIDO neste bloco): a primeira página que o servidor devolve, com o total que ele
   // informa. Nunca o repositório legado. Falha ou 403 → o tipo some com o aviso, nunca com zero.
@@ -113,15 +108,15 @@ export function DashboardPage() {
     );
   }, [access.readApprovals, context]);
   useEffect(() => {
-    if (appearance !== "C" || !tenantKey || approvalsFor.current === tenantKey) return;
+    if (!tenantKey || approvalsFor.current === tenantKey) return;
     approvalsFor.current = tenantKey;
     setApprovals(null);
     setWorkOrders(null);
     loadApprovals();
     loadWorkOrders();
-  }, [appearance, tenantKey, loadApprovals, loadWorkOrders]);
+  }, [tenantKey, loadApprovals, loadWorkOrders]);
 
-  // ---- Estado navegável: `?cartao=` e `?linha=`; os recortes de B e C ficam aqui (não precisam de link). ----
+  // Os indicadores e a linha aberta ficam no endereço. As abas são escolhas desta visita.
   const [local, setLocal] = useState<LocalState>(LOCAL_DEFAULTS);
   const state: DashboardState = { cartao: searchParams.get("cartao") || null, linha: searchParams.get("linha") || null, ...local };
   const onState = (next: DashboardState) => {
@@ -137,7 +132,9 @@ export function DashboardPage() {
   const [rowDetail, setRowDetail] = useState<Record<string, DashboardRowDetail>>({});
   const requested = useRef(new Set<string>());
   // A linha leva o CÓDIGO da OS (`crit:<código>`); o id vem da própria fila crítica do agregado.
-  const openCriticalId = appearance === "B" ? (data.criticalWorkOrders.find((order) => criticalRowKey(order) === state.linha)?.id ?? null) : null;
+  const openCriticalId = data.criticalWorkOrders.find((order) => criticalRowKey(order) === state.linha)?.id
+    ?? workOrders?.items.find((order) => criticalRowKey(order) === state.linha)?.id
+    ?? null;
   useEffect(() => {
     if (!openCriticalId || !readWorkOrders || requested.current.has(openCriticalId)) return;
     requested.current.add(openCriticalId);
@@ -184,8 +181,8 @@ export function DashboardPage() {
     onRetry: () => {
       void data.refresh();
       if (readWorkOrders) void timeseries.refresh();
-      if (appearance === "C" && approvals && approvals.status !== "ready") loadApprovals();
-      if (appearance === "C" && workOrders && workOrders.status !== "ready") loadWorkOrders();
+      if (approvals && approvals.status !== "ready") loadApprovals();
+      if (workOrders && workOrders.status !== "ready") loadWorkOrders();
     },
     onNavigate: (to) => navigate(to),
     // "Abrir OS" leva sempre à PÁGINA da OS, com a volta ao Dashboard (e ao filtro) no estado da navegação.
@@ -193,7 +190,7 @@ export function DashboardPage() {
     onCreate: () => navigate("/work-orders/new"),
   };
 
-  return appearance === "B" ? <DashboardViewB {...model} /> : appearance === "C" ? <DashboardViewC {...model} /> : <DashboardViewA {...model} />;
+  return <DashboardViewB {...model} notice={<SingleDesignNotice screenKey="dashboard" />} />;
 }
 
 export default DashboardPage;

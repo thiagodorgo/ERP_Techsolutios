@@ -13,6 +13,9 @@ if (!connectionString) {
     const { withTenantRls } = await import("../src/database/rls.js");
     const { PrismaAuthorityCredentialRepository } = await import("../src/modules/authority/authority-credential.repository.js");
     const { PrismaAuthorityCustodyDocumentScopeRepository } = await import("../src/modules/authority/authority-custody-document.repository.js");
+    const { createAuthorityCurrentProcessAccess } = await import("../src/modules/authority/authority-portal-read-context.js");
+    const { PrismaAuthorityPortalQueueRepository } = await import("../src/modules/authority/authority-portal-queue.repository.js");
+    const { PrismaAuthorityUnitRepository } = await import("../src/modules/authority/authority-unit.repository.js");
     const { AuthorityCustodyDocumentService } = await import("../src/modules/authority/authority-custody-document.service.js");
     const { RlsPrismaAttachmentRepository } = await import("../src/modules/attachments/attachment-prisma.repository.js");
     const { PrismaPortalAccessLogRepository, AntiAbuse, signAuthoritySession } = await import("../src/modules/portal-shared/index.js");
@@ -32,15 +35,21 @@ if (!connectionString) {
           INSERT INTO service_catalog (tenant_id, name, service_type, custody_profile_id)
           VALUES (${tenant.id}::uuid, ${`Remoção ${label}`}, 'reboque', ${profile.id}::uuid) RETURNING id
         `;
-        return { tenantId: tenant.id, profileId: profile.id, catalogId: catalog.id };
+        const unit = await tx.authorityUnit.create({
+          data: { tenant_id: tenant.id, kind: "ORGAO", name: "Unidade de origem" },
+        });
+        const otherUnit = await tx.authorityUnit.create({
+          data: { tenant_id: tenant.id, kind: "ORGAO", name: "Outra unidade" },
+        });
+        return { tenantId: tenant.id, profileId: profile.id, catalogId: catalog.id, unitId: unit.id, otherUnitId: otherUnit.id };
       });
     };
 
-    const insertCredential = async (tenantId: string, username: string) =>
+    const insertCredential = async (tenantId: string, username: string, unitId: string) =>
       withTenantRls(client, tenantId, async (tx) => {
         const [row] = await tx.$queryRaw<Array<{ id: string }>>`
-          INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash)
-          VALUES (${tenantId}::uuid, 'Autoridade de teste', ${username}, 'scrypt$1024$8$1$c2FsdA$aGFzaA') RETURNING id
+          INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id)
+          VALUES (${tenantId}::uuid, 'Autoridade de teste', ${username}, 'scrypt$1024$8$1$c2FsdA$aGFzaA', ${unitId}::uuid) RETURNING id
         `;
         return row.id;
       });
@@ -48,14 +57,14 @@ if (!connectionString) {
     try {
       const [a, b, c] = await Promise.all([seedTenant("a"), seedTenant("b"), seedTenant("c")]);
       const [credentialA, otherCredentialA, credentialB] = await Promise.all([
-        insertCredential(a.tenantId, `a-${suffix}`),
-        insertCredential(a.tenantId, `a-other-${suffix}`),
-        insertCredential(b.tenantId, `b-${suffix}`),
+        insertCredential(a.tenantId, `a-${suffix}`, a.unitId),
+        insertCredential(a.tenantId, `a-other-${suffix}`, a.unitId),
+        insertCredential(b.tenantId, `b-${suffix}`, b.unitId),
       ]);
       const workOrderId = await withTenantRls(client, a.tenantId, async (tx) => {
         const [row] = await tx.$queryRaw<Array<{ id: string }>>`
-          INSERT INTO work_orders (tenant_id, code, title, status, completed_at, service_catalog_id)
-          VALUES (${a.tenantId}::uuid, ${`WO-${suffix}`}, 'Remoção', 'completed', now(), ${a.catalogId}::uuid) RETURNING id
+          INSERT INTO work_orders (tenant_id, code, title, status, completed_at, service_catalog_id, authority_unit_id)
+          VALUES (${a.tenantId}::uuid, ${`WO-${suffix}`}, 'Remoção', 'completed', now(), ${a.catalogId}::uuid, ${a.unitId}::uuid) RETURNING id
         `;
         return row.id;
       });
@@ -90,6 +99,9 @@ if (!connectionString) {
 
       const sessionSecret = "authority-custody-documents-db-session";
       const makeService = (tenantId: string) => new AuthorityCustodyDocumentService({
+        currentProcessAccess: createAuthorityCurrentProcessAccess(
+          tenantId, new PrismaAuthorityUnitRepository(client), new PrismaAuthorityPortalQueueRepository(client),
+        ),
         tenantId,
         credentials: new PrismaAuthorityCredentialRepository(client),
         scope: new PrismaAuthorityCustodyDocumentScopeRepository(client),
@@ -111,9 +123,17 @@ if (!connectionString) {
       const session = async (credentialId: string) =>
         `Bearer ${await signAuthoritySession({ credentialId }, { secret: sessionSecret })}`;
 
-      const own = await makeService(a.tenantId).list({ authorization: await session(credentialA), ip: "192.0.2.20", processId });
+      const ownService = makeService(a.tenantId);
+      const ownRequest = { authorization: await session(credentialA), ip: "192.0.2.20", processId };
+      const own = await ownService.list(ownRequest);
       assert.equal(own.kind, "ok");
       assert.equal(own.kind === "ok" ? own.value.length : 0, 1);
+      const moveToUnit = (unitId: string) => withTenantRls(client, a.tenantId, (tx) =>
+        tx.authorityCredential.update({ where: { id: credentialA }, data: { authority_unit_id: unitId } }));
+      await moveToUnit(a.otherUnitId);
+      assert.deepEqual(await ownService.list(ownRequest), { kind: "not_found" });
+      await moveToUnit(a.unitId);
+      assert.deepEqual(await ownService.list(ownRequest), own);
       const otherUop = await makeService(a.tenantId).list({ authorization: await session(otherCredentialA), ip: "192.0.2.21", processId });
       assert.equal(otherUop.kind, "not_found");
       const otherTenant = await makeService(b.tenantId).list({ authorization: await session(credentialB), ip: "192.0.2.22", processId });
@@ -132,6 +152,7 @@ if (!connectionString) {
           await tx.$executeRaw`DELETE FROM service_catalog WHERE tenant_id = ${tenantId}::uuid`;
           await tx.$executeRaw`DELETE FROM jurisdiction_profiles WHERE tenant_id = ${tenantId}::uuid`;
           await tx.$executeRaw`DELETE FROM authority_credentials WHERE tenant_id = ${tenantId}::uuid`;
+          await tx.authorityUnit.deleteMany({ where: { tenant_id: tenantId } });
           await tx.$executeRaw`DELETE FROM audit_logs WHERE tenant_id = ${tenantId}::uuid`;
         });
         await client.tenant.deleteMany({ where: { id: tenantId } });

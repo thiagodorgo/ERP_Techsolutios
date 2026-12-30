@@ -95,6 +95,7 @@ export const AUCTION_SUMMARY: RawEvent = {
     days: [
       { date: "2026-03-20", auctions: 1, edicts: 0 },
       { date: "2026-03-25", auctions: 0, edicts: 1 },
+      { date: "2026-03-26", auctions: 2, edicts: 3 },
     ],
   },
   next_event: {

@@ -106,6 +106,7 @@ import {
   parseOptionalClientActionId,
   parseOptionalDescription,
   parseOptionalDocument,
+  parseOptionalCivilFilterDate,
   parseOptionalFilterDate,
   parseOptionalUuid,
   parsePartyName,
@@ -175,6 +176,8 @@ export function buildFinancialTitleListInput(actor: FinancialTitleActorContext, 
     tenantId: actor.tenantId,
     direction: requestedDirection,
     sourceTypes: parseListSourceTypes(query.source_group),
+    search: optionalString(query.search),
+    searchDocumentOnly: !actor.permissions.includes("parties:read_personal"),
     status: parseFilterToken(query.status),
     partyType: parseFilterToken(query.party_type ?? query.partyType),
     costCenterId: parseFilterToken(query.cost_center_id ?? query.costCenterId),
@@ -200,6 +203,8 @@ export function buildFinancialTitleListInput(actor: FinancialTitleActorContext, 
       ...(directions.length < 2 ? { directions } : {}),
       dueFrom: parseOptionalFilterDate(query.from ?? query.dueFrom),
       dueTo: parseOptionalFilterDate(query.to ?? query.dueTo),
+      dueCivilFrom: parseOptionalCivilFilterDate(query.from ?? query.dueFrom),
+      dueCivilTo: parseOptionalCivilFilterDate(query.to ?? query.dueTo),
     };
   }
 
@@ -226,8 +231,6 @@ export function buildFinancialTitleListInput(actor: FinancialTitleActorContext, 
     directions: scopedDirections,
     partyId: optionalString(query.party_id ?? query.partyId),
     partyName,
-    searchDocumentOnly: !personal,
-    search: optionalString(query.search),
     dueCivilFrom: parseCivilFilterDate(query.from ?? query.dueFrom, "from"),
     dueCivilTo: parseCivilFilterDate(query.to ?? query.dueTo, "to"),
   };
@@ -1050,6 +1053,12 @@ export class FinancialTitleService {
         await assertNotFleetManaged(ctx, locked);
       }
       if (amount !== undefined && amount !== locked.amount) {
+        if (locked.sourceType === "impound_process") {
+          throw new FinancialTitleError(
+            422, "FINANCIAL_TITLE_UNPROCESSABLE", "yard_settlement_title_amount_immutable",
+            "O valor do título deve permanecer igual ao do recibo de quitação do pátio.",
+          );
+        }
         await assertNoPendingCheque(ctx.cheques, actor.tenantId, locked.id);
       }
       const bridge = new RepoPartyBridge(ctx.customers, ctx.suppliers);

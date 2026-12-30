@@ -1,15 +1,14 @@
 import type { CSSProperties, ReactNode } from "react";
 
-import type { WorkOrderTabDef, WorkOrderTabSlug } from "../tabs.config";
+import { canAccessTab, type WorkOrderTabDef, type WorkOrderTabSlug } from "../tabs.config";
 
 // Ω3F-1 — shell de abas do Hub da OS: menu lateral interno PRÓPRIO (não toca a navegação global) +
 // área de conteúdo. Prop-driven (a página resolve `?aba=` e injeta activeTab/tabs) → SSR-testável.
-// C2: `tabs` recebe SÓ as abas visíveis (revelação progressiva). §7: `accessAllowed=false` → estado
-// "acesso não permitido" (nunca 404/redirect silencioso).
+// `tabs` recebe as abas disponíveis na aparência. As permissões definem as entradas do menu
+// e o acesso ao conteúdo de links diretos.
 
 const menuItem = (active: boolean): CSSProperties => ({
   display: "block",
-  width: "100%",
   textAlign: "left",
   padding: "10px 14px",
   borderRadius: 10,
@@ -26,20 +25,22 @@ const menuItem = (active: boolean): CSSProperties => ({
 export function WorkOrderTabsShell({
   tabs,
   activeTab,
-  accessAllowed = true,
+  permissions,
   onSelect,
   children,
 }: {
   tabs: readonly WorkOrderTabDef[];
   activeTab: WorkOrderTabSlug;
-  accessAllowed?: boolean;
+  permissions: readonly string[];
   onSelect: (slug: WorkOrderTabSlug) => void;
   children: ReactNode;
 }) {
+  const accessibleTabs = tabs.filter((tab) => canAccessTab(tab, permissions));
+  const accessAllowed = accessibleTabs.some((tab) => tab.slug === activeTab);
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "216px 1fr", gap: 20, alignItems: "start" }}>
-      <nav aria-label="Seções da ordem de serviço" style={{ background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14, padding: 8, position: "sticky", top: 16 }}>
-        {tabs.map((tab) => (
+    <div className="wo-detail-layout">
+      <nav className="wo-detail-tabs" aria-label="Seções da ordem de serviço">
+        {accessibleTabs.map((tab) => (
           <button
             key={tab.slug}
             type="button"
@@ -52,7 +53,7 @@ export function WorkOrderTabsShell({
         ))}
       </nav>
 
-      <div>
+      <div className="wo-detail-content work-order-tabs-content">
         {accessAllowed ? (
           children
         ) : (

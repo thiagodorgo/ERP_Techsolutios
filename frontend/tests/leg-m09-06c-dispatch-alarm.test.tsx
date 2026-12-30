@@ -80,7 +80,7 @@ function item(callId: string, extra: Record<string, unknown> = {}) {
     ...extra,
   };
 }
-const detail = { ...item(CALL), requester: {}, original: null, joined: [], joinedHiddenCount: 0, serviceCatalogId: SERVICE, latitude: null, longitude: null };
+const detail = { ...item(CALL), address: "Rua Sintética, 1", requester: {}, original: null, joined: [], joinedHiddenCount: 0, serviceCatalogId: SERVICE, latitude: null, longitude: null };
 
 let queue = [item(CALL)];
 let receiveStatus = 200;

@@ -125,7 +125,16 @@ async function montar(qual: Qual, cenario: Cenario = {}) {
     await act(async () => { for (const interval of intervals) interval.fn?.(); });
     await esperar();
   };
-  if (cenario.profissional !== null) await mudar("Profissional", cenario.profissional ?? "op-1");
+  const filtro = botao("Filtrar");
+  assert.equal(filtro.getAttribute("aria-expanded"), "false");
+  // O seletor de profissional fica sempre à vista; o botão "Filtrar" recolhe só o período.
+  assert.equal(all((el) => el.getAttribute("aria-label") === "Profissional" && el.localName === "select").length, 1);
+  assert.equal(all((el) => el.localName === "input" && el.getAttribute("type") === "date").length, 0);
+  if (cenario.profissional !== null) {
+    await clicar(filtro);
+    assert.equal(filtro.getAttribute("aria-expanded"), "true");
+    await mudar("Profissional", cenario.profissional ?? "op-1");
+  }
   const html = () => serialize(container);
   const texto = () => container.textContent;
   const fechar = async () => {

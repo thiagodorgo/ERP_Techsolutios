@@ -9,6 +9,7 @@ import test from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
 
+import type { Permission, Role } from "../src/modules/core-saas/permissions/catalog.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { clearFleetTrackingFixture, seedFleetTrackingFixture } from "./helpers/fleet-tracking-fixture.js";
 import {
@@ -279,11 +280,22 @@ if (!connectionString) {
       };
       const temDadoDaOsX = (r: Resp, sem: Semente) =>
         CANARIOS.some((c) => r.text.includes(c)) || [sem.osX, sem.runX, sem.dispA, sem.aprA].some((id) => r.text.includes(id)) || r.text.includes(sem.codeX);
-      const le = async (e: E, H: Record<string, string>, rotulo: string) => {
+      // Os valores do custo de frota são de quem tem leitura autorizada (ae6d926a7); a regra sai do catálogo dos papéis do ator.
+      const { resolvePermissionsForRoles } = await import("../src/modules/core-saas/permissions/catalog.js");
+      const { allowedTitleDirections, titleOperationScreenDirections } = await import("../src/modules/financial-titles/financial-title.access.js");
+      const leValores = (usuario: string) => {
+        const actor = { roles: papeisDo.get(usuario)! as Role[], permissions: resolvePermissionsForRoles(papeisDo.get(usuario)! as Role[]) };
+        const tem = (permissao: Permission) => actor.permissions.includes(permissao);
+        return (tem("fuel_logs:read") && tem("screen:fleet.fuel")) || tem("financial_entries:read") ||
+          allowedTitleDirections({ ...actor, screenedDirections: titleOperationScreenDirections(actor) }, "read").length > 0;
+      };
+      assert.deepEqual([u.gestor, u.A, u.U].map(leValores), [true, false, false], "gestor lê valores; o campo e o despacho, só a composição");
+      const le = async (e: E, usuario: string, rotulo: string) => {
+        const H = h(usuario);
         const url = urlNatural(e.chave, e.query, s)!;
         const r = await http(metodo(e), url, H);
         const g = await http(metodo(e), url, G);
-        assert.ok(cumpreMarcador(e.marcador, r, s, g, "prisma"), `${rotulo}: ${r.k} não cumpre ${e.marcador} — ${r.text.slice(0, 200)}`);
+        assert.ok(cumpreMarcador(e.marcador, r, s, g, "prisma", leValores(usuario)), `${rotulo}: ${r.k} não cumpre ${e.marcador} — ${r.text.slice(0, 200)}`);
       };
       const negado = async (e: E, H: Record<string, string>, total: number | undefined, rotulo: string) => {
         const url = urlNatural(e.chave, e.query, s)!;
@@ -304,14 +316,14 @@ if (!connectionString) {
         if (e.r === "R18" && total !== undefined) assert.equal(r.j?.data?.workOrders?.total, total, `${rotulo}: contagem de OS`);
       };
 
-      for (const e of ENTRADAS) await t.test(`D-POS · ft · ${e.r}`, () => le(e, h(u.A), `D-POS ${e.r}`));
+      for (const e of ENTRADAS) await t.test(`D-POS · ft · ${e.r}`, () => le(e, u.A, `D-POS ${e.r}`));
       for (const e of ENTRADAS) await t.test(`D-NEG · ft · ${e.r}`, () => negado(e, h(u.B), 1, `D-NEG ${e.r}`));
       // D-NEG · technician — o technician sozinho (sem field_dispatch:read, como finance+tec) é escopado: sem OS atribuída,
       // recebe o inexistente, a lista sem a OS-X e o painel com total = 0.
       for (const e of ENTRADAS.filter((x) => !DESPACHO.has(x.r))) await t.test(`D-NEG · technician · ${e.r}`, () => negado(e, h(u.TEC), 0, `D-NEG technician ${e.r}`));
       const VISTORIA = new Set(["R10a", "R10b", "R11", "R12", "R22", "R23"]);
       for (const e of ENTRADAS.filter((entrada) => !VISTORIA.has(entrada.r))) {
-        await t.test(`D-UNIAO · field_dispatcher+ft · ${e.r}`, () => le(e, h(u.U), `D-UNIAO ${e.r}`));
+        await t.test(`D-UNIAO · field_dispatcher+ft · ${e.r}`, () => le(e, u.U, `D-UNIAO ${e.r}`));
       }
       for (const e of ENTRADAS.filter((entrada) => entrada.r === "R10a" || entrada.r === "R10b")) {
         await t.test(`D-MODULO · field_dispatcher+ft · ${e.r}`, () => negado(e, h(u.U), 0, `D-MODULO ${e.r}`));
@@ -349,7 +361,7 @@ if (!connectionString) {
       });
 
       await t.test("D-CONCEDE · (ii) tenant_admin concede field_dispatcher via PATCH /users/:id; mesmo token de S passa a ler 200 e painel da org", async () => {
-        const patch = await http("PATCH", `/api/v1/users/${u.S}`, G, { roles: ["support", "field_technician", "field_dispatcher"] });
+        const patch = await http("PATCH", `/api/v1/users/${u.S}`, G, { roles: ["support", "field_technician", "field_dispatcher"], expected_roles: ["support", "field_technician"] });
         assert.equal(patch.s, 200, `PATCH (ii): ${patch.text}`);
         const det = await http("GET", `/api/v1/work-orders/${s.osX}`, h(u.S));
         assert.equal(det.s, 200, `D-CONCEDE (ii) det: ${det.text}`);
@@ -360,7 +372,7 @@ if (!connectionString) {
       });
 
       await t.test("D-CONCEDE · (iii) tenant_admin retira field_dispatcher via PATCH /users/:id; S volta ao 404 e a total = 0", async () => {
-        const patch = await http("PATCH", `/api/v1/users/${u.S}`, G, { roles: ["support", "field_technician"] });
+        const patch = await http("PATCH", `/api/v1/users/${u.S}`, G, { roles: ["support", "field_technician"], expected_roles: ["support", "field_technician", "field_dispatcher"] });
         assert.equal(patch.s, 200, `PATCH (iii): ${patch.text}`);
         const det = await http("GET", `/api/v1/work-orders/${s.osX}`, h(u.S));
         assert.equal(det.k, rInexS.k, `D-CONCEDE (iii) det: ${det.k}`);
@@ -390,7 +402,7 @@ if (!connectionString) {
       });
 
       await t.test("D-CONCEDE · (v) acrescentar auditor via PATCH /users/:id (200) não alarga S: segue no 404 do inexistente e painel com total = 0 (Emenda 3.2)", async () => {
-        const patch = await http("PATCH", `/api/v1/users/${u.S}`, G, { roles: ["support", "field_technician", "auditor"] });
+        const patch = await http("PATCH", `/api/v1/users/${u.S}`, G, { roles: ["support", "field_technician", "auditor"], expected_roles: ["support", "field_technician"] });
         assert.equal(patch.s, 200, `PATCH (v): ${patch.text}`);
         try {
           const det = await http("GET", `/api/v1/work-orders/${s.osX}`, h(u.S));
@@ -399,7 +411,7 @@ if (!connectionString) {
           assert.equal(painel.s, 200, `D-CONCEDE (v) painel: ${painel.text}`);
           assert.equal(painel.j?.data?.workOrders?.total, 0, "D-CONCEDE (v): auditor alargou o painel de S");
         } finally {
-          const rest = await http("PATCH", `/api/v1/users/${u.S}`, G, { roles: ["support", "field_technician"] });
+          const rest = await http("PATCH", `/api/v1/users/${u.S}`, G, { roles: ["support", "field_technician"], expected_roles: ["support", "field_technician", "auditor"] });
           assert.equal(rest.s, 200);
         }
       });

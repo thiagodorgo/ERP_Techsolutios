@@ -1,5 +1,3 @@
-import { type CSSProperties } from "react";
-
 import { saoPauloDay } from "../../../lib/sao-paulo-day";
 import { paymentMethodLabel } from "../entries/useFinanceActions";
 import { formatBRL } from "../titles/financial-titles.adapter";
@@ -17,11 +15,6 @@ export type StatementDocument = {
   readonly scope: string;
 };
 
-export const TABLE: CSSProperties = { width: "100%", borderCollapse: "collapse", fontSize: 10, marginBottom: 12 };
-export const CELL: CSSProperties = { border: "1px solid currentColor", padding: "3px 5px", textAlign: "left", verticalAlign: "top" };
-export const MONEY: CSSProperties = { ...CELL, width: "13%", textAlign: "right", whiteSpace: "nowrap" };
-export const HEAD: CSSProperties = { fontWeight: 700 };
-
 const civil = (iso: string) => (saoPauloDay(iso) ?? "").split("-").reverse().join("/");
 
 export function AccountStatementPrint({ organizationName, statement, scope }: StatementDocument) {
@@ -30,26 +23,26 @@ export function AccountStatementPrint({ organizationName, statement, scope }: St
       {organizationName ? <p style={{ fontSize: 12, fontWeight: 700, margin: "0 0 2px" }}>{organizationName}</p> : null}
       <h1 style={{ fontSize: 16, margin: "0 0 4px" }}>{`Extrato da conta: ${statement.account.name}`}</h1>
       <p style={{ fontSize: 11, margin: "0 0 10px" }}>{scope}</p>
-      <table style={TABLE}>
+      <table className="financeiro-impresso__tabela">
         <thead>
           <tr>
-            <th style={{ ...CELL, ...HEAD }}>Data</th>
-            <th style={{ ...CELL, ...HEAD }}>Lançamento</th>
-            <th style={{ ...CELL, ...HEAD }}>Meio</th>
-            <th style={{ ...MONEY, ...HEAD }}>Entrada</th>
-            <th style={{ ...MONEY, ...HEAD }}>Saída</th>
-            {statement.consolidated ? <th style={{ ...MONEY, ...HEAD }}>Saldo</th> : null}
+            <th className="financeiro-impresso__celula financeiro-impresso__cabecalho">Data</th>
+            <th className="financeiro-impresso__celula financeiro-impresso__cabecalho">Lançamento</th>
+            <th className="financeiro-impresso__celula financeiro-impresso__cabecalho">Meio</th>
+            <th className="financeiro-impresso__celula financeiro-impresso__valor financeiro-impresso__cabecalho">Entrada</th>
+            <th className="financeiro-impresso__celula financeiro-impresso__valor financeiro-impresso__cabecalho">Saída</th>
+            {statement.consolidated ? <th className="financeiro-impresso__celula financeiro-impresso__valor financeiro-impresso__cabecalho">Saldo</th> : null}
           </tr>
         </thead>
         <tbody>
           {statement.rows.map(({ entry, balanceAfter }) => (
             <tr key={entry.id}>
-              <td style={{ ...CELL, whiteSpace: "nowrap" }}>{civil(entry.occurredAt)}</td>
-              <td style={CELL}>{entryText(entry)}</td>
-              <td style={CELL}>{paymentMethodLabel(entry.paymentMethod)}</td>
-              <td style={MONEY}>{entry.direction === "in" ? formatBRL(entry.amount) : ""}</td>
-              <td style={MONEY}>{entry.direction === "out" ? formatBRL(entry.amount) : ""}</td>
-              {balanceAfter === null ? null : <td style={MONEY}>{formatBRL(balanceAfter)}</td>}
+              <td className="financeiro-impresso__celula financeiro-impresso__data">{civil(entry.occurredAt)}</td>
+              <td className="financeiro-impresso__celula">{entryText(entry)}</td>
+              <td className="financeiro-impresso__celula">{paymentMethodLabel(entry.paymentMethod)}</td>
+              <td className="financeiro-impresso__celula financeiro-impresso__valor">{entry.direction === "in" ? formatBRL(entry.amount) : ""}</td>
+              <td className="financeiro-impresso__celula financeiro-impresso__valor">{entry.direction === "out" ? formatBRL(entry.amount) : ""}</td>
+              {balanceAfter === null ? null : <td className="financeiro-impresso__celula financeiro-impresso__valor">{formatBRL(balanceAfter)}</td>}
             </tr>
           ))}
         </tbody>

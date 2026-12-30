@@ -1468,7 +1468,8 @@ test("dashboard operacional (C3) renderiza seções, KPIs reais e nada de dado t
   const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
   const { DashboardPage } = await import("../src/pages/DashboardPage");
 
-  setStoredAuthSession(mockSession);
+  // "Gerenciar cadastros" só aparece para quem lê clientes.
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...mockSession.user.permissions, "customers:read"] } });
   browser.localStorage.setItem(
     "erp-techsolutions.active-context",
     JSON.stringify({
@@ -1496,8 +1497,10 @@ test("dashboard operacional (C3) renderiza seções, KPIs reais e nada de dado t
     </MemoryRouter>,
   );
 
-  // Seções do padrão TELAS PADRONIZADAS (PR-A) presentes já no primeiro render.
-  assert.match(dashboardHtml, /Exige ação agora/);
+  // Seções do desenho único (analítico) presentes já no primeiro render.
+  assert.match(dashboardHtml, /Carteira ativa por etapa/);
+  assert.match(dashboardHtml, /Campo agora/);
+  assert.match(dashboardHtml, /OS que exigem atenção/);
   assert.match(dashboardHtml, /Volume de ordens de serviço/);
   assert.match(dashboardHtml, /Despachos ativos/);
   assert.match(dashboardHtml, /Status de campo/);

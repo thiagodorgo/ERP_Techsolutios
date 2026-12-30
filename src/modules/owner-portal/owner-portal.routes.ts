@@ -1,13 +1,15 @@
-import { Router, type Request, type Response } from "express";
+import { Router, urlencoded, type Request, type RequestHandler, type Response } from "express";
 
 import { OwnerPortalController, PORTAL_ERROR_BODY, type ControllerResult, type OwnerPortalServiceResolver } from "./owner-portal.controller.js";
-import { createDefaultOwnerPortalService } from "./owner-portal.runtime.js";
+import { OwnerPortalPaymentController, type OwnerPortalPaymentOptions } from "./owner-portal.payment.js";
+import { createDefaultOwnerPortalPaymentOptions, createDefaultOwnerPortalService } from "./owner-portal.runtime.js";
 
 // Ω5P PR-16 — router do owner-portal, montado em /portal/v1/owner pelo portal-app (D-Ω5P-PORTAL-01). NUNCA sob
 // /api/v1, NUNCA com attachAuthenticatedActor. Erro inesperado → 500 GENÉRICO (nunca
 // vaza stack/PII). Wrapper de erro LOCAL (não importa o middleware do core → isolamento).
 export function createOwnerPortalRouter(
   resolveService: OwnerPortalServiceResolver = createDefaultOwnerPortalService,
+  paymentOptions: OwnerPortalPaymentOptions | null | undefined = createDefaultOwnerPortalPaymentOptions(),
 ): Router {
   const router = Router();
   const controller = new OwnerPortalController(resolveService);
@@ -47,6 +49,29 @@ export function createOwnerPortalRouter(
     "/payer",
     handle((request) => controller.payer(request)),
   );
+
+  if (paymentOptions) {
+    const payment = new OwnerPortalPaymentController(paymentOptions);
+    const noStore: RequestHandler = (_request, response, next) => {
+      response.set("Cache-Control", "private, no-store");
+      next();
+    };
+    router.use("/payment-intent", noStore);
+    router.use("/payment-projection", noStore);
+    router.use("/qr-session", noStore);
+    router.get("/payment-projection", (request, response) => payment.project(request, response));
+    router.get("/payment-intent", (request, response) => payment.read(request, response));
+    router.post("/payment-intent", (request, response) => payment.create(request, response));
+    router.post("/payment-intent/checkout-handoff", (request, response) => payment.handoff(request, response));
+    const checkoutForm = urlencoded({ extended: false, limit: "8kb", parameterLimit: 2 });
+    router.post("/payment-intent/checkout", (request, response) => {
+      checkoutForm(request, response, (error?: unknown) => {
+        if (error) { response.status(400).end(); return; }
+        void payment.checkout(request, response);
+      });
+    });
+    router.post("/qr-session", (request, response) => payment.qr(request, response));
+  }
 
   return router;
 }

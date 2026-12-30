@@ -182,6 +182,7 @@ export async function withPostgresChecklistApi(
       await client.$executeRawUnsafe("delete from user_access_scopes where tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from user_role_assignments where tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from roles where tenant_id = $1::uuid", tenantId);
+      await client.mobileActionReceipt.deleteMany({ where: { tenant_id: tenantId } });
       await client.$executeRawUnsafe("delete from users where tenant_id = $1::uuid", tenantId);
       await client.$executeRawUnsafe("delete from tenants where id = $1::uuid", tenantId);
     }

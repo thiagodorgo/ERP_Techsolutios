@@ -1,3 +1,5 @@
+import type { BaixaPaymentMethod } from "../../finance/titles/financial-titles.types";
+
 // F1 Abastecimento — tipos do módulo de Frota (FuelLog). DTO camelCase do backend /fuel-logs.
 // `kmPerLiter`/`distanceKm` são DERIVADOS (read-only) — nunca entram como campo de formulário.
 
@@ -97,8 +99,11 @@ export type FuelLogCreatePayload = {
   readonly station?: string;
   readonly stationType?: StationType;
   readonly supplierId?: string;
+  readonly stockItemId?: string;
   readonly paymentMode?: FuelPaymentMode;
   readonly paymentDueDate?: string;
+  readonly financialAccountId?: string;
+  readonly paymentMethod?: BaixaPaymentMethod;
   // Ω4C PR-05 — "desconsiderar último KM": override TRANSIENTE (não persistido) que bypassa o guard
   // de odômetro monotônico no backend (1º abastecimento / correção).
   readonly ignorePreviousOdometer?: boolean;

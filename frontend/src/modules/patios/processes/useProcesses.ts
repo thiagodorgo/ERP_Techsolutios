@@ -84,7 +84,7 @@ export function useProcesses(filters: ProcessesFilters) {
  * B-LEG-M01-04 (04b, E-M.3) — contagens dos indicadores: cada chave é UMA consulta (`countProcesses`, limit=1) e o número
  * é o `pagination.total` dela. Nada de somar chaves. Enquanto carrega, a chave falta (undefined); erro/negado → null.
  */
-export function useProcessCounts<K extends string>(specs: Readonly<Record<K, Partial<ProcessesFilters>>>, enabled = true, revision = 0) {
+export function useProcessCounts<K extends string>(specs: Readonly<Record<K, Partial<ProcessesFilters>>>, enabled = true, revision = 0, yardId = "") {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const [counts, setCounts] = useState<Partial<Record<K, number | null>>>({});
@@ -108,7 +108,7 @@ export function useProcessCounts<K extends string>(specs: Readonly<Record<K, Par
     const parsed = JSON.parse(signature) as Record<K, Partial<ProcessesFilters>>;
     const keys = Object.keys(parsed) as K[];
     setLoading(true);
-    void Promise.all(keys.map(async (key) => [key, await countProcesses(context, parsed[key])] as const)).then((entries) => {
+    void Promise.all(keys.map(async (key) => [key, await countProcesses(context, yardId ? { yardId, ...parsed[key] } : parsed[key])] as const)).then((entries) => {
       if (!active) return;
       setCounts(Object.fromEntries(entries) as Partial<Record<K, number | null>>);
       setLoading(false);
@@ -116,7 +116,7 @@ export function useProcessCounts<K extends string>(specs: Readonly<Record<K, Par
     return () => {
       active = false;
     };
-  }, [activeContext, context, enabled, signature, revision]);
+  }, [activeContext, context, enabled, signature, revision, yardId]);
 
   return { counts, loading };
 }

@@ -301,7 +301,7 @@ console.error = (...args: unknown[]) => {
 
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter, useLocation } = await import("react-router-dom");
+const { MemoryRouter, Outlet, Route, Routes, useLocation } = await import("react-router-dom");
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
 const { useFinancialTitles } = await import("../src/modules/finance/titles/useFinancialTitles");
 const { useEntriesAggregate } = await import("../src/modules/finance/entries/useEntriesAggregate");
@@ -337,7 +337,7 @@ after(() => {
 // =============================== Dados (os bytes do backend 12a) ===============================
 
 const TENANT_ID = "org-financeiro";
-const FINANCE_SCREENS = ["screen:finance.accounts", "screen:finance.statement", "screen:finance.reconciliation"];
+const FINANCE_SCREENS = ["screen:finance.accounts", "screen:finance.statement", "screen:finance.reconciliation", "screen:finance.receivables", "screen:finance.payables"];
 const FINANCE = [
   ...FINANCE_SCREENS,
   "financial_entries:read",
@@ -613,7 +613,9 @@ function LocationProbe({ children }: { readonly children?: React.ReactNode }) {
   return location.pathname.startsWith("/relatorios") ? null : h(React.Fragment, null, children);
 }
 
-async function mount(options: { permissions?: readonly string[]; role?: string; url?: string; override?: Override; guard?: boolean; appearance?: "A" | "B" | "C"; sameTenant?: boolean } = {}) {
+const FINANCIAL_REPORT_PATH = "/relatorios/financeiro";
+
+async function mount(options: { permissions?: readonly string[]; role?: string; url?: string; override?: Override; guard?: boolean; appearance?: "A" | "B" | "C"; sameTenant?: boolean; reportMenu?: "visible" } = {}) {
   seed(options.permissions ?? FINANCE, options.role);
   // O menu só é pedido quando a sessão é da mesma organização do contexto.
   if (options.sameTenant) setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant!, id: TENANT_ID }, user: { ...mockSession.user, roles: [(options.role ?? "Financeiro") as never], permissions: [...(options.permissions ?? FINANCE)] } });
@@ -624,8 +626,15 @@ async function mount(options: { permissions?: readonly string[]; role?: string; 
   const root = createRoot(container as unknown as Element);
   const guarded = options.guard ? h(PermissionGuard, { permissions: ["financial_entries:read", "finance:read"] }, h(FinanceiroPage)) : h(FinanceiroPage);
   const page = h(LocationProbe, null, guarded);
+  const menu = {
+    governedPaths: [FINANCIAL_REPORT_PATH],
+    items: options.reportMenu === "visible" ? [{ path: FINANCIAL_REPORT_PATH, status: "implemented" }] : [],
+    enabledModules: ["finance"],
+  };
+  const context = { reportSession: { menu, permissions: options.permissions ?? FINANCE }, navigationLoading: false };
+  const route = options.reportMenu ? h(Routes, null, h(Route, { element: h(Outlet, { context }) }, h(Route, { path: "*", element: page }))) : page;
   await act(async () => {
-    root.render(h(MemoryRouter, { initialEntries: [options.url ?? "/finance"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, page)))));
+    root.render(h(MemoryRouter, { initialEntries: [options.url ?? "/finance"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, route)))));
   });
   await settle();
   return {
@@ -856,11 +865,11 @@ test("F14: a página pede cada rota e cada URL de agregado UMA vez por carga, se
   }
 });
 
-test("R-D: a preferência pessoal seleciona B e C sem duplicar as consultas comuns", async () => {
+test("R-D: preferências antigas convergem para A sem duplicar as consultas comuns", async () => {
   for (const appearance of ["B", "C"] as const) {
     const probe = await mount({ appearance });
     try {
-      assert.equal(pageRoot(probe.container)?.getAttribute("data-aparencia"), appearance);
+      assert.equal(pageRoot(probe.container)?.getAttribute("data-aparencia"), "A");
       assert.equal(countCalls("GET", /^\/financial-summary$/), 1);
       assert.equal(countCalls("GET", /^\/financial-entries\?/), 1);
     } finally {
@@ -869,11 +878,17 @@ test("R-D: a preferência pessoal seleciona B e C sem duplicar as consultas comu
   }
 });
 
-test("R-B: B sem conta na URL adota a primeira ativa também nas consultas e no extrato", async () => {
+test("R-B: escolher uma conta aplica o mesmo recorte ao extrato e à série mensal", async () => {
   const probe = await mount({ appearance: "B", url: "/finance?aba=ext" });
   try {
+    assert.equal(byLabel(probe.container, "Conta em foco: Banco do Brasil"), undefined);
+    const first = calls.find((call) => call.method === "GET" && call.url.startsWith("/financial-entries?"));
+    assert.ok(first);
+    assert.doesNotMatch(first.url, /account_id=/);
+    const before = calls.length;
+    await press(byLabel(probe.container, "Banco do Brasil: saldo"));
     assert.ok(byLabel(probe.container, "Conta em foco: Banco do Brasil"));
-    const entryUrls = calls.filter((call) => call.method === "GET" && call.url.startsWith("/financial-entries?")).map((call) => call.url);
+    const entryUrls = calls.slice(before).filter((call) => call.method === "GET" && call.url.startsWith("/financial-entries?")).map((call) => call.url);
     assert.ok(entryUrls.length >= 1, entryUrls.join(" | "));
     assert.ok(entryUrls.every((url) => /account_id=acc-banco/.test(url)), `extrato fora da conta efetiva: ${entryUrls.join(" | ")}`);
     const focused = calls.filter((call) => call.method === "GET" && call.url.startsWith("/financial-entries/aggregate?") && /account_id=acc-banco/.test(call.url));
@@ -905,23 +920,23 @@ test("R-B: conta inativa pedida na URL permanece em consulta e não volta para a
   }
 });
 
-test("R-B: B sem aba na URL abre no extrato da conta; aba pedida continua valendo", async () => {
+test("R-B: o desenho único respeita as abas padrão e pedida", async () => {
   const probe = await mount({ appearance: "B", url: "/finance" });
   try {
-    assert.equal(tab(probe.container, "Extrato da conta")?.getAttribute("aria-selected"), "true");
-    assert.ok(calls.some((call) => call.method === "GET" && /^\/financial-entries\?.*account_id=acc-banco/.test(call.url)));
+    assert.equal(tab(probe.container, "A receber")?.getAttribute("aria-selected"), "true");
+    assert.equal(calls.some((call) => call.method === "GET" && /^\/financial-entries\?.*account_id=acc-banco/.test(call.url)), false);
   } finally {
     await probe.unmount();
   }
-  const titles = await mount({ appearance: "B", url: "/finance?aba=rec" });
+  const titles = await mount({ appearance: "B", url: "/finance?aba=pag" });
   try {
-    assert.equal(tab(titles.container, "Títulos a baixar")?.getAttribute("aria-selected"), "true");
+    assert.equal(tab(titles.container, "A pagar")?.getAttribute("aria-selected"), "true");
   } finally {
     await titles.unmount();
   }
 });
 
-test("R-B: o trilho consulta saldo e pendência da conta desativada, sem misturar com a A", async () => {
+test("R-B: o extrato consulta saldo e pendência da conta desativada", async () => {
   const inactive = { id: "acc-inactive", name: "Conta encerrada", kind: "bank", currency: "BRL", openingBalance: 0, bankName: null, status: "inactive", isActive: false, createdAt: "2026-01-01T12:00:00.000Z" };
   const override: Override = (call) => {
     if (call.method === "GET" && /^\/financial-accounts\?/.test(call.url)) return json(200, { items: [...ACCOUNTS.items, inactive], pagination: { limit: 100, offset: 0, total: 3 } });
@@ -935,9 +950,9 @@ test("R-B: o trilho consulta saldo e pendência da conta desativada, sem mistura
   } finally {
     await probe.unmount();
   }
-  const a = await mount({ appearance: "A", url: "/finance?aba=ext", override });
+  const a = await mount({ appearance: "A", url: "/finance?aba=rec", override });
   try {
-    assert.equal(calls.some((call) => /acc-inactive/.test(call.url)), false, "a A segue só com as contas ativas");
+    assert.equal(calls.some((call) => /acc-inactive/.test(call.url)), false, "a aba A receber dispensa a consulta à conta desativada");
   } finally {
     await a.unmount();
   }
@@ -966,7 +981,7 @@ test("R-B: clicar no mês filtra o extrato no servidor, na conta em foco, e o fi
   }
 });
 
-test("R-T5: na B a conciliação abre dentro do detalhe, sem janela, e envia uma vez", async () => {
+test("R-T5: no extrato de uma conta a conciliação abre dentro do detalhe e envia uma vez", async () => {
   const probe = await mount({
     appearance: "B",
     url: "/finance?aba=ext&conta=acc-banco",
@@ -975,7 +990,7 @@ test("R-T5: na B a conciliação abre dentro do detalhe, sem janela, e envia uma
   try {
     await press(rowFor(probe.container, "Recebimento NF 0900"));
     await press(buttonByText(detailRows(probe.container)[0]!, "Conciliar"));
-    assert.equal(Boolean(dialog(probe.container)), false, "sem janela na B");
+    assert.equal(Boolean(dialog(probe.container)), false, "o formulário está dentro do detalhe");
     await submit(formsIn(detailRows(probe.container)[0]!)[0]);
     const patch = calls.filter((call) => call.method === "PATCH");
     assert.equal(patch.length, 1);
@@ -1004,10 +1019,11 @@ const conferenceOverride =
 test("R-C: Começar a conferência leva às pendências e abre a primeira linha com o formulário no detalhe", async () => {
   const probe = await mount({ appearance: "C", override: conferenceOverride(() => undefined) });
   try {
-    assert.equal(tab(probe.container, "1 · Baixar")?.getAttribute("aria-selected"), "true");
+    assert.equal(tab(probe.container, "A receber")?.getAttribute("aria-selected"), "true");
+    await press(tab(probe.container, "Conciliação"));
     await press(buttonByText(probe.container, "Começar a conferência"));
     await settle();
-    assert.equal(tab(probe.container, "2 · Conciliar")?.getAttribute("aria-selected"), "true");
+    assert.equal(tab(probe.container, "Conciliação")?.getAttribute("aria-selected"), "true");
     assert.ok(calls.some((call) => call.method === "GET" && /^\/financial-entries\?.*reconciled=false/.test(call.url)));
     assert.equal(detailRows(probe.container).length, 1);
     assert.match(text(detailRows(probe.container)[0]!), /Lançamento um/);
@@ -1022,7 +1038,7 @@ test("R-C: Começar a conferência leva às pendências e abre a primeira linha 
 test("R-C: conciliar avança para a próxima linha só depois do sucesso, uma requisição por lançamento", async () => {
   const probe = await mount({ appearance: "C", url: "/finance?aba=conc&filtro=conc:pendente", override: conferenceOverride(() => undefined) });
   try {
-    await press(rowFor(probe.container, "Lançamento um"));
+    await press(buttonByText(probe.container, "Começar a conferência"));
     await submit(formsIn(detailRows(probe.container)[0]!)[0]);
     await settle();
     assert.deepEqual(calls.filter((call) => call.method === "PATCH").map((call) => call.url), ["/financial-entries/e-um/reconcile"]);
@@ -1037,7 +1053,7 @@ test("R-C: conciliar avança para a próxima linha só depois do sucesso, uma re
 test("R-C: erro de rede ou recusa mantém a mesma linha aberta e não conta como conferido", async () => {
   const probe = await mount({ appearance: "C", url: "/finance?aba=conc&filtro=conc:pendente", override: conferenceOverride(() => apiError(422, "period_closed")) });
   try {
-    await press(rowFor(probe.container, "Lançamento um"));
+    await press(buttonByText(probe.container, "Começar a conferência"));
     await submit(formsIn(detailRows(probe.container)[0]!)[0]);
     await settle();
     assert.match(text(detailRows(probe.container)[0]!), /Lançamento um/);
@@ -1051,7 +1067,7 @@ test("R-C: erro de rede ou recusa mantém a mesma linha aberta e não conta como
 test("R-C: Pular troca de linha sem enviar nada", async () => {
   const probe = await mount({ appearance: "C", url: "/finance?aba=conc&filtro=conc:pendente", override: conferenceOverride(() => undefined) });
   try {
-    await press(rowFor(probe.container, "Lançamento um"));
+    await press(buttonByText(probe.container, "Começar a conferência"));
     await press(buttonByText(detailRows(probe.container)[0]!, "Pular"));
     assert.match(text(detailRows(probe.container)[0]!), /Lançamento dois/);
     assert.equal(calls.filter((call) => call.method === "PATCH").length, 0);
@@ -1064,10 +1080,12 @@ test("R-C: Pular troca de linha sem enviar nada", async () => {
 test("R-C: filtrar pela idade consulta a faixa no servidor e trocar de passo fecha o formulário", async () => {
   const probe = await mount({ appearance: "C", url: "/finance?aba=conc&filtro=conc:pendente", override: conferenceOverride(() => undefined) });
   try {
-    await press(rowFor(probe.container, "Lançamento um"));
-    await press(tab(probe.container, "Extrato completo"));
+    await press(buttonByText(probe.container, "Começar a conferência"));
+    await press(tab(probe.container, "Contas e extrato"));
     assert.equal(detailRows(probe.container).length, 0);
-    await press(all(probe.container, (el) => el.getAttribute("class") === "ui-column-bars__column")[0]);
+    await press(tab(probe.container, "Conciliação"));
+    const age = all(probe.container, (el) => el.getAttribute("aria-label")?.includes("lançamentos a conciliar há") === true)[0];
+    await press(age);
     const last = calls.filter((call) => call.method === "GET" && call.url.startsWith("/financial-entries?")).at(-1)?.url ?? "";
     assert.match(last, /reconciled=false/);
     assert.match(last, /from=/);
@@ -1209,44 +1227,39 @@ test("R3(d-e-f): contador honesto, TablePager da biblioteca e 'Carregar mais tí
   }
 });
 
-test("R-P1/R-P6: busca documento, parte e descrição só nos títulos carregados, com pager e universo separados", async () => {
+test("busca lateral consulta os dois lados no servidor e abre um título fora da primeira página", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const distant = { ...RECEIVABLES_130[120], id: "00000000-0000-4000-8000-000000000121" };
   const { container, unmount } = await mount({
     override: (call) => {
-      if (call.method === "GET" && call.url.startsWith("/financial-titles?direction=receivable")) {
-        const url = new URL(`http://x${call.url}`);
-        const offset = Number(url.searchParams.get("offset") ?? 0);
-        return json(200, { items: RECEIVABLES_130.slice(offset, offset + 100), pagination: { limit: 100, offset, total: 130 } });
+      if (call.method !== "GET") return undefined;
+      const url = new URL(`http://x${call.url}`);
+      if (url.pathname === `/financial-titles/${distant.id}`) return json(200, { data: distant });
+      if (url.pathname !== "/financial-titles") return undefined;
+      const term = url.searchParams.get("search");
+      const direction = url.searchParams.get("direction");
+      if (term !== null) {
+        const items = term === "fora da página carregada" && direction === "receivable" ? [distant] : [];
+        return json(200, { items, pagination: { limit: 4, offset: 0, total: items.length } });
+      }
+      if (direction === "receivable") {
+        return json(200, { items: RECEIVABLES_130.slice(0, 100), pagination: { limit: 100, offset: 0, total: 130 } });
       }
       return undefined;
     },
   });
-  const counter = () => text(all(container, (el) => el.getAttribute("class") === "pat-table__count")[0]!);
-  const range = () => text(all(container, (el) => el.getAttribute("class") === "pat-pager__range")[0]!);
   try {
-    await type(byName(container, "busca-titulos"), "contrato guincho");
-    assert.equal(rows(container).length, 1, "descrição participa da busca");
-    assert.match(text(rows(container)[0]), /Cliente 006/);
-    assert.equal(counter(), "1 resultados entre 100 títulos carregados · 130 títulos no servidor (sem este filtro)");
-    assert.equal(range(), "1–1 de 1 resultados carregados · 130 títulos no servidor (sem este filtro)");
-    assert.match(text(container), /Filtro: Busca: contrato guincho/);
-
-    await type(byName(container, "busca-titulos"), "NF 0099");
-    assert.equal(rows(container).length, 1, "documento participa da busca");
-    assert.match(text(rows(container)[0]), /Cliente 099/);
-
-    await type(byName(container, "busca-titulos"), "Cliente 042");
-    assert.equal(rows(container).length, 1, "cliente participa da busca");
-
-    await type(byName(container, "busca-titulos"), "fora da página carregada");
-    assert.equal(rows(container).length, 0, "resultado fora da carga atual não é inventado");
-    assert.match(counter(), /^0 resultados entre 100 títulos carregados/);
-    await press(all(container, (el) => el.localName === "button" && text(el).startsWith("Carregar mais títulos"))[0]);
-    assert.equal(rows(container).length, 1, "o resultado aparece depois de carregar a página que o contém");
+    assert.equal(byName(container, "busca-titulos"), undefined);
+    assert.equal(rowFor(container, "Cliente 121"), undefined);
+    const results = await findPaletteItems("fora da página carregada");
+    assert.deepEqual(results.map(({ id, label }) => ({ id, label })), [{ id: distant.id, label: "NF 0121 · Cliente 121" }]);
+    assert.deepEqual(calls.filter(({ url }) => url.includes("search=")).map(({ url }) =>
+      new URL(`http://x${url}`).searchParams.get("direction")).sort(), ["payable", "receivable"]);
+    await act(async () => results[0].open());
+    await settle();
+    assert.equal(rows(container).length, 1);
     assert.match(text(rows(container)[0]), /Cliente 121/);
-
-    await press(byLabel(container, "Limpar a busca de títulos"));
-    assert.equal(rows(container).length, 20, "limpar restaura a lista carregada");
-    assert.equal(byName(container, "busca-titulos")?.value, "");
+    assert.equal(detailRows(container).length, 1);
   } finally {
     await unmount();
   }
@@ -2148,13 +2161,13 @@ test("F16 desatualizado: a atualização em 2º plano falha → faixa 'Dados des
 });
 
 test("[M13-01 01c] o Financeiro abre o relatório com os filtros da aba, só para quem vê relatório de dinheiro", async () => {
-  const without = await mount({ url: "/finance?aba=rec" });
+  const without = await mount({ url: "/finance?aba=rec", reportMenu: "visible" });
   try {
     assert.equal(elements(without.container, (el) => el.localName === "button" && /Relatório e exportação/.test(text(el))).length, 0);
   } finally {
     await without.unmount();
   }
-  const probe = await mount({ url: "/finance?aba=rec", permissions: [...FINANCE, "reports:read", "reports:money:read"] });
+  const probe = await mount({ url: "/finance?aba=rec", permissions: [...FINANCE, "reports:read", "reports:money:read"], reportMenu: "visible" });
   try {
     const found = elements(probe.container, (el) => el.localName === "button" && /Relatório e exportação/.test(text(el)));
     assert.equal(found.length, 1);
@@ -2164,28 +2177,45 @@ test("[M13-01 01c] o Financeiro abre o relatório com os filtros da aba, só par
   }
 });
 
-test("[M13-01 01c] o relatório leva a busca aplicada e o recorte da lista nas três visões", async () => {
+test("[M13-01 01c] o relatório leva o recorte da lista nas três visões com a busca de títulos na lateral", async () => {
   const permissions = [...FINANCE, "reports:read", "reports:money:read"];
   // As chaves `screen:*` vêm do menu do servidor; sem a resposta dele a página cai na visão A.
   const menu: Override = (call) => call.url.startsWith("/navigation/menu")
     ? json(200, { data: [{ id: "finance", label: "Financeiro", path: "/finance", scope: "tenant" }], metadata: { governedPaths: [], allowedScreenPermissions: FINANCE_SCREENS } })
     : undefined;
   for (const appearance of ["A", "B", "C"] as const) {
-    const probe = await mount({ appearance, url: "/finance?aba=rec", permissions, override: menu, sameTenant: true });
+    const probe = await mount({ appearance, url: "/finance?aba=rec", permissions, override: menu, sameTenant: true, reportMenu: "visible" });
     try {
-      assert.equal(pageRoot(probe.container)?.getAttribute("data-aparencia"), appearance);
+      assert.equal(pageRoot(probe.container)?.getAttribute("data-aparencia"), "A");
       const box = all(probe.container, (el) => el.localName === "input" && /pat-os-search/.test(el.parentNode && "getAttribute" in el.parentNode ? ((el.parentNode as MiniElement).getAttribute("class") ?? "") : ""))[0];
-      await type(box, "Alfa");
+      assert.equal(box, undefined, appearance);
       await press(all(probe.container, (el) => el.localName === "button" && /Relatório e exportação/.test(text(el)))[0]);
       const opened = new URL(lastLocation, "http://x");
       assert.equal(opened.pathname, "/relatorios/financeiro", appearance);
-      assert.ok([...opened.searchParams.values()].includes("Alfa"), `${appearance}: ${lastLocation}`);
-      // Só a visão C recorta a lista (vencidos, hoje e 7 dias) sem indicador escolhido.
-      // O dia é o de São Paulo: das 21h à meia-noite o relógio UTC do CI já está no dia seguinte.
+      assert.equal(opened.searchParams.has("vista"), false, appearance);
+      assert.equal(opened.searchParams.has("busca"), false, appearance);
       const limit = new Date(Date.now() + 7 * 86_400_000).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
-      assert.equal(opened.search.includes(limit), appearance === "C", `${appearance}: ${lastLocation}`);
+      assert.equal(opened.search.includes(limit), false, `${appearance}: ${lastLocation}`);
     } finally {
       await probe.unmount();
     }
+  }
+});
+
+test("CA-14 D3 Financeiro: extrato explica o saldo e conciliação permite abrir e pular sem alterar o lançamento", async () => {
+  const { container, unmount } = await mount({ url: "/finance?aba=ext" });
+  try {
+    await press(byLabel(container, "Caixa da loja: saldo"));
+    assert.match(text(container), /De onde vem o saldo/);
+    assert.match(text(container), /Movimento por mês nesta conta/);
+    await press(tab(container, "Conciliação"));
+    assert.match(text(container), /Últimos 14 dias/);
+    const action = (name: string) => all(container, (el) => el.localName === "button" && text(el).trim() === name)[0];
+    await press(action("Começar a conferência"));
+    assert.ok(action("Pular"), "a conferência abre um lançamento apto e permite pular");
+    await press(action("Pular"));
+    assert.equal(calls.some(({ method }) => method !== "GET"), false);
+  } finally {
+    await unmount();
   }
 });

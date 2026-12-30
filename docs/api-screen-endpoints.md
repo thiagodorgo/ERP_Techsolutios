@@ -216,10 +216,14 @@ Regras:
 - `tenant_id` vem do contexto autenticado;
 - `workOrderId` deve apontar para OS do mesmo tenant;
 - `operatorUserId` deve apontar para usuario/operador do mesmo tenant;
+- a lista aceita `limit` (1 a 100, padrão 20) e `offset` (padrão 0), e devolve os itens da página com `pagination.limit`, `pagination.offset` e `pagination.total`;
+- na lista, `search`, `workOrderId`, `operatorUserId`, `status`, `group` e `priority` são aplicados antes de `limit` e `offset`. `search` consulta observação e motivo, aceita UUID completo e também consulta código e título da OS quando `work_orders:read` permite esses dados;
+- os valores de `group` são `assigned`, `inRoute`, `inService`, `completed`, `cancelled` e `urgent`. `includeSummary=true` acrescenta `summary` com os totais por grupo da mesma consulta antes de aplicar `group`; `pagination.total` já inclui o grupo escolhido;
+- lista e detalhe fornecem `operatorName` para quem pode consultar a pessoa pelo alcance de `users.read`. Quando o nome está indisponível, o campo é nulo;
 - status suportados: `draft`, `assigned`, `accepted`, `on_route`, `arrived`, `in_service`, `completed`, `cancelled`, `reassigned` e `failed`;
 - cancelamento exige `reason`;
 - detalhe retorna `timeline` com eventos `field_dispatch_created`, `field_dispatch_status_changed`, `field_dispatch_reassigned` e `field_dispatch_cancelled`;
-- a UI web consome os endpoints existentes, aplica RBAC por acao e usa `/work-orders` apenas para enriquecer codigo/titulo/prioridade quando `work_orders:read` estiver disponivel;
+- a lista projeta código, título e prioridade da OS com `work_orders:read`. O filtro de operador usa as opções autorizadas de `GET /users/options` e aceita o código informado diretamente;
 - endpoints sustentam a integracao contextual com `/operations/map`, sem implementar roteirizacao.
 
 Fallback frontend de Work Orders:
@@ -227,6 +231,10 @@ Fallback frontend de Work Orders:
 - `VITE_USE_MOCKS=true`, API vazia, falha de API ou erro de autorizacao local usam dados demonstrativos seguros;
 - o fallback deve ficar visivel como `Dados demonstrativos` ou `Fallback local`;
 - o frontend nao cria endpoints de operadores e aceita atribuicao manual por UUID ate a etapa de despacho.
+
+### Cadastro de Pessoas
+
+`GET /parties/registry` aceita `month=AAAA-MM` para consultar as pessoas cadastradas no mês. O filtro cobre da meia-noite UTC do primeiro dia até o início do mês seguinte, sem incluir esse limite. A lista e o total aplicam o filtro antes da paginação, junto com os demais filtros. O gráfico mantém sua série mensal completa para permitir trocar o mês. Formato ou mês inválido retorna HTTP 400.
 
 ### Mapa Operacional
 
@@ -421,10 +429,13 @@ somente-leitura). Legenda de status: **integrated** (consome endpoint real) ·
 | Checklists operacionais | GET /mobile/checklists/available | mock-flag | |
 | Execução de checklist | POST /mobile/checklist-runs (+/:id,/complete,/markers,/divergence,/comparison) | mock-flag | |
 | Evidências (checklist) | POST /mobile/checklist-runs/:runId/attachments; GET /download | mock-flag | UI nunca expõe path/bucket/URL |
-| Aprovação (na OS) | GET /approvals/pending; POST /approve·/reject | integrated (B-121) | dentro do Detalhe; RBAC + motivo obrigatório na reprovação |
-| Notificações | GET /notifications·/unread-count; POST /read·/read-all·/archive | mock-flag | |
+| Aprovação operacional | GET /approvals/pending e /approvals/:approvalId; POST /approvals/:approvalId/approve ou /reject | integrated (B-121) | fila, detalhe e aba Informações gerais da OS |
+| Notificações | GET /notifications e /notifications/unread-count; POST /notifications/read-all, /notifications/:notificationId/read e /notifications/:notificationId/archive | integrated | leitura com notifications:read, ações com notifications:update |
+| Central de Notificações | GET /notifications/scheduled/central; DELETE /notifications/scheduled/central/:scheduledNotificationId; POST /notifications/scheduled | integrated | gestão com notifications:create |
 | Admin de checklists | GET/POST /tenant/checklists, GET /tenant/checklist-components, PATCH/DELETE, POST /publish | mock-flag | |
 | Settings mínimo | — | planned | sem backend de settings; lacuna documentada |
+
+O servidor exige `work_orders:read` para consultar a fila ou o detalhe e `work_orders:approve` para decidir. A reprovação exige motivo. O mesmo DTO devolve `requested_by_name` e `decided_by_name` quando a pessoa pode consultar o cadastro, e `record_number` quando o número da ordem de serviço está disponível pelo recorte de leitura da ordem. Os campos podem vir nulos. A interface omite a propriedade nesses casos.
 
 ### Lacunas priorizadas (próximos PRs do B-121)
 1. ✅ **Dashboard enriquecido (B-124)**: `/operations/dispatches` + `/field-locations/latest` integrados ao Dashboard (KPIs, fila crítica combinada, despachos ativos, status de campo, alertas, eventos). Dashboard, Detalhe da OS e Aprovação já haviam sido religados no B-121.

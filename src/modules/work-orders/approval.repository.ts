@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import type { CreateNotificationInput, Notification } from "../notifications/notification.types.js";
 import type {
   ApprovalAuditContext,
   ApprovalAuditEvent,
@@ -9,6 +10,12 @@ import type {
   RecordApprovalDeniedInput,
   RequestOperationalApprovalInput,
 } from "./approval.types.js";
+
+/** Emite o aviso da decisão. `write` só existe em banco: grava o aviso na MESMA transação da decisão e da trilha. */
+export type ApprovalDecisionNotice = (
+  approval: OperationalApproval,
+  write?: (notice: CreateNotificationInput) => Promise<Notification>,
+) => Promise<void>;
 
 export interface ApprovalRepository {
   // B-APROVACOES-DURAVEIS (emenda 1 §3.6) — as 3 propriedades que o B-SAN3-16 usa e as duas implementações preservam:
@@ -23,7 +30,12 @@ export interface ApprovalRepository {
   }): Promise<readonly OperationalApproval[]>;
   // A decisão é um CAS sobre `status = 'pending_approval'`: devolve `null` se a aprovação não existe OU já foi decidida
   // (quem chama relê para distinguir 404 de 409). Duas decisões simultâneas: 1 passa, a outra recebe `null`.
-  decide(input: DecideOperationalApprovalInput, context?: ApprovalAuditContext): Promise<OperationalApproval | null>;
+  // `notify` faz parte da decisão: se o aviso falhar, a aprovação segue pendente, sem trilha, e o pedido pode ser repetido.
+  decide(
+    input: DecideOperationalApprovalInput,
+    context?: ApprovalAuditContext,
+    notify?: ApprovalDecisionNotice,
+  ): Promise<OperationalApproval | null>;
   // A recusa por segregação de função deixa 1 linha de trilha (em banco, durável, numa transação curta própria). Se a
   // gravação falhar, o erro propaga: o serviço responde erro, nunca aceite.
   recordDenied(input: RecordApprovalDeniedInput, context?: ApprovalAuditContext): Promise<void>;
@@ -145,7 +157,11 @@ export class InMemoryApprovalRepository implements ApprovalRepository {
       .sort((a, b) => b.requestedAt.getTime() - a.requestedAt.getTime());
   }
 
-  async decide(input: DecideOperationalApprovalInput): Promise<OperationalApproval | null> {
+  async decide(
+    input: DecideOperationalApprovalInput,
+    _context?: ApprovalAuditContext,
+    notify?: ApprovalDecisionNotice,
+  ): Promise<OperationalApproval | null> {
     const current = await this.findById(input.tenantId, input.approvalId);
     // O mesmo CAS do banco: num processo só, o tique é atômico, e a 2ª decisão encontra a 1ª já gravada.
     if (!current || current.status !== "pending_approval") return null;
@@ -159,6 +175,12 @@ export class InMemoryApprovalRepository implements ApprovalRepository {
       rejectionReason: input.reason,
     };
     this.approvals.set(updated.id, updated);
+    try {
+      await notify?.(updated);
+    } catch (error) {
+      this.approvals.set(current.id, current);
+      throw error;
+    }
     recordMemoryApprovalAudit({
       action: updated.status === "approved" ? "approval.approved" : "approval.rejected",
       tenantId: updated.tenantId,

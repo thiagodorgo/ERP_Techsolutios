@@ -48,6 +48,7 @@ import type {
   ProcessesPagination,
   ProcessListItem,
   InspectionCorrectionResult,
+  InspectionAssessmentFields,
   InspectionLaudo,
   InspectionVersionItem,
   InspectionVersionsData,
@@ -1042,7 +1043,9 @@ function adaptDetail(input: unknown): ProcessDetail | null {
       .filter((restriction): restriction is LegalRestriction => restriction !== null),
     operationalProfile: adaptOperationalProfile(readRecord(item.operationalProfile) ?? readRecord(item.operational_profile)),
     regimeEntryCompositionRequired: readBoolean(item, ["regimeEntryCompositionRequired"]) === true, // M03-03e-b F-4
+    canConfirmReceptionDocuments: readBoolean(item, ["canConfirmReceptionDocuments"]) === true,
     canRegisterReceptionPending: readBoolean(item, ["canRegisterReceptionPending"]) === true,
+    canReceiveVehicle: readBoolean(item, ["canReceiveVehicle"]) === true,
   };
 }
 
@@ -1165,13 +1168,7 @@ function adaptInspection(item: Record<string, unknown>): InspectionData | null {
     internalObjects: readString(item, ["internalObjects", "internal_objects"]) ?? null,
     missingEquipment: readString(item, ["missingEquipment", "missing_equipment"]) ?? null,
     odometerKm: readString(item, ["odometerKm", "odometer_km"]) ?? null,
-    // B-LEG-M02-13b — Ficha de Avaliação: o texto fica byte a byte como o servidor devolveu (valor antigo fora da lista).
-    doorCount: readNumber(item, ["doorCount", "door_count"]) ?? null,
-    manufactureYear: readNumber(item, ["manufactureYear", "manufacture_year"]) ?? null,
-    plateCondition: typeof item.plateCondition === "string" && item.plateCondition !== "" ? item.plateCondition : null,
-    fuelType: typeof item.fuelType === "string" && item.fuelType !== "" ? item.fuelType : null,
-    fuelQuantity: readString(item, ["fuelQuantity", "fuel_quantity"]) ?? null,
-    hasKey: readBoolean(item, ["hasKey", "has_key"]) ?? null,
+    ...adaptInspectionAssessment(item),
     observations: readString(item, ["observations"]) ?? null,
     signerName: readString(item, ["signerName", "signer_name"]) ?? null,
     signatureStatus,
@@ -1189,8 +1186,10 @@ function adaptPhoto(input: unknown): InspectionPhotoItem | null {
   if (!id || !fileUrl) return null;
   const stage = readString(item, ["stage"]);
   const position = readString(item, ["position"]);
+  const presentationId = readString(item, ["presentationId", "presentation_id"]);
   return {
     id,
+    ...(presentationId ? { presentationId } : {}),
     stage: coercePhotoStage(stage),
     position: position ?? null,
     set: position ?? stage ?? readString(item, ["set"]) ?? "GERAL",
@@ -1414,6 +1413,7 @@ function adaptChecklistRun(input: unknown): ChecklistRunSummaryItem | null {
   const templateId = readString(record, ["templateId", "template_id"]);
   const startedAt = readString(record, ["startedAt", "started_at"]);
   if (!id || !templateId || !startedAt) return null;
+  const readings = readRecord(record["collectionInstruments"]);
   const rawStatus = readString(record, ["status"]);
   const status = (CHECKLIST_RUN_STATUSES as readonly string[]).includes(rawStatus ?? "")
     ? (rawStatus as ChecklistRunStatus)
@@ -1433,6 +1433,12 @@ function adaptChecklistRun(input: unknown): ChecklistRunSummaryItem | null {
     supersededByRunId: readVersionRef(record, ["supersededByRunId", "superseded_by_run_id"]),
     currentRunId: readVersionRef(record, ["currentRunId", "current_run_id"]),
     historical: record["historical"] === true,
+    ...(readings ? {
+      collectionInstruments: {
+        odometerKm: typeof readings.odometerKm === "number" ? readings.odometerKm : null,
+        fuelLevel: typeof readings.fuelLevel === "string" ? readings.fuelLevel : null,
+      },
+    } : {}),
     collectionJustification: adaptCollectionJustification(record["collectionJustification"]),
   };
 }
@@ -1478,6 +1484,35 @@ export function adaptYardChecklistComparison(response: unknown): YardChecklistCo
       return { componentKey, label, entryValue: item.entryValue, exitValue: item.exitValue };
     }),
   };
+}
+
+export type YardExitInspectionAction =
+  | { readonly kind: "hidden" | "start" | "empty" | "invalid" }
+  | { readonly kind: "summary"; readonly status: ChecklistRunStatus }
+  | { readonly kind: "open"; readonly runId: string; readonly status: ChecklistRunStatus };
+
+export function yardExitInspectionAction(
+  processId: string,
+  runs: readonly ChecklistRunSummaryItem[],
+  permissions: readonly string[],
+): YardExitInspectionAction {
+  if (!permissions.includes("impound:read") || !permissions.includes("checklist_runs:read")) {
+    return { kind: "hidden" };
+  }
+
+  const exitRuns = runs.filter((run) => run.role === "custody_exit" && !run.historical);
+  const current = exitRuns.filter((run) => run.supersededByRunId === null && run.currentRunId === null);
+  if (exitRuns.some((run) => run.relatedEntityType !== "impound_process" || run.relatedEntityId !== processId) ||
+      (exitRuns.length > 0 && current.length !== 1)) {
+    return { kind: "invalid" };
+  }
+
+  const canOpenRuntime = permissions.includes("impound:yard_exit_checklist_execute");
+  const run = current[0];
+  if (run) {
+    return canOpenRuntime ? { kind: "open", runId: run.id, status: run.status } : { kind: "summary", status: run.status };
+  }
+  return { kind: canOpenRuntime ? "start" : "empty" };
 }
 
 export function selectCurrentYardExitRun(response: unknown, processId: string): ChecklistRunSummaryItem | null {
@@ -1533,10 +1568,23 @@ function requireVersionString(record: Record<string, unknown>, keys: readonly st
   return value;
 }
 
+function adaptInspectionAssessment(record: Record<string, unknown>): InspectionAssessmentFields {
+  return {
+    doorCount: readNumber(record, ["doorCount", "door_count"]) ?? null,
+    manufactureYear: readNumber(record, ["manufactureYear", "manufacture_year"]) ?? null,
+    // Campos antigos fora da lista conservam o texto original.
+    plateCondition: typeof record.plateCondition === "string" && record.plateCondition !== "" ? record.plateCondition : null,
+    fuelType: typeof record.fuelType === "string" && record.fuelType !== "" ? record.fuelType : null,
+    fuelQuantity: readString(record, ["fuelQuantity", "fuel_quantity"]) ?? null,
+    hasKey: readBoolean(record, ["hasKey", "has_key"]) ?? null,
+  };
+}
+
 function adaptInspectionLaudo(input: unknown): InspectionLaudo {
   const record = readRecord(input);
   if (!record) throw new InspectionVersionContractError("laudo da versão ausente");
   return {
+    ...adaptInspectionAssessment(record),
     inspectedAt: requireVersionString(record, ["inspectedAt", "inspected_at"]),
     agentName: readString(record, ["agentName", "agent_name"]) ?? null,
     bodyworkState: readString(record, ["bodyworkState", "bodywork_state"]) ?? null,

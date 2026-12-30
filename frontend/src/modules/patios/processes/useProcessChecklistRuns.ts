@@ -27,6 +27,7 @@ export function useProcessChecklistRuns(processId: string | undefined, enabled =
   const [loaded, setLoaded] = useState(false);
   const readingKey = `${activeContext?.tenantId ?? ""}/${activeContext?.branchId ?? ""}/${processId ?? ""}`;
   const [readFor, setReadFor] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
   // B-LEG-M02-10 fatia 10d — hora da última leitura boa: com erro em segundo plano e lista na tela, a faixa de dados
   // desatualizados diz desde quando (§7) e as ações de correção ficam travadas até atualizar.
   const [loadedAt, setLoadedAt] = useState<string | null>(null);
@@ -52,6 +53,7 @@ export function useProcessChecklistRuns(processId: string | undefined, enabled =
       try {
         const next = await listProcessChecklistRuns(context, processId);
         setRuns(next);
+        setNotFound(false);
         setReadFor(readingKey);
         setDenied(false);
         setLoadedAt(new Date().toISOString());
@@ -61,6 +63,7 @@ export function useProcessChecklistRuns(processId: string | undefined, enabled =
         } else if (err instanceof ApiError && err.status === 404) {
           // processo inexistente/desatualizado → lista vazia honesta (o painel mostra o EmptyState de vínculo)
           setRuns([]);
+          setNotFound(true);
           setReadFor(readingKey);
         } else if (err instanceof ChecklistRunContractError) {
           // B-SAN3-11 ciclo 3 (C2c2-F2) — resposta RECUSADA pelo contrato não é dado confiável: as linhas anteriores não podem
@@ -85,7 +88,11 @@ export function useProcessChecklistRuns(processId: string | undefined, enabled =
 
   useAutoRefresh(reload, { enabled: active });
 
-  return { runs, loading, error, denied: denied || !canRead, loaded, read: readFor === readingKey && !loading && !error, loadedAt, reload };
+  return {
+    runs, loading, error, denied: denied || !canRead, loaded, loadedAt, reload,
+    read: readFor === readingKey && !loading && !error,
+    notFound: readFor === readingKey && notFound,
+  };
 }
 
 // B-LEG-M02-10 fatia 10d — versões da vistoria de recepção (GET /impound-processes/:id/inspection/versions, `impound:read`,

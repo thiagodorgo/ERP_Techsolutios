@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
-import { RlsPrismaFinancialStatementReader } from "../src/modules/financial-entries/financial-entry-prisma.repository.js";
+import { RlsPrismaAccountReader, RlsPrismaFinancialEntryRepository, RlsPrismaFinancialStatementReader, RlsPrismaFinancialYardAccess } from "../src/modules/financial-entries/financial-entry-prisma.repository.js";
 
 import {
   createMemoryFinancialAccountService,
@@ -296,6 +296,18 @@ test("T5 — totais do recorte == aggregate(group_by=none) para from/to e direct
   assert.equal(all.total, 3);
 });
 
+test("T5-centavos — o agregado e o saldo somam em centavos: muitos valores altos não perdem um centavo", async () => {
+  const { entries, accounts } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  for (let index = 0; index < 248; index += 1) {
+    await entries.create(ctx, { account_id: account.id, direction: "in", amount: 9_999_999_999.99, payment_method: "pix", occurred_at: "2026-06-01" });
+  }
+  const [total] = (await entries.aggregate(ctx, { group_by: "none", from: "2026-06-01", to: "2026-06-30" })).items;
+  assert.deepEqual([total!.count, total!.inflow, total!.net], [248, 2_479_999_999_997.52, 2_479_999_999_997.52]);
+  assert.equal((await entries.balance(ctx, account.id)).balance, 2_479_999_999_997.52);
+});
+
 // ---------------------------------------------------------------- T5b — payment_method/category
 
 test("T5b — recorte por payment_method e categoria confere com a soma direta (sem float)", async () => {
@@ -375,4 +387,75 @@ test("07d impressão aceita 2.000 lançamentos e recusa 2.001 sem afetar a consu
   const page = await entries.statement(ctx, account.id, { limit: 1 });
   assert.equal(page.total, 2_001);
   assert.equal(page.items.length, 1);
+});
+
+test("P-1209-CORRIDA-LEITURA: saldo e extrato leem conta, alcance e valores na mesma transação de cada resposta", async () => {
+  const ctx = actor();
+  const accountId = randomUUID();
+  const tx = {
+    async $executeRaw() { return 1; },
+    userAccessScope: {
+      async findMany() {
+        return [{ id: randomUUID(), tenant_id: ctx.tenantId, user_id: ctx.userId, scope_type: "ORGANIZATION" }];
+      },
+    },
+    financialAccount: {
+      async findFirst() {
+        return { id: accountId, name: "Conta da transação", currency: "BRL", is_active: true, opening_balance: 125.75 };
+      },
+      async findMany() { return [{ id: accountId }]; },
+    },
+    financialEntry: {
+      async groupBy() { return [{ direction: "in", _sum: { amount: 5 } }]; },
+    },
+    async $queryRaw(sql: TemplateStringsArray) {
+      const query = sql.join("");
+      if (query.includes("OFFSET")) return [];
+      if (query.includes("COUNT(*)")) return [{ count: 1, inflow: "500", outflow: "0" }];
+      if (query.includes("AS saldo_cents")) return [{ saldo_cents: "500" }];
+      throw new Error("Consulta inesperada no extrato");
+    },
+  };
+  const levels: (string | undefined)[] = [];
+  const prisma = {
+    async $transaction<T>(work: (transaction: typeof tx) => Promise<T>, options?: { isolationLevel: string }) {
+      levels.push(options?.isolationLevel);
+      return work(tx);
+    },
+  } as unknown as PrismaClient;
+  const service = new FinancialEntryService(
+    new RlsPrismaFinancialEntryRepository(prisma), getMemoryFinancialPeriodCloseRepositoryForTests(),
+    new RlsPrismaAccountReader(prisma), async () => createMemoryFinancialTitleService(), undefined, undefined,
+    { statementReader: new RlsPrismaFinancialStatementReader(prisma), yardAccess: new RlsPrismaFinancialYardAccess(prisma) },
+  );
+
+  const balance = await service.balance(ctx, accountId);
+  assert.equal(balance.balance, 130.75);
+  const statement = await service.statement(ctx, accountId, { limit: 1, offset: 1 });
+  assert.equal(statement.accountBalanceCents, 13_075);
+  assert.deepEqual(levels, ["RepeatableRead", "RepeatableRead"]);
+});
+
+test("P-EXTRATO-RETRATO: mudar o recorte entre páginas exige recomeçar na primeira", async () => {
+  const { entries, accounts } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  const post = (occurred_at: string) => entries.create(ctx, {
+    account_id: account.id, direction: "in", amount: 20, payment_method: "pix", occurred_at,
+  });
+  await post("2026-05-02");
+  const second = await post("2026-05-03");
+
+  const firstPage = await entries.statement(ctx, account.id, { limit: 1 });
+  const nextPage = await entries.statement(ctx, account.id, { limit: 1, offset: 1, snapshot: firstPage.snapshot });
+  assert.equal(nextPage.items[0]?.entry.id, second.id);
+
+  await post("2026-05-01");
+  await assert.rejects(
+    entries.statement(ctx, account.id, { limit: 1, offset: 1, snapshot: firstPage.snapshot }),
+    (error: unknown) => error instanceof FinancialEntryError && error.statusCode === 409 && error.reason === "statement_snapshot_changed",
+  );
+  const freshPage = await entries.statement(ctx, account.id, { limit: 1 });
+  assert.notEqual(freshPage.snapshot, firstPage.snapshot);
+  assert.equal(freshPage.total, 3);
 });

@@ -793,8 +793,8 @@ test("caixa: dinheiro na quitacao so com o caixa do patio aberto", opcoes(120_00
     INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)
     VALUES (${c.tenantId}::uuid, 'Perfil do balcão', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS') RETURNING id`;
   const [process] = await h.admin.$queryRaw<Array<{ id: string }>>`
-    INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
-    VALUES (${c.tenantId}::uuid, ${profile!.id}::uuid, ${c.yardId}::uuid, 'Autoridade', true, 'Aguardando vistoria', 'ACTIVE_CUSTODY', ${new Date(Date.now() - 3_600_000)}, 1, ${"a".repeat(64)})
+    INSERT INTO impound_processes (owner_name, vehicle_plate, vehicle_model, vehicle_color, tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
+    VALUES ('Pessoa proprietária', 'ABC1D23', 'Modelo sintético', 'Prata', ${c.tenantId}::uuid, ${profile!.id}::uuid, ${c.yardId}::uuid, 'Autoridade', true, 'Aguardando vistoria', 'ACTIVE_CUSTODY', ${new Date(Date.now() - 3_600_000)}, 1, ${"a".repeat(64)})
     RETURNING id`;
   const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
   const lancador = {

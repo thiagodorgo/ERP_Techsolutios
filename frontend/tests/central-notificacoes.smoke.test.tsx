@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -104,7 +103,7 @@ test("render: cabeçalho + colunas da lista densa com rótulos PT-BR (Origem/Sit
   assert.match(html, /1 hora antes/);
 });
 
-test("filtros: situação (Todas/Pendentes/Disparadas/Canceladas) + período De/Até + Cadastrar à direita", () => {
+test("filtros: situação na lista, período fechado no primeiro render e Cadastrar à direita", () => {
   const html = renderView();
 
   assert.match(html, /Situação/);
@@ -112,10 +111,8 @@ test("filtros: situação (Todas/Pendentes/Disparadas/Canceladas) + período De/
   assert.match(html, /Pendentes/);
   assert.match(html, /Disparadas/);
   assert.match(html, /Canceladas/);
-  // Período com Input type=date (De/Até).
-  assert.match(html, />De</);
-  assert.match(html, />Até</);
-  assert.match(html, /type="date"/);
+  assert.match(html, /aria-expanded="false"[^>]*>.*Filtrar/);
+  assert.doesNotMatch(html, /type="date"/);
   // Ação primária à direita (§11.4).
   assert.match(html, /Cadastrar notificação/);
 });
@@ -329,8 +326,7 @@ test("sidebar: 'Central de Notificações' visível para admin; ausente do menu 
   );
 });
 
-test("Central: a situação na linha é o selo pequeno das listas, não o selo grande", () => {
-  const source = readFileSync(new URL("../src/modules/notifications/pages/CentralNotificacoesPage.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(source, /<Badge\b/);
-  assert.match(source, /<StatusPill sm /);
+test("T-CENTRAL-PERM-CANCELAR: sem gestão a central não oferece excluir", () => {
+  const html = renderView({ items: [PENDING_MINE], initialExpandedId: PENDING_MINE.id, canCreate: false });
+  assert.doesNotMatch(html, /Excluir notificação/, "leitura não autoriza excluir agendamento");
 });

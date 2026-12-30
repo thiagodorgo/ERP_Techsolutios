@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { resetChequeRuntimeForTests } from "../src/modules/cheques/index.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import {
   createMemoryFinancialAccountService,
@@ -82,12 +83,16 @@ async function call(
   payload?: unknown,
   userId?: string,
 ) {
+  const actorId = userId ?? randomUUID();
+  await getMemoryUserAccessScopeStoreForTests().replace({
+    tenantId: tenant.id, userId: actorId, actorUserId: actorId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+  });
   const response = await fetch(`${api.baseUrl}${path}`, {
     method,
     headers: {
       "content-type": "application/json",
       "x-tenant-id": tenant.id,
-      "x-user-id": userId ?? randomUUID(),
+      "x-user-id": actorId,
       "x-role": role,
     },
     body: payload === undefined ? undefined : JSON.stringify(payload),

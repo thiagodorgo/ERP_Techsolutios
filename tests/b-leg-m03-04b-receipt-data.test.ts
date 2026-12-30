@@ -61,7 +61,7 @@ async function openProcess(tenantId: string, extras: { driverName?: string; remo
   const impound = getMemoryImpoundRepositoryForTests();
   const occurredAt = new Date(Date.now() - 3_600_000);
   const profileId = randomUUID();
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId,
     serviceOrderId: randomUUID(),
     profileId,
@@ -307,7 +307,7 @@ test("T-03: pagador é o snapshot PAYER; sem PAYER, o OWNER; nome e documento nu
   await service.createManual(who, nobody, { kind: "ADDITIONAL", quantity: "1", unit_amount: "10.00" });
   const fallbackReceipt = await settleTotal(who, nobody, accountId, "10.00");
   assert.ok(fallbackReceipt.version === 2);
-  assert.deepEqual(fallbackReceipt.payer, { role: null, name: "Condutor da remoção", documentType: null, document: null },
+  assert.deepEqual(fallbackReceipt.payer, { role: null, name: "Pessoa proprietária", documentType: null, document: null },
     "sem papel: o nome congelado no processo e NENHUM documento");
 });
 

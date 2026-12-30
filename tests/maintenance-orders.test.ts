@@ -92,6 +92,32 @@ test("[R2.1] service.update percorre agendada -> em_execucao -> concluida com cu
   assert.equal(completed.cost, 500);
 });
 
+test("Porta do RDV registra serviço já realizado e recusa lançamento manual", async () => {
+  const service = buildService();
+  const sourceId = randomUUID();
+  const spentAt = new Date("2026-12-28T18:00:00.000Z");
+  const order = await service.createFromExpenseReport(actor, {
+    itemId: sourceId, vehicleId: VEHICLE_V, description: "Conserto de pneu", spentAt, amount: 125.25, odometer: 58421,
+  });
+  assert.equal(order.expenseItemId, sourceId);
+  assert.equal(order.status, "concluida");
+  assert.equal(order.type, "corretiva");
+  assert.equal(order.workshopStatus, "done");
+  assert.equal(order.completedAt, spentAt);
+  assert.equal(order.supplier, "Oficina não informada");
+  await assert.rejects(() => service.assertManualPayableAlreadyLinked(actor, order.id), {
+    statusCode: 409, reason: "expense_report_already_paid",
+  });
+});
+
+test("Frota recusa custo com fração de centavo na ordem do RDV", async () => {
+  const service = buildService();
+  await assert.rejects(() => service.createFromExpenseReport(actor, {
+    itemId: randomUUID(), vehicleId: VEHICLE_V, description: "Reparo",
+    spentAt: new Date("2026-12-28T18:00:00.000Z"), amount: 12.345,
+  }), { statusCode: 400, reason: "fractional_cent", message: /centavos inteiros/ });
+});
+
 test("[conclusao] service.update para concluida sem custo/data rejeita com 422", async () => {
   const service = buildService();
   const created = await service.create(actor, { budget_due_date: "2027-02-20", supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Sem custo." });

@@ -80,6 +80,7 @@ export function toExpenseItemDto(item: ExpenseItem) {
     fuelLiters: item.fuelLiters ?? null,
     odometerKm: item.odometerKm ?? null,
     damageDescription: item.damageDescription ?? null,
+    ...(item.categoryKey === "maintenance" ? { maintenanceDescription: item.maintenanceDescription ?? null } : {}),
     fleetEffect: publicExpenseEffectDto,
     createdAt: item.createdAt.toISOString(),
     updatedAt: item.updatedAt.toISOString(),

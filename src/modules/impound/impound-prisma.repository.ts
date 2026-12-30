@@ -17,8 +17,10 @@ import { RECEPTION_DOCUMENT_TYPES } from "./reception-documents.rules.js";
 import { endOfBusinessDay } from "../../config/business-time.js";
 import type { ActiveAuctionLot } from "./impound.types.js";
 import { releaseQueueTotals } from "./impound.release-queue-totals.js";
+import { compareReleaseQueueOwners, matchesReleaseQueueSearch, releaseQueueOwnerName } from "./impound.release-queue-selection.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
-import { canAccessRequiredYard, resolveActorAccessScope, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import { canAccessRequiredYard, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import { enqueueAuctionLotRestrictionNotice } from "../auction/auction-lot-restriction-outbox.js";
 import { nextM01CalendarDay } from "../legacy-import/contracts/m01-load-contract.js";
@@ -617,14 +619,24 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       conditions.push({ legal_restrictions: { some: { ...activeRestriction, type: input.restrictionType } } });
     }
     const where: Prisma.ImpoundProcessWhereInput = { AND: conditions };
+    const selection = input.releaseQueueSearch || input.releaseOwnerOrder
+      ? await this.selectReleaseQueuePage(input, where, activeRestriction)
+      : undefined;
     const [items, summary] = await Promise.all([
-      this.client.impoundProcess.findMany({ where, orderBy: buildOrderBy(input), take: input.limit, skip: input.offset, include: { financial_institution: { select: { id: true, name: true } }, service_order: { select: { status: true, completed_at: true, completed_by: true } } } }),
-      input.includeQueueTotals
+      this.client.impoundProcess.findMany({
+        where: selection ? { AND: [where, { id: { in: selection.ids } }] } : where,
+        orderBy: buildOrderBy(input),
+        take: input.limit,
+        skip: selection ? 0 : input.offset,
+        include: { financial_institution: { select: { id: true, name: true } }, service_order: { select: { status: true, completed_at: true, completed_by: true } } },
+      }),
+      selection ? selection.summary : input.includeQueueTotals
         ? this.aggregateReleaseQueue(where, withRestriction)
         : this.client.impoundProcess.count({ where }).then((total) => ({ total })),
     ]);
     const page = { ...summary, limit: input.limit, offset: input.offset };
-    const processes = items.map(mapProcess);
+    const positions = selection ? new Map(selection.ids.map((id, index) => [id, index])) : null;
+    const processes = (positions ? items.sort((a, b) => positions.get(a.id)! - positions.get(b.id)!) : items).map(mapProcess);
     if (!input.includeListColumns || processes.length === 0) {
       return { items: processes, ...page };
     }
@@ -653,6 +665,69 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       };
     });
     return { items: rows, ...page };
+  }
+
+  private async selectReleaseQueuePage(
+    input: ListImpoundProcessInput,
+    where: Prisma.ImpoundProcessWhereInput,
+    activeRestriction: Prisma.ProcessLegalRestrictionWhereInput,
+  ) {
+    // A busca inclui o nome já mascarado para o papel e pode atravessar campos adjacentes.
+    // Varre apenas as colunas da seleção autorizada e enriquece os dossiês somente na página pedida.
+    const batchSize = 250;
+    const search = input.releaseQueueSearch;
+    const ownerOrder = input.releaseOwnerOrder;
+    const ids: string[] = [];
+    const orderedOwners: { id: string; name: string }[] = [];
+    const groups = new Map<string, { status: string; yardId: string | null; originAuthority: string; count: number }>();
+    const restricted = new Map<string, number>();
+    let cursor: string | undefined;
+    let total = 0;
+    for (;;) {
+      const rows: {
+        id: string; status: string; yard_id: string | null; origin_authority: string; owner_name: string | null;
+        vehicle_plate: string | null; vehicle_brand: string | null; vehicle_model: string | null; vehicle_color: string | null;
+        removal_document_number: string | null; legal_restrictions?: { id: string }[];
+      }[] = await this.client.impoundProcess.findMany({
+        where,
+        orderBy: buildOrderBy(input),
+        take: batchSize,
+        ...(cursor === undefined ? {} : { cursor: { id: cursor }, skip: 1 }),
+        select: {
+          id: true, status: true, yard_id: true, origin_authority: true, owner_name: true,
+          vehicle_plate: true, vehicle_brand: true, vehicle_model: true, vehicle_color: true,
+          removal_document_number: true,
+          ...(input.includeQueueTotals ? { legal_restrictions: { where: activeRestriction, take: 1, select: { id: true } } } : {}),
+        },
+      });
+      for (const row of rows) {
+        if (search && !matchesReleaseQueueSearch({
+          vehiclePlate: row.vehicle_plate, vehicleBrand: row.vehicle_brand, vehicleModel: row.vehicle_model,
+          vehicleColor: row.vehicle_color, ownerName: row.owner_name, removalDocumentNumber: row.removal_document_number,
+          originAuthority: row.origin_authority,
+        }, search.term, search.personalDataRead)) continue;
+        if (ownerOrder) {
+          orderedOwners.push({ id: row.id, name: releaseQueueOwnerName(row.owner_name, ownerOrder.personalDataRead) });
+        } else if (total >= input.offset && ids.length < input.limit) {
+          ids.push(row.id);
+        }
+        total += 1;
+        if (input.includeQueueTotals) {
+          const key = JSON.stringify([row.status, row.yard_id, row.origin_authority]);
+          const group = groups.get(key) ?? { status: row.status, yardId: row.yard_id, originAuthority: row.origin_authority, count: 0 };
+          group.count += 1;
+          groups.set(key, group);
+          if (row.legal_restrictions?.length) restricted.set(row.status, (restricted.get(row.status) ?? 0) + 1);
+        }
+      }
+      if (rows.length < batchSize) break;
+      cursor = rows.at(-1)!.id;
+    }
+    if (ownerOrder) {
+      orderedOwners.sort((a, b) => compareReleaseQueueOwners(a.name, b.name, ownerOrder.descending) || a.id.localeCompare(b.id));
+      ids.push(...orderedOwners.slice(input.offset, input.offset + input.limit).map(({ id }) => id));
+    }
+    return { ids, summary: { total, ...(input.includeQueueTotals ? { queueTotals: releaseQueueTotals([...groups.values()], restricted) } : {}) } };
   }
 
   private async aggregateReleaseQueue(
@@ -1072,6 +1147,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       FROM attachments
       WHERE tenant_id = ${input.tenantId}::uuid AND entity_id = ${input.processId}::uuid
         AND entity_type = ${CUSTODY_DOCUMENT_ENTITY_TYPE} AND status = 'stored' AND deleted_at IS NULL
+        AND purge_requested_at IS NULL
         AND metadata->>'documentType' IN (${Prisma.join(RECEPTION_DOCUMENT_TYPES)})
     `;
     return rows.map(({ type }) => type);
@@ -1432,10 +1508,10 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     `;
     const order = orders[0];
     if (!order) throw serviceOrderLinkNotFound();
-    const scope = await resolveActorAccessScope(
-      { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(this.client as Prisma.TransactionClient, userId, tenantId) },
-      { tenantId: input.tenantId, userId: input.actorId },
-    );
+    const scope = await readEffectiveReachInTx(this.client as Prisma.TransactionClient, {
+      tenantId: input.tenantId,
+      userId: input.actorId,
+    });
     if (!canAccessRequiredYard(scope, locked.yard_id) || !canAccessRequiredYard(scope, order.yard_id)) throw serviceOrderLinkNotFound();
     if (order.yard_id && order.yard_id !== locked.yard_id) throw serviceOrderLinkConflict("yard_mismatch");
     const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: input.tenantId, id: input.processId } });
@@ -1470,10 +1546,10 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       select: { id: true, yard_id: true, profile_id: true, status: true, service_order_id: true },
     });
     if (!process) throw serviceOrderLinkNotFound();
-    const scope = await resolveActorAccessScope(
-      { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(this.client as Prisma.TransactionClient, userId, tenantId) },
-      { tenantId: input.tenantId, userId: input.actorId },
-    );
+    const scope = await readEffectiveReachInTx(this.client as Prisma.TransactionClient, {
+      tenantId: input.tenantId,
+      userId: input.actorId,
+    });
     // O mesmo recorte do PUT: processo fora do alcance do ator é recurso inexistente.
     if (!canAccessRequiredYard(scope, process.yard_id)) throw serviceOrderLinkNotFound();
     // Processo já vinculado: o PUT só aceitaria replay da mesma OS; não há opção de vínculo novo.
@@ -2119,7 +2195,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       photosByInspection.set(row.entity_id, list);
     }
     const documentRows = await this.client.attachment.findMany({
-      where: { tenant_id: tenantId, entity_type: "custody_document", entity_id: { in: processIds }, status: "stored", deleted_at: null },
+      where: { tenant_id: tenantId, entity_type: "custody_document", entity_id: { in: processIds }, status: "stored", deleted_at: null, purge_requested_at: null },
       select: { entity_id: true, metadata: true },
     });
     const withRemovalDocument = new Set(
@@ -3126,26 +3202,24 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   }
 
   private async readOpenDebtTx(input: { readonly tenantId: string; readonly processId: string }): Promise<ExitDebt> {
-    const [{ publicDueCents }, { isLegacyPaidInFull, readLegacyBilledPeriodTx }] = await Promise.all([
-      import("../charging/charge.service.js"),
-      import("../release/release-legacy-billed-period.js"),
-    ]);
+    const { isLegacyPaidInFull, readLegacyBilledPeriodTx } = await import("../release/release-legacy-billed-period.js");
     const rows = await this.client.processCharge.findMany({
       where: { tenant_id: input.tenantId, process_id: input.processId },
-      select: { id: true, kind: true, total_amount: true, settled_at: true, client_action_id: true, adjustment_of_charge_id: true },
+      select: { id: true, kind: true, total_amount: true, currency: true, settled_at: true, client_action_id: true, adjustment_of_charge_id: true },
     });
     // Só os campos que a conta do extrato lê.
     const lines = rows.map((row) => ({
       id: row.id,
       kind: row.kind,
       totalAmount: row.total_amount.toFixed(2),
+      currency: row.currency,
       settledAt: row.settled_at ?? undefined,
       clientActionId: row.client_action_id ?? undefined,
       adjustmentOfChargeId: row.adjustment_of_charge_id ?? undefined,
     })) as unknown as readonly ProcessCharge[];
     const legacy = await readLegacyBilledPeriodTx(this.client as Prisma.TransactionClient, input.tenantId, input.processId);
     const dailyCount = lines.filter((line) => line.kind === "DAILY").length;
-    return summarizeExitDebt(lines, publicDueCents(lines), isLegacyPaidInFull(legacy, dailyCount));
+    return summarizeExitDebt(lines, isLegacyPaidInFull(legacy, dailyCount));
   }
 
   // Saldo e retrato da saída judicial, lidos DEPOIS da trava do processo (quem lança cobrança trava o mesmo processo).
@@ -3874,7 +3948,7 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
         ...(input.personGap !== undefined ? { party_roles: personGapWhere(input.personGap) } : {}),
         ...(input.delivered === true ? { service_order: { is: { status: "completed" } } } : {}),
         ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),
-        ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
+        ...(input.unassignedYard ? { yard_id: null } : input.yardId !== undefined ? { yard_id: input.yardId } : {}),
         ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
         ...(input.branchId !== undefined ? { branch_id: input.branchId } : {}),
         ...(input.uopId !== undefined ? { uop_id: input.uopId } : {}),
@@ -3885,7 +3959,8 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
         ...(input.financed === true ? { financial_institution_id: { not: null } } : {}),
         ...(input.financed === false ? { financial_institution_id: null } : {}),
         ...(input.plate !== undefined ? { vehicle_plate: input.plate } : {}),
-        ...(input.authority !== undefined ? { origin_authority: { contains: input.authority, mode: "insensitive" } } : {}),
+        ...(input.exactAuthority !== undefined ? { origin_authority: input.exactAuthority }
+          : input.authority !== undefined ? { origin_authority: { contains: input.authority, mode: "insensitive" } } : {}),
         ...(periodWhere ?? {}),
       },
       ...(scopeWhere ? [scopeWhere] : []),

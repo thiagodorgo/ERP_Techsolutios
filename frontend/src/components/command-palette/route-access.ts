@@ -7,6 +7,7 @@ import {
   canReactivateLegacyAccounts,
   EXIT_QUEUE_ACCESS,
 } from "../../layouts/appSidebarNav";
+import { navigationScreenAllows } from "../../modules/navigation/navigation-screen.access";
 import { platformAccessAllows, type PlatformAccess } from "../../navigation/platformNavigation";
 import { canAccessGovernedMenuPath, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../../modules/navigation/report-navigation.access";
 
@@ -33,7 +34,7 @@ const exitQueue = (queue: keyof typeof EXIT_QUEUE_ACCESS): Rule =>
   withSession((session) =>
     canAccessExitQueue(session.permissions, session.backendRoles, EXIT_QUEUE_ACCESS[queue].permissions, EXIT_QUEUE_ACCESS[queue].screenPermission),
   );
-const audit: Rule = guard(["audit:read", "audit.read", "audit:view"]);
+const audit: Rule = one("audit.read");
 const money: Rule = guard(["reports:read"], ["reports:money:read"]);
 const telemetry: Rule = one("telemetry:read");
 
@@ -71,14 +72,16 @@ const ERP_RULES: Readonly<Record<string, Rule>> = {
   "/relatorios/entradas-saidas": guard(["reports:read", "reports:yard_in_out"], ["screen:reports.processMovements"]),
   "/relatorios/remocoes": governed("/relatorios/remocoes",
     withSession((session) => canAccessProcessReport(session.permissions, "removals"))),
+  "/relatorios/margem-veiculos": withSession(() => true),
   "/relatorios/financeiro": governed("/relatorios/financeiro", money),
   "/relatorios/autoridade-mensal": governed("/relatorios/autoridade-mensal", money),
   "/patios/painel": one("impound:read"),
   "/patios/patios": one("yard:read"),
-  "/patios/pedidos": one("authority_removals:read"),
+  "/patios/pedidos": screen("authority_removals:read", "screen:patios.authorityRemovals"),
   "/patios/processos": one("impound:read"),
   "/patios/conferencia-vistorias": one("impound:read"),
   "/patios/liberacoes": one("impound:read"),
+  "/patios/apresentacoes": one("presentation:read"),
   "/patios/caixa": guard(["charging:settle"], ["screen:impound_settlement"], ["screen:patios.cash"]),
   "/patios/outros-destinos": exitQueue("otherDestinations"),
   "/patios/ordens-judiciais": exitQueue("judicialRemovals"),
@@ -107,6 +110,7 @@ const ERP_RULES: Readonly<Record<string, Rule>> = {
   "/controle/usuarios/acessos": audit,
   "/controle/usuarios/sessoes": one("sessions:read"),
   "/audit": audit,
+  "/legacy-import/holds": (access) => access.can("legacy_import:read") && access.can("legacy_import:read_holds"),
   "/telemetria/quilometragem": telemetry,
   "/telemetria/acessos": telemetry,
   "/telemetria/recusas": telemetry,
@@ -148,6 +152,7 @@ export function platformDestinations(
 }
 
 export function canOpenDestination(path: string, access: DestinationAccess): boolean {
+  if (access.session && !navigationScreenAllows(access.session.menu, path)) return false;
   const [route = "", query] = path.split("?", 2);
   if (route === "/legacy-import/holds" && new URLSearchParams(query).get("vista") === "contas") {
     return access.session !== undefined &&

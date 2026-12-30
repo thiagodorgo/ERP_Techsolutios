@@ -91,9 +91,12 @@ test("users page renderiza cabeçalho, KPIs reais, ação de criar e estado vazi
   const html = await renderUsers(["users.read", "users.manage", "audit.read"]);
 
   assert.match(html, /Usuários/);
-  assert.match(html, /Novo usuário/);
-  // B-LEG-M11-06 (V1/V6) — os 5 indicadores da opção A aprovada; "Usuários cadastrados" (conta também os inativos).
-  assert.match(html, /Usuários cadastrados/);
+  assert.doesNotMatch(html, /Novo usuário/, "aguarda os perfis atribuíveis antes de oferecer a criação");
+  // O desenho único é o analítico: os 5 indicadores de acesso, com a lista logo abaixo.
+  assert.match(html, /Acessaram hoje/);
+  assert.match(html, /Ativos nos últimos 7 dias/);
+  assert.match(html, /Sem acesso há 30\+ dias/);
+  assert.match(html, /Sessões abertas agora/);
   assert.doesNotMatch(html, /Usuários com acesso/);
   assert.match(html, /Ativos/);
   assert.match(html, /Inativos/);
@@ -122,7 +125,7 @@ test("users page esconde 'Novo usuário' sem permissão de gestão", async () =>
   assert.match(html, /seu perfil não vê o histórico de acessos/);
 });
 
-test("B-LEG-M11-06: aparências B e C chegam à tela operacional sem inventar métricas", async () => {
+test("B-LEG-M11-06: o desenho único chega à tela operacional sem inventar métricas", async () => {
   const analytic = await renderUsers(["users.read", "audit.read"], "B");
   assert.match(analytic, /data-aparencia="B"/);
   assert.match(analytic, /VISÃO ANALÍTICA/);
@@ -131,10 +134,10 @@ test("B-LEG-M11-06: aparências B e C chegam à tela operacional sem inventar m�
   assert.match(analytic, /SESSÕES/);
   assert.doesNotMatch(analytic, /Convites pendentes|Entradas por dia/);
 
-  const health = await renderUsers(["users.read"], "C");
-  assert.match(health, /data-aparencia="C"/);
-  assert.match(health, /SAÚDE DO ACESSO/);
-  assert.match(health, /Usuários pelo último acesso/);
-  assert.match(health, /SINAL DE ATENÇÃO/);
-  assert.doesNotMatch(health, /score|pontua[çc][ãa]o|de 100/i);
+  // Quem tinha escolhido A ou C abre o mesmo desenho.
+  for (const old of ["A", "C"] as const) {
+    const html = await renderUsers(["users.read"], old);
+    assert.match(html, /data-aparencia="B"/, old);
+    assert.doesNotMatch(html, /score|pontua[çc][ãa]o|de 100/i);
+  }
 });

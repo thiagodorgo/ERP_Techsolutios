@@ -95,16 +95,16 @@ test("stack de painéis: 348px, top/right 12, bottom 30, gap 8 (tokens verbatim 
   assert.match(stack, /position:\s*absolute/);
 });
 
-// 3 — painel de VIDRO NAVY verbatim: rgba(13,21,38,0.78) + blur 12 + radius 12 + borda 18% + sombra.
-test("painel de vidro navy: bg rgba(13,21,38,0.78), blur(12px), radius 12, borda rgba(148,163,184,0.18)", () => {
+// 3 — painel sobre o mapa: superfície da biblioteca com o desfoque e a geometria do protótipo.
+test("painel de vidro usa superfície, texto, borda e sombra da biblioteca, com desfoque e raio do protótipo", () => {
   const panel = ruleBody(".opmap-panel");
-  assert.match(panel, /background:\s*rgb\(13 21 38 \/ 78%\)/);
+  assert.match(panel, /background:\s*color-mix\(in srgb, var\(--surface-panel\) 96%, transparent\)/);
   assert.match(panel, /backdrop-filter:\s*blur\(12px\)/);
   assert.match(panel, /border-radius:\s*12px/);
-  assert.match(panel, /border:\s*1px solid rgb\(148 163 184 \/ 18%\)/);
-  assert.match(panel, /box-shadow:\s*0 8px 28px rgb\(2 6 23 \/ 45%\)/);
-  // Fallback honesto sem backdrop-filter (navy quase opaco).
-  assert.match(CSS, /@supports not \(\(backdrop-filter: blur\(1px\)\)/);
+  assert.match(panel, /border:\s*1px solid var\(--border-subtle\)/);
+  assert.match(panel, /color:\s*var\(--text-primary\)/);
+  assert.match(panel, /box-shadow:\s*var\(--shadow-overlay\)/);
+  assert.match(CSS, /@supports not \(\(backdrop-filter: blur\(1px\)\)[\s\S]*?\.opmap-panel,[\s\S]*?background:\s*var\(--surface-panel\)/);
 });
 
 // 4 — phead/cnt/pbody com as medidas do protótipo (9px 12px · 12.5px · cnt azul · pbody 8/6).
@@ -113,8 +113,8 @@ test("phead 9px 12px + título 12.5px + cnt azul 99px; pbody padding 8 gap 6 com
   assert.match(phead, /padding:\s*9px 12px/);
   assert.match(ruleBody(".opmap-phead b"), /font-size:\s*12\.5px/);
   const cnt = ruleBody(".opmap-cnt");
-  assert.match(cnt, /background:\s*rgb\(59 130 246 \/ 22%\)/);
-  assert.match(cnt, /color:\s*#93c5fd/);
+  assert.match(cnt, /background:\s*color-mix\(in srgb, var\(--color-status-info\) 22%, transparent\)/);
+  assert.match(cnt, /color:\s*var\(--color-status-info\)/);
   assert.match(cnt, /border-radius:\s*99px/);
   const pbody = ruleBody(".opmap-pbody");
   assert.match(pbody, /padding:\s*8px/);
@@ -161,12 +161,12 @@ test("card .opmap-os: border-left 3px por prioridade, radius 9, seleção box-sh
   const os = ruleBody(".opmap-os");
   assert.match(os, /border-left:\s*3px solid/);
   assert.match(os, /border-radius:\s*9px/);
-  assert.match(os, /background:\s*rgb\(30 41 59 \/ 50%\)/);
-  assert.match(CSS, /\.opmap-os\.p-urgente\s*\{\s*border-left-color:\s*#ef4444/);
-  assert.match(CSS, /\.opmap-os\.p-media\s*\{\s*border-left-color:\s*#38bdf8/);
+  assert.match(os, /background:\s*var\(--surface-panel-muted\)/);
+  assert.match(CSS, /\.opmap-os\.p-urgente\s*\{\s*border-left-color:\s*var\(--color-status-danger\)/);
+  assert.match(CSS, /\.opmap-os\.p-media\s*\{\s*border-left-color:\s*var\(--color-status-info\)/);
   const sel = ruleBody(".opmap-os.sel");
-  assert.match(sel, /box-shadow:\s*0 0 0 1px #3b82f6/);
-  assert.match(sel, /background:\s*rgb\(37 99 235 \/ 18%\)/);
+  assert.match(sel, /box-shadow:\s*0 0 0 1px var\(--color-status-info\)/);
+  assert.match(sel, /background:\s*color-mix\(in srgb, var\(--color-status-info\) 18%, transparent\)/);
   assert.match(ruleBody(".opmap-os.dragging"), /opacity:\s*0\.45/);
 });
 
@@ -175,8 +175,8 @@ test("savenote '✓ Visão do mapa salva' (posição/cores verbatim) e hint 'Esc
   const savenote = ruleBody(".opmap-savenote");
   assert.match(savenote, /top:\s*48px/);
   assert.match(savenote, /right:\s*376px/);
-  assert.match(savenote, /background:\s*rgb\(34 197 94 \/ 16%\)/);
-  assert.match(savenote, /color:\s*#4ade80/);
+  assert.match(savenote, /background:\s*color-mix\(in srgb, var\(--color-status-success\) 16%, transparent\)/);
+  assert.match(savenote, /color:\s*var\(--color-status-success\)/);
   assert.match(PAGE, /✓ Visão do mapa salva/);
   const legendFooterSrc = readFileSync(
     fileURLToPath(new URL("components/OperationsMapLegendFooter.tsx", SRC)),

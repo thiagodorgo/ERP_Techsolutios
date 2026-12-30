@@ -172,9 +172,9 @@ if (!connectionString) {
     // Entrada efetiva 10/03/2026 03:30 UTC = 09/03/2026 23:30 em Manaus; a declarada (01/03) nunca entra no recibo.
     const process = (yardId: string | null) =>
       one(
-        `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_unidentified, vehicle_plate, vehicle_brand,
+        `INSERT INTO impound_processes (owner_name, tenant_id, profile_id, yard_id, vehicle_unidentified, vehicle_plate, vehicle_brand,
            vehicle_model, vehicle_color, vehicle_type_id, removal_document_number, status, entered_at, declared_entered_at, origin_authority)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, false, 'ABC1D23', 'Marca X', 'Modelo Y', 'Prata', $4::uuid, 'DRV-2026-0042',
+         VALUES ('Pessoa proprietária', $1::uuid, $2::uuid, $3::uuid, false, 'ABC1D23', 'Marca X', 'Modelo Y', 'Prata', $4::uuid, 'DRV-2026-0042',
            'ACTIVE_CUSTODY', '2026-03-10T03:30:00Z', '2026-03-01T12:00:00Z', 'Órgão de Trânsito Municipal') RETURNING id`,
         tenantId,
         profile,

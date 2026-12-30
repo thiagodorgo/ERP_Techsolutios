@@ -38,8 +38,14 @@ export function toPresentationDetailDto(history: PresentationHistory, now = new 
 }
 
 export function toPresentationHistoryDto(history: PresentationHistory) {
+  const author = (id: string | null | undefined) => {
+    const authorName = id ? history.authorNames?.get(id) : undefined;
+    return authorName ? { authorName } : {};
+  };
+  const detail = toPresentationDetailDto(history);
   return {
-    ...toPresentationDetailDto(history),
+    ...detail,
+    acts: detail.acts.map((act) => ({ ...act, ...author(act.actorId) })),
     versions: history.versions.map(version => ({
       id: version.id,
       version: version.version,
@@ -48,6 +54,7 @@ export function toPresentationHistoryDto(history: PresentationHistory) {
       previousVersionId: version.previousVersionId ?? null,
       reason: version.reason ?? null,
       recordedBy: version.recordedBy ?? null,
+      ...author(version.recordedBy),
       recordedAt: version.recordedAt.toISOString(),
     })),
   };

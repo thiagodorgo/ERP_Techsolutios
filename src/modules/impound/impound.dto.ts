@@ -516,7 +516,9 @@ export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail, options:
   return {
     ...toExitViewDto(detail, options),
     ...(detail.yardTransfer ? { yardTransfer: toYardTransferViewDto(detail.yardTransfer) } : {}),
+    ...(detail.canConfirmReceptionDocuments === undefined ? {} : { canConfirmReceptionDocuments: detail.canConfirmReceptionDocuments }),
     ...(detail.canRegisterReceptionPending === undefined ? {} : { canRegisterReceptionPending: detail.canRegisterReceptionPending }),
+    ...(detail.canReceiveVehicle === undefined ? {} : { canReceiveVehicle: detail.canReceiveVehicle }),
     ...toImpoundProcessDto(detail.process),
     activeAuctionEvent: detail.activeAuctionEvent,
     legalRestrictions: detail.legalRestrictions.map(toLegalRestrictionDto),

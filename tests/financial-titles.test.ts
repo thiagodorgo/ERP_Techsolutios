@@ -965,3 +965,18 @@ test('corrida em memoria de dois atores com a mesma chave SEM legado: cada um cr
   assert.equal(rr2.replayed, true, 'U2 reenvia -> replay');
   assert.equal(rr2.title.id, r2.title.id, 'U2: mesmo id');
 });
+
+test("P-EXTRATO-DATA-PURA-UTC: vencimento civil preserva datas antigas em UTC e horários de São Paulo", async () => {
+  const svc = service();
+  const ctx = actor();
+  const account_id = await seedMemoryTitleAccount(ctx.tenantId);
+  const dates = ["2026-08-10T02:59:59.999Z", "2026-08-10", "2026-08-10T03:00:00.000Z", "2026-08-11T02:59:59.999Z", "2026-08-11"];
+  const saved = [];
+  for (const due_date of dates) {
+    saved.push(await svc.create(ctx, receivable({ account_id, due_date })));
+  }
+  const civil = await svc.list(ctx, { from: "2026-08-10", to: "2026-08-10" });
+  assert.deepEqual(civil.items.map(({ id }) => id).sort(), [saved[1]!.id, saved[2]!.id, saved[3]!.id].sort());
+  const instant = await svc.list(ctx, { from: dates[0], to: dates[0] });
+  assert.deepEqual(instant.items.map(({ id }) => id), [saved[0]!.id]);
+});

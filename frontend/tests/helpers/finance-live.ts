@@ -51,6 +51,8 @@ export const FINANCE = [
   "screen:finance.accounts",
   "screen:finance.statement",
   "screen:finance.reconciliation",
+  "screen:finance.receivables",
+  "screen:finance.payables",
   "financial_accounts:create",
   "financial_accounts:update",
   "financial_categories:read",

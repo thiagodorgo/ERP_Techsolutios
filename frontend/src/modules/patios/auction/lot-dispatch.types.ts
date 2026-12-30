@@ -4,6 +4,12 @@
 /** As situações que o servidor grava. Valor novo vira "UNKNOWN": a tela não adivinha nem oferece ação. */
 export type LotDispatchStatus = "PREPARING" | "READY" | "SENDING" | "SENT" | "EXPIRED" | "CONFIRMED" | "FAILED" | "SUPERSEDED" | "UNKNOWN";
 
+export type LotDispatchAttempt = {
+  readonly number: number;
+  readonly status: string | null;
+  readonly date: string | null;
+};
+
 export type LotDispatch = {
   readonly id: string;
   readonly auctioneerId: string;
@@ -21,6 +27,7 @@ export type LotDispatch = {
     readonly plate: string | null;
     readonly model: string | null;
   }[] | null;
+  readonly attempts: readonly LotDispatchAttempt[];
   /** Presente só quando a falha foi ao montar o pacote (não há pacote para enviar). */
   readonly prepareError: string | null;
 };

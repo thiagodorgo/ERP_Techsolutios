@@ -47,6 +47,7 @@ const calls: Call[] = [];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const failure = (status: number, reason: string) => json(status, { error: { code: "PRESENTATION_CONFLICT", reason, message: "recusado" } });
 let listItems: unknown[] = [item({ version: 3 })];
+let correctionDetail: (() => Response) | undefined;
 let reply: Reply = () => json(200, { data: {} });
 const listCalls = () => calls.filter((call) => call.method === "GET" && call.url.searchParams.get("page_size") === "25");
 const writes = () => calls.filter((call) => call.method !== "GET");
@@ -62,6 +63,9 @@ function seed(permissions: readonly string[], role: string) {
     calls.push(call);
     if (method === "GET" && url.pathname === "/api/v1/impound-presentations") {
       return url.searchParams.get("page_size") === "1" ? json(200, { items: [], total: 1 }) : json(200, { items: listItems, total: listItems.length });
+    }
+    if (method === "GET" && url.pathname === "/api/v1/impound-processes/apr-1-process/presentations/apr-1") {
+      return correctionDetail?.() ?? json(200, { data: listItems[0] });
     }
     return reply(call);
   }) as typeof fetch;
@@ -85,13 +89,168 @@ function fieldControl(container: MiniDomNode, label: string, tag: "input" | "tex
 }
 async function click(element: MiniDomElement | undefined) { assert.ok(element, "elemento ausente"); const handler = propsOf(element).onClick as (() => void) | undefined; assert.equal(typeof handler, "function"); await act(async () => handler!()); await settle(); }
 async function typeInto(element: MiniDomElement | undefined, value: string) { assert.ok(element, "campo ausente"); await act(async () => { (propsOf(element).onChange as (event: unknown) => void)({ target: { value } }); }); await settle(); }
-async function openRow(container: MiniDomNode) { await click(rowsIn(container)[0]); assert.match(text(container), /Abrir o dossiê/); }
+async function openRow(container: MiniDomNode) { await click(rowsIn(container)[0]); assert.match(text(container), /Prazo de apresentação/); }
 const actionsVisible = (container: MiniDomNode) => ({
   apresentado: Boolean(buttonExact(container, "Marcar como apresentado")),
   corrigir: Boolean(buttonExact(container, "Corrigir prazo")),
   notificar: Boolean(buttonExact(container, "Notificar")),
 });
 const MANAGE = ["presentation:read", "presentation:manage"];
+
+test("SEM PERMISSÃO, NÃO APARECE: atalhos do dossiê e da notificação exigem leitura do processo", async () => {
+  listItems = [item({ version: 3 })];
+  reply = () => json(200, { data: { versions: [], acts: [] } });
+  for (const canReadProcess of [false, true]) {
+    const permissions = canReadProcess ? ["presentation:read", "impound:read"] : ["presentation:read"];
+    const mounted = await mount(permissions);
+    try {
+      await openRow(mounted.container);
+      const shortcuts = elements(mounted.container, (el) => el.localName === "a").map(text);
+      assert.equal(shortcuts.includes("Abrir o dossiê"), canReadProcess);
+      assert.equal(shortcuts.includes("Ir para a notificação"), canReadProcess);
+    } finally {
+      await mounted.unmount();
+    }
+  }
+});
+
+test("SEM PERMISSÃO, NÃO APARECE: baixa e correção abrem janelas apenas para quem pode alterar", async () => {
+  listItems = [item({ version: 3 })];
+  reply = () => json(200, { data: { versions: [], acts: [] } });
+  for (const canManage of [false, true]) {
+    const mounted = await mount(canManage ? MANAGE : ["presentation:read"]);
+    try {
+      await openRow(mounted.container);
+      for (const title of ["Marcar como apresentado", "Corrigir prazo"]) {
+        const action = buttonExact(mounted.container, title);
+        assert.equal(Boolean(action), canManage);
+        if (!action) continue;
+        await click(action);
+        const dialog = elements(mounted.container, (el) => el.getAttribute("role") === "dialog" && el.getAttribute("aria-label") === title)[0];
+        assert.ok(dialog, `janela ${title}`);
+        assert.match(String(propsOf(dialog).className), /ui-modal--lg/);
+        await click(elements(dialog, (el) => el.getAttribute("aria-label") === "Fechar")[0]);
+      }
+    } finally {
+      await mounted.unmount();
+    }
+  }
+});
+
+test("D-FOTOS-DESLIZANTES: o detalhe usa uma faixa para as fotos deste reparo", async () => {
+  listItems = [item({ version: 3 })];
+  reply = ({ url }) => url.pathname.endsWith("/inspection/photos/history")
+    ? json(200, { data: ["apr-1", "apr-1", "outro"].map((presentationId, index) => ({
+        id: `foto-${index}`, presentationId, stage: "REPAIRS", status: "stored",
+        downloadPath: `https://example.invalid/foto-${index}.jpg`, createdAt: "2026-12-14T12:00:00.000Z",
+      })) })
+    : json(200, { data: { versions: [], acts: [] } });
+  const mounted = await mount([...MANAGE, "impound:read"]);
+  try {
+    await openRow(mounted.container);
+    const strip = elements(mounted.container, (el) => el.localName === "ul" && el.getAttribute("aria-label") === "Fotos do reparo")[0];
+    assert.ok(strip);
+    assert.equal(elements(strip, (el) => el.localName === "li").length, 2);
+  } finally {
+    await mounted.unmount();
+  }
+});
+
+test("T-F08: falha na leitura da origem e reimpressão de obrigação anterior", async (t) => {
+  await t.test("a impressão espera pelo histórico e permite nova tentativa", async () => {
+    listItems = [item({ version: 3 })];
+    let historyAvailable = false;
+    reply = ({ url }) => {
+      if (url.pathname.endsWith("/issuing-letterhead")) return failure(404, "letterhead_not_found");
+      if (url.pathname.endsWith("/documents")) return json(200, { items: [] });
+      if (url.pathname.endsWith("/presentations/apr-1/history")) {
+        return historyAvailable
+          ? json(200, { data: { versions: [{ kind: "LEGACY_IMPORT", version: 1 }], acts: [] } })
+          : failure(500, "history_unavailable");
+      }
+      return json(200, { data: {} });
+    };
+    const mounted = await mount([...MANAGE, "release:process", "impound:read"]);
+    try {
+      await openRow(mounted.container);
+      await click(buttonExact(mounted.container, "Imprimir termo de reapresentação"));
+      const dialog = elements(mounted.container, (el) => el.getAttribute("role") === "dialog")[0];
+      assert.ok(dialog);
+      assert.equal(propsOf(buttonExact(dialog, "Emitir e imprimir")!).disabled, true);
+      assert.match(text(dialog), /Não foi possível carregar o documento/);
+      assert.equal(writes().length, 0);
+      historyAvailable = true;
+      await click(buttonExact(dialog, "Tentar de novo"));
+      assert.equal(propsOf(buttonExact(dialog, "Emitir e imprimir")!).disabled, false);
+      assert.match(text(dialog), /Origem do registro:.*importado do sistema antigo/);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  await t.test("J1-TERMO-TELA: lista as duas emissões e reimprime o prazo guardado após correção", async () => {
+    listItems = [item({ version: 3, state: "PRESENTED", notification: null })];
+    const document = {
+      documentType: "REPAIR_PRESENTATION_TERM", documentId: "termo-anterior", issuedAt: "2026-12-15T12:00:00.000Z",
+      payload: { dueAt: "2026-12-10T12:00:00.000Z", sourceAct: { kind: "REPAIR_PRESENTATION", id: "apr-1", version: 2 } },
+    };
+    reply = ({ url, method }) => {
+      if (url.pathname.endsWith("/issuing-letterhead")) return failure(404, "letterhead_not_found");
+      if (url.pathname.endsWith("/documents")) {
+        return json(200, { items: [{
+          ...document, documentId: "termo-mais-recente", issuedAt: "2026-12-18T12:00:00.000Z",
+          payload: { ...document.payload, sourceAct: { ...document.payload.sourceAct, id: "apr-2" } },
+        }, {
+          ...document, documentId: "termo-corrigido", issuedAt: "2026-12-17T12:00:00.000Z",
+          payload: { ...document.payload, dueAt: "2026-12-14T12:00:00.000Z", sourceAct: { ...document.payload.sourceAct, version: 3 } },
+        }, document] });
+      }
+      if (method === "POST" && url.pathname.endsWith("/issue-and-print")) {
+        return json(201, { data: {
+          document: { ...document, payload: { ...document.payload, printSnapshot: {
+            vehicle: { plate: "XYZ2B22", brand: "Marca anterior", model: "Modelo anterior", color: "Verde" },
+            issuer: { displayName: "Filial da primeira emissão", address: { city: "Cidade original", state: "SP" } },
+            originLabel: "importado do sistema antigo",
+          } } },
+          print: { id: "impressao" },
+        } });
+      }
+      return json(200, { data: { versions: [], acts: [] } });
+    };
+    let prints = 0;
+    const originalPrint = Object.getOwnPropertyDescriptor(dom.win, "print");
+    Object.defineProperty(dom.win, "print", { configurable: true, value: () => { prints += 1; } });
+    const mounted = await mount([...MANAGE, "release:process", "impound:read"]);
+    try {
+      await openRow(mounted.container);
+      await click(buttonExact(mounted.container, "Imprimir termo de reapresentação"));
+      const picker = elements(mounted.container, (el) => el.localName === "select" &&
+        elements(el, (option) => option.localName === "option" && text(option).includes("Versão 2")).length > 0)[0];
+      assert.ok(picker);
+      assert.match(text(picker), /Versão 3 · 17\/12\/2026/);
+      assert.match(text(picker), /Versão 2 · 15\/12\/2026/);
+      assert.doesNotMatch(text(picker), /18\/12\/2026/);
+      await act(async () => (propsOf(picker).onChange as (event: unknown) => void)({ currentTarget: { value: "termo-anterior" } }));
+      const print = buttonExact(mounted.container, "Imprimir");
+      assert.ok(print, "a obrigação anterior oferece reimpressão do termo guardado");
+      await click(print);
+      assert.deepEqual(writes().map((call) => call.body), [{ presentation_id: "apr-1", documentId: "termo-anterior" }]);
+      assert.equal(prints, 1);
+      assert.match(text(mounted.container), /Prazo de apresentação:.*10\/12\/2026/);
+      const printedSheet = elements(mounted.container, (el) => el.hasAttribute("data-repair-term-sheet"))[0];
+      assert.ok(printedSheet);
+      assert.match(text(printedSheet), /XYZ2B22.*Marca anterior.*Modelo anterior/);
+      assert.match(text(printedSheet), /Filial da primeira .*Cidade original/);
+      assert.match(text(printedSheet), /importado do sistema antigo/);
+      assert.doesNotMatch(text(printedSheet), /AAA1A11/);
+    } finally {
+      await mounted.unmount();
+      if (originalPrint) Object.defineProperty(dom.win, "print", originalPrint);
+      else Reflect.deleteProperty(dom.win, "print");
+    }
+  });
+});
+
 const proofResponse = () => json(201, { data: { id: "prova-apr", status: "stored", entityType: "impound_presentation", entityId: "apr-1" } });
 async function chooseProof(container: MiniDomNode) {
   const proof = fieldControl(container, "Comprovante", "input");
@@ -124,6 +283,7 @@ test("T-08 · CA-02 · baixa envia motivo e comprovante, recarrega; 409 mostra a
     const body = complete.body as Record<string, unknown>;
     assert.equal(body.reason, "Veículo conferido");
     assert.equal(body.proofId, "prova-apr");
+    assert.equal(body.expected_version, 3);
     assert.equal(typeof body.occurredAt, "string");
     assert.ok(listCalls().length > before, "a lista é lida de novo depois do sucesso");
   } finally { await mounted.unmount(); }
@@ -182,7 +342,7 @@ test("T-09 · CA-08 · Corrigir prazo envia due_at, reason e expected_version da
   try {
     await openRow(noVersion.container);
     assert.equal(buttonExact(noVersion.container, "Corrigir prazo"), undefined, "item sem versão não oferece a correção");
-    assert.ok(buttonExact(noVersion.container, "Marcar como apresentado"), "o resto continua");
+    assert.equal(buttonExact(noVersion.container, "Marcar como apresentado"), undefined, "a baixa exige versão lida");
   } finally { await noVersion.unmount(); }
 });
 
@@ -261,25 +421,106 @@ test("M05-08a T-A01: a lista mantém a reapresentação notificada e vencida", a
   } finally { await mounted.unmount(); }
 });
 
-test("T-13 · CA-08 · atualização automática no meio da correção não troca a versão enviada", async () => {
+test("Veículos a apresentar só entra no menu quando o acesso da sessão permite abrir a tela", async () => {
+  const { buildSidebarNav, computeHiddenNavPaths } = await import("../src/layouts/appSidebarNav");
+  const path = "/patios/apresentacoes";
+  const items = [{ path, status: "implemented" }];
+  const shown = (permissions: readonly string[], roles: readonly string[], governed = [path]) =>
+    buildSidebarNav(["Administrador"], computeHiddenNavPaths(items, governed, permissions, roles))
+      .some((group) => group.items.some((item) => item.path === path));
+  assert.equal(shown(["presentation:read"], ["tenant_admin"]), true);
+  assert.equal(shown([], ["tenant_admin"]), false);
+  assert.equal(shown(["presentation:read"], ["tenant_admin"], []), false);
+  assert.equal(shown(["presentation:read"], ["legacy_yard_operator"]), false);
+  assert.equal(shown(["presentation:read", "screen:patios.presentations"], ["legacy_yard_operator"]), true);
+});
+
+test("CA-06: o histórico exibe autoria legível sem mostrar identificadores", async () => {
+  listItems = [item({ version: 3 })];
+  reply = () => json(200, { data: {
+    versions: [{ kind: "CORRECTION", recordedBy: "id-operador", authorName: "Operadora de teste" }],
+    acts: [{ kind: "NOTIFIED", originLabel: "importado do sistema antigo" }],
+  } });
+  const mounted = await mount(MANAGE);
+  try {
+    await openRow(mounted.container);
+    assert.match(text(mounted.container), /Autor: Operadora de teste/);
+    assert.match(text(mounted.container), /Autor: não informado/);
+    assert.match(text(mounted.container), /Notificação emitida · data não informada/);
+    assert.doesNotMatch(text(mounted.container), /id-operador/);
+  } finally { reply = () => json(200, { data: {} }); await mounted.unmount(); }
+});
+
+test("T-13 · CA-08 · abre com a versão do detalhe, conserva durante a edição e relê depois de gravar", async () => {
   listItems = [item({ version: 3 })]; reply = () => json(200, { data: {} });
+  const readsAfterWrites: number[] = [];
+  correctionDetail = () => {
+    readsAfterWrites.push(writes().length);
+    return json(200, { data: item({ version: writes().length === 0 ? 4 : 5 }) });
+  };
   const mounted = await mount(MANAGE);
   try {
     await openRow(mounted.container);
     await click(buttonExact(mounted.container, "Corrigir prazo"));
     await typeInto(fieldControl(mounted.container, "Novo prazo", "input"), "2026-12-30");
-    listItems = [item({ version: 4 })];
+    listItems = [item({ version: 5 })];
     const before = listCalls().length;
     const timer = dom.intervals.find((entry) => entry.fn);
     assert.ok(timer?.fn, "a página tem a atualização automática");
     await act(async () => timer.fn!());
     await settle();
-    assert.ok(listCalls().length > before, "a atualização automática leu a lista de novo (versão 4)");
+    assert.ok(listCalls().length > before, "a atualização automática leu a lista de novo");
     assert.equal(propsOf(fieldControl(mounted.container, "Novo prazo", "input")!).value, "2026-12-30", "o formulário continua aberto e preenchido");
     await typeInto(fieldControl(mounted.container, "Motivo", "textarea"), "termo retificado pelo juízo");
     await click(buttonExact(mounted.container, "Salvar o novo prazo"));
     const [patch] = writes();
     assert.ok(patch, "correção enviada");
-    assert.equal((patch.body as { expected_version?: unknown }).expected_version, 3, "vai a versão lida ao abrir o formulário");
-  } finally { await mounted.unmount(); }
+    assert.equal((patch.body as { expected_version?: unknown }).expected_version, 4, "vai a versão do detalhe lida ao abrir o formulário");
+    assert.deepEqual(readsAfterWrites, [0, 1], "uma leitura ao abrir e outra após gravar");
+  } finally { correctionDetail = undefined; await mounted.unmount(); }
 });
+
+for (const action of ["complete", "void"] as const) {
+  test(`J1-ATOS-TELA: ${action} mantém o formulário e exibe o prazo atualizado quando recebe 409`, async () => {
+    const isComplete = action === "complete";
+    listItems = [item({ version: 3 })];
+    correctionDetail = () => json(200, { data: { ...item({ version: 4 }), dueAt: "2026-12-20T12:00:00.000Z" } });
+    let attempts = 0;
+    reply = (call) => {
+      if (call.url.pathname.endsWith("/attachments")) return proofResponse();
+      if (call.url.pathname.endsWith("/" + action)) {
+        return ++attempts === 1 ? failure(409, "presentation_version_conflict") : json(200, { data: {} });
+      }
+      return json(200, { data: {} });
+    };
+    const mounted = await mount([...MANAGE, "presentation:void"]);
+    const reasonLabel = isComplete ? "Motivo" : "Por que a reapresentação está sendo anulada? *";
+    try {
+      await openRow(mounted.container);
+      await click(buttonExact(mounted.container, isComplete ? "Marcar como apresentado" : "Anular reapresentação"));
+      await typeInto(fieldControl(mounted.container, reasonLabel, "textarea"), "Motivo em edição");
+      await chooseProof(mounted.container);
+      const submit = async () => {
+        if (isComplete) return click(buttonExact(mounted.container, "Confirmar"));
+        const form = elements(mounted.container, (el) => el.hasAttribute("data-anular-reapresentacao"))[0];
+        assert.ok(form);
+        await act(async () => (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
+        await settle();
+      };
+      await submit();
+      assert.match(alertText(mounted.container), /Seu motivo e comprovante continuam aqui/);
+      assert.match(text(mounted.container), /Versão 4 · Prazo atual: 20\/12\/2026/);
+      assert.equal(propsOf(fieldControl(mounted.container, reasonLabel, "textarea")!).value, "Motivo em edição");
+      assert.equal(attempts, 1);
+      await submit();
+      const bodies = writes().filter((call) => call.url.pathname.endsWith("/" + action)).map((call) => call.body as Record<string, unknown>);
+      assert.deepEqual(bodies.map(({ reason, proofId, expected_version }) => [reason, proofId, expected_version]), [
+        ["Motivo em edição", "prova-apr", 3], ["Motivo em edição", "prova-apr", 4],
+      ]);
+    } finally {
+      correctionDetail = undefined;
+      reply = () => json(200, { data: {} });
+      await mounted.unmount();
+    }
+  });
+}

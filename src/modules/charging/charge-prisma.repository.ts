@@ -12,7 +12,7 @@ import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-p
 import { BILLING_ENTRY_SQL, entryCorrectedNotice } from "../impound/impound-billing-entry.js";
 import { ENTRY_YARD_ID_SQL, YardTransferReader } from "../impound/impound-yard-transfer.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
-import { OPEN_PROCESS_STATUSES, type CanonicalValue, type CustodyEventType } from "../impound/impound.types.js";
+import { OPEN_PROCESS_STATUSES, REPAIR_DAILY_SUSPENSION, type CanonicalValue, type CustodyEventType } from "../impound/impound.types.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy-archive/legacy-archive-promotion.types.js";
 import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.repository.js";
@@ -23,7 +23,7 @@ import { PrismaYardRepository } from "../yard/yard-prisma.repository.js";
 import { resolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import { buildAccrualParams, computeDuePeriods, effectiveAsOf, summarizeAccrual, type AccrualSuspension, type DuePeriod } from "./charge.accrual.js";
-import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
+import { centsToMoney, moneyToCents, moneyToExactCents, toMoneyString } from "./charge.validators.js";
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import { assertChargeProcessInScopeInTx, chargeProcessNotFoundError } from "./charge.process-access.js";
 import { assertFiscalRitoInTx } from "../fiscal/fiscal-reversal.guard.js";
@@ -33,7 +33,9 @@ import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prism
 import { readLegacyAuctionFacts, readLegacyChargeBasisTx, readLegacyRemovalStateTx } from "../release/release-legacy-billed-period.js";
 import { validateEntryComposition } from "./charge.entry.js";
 import {
+  assertManualAdjustment,
   assertSystemDailyReversalText,
+  assertTransportDiscountWithinNet,
   buildChargeEventPayload,
   buildSettlementEventPayload,
   buildSettlementReversalEventPayload,
@@ -47,6 +49,7 @@ import {
   legacyAccrualFields,
   legacyHoldUnderLockError,
   removalAlreadyChargedError,
+  settledLedgerCents,
   withReceiptEntryNotice,
   type ChargeRepository,
   type CheckpointRunInput,
@@ -199,8 +202,14 @@ type LockedProcessRow = {
   readonly profile_id: string;
 };
 
-function toAccrualSuspension(row: { started_at: Date; ended_at: Date | null }): AccrualSuspension {
-  return { from: row.started_at, to: row.ended_at ?? undefined };
+type AccrualSuspensionRow = { started_at: Date; ended_at: Date | null; reason: string };
+
+function toAccrualSuspension(row: AccrualSuspensionRow): AccrualSuspension {
+  return {
+    from: row.started_at,
+    to: row.ended_at ?? undefined,
+    ...(row.reason === REPAIR_DAILY_SUSPENSION ? { restartOnReturn: true } : {}),
+  };
 }
 
 // B-LEG-M03-03a (R-6) — termos congelados do retrato: DECIMAL(20,6) pode chegar como Prisma.Decimal, string
@@ -381,7 +390,16 @@ export class PrismaChargeRepository implements ChargeRepository {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     if (input.scopeActor) await assertChargeProcessInScopeInTx(this.client as Prisma.TransactionClient, input.scopeActor, locked); // recorte-patio-03r tx-manual
-    if (input.kind === "ADJUSTMENT" && moneyToCents(input.totalAmount) !== 0) await assertFiscalRitoInTx(this.client, input.tenantId, input.processId); // D7_MANUAL_NEGATIVE_ADJUSTMENT
+    if (input.kind === "ADJUSTMENT") {
+      const amountCents = moneyToExactCents(input.totalAmount);
+      if (amountCents !== 0n) {
+        await assertFiscalRitoInTx(this.client, input.tenantId, input.processId); // D7_MANUAL_NEGATIVE_ADJUSTMENT
+        // A leitura e o append compartilham a trava do processo.
+        const lines = await this.listCharges(input);
+        if (amountCents < 0n) assertTransportDiscountWithinNet(input, lines);
+        assertManualAdjustment(input, lines);
+      }
+    }
     // REMOVAL: pré-checa sob o lock (evita o 23505 do partial-unique poluir a tx do append).
     if (input.kind === "REMOVAL") {
       const clash = await this.client.$queryRaw<Array<{ reversed: boolean }>>`
@@ -714,18 +732,16 @@ export class PrismaChargeRepository implements ChargeRepository {
     const onlyIdsLiteral = input.onlyChargeIds ? `{${input.onlyChargeIds.join(",")}}` : null;
     const settled = await this.client.$queryRaw<Array<{ id: string }>>`
       UPDATE process_charges
-      SET settled_at = ${input.occurredAt}, settlement_note = ${input.note ?? null}, updated_by = ${input.actorId ?? null}::uuid, updated_at = now()
+      SET settled_at = ${input.occurredAt}, settlement_note = ${input.note ?? null}, updated_by = ${input.actorId ?? null}::uuid, updated_at = clock_timestamp()
       WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
         AND (kind <> 'ADJUSTMENT' OR client_action_id IS NOT NULL) AND settled_at IS NULL
         AND (${onlyIdsLiteral}::uuid[] IS NULL OR id = ANY(${onlyIdsLiteral}::uuid[]))
       RETURNING id
     `;
     const chargeIds = settled.map((row) => row.id);
-    const totals = await this.client.$queryRaw<Array<{ sum: string | null }>>`
-      SELECT COALESCE(SUM(total_amount), 0)::text AS sum FROM process_charges
-      WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
-    `;
-    const settledTotal = toMoneyString(Number(totals[0]?.sum ?? "0"));
+    // Mesma conta do repositório em memória, no livro já com os estornos desta transação (SETTLED_TOTAL_NO_EXCESS).
+    const book = await this.listCharges({ tenantId: input.tenantId, processId: input.processId });
+    const settledTotal = centsToMoney(settledLedgerCents(book));
     if (chargeIds.length > 0 || estornoCount > 0) {
       const head = await this.lockProcess(input.tenantId, input.processId);
       await this.appendChargeEventTx(input.tenantId, input.processId, head!, {
@@ -1042,8 +1058,8 @@ export class PrismaChargeRepository implements ChargeRepository {
   async loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined> {
     const [row] = await this.listAccrualBases(tenantId, [processId]);
     if (!row) return undefined;
-    const suspensionRows = await this.client.$queryRaw<Array<{ started_at: Date; ended_at: Date | null }>>`
-      SELECT started_at, ended_at
+    const suspensionRows = await this.client.$queryRaw<AccrualSuspensionRow[]>`
+      SELECT started_at, ended_at, reason
       FROM impound_daily_suspensions
       WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid
       ORDER BY started_at ASC
@@ -1096,7 +1112,7 @@ export class PrismaChargeRepository implements ChargeRepository {
   private mapAccrualContext(
     tenantId: string,
     row: Awaited<ReturnType<PrismaChargeRepository["listAccrualBases"]>>[number],
-    suspensionRows: readonly { started_at: Date; ended_at: Date | null }[],
+    suspensionRows: readonly AccrualSuspensionRow[],
     legacyBasis: Awaited<ReturnType<typeof readLegacyChargeBasisTx>>,
     ledger: readonly ProcessCharge[],
   ): AccrualContext {
@@ -1631,7 +1647,7 @@ function mapCharge(record: ChargeRecord): ProcessCharge {
     description: record.description ?? undefined,
     quantity: toMoneyString(Number(record.quantity)),
     unitAmount: toMoneyString(Number(record.unit_amount)),
-    totalAmount: toMoneyString(Number(record.total_amount)),
+    totalAmount: record.total_amount.toFixed(2),
     currency: record.currency,
     tariffId: record.tariff_id ?? undefined,
     serviceCatalogId: record.service_catalog_id ?? undefined,
@@ -2056,7 +2072,7 @@ export async function loadSettlementReceiptSourcesInTx(
   const branch = yard?.branch_id ? await new PrismaBranchRepository(tx).findById(tenantId, yard.branch_id) : undefined;
   const parties = new PrismaProcessPartyRoleRepository(tx);
   const payerRole = (await parties.findActiveByRole(tenantId, processId, "PAYER"))[0];
-  const ownerRole = payerRole ? undefined : (await parties.findActiveByRole(tenantId, processId, "OWNER"))[0];
+  const ownerRole = (await parties.findActiveByRole(tenantId, processId, "OWNER"))[0];
   const chosen = payerRole ?? ownerRole;
   const catalogs = catalogIds.length
     ? await tx.serviceCatalog.findMany({
@@ -2099,6 +2115,7 @@ export async function loadSettlementReceiptSourcesInTx(
           cnpj: branch.cnpj,
         }
       : null,
+    ...(ownerRole ? { ownerName: ownerRole.snapshot.displayName } : {}),
     payer: chosen ? { role: chosen.role === "PAYER" ? "PAYER" : "OWNER", snapshot: chosen.snapshot } : null,
     catalogQuantityCaps: Object.fromEntries(
       catalogs.map((catalog) => [catalog.id, catalog.quantity_cap === null ? null : catalog.quantity_cap.toString()]),

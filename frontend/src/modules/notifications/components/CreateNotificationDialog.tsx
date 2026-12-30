@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode, Ref } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Alert, Button, Checkbox, EmptyState, Input, Modal, Select, Skeleton } from "../../../components/ui";
+import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 import type { NotificationApiContext } from "../notification.types";
 import {
   interpretCreateError,
@@ -39,7 +40,6 @@ const sectionTitleStyle: CSSProperties = {
   gap: "var(--space-6)",
 };
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "var(--space-12)" };
-const formStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-16)", padding: "var(--space-4) 0" };
 const hintStyle: CSSProperties = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", margin: 0 };
 const pickerStyle: CSSProperties = {
   display: "flex",
@@ -52,7 +52,7 @@ const pickerStyle: CSSProperties = {
   padding: "var(--space-12)",
   background: "var(--surface-panel)",
 };
-const actionsStyle: CSSProperties = { display: "flex", gap: "var(--space-8)", justifyContent: "flex-end", flexWrap: "wrap" };
+const actionsStyle: CSSProperties = { gridColumn: "1 / -1", display: "flex", gap: "var(--space-8)", justifyContent: "flex-end", flexWrap: "wrap" };
 const textareaStyle: CSSProperties = { resize: "vertical", minHeight: "84px" };
 
 function SectionTitle({ icon, children }: { icon: ReactNode; children: ReactNode }) {
@@ -112,6 +112,14 @@ export function CreateNotificationForm({
   onSubmit,
   onCancel,
 }: CreateNotificationFormProps) {
+  const compact = useNarrowScreen("(max-width: 720px)");
+  const formStyle: CSSProperties = {
+    display: "grid",
+    gridTemplateColumns: compact ? "minmax(0, 1fr)" : "repeat(3, minmax(0, 1fr))",
+    alignItems: "start",
+    gap: "var(--space-16)",
+    padding: "var(--space-4) 0",
+  };
   const selectedHint = visibility === "custom" ? `${selectedRecipientIds.length} destinatário(s) selecionado(s)` : null;
 
   return (
@@ -122,17 +130,6 @@ export function CreateNotificationForm({
         onSubmit();
       }}
     >
-      {feedback ? (
-        <Alert title={feedback.tone === "success" ? "Tudo certo" : "Ação não concluída"} tone={feedback.tone === "success" ? "info" : "danger"}>
-          {feedback.message}
-        </Alert>
-      ) : null}
-      {fieldError ? (
-        <Alert title="Revise os campos" tone="warning">
-          {fieldError}
-        </Alert>
-      ) : null}
-
       {/* Seção 1 — Quando */}
       <section style={sectionStyle}>
         <SectionTitle icon={<CalendarClock size={14} aria-hidden />}>Quando</SectionTitle>
@@ -179,6 +176,16 @@ export function CreateNotificationForm({
             onChange={(event) => onMessageChange(event.target.value)}
           />
         </label>
+        {feedback ? (
+          <Alert title={feedback.tone === "success" ? "Tudo certo" : "Ação não concluída"} tone={feedback.tone === "success" ? "info" : "danger"}>
+            {feedback.message}
+          </Alert>
+        ) : null}
+        {fieldError ? (
+          <Alert title="Revise os campos" tone="warning">
+            {fieldError}
+          </Alert>
+        ) : null}
       </section>
 
       {/* Seção 3 — Destinatários */}
@@ -348,8 +355,8 @@ export function CreateNotificationDialog({ open, onClose, context, onCreated, de
   }
 
   return (
-    <Modal title="Nova notificação" open={open} onClose={handleClose}>
-      <p>Origem: {getSourceTypeLabel(source?.sourceType ?? "manual")}</p>
+    <Modal title="Nova notificação" open={open} onClose={handleClose} size="lg">
+      {source?.sourceType && source.sourceType !== "manual" ? <p>Origem: {getSourceTypeLabel(source.sourceType)}</p> : null}
       <CreateNotificationForm
         notifyAt={notifyAt}
         remindBefore={remindBefore}

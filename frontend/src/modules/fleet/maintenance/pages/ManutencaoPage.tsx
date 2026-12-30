@@ -5,20 +5,23 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
+import { useDenseListPalette } from "../../../../components/dense-list/useDenseListPalette";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import type { KpiStatCardProps } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { useServerRead } from "../../../finance/useServerRead";
 import { useVehicles } from "../../../registry/vehicles/useVehicles";
 import type { Vehicle, VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
 import { ReviewOldExpenses } from "../../shared/ReviewOldExpenses";
 import { maintenanceReviewOperations } from "../../shared/old-expenses-review.service";
 import { MaintenanceCompletionModal } from "../components/MaintenanceCompletionModal";
+import { MaintenanceExpenseOrigin } from "../components/MaintenanceExpenseOrigin";
 import { MaintenanceFormModal } from "../components/MaintenanceFormModal";
 import { WorkshopScheduleModal } from "../components/WorkshopScheduleModal";
 import {
@@ -34,7 +37,7 @@ import {
   isVehicleStoppedByServer,
 } from "../maintenance-orders.adapter";
 import type { MaintenanceTransition } from "../maintenance-orders.adapter";
-import { updateMaintenanceOrder } from "../maintenance-orders.service";
+import { getMaintenanceOrder, updateMaintenanceOrder } from "../maintenance-orders.service";
 import type { MaintenanceOrder, MaintenanceOrdersFilters, MaintenanceStatus, MaintenanceStatusFilter, MaintenanceTab } from "../maintenance-orders.types";
 import { useMaintenanceOrders } from "../useMaintenanceOrders";
 import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
@@ -199,6 +202,15 @@ export function ManutencaoPage() {
   const activeTab: MaintenanceTab = isTab(searchParams.get("tab")) ? (searchParams.get("tab") as MaintenanceTab) : "preventivas";
   // F6 (Mapa real): deep-link do badge "Em manutenção" filtra por viatura (screen-element-map §Mapa)
   const vehicleFilter = searchParams.get("vehicle") ?? "";
+  const recordFilter = searchParams.get("record") ?? "";
+  const linked = useServerRead(JSON.stringify([scope, session?.user.id, recordFilter]), async () => {
+    const order = await getMaintenanceOrder({
+      token: session?.accessToken, tenantId: activeContext?.tenantId, branchId: activeContext?.branchId,
+      role: activeContext?.role, permissions: activeContext?.permissions,
+    }, recordFilter);
+    if (!order) throw new Error("Manutenção indisponível");
+    return order;
+  }, Boolean(recordFilter && canRead && can("screen:fleet.maintenance") && activeContext?.tenantId));
 
   const setVehicleParam = useCallback(
     (value: string) => {
@@ -398,18 +410,19 @@ export function ManutencaoPage() {
 
   const denseFilter = useCallback(
     (rows: readonly MaintenanceOrder[], base: { search: string; isActive: MaintenanceStatusFilter }) =>
-      scopedFilter(rows, base).filter((order) => {
+      (recordFilter ? linked.data ? [linked.data] : [] : scopedFilter(rows, base)).filter((order) => {
         if (!listFilter) return true;
         if (listFilter.kind === "status") return order.status === listFilter.key;
         if (listFilter.kind === "late") return isLate(order, today);
         return (listFilter.kind === "vehicle" ? vehicleKey(order) : scheduledMonth(order)) === listFilter.key;
       }),
-    [scopedFilter, listFilter, today, vehicleKey],
+    [scopedFilter, listFilter, today, vehicleKey, recordFilter, linked.data],
   );
 
   // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
   const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<MaintenanceOrder>({ items, columns, filter: denseFilter, defaultSort: { key: "scheduledFor", dir: "desc" } });
+  useDenseListPalette(canRead, dense, order => order.description || "Manutenção da frota", order => setExpandedId(order.id));
 
   const scoped = useMemo(() => scopedFilter(items, { search: dense.search, isActive: dense.status }), [scopedFilter, items, dense.search, dense.status]);
   const byVehicle = countBy(scoped, vehicleKey).sort((a, b) => b.count - a.count);
@@ -486,7 +499,6 @@ export function ManutencaoPage() {
       actions={
         canRead ? (
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por viatura, descrição ou fornecedor…" />
             {can("financial_titles:create") ? <ReviewOldExpenses source="maintenance-orders" operations={maintenanceReviewOperations} context={context} onLaunched={() => void refresh()} /> : null}
             {canCreate ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
@@ -582,13 +594,14 @@ export function ManutencaoPage() {
         </div>
       ) : null}
 
+      <FilterChip label={dense.search || null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
       <FilterChip label={listFilter ? filterText(listFilter) : null} onClear={() => applyFilter(null)} />
 
       <Card
         title="Manutenções"
         action={
           <span style={countStyle}>
-            {dense.total} registro(s)
+            {dense.total} {dense.total === 1 ? "registro" : "registros"}
             {windowNote ? ` · ${windowNote}` : ""}
           </span>
         }
@@ -636,7 +649,14 @@ export function ManutencaoPage() {
           </div>
         </div>
 
-        {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
+        {recordFilter ? <FilterChip label="Manutenção vinculada" onClear={() => {
+          const next = new URLSearchParams(searchParams);
+          next.delete("record");
+          setSearchParams(next, { replace: true });
+        }} /> : null}
+        {recordFilter && linked.status === "error" ? <StatePanel embedded tone="error" title="Não foi possível consultar a manutenção" detail="Confira a manutenção ou tente de novo."
+          actions={<StatePanelAction label="Tentar novamente" onClick={() => void linked.refresh()} />} /> : null}
+        {(recordFilter ? linked.status === "loading" : loading && items.length === 0) ? <Skeleton lines={5} /> : null}
 
         {!loading && unavailable ? (
           <StatePanel
@@ -804,6 +824,7 @@ function MaintenanceDetail({
             )}
           </DetailProp>
           <DetailProp label="Fornecedor">{order.supplier ?? "—"}</DetailProp>
+          {order.origin === "expense_report" ? <MaintenanceExpenseOrigin orderId={order.id} /> : null}
           <DetailProp label="Odômetro">{formatKm(order.odometer)}</DetailProp>
           <DetailProp label="Custo">{formatCost(order.cost)}</DetailProp>
           {order.cost == null && order.budgetDueDate ? (

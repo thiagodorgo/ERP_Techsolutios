@@ -21,6 +21,7 @@ test("charging-entry-contract — A-34 documenta corpo, resposta, replay e falha
     "idempotency_key_reused",
     "no_current_tariff",
     "billing_mode_unset",
+    "400 `invalid_items`, `invalid_kind`, `required_field`, `invalid_uuid`, `invalid_quantity` (formato), `invalid_amount`, `negative_amount` ou `field_too_long`",
   ]) assert.ok(row.includes(literal), `contrato A-34 sem ${literal}`);
 });
 

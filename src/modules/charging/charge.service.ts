@@ -48,6 +48,7 @@ import {
 import {
   countsInDailyQueue,
   createMemorySettlementUnitRunner,
+  chargePayableCents,
   dailyNetCents,
   dailyUncoveredPeriodSeqs,
   ENTRY_CORRECTION_DAILY_REVERSAL_TEXT,
@@ -56,8 +57,10 @@ import {
   InMemoryChargeRepository,
   clientActionConflictError,
   InMemoryRemovalUnitRunner,
-  isFullyReversedDaily,
+  isFreeDaily,
+  isExigibleCharge,
   isRemovalExitAdjustment,
+  summarizeOpenCharges,
   isSystemDailyReversalText,
   type ChargeRepository,
   type ReconcileRemovalExitInput,
@@ -735,14 +738,14 @@ export class ChargeService {
       .map((kind) => {
         const ofKind = lines.filter((line) => line.kind === kind);
         const exigible = kind === "ADJUSTMENT" ? ofKind.filter(isRemovalExitAdjustment) : ofKind;
-        const paidCents = exigible.filter((line) => line.settledAt).reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
-        const balanceCents = exigible.filter((line) => !line.settledAt).reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
+        const paidCents = exigible.filter((line) => line.settledAt).reduce((acc, line) => acc + chargePayableCents(line, lines), 0);
+        const balanceCents = exigible.filter((line) => !line.settledAt).reduce((acc, line) => acc + chargePayableCents(line, lines), 0);
         return { kind, total: sumMoney(ofKind.map((line) => line.totalAmount)), paid: centsToMoneyString(paidCents), balance: centsToMoneyString(balanceCents) };
       });
     const total = sumMoney(lines.map((line) => line.totalAmount));
     const paidCents = lines
       .filter((line) => (line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line)) && line.settledAt)
-      .reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
+      .reduce((acc, line) => acc + chargePayableCents(line, lines), 0);
 
     let cap: ChargeStatementCap | undefined;
     const asOfSource: ChargeStatement["asOfSource"] = ctx.frozenAt ? "frozen" : requested ? "requested" : "now";
@@ -938,7 +941,7 @@ export class ChargeService {
     const read = await runner.run(actor.tenantId, (unit) => readSettlementPreviewInUnit(unit, actor, normalizedId, now));
     const { state, ledger } = read;
     const dailyPending = state.dailyShortfall > 0 // PREVIEW_DAILY_PENDING
-      ? (await this.getEntryTariffWarning(actor.tenantId, normalizedId, now)) ?? null
+      ? (await this.getEntryTariffWarning(actor.tenantId, normalizedId, now)) ?? DAILY_POSTING_PENDING
       : null;
     const settleable = computeSettleable(state, ledger);
     const dueCents = settleable.totalDueCents; // PREVIEW_DUE
@@ -1233,9 +1236,7 @@ export class ChargeService {
     // Moeda do claim = a das linhas EXIGÍVEIS (REMOVAL/DAILY/ADDITIONAL); fallback à 1ª linha ou BRL (ledger vazio).
     const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
     const cascadeOverAccrued = new Set(state.overAccruedDailyIds);
-    const cascadeOpenLines = lines.filter((line) => (line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line)) && !line.settledAt && !cascadeOverAccrued.has(line.id));
-    const cascadeOpenCents = cascadeOpenLines.reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
-    return { claimCents: Math.max(0, cascadeOpenCents), currency };
+    return { claimCents: summarizeOpenCharges(lines, cascadeOverAccrued).dueCents, currency };
   }
 
   // B-PATIO-REC-01 (plano v3 §5.1; achado N8) — o DEVIDO CAPADO ao teto, para a cobrança on-line da taxa de pátio. READ-ONLY:
@@ -1254,18 +1255,12 @@ export class ChargeService {
     const state = computeReleaseChargeState(ctx, lines, now);
     const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
     const overAccrued = new Set(state.overAccruedDailyIds);
-    let dueCents = 0;
-    for (const line of lines) {
-      if (line.kind === "ADJUSTMENT" && !isRemovalExitAdjustment(line)) continue;
-      if (line.settledAt) continue;
-      if (overAccrued.has(line.id)) continue;
-      dueCents += dailyNetCents(line.id, lines);
-    }
+    const { dueCents } = summarizeOpenCharges(lines, overAccrued);
     const hasUnreconciledOverAccrual = state.overAccruedDailyIds.some((id) => dailyNetCents(id, lines) !== 0);
     // Veículo do sistema antigo em conferência: o valor ainda não está fechado, então a cobrança on-line recusa.
     const legacyHold = ctx.legacyHold === true;
     const overAccruedUnreconciled = legacyHold ? true : hasUnreconciledOverAccrual;
-    return { dueCents: Math.max(0, dueCents), overAccruedUnreconciled, currency };
+    return { dueCents, overAccruedUnreconciled, currency };
   }
 
   // B-LEG-M01-03 (conserto SEG-7-12-01 + A-01) — reconciliação das diárias quando a data de entrada é corrigida.
@@ -1390,6 +1385,12 @@ export class ChargeService {
     if (ctx.legacyHold) return { examined: true, accrued: 0, errors: 1 }; // LEGACY_HOLD_ACCRUAL
     // DEPOIS da conferência: sem data de entrada não há diária, mas o veículo em conferência também não sai.
     if (!ctx.enteredAt) return { examined: false, accrued: 0, errors: 0 };
+
+    // Saídas anteriores ao registro da suspensão de reparo não têm intervalo para limitar a cobrança.
+    if (ctx.processStatus === "RELEASED_FOR_REPAIR" && !ctx.suspensions.some(({ restartOnReturn, from, to }) =>
+      restartOnReturn && from <= now && (!to || to > now))) {
+      return { examined: true, accrued: 0, errors: 0 };
+    }
 
     const asOf = effectiveAsOf(ctx.frozenAt, now); // congelamento RN-DIA-04
     const params = buildAccrualParams(ctx, asOf);
@@ -1624,16 +1625,9 @@ function scanErrorReason(error: unknown): string {
   return error instanceof Error ? error.name : "error";
 }
 
-// TOTAL DEVIDO público (getPublicSummary) e o `balance` da memória (R-8): o MESMO cálculo, um só valor de débito.
-// Σ do líquido das exigíveis ainda não quitadas (cada uma com os ADJUSTMENTs que a apontam), clamp global em 0.
+// A guia e o resumo público consultam o mesmo saldo em aberto da autorização de saída.
 export function publicDueCents(lines: readonly ProcessCharge[]): number {
-  let cents = 0;
-  for (const line of lines) {
-    if (line.kind === "ADJUSTMENT" && !isRemovalExitAdjustment(line)) continue; // ajustes comuns entram via o alvo; reajuste de saída é independente
-    if (line.settledAt) continue; // já quitada → não é devida
-    cents += dailyNetCents(line.id, lines);
-  }
-  return Math.max(0, cents);
+  return summarizeOpenCharges(lines).dueCents;
 }
 
 function centsToMoneyString(cents: number): string {
@@ -1739,8 +1733,13 @@ export type SettlementPreview = {
   readonly earliestPaidOn: string;
   /** Há caixa aberto do pátio nesta conta? `null` quando não há conta para receber. */
   readonly cashSessionOpen: boolean | null;
-  readonly dailyPending: EntryTariffWarning | null;
+  readonly dailyPending: EntryTariffWarning | typeof DAILY_POSTING_PENDING | null;
 };
+
+const DAILY_POSTING_PENDING = {
+  code: "DAILY_POSTING_PENDING",
+  message: "O pagamento de agora cobre as cobranças lançadas. As diárias atrasadas ainda serão lançadas.",
+} as const;
 
 type SettlementPreviewReading = {
   readonly state: ReleaseChargeState;
@@ -1840,12 +1839,10 @@ function settlementAccountProblem(account: FinancialAccountRef | undefined, curr
 export function computeSettleable(state: ReleaseChargeState, lines: readonly ProcessCharge[]): Settleable {
   const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
   const overAccrued = new Set(state.overAccruedDailyIds);
-  const open = lines.filter((line) => (line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line)) && line.settledAt === undefined);
-  const settleable = open.filter((line) => !overAccrued.has(line.id));
-  // Diária zerada (estornada ou dispensada) não é cobrança: fora do recibo; o ato que cobre tudo só a carimba.
-  const payable = settleable.filter((line) => !isFullyReversedDaily(line, lines)); // REVERSED_NOT_BILLED
-  const netCentsById = new Map(payable.map((line) => [line.id, dailyNetCents(line.id, lines)]));
-  const totalDueCents = Math.max(0, payable.reduce((acc, line) => acc + (netCentsById.get(line.id) ?? 0), 0));
+  const open = lines.filter((line) => isExigibleCharge(line) && line.settledAt === undefined && !isFreeDaily(line, lines));
+  const { openCharges, dueCents: totalDueCents } = summarizeOpenCharges(lines, overAccrued);
+  const payable = openCharges.map(({ charge }) => charge);
+  const netCentsById = new Map(openCharges.map(({ charge, amountCents }) => [charge.id, amountCents]));
   return { currency, open, payable, netCentsById, totalDueCents };
 }
 

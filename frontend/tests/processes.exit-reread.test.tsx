@@ -51,7 +51,7 @@ after(() => {
 
 const TENANT_ID = "org-saida";
 const PROCESS_ID = "proc-saida-1";
-const PERMISSIONS = ["impound:read", "impound:allocate", "yard:read", "impound:transition", "release:approve", "release:process", "screen:impound_charges"];
+const PERMISSIONS = ["impound:read", "impound:allocate", "yard:read", "impound:transition", "release:approve", "release:process", "charging:read", "screen:impound_charges"];
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const notFound = () => json(404, { error: { code: "NOT_FOUND", reason: "not_found", message: "não previsto no teste" } });

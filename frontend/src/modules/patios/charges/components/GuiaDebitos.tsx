@@ -22,6 +22,7 @@ import { useCanCheckLegacyBilling } from "../../legacy-billing/ConferenciaPeriod
 import { ConferenciaPeriodoModal } from "../../legacy-billing/ConferenciaPeriodoModal";
 import { useLegacyBillingContext } from "../../legacy-billing/useLegacyBilling";
 import type { ChargeCommentView, ChargeKind, ChargeLine, ChargeStatementView, ChargeSubtotal, DailyModel } from "../charges.types";
+import { ChargeCommentForm } from "./ChargeCommentsPanel";
 
 // (5) Guia de débitos — memória de cálculo do processo (RN-DIA-06). B-LEG-M03-03e-a: refeita no padrão do sistema
 // (D-TELAS-SEGUEM-O-PADRAO), a partir das telas-modelo `ProcessoDossiePage.tsx` (dossiê), `WorkOrdersPage.tsx` (lista
@@ -60,8 +61,8 @@ const PAGE_SIZES = [20, 50] as const;
 
 export function matchesFilter(line: ChargeLine, filter: GuiaFilter | null): boolean {
   if (filter === null) return true;
-  if (filter === "open") return !line.settledAt;
-  if (filter === "settled") return Boolean(line.settledAt);
+  if (filter === "open") return !line.settledAt && !line.paymentNotRequired;
+  if (filter === "settled") return Boolean(line.settledAt) && !line.paymentNotRequired;
   return line.kind === filter;
 }
 
@@ -117,6 +118,12 @@ export function GuiaDebitos({
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [showProjectionControls, setShowProjectionControls] = useState(false);
+  const projectionAction = canProject && onAsOfDateChange && !denied && !printing ? (
+    <button type="button" className="pat-btn" aria-expanded={showProjectionControls} onClick={() => setShowProjectionControls((current) => !current)}>
+      {asOfDate ? "Filtrar · 1" : "Filtrar"}
+    </button>
+  ) : null;
 
   const launchAction =
     canCreate && !denied ? (
@@ -135,8 +142,9 @@ export function GuiaDebitos({
     <div className="m03-guia-debitos">
       <Card
         title="Guia de débitos"
-        action={fiscalAction ? (
+        action={fiscalAction || projectionAction ? (
           <div className="work-orders-actions">
+            {projectionAction}
             {fiscalAction}
             {launchAction}
           </div>
@@ -174,7 +182,7 @@ export function GuiaDebitos({
             onToggle={(id) => setExpandedId((current) => (current === id ? null : id))}
             canCreate={canCreate}
             onLaunch={onLaunch}
-            canProject={canProject}
+            canProject={canProject && showProjectionControls}
             asOfDate={asOfDate}
             onAsOfDateChange={onAsOfDateChange}
             stale={stale}
@@ -268,25 +276,34 @@ function GuideBody({
       key: "encargo",
       header: "Encargo",
       render: (line) => (
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+        <span className="m03-guia-debitos__encargo">
           <span className="m03-guia-debitos__nome">{getLinePrimaryLabel(line)}</span>
           {alertCharges.has(line.id) ? <Bell size={13} aria-label="Observação em alerta" role="img" /> : null}
         </span>
       ),
     },
-    { key: "cobranca", header: "Cobrança", width: 140, render: (line) => (line.kind === "DAILY" ? `Diária · ${getDailyWindowLabel(model)}` : getBillingModeLabel(line)) },
-    { key: "data", header: "Data", width: 102, tabular: true, render: (line) => (line.kind === "DAILY" ? `ref. ${formatRefDate(line.refDate)}` : formatDate(line.createdAt)) },
-    { key: "informada", header: "Informada", width: 82, align: "right", tabular: true, render: (line) => line.informedQuantity ?? "—" },
-    { key: "franquia", header: "Franquia", width: 74, align: "right", tabular: true, render: (line) => line.franchiseApplied ?? "—" },
-    { key: "teto", header: "Teto", width: 58, align: "right", tabular: true, render: (line) => line.capApplied ?? "—" },
-    { key: "cobrada", header: "Cobrada", width: 72, align: "right", tabular: true, render: (line) => line.quantity },
+    {
+      key: "cobranca", header: "Cobrança", width: printing ? 140 : "var(--m03-largura-cobranca, 17%)",
+      render: (line) => line.kind === "DAILY" ? `Diária · ${getDailyWindowLabel(model)}` : getBillingModeLabel(line),
+    },
+    { key: "data", header: "Data", width: printing ? 102 : "var(--m03-largura-data, 15%)", tabular: true, render: (line) => (line.kind === "DAILY" ? `ref. ${formatRefDate(line.refDate)}` : formatDate(line.createdAt)) },
+    ...(printing ? ([
+      { key: "informada", header: "Informada", width: 82, align: "right", tabular: true, render: (line) => line.informedQuantity ?? "—" },
+      { key: "franquia", header: "Franquia", width: 74, align: "right", tabular: true, render: (line) => line.franchiseApplied ?? "—" },
+      { key: "teto", header: "Teto", width: 58, align: "right", tabular: true, render: (line) => line.capApplied ?? "—" },
+      { key: "cobrada", header: "Cobrada", width: 72, align: "right", tabular: true, render: (line) => line.quantity },
+    ] satisfies readonly DenseColumn<ChargeLine>[]) : []),
     { key: "unitario", header: "Unitário", width: 114, align: "right", tabular: true, render: (line) => formatMoney(line.unitAmount, line.currency) },
     { key: "total", header: "Total", width: 114, align: "right", tabular: true, render: (line) => formatMoney(line.totalAmount, line.currency) },
     {
       key: "situacao",
       header: "Situação",
-      width: 94,
-      render: (line) => (line.settledAt ? <StatusPill sm label="Quitado" {...PILL_OK} /> : <StatusPill sm label="Em aberto" {...PILL_OPEN} />),
+      width: printing ? 94 : "max(88px, 16%)",
+      render: (line) => line.paymentNotRequired
+        ? <StatusPill sm label={line.kind === "ADJUSTMENT" ? "Ajuste" : "Sem cobrança"} {...PILL_SIM} />
+        : line.settledAt
+          ? <StatusPill sm label="Quitado" {...PILL_OK} />
+          : <StatusPill sm label="Em aberto" {...PILL_OPEN} />,
     },
   ];
 
@@ -343,7 +360,7 @@ function GuideBody({
         <StatePanel tone="empty" title="Nenhum encargo neste filtro" detail="Limpe o filtro para ver todos os encargos do processo." actions={<StatePanelAction label="Limpar filtro" variant="secondary" onClick={() => onFilter(null)} />} embedded />
       ) : (
         <>
-          <div className="m03-guia-debitos__rolagem">
+          <div className={printing ? "m03-guia-debitos__rolagem" : "m03-guia-debitos__rolagem m03-guia-debitos__rolagem--compacta"}>
             <DenseTable
               columns={columns}
               rows={page}
@@ -353,6 +370,7 @@ function GuideBody({
               onRowClick={(line) => onToggle(line.id)}
               expandedKey={expandedId}
               cellTitle={(line, key) => (key === "encargo" ? getLinePrimaryLabel(line) : undefined)}
+              detailColumnWidth={40}
               renderDetail={(line) => (
                 <ChargeLineDetail
                   line={line}
@@ -547,7 +565,7 @@ function SubtotalsTable({ statement, totalLabel }: { readonly statement: ChargeS
 }
 
 // Simulação da retirada (charging:project): só o que o servidor projetou. Sem tarifa, o aviso — e nenhum valor antigo
-// aparece rotulado como simulado. Os subtotais por tipo continuam os de agora (F-5 fora desta fatia).
+// aparece rotulado como simulado.
 function ProjectionBlock({ statement }: { readonly statement: ChargeStatementView }) {
   if (!statement.projectedLines && !statement.projectionBlocked) return null;
   return (
@@ -561,8 +579,13 @@ function ProjectionBlock({ statement }: { readonly statement: ChargeStatementVie
         </Alert>
       ) : (
         <>
-          <p>{`Total simulado: ${formatMoney(statement.projectedTotal, statement.currency)}`}</p>
-          <p>{`Saldo simulado: ${formatMoney(statement.projectedBalance, statement.currency)}`}</p>
+          <dl className="m03-guia-debitos__valores-simulados">
+            <ProjectionValue label="Total simulado" value={formatMoney(statement.projectedTotal, statement.currency)} />
+            <ProjectionValue label="Saldo simulado" value={formatMoney(statement.projectedBalance, statement.currency)} />
+            {statement.projectedSubtotals?.map((subtotal) => (
+              <ProjectionValue key={subtotal.kind} label={`Subtotal simulado · ${subtotal.kindLabel}`} value={formatMoney(subtotal.total, statement.currency)} />
+            ))}
+          </dl>
           {statement.projectedLines && statement.projectedLines.length > 0 ? (
             <div className="ui-table-wrap">
               <table className="ui-table" aria-label="Diárias simuladas">
@@ -608,6 +631,15 @@ function DetailField({ label, value }: { readonly label: string; readonly value:
   );
 }
 
+function ProjectionValue({ label, value }: { readonly label: string; readonly value: string }) {
+  return (
+    <div>
+      <dt>{label}: </dt>
+      <dd>{value}</dd>
+    </div>
+  );
+}
+
 // Memória de cálculo de UMA linha, em passos, com os valores que o servidor gravou. A base do teto e o autor
 // são snapshots vindos do servidor: nada é reconstruído nem inventado.
 function ChargeLineDetail({
@@ -648,7 +680,7 @@ function ChargeLineDetail({
         ];
   return (
     <div className="pat-ab-detail-content" data-detalhe-de={line.id}>
-      <div className="pat-ab-detail-grid">
+      <div className="pat-ab-detail-grid m03-guia-debitos__detalhe">
         <div className="pat-ab-detail-col" aria-label="Memória de cálculo">
           <strong>Memória de cálculo</strong>
           {steps.map(([label, value]) => (
@@ -664,7 +696,7 @@ function ChargeLineDetail({
           <DetailField label="Lançado por" value={line.authorName ?? "não registrado"} />
           <DetailField label="Base do teto neste lançamento" value={line.capBaseQuantity ?? "não registrado"} />
           {line.description && line.description.trim() !== getLinePrimaryLabel(line) ? <DetailField label="Descrição" value={line.description.trim()} /> : null}
-          <DetailField label="Situação" value={line.settledAt ? `Quitado em ${formatDateTime(line.settledAt)}` : "Em aberto"} />
+          <DetailField label="Situação" value={line.paymentNotRequired ? (line.kind === "ADJUSTMENT" ? "Ajuste registrado" : "Sem cobrança") : line.settledAt ? `Quitado em ${formatDateTime(line.settledAt)}` : "Em aberto"} />
         </div>
         <ChargeLineComments chargeId={line.id} comments={comments} canComment={canComment} saving={commentSaving} onComment={onComment} />
       </div>
@@ -692,11 +724,8 @@ function ChargeLineComments({
   readonly saving: boolean;
   readonly onComment?: (body: string, alert: boolean, chargeId: string) => Promise<boolean>;
 }) {
-  const [body, setBody] = useState("");
-  const [alert, setAlert] = useState(false);
-  const fieldId = `m03-obs-${chargeId}`;
   return (
-    <div className="pat-ab-detail-col">
+    <div className="pat-ab-detail-col m03-guia-debitos__comentarios">
       <strong>Observações deste encargo</strong>
       {comments.length === 0 ? <span style={legendStyle}>Nenhuma observação neste encargo.</span> : null}
       <ul className="m03-guia-debitos__obs">
@@ -711,26 +740,7 @@ function ChargeLineComments({
         ))}
       </ul>
       {canComment && onComment ? (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            void onComment(body, alert, chargeId).then((ok) => {
-              if (ok) {
-                setBody("");
-                setAlert(false);
-              }
-            });
-          }}
-        >
-          <label htmlFor={fieldId}>Nova observação do encargo</label>
-          <textarea id={fieldId} maxLength={2000} required value={body} onChange={(event) => setBody(event.currentTarget.value)} />
-          <label>
-            <input type="checkbox" checked={alert} onChange={(event) => setAlert(event.currentTarget.checked)} /> Marcar como alerta
-          </label>
-          <button type="submit" className="pat-btn" disabled={saving || !body.trim()}>
-            Registrar observação
-          </button>
-        </form>
+        <ChargeCommentForm label="Nova observação do encargo" saving={saving} onCreate={(body, alert) => onComment(body, alert, chargeId)} />
       ) : null}
     </div>
   );

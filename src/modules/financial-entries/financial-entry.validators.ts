@@ -1,9 +1,9 @@
-import { parseBusinessDate } from "../../config/business-time.js";
+import { endOfBusinessDay, parseBusinessDate } from "../../config/business-time.js";
 import { createFinancialItemParsers, roundMoney } from "../tariffs/financial-item.shape.js";
 import {
   FINANCIAL_ENTRY_DIRECTIONS,
   FINANCIAL_ENTRY_DIVERGENCE_TYPES,
-  FINANCIAL_ENTRY_PAYMENT_METHODS,
+  FINANCIAL_ENTRY_INPUT_PAYMENT_METHODS,
   FINANCIAL_STATEMENT_ORDERINGS,
   FinancialEntryError,
   type FinancialStatementOrdering,
@@ -12,7 +12,7 @@ import {
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const DIRECTION_ALLOWLIST = new Set<string>(FINANCIAL_ENTRY_DIRECTIONS);
-const PAYMENT_METHOD_ALLOWLIST = new Set<string>(FINANCIAL_ENTRY_PAYMENT_METHODS);
+const PAYMENT_METHOD_ALLOWLIST = new Set<string>(FINANCIAL_ENTRY_INPUT_PAYMENT_METHODS);
 const DIVERGENCE_TYPE_ALLOWLIST = new Set<string>(FINANCIAL_ENTRY_DIVERGENCE_TYPES);
 
 // Máquina monetária COMPARTILHADA (mesma de Conta/Título/Orçamento): roundMoney (2 casas) +
@@ -159,6 +159,14 @@ export function parseOccurredAt(value: unknown): Date {
   return date;
 }
 
+export function assertOccurredAtNotInFuture(occurredAt: Date): void {
+  if (occurredAt.getTime() > Date.now()) {
+    throw new FinancialEntryError(
+      422, "FINANCIAL_ENTRY_UNPROCESSABLE", "settlement_date_in_future", "The payment date cannot be in the future.",
+    );
+  }
+}
+
 export function parseRequiredUuid(value: unknown, field: string): string {
   const normalized = optionalString(value);
   if (normalized === undefined) {
@@ -241,9 +249,15 @@ export function parseOptionalFilterUuid(value: unknown): string | undefined {
 }
 
 // Filtro de data (from/to do occurred_at) — LENIENTE: data inválida vira undefined (não 400).
-export function parseOptionalFilterDate(value: unknown): Date | undefined {
+export function parseOptionalFilterDate(value: unknown, boundary?: "from" | "to"): Date | undefined {
   if (value === undefined || value === null || value === "") return undefined;
-  const date = new Date(String(value));
+  const raw = String(value).trim();
+  if (boundary !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const date = parseBusinessDate(raw);
+    if (Number.isNaN(date.getTime())) return undefined;
+    return boundary === "to" ? endOfBusinessDay(date) : date;
+  }
+  const date = new Date(raw);
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
 

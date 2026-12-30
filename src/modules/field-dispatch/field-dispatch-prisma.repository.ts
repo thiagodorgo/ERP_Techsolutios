@@ -4,6 +4,7 @@ import { findMobileStageReceipt, withMobileStageReceipt, type MobileStageReceipt
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { PrismaAuthorityRemovalTrackingRepository } from "../authority/authority-removal-tracking.repository.js";
 import { markDispatchedByWorkOrder } from "../authority/authority-removal-queue.repository.js";
+import { WORK_ORDER_PRIORITIES } from "../work-orders/work-order.types.js";
 import { workOrderAssignRepositoryForTx } from "../work-orders/work-order-scope.js";
 import { isUniqueViolationOf } from "../inventory/inventory-prisma.repository.js";
 import { deriveTowKmOnCompletion } from "../work-orders/work-order-prisma.repository.js";
@@ -32,10 +33,11 @@ import type {
   FindFieldDispatchByIdempotencyKeyInput,
   TransitionFieldDispatchInput,
 } from "./field-dispatch.types.js";
-import { FIELD_DISPATCH_SYNC_RECEIPT_KEYS, FieldDispatchError, FieldDispatchIdempotencyKeyTakenError } from "./field-dispatch.types.js";
+import { FIELD_DISPATCH_GROUP_STATUSES, FIELD_DISPATCH_SYNC_RECEIPT_KEYS, FieldDispatchError, FieldDispatchIdempotencyKeyTakenError } from "./field-dispatch.types.js";
 import {
   assertNotTransitionEventType,
   classifyOperatorsAtFixTime,
+  summarizeFieldDispatches,
   type CreateFieldDispatchEventInput,
   type FieldDispatchRepository,
 } from "./field-dispatch.repository.js";
@@ -170,10 +172,14 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
     // B-WO-LEITURA — o alvo imposto ao papel de campo é o `actor.userId`; fora da forma de UUID ele não chega a consultar
     // (`operator_user_id` é `@db.Uuid`): página vazia, como `assignedToActorUuidOperatorIds` na lista de OS.
     if (input.operatorUserId !== undefined && !isWorkOrderUuid(input.operatorUserId)) {
-      return { items: [], total: 0, limit: input.limit, offset: input.offset };
+      return {
+        items: [], total: 0, limit: input.limit, offset: input.offset,
+        summary: input.includeSummary ? summarizeFieldDispatches(new Map(), 0) : undefined,
+      };
     }
-    const where = buildWhere(input);
-    const [items, total] = await Promise.all([
+    const baseWhere = buildWhere(input);
+    const where = input.group ? { AND: [baseWhere, groupWhere(input.group, input.readWorkOrderFields)] } : baseWhere;
+    const [items, total, byStatus, urgent] = await Promise.all([
       this.client.fieldDispatch.findMany({
         where,
         orderBy: [
@@ -182,15 +188,21 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
         ],
         take: input.limit,
         skip: input.offset,
+        include: { work_order: input.readWorkOrderFields ? { select: { code: true, title: true, priority: true } } : false },
       }),
       this.client.fieldDispatch.count({ where }),
+      input.includeSummary ? this.client.fieldDispatch.groupBy({ by: ["status"], where: baseWhere, _count: { _all: true } }) : undefined,
+      input.includeSummary && input.readWorkOrderFields
+        ? this.client.fieldDispatch.count({ where: { AND: [baseWhere, groupWhere("urgent", true)] } })
+        : 0,
     ]);
 
     return {
-      items: items.map(mapFieldDispatchRecord),
+      items: items.map((item) => ({ ...mapFieldDispatchRecord(item), workOrder: item.work_order })),
       total,
       limit: input.limit,
       offset: input.offset,
+      summary: byStatus ? summarizeFieldDispatches(new Map(byStatus.map((row) => [row.status, row._count._all])), urgent) : undefined,
     };
   }
 
@@ -576,26 +588,44 @@ export async function createPrismaFieldDispatchRepository(): Promise<RlsPrismaFi
   return new RlsPrismaFieldDispatchRepository(prisma);
 }
 
+function groupWhere(group: NonNullable<ListFieldDispatchesInput["group"]>, readWorkOrderFields = false): Prisma.FieldDispatchWhereInput {
+  if (group === "urgent") return readWorkOrderFields ? { work_order: { priority: "urgent" } } : { OR: [] };
+  return { status: { in: [...FIELD_DISPATCH_GROUP_STATUSES[group]] } };
+}
+
 function buildWhere(input: ListFieldDispatchesInput): Prisma.FieldDispatchWhereInput {
+  const and: Prisma.FieldDispatchWhereInput[] = [];
+  // A relação pode receber mais de um predicado de alcance e de filtro ao mesmo tempo.
+  if (input.workOrderAssignedOperatorIn) {
+    and.push({ work_order: { assigned_operator_id: { in: input.workOrderAssignedOperatorIn.filter(isWorkOrderUuid) } } });
+  }
+  if (input.workOrderYardRead) {
+    and.push({ work_order: workOrderYardReadWhere(input.workOrderYardRead) }); // OS-PATIO:despacho-lista
+  }
+  if (input.priority) {
+    if (input.readWorkOrderFields) {
+      and.push({ work_order: { priority: input.priority === "unknown" ? { notIn: [...WORK_ORDER_PRIORITIES] } : input.priority } });
+    } else if (input.priority !== "unknown") {
+      and.push({ OR: [] });
+    }
+  }
+  if (input.search) {
+    const text = { contains: input.search, mode: "insensitive" } as const;
+    const matches: Prisma.FieldDispatchWhereInput[] = [{ observation: text }, { reason: text }];
+    if (isWorkOrderUuid(input.search)) {
+      matches.push({ id: input.search }, { work_order_id: input.search }, { operator_user_id: input.search });
+    }
+    if (input.readWorkOrderFields) {
+      matches.push({ work_order: { OR: [{ code: text }, { title: text }] } });
+    }
+    and.push({ OR: matches });
+  }
   return {
     tenant_id: input.tenantId,
-    ...(input.status ? { status: input.status } : {}),
-    ...(input.workOrderId ? { work_order_id: input.workOrderId } : {}),
-    ...(input.operatorUserId ? { operator_user_id: input.operatorUserId } : {}),
-    // B-WO-LEITURA — o despacho cuja OS ainda é do ator: a relação `work_order` (já existente, sem migração); `in: []`
-    // não devolve nada.
-    ...(input.workOrderAssignedOperatorIn
-      ? { work_order: { assigned_operator_id: { in: input.workOrderAssignedOperatorIn.filter(isWorkOrderUuid) } } }
-      : {}),
-    ...(input.workOrderYardRead ? { AND: [{ work_order: workOrderYardReadWhere(input.workOrderYardRead) }] } : {}), // OS-PATIO:despacho-lista
-    ...(input.search
-      ? {
-          OR: [
-            { observation: { contains: input.search, mode: "insensitive" } },
-            { reason: { contains: input.search, mode: "insensitive" } },
-          ],
-        }
-      : {}),
+    status: input.status,
+    work_order_id: input.workOrderId,
+    operator_user_id: input.operatorUserId,
+    AND: and,
   };
 }
 

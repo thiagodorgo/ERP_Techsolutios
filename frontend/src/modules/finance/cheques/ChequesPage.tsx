@@ -3,7 +3,6 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { Modal } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
-import { useScreenAppearance } from "../../appearance";
 import { useFinancialAccounts } from "../accounts/useFinancialAccounts";
 import type { FinancialSummary } from "../dashboard/financial-summary.types";
 import { useFinancialSummary } from "../dashboard/useFinancialSummary";
@@ -15,16 +14,14 @@ import type { Cheque, ChequeAction } from "./cheques.types";
 import { ChequeClearConfirm, confirmTitle } from "./components/ChequeClearConfirm";
 import { ChequeFormModal, type ChequeFormSubmit } from "./components/ChequeFormModal";
 import { accountNameOf, type ChequeDetailState, type ChequesViewModel } from "./components/cheques.shared";
-import { ChequesViewA } from "./components/ChequesViewA";
 import { ChequesViewB } from "./components/ChequesViewB";
-import { ChequesViewC } from "./components/ChequesViewC";
 import { useChequeActions, type StateAction } from "./useChequeActions";
 import { EMPTY_FILTER, useChequeAccountCounts, useCheques, useChequeCounts, type ChequeListFilter } from "./useCheques";
 
 // B-SAN3-24 (24a) — a tela de Cheques em `/finance/cheques` (referência aprovada `screen-refs/cheques-3opcoes`). É o
-// CONTÊINER das 3 aparências (`useScreenAppearance("cheques")`, D-APARENCIA-POR-USUARIO), no molde da tela-modelo
-// `FinanceiroPage`: chama cada rota, guarda o filtro e entrega dados e ações a uma view PURA. As 3 aparências usam a MESMA
-// camada de dados, a MESMA função de ações (`chequeActionsFor`) e a MESMA confirmação (`ChequeClearConfirm`, com o texto
+// CONTÊINER do desenho único (B-CONFIGURACOES-USUARIO, F7: `ChequesViewB`), no molde da tela-modelo
+// `FinanceiroPage`: chama cada rota, guarda o filtro e entrega dados e ações a uma view PURA, com a MESMA
+// função de ações (`chequeActionsFor`) e uma só confirmação (`ChequeClearConfirm`, com o texto
 // de `cashImpactFor`). Depois de toda escrita a tela relê a lista, as contagens e o resumo. Estados §7: carregando,
 // vazio, erro, acesso não permitido (rota guardada por `cheques:read`; 403 do servidor) e dados desatualizados.
 
@@ -38,22 +35,21 @@ const DONE_MESSAGES: Readonly<Record<StateAction, string>> = {
 
 export function ChequesPage() {
   const { can } = usePermissions();
-  const { appearance } = useScreenAppearance("cheques");
   const perms: PermissionSet = useMemo(() => ({ has: (permission: string) => can(permission) }), [can]);
   const canRead = can("cheques:read");
 
   const [filter, setFilter] = useState<ChequeListFilter>(EMPTY_FILTER);
-  const limit = appearance === "C" ? 100 : 20;
+  const limit = 20;
   const [offset, setOffset] = useState(0);
   const page = useMemo(() => ({ offset, limit }), [offset, limit]);
 
   const cheques = useCheques(filter, page, { enabled: canRead });
-  const pending = useCheques({ ...EMPTY_FILTER, status: "pending", accountId: filter.accountId }, { offset: 0, limit: 100 }, { enabled: canRead && appearance === "C" });
+  const pending = useCheques({ ...EMPTY_FILTER, status: "registered", accountId: filter.accountId }, { offset: 0, limit: 100 }, { enabled: canRead });
   const counts = useChequeCounts(filter.direction, filter.accountId, { enabled: canRead });
   const summary = useFinancialSummary();
   const accounts = useFinancialAccounts({ enabled: can("financial_accounts:read") });
   const accountIds = useMemo(() => accounts.items.map((account) => account.id), [accounts.items]);
-  const accountCounts = useChequeAccountCounts(accountIds, { enabled: canRead && appearance === "B" });
+  const accountCounts = useChequeAccountCounts(accountIds, { enabled: canRead });
   const actions = useChequeActions(cheques.context);
 
   const [details, setDetails] = useState<Readonly<Record<string, ChequeDetailState>>>({});
@@ -179,7 +175,7 @@ export function ChequesPage() {
     accounts: accounts.items,
     accountsLoading: accounts.loading,
     accountCounts: accountCounts.counts,
-    pending: appearance === "C" ? pending.list : null,
+    pending: pending.list,
     canRegister: canRegisterCheque(perms),
     actionsFor: (cheque) => chequeActionsFor(cheque, perms),
     details,
@@ -202,7 +198,7 @@ export function ChequesPage() {
 
   return (
     <>
-      {appearance === "B" ? <ChequesViewB {...model} /> : appearance === "C" ? <ChequesViewC {...model} /> : <ChequesViewA {...model} />}
+      <ChequesViewB {...model} />
 
       {confirm && impact ? (
         <Modal title={confirmTitle(confirm.action)} open onClose={() => setConfirm(null)}>

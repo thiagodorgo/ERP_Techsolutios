@@ -30,6 +30,16 @@ export class ImpoundDocumentController {
 
   async getDocumentVersion(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
+    if (request.query.imagem_entrada !== undefined) {
+      const file = await service.getEntryDocumentImage(
+        actor,
+        readRouteParam(request.params.processId),
+        readRouteParam(request.params.documentId),
+        readRouteParam(request.params.version),
+        request.query.imagem_entrada,
+      );
+      return { file, headers: { "Cache-Control": "no-store" } };
+    }
     const document = await service.getDocumentVersion(
       actor,
       readRouteParam(request.params.processId),

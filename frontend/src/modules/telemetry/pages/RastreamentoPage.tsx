@@ -9,7 +9,7 @@ import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, State
 import { Card, Skeleton } from "../../../components/ui";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ProfessionalPicker } from "../components/ProfessionalPicker";
-import { TELEMETRY_PERIOD_NOTE, TelemetryPeriodFilter } from "../components/TelemetryPeriodFilter";
+import { TelemetryPeriodPanel, TelemetryPeriodToggle } from "../components/TelemetryPeriodFilter";
 import { TrackMapCanvas } from "../components/TrackMapCanvas";
 import { orderTrackPoints, summarizeTrack } from "../map/trackGeometry";
 import { formatLastSeen } from "../telemetry.adapter";
@@ -17,9 +17,6 @@ import { DEFAULT_TELEMETRY_PERIOD } from "../telemetry.types";
 import type { TelemetryPeriod, TelemetrySource, TrackView } from "../telemetry.types";
 import { useTelemetryTrack } from "../useTelemetryTrack";
 
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
-const fieldStyle: CSSProperties = { minWidth: 220 };
-const noteStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", marginTop: "var(--space-6)" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 const captionStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", marginBottom: "var(--space-10)", fontWeight: 600 };
 const mapWrapStyle: CSSProperties = { position: "relative" };
@@ -110,6 +107,7 @@ export function RastreamentoPage() {
   const { activeContext } = useTenantContext();
   const [professionalId, setProfessionalId] = useState("");
   const [period, setPeriod] = useState(DEFAULT_TELEMETRY_PERIOD);
+  const [periodOpen, setPeriodOpen] = useState(false);
   const [forbidden, setForbidden] = useState(false);
   // Cada consulta tem o seu resultado: ao trocar, a resposta anterior (mesmo atrasada) não aparece sob o filtro novo.
   const queryKey = [activeContext?.tenantId, activeContext?.branchId, professionalId, period.from, period.to].join("|");
@@ -120,19 +118,15 @@ export function RastreamentoPage() {
         kicker="Controle · Telemetria"
         title="Rastreamento"
         subtitle="Trajeto percorrido por um profissional no período, traçado a partir das leituras de localização consentidas do app de campo."
+        actions={forbidden ? undefined : (
+          <>
+            <ProfessionalPicker value={professionalId} onChange={setProfessionalId} />
+            <TelemetryPeriodToggle open={periodOpen} onToggle={() => setPeriodOpen((open) => !open)} />
+          </>
+        )}
       />
 
-      {forbidden ? null : (
-        <Card title="Filtros">
-          <div style={filterRowStyle}>
-            <div style={fieldStyle}>
-              <ProfessionalPicker value={professionalId} onChange={setProfessionalId} />
-            </div>
-            <TelemetryPeriodFilter period={period} onChange={setPeriod} />
-          </div>
-          <p style={noteStyle}>{TELEMETRY_PERIOD_NOTE}</p>
-        </Card>
-      )}
+      {!forbidden && periodOpen ? <TelemetryPeriodPanel period={period} onChange={setPeriod} /> : null}
 
       <TrackResult key={queryKey} professionalId={professionalId} period={period} onForbidden={setForbidden} />
     </section>
@@ -231,7 +225,7 @@ function TrackResult({
     <>
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--3 telemetry-kpi-row" aria-busy={loading || undefined}>
         <KpiStatCard icon={MapPin} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown(rows.length)} label="Pontos no período" hint={hint(`precisão média ${formatAccuracy(average)}`)} pressed={listFilter === null} onClick={() => applyFilter(null)} />
         <KpiStatCard icon={Crosshair} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={shown(lessAccurate)} label="Menos precisos que a média" hint={hint("margem de erro acima da média")} {...marked(LESS_ACCURATE)} onClick={() => toggleFilter(LESS_ACCURATE)} />
         <KpiStatCard icon={HelpCircle} iconBg="var(--ps-superficie-2)" iconColor="var(--text-secondary)" value={shown(rows.filter((row) => row.accuracyM === null).length)} label="Sem precisão informada" hint={hint("leitura sem margem de erro")} {...marked(NO_ACCURACY)} onClick={() => toggleFilter(NO_ACCURACY)} />
@@ -263,75 +257,77 @@ function TrackResult({
         />
       ) : null}
 
-      {display === "track" || display === "empty" ? (
-        <Card
-          title="Trajeto"
-          action={
-            <span style={countStyle}>
-              {summary.count} ponto(s){isRefreshing ? " · atualizando…" : ""}
-            </span>
-          }
-        >
-          {display === "track" ? (
-            <p style={captionStyle}>
-              {summary.count} ponto(s) · {describePeriod(period)} · precisão média {formatAccuracy(average)}
-            </p>
-          ) : null}
-          <div style={mapWrapStyle}>
-            <TrackMapCanvas points={items} />
-            {display === "empty" ? (
-              <div style={emptyOverlayStyle} role="status">
-                {TRACK_EMPTY_MESSAGE}
-              </div>
-            ) : null}
-          </div>
-        </Card>
-      ) : null}
-
       <FilterChip label={filterLabel} onClear={() => applyFilter(null)} />
 
-      {rows.length > 0 ? (
-        <Card title="Pontos do trajeto" action={<span style={countStyle}>{dense.total} ponto(s)</span>}>
-          {dense.total === 0 ? (
-            <StatePanel tone="empty" embedded title="Nenhum ponto neste filtro" detail="Tire o filtro para ver os outros pontos do período." />
-          ) : (
-            <>
-              <DenseTable
-                rows={dense.visibleItems}
-                keyForRow={(item) => item.key}
-                columns={columns}
-                sort={dense.sort}
-                onSort={dense.toggleSort}
-                onRowClick={(item) => setExpandedKey((current) => (current === item.key ? null : item.key))}
-                expandedKey={expandedKey}
-                renderDetail={(item) => (
-                  <div className="pat-ab-detail-content">
-                    <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
-                      <div className="pat-ab-detail-col">
-                        <DetailProp label="Quando">{formatLastSeen(item.capturedAt)}</DetailProp>
-                      </div>
-                      <div className="pat-ab-detail-col">
-                        <DetailProp label="Precisão">{formatAccuracy(item.accuracyM)}</DetailProp>
+      <div className="telemetry-track-results">
+        {rows.length > 0 ? (
+          <Card title="Pontos do trajeto" action={<span style={countStyle}>{dense.total} ponto(s)</span>}>
+            {dense.total === 0 ? (
+              <StatePanel tone="empty" embedded title="Nenhum ponto neste filtro" detail="Tire o filtro para ver os outros pontos do período." />
+            ) : (
+              <>
+                <DenseTable
+                  rows={dense.visibleItems}
+                  keyForRow={(item) => item.key}
+                  columns={columns}
+                  sort={dense.sort}
+                  onSort={dense.toggleSort}
+                  onRowClick={(item) => setExpandedKey((current) => (current === item.key ? null : item.key))}
+                  expandedKey={expandedKey}
+                  renderDetail={(item) => (
+                    <div className="pat-ab-detail-content">
+                      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+                        <div className="pat-ab-detail-col">
+                          <DetailProp label="Quando">{formatLastSeen(item.capturedAt)}</DetailProp>
+                        </div>
+                        <div className="pat-ab-detail-col">
+                          <DetailProp label="Precisão">{formatAccuracy(item.accuracyM)}</DetailProp>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                )}
-              />
-              <DenseListPagination
-                page={dense.page}
-                pageSize={dense.pageSize}
-                pageSizeOptions={dense.pageSizeOptions}
-                total={dense.total}
-                totalPages={dense.totalPages}
-                pageStart={dense.pageStart}
-                pageEnd={dense.pageEnd}
-                onPageChange={dense.setPage}
-                onPageSizeChange={dense.setPageSize}
-              />
-            </>
-          )}
-        </Card>
-      ) : null}
+                  )}
+                />
+                <DenseListPagination
+                  page={dense.page}
+                  pageSize={dense.pageSize}
+                  pageSizeOptions={dense.pageSizeOptions}
+                  total={dense.total}
+                  totalPages={dense.totalPages}
+                  pageStart={dense.pageStart}
+                  pageEnd={dense.pageEnd}
+                  onPageChange={dense.setPage}
+                  onPageSizeChange={dense.setPageSize}
+                />
+              </>
+            )}
+          </Card>
+        ) : null}
+
+        {display === "track" || display === "empty" ? (
+          <Card
+            title="Trajeto"
+            action={
+              <span style={countStyle}>
+                {summary.count} ponto(s){isRefreshing ? " · atualizando…" : ""}
+              </span>
+            }
+          >
+            {display === "track" ? (
+              <p style={captionStyle}>
+                {summary.count} ponto(s) · {describePeriod(period)} · precisão média {formatAccuracy(average)}
+              </p>
+            ) : null}
+            <div style={mapWrapStyle}>
+              <TrackMapCanvas points={items} />
+              {display === "empty" ? (
+                <div style={emptyOverlayStyle} role="status">
+                  {TRACK_EMPTY_MESSAGE}
+                </div>
+              ) : null}
+            </div>
+          </Card>
+        ) : null}
+      </div>
     </>
   );
 }

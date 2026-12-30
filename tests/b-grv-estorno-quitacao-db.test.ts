@@ -64,6 +64,20 @@ if (!connectionString) {
     expectRefused(reply);
   });
 
+  test("P-TITULO-QUITACAO-ACEITA-AUMENTO: mudar o valor pela rota não descola o título do recibo", async () => {
+    const h = await harness();
+    const org = await h.organization("title-amount");
+    const s = await h.settledVehicle(org);
+    const before = await h.moneyState(org, s);
+    assert.deepEqual([before.titles[0]?.status, before.titles[0]?.paid], ["paid", "150.00"]);
+
+    const reply = await h.call(org, "PATCH", `/financial-titles/${s.titleId}`, { amount: 300 });
+    assert.deepEqual([reply.status, reply.body?.error?.reason], [422, "yard_settlement_title_amount_immutable"]);
+    assert.deepEqual(await h.moneyState(org, s), before);
+    const title = await h.call(org, "GET", `/financial-titles/${s.titleId}`);
+    assert.equal(title.body.data.amount, 150);
+  });
+
   test("quitacao: a baixa comum continua estornando e reabrindo o titulo", async () => {
     const h = await harness();
     const org = await h.organization("t04");
@@ -192,8 +206,8 @@ async function bootstrap(url: string) {
       VALUES (${t}::uuid, ${branch!.id}::uuid, 'Pátio', 'Rua 1', ${account.id}::uuid) RETURNING id`;
     await abrirCaixa(admin, t, account.id); // B-J4: receber em dinheiro no balcão exige caixa
     const [process] = await admin.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
-      VALUES (${t}::uuid, ${profile!.id}::uuid, ${yard!.id}::uuid, 'Autoridade', true, 'Placa adulterada', 'ACTIVE_CUSTODY', ${enteredAt}, NULL, 1, ${hash})
+      INSERT INTO impound_processes (owner_name, vehicle_plate, vehicle_model, vehicle_color, tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
+      VALUES ('Pessoa proprietária', 'ABC1D23', 'Modelo sintético', 'Prata', ${t}::uuid, ${profile!.id}::uuid, ${yard!.id}::uuid, 'Autoridade', true, 'Placa adulterada', 'ACTIVE_CUSTODY', ${enteredAt}, NULL, 1, ${hash})
       RETURNING id`;
     await admin.$executeRaw`
       INSERT INTO custody_events (tenant_id, process_id, seq, type, payload, occurred_at, prev_hash, hash)

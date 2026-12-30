@@ -38,6 +38,7 @@ import {
   isCustodyDocumentType,
   isUserTermIdentityDocumentType,
 } from "./attachment.types.js";
+import { isAttachmentPurgeWorkerHealthy } from "./attachment-purge.jobs.js";
 import { parseRequiredEntityType, parseRequiredUuid } from "./attachment.validators.js";
 
 const logger = createLogger();
@@ -106,9 +107,9 @@ export class AttachmentService {
     const publicMetadata = this.buildAttachmentMetadata(entityType, upload);
 
     // Idempotência TENANT-SCOPED (§6 / RN-ANEXO-06): duplicado ativo com o mesmo client_action_id → 409,
-    // ANTES de escanear/armazenar.
+    // ANTES de escanear/armazenar. A linha pendente reserva a ação até a finalização.
     if (upload.clientActionId) {
-      const existing = await this.repository.findActiveByClientActionId(actor.tenantId, entityType, entityId, upload.clientActionId);
+      const existing = await this.repository.findActiveByClientActionId(actor.tenantId, entityType, entityId, upload.clientActionId, true);
       if (existing) {
         throw new AttachmentError(409, "ATTACHMENT_CONFLICT", "already_uploaded", "An attachment with this client_action_id already exists for this entity.");
       }
@@ -303,14 +304,12 @@ export class AttachmentService {
     if (descriptor) {
       await this.assertWritable(actor, descriptor, attachment.entityId);
     }
-    const removed = await this.repository.deleteAttachment(actor.tenantId, attachment.id);
-    if (!removed) {
-      throw new AttachmentError(404, "ATTACHMENT_NOT_FOUND", "attachment_not_found", "Attachment was not found.");
+    if (env.NODE_ENV === "production" && !isAttachmentPurgeWorkerHealthy()) {
+      throw new AttachmentError(503, "ATTACHMENT_PURGE_UNAVAILABLE", "attachment_purge_unavailable", "A exclusão de arquivos está indisponível no momento.");
     }
-    if (removed.storageKey) {
-      await deleteStoredAttachmentFile(removed.storageKey, removed.storageProvider === "s3" ? "s3" : "local");
-    }
-    return removed;
+    const pending = await this.repository.requestPurge(actor.tenantId, attachment.id);
+    if (!pending) throw this.attachmentNotFound();
+    return pending;
   }
 
   // Download/delete só têm o id do anexo: carrega (404 se fora do tenant), resolve o descriptor pelo

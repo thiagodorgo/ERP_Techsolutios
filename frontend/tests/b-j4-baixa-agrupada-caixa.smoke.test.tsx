@@ -331,7 +331,7 @@ after(() => {
 
 const TENANT_ID = "org-baixa";
 const CASH_READ = ["charging:settle", "screen:impound_settlement", "screen:patios.cash"];
-const BASE = ["financial_entries:read", "financial_titles:read", "financial_accounts:read"];
+const BASE = ["screen:finance.receivables", "screen:finance.payables", "financial_entries:read", "financial_titles:read", "financial_accounts:read"];
 const FULL = [...BASE, "financial_entries:create", "financial_entries:reverse", "financial_categories:read", "cheques:read", "cheques:create", "yard:read", ...CASH_READ];
 
 const ACCOUNTS = {
@@ -1336,7 +1336,7 @@ for (const [name, sides] of [
 ] as const) {
   test(`J1-02 · ${name}: só oferece os lados autorizados`, async () => {
     const sidePermissions = sides.map((side) => side === "receivable" ? "financial_receivables:read" : "financial_payables:read");
-    const page = await mount({ permissions: ["financial_entries:read", "financial_accounts:read", "financial_entries:create", ...sidePermissions] });
+    const page = await mount({ permissions: ["financial_entries:read", "financial_accounts:read", "financial_entries:create", ...sides.map((side) => `screen:finance.${side}s`), ...sidePermissions] });
     try {
       const shortcut = buttonHas(page.container, "Baixa agrupada");
       assert.equal(Boolean(shortcut), sides.length > 0, "atalho acompanha leitura e criação");

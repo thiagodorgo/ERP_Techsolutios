@@ -53,6 +53,7 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 async function mountUsers(appearance: "A" | "B" | "C", putBehavior: PutBehavior = "ok") {
   const puts: Array<{ url: string; scopes: ScopePayload[] }> = [];
   const patches: Array<{ url: string; body: unknown }> = [];
+  const expected: unknown[] = [];
   let aliceScopes = [{ scopeType: "YARD", resourceId: YARD_1 }];
 
   dom.storage.clear();
@@ -72,7 +73,7 @@ async function mountUsers(appearance: "A" | "B" | "C", putBehavior: PutBehavior 
       return json(200, {
         data: {
           items: [
-            { id: ALICE_ID, name: "Alice Alcance", email: "alice@exemplo.invalid", roles: ["field_technician"], branchIds: [], status: "active", manageable: true, createdAt: "2026-12-01T10:00:00.000Z" },
+            { id: ALICE_ID, name: "Alice Alcance", email: "alice@exemplo.invalid", roles: ["field_technician"], branchIds: [], status: "active", manageable: true, canAdjustScope: true, createdAt: "2026-12-01T10:00:00.000Z" },
             { id: BETO_ID, name: "Beto Restrito", email: "beto@exemplo.invalid", roles: ["manager"], branchIds: [], status: "active", manageable: false, createdAt: "2026-12-01T10:00:00.000Z" },
           ],
           pagination: { limit: 20, offset: 0, total: 2 },
@@ -88,8 +89,9 @@ async function mountUsers(appearance: "A" | "B" | "C", putBehavior: PutBehavior 
       return json(200, { data: { id: ALICE_ID, name: "Alice Alcance", email: "alice@exemplo.invalid", roles: ["field_technician"], branchIds: [], status: "active", manageable: true, createdAt: "2026-12-01T10:00:00.000Z" } });
     }
     if (method === "PUT" && url === `/users/${ALICE_ID}/access-scope`) {
-      const parsed = JSON.parse(String(init?.body ?? "{}")) as { scopes: ScopePayload[] };
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as { scopes: ScopePayload[]; expected_scopes?: unknown };
       puts.push({ url, scopes: parsed.scopes });
+      expected.push(parsed.expected_scopes);
       if (putBehavior === "fail422") {
         return json(422, { error: { code: "VALIDATION_ERROR", reason: "invalid_access_scope", message: "Escopo inválido" } });
       }
@@ -130,6 +132,7 @@ async function mountUsers(appearance: "A" | "B" | "C", putBehavior: PutBehavior 
     container,
     puts,
     patches,
+    expected,
     content: () => text(container),
     openRow: (name: string) => fire(elements(container, (el) => el.localName === "tr" && el.hasAttribute("aria-expanded") && text(el).includes(name))[0], "onClick"),
     button: (label: RegExp) => elements(container, (el) => el.localName === "button" && (label.test(text(el).trim()) || label.test(el.getAttribute("aria-label") ?? "")))[0],
@@ -146,8 +149,8 @@ async function mountUsers(appearance: "A" | "B" | "C", putBehavior: PutBehavior 
   };
 }
 
-test("T-02B-04 / aparência única: UsersPage em A carrega e salva escopo via PUT /access-scope e oculta edição fora de alcance", async () => {
-  const app = "A";
+test("T-02B-04 / aparência única: UsersPage carrega e salva escopo via PUT /access-scope e oculta edição fora de alcance", async () => {
+  const app = "B";
   const view = await mountUsers(app, "ok");
   try {
     const rootEl = elements(view.container, (el) => el.getAttribute("data-aparencia") === app)[0];
@@ -157,15 +160,13 @@ test("T-02B-04 / aparência única: UsersPage em A carrega e salva escopo via PU
     // Usuário fora do alcance (manageable=false): Editar usuário não aparece.
     await view.openRow("Beto Restrito");
     assert.equal(view.button(/^Editar usuário$/), undefined, `${app}: ator fora do alcance não vê Editar usuário`);
+    assert.equal(view.button(/^Onde a pessoa trabalha$/), undefined, `${app}: nem o alcance da pessoa`);
 
-    // Usuário no alcance: abre Editar usuário -> Ajustar escopo -> marca pátio + Mais opções -> grava via PUT.
+    // Usuário no alcance: Onde a pessoa trabalha -> marca pátio + Mais opções -> grava via PUT.
     await view.openRow("Alice Alcance");
-    const editBtn = view.button(/^Editar usuário$/);
-    assert.ok(editBtn, `${app}: botão Editar usuário visível`);
-    await view.click(editBtn);
-
-    const adjustBtn = view.button(/^Ajustar escopo de acesso$/);
-    assert.ok(adjustBtn, `${app}: botão Ajustar escopo de acesso visível`);
+    assert.ok(view.button(/^Editar usuário$/), `${app}: botão Editar usuário visível`);
+    const adjustBtn = view.button(/^Onde a pessoa trabalha$/);
+    assert.ok(adjustBtn, `${app}: botão Onde a pessoa trabalha visível`);
     await view.click(adjustBtn);
 
     const scopeField = view.byId("user-field-scope");
@@ -177,19 +178,21 @@ test("T-02B-04 / aparência única: UsersPage em A carrega e salva escopo via PU
     const moreBtn = view.button(/Mais opções/);
     assert.ok(moreBtn, `${app}: Mais opções disponível`);
     await view.click(moreBtn);
-    await view.select("user-field-scope-branch", BRANCH_1);
-    await view.select("user-field-scope-authority", AUTH_1);
-    await view.select("user-field-scope-team", TEAM_1);
-    await view.select("user-field-scope-team", "");
+    await view.toggleCheckbox(`user-field-scope-branch-${BRANCH_1}`);
+    await view.toggleCheckbox(`user-field-scope-authority-${AUTH_1}`);
+    await view.toggleCheckbox(`user-field-scope-team-${TEAM_1}`);
+    await view.toggleCheckbox(`user-field-scope-team-${TEAM_1}`);
     assert.equal(propsOf(view.byId(`user-field-scope-yard-${YARD_1}`) as MiniDomElement).checked, true);
     assert.equal(propsOf(view.byId(`user-field-scope-yard-${YARD_2}`) as MiniDomElement).checked, true);
-    await view.select("user-field-scope-team", TEAM_1);
+    await view.toggleCheckbox(`user-field-scope-team-${TEAM_1}`);
 
     await view.submitModal();
 
-    assert.equal(view.patches.length, 1, `${app}: PATCH /users executado`);
+    assert.equal(view.patches.length, 0, `${app}: o cadastro não mudou, então não há PATCH /users`);
     assert.equal(view.puts.length, 1, `${app}: PUT /access-scope executado`);
+    assert.deepEqual(view.expected, [[{ scopeType: "YARD", resourceId: YARD_1 }]], `${app}: a gravação leva o alcance lido`);
     const sent = view.puts[0]!.scopes;
+    assert.equal(sent.length, 5);
     assert.ok(sent.some((s) => s.scope_type === "YARD" && s.resource_id === YARD_1));
     assert.ok(sent.some((s) => s.scope_type === "YARD" && s.resource_id === YARD_2));
     assert.ok(sent.some((s) => s.scope_type === "BRANCH" && s.resource_id === BRANCH_1));
@@ -202,19 +205,17 @@ test("T-02B-04 / aparência única: UsersPage em A carrega e salva escopo via PU
 });
 
 test("T-02B-04 / M-02B-04: falha no PUT /access-scope mantém o modal aberto, ancora erro e preserva escolhas", async () => {
-  const view = await mountUsers("A", "fail422");
+  const view = await mountUsers("B", "fail422");
   try {
     await view.openRow("Alice Alcance");
-    await view.click(view.button(/^Editar usuário$/));
-    await view.click(view.button(/^Ajustar escopo de acesso$/));
+    await view.click(view.button(/^Onde a pessoa trabalha$/));
     await view.toggleCheckbox(`user-field-scope-yard-${YARD_2}`);
     await view.submitModal();
 
     assert.equal(view.puts.length, 1);
     assert.equal(elements(view.container, (el) => el.localName === "form").length, 1, "recusa mantém o modal aberto");
-    const errEl = view.byId("user-field-scope-error");
-    assert.ok(errEl, "erro ancorado no campo de escopo");
-    assert.match(text(errEl), /Escopo de acesso inválido\./);
+    const form = elements(view.container, (el) => el.localName === "form")[0]!;
+    assert.match(text(form), /Alcance do usuário.*Escopo de acesso inválido\./s, "a recusa aparece na própria janela");
     assert.equal(propsOf(view.byId(`user-field-scope-yard-${YARD_2}`) as MiniDomElement).checked, true, "escolha marcada permanece preservada");
   } finally {
     await view.unmount();

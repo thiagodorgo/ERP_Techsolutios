@@ -23,6 +23,7 @@ import {
   rememberFilter,
   vehicleLine,
 } from "../inspection-review.logic";
+import { useDefaultYardFilter } from "../../../account/default-yard";
 import { listInspectionReviewForExport, sendMissingEntryPhoto } from "../inspection-review.service";
 import type {
   InspectionReviewApiContext,
@@ -111,6 +112,17 @@ export function ConferenciaVistoriasPage() {
     setFilter(readRememberedFilter(storageKey));
   }, [storageKey]);
 
+  // Pátio padrão da pessoa: vale quando ele tem veículo para conferir. Qualquer clique num pátio vence.
+  const yardIds = useMemo(() => data.byYard.flatMap((slice) => (slice.yardId ? [slice.yardId] : [])), [data.byYard]);
+  const { markChosen } = useDefaultYardFilter({
+    yardIds,
+    apply: (yardId) => {
+      const slice = data.byYard.find((candidate) => candidate.yardId === yardId);
+      setYard(yardId && slice ? { id: yardId, name: slice.yardName ?? "Pátio" } : null);
+      setPage(0);
+    },
+  });
+
   function chooseFilter(next: InspectionReviewFilter) {
     const value = filter === next ? "all" : next;
     setFilter(value);
@@ -120,6 +132,7 @@ export function ConferenciaVistoriasPage() {
   }
 
   function chooseYard(key: string) {
+    markChosen();
     const slice = data.byYard.find((candidate) => yardKey(candidate) === key);
     if (!slice?.yardId || yard?.id === slice.yardId) {
       setYard(null);
@@ -350,6 +363,7 @@ export function ConferenciaVistoriasPage() {
                     type="button"
                     aria-label={`Tirar o filtro do pátio ${yard.name}`}
                     onClick={() => {
+                      markChosen();
                       setYard(null);
                       setPage(0);
                     }}

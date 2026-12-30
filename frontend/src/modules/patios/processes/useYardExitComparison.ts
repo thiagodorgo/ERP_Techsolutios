@@ -56,7 +56,7 @@ export function useYardExitComparison(context: ProcessesApiContext, processId: s
 
 /** A liberação pede a vistoria de saída? Quem decide é o servidor, pela conferência presente na liberação. */
 export const releaseRequiresExitInspection = (release: ReleaseView | null | undefined): boolean =>
-  release?.checks.some((check) => check.code === "YARD_EXIT_INSPECTION") ?? false;
+  release?.checks.some((check) => check.code === "YARD_EXIT_INSPECTION" && check.required) ?? false;
 
 /** Para quem ainda não leu a liberação (a janela da ficha): lê só para saber se o quadro precisa aparecer. */
 export function useYardExitRequired(context: ProcessesApiContext, processId: string): boolean {

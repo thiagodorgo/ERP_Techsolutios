@@ -277,6 +277,58 @@ if (!databaseUrl) {
     }]);
   });
 
+  test("Consumo soma uma manutenção do RDV antes e depois de aprovar o relatório", async () => {
+    const { tenantId, vehicle, seedActor } = await seedTenant();
+    const actor = await seedActor("Leitor do gasto em campo", FROTA);
+    await concederOrganizacao(admin, tenantId, actor.userId);
+    const date = new Date("2026-12-01T15:00:00.000Z");
+    const report = await admin.expenseReport.create({ data: {
+      tenant_id: tenantId, employee_user_id: actor.userId, created_by: actor.userId,
+      origin: "mobile", period_start: date, period_end: date, cost_center: "Operação",
+    } });
+    const item = await admin.expenseItem.create({ data: {
+      tenant_id: tenantId, report_id: report.id, category_key: "maintenance", spent_at: date,
+      amount: 124.25, vehicle_id: vehicle.id, maintenance_description: "Conserto de pneu",
+    } });
+    const order = await admin.maintenanceOrder.create({ data: {
+      tenant_id: tenantId, vehicle_id: vehicle.id, expense_item_id: item.id,
+      type: "corretiva", status: "concluida", workshop_status: "done", completed_at: date,
+      cost: 124.25, description: "Conserto de pneu", supplier: "Oficina não informada",
+    } });
+    await admin.expenseItem.update({ where: { id: item.id }, data: { fleet_effect_kind: "maintenance_order", fleet_effect_id: order.id } });
+    const read = async () => (await json(200, call(actor, "/fuel-logs/fleet-consumption?from=2026-12-01&through=2026-12-01"))).data;
+    assert.equal((await read()).costCents, 12425);
+    await admin.expenseReport.update({ where: { id: report.id }, data: { status: "approved_manager" } });
+    assert.equal((await read()).costCents, 12425);
+  });
+
+  test("T-F6-OS-COMPOSICAO-db: os mesmos lançamentos saem com valores só para Frota ou Financeiro", async () => {
+    const { tenantId, vehicle, branchId, seedActor } = await seedTenant(["work_orders"]);
+    const operational = await seedActor("Leitura da OS", ["work_orders:read"]);
+    const fleet = await seedActor("Leitura da OS e Abastecimento", ["work_orders:read", ...FROTA]);
+    const finance = await seedActor("Leitura da OS e Financeiro", ["work_orders:read", ...FINANCEIRO]);
+    for (const reader of [operational, fleet, finance]) await concederOrganizacao(admin, tenantId, reader.userId);
+
+    const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "Pátio de teste", address: "Endereço de teste" } });
+    const order = await admin.workOrder.create({ data: {
+      tenant_id: tenantId, yard_id: yard.id, code: "OS-CUSTO", title: "Serviço de teste", assigned_user_id: operational.userId,
+    } });
+    const fuel = await admin.fuelLog.create({ data: {
+      tenant_id: tenantId, vehicle_id: vehicle.id, work_order_id: order.id, fueled_at: fueledAt,
+      total_value: 137.59, odometer: 2500, liters: 5,
+    } });
+    const path = `/work-orders/${order.id}/fleet-cost`;
+    const group = { id: "fuel_log", label: "Abastecimento" };
+    const line = { sourceType: "fuel_log", sourceId: fuel.id, label: "Abastecimento" };
+    assert.deepEqual((await json(200, call(operational, path))).data, { byType: [group], lines: [line] });
+    for (const reader of [fleet, finance]) {
+      assert.deepEqual((await json(200, call(reader, path))).data, {
+        costCents: 13759, unpricedFuelCount: 0,
+        byType: [{ ...group, costCents: 13759 }], lines: [{ ...line, amountCents: 13759 }],
+      });
+    }
+  });
+
   test("[F3-PATIO-db] títulos automáticos preservam o pátio do lançamento", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: new Date() });
     const { tenantId, vehicle, seedActor, branchId } = await seedTenant();
@@ -298,6 +350,30 @@ if (!databaseUrl) {
     assert.equal((await title(first.id)).amount.toFixed(2), "310.00");
     const { data: second } = await json(201, call(author, "/fuel-logs", "POST", { ...input, odometer: 50001 }));
     assert.equal((await title(second.id)).yard_id, secondYard.id);
+
+    const northernReader = await seedActor("Consulta do primeiro pátio", FROTA);
+    await admin.userAccessScope.create({
+      data: {
+        tenant_id: tenantId, user_id: northernReader.userId, scope_type: "YARD", yard_id: firstYard.id,
+        created_by: author.userId, updated_by: author.userId,
+      },
+    });
+    const route = "/fuel-logs/fleet-consumption";
+    const north = (await json(200, call(northernReader, route))).data;
+    assert.equal(north.costCents, 31000);
+    assert.deepEqual(north.byType, [{ id: "fuel_log", label: "Abastecimento", costCents: 31000 }]);
+    assert.deepEqual(north.byVehicle, [{
+      id: vehicle.id, label: vehicle.plate, costCents: 31000, recoveredCents: 0, netCents: 31000,
+    }]);
+    assert.deepEqual(north.byYard, [{
+      id: firstYard.id, label: firstYard.name, costCents: 31000, recoveredCents: 0, netCents: 31000,
+    }]);
+
+    const all = (await json(200, call(author, route))).data;
+    assert.equal(all.costCents, 62290);
+    assert.deepEqual(all.byYard.map((yard: { id: string; costCents: number }) => [yard.id, yard.costCents]), [
+      [secondYard.id, 31290], [firstYard.id, 31000],
+    ]);
   });
 
   test("[FI-02-db] replay concorrente de posto externo grava um abastecimento e um título, sem movimento", async () => {
@@ -721,5 +797,42 @@ if (!databaseUrl) {
       }
       assert.doesNotMatch(text, /"(?:operator_?id|driver_?id|driver_?name|motorista|plate|placa|liters|litros|odometer|odometer_?km|km)"\s*:/i, surface);
     }
+  });
+
+  test("T-F6-MES-DO-CUSTO-db: multa e seguro de dia 01/31 ficam no mês civil, com virada de ano, no centavo", async () => {
+    const { tenantId, vehicle, seedActor } = await seedTenant();
+    const reader = await seedActor("Leitor da Frota", FROTA);
+    await concederOrganizacao(admin, tenantId, reader.userId);
+
+    const fine = (numeroAuto: string, dataInfracao: string, valor: number) => admin.fine.create({
+      data: { tenant_id: tenantId, vehicle_id: vehicle.id, numero_auto: numeroAuto,
+        data_infracao: new Date(`${dataInfracao}T00:00:00.000Z`), orgao: "DETRAN", valor },
+    });
+    await fine("A-0701", "2026-07-01", 100.00);
+    await fine("A-0731", "2026-07-31", 50.00);
+    await fine("A-1231", "2026-12-31", 11.11);
+    await fine("A-0101", "2027-01-01", 22.22);
+    await admin.insurancePolicy.create({
+      data: { tenant_id: tenantId, vehicle_id: vehicle.id, seguradora: "Seguradora", numero_apolice: "P-0701",
+        vigencia_inicio: new Date("2026-07-01T00:00:00.000Z"), vigencia_fim: new Date("2027-07-01T00:00:00.000Z"), valor: 200.00 },
+    });
+
+    const july = (await json(200, call(reader, "/fuel-logs/fleet-consumption?from=2026-07-01&through=2026-07-31"))).data;
+    assert.equal(july.costCents, 35000); // 100.00 + 50.00 + 200.00
+    assert.deepEqual(july.groups, [{
+      month: "2026-07", vehicleId: vehicle.id, yardId: null, costCents: 35000, recoveredCents: 0, netCents: 35000,
+    }]);
+    assert.deepEqual(july.byType.map((row: { id: string; costCents: number }) => [row.id, row.costCents]), [
+      ["fine", 15000], ["insurance_policy", 20000],
+    ]);
+
+    const june = (await json(200, call(reader, "/fuel-logs/fleet-consumption?from=2026-06-01&through=2026-06-30"))).data;
+    assert.equal(june.costCents, 0, "a multa de 01/07 vazou para junho");
+
+    const december = (await json(200, call(reader, "/fuel-logs/fleet-consumption?from=2026-12-01&through=2026-12-31"))).data;
+    assert.equal(december.costCents, 1111); // só 31/12
+
+    const january = (await json(200, call(reader, "/fuel-logs/fleet-consumption?from=2027-01-01&through=2027-01-31"))).data;
+    assert.equal(january.costCents, 2222); // só 01/01
   });
 }

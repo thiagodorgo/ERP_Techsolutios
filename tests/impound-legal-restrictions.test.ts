@@ -768,3 +768,18 @@ test("T-26-A: só o Renajud trava a liberação; as outras restrições seguem a
   );
   assert.equal((await service.get(a, held.id)).status, "JUDICIAL_HOLD");
 });
+test("T-AC-771 · as quatro operações do processo pertencem à tela do dossiê", async () => {
+  const { screensForOperation } = await import("../src/modules/navigation/screen-access.registry.js");
+  const process = "/api/v1/impound-processes/:processId";
+  for (const [method, suffix] of [
+    ["GET", "/legal-restrictions"],
+    ["POST", "/legal-restrictions"],
+    ["PATCH", "/legal-restrictions/:restrictionId"],
+    ["PATCH", "/operational-profile"],
+  ] as const) {
+    assert.deepEqual(
+      screensForOperation(method, process + suffix, { routeTemplate: true }).map(({ id }) => id),
+      ["patios.processDetail"],
+    );
+  }
+});

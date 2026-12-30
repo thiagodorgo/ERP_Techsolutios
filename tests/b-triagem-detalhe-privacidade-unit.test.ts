@@ -69,3 +69,31 @@ test("novidade com entradas visíveis e ocultas mantém o sinal", async () => {
   assert.equal(detail?.joined.length, 1);
   assert.deepEqual(writes, []);
 });
+
+test("triagem: controle, formato, espaços e preenchimentos invisíveis contam como campos vazios", async () => {
+  const { repository, row } = setup();
+  for (const invisible of ["\u200B", "\u007F", "\u0085", "\u2007", "\u3164", "\u2800", "\u2060\u180B\u{E0100}"]) {
+    Object.assign(row, {
+      owner_name: invisible,
+      plate: invisible,
+      vehicle_model: invisible,
+      vehicle_color: invisible,
+      address: invisible,
+      location_note: invisible,
+    });
+    const detail = await repository.find(actor, "pedido", false);
+    assert.deepEqual(detail?.pendingFields, ["owner_name", "plate", "vehicle_model", "vehicle_color", "location"]);
+  }
+
+  Object.assign(row, {
+    owner_name: "João",
+    plate: "ABC1D23",
+    vehicle_model: "Coupé",
+    vehicle_color: "🩶",
+    address: "Praça São João",
+  });
+  assert.deepEqual((await repository.find(actor, "pedido", false))?.pendingFields, []);
+
+  Object.assign(row, { address: "\u200B", latitude: 0, longitude: 0 });
+  assert.deepEqual((await repository.find(actor, "pedido", false))?.pendingFields, []);
+});

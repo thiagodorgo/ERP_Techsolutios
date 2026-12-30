@@ -7,6 +7,7 @@ export const CHECKLIST_PERMISSIONS = {
   updateTemplates: "tenant_checklists:update",
   publishTemplates: "tenant_checklists:publish",
   readRuns: "checklist_runs:read",
+  executeYardExit: "impound:yard_exit_checklist_execute",
   createRuns: "checklist_runs:create",
   updateRuns: "checklist_runs:update",
   completeRuns: "checklist_runs:complete",

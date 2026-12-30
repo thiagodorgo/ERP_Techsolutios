@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import type { Prisma } from "@prisma/client";
 
 import { computeEfficiency } from "../src/modules/fuel-logs/fuel-log.efficiency.js";
+import { PrismaFuelLogRepository } from "../src/modules/fuel-logs/fuel-log-prisma.repository.js";
 import { InMemoryFuelLogRepository } from "../src/modules/fuel-logs/fuel-log.repository.js";
 import {
   FuelLogService,
@@ -34,6 +36,27 @@ const actor: FuelLogActorContext = {
 
 const isActiveOperator: NonNullable<FuelLogReferenceResolvers["isActiveOperator"]> =
   async (requester, id) => requester.tenantId === TENANT && id === USER;
+
+test("[G2.2] Prisma inclui o código de Diesel S10 na consulta e na contagem pelo rótulo", async () => {
+  const queries: (Prisma.FuelLogWhereInput | undefined)[] = [];
+  const client = {
+    fuelLog: {
+      findMany: async ({ where }: Prisma.FuelLogFindManyArgs) => { queries.push(where); return []; },
+      count: async ({ where }: Prisma.FuelLogCountArgs) => { queries.push(where); return 0; },
+    },
+  } as unknown as Prisma.TransactionClient;
+  const repository = new PrismaFuelLogRepository(client);
+
+  for (const search of ["Diesel S10", "dIeSeL s"]) {
+    queries.length = 0;
+    await repository.list({ tenantId: TENANT, search, limit: 8, offset: 0 });
+    assert.equal(queries.length, 2);
+    assert.deepEqual(queries[1], queries[0]);
+    const matchingCodes = queries[0]?.OR?.map((clause) => clause.fuel_type)
+      .find((filter) => typeof filter === "object" && "in" in filter);
+    assert.deepEqual(matchingCodes, { in: ["diesel_s10"] }, search);
+  }
+});
 
 test("T-F3-BAIXA: conta válida, rollback e reenvio sem segunda baixa", async () => {
   const { getMemoryFinancialAccountRepositoryForTests } = await import("../src/modules/financial-accounts/financial-account.service.js");

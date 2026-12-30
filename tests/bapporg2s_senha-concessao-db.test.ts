@@ -180,26 +180,50 @@ if (!connectionString) {
     const [x] = f.orgs;
     const adminX = await administradorDe(h, x.tenantId);
 
-    for (const order of ["reset-primeiro", "concessao-primeiro"] as const) {
-      for (let round = 0; round < 20; round += 1) {
-        const z = await patioNoGrupo(h, f, `gr6-${order}-${round}`);
-        const adminZ = await administradorDe(h, z);
-        const reset = () => call(h, `/api/v1/auth/users/${x.userId}/reset-password`, { method: "POST", headers: adminX.headers, body: {} });
-        const grant = () => call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { cpf: "11144477735", email: f.email, name: "Técnico do grupo", scopes: [{ scope_type: "ORGANIZATION" }] } });
-        const [first, second] = order === "reset-primeiro" ? [reset, grant] : [grant, reset];
-        const p1 = first();
-        const p2 = second();
-        const [r1, r2] = await Promise.all([p1, p2]);
+    // Prazo próprio injetado (D-DONO-0312-TESTE-INSTAVEL-MORRE): os orçamentos de produção (lock_timeout de 2 s
+    // em USER_CREATION_BUDGET e ADMIN_RESET_BUDGET) devolvem 503 `creation_unavailable`/`reset_unavailable`
+    // quando a máquina do CI está lenta e quem segura a linha da credencial leva mais que o prazo. Esse 503 é
+    // resposta LEGÍTIMA do produto (nada nasce — provado em GT-PRAZO-A/C), mas aqui o que se mede é a invariant
+    // da serialização (nunca sobram hashes diferentes), não o relógio. Subir o prazo SÓ neste teste deixa a
+    // corrida resolver pelas travas do próprio produto (FOR SHARE/FOR UPDATE na linha de origem + a re-descoberta
+    // da família no reset) e a prova depende do RESULTADO, não da velocidade da máquina. Sem sleep, sem retry,
+    // sem afrouxar asserção e sem mudar o prazo de produção (que volta no finally).
+    const prazoDeTeste = { maxWait: 60_000, timeout: 120_000, lockTimeoutMs: 120_000, statementTimeoutMs: 120_000 };
+    // Import tardio: estes módulos leem a configuração e abrem o Prisma global, que só podem nascer depois do arnês.
+    const { ADMIN_RESET_BUDGET } = await import("../src/modules/auth/services/identity-link.service.js");
+    const { USER_CREATION_BUDGET } = await import("../src/modules/core-saas/store/prisma-core-saas.store.js");
+    const criacao = USER_CREATION_BUDGET as { maxWait: number; timeout: number; lockTimeoutMs: number; statementTimeoutMs: number };
+    const resetOrcamento = ADMIN_RESET_BUDGET as { maxWait: number; timeout: number; lockTimeoutMs: number; statementTimeoutMs: number };
+    const antes = { criacao: { ...criacao }, resetOrcamento: { ...resetOrcamento } };
 
-        const [resetResponse, grantResponse] = order === "reset-primeiro" ? [r1, r2] : [r2, r1];
+    Object.assign(criacao, prazoDeTeste);
+    Object.assign(resetOrcamento, prazoDeTeste);
 
-        assert.equal(resetResponse.status, 200, `GR6 ${order} ${round}: redefinição ${JSON.stringify(resetResponse.body).slice(0, 160)}`);
-        assert.equal(grantResponse.status, 201, `GR6 ${order} ${round}: concessão ${JSON.stringify(grantResponse.body).slice(0, 160)}`);
+    try {
+      for (const order of ["reset-primeiro", "concessao-primeiro"] as const) {
+        for (let round = 0; round < 20; round += 1) {
+          const z = await patioNoGrupo(h, f, `gr6-${order}-${round}`);
+          const adminZ = await administradorDe(h, z);
+          const reset = () => call(h, `/api/v1/auth/users/${x.userId}/reset-password`, { method: "POST", headers: adminX.headers, body: {} });
+          const grant = () => call(h, "/api/v1/users/access-grants", { method: "POST", headers: adminZ.headers, body: { cpf: "11144477735", email: f.email, name: "Técnico do grupo", scopes: [{ scope_type: "ORGANIZATION" }] } });
+          const [first, second] = order === "reset-primeiro" ? [reset, grant] : [grant, reset];
+          const p1 = first();
+          const p2 = second();
+          const [r1, r2] = await Promise.all([p1, p2]);
 
-        const rows = await h.admin.localAuthCredential.findMany({ where: { email: f.email }, select: { password_hash: true } });
+          const [resetResponse, grantResponse] = order === "reset-primeiro" ? [r1, r2] : [r2, r1];
 
-        assert.equal(new Set(rows.map((row) => row.password_hash)).size, 1, `GR6 ${order} ${round}: um hash só entre ${rows.length} pares`);
+          assert.equal(resetResponse.status, 200, `GR6 ${order} ${round}: redefinição ${JSON.stringify(resetResponse.body).slice(0, 160)}`);
+          assert.equal(grantResponse.status, 201, `GR6 ${order} ${round}: concessão ${JSON.stringify(grantResponse.body).slice(0, 160)}`);
+
+          const rows = await h.admin.localAuthCredential.findMany({ where: { email: f.email }, select: { password_hash: true } });
+
+          assert.equal(new Set(rows.map((row) => row.password_hash)).size, 1, `GR6 ${order} ${round}: um hash só entre ${rows.length} pares`);
+        }
       }
+    } finally {
+      Object.assign(criacao, antes.criacao);
+      Object.assign(resetOrcamento, antes.resetOrcamento);
     }
   });
 }

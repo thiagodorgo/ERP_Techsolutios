@@ -2,11 +2,15 @@ import { randomUUID } from "node:crypto";
 
 import type { Attachment, CreateAttachmentInput, CustodyDocumentType } from "./attachment.types.js";
 import type { InMemoryFiscalManualDocumentRepository } from "../fiscal/fiscal-manual-document.repository.js";
+import type { InMemoryReleaseRepository } from "../release/release.repository.js";
 import {
   AttachmentError,
   CUSTODY_DOCUMENT_ENTITY_TYPE,
   FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE,
+  OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE,
+  OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE,
   USER_PROFILE_PHOTO_ENTITY_TYPE,
+  USER_TERM_IDENTITY_ENTITY_TYPE,
   isCustodyDocumentType,
 } from "./attachment.types.js";
 import { selectStoredCustodyDocuments, type StoredCustodyDocument } from "../release/custody-document-proof.js";
@@ -14,25 +18,56 @@ import { selectStoredCustodyDocuments, type StoredCustodyDocument } from "../rel
 export const RECEIPT_LOGO_RETENTION = "retainedForManualSettlementReceipt";
 export const ENTRY_INSPECTION_LOGO_RETENTION = "retainedForEntryInspectionDocument";
 export const EXIT_DOCUMENT_LOGO_RETENTION = {
+  TRANSPORT_AUTHORIZATION: "retainedForTransportAuthorization",
   DRIVER_TERM: "retainedForDriverTerm",
   REPAIR_SHOP_TERM: "retainedForRepairShopTerm",
+  EXIT_INSPECTION_TERM: "retainedForExitInspectionDocument",
 } as const;
+
+export type EntryInspectionAttachment = {
+  readonly id: string;
+  readonly entityId: string;
+  readonly entityType: "branch" | typeof USER_TERM_IDENTITY_ENTITY_TYPE;
+};
 
 export type BranchDocumentLogoRetention =
   | typeof ENTRY_INSPECTION_LOGO_RETENTION
   | (typeof EXIT_DOCUMENT_LOGO_RETENTION)[keyof typeof EXIT_DOCUMENT_LOGO_RETENTION];
 
-export function assertAttachmentNotRetained(attachment: Attachment): void {
+function attachmentRetentionError(attachment: Attachment): AttachmentError | undefined {
   if (attachment.metadata[RECEIPT_LOGO_RETENTION] === true) {
-    throw new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_retained_by_receipt", "Attachment is retained by a settlement receipt and cannot be deleted.");
+    return new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_retained_by_receipt", "Attachment is retained by a settlement receipt and cannot be deleted.");
   }
   if (attachment.metadata[ENTRY_INSPECTION_LOGO_RETENTION] === true) {
-    throw new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_retained_by_entry_inspection", "Attachment is retained by an entry inspection document and cannot be deleted.");
+    return new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_retained_by_entry_inspection", "Attachment is retained by an entry inspection document and cannot be deleted.");
   }
-  if (attachment.metadata[EXIT_DOCUMENT_LOGO_RETENTION.DRIVER_TERM] === true ||
-      attachment.metadata[EXIT_DOCUMENT_LOGO_RETENTION.REPAIR_SHOP_TERM] === true) {
-    throw new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_retained_by_exit_document", "O logo está guardado em um termo de saída e não pode ser excluído.");
+  if (attachment.metadata[EXIT_DOCUMENT_LOGO_RETENTION.TRANSPORT_AUTHORIZATION] === true ||
+      attachment.metadata[EXIT_DOCUMENT_LOGO_RETENTION.DRIVER_TERM] === true ||
+      attachment.metadata[EXIT_DOCUMENT_LOGO_RETENTION.REPAIR_SHOP_TERM] === true ||
+      attachment.metadata[EXIT_DOCUMENT_LOGO_RETENTION.EXIT_INSPECTION_TERM] === true) {
+    return new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_retained_by_exit_document", "O logo está guardado em um termo de saída e não pode ser excluído.");
   }
+}
+
+export function assertAttachmentNotRetained(attachment: Attachment): void {
+  const error = attachmentRetentionError(attachment);
+  if (error) throw error;
+}
+
+export function attachmentHasRetentionMark(attachment: Attachment): boolean {
+  return attachmentRetentionError(attachment) !== undefined;
+}
+
+export function assertNoAttachmentReference(reason: string | null): void {
+  if (reason === null) return;
+  if (reason === "attachment_reference_rule_missing") {
+    throw new AttachmentError(503, "ATTACHMENT_PURGE_UNAVAILABLE", reason, "A exclusão de arquivos está indisponível no momento.");
+  }
+  if (reason === "attachment_supports_release") throw attachmentSupportsRelease();
+  if (reason === "attachment_retained_by_cash_out") {
+    throw new AttachmentError(409, "ATTACHMENT_RETAINED", reason, "Comprovante vinculado a uma saída não pode ser apagado.");
+  }
+  throw new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_retained_by_reference", "O arquivo está vinculado a um registro e não pode ser apagado.");
 }
 
 export type CustodyDocumentMutation = {
@@ -76,6 +111,16 @@ export function profilePhotoAttachmentInput(tenantId: string, userId: string, fi
   };
 }
 
+export type PendingAttachmentPurge = Pick<Attachment, "id" | "entityType" | "storageKey" | "storageProvider"> & {
+  readonly purgeRequestedAt: Date;
+};
+
+export interface AttachmentPurgeRepository {
+  listPendingPurges(tenantId: string, limit: number, afterId?: string): Promise<readonly PendingAttachmentPurge[]>;
+  claimPendingPurge(tenantId: string, attachmentId: string, purgeRequestedAt: Date): Promise<boolean>;
+  finalizePurgeAfterObjectRemoval(tenantId: string, attachmentId: string, purgeRequestedAt: Date): Promise<void>;
+}
+
 export interface AttachmentRepository {
   createAttachment(input: CreateAttachmentInput): Promise<Attachment | undefined>;
   /** Troca ou remove a foto da pessoa e devolve os anexos retirados para limpeza dos blobs. */
@@ -89,19 +134,25 @@ export interface AttachmentRepository {
     entityType: string,
     entityId: string,
     clientActionId: string,
+    includePending?: boolean,
   ): Promise<Attachment | undefined>;
-  deleteAttachment(tenantId: string, attachmentId: string): Promise<Attachment | undefined>;
+  requestPurge(tenantId: string, attachmentId: string): Promise<Attachment | undefined>;
   reset?(): void;
 }
 
-export class InMemoryAttachmentRepository implements AttachmentRepository {
+export class InMemoryAttachmentRepository implements AttachmentRepository, AttachmentPurgeRepository {
   private readonly attachments = new Map<string, Attachment>();
+  private readonly startedPurges = new Set<string>();
 
   constructor(
     private readonly onCustodyDocumentMutation?: CustodyDocumentMutationHandler,
     private readonly resolveManualDocuments = async (): Promise<InMemoryFiscalManualDocumentRepository> => {
       const { getMemoryFiscalManualDocumentRepository } = await import("../fiscal/fiscal-manual-document.service.js");
       return getMemoryFiscalManualDocumentRepository();
+    },
+    private readonly resolveReleases = async (): Promise<InMemoryReleaseRepository> => {
+      const { getMemoryReleaseRepositoryForTests } = await import("../release/release.service.js");
+      return getMemoryReleaseRepositoryForTests();
     },
   ) {}
 
@@ -122,7 +173,8 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
     // (dentro do par entity_type/entity_id) → 409.
     if (
       input.clientActionId &&
-      (await this.findActiveByClientActionId(input.tenantId, input.entityType, input.entityId, input.clientActionId))
+      [...this.attachments.values()].some((a) => a.tenantId === input.tenantId && a.entityType === input.entityType &&
+        a.entityId === input.entityId && a.clientActionId === input.clientActionId && !a.deletedAt)
     ) {
       throw new AttachmentError(409, "ATTACHMENT_CONFLICT", "already_uploaded", "An attachment with this client_action_id already exists for this entity.");
     }
@@ -178,7 +230,7 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
 
   private activeAttachments(tenantId: string, entityType: string, entityId: string): Attachment[] {
     return [...this.attachments.values()]
-      .filter((a) => a.tenantId === tenantId && a.entityType === entityType && a.entityId === entityId && !a.deletedAt);
+      .filter((a) => a.tenantId === tenantId && a.entityType === entityType && a.entityId === entityId && !a.deletedAt && !a.purgeRequestedAt);
   }
 
   async listStoredCustodyDocuments(tenantId: string, processId: string, types: readonly CustodyDocumentType[]): Promise<readonly StoredCustodyDocument[]> {
@@ -192,7 +244,7 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
 
   async findById(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
     const attachment = this.attachments.get(attachmentId);
-    return attachment && attachment.tenantId === tenantId && !attachment.deletedAt ? attachment : undefined;
+    return attachment && attachment.tenantId === tenantId && !attachment.deletedAt && !attachment.purgeRequestedAt ? attachment : undefined;
   }
 
   async findActiveByClientActionId(
@@ -200,6 +252,7 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
     entityType: string,
     entityId: string,
     clientActionId: string,
+    includePending = false,
   ): Promise<Attachment | undefined> {
     return [...this.attachments.values()].find(
       (a) =>
@@ -207,7 +260,7 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
         a.entityType === entityType &&
         a.entityId === entityId &&
         a.clientActionId === clientActionId &&
-        !a.deletedAt,
+        !a.deletedAt && (includePending || !a.purgeRequestedAt),
     );
   }
 
@@ -229,31 +282,134 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
 
   markRetainedForBranchDocument(tenantId: string, branchId: string, attachmentId: string, key: BranchDocumentLogoRetention): boolean {
     const current = this.attachments.get(attachmentId);
-    if (!current || current.tenantId !== tenantId || current.deletedAt || current.status !== "stored"
+    if (!current || current.tenantId !== tenantId || current.deletedAt || current.purgeRequestedAt || current.status !== "stored"
       || current.entityType !== "branch" || current.entityId !== branchId) return false;
     this.attachments.set(current.id, { ...current, metadata: { ...current.metadata, [key]: true } });
     return true;
   }
 
-  async deleteAttachment(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
-    const current = this.attachments.get(attachmentId);
-    if (!current || current.tenantId !== tenantId || current.deletedAt) return undefined;
-    assertAttachmentNotRetained(current);
-    if (current.entityType === CUSTODY_DOCUMENT_ENTITY_TYPE) {
-      const { getMemoryReleaseRepositoryForTests } = await import("../release/release.service.js");
-      if (getMemoryReleaseRepositoryForTests().documentsInUse(tenantId).has(current.id)) throw attachmentSupportsRelease();
-      const { getMemoryImpoundRepositoryForTests } = await import("../impound/impound.service.js");
-      if (getMemoryImpoundRepositoryForTests().exitDocumentsInUse(tenantId).has(current.id)) throw attachmentSupportsRelease();
+  markRetainedForEntryInspection(tenantId: string, references: readonly EntryInspectionAttachment[]): boolean {
+    const attachments: Attachment[] = [];
+    for (const { id, entityId, entityType } of references) {
+      const current = this.attachments.get(id);
+      if (!current || current.tenantId !== tenantId || current.deletedAt || current.purgeRequestedAt || current.status !== "stored"
+          || current.entityType !== entityType || current.entityId !== entityId) return false;
+      attachments.push(current);
     }
-    // Delete LÓGICO (RN-ANEXO-05): carimba deletedAt; some dos reads.
-    const removed: Attachment = { ...current, deletedAt: new Date() };
-    this.attachments.set(removed.id, removed);
-    await this.syncCustodyDocumentMutation(removed);
-    return removed;
+    for (const current of attachments) {
+      this.attachments.set(current.id, { ...current, metadata: { ...current.metadata, [ENTRY_INSPECTION_LOGO_RETENTION]: true } });
+    }
+    return true;
+  }
+
+  async requestPurge(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
+    const current = this.attachments.get(attachmentId);
+    if (!current || current.tenantId !== tenantId || current.deletedAt || current.purgeRequestedAt ||
+        current.entityType === FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE) return undefined;
+    assertAttachmentNotRetained(current);
+    assertNoAttachmentReference(await this.findLiveReference(current, this.onCustodyDocumentMutation !== undefined));
+    if (this.attachments.get(attachmentId) !== current) return undefined;
+    const marked = { ...current, purgeRequestedAt: new Date() };
+    this.attachments.set(marked.id, marked);
+    try {
+      await this.syncCustodyDocumentMutation(marked);
+      if (marked.entityType === CUSTODY_DOCUMENT_ENTITY_TYPE) {
+        assertNoAttachmentReference(await this.findLiveReference(marked));
+      }
+    } catch (error) {
+      this.attachments.set(current.id, current);
+      throw error;
+    }
+    return marked;
+  }
+
+  async listPendingPurges(tenantId: string, limit: number, afterId?: string): Promise<readonly PendingAttachmentPurge[]> {
+    return [...this.attachments.values()]
+      .flatMap((attachment) => {
+        const { purgeRequestedAt } = attachment;
+        return attachment.tenantId === tenantId && purgeRequestedAt && !attachment.deletedAt &&
+          attachment.entityType !== FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE && (!afterId || attachment.id > afterId)
+          ? [{ ...attachment, purgeRequestedAt }]
+          : [];
+      })
+      .sort((left, right) => left.id.localeCompare(right.id))
+      .slice(0, limit);
+  }
+
+  async claimPendingPurge(tenantId: string, attachmentId: string, purgeRequestedAt: Date): Promise<boolean> {
+    const current = this.attachments.get(attachmentId);
+    if (current?.tenantId !== tenantId || current.entityType === FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE ||
+        current.deletedAt || current.purgeRequestedAt?.getTime() !== purgeRequestedAt.getTime()) return false;
+    const reference = await this.findLiveReference(current);
+    if (this.attachments.get(attachmentId) !== current) return false;
+    if (reference || attachmentHasRetentionMark(current)) {
+      if (!this.startedPurges.has(attachmentId)) {
+        this.attachments.set(attachmentId, { ...current, purgeRequestedAt: undefined });
+      }
+      return false;
+    }
+    this.startedPurges.add(attachmentId);
+    return true;
+  }
+
+  async finalizePurgeAfterObjectRemoval(tenantId: string, attachmentId: string, purgeRequestedAt: Date): Promise<void> {
+    const current = this.attachments.get(attachmentId);
+    if (current?.tenantId === tenantId && current.entityType !== FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE &&
+        !current.deletedAt && current.purgeRequestedAt?.getTime() === purgeRequestedAt.getTime() &&
+        this.startedPurges.has(attachmentId)) {
+      this.attachments.set(current.id, { ...current, deletedAt: new Date(), purgeRequestedAt: undefined });
+      this.startedPurges.delete(attachmentId);
+    }
   }
 
   reset(): void {
     this.attachments.clear();
+    this.startedPurges.clear();
+  }
+
+  private async findLiveReference(attachment: Attachment, recalculate = false): Promise<string | null> {
+    const { id, tenantId, entityId, entityType, metadata } = attachment;
+    const retained = "attachment_retained_by_reference";
+    const isCustodyDocument = entityType === CUSTODY_DOCUMENT_ENTITY_TYPE;
+    const releases = await this.resolveReleases();
+    if (isCustodyDocument && releases.documentsInUse(tenantId).has(id)) return "attachment_supports_release";
+    const { documentType } = metadata;
+    const recalculateType =
+      isCustodyDocument && recalculate && typeof documentType === "string" && isCustodyDocumentType(documentType)
+        ? documentType
+        : undefined;
+    if (releases.hasRetainedRequirementAttachment(attachment, recalculateType)) return retained;
+
+    if (entityType === "impound_presentation" || entityType === "process_notification") {
+      const { getMemoryNotificationRepositoryForTests } = await import("../impound/impound.notifications.service.js");
+      const notices = getMemoryNotificationRepositoryForTests();
+      if (entityType === "process_notification") {
+        const notice = await notices.findNotificationById(tenantId, entityId);
+        return notice?.issueProofId === id ? retained : null;
+      }
+      const { getMemoryPresentationRepositoryForTests } = await import("../impound/impound.presentation.service.js");
+      const presentation = await getMemoryPresentationRepositoryForTests().findProofSubject(tenantId, entityId);
+      if (presentation?.closureProofId === id) return retained;
+      const notice = presentation?.notificationId ? await notices.findNotificationById(tenantId, presentation.notificationId) : undefined;
+      return notice?.issueProofId === id ? retained : null;
+    }
+    if (entityType === "branch") {
+      const { getMemoryBranchRepositoryForTests } = await import("../branches/branch.service.js");
+      const branch = await getMemoryBranchRepositoryForTests().findById(tenantId, entityId);
+      return branch?.logoAttachmentId === id ? retained : null;
+    }
+    if (entityType === OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE || entityType === OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE) {
+      const { getMemoryLetterCadastrosRepositoryForTests } = await import("../letter-cadastros/letter-cadastros.service.js");
+      const records = getMemoryLetterCadastrosRepositoryForTests();
+      const record = entityType === OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE
+        ? await records.findSignatory(tenantId, entityId) : await records.findSeal(tenantId, entityId);
+      return record?.attachmentId === id ? retained : null;
+    }
+    if (isCustodyDocument) {
+      const { getMemoryImpoundRepositoryForTests } = await import("../impound/impound.service.js");
+      if (getMemoryImpoundRepositoryForTests().exitDocumentsInUse(tenantId).has(id)) return "attachment_supports_release";
+    }
+    return null;
   }
 
   private async syncCustodyDocumentMutation(attachment: Attachment): Promise<void> {
@@ -267,7 +423,7 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
           candidate.entityType === CUSTODY_DOCUMENT_ENTITY_TYPE &&
           candidate.entityId === attachment.entityId &&
           candidate.status === "stored" &&
-          !candidate.deletedAt &&
+          !candidate.deletedAt && !candidate.purgeRequestedAt &&
           candidate.metadata.documentType === documentType,
       )
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id))[0];

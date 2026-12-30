@@ -56,6 +56,14 @@ export function createFinancialEntryRouter(
     }),
   );
 
+  router.get(
+    "/financial-accounts/:financialAccountId/posting-yards",
+    requirePermission(FINANCIAL_ENTRY_PERMISSIONS.create),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.postingYards(request));
+    }),
+  );
+
   router.post(
     "/financial-entries",
     requirePermission(FINANCIAL_ENTRY_PERMISSIONS.create),

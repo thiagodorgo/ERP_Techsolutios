@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { listVehiclesFromApi } from "./vehicles.service";
 import type { VehiclesData, VehiclesFilters } from "./vehicles.types";
 
-export function useVehicles(filters: VehiclesFilters) {
+const EMPTY_VEHICLES: VehiclesData = { items: [], pagination: { limit: 20, offset: 0, total: 0 }, source: "api" };
+
+export function useVehicles(filters: VehiclesFilters, enabled = true) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const [data, setData] = useState<VehiclesData>({ items: [], pagination: { limit: 20, offset: 0, total: 0 }, source: "api" });
+  const [data, setData] = useState(EMPTY_VEHICLES);
+  const request = useRef(0);
   const [loading, setLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,29 +30,39 @@ export function useVehicles(filters: VehiclesFilters) {
   // WS-UI-REFRESH — refresh(background): em segundo plano NÃO mostra o skeleton (mantém o dado atual
   // visível, sem flicker no auto-refresh); só a 1ª carga / refresh explícito usa `loading`.
   const refresh = useCallback(async (background = false) => {
-    if (!activeContext) return;
+    if (!activeContext || !enabled) return;
+    const current = ++request.current;
 
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
     const nextData = await listVehiclesFromApi(context, filters);
+    if (current !== request.current) return;
     setData(nextData);
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
     setLoading(false);
     setIsRefreshing(false);
-  }, [activeContext, context, filters]);
+  }, [activeContext, context, enabled, filters]);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (enabled) {
+      void refresh();
+    } else {
+      setData(EMPTY_VEHICLES);
+      setError(null);
+      setLoading(false);
+      setIsRefreshing(false);
+    }
+    return () => { request.current += 1; };
+  }, [enabled, refresh]);
 
   return {
-    items: data.items,
-    pagination: data.pagination,
-    source: data.source,
-    loading,
-    isRefreshing,
-    error,
+    items: enabled ? data.items : EMPTY_VEHICLES.items,
+    pagination: enabled ? data.pagination : EMPTY_VEHICLES.pagination,
+    source: enabled ? data.source : EMPTY_VEHICLES.source,
+    loading: enabled && loading,
+    isRefreshing: enabled && isRefreshing,
+    error: enabled ? error : null,
     refresh,
   };
 }

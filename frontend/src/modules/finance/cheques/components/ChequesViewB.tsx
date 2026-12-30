@@ -1,12 +1,15 @@
 import { ArrowDownRight, ArrowUpRight, Link2 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+
+import { saoPauloDay } from "../../../../lib/sao-paulo-day";
+import { SingleDesignNotice } from "../../../appearance";
 
 import { CHEQUE_STATUS_LABELS, CHEQUE_STATUS_TONES } from "../cheque-actions";
 import { formatMoney } from "../cheque-cash-impact";
-import { CHEQUE_STATUSES, type ChequeStatus } from "../cheques.types";
+import { CHEQUE_STATUSES, type Cheque, type ChequeStatus } from "../cheques.types";
 import { EMPTY_FILTER, type ChequeListFilter } from "../useCheques";
-import type { ChequesViewModel } from "./cheques.shared";
-import { ChequeListPanel, ChequesBlocking, ChequesHeader, ChequesStates } from "./ChequesViewA";
+import { CountSkeleton, daysUntilDue, formatDay, type ChequesViewModel } from "./cheques.shared";
+import { ChequeListPanel, ChequesBlocking, ChequesHeader, ChequesStates } from "./ChequeListPanel";
 
 // B-SAN3-24 (24a) — APARÊNCIA B "Visão analítica" (referência aprovada `screen-refs/cheques-3opcoes.reference.html`,
 // opção B). Mesma camada de dados e mesmas ações da A. Cartões: pendentes por direção (valores do `/financial-summary`),
@@ -55,12 +58,69 @@ function RowButton({ pressed, label, onClick, children }: { readonly pressed: bo
   );
 }
 
+const DEADLINES = [
+  { id: "overdue", label: "Bom para já passou" },
+  { id: "today", label: "Bom para hoje" },
+  { id: "next-week", label: "Próximos 7 dias" },
+  { id: "deposit-today", label: "Depositar hoje" },
+] as const;
+
+type Deadline = (typeof DEADLINES)[number]["id"];
+
+function matchesDeadline(cheque: Cheque, filter: Deadline, today: Date): boolean {
+  const days = daysUntilDue(cheque.dueDate, today);
+  if (days === null) return false;
+  switch (filter) {
+    case "overdue": return days < 0;
+    case "today": return days === 0;
+    case "next-week": return days > 0 && days <= 7;
+    case "deposit-today": return cheque.direction === "received" && days <= 0;
+  }
+}
+
+type DateFilter = { readonly day: string } | { readonly deadline: Deadline };
+
 export function ChequesViewB(model: ChequesViewModel) {
+  const [dateFilter, setDateFilter] = useState<DateFilter | null>(null);
   const { summary, filter, counts } = model;
   const blocking = model.list.forbidden || (model.list.failed && !model.list.stale);
-  const go = (next: Partial<ChequeListFilter>) => model.onFilter({ ...EMPTY_FILTER, accountId: filter.accountId, ...next });
+  const go = (next: Partial<ChequeListFilter>) => {
+    setDateFilter(null);
+    model.onFilter({ ...EMPTY_FILTER, accountId: filter.accountId, ...next });
+  };
+  const { pending: agenda } = model;
+  const today = new Date();
+  const todayKey = saoPauloDay(today.toISOString());
+  const days = todayKey === null ? [] : Array.from({ length: 15 }, (_, index) => {
+    const day = new Date(`${todayKey}T00:00:00Z`);
+    day.setUTCDate(day.getUTCDate() + index - 2);
+    return day.toISOString().slice(0, 10);
+  });
+  const directory = agenda?.items ?? [];
+  const agendaPartial = agenda?.total != null && agenda.total > directory.length;
+  const activeDay = dateFilter && "day" in dateFilter ? dateFilter.day : null;
+  const activeDeadline = dateFilter && "deadline" in dateFilter ? dateFilter.deadline : null;
+  const chosenLabel = activeDay
+    ? `Bom para ${formatDay(activeDay)}`
+    : DEADLINES.find(({ id }) => id === activeDeadline)?.label;
+  const localRows = dateFilter && agenda ? directory.filter((cheque) =>
+    (!filter.direction || cheque.direction === filter.direction) &&
+    ("day" in dateFilter ? cheque.dueDate === dateFilter.day : matchesDeadline(cheque, dateFilter.deadline, today))
+  ) : null;
+  const chooseDate = (next: DateFilter | null) => {
+    setDateFilter(next);
+    model.onFilter({ ...EMPTY_FILTER, accountId: filter.accountId });
+  };
+  const listModel: ChequesViewModel = {
+    ...model,
+    list: dateFilter && agenda && localRows ? { ...agenda, items: localRows, total: localRows.length } : model.list,
+    onFilter: (next) => {
+      if (next.missingSettlement || next.status || next.link) setDateFilter(null);
+      model.onFilter(next);
+    },
+  };
   const isPressed = (next: Partial<ChequeListFilter>) =>
-    !filter.missingSettlement && filter.status === (next.status ?? null) && filter.direction === (next.direction ?? null) && filter.link === (next.link ?? null) && filter.accountId === (next.accountId ?? filter.accountId);
+    dateFilter === null && !filter.missingSettlement && filter.status === (next.status ?? null) && filter.direction === (next.direction ?? null) && filter.link === (next.link ?? null) && filter.accountId === (next.accountId ?? filter.accountId);
   const knownCounts = CHEQUE_STATUSES.map((status) => counts[status]).filter((value): value is number => value !== null);
   const maxCount = Math.max(1, ...knownCounts);
   const maxReceived = summary ? Math.max(summary.pendingReceivedAmount, summary.pendingIssuedAmount, 1) : 1;
@@ -73,6 +133,7 @@ export function ChequesViewB(model: ChequesViewModel) {
   return (
     <div data-aparencia="B" style={{ color: "var(--text-strong)" }}>
       <ChequesHeader model={model} />
+      <SingleDesignNotice screenKey="cheques" />
       <ChequesStates model={model} />
       {blocking ? (
         <ChequesBlocking model={model} />
@@ -144,7 +205,7 @@ export function ChequesViewB(model: ChequesViewModel) {
                         key={account.id}
                         pressed={!filter.missingSettlement && filter.status === "pending" && filter.accountId === account.id && filter.direction === null && filter.link === null}
                         label={`${account.name}: ${pair?.registered ?? "—"} registrados e ${pair?.deposited ?? "—"} depositados — filtrar a lista`}
-                        onClick={() => model.onFilter({ ...EMPTY_FILTER, status: "pending", accountId: account.id })}
+                        onClick={() => go({ status: "pending", accountId: account.id })}
                       >
                         <span style={{ minWidth: 110, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={account.name}>
                           {account.name}
@@ -159,7 +220,47 @@ export function ChequesViewB(model: ChequesViewModel) {
               <p style={{ margin: "10px 0 0", fontSize: 11.5, color: "var(--tela-texto-3)" }}>A conta é onde o dinheiro entra ou sai quando o cheque compensar.</p>
             </Card>
           </div>
-          <ChequeListPanel model={model} title="Todos os cheques" withDirection />
+          <div className="cheques-agenda">
+            <Card title="Agenda do bom para">
+              {agenda?.forbidden ? (
+                <p className="pat-cell-muted">Acesso à agenda não permitido.</p>
+              ) : agenda?.failed && !agenda.stale ? (
+                <p>Não foi possível carregar a agenda. <button type="button" className="pat-link" onClick={model.onRetry}>Tentar novamente</button></p>
+              ) : (
+                <>
+                  <div className="cheques-agenda__dias" role="group" aria-label="Cheques registrados por dia do bom para">
+                    {days.map((day) => {
+                      const count = agenda?.loading ? null : directory.filter((cheque) => cheque.dueDate === day).length;
+                      const label = formatDay(day);
+                      return (
+                        <RowButton key={day} pressed={activeDay === day} label={`${label}: ${count ?? "carregando"} cheques — filtrar a lista`} onClick={() => chooseDate(activeDay === day ? null : { day })}>
+                          <span>{day === todayKey ? "Hoje" : label}</span>
+                          {count === null ? <CountSkeleton width={20} /> : <b>{count}</b>}
+                        </RowButton>
+                      );
+                    })}
+                  </div>
+                  <div className="cheques-agenda__prazos" role="group" aria-label="Prazo dos cheques">
+                    {DEADLINES.map(({ id, label }) => {
+                      const count = agenda?.loading ? null : directory.filter((cheque) => matchesDeadline(cheque, id, today)).length;
+                      return (
+                        <RowButton key={id} pressed={activeDeadline === id} label={`${label}: ${count ?? "carregando"} cheques — filtrar a lista`} onClick={() => chooseDate(activeDeadline === id ? null : { deadline: id })}>
+                          <span>{label}</span>
+                          {count === null ? <CountSkeleton width={20} /> : <b>{count}</b>}
+                        </RowButton>
+                      );
+                    })}
+                  </div>
+                  {agendaPartial ? <p className="pat-cell-muted">A agenda e os prazos consideram apenas os 100 cheques registrados carregados.</p> : null}
+                </>
+              )}
+            </Card>
+          </div>
+          <ChequeListPanel
+            model={listModel}
+            title="Lista de cheques"
+            localFilter={chosenLabel ? { label: chosenLabel, clear: () => chooseDate(null) } : undefined}
+          />
         </>
       )}
     </div>

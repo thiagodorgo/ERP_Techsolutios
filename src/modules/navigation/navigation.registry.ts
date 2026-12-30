@@ -92,7 +92,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "tenant",
     order: 140,
     status: "backend-ready",
-    requiredPermissions: ["audit:read"],
+    requiredPermissions: ["audit.read"],
     requiredModules: ["audit"],
     tenantOnly: true,
     relatedEndpoints: ["GET /api/v1/audit-events"],
@@ -213,7 +213,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 200,
     status: "implemented",
-    requiredPermissions: ["checklist_runs:read"],
+    requiredPermissions: ["checklist_runs:read", "checklist_runs:create"],
     requiredModules: ["tenant_checklist"],
     tenantOnly: true,
     relatedEndpoints: ["GET /api/v1/mobile/checklists/available"],
@@ -717,8 +717,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "GET /api/v1/impound-inspection-review",
     ],
   },
-  // Pedidos das autoridades: a tela da triagem (/patios/pedidos, destino do aviso do servidor). Sem relatedEndpoints:
-  // a autoridade da API segue nas permissões authority_removals:*, a chave de tela só classifica o menu e a rota.
+  // Pedidos das autoridades: a fila da triagem exige a chave de tela além das ações da API.
   {
     id: "patios.authorityRemovals",
     label: "Pedidos das autoridades",
@@ -729,6 +728,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 262,
     status: "implemented",
     requiredPermissions: ["authority_removals:read"],
+    requiredScreenPermissions: ["screen:patios.authorityRemovals"],
     requiredModules: ["patios"],
     tenantOnly: true,
   },
@@ -917,6 +917,18 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredAllPermissions: ["reports:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
+  },
+  {
+    id: "reports.vehicleMargin",
+    label: "Margem de veículos",
+    path: "/relatorios/margem-veiculos",
+    icon: "Coins",
+    group: "tenant",
+    order: 278.5,
+    status: "implemented",
+    requiredPermissions: [],
+    tenantOnly: true,
+    relatedEndpoints: ["GET /api/v1/me/vehicle-margins"],
   },
   {
     id: "reports.monthlyAuthority",
@@ -1853,7 +1865,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "tenant",
     order: 132,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["audit.read"],
     tenantOnly: true,
     relatedEndpoints: [
       "GET /api/v1/sessions/access-history",
@@ -1897,7 +1909,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "tenant",
     order: 141,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["audit.read"],
     requiredModules: ["audit"],
     tenantOnly: true,
     relatedEndpoints: [

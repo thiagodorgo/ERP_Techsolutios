@@ -245,7 +245,7 @@ async function makeFixture() {
   const scopes = scopeModule.getMemoryUserAccessScopeStoreForTests();
 
   const profileId = randomUUID();
-  const openedProcess = await impound.openFromRemovalAtomic({
+  const openedProcess = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade solicitante",
     unidentifiedReason: "Aguardando vistoria", completedAt: new Date(), actorId: undefined,
   });

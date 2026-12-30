@@ -786,7 +786,7 @@ export type RepairPhoto = { readonly opaqueRef: string; readonly position: strin
 export type RepairTarget = { readonly processId: string; readonly presentationId: string };
 
 export type RepairListOutcome =
-  | { readonly kind: "ok"; readonly value: readonly RepairPhoto[] }
+  | { readonly kind: "ok"; readonly photos: readonly RepairPhoto[]; readonly uploadAvailability: "allowed" | "forbidden" | "closed" }
   | { readonly kind: "session_expired" | "notice_required" | "rate_limited" | "not_found" | "error" };
 
 export type RepairUploadOutcome =
@@ -815,11 +815,17 @@ async function errorCode(response: { json(): Promise<unknown> }): Promise<string
 
 export async function listRepairPhotos(session: string, target: RepairTarget): Promise<RepairListOutcome> {
   try {
-    const response = await fetch(repairBase(target), { headers: { authorization: `Bearer ${session}` } });
+    const response = await fetch(repairBase(target), {
+      headers: { authorization: `Bearer ${session}` },
+      signal: AbortSignal.timeout(30_000),
+    });
     if (response.status === 200) {
       const body: unknown = await response.json();
-      const value = parseList(isObject(body) ? body.data : undefined, parseRepairPhoto);
-      return value === null ? { kind: "error" } : { kind: "ok", value };
+      if (!isObject(body)) return { kind: "error" };
+      const photos = parseList(body.data, parseRepairPhoto);
+      if (photos === null) return { kind: "error" };
+      const flag = body.uploadAvailability;
+      return { kind: "ok", photos, uploadAvailability: flag === "allowed" || flag === "closed" ? flag : "forbidden" };
     }
     if (response.status === 401) return { kind: "session_expired" };
     if (response.status === 404) return { kind: "not_found" };
@@ -833,7 +839,10 @@ export async function listRepairPhotos(session: string, target: RepairTarget): P
 
 export async function downloadRepairPhoto(session: string, target: RepairTarget, opaqueRef: string): Promise<Blob | null> {
   try {
-    const response = await fetch(`${repairBase(target)}/${encodeURIComponent(opaqueRef)}`, { headers: { authorization: `Bearer ${session}` } });
+    const response = await fetch(`${repairBase(target)}/${encodeURIComponent(opaqueRef)}`, {
+      headers: { authorization: `Bearer ${session}` },
+      signal: AbortSignal.timeout(30_000),
+    });
     return response.status === 200 ? await response.blob() : null;
   } catch {
     return null;
@@ -862,7 +871,12 @@ export async function uploadRepairPhoto(
     form.append("position", input.position);
     form.append("clientActionId", input.clientActionId);
     form.append("file", input.file);
-    const response = await fetch(repairBase(target), { method: "POST", headers: { authorization: `Bearer ${session}` }, body: form });
+    const response = await fetch(repairBase(target), {
+      method: "POST",
+      headers: { authorization: `Bearer ${session}` },
+      body: form,
+      signal: AbortSignal.timeout(30_000),
+    });
     if (response.status === 201) {
       const body: unknown = await response.json();
       const photo = parseRepairPhoto(isObject(body) ? body.data : undefined);

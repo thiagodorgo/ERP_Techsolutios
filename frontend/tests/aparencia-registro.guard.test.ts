@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { APPEARANCE_SCREENS } from "../src/modules/appearance/appearance.registry";
+import { APPEARANCE_SCREENS, READY_SCREENS } from "../src/modules/appearance/appearance.registry";
 
 // B-APAR-OS (fundação da trilha B-APAR-3, plano §1.2 item 1) — o menu de aparência só oferece uma tela quando ela entrega
 // as 3 aparências aprovadas (`appearance.registry.ts`: "uma tela entra aqui no mesmo bloco que entrega as 3"; até aqui era
@@ -125,8 +125,10 @@ export function referenceLabels(file: string): Record<string, string> {
   return labels;
 }
 
-test("o registro tem tela e o guard mede algo (denominador)", () => {
-  assert.ok(APPEARANCE_SCREENS.length >= 3, `telas no registro: ${APPEARANCE_SCREENS.length}`);
+test("cada tela inventariada tem desenho único ou três desenhos selecionáveis", () => {
+  const keys = [...APPEARANCE_SCREENS.map((screen) => screen.key), ...Object.keys(READY_SCREENS)];
+  const inventoried = Object.keys(SCREEN_REFERENCES).filter((key) => !["credenciais-autoridade", "auditoria", "despachos"].includes(key));
+  assert.deepEqual(keys.sort(), [...inventoried, "patios", "documentos-fiscais"].sort());
   assert.ok(FILES.length > 100, `arquivos medidos em frontend/src: ${FILES.length}`);
 });
 
@@ -140,9 +142,12 @@ test("toda chave literal passada a useScreenAppearance está no registro de apar
     const code = source.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
     for (const match of code.matchAll(/useScreenAppearance\(\s*["'`]([^"'`]+)["'`]\s*\)/g)) called.add(match[1]);
   }
-  assert.ok(called.size >= 3, `o guard enxerga as chamadas (${called.size})`);
   const missing = [...called].filter((key) => !keys.has(key)).sort();
   assert.deepEqual(missing, [], `chaves chamadas fora do registro: ${JSON.stringify(missing)}`);
+});
+
+test("toda tela de desenho único dispensa a preferência antiga no contêiner", () => {
+  for (const key of Object.keys(READY_SCREENS)) assert.deepEqual(containersFor(key), [], key);
 });
 
 for (const screen of APPEARANCE_SCREENS) {

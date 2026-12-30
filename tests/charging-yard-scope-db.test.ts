@@ -156,8 +156,8 @@ if (!connectionString) {
     await abrirCaixa(admin, tenantId, account); // B-J4: receber em dinheiro exige caixa (D-DONO-2212-CINCO, item 3)
     const process = (yardId: string, status = "ACTIVE_CUSTODY", profileId = profile) =>
       one(
-        `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_unidentified, unidentified_reason, status, entered_at, origin_authority)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, true, 'Aguardando vistoria', $4, now() - interval '1 hour', 'Órgão') RETURNING id`,
+        `INSERT INTO impound_processes (owner_name, vehicle_plate, vehicle_model, vehicle_color, tenant_id, profile_id, yard_id, vehicle_unidentified, unidentified_reason, status, entered_at, origin_authority)
+         VALUES ('Pessoa proprietária', 'ABC1D23', 'Modelo sintético', 'Prata', $1::uuid, $2::uuid, $3::uuid, true, 'Aguardando vistoria', $4, now() - interval '1 hour', 'Órgão') RETURNING id`,
         tenantId,
         profileId,
         yardId,
@@ -184,8 +184,8 @@ if (!connectionString) {
       tenantB,
     );
     const pb = await one(
-      `INSERT INTO impound_processes (tenant_id, profile_id, vehicle_unidentified, unidentified_reason, status, entered_at, origin_authority)
-       VALUES ($1::uuid, $2::uuid, true, 'Aguardando vistoria', 'ACTIVE_CUSTODY', now() - interval '1 hour', 'Órgão') RETURNING id`,
+      `INSERT INTO impound_processes (owner_name, vehicle_plate, vehicle_model, vehicle_color, tenant_id, profile_id, vehicle_unidentified, unidentified_reason, status, entered_at, origin_authority)
+       VALUES ('Pessoa proprietária', 'ABC1D23', 'Modelo sintético', 'Prata', $1::uuid, $2::uuid, true, 'Aguardando vistoria', 'ACTIVE_CUSTODY', now() - interval '1 hour', 'Órgão') RETURNING id`,
       tenantB,
       profileB,
     );
@@ -484,8 +484,8 @@ if (!connectionString) {
       JSON.stringify(["FRONT"]),
     );
     const processId = await one(
-      `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_unidentified, unidentified_reason, origin_authority, status)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, true, 'Aguardando', 'Autoridade', 'RECEPTION') RETURNING id`,
+      `INSERT INTO impound_processes (owner_name, vehicle_plate, vehicle_model, vehicle_color, tenant_id, profile_id, yard_id, vehicle_unidentified, unidentified_reason, origin_authority, status)
+       VALUES ('Pessoa proprietária', 'ABC1D23', 'Modelo sintético', 'Prata', $1::uuid, $2::uuid, $3::uuid, true, 'Aguardando', 'Autoridade', 'RECEPTION') RETURNING id`,
       w.tenantId,
       profile,
       w.yardX,

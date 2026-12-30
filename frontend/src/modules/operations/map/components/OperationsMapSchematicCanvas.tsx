@@ -16,9 +16,8 @@ import type { FieldLocationItem } from "../operations-map.types";
 /**
  * Ω1 — Visão esquemática (fallback estático) do Mapa Operacional.
  *
- * Renderizada apenas quando o mapa interativo (MapLibre) não pode inicializar — WebGL indisponível
- * ou o serviço de tiles fora do ar — ou quando o Google Maps configurado falha. Não usa WebGL, então
- * a tela nunca quebra e continua mostrando os pins, o estado "localização antiga" e os badges
+ * Renderizada quando o mapa interativo está indisponível. Continua
+ * mostrando os pontos, o estado "localização antiga" e os avisos
  * navegáveis de Frota (Em manutenção / Sem seguro).
  */
 export function OperationsMapSchematicCanvas({
@@ -28,7 +27,6 @@ export function OperationsMapSchematicCanvas({
   showDispatches = false,
   maintenanceVehicleIds,
   insuredVehicleIds,
-  isApiKeyError = false,
 }: {
   locations: readonly FieldLocationItem[];
   selectedId?: string;
@@ -36,7 +34,6 @@ export function OperationsMapSchematicCanvas({
   showDispatches?: boolean;
   maintenanceVehicleIds?: readonly string[];
   insuredVehicleIds?: readonly string[];
-  isApiKeyError?: boolean;
 }) {
   return (
     <section className="operations-map-canvas" aria-label="Visualização operacional">
@@ -45,13 +42,9 @@ export function OperationsMapSchematicCanvas({
           <Map size={20} />
           <strong>Visualização operacional</strong>
         </div>
-        <Chip tone="warning">{isApiKeyError ? "Google Maps indisponível" : "Mapa indisponível"}</Chip>
+        <Chip tone="warning">Mapa de ruas indisponível</Chip>
       </header>
-      <p>
-        {isApiKeyError
-          ? "Google Maps não pôde ser carregado. Visualização operacional alternativa ativa."
-          : "O mapa interativo não pôde ser carregado neste dispositivo (WebGL indisponível ou serviço de mapa fora do ar). Exibindo a visão esquemática dos Técnicos de Campo."}
-      </p>
+      <p>O esquema abaixo mostra as últimas posições recebidas da equipe.</p>
       <div className="operations-map-canvas__surface">
         <span className="operations-map-canvas__road operations-map-canvas__road--primary" />
         <span className="operations-map-canvas__road operations-map-canvas__road--secondary" />

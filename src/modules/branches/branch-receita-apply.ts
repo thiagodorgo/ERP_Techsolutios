@@ -11,6 +11,10 @@ export function receitaInput(body: Record<string, unknown>) {
   return body.receitaLookupId === undefined ? undefined : parseRequiredUuid(body.receitaLookupId, "receitaLookupId");
 }
 
+export function receitaLookupNotFound(): BranchError {
+  return new BranchError(404, "NOT_FOUND", "not_found", "Consulta não encontrada.");
+}
+
 type Lookup = {
   status: string;
   cnpj: string;
@@ -25,7 +29,7 @@ export async function receitaFields(client: Prisma.TransactionClient, tenantId: 
   const [row] = await client.$queryRaw<Lookup[]>`
     SELECT status, cnpj, situation_status, situation_status_date, created_at
     FROM branch_receita_lookups WHERE tenant_id=${tenantId}::uuid AND id=${id}::uuid`;
-  if (!row) throw new BranchError(404, "NOT_FOUND", "not_found", "Consulta não encontrada.");
+  if (!row) throw receitaLookupNotFound();
   if (row.status !== "FOUND" || row.cnpj !== cnpj || !row.situation_status || !row.situation_status_date) {
     throw new BranchError(422, "RECEITA_LOOKUP_MISMATCH", "receita_lookup_mismatch", "Confira a consulta e o CNPJ.");
   }

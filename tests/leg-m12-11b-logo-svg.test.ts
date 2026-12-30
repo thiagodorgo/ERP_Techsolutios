@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { signAccessToken } from "../src/modules/auth/index.js";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { randomUUID } from "node:crypto";
@@ -213,9 +214,11 @@ test("B-LEG-M12-11b SVG: HTTP — a via genérica de anexos continua recusando S
       `--${boundary}\r\nContent-Disposition: form-data; name="entity_id"\r\n\r\n${branchId}\r\n`,
       `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="marca.svg"\r\nContent-Type: image/svg+xml\r\n\r\n`,
     ];
+    const { tenantA, managerA } = seed;
+    const token = await signAccessToken({ user_id: managerA.id, tenant_id: tenantA.id, email: managerA.email, roles: ["manager"] });
     const response = await fetch(`${baseUrl}/api/v1/attachments`, {
       method: "POST",
-      headers: { ...headers, "content-type": `multipart/form-data; boundary=${boundary}` },
+      headers: { authorization: `Bearer ${token}`, "content-type": `multipart/form-data; boundary=${boundary}` },
       body: Buffer.concat([Buffer.from(parts.join(""), "utf8"), SVG_LIMPO, Buffer.from(`\r\n--${boundary}--\r\n`, "utf8")]),
     });
     assert.equal(response.status, 415, await response.text());

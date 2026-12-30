@@ -1,6 +1,7 @@
 import { recipientForStart } from "./helpers/release-recipient-start.js";
 // CA-TP-17: chamada HTTP de início, inclusive a recusa por valor confirmado desatualizado.
 import assert from "node:assert/strict";
+import { signAccessToken } from "../src/modules/auth/index.js";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -258,9 +259,9 @@ test("T-TP-01/02/03/04/07/14 M: início exige documento e preserva a passagem", 
     assert.equal((await repo.findProcessById(tenant.id, processId))?.status, "ACTIVE_CUSTODY");
     assert.equal((await yards.findSpotById(tenant.id, to.spot.id))?.currentProcessId, processId);
     // T-TP-14 M complementar: o documento usado continua retido pela troca.
+    const token = await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: ["tenant_admin"] });
     const erase = await fetch(`${base}/api/v1/attachments/${authorization.document_id}`, {
-      method: "DELETE", headers: { "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "tenant_admin",
-        "x-permissions": "impound:read,impound:update,impound:transition,release:approve" },
+      method: "DELETE", headers: { authorization: `Bearer ${token}` },
     });
     const eraseBody = await erase.json() as { error?: { reason?: string } };
     assert.deepEqual([erase.status, eraseBody.error?.reason], [409, "attachment_supports_release"]);

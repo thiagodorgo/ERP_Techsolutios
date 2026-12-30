@@ -83,6 +83,7 @@ export type ReleaseRequirementCheck = {
   readonly satisfied: boolean;
   readonly note?: string;
   readonly attachmentId?: string;
+  readonly attachmentAutomatic?: boolean;
   readonly checkedBy?: string;
   readonly checkedAt?: Date;
   readonly createdAt: Date;

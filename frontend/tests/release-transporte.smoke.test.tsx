@@ -315,17 +315,17 @@ test("T-14 autorização que vence no meio: a recusa diz o motivo, a lista é re
   const server = serve({ transportMode: "THIRD_PARTY", carrierPlate: "REB0A00", authorityApprovedAt: "2026-12-22T12:00:00.000Z" }, [vehicle("REB0A00", "2026-12-22")]);
   const view = await mount(WITH_FLEET);
   assert.match(text(gateRow(view.container, "carrier_not_authorized")), /OK/);
-  assert.equal(disabled(button(view.container, "Consumar liberação")), false);
+  assert.equal(disabled(button(view.container, "Concluir liberação")), false);
   server.consume = () => {
     server.vehicles[0].authorizedUntil = "2026-12-21";
     return refuse(409, "carrier_authorization_expired");
   };
   const reads = server.calls.filter((call) => call === `GET ${BASE}`).length;
-  await click(button(view.container, "Consumar liberação"), "Consumar liberação");
-  assert.match(text(section(view.container, "pre-condicoes")), /Não foi possível consumar a liberação.*Autorização do transportador vencida/);
+  await click(button(view.container, "Concluir liberação"), "Concluir liberação");
+  assert.match(text(section(view.container, "pre-condicoes")), /Não foi possível concluir a liberação.*Autorização do transportador vencida/);
   assert.doesNotMatch(text(view.container), /O estado do processo mudou/);
   assert.match(text(gateRow(view.container, "carrier_not_authorized")), /Pendente/, "a linha não segue dizendo autorizado");
-  assert.equal(disabled(button(view.container, "Consumar liberação")), true);
+  assert.equal(disabled(button(view.container, "Concluir liberação")), true);
   assert.ok(server.calls.filter((call) => call === `GET ${BASE}`).length > reads, "a liberação foi relida");
   assert.ok(button(section(view.container, "transporte"), "Usar transporte conveniado"), "as saídas aparecem");
   await view.unmount();
@@ -397,7 +397,7 @@ test("T-15 operação não liberada na tela: o motivo aparece em português e na
   serve({ authorityApprovedAt: "2026-12-22T12:00:00.000Z" });
   blocked(/POST /);
   const view = await mount(OPERATOR);
-  await click(button(view.container, "Consumar liberação"), "Consumar liberação");
+  await click(button(view.container, "Concluir liberação"), "Concluir liberação");
   assert.match(text(section(view.container, "pre-condicoes")), DENIED);
   assert.doesNotMatch(text(section(view.container, "pre-condicoes")), /Todas as pré-condições estão satisfeitas/);
   await type(byId(view.container, "release-contact-recipientNumber"), "9");
@@ -661,14 +661,14 @@ test("T-15 resposta perdida ao concluir: relê a situação e não oferece concl
       server.releaseStatus = 503;
       throw new TypeError("network");
     };
-    await click(button(view.container, "Consumar liberação"), "Consumar liberação");
+    await click(button(view.container, "Concluir liberação"), "Concluir liberação");
     assert.match(text(view.container), /A resposta do servidor não chegou.*Não dá para saber se o ato foi registrado/);
-    assert.equal(disabled(button(view.container, "Consumar liberação")), true, "sem saber o que houve, não oferece de novo");
+    assert.equal(disabled(button(view.container, "Concluir liberação")), true, "sem saber o que houve, não oferece de novo");
     server.releaseStatus = recorded ? 404 : 200;
     await act(async () => { for (const interval of [...dom.intervals]) interval.fn?.(); });
     await settle();
-    if (recorded) assert.equal(button(view.container, "Consumar liberação"), undefined, "já concluída");
-    else assert.equal(disabled(button(view.container, "Consumar liberação")), false, "não foi registrada: pode tentar");
+    if (recorded) assert.equal(button(view.container, "Concluir liberação"), undefined, "já concluída");
+    else assert.equal(disabled(button(view.container, "Concluir liberação")), false, "não foi registrada: pode tentar");
     assert.equal(server.calls.filter((call) => call === `POST ${BASE}/consume`).length, 1);
     await view.unmount();
   }

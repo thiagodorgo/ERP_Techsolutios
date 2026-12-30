@@ -639,6 +639,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/financial-accounts/:financialAccountId/posting-yards": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/financial-accounts/:financialAccountId/statement": {
   "classe": "LEITURA",
   "n": 1
@@ -924,6 +928,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/checklist-runs": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/cte": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/cte/transport-confirmation": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1744,6 +1756,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/platform/tenants/:tenantId/provider-change-confirmers": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/platform/tenants/:tenantId/vehicle-connect/:environment": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2632,15 +2648,15 @@
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/lot-dispatches": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "LOTE",
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/lot-dispatches/:dispatchId/resend": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "LOTE",
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/lot-dispatches/:dispatchId/send": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "LOTE",
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/lots": {
@@ -3003,6 +3019,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/fiscal/cte-sequences": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/fiscal/documents/:documentId/archive": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3169,6 +3189,10 @@
  },
  "ROTA POST /api/v1/impound-processes/:processId/checklist-runs": {
   "classe": "R",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/cte": {
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/documents": {
@@ -3412,6 +3436,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/void": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/yard-exit-checklist": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3895,6 +3923,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/platform/tenants/:tenantId/vehicle-connect/:environment/test-connection": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/pois": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -4244,6 +4276,10 @@
   "n": 1
  },
  "ROTA PUT /api/v1/fiscal/yards/:yardId/charge-service-links": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PUT /api/v1/impound-processes/:processId/cte/transport-confirmation": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

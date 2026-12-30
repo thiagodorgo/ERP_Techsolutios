@@ -409,6 +409,8 @@ export type LegacyArchiveViewModel = {
   /** Busca, Filtrar e Pendências, montados no contêiner. */
   readonly headerActions: ReactNode;
   readonly filterCard: ReactNode;
+  readonly situationFilter: ReactNode;
+  readonly onClearSearch: () => void;
   readonly columnSelector: ReactNode;
   /** Recortes que não são de pessoas: a lista do acervo de hoje, montada no contêiner. */
   readonly otherScreen: ReactNode;

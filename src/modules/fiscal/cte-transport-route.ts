@@ -1,5 +1,7 @@
 import { classifyConfirmedCteTransportRoute, FiscalDocumentError, type CTeMunicipality } from "./fiscal-document.types.js";
 
+export const CTE_TRANSPORT_PERMISSIONS = ["fiscal_documents:issue", "screen:patios:processo:cte"] as const;
+
 export interface CTeTransportRouteScope {
   readonly tenantId: string;
   readonly processId: string;
@@ -72,13 +74,28 @@ function toConfirmedRoute(confirmation: StoredCteTransportRoute) {
   return { tenantId, processId, confirmationVersion: String(version), confirmedAt, origin, destination };
 }
 
+export function sameMunicipality(left: CTeMunicipality, right: CTeMunicipality): boolean {
+  return left.city === right.city && left.uf === right.uf && left.ibge === right.ibge;
+}
+
 export async function confirmCteTransportRoute(
   repository: CTeTransportRouteRepository,
   input: CTeTransportRouteConfirmationInput,
+  expectedVersion?: number,
 ) {
   await repository.lockProcess(input);
   const previous = await repository.findLatest(input);
-  const confirmation = { ...input, version: (previous?.version ?? 0) + 1 };
+  const currentVersion = previous?.version ?? 0;
+  if (expectedVersion !== undefined && expectedVersion !== currentVersion) {
+    if (previous && currentVersion === expectedVersion + 1 && previous.confirmedByUserId === input.confirmedByUserId
+      && sameMunicipality(previous.origin, input.origin) && sameMunicipality(previous.destination, input.destination)) {
+      const route = toConfirmedRoute(previous);
+      return resolveConfirmedCteTransportRoute(route, route);
+    }
+    throw new FiscalDocumentError(409, "CTE_ROUTE_CONFIRMATION_CHANGED", "cte_route_confirmation_changed",
+      "O trajeto foi atualizado. Confira os municípios antes de confirmar novamente.");
+  }
+  const confirmation = { ...input, version: currentVersion + 1 };
   const route = toConfirmedRoute(confirmation);
   const result = resolveConfirmedCteTransportRoute(route, route);
   await repository.insert(confirmation);

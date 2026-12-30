@@ -162,6 +162,7 @@ export type LegacyArchiveApiContext = {
 export type LegacyArchiveFilters = {
   readonly screen: LegacyArchiveScreen;
   readonly sourceTable: string;
+  readonly q?: string;
   /** `test` = só os registros de teste do sistema antigo (`record_class=test`). */
   readonly recordClass?: "test";
   readonly people?: LegacyPeopleFilter;
@@ -175,6 +176,15 @@ export type LegacyImportIssue = {
    * a tela usa para "Abrir no arquivo" — a chave antiga nunca aparece e nenhuma associação por placa é feita aqui.
    */
   readonly archiveRecordId: string | null;
+  readonly completion?: {
+    readonly kind: "yard" | "user";
+    readonly yardRef?: string;
+    readonly yardName?: string;
+    readonly label: string;
+    readonly fields: readonly string[];
+    readonly yardOptions?: readonly { readonly id: string; readonly name: string }[];
+    readonly profileOptions?: readonly { readonly id: string; readonly name: string }[];
+  };
   readonly importBatchId: string;
   readonly sourceTable: string;
   readonly issueCode: string;
@@ -214,7 +224,10 @@ export type LegacyImportIssueSummary = {
 
 /** O filtro de servidor que a lista aceita (F5: o cartão de motivo liga `issue_code`; nada é filtrado na tela). */
 export type LegacyHoldsFilter = {
+  readonly batchId?: string;
   readonly issueCode?: string;
+  readonly origin?: "all" | "patios" | "usuarios" | "others";
+  readonly situation?: "open" | "blocking" | "review" | "decided";
 };
 
 export type LegacyHoldsSource = "api" | "mock" | "fallback" | "forbidden";
@@ -222,6 +235,7 @@ export type LegacyHoldsSource = "api" | "mock" | "fallback" | "forbidden";
 export type LegacyHoldsData = {
   readonly issues: readonly LegacyImportIssue[];
   readonly summary: LegacyImportIssueSummary | null;
+  readonly view?: Readonly<Record<"total" | "open" | "blocking" | "review" | "decided", number>>;
   readonly source: LegacyHoldsSource;
 };
 

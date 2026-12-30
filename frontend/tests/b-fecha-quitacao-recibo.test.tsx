@@ -138,14 +138,14 @@ async function escape() {
   await idle();
 }
 
-/** Abre a janela, escolhe Pix (se for pagamento) e envia. */
+/** Abre a janela, escolhe o recebido no balcão (se for pagamento) e envia. */
 async function register(permissions: readonly string[] = ALL, options: { previews?: Reply[]; settles?: Reply[] } = {}) {
   previews = options.previews ?? [ok({ data: PREVIEW }), ok({ data: NOTHING })];
   settles = options.settles ?? [ok(settled())];
   const view = await mountPanel(permissions);
   await press(buttons(view.container, /^Registrar quitação$/)[0], "o botão da quitação no cartão");
-  const radio = elements(view.container, (el) => el.localName === "input" && propsOf(el).value === "pix")[0];
-  if (radio) await act(async () => (propsOf(radio).onChange as (event: unknown) => void)({ target: { value: "pix" } }));
+  const radio = elements(view.container, (el) => el.localName === "input" && propsOf(el).value === "counter_received")[0];
+  if (radio) await act(async () => (propsOf(radio).onChange as (event: unknown) => void)({ target: { value: "counter_received" } }));
   const form = elements(view.container, (el) => el.localName === "form" && el.getAttribute("aria-label") === "Registrar quitação")[0];
   await act(async () => (propsOf(form!).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
   await idle();
@@ -218,8 +218,8 @@ test("sem impound:read não há botão", async () => {
   const node = h(QuitacaoModal, { process: PROCESS as never, context: {}, canOpenStatement: false, canViewReceipt: false, canSeeOnlinePayment: false, onChanged: () => undefined, onClose: () => undefined });
   await act(async () => root.render(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, node))))));
   await idle();
-  const radio = elements(container, (el) => el.localName === "input" && propsOf(el).value === "pix")[0]!;
-  await act(async () => (propsOf(radio).onChange as (event: unknown) => void)({ target: { value: "pix" } }));
+  const radio = elements(container, (el) => el.localName === "input" && propsOf(el).value === "counter_received")[0]!;
+  await act(async () => (propsOf(radio).onChange as (event: unknown) => void)({ target: { value: "counter_received" } }));
   const form = elements(container, (el) => el.localName === "form")[0]!;
   await act(async () => (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
   await idle();

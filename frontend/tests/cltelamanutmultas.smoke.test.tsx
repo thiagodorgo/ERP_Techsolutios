@@ -478,3 +478,28 @@ test("multas: uma fileira de abas só; o registro ativo ou inativo vira filtro",
   assert.deepEqual(tela.rowKeys(), ["fi-2"]);
   await tela.fechar();
 });
+
+for (const { screen, term, id } of [
+  { screen: "maintenance", term: "filtros", id: "mo-1" },
+  { screen: "fines", term: "AUTO-1", id: "fi-1" },
+] as const) {
+  test(`P-FROTA-BUSCA-CABECALHO (${screen}): a busca lateral abre a linha`, async () => {
+    const { findPaletteItems } = await import("../src/components/command-palette/sources");
+    const tela = await montar(screen);
+    try {
+      if (screen === "maintenance") assert.deepEqual(await findPaletteItems("Embreagem"), []);
+      const results = await findPaletteItems(term);
+      assert.deepEqual(results.map((entry) => entry.id), [id]);
+      await act(async () => results[0]?.open());
+      assert.deepEqual(tela.rowKeys(), [id]);
+      assert.equal(tela.row(id)?.getAttribute("aria-expanded"), "true");
+      assert.equal(tela.byClass("ui-search").length, 0);
+      await tela.clicar(tela.all((el) => el.getAttribute("aria-label") === "Limpar filtro")[0]);
+      assert.equal(tela.rowKeys().length > 1, true);
+      await tela.segundoPlano("refused");
+      assert.deepEqual(await findPaletteItems(term), []);
+    } finally {
+      await tela.fechar();
+    }
+  });
+}

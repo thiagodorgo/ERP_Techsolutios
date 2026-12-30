@@ -180,8 +180,8 @@ if (!connectionString) {
   async function newProcess(w: World, enteredAt = new Date(Date.now() - HOUR), yardId = w.yardX): Promise<string> {
     const hash = "a".repeat(64);
     const id = await one(
-      `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, 'Autoridade', true, 'Placa adulterada', 'ACTIVE_CUSTODY', $4, 1, $5) RETURNING id`,
+      `INSERT INTO impound_processes (owner_name, vehicle_plate, vehicle_model, vehicle_color, tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
+       VALUES ('Pessoa proprietária', 'ABC1D23', 'Modelo sintético', 'Prata', $1::uuid, $2::uuid, $3::uuid, 'Autoridade', true, 'Placa adulterada', 'ACTIVE_CUSTODY', $4, 1, $5) RETURNING id`,
       w.tenantId, w.profile, yardId, enteredAt, hash,
     );
     await exec(

@@ -34,7 +34,17 @@ const NAVIGATION_SCREENS = navigationItems.map((item) => ({
 }));
 
 export const FINANCIAL_ARCHIVE_SCREEN_PARAM = "finance";
+export const LEGACY_PAYOUT_HISTORY_LIST = "GET /api/v1/legacy-archive/payouts";
 export const FINANCIAL_ACCOUNT_LIST = "GET /api/v1/financial-accounts";
+export const ARCHIVE_SUMMARY = "GET /api/v1/legacy-archive/summary";
+export const COST_CENTER_OPTIONS = "GET /api/v1/cost-centers";
+export const ARCHIVE_SUMMARY_SCREENS: Readonly<Record<string, string>> = {
+  yard: "tenant.legacyArchive",
+  people: "tenant.legacyArchive",
+  access_log: "tenant.legacyArchiveAccessLog",
+  media: "tenant.legacyArchiveMedia",
+  finance: "finance.archive",
+};
 const FINANCIAL_ACCOUNT_DETAIL = "GET /api/v1/financial-accounts/:financialAccountId";
 
 // Consumidores do seletor cujas telas abrem por ação. Sem pátio exige
@@ -110,7 +120,7 @@ const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
   ], ["finance"]),
   screen("finance.archive", "/finance?aba=arquivo", FINANCE_SUBSCREEN_READ["screen:finance.archive"], [
     "GET /api/v1/legacy-archive/records",
-    "GET /api/v1/legacy-archive/summary",
+    ARCHIVE_SUMMARY,
   ], ["finance"]),
   screen("platform.overview", "/platform/overview", ["platform:health:read"]),
   screen("platform.dashboard", "/platform/dashboard", ["platform:dashboard:read"]),
@@ -143,11 +153,16 @@ const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
     "GET /api/v1/yards/:yardId/occupancy",
   ], ["patios"]),
   screen("patios.processDetail", "/patios/processos/:processId", ["impound:read", "presentation:read"], [
+    "GET /api/v1/impound-processes/:processId/legal-restrictions",
+    "POST /api/v1/impound-processes/:processId/legal-restrictions",
+    "PATCH /api/v1/impound-processes/:processId/legal-restrictions/:restrictionId",
+    "PATCH /api/v1/impound-processes/:processId/operational-profile",
     "GET /api/v1/impound-processes/:processId/inspection/suggestion",
     "GET /api/v1/impound-processes/:processId",
     "GET /api/v1/impound-processes/:processId/events",
     "GET /api/v1/impound-processes/:processId/verify",
     "GET /api/v1/impound-presentations",
+    LEGACY_PAYOUT_HISTORY_LIST,
   ], ["patios"]),
   screen("fleet.statementDetail", "/fleet/statement/:operatorProfileId", ["professional_statements:read", "professional_statements:update"], [
     "GET /api/v1/professional-statements/:groupId",
@@ -158,7 +173,7 @@ const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
     "GET /api/v1/inventory-items/:itemId",
     "PATCH /api/v1/inventory-items/:itemId",
   ], ["inventory"]),
-  screen("tenant.userLogs", "/controle/usuarios/logs", ["audit:read", "audit.read"], [], ["audit"]),
+  screen("tenant.userLogs", "/controle/usuarios/logs", ["audit.read"], [], ["audit"]),
   screen("operations.fieldOperatorsWeb", "/field-operators", ["field_dispatch:read"], [], ["field_operations"]),
   screen("operations.dispatchConsole", "/dispatch/console", ["field_dispatch:read"], [], ["field_operations"]),
   screen("tenant.checklistEditor", "/operations/checklists/montagem/:checklistId", ["tenant_checklists:read"], [], ["tenant_checklist"]),
@@ -237,8 +252,8 @@ export function composeEffectiveScreenPermissions(
   const denied = new Set(deniedPermissions);
   const financeEnabled = normalizeModuleKeys(activeModules).includes("finance");
   // O menu publica acesso efetivo; a concessão nominal da subtela permanece armazenada.
-  const effectiveBase = financeEnabled ? basePermissions
-    : basePermissions.filter((key) => !Object.hasOwn(FINANCE_SUBSCREEN_READ, key));
+  const effectiveBase = basePermissions.filter((key) => !denied.has(key)
+    && (financeEnabled || !Object.hasOwn(FINANCE_SUBSCREEN_READ, key)));
   return [...new Set([
     ...effectiveBase,
     ...deriveScreenPermissions(basePermissions, activeModules)
@@ -246,10 +261,15 @@ export function composeEffectiveScreenPermissions(
   ])];
 }
 
-export function getAllowedScreenIds(effectivePermissions: readonly string[]): readonly string[] {
+export function getAllowedScreenIds(
+  effectivePermissions: readonly string[],
+  enabledModules?: readonly string[],
+): readonly string[] {
   const permissions = new Set(effectivePermissions);
+  const modules = enabledModules && new Set(normalizeModuleKeys(enabledModules));
   return SCREEN_ACCESS_CATALOG
-    .filter((entry) => entry.gatePermissions.some((gate) => permissions.has(gate)))
+    .filter((entry) => (!modules || entry.modules.every((module) => modules.has(module)))
+      && entry.gatePermissions.some((gate) => permissions.has(gate)))
     .map((entry) => entry.id);
 }
 
@@ -276,6 +296,8 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
   ],
   "patios.tariffs": ["GET /api/v1/price-tables/yard-sheets"],
   "reports.financialTitles": [
+    FINANCIAL_ACCOUNT_LIST,
+    COST_CENTER_OPTIONS,
     "GET /api/v1/customers",
     "GET /api/v1/customers/:customerId",
     "GET /api/v1/suppliers",
@@ -298,13 +320,22 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
     "GET /api/v1/impound-processes/:processId/inspection/suggestion",
     "GET /api/v1/provider-vehicles",
     "PATCH /api/v1/provider-vehicles/:vehicleId",
+    // O dossiê aberto no pátio lê o repasse do processo; o servidor segue exigindo a tela do dossiê.
+    LEGACY_PAYOUT_HISTORY_LIST,
   ],
   "registry.priceTables": ["GET /api/v1/price-tables/yard-sheets"],
   "patios.yards": [FINANCIAL_ACCOUNT_LIST],
-  "finance.dashboard": [FINANCIAL_ACCOUNT_LIST],
+  "finance.dashboard": [
+    FINANCIAL_ACCOUNT_LIST,
+    ARCHIVE_SUMMARY,
+  ],
+  "tenant.legacyArchive": [ARCHIVE_SUMMARY],
+  "tenant.legacyArchiveAccessLog": [ARCHIVE_SUMMARY],
+  "tenant.legacyArchiveMedia": [ARCHIVE_SUMMARY],
+  "finance.payouts": [LEGACY_PAYOUT_HISTORY_LIST, "GET /api/v1/legacy-archive/payouts/:groupId"],
   "finance.statement": [FINANCIAL_ACCOUNT_LIST, FINANCIAL_ACCOUNT_DETAIL],
   "finance.reconciliation": [FINANCIAL_ACCOUNT_LIST],
-  "finance.cheques": [FINANCIAL_ACCOUNT_LIST],
+  "finance.cheques": [FINANCIAL_ACCOUNT_LIST, FINANCIAL_ACCOUNT_DETAIL],
   "finance.receivables": ["GET /api/v1/financial-titles/next-document", FINANCIAL_ACCOUNT_LIST],
   "finance.payables": ["GET /api/v1/financial-titles/next-document", FINANCIAL_ACCOUNT_LIST],
   "inventory.items": ["GET /api/v1/inventory-items/consumption-ranking"],
@@ -362,8 +393,26 @@ const screensByRouteTemplate = new Map<string, readonly ScreenAccessEntry[]>();
 
 export const SCREEN_ROUTE_ALIASES: Readonly<Record<string, readonly string[]>> = {
   "operations.checklistRun": ["/operations/checklists/vistoria/:runId"],
+  // M02-04: a vistoria de saída é parte do dossiê; negar o dossiê nega também este endereço.
+  "patios.processDetail": ["/patios/processos/:processId/vistoria-saida/:runId"],
   "tenant.checklistEditor": ["/administrator/checklists/:checklistId"],
+  // A conferência do lote é aberta a partir da Área de espera; negar a tela nega também este endereço.
+  "tenant.legacyHolds": ["/legacy-import/batches/:batchId/reconciliation"],
 };
+
+// No núcleo, a ação é o acesso padrão e só uma negação explícita acrescenta o portão de tela.
+export function getNavigationScreenRoutes(deniedPermissions: readonly string[] = []) {
+  const denied = new Set(deniedPermissions);
+  return SCREEN_ACCESS_CATALOG
+    .filter(({ id, modules, gatePermissions }) => !id.startsWith("platform.")
+      && (modules.length > 0 || gatePermissions.some((gate) => denied.has(gate))))
+    .map(({ id, path }) => ({
+      id,
+      paths: id === "tenant.checklists"
+        ? [path, "/operations/checklists", "/operations/checklists?aba=montagem"]
+        : [path, ...(SCREEN_ROUTE_ALIASES[id] ?? [])],
+    }));
+}
 
 export function screenMatchesPath(screen: ScreenAccessEntry, path: string): boolean {
   const pathSegments = normalizePath(path).split("/").filter(Boolean);

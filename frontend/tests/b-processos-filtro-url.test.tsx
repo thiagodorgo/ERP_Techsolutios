@@ -53,11 +53,22 @@ let listRow: typeof row | typeof delivered = row;
 let waiting = 2;
 let searchStatus = 200;
 let searchRequested: (() => void) | undefined;
+let savedColumns: Record<string, readonly string[]> = {};
+const columnPatches: unknown[] = [];
 const calls: URLSearchParams[] = [];
 const spotCalls: string[] = [];
+let spotOptionsStatus = 200;
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-globalThis.fetch = (async (input: RequestInfo | URL) => {
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(`http://x${String(input).replace(/^.*\/api\/v1/, "")}`);
+  if (url.pathname === "/me/preferences") {
+    if (init?.method === "PATCH") {
+      const patch = JSON.parse(String(init.body));
+      columnPatches.push(patch);
+      savedColumns = { ...savedColumns, ...patch.listColumns };
+    }
+    return json(200, { data: { listColumns: savedColumns } });
+  }
   if (url.pathname === "/impound-processes") {
     const params = url.searchParams;
     calls.push(params);
@@ -72,6 +83,9 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
   }
   if (url.pathname === "/impound-processes/spot-options") {
     spotCalls.push(url.search);
+    if (spotOptionsStatus === 403 || (spotOptionsStatus === 404 && url.search)) {
+      return json(spotOptionsStatus, { error: { code: "IMPOUND", reason: "unavailable", message: "technical message" } });
+    }
     return json(200, { data: { yards: [{ id: YARD, name: "Pátio Central" }], spots: url.search ? [{ id: "vaga-1", code: "A-01", vehicleClass: "CAR", covered: true }] : [] } });
   }
   if (url.pathname === "/yards") return json(200, { items: [{ id: YARD, name: "Pátio Central", active: true, createdAt: "2026-01-01T00:00:00.000Z" }], pagination: { limit: 100, offset: 0, total: 1 } });
@@ -292,5 +306,58 @@ test("F0b: o seletor de vagas usa apenas as opções de alocação do pátio", a
   } finally {
     await act(async () => root.unmount());
     dom.doc.body.removeChild(container);
+  }
+});
+
+test("CA-F6-TRABALHO: a lista de processos lê as colunas da conta e altera só sua própria lista", async () => {
+  savedColumns = { "patios-processos": ["chassis", "fiscalAmount"], "acervo-legado": ["nome"] };
+  columnPatches.length = 0;
+  const { container, unmount } = await mount("/patios/processos");
+  try {
+    await press(byLabel(container, "Selecionar colunas visíveis"));
+    const column = (label: string) => elements(container, (el) => el.localName === "label" && text(el).trim() === label)
+      .flatMap((item) => elements(item, (el) => el.localName === "input" && propsOf(el).type === "checkbox"))[0];
+    const chassis = column("N. Chassi");
+    const seal = column("Lacre");
+    assert.ok(chassis && seal);
+    assert.equal(propsOf(chassis).checked, true, "o chassi veio da conta, sem preferência no navegador");
+    assert.equal(propsOf(seal).checked, false);
+    assert.equal(column("Valor com nota"), undefined);
+
+    await act(() => (propsOf(seal).onChange as () => void)());
+    await settle();
+    assert.deepEqual(columnPatches, [{ listColumns: { "patios-processos": ["seal", "chassis", "fiscalAmount"] } }]);
+    assert.deepEqual(savedColumns["acervo-legado"], ["nome"]);
+    assert.equal(propsOf(column("Lacre")!).checked, true);
+  } finally {
+    savedColumns = {};
+    await unmount();
+  }
+});
+
+test("F0b: o seletor distingue falta de permissão e pátio indisponível", async () => {
+  for (const [status, message] of [
+    [403, /Seu perfil não permite escolher vagas/],
+    [404, /Este pátio não está disponível para escolher vagas/],
+  ] as const) {
+    spotOptionsStatus = status;
+    const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+    const root = createRoot(container as unknown as Element);
+    try {
+      await act(async () => root.render(h(SpotPickerModal, {
+        processId: row.id, mode: "allocate", currentYardId: YARD,
+        context: { tenantId: "org-1", permissions: ["impound:allocate"] },
+        onClose() {}, onDone() {},
+      })));
+      await settle();
+      assert.match(text(dom.doc.body), message);
+      assert.doesNotMatch(text(dom.doc.body), /technical message|Tentar de novo/);
+      const submit = elements(dom.doc.body, (el) => el.localName === "button" && el.getAttribute("type") === "submit")[0];
+      assert.ok(submit?.hasAttribute("disabled"));
+    } finally {
+      await act(async () => root.unmount());
+      dom.doc.body.removeChild(container);
+      spotOptionsStatus = 200;
+    }
   }
 });

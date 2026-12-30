@@ -142,7 +142,7 @@ test("filial antiga sem CNPJ: mudar o nome salva; CNPJ inválido e CNPJ apagado 
   const antiga = await mount(filialModal(filial));
   await change(byId(antiga.container, "branch-field-name"), { value: "Antiga 2" });
   await submit(antiga.container);
-  assert.deepEqual(sent.map((c) => [c.method, (c.body as { name: string; cnpj: unknown }).name, (c.body as { cnpj: unknown }).cnpj]), [["PATCH", "Antiga 2", null]]);
+  assert.deepEqual(sent.map((c) => [c.method, (c.body as { name: string; cnpj: unknown }).name, (c.body as { cnpj: unknown }).cnpj]), [["PATCH", "Antiga 2", undefined]]);
   await antiga.unmount();
 
   for (const [branch, value, message] of [

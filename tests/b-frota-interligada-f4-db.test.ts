@@ -383,6 +383,45 @@ if (!databaseUrl) {
     assert.equal(await admin.financialTitleChange.count({ where: { tenant_id: tenantId, kind: "launched" } }), 1);
   });
 
+  test("Manutenção já paga pelo RDV não abre conta manual nem entra na revisão", async () => {
+    const { tenantId, vehicle, author } = await seedTenant();
+    const completedAt = new Date("2026-11-08T13:00:00Z");
+    const report = await admin.expenseReport.create({ data: {
+      tenant_id: tenantId, employee_user_id: author.userId, created_by: author.userId,
+      origin: "mobile", period_start: completedAt, period_end: completedAt, cost_center: "Operação",
+    } });
+    const item = await admin.expenseItem.create({ data: {
+      tenant_id: tenantId, report_id: report.id, category_key: "maintenance", spent_at: completedAt,
+      amount: 124.25, vehicle_id: vehicle.id, maintenance_description: "Conserto de pneu",
+    } });
+    const order = await admin.maintenanceOrder.create({ data: {
+      tenant_id: tenantId, vehicle_id: vehicle.id, expense_item_id: item.id,
+      type: "corretiva", status: "concluida", workshop_status: "done",
+      completed_at: completedAt, cost: 124.25, description: "Conserto de pneu", supplier: "Oficina não informada",
+      created_by: author.userId,
+    } });
+    await admin.expenseItem.update({ where: { id: item.id }, data: { fleet_effect_kind: "maintenance_order", fleet_effect_id: order.id } });
+    const path = `/maintenance-orders/${order.id}`;
+    const reviewPath = "/maintenance-orders/payable-review";
+    assert.equal((await json(200, call(author, path))).data.origin, "expense_report");
+    const manual = await json(409, call(author, `${path}/payable`, "POST", {
+      amount: 124.25, due_date: "2026-11-30", issue_date: "2026-11-08", party_name: "Oficina não informada", party_type: "other",
+    }));
+    assert.equal(manual.error.reason, "expense_report_already_paid");
+    assert.deepEqual((await json(200, call(author, reviewPath))).items, []);
+    await json(409, call(author, reviewPath, "POST", { items: [{
+      id: order.id, sourceType: "maintenance_order", amountCents: 12425,
+      incurredAt: completedAt.toISOString(), dueDate: completedAt.toISOString(),
+      partyName: "Oficina não informada", description: "Manutenção da frota",
+    }] }));
+    await json(200, call(author, path, "PATCH", { description: "Conserto de pneu traseiro" }));
+    await json(422, call(author, path, "PATCH", { status: "em_execucao" }));
+    await json(200, call(author, path, "PATCH", { is_active: false }));
+    await json(200, call(author, path, "PATCH", { is_active: true }));
+    assert.deepEqual((await json(200, call(author, reviewPath))).items, []);
+    assert.equal(await admin.financialTitle.count({ where: { tenant_id: tenantId, source_type: "maintenance_order", source_id: order.id } }), 0);
+  });
+
   test("T-F4-MULTA-db — conta do órgão e recuperação separada, com rollback após tentativa de lançar a conta", async () => {
     const { tenantId, vehicle, author, driver, profile, seedActor } = await seedTenant();
     const statementRead = ["professional_statements:read", "screen:fleet.statement", "screen:fleet.statementDetail"] as const;

@@ -342,8 +342,13 @@ test("[CA-04a] cotação: quem pediu não decide; outro aprovador sem finance ap
 
   // Sem purchase_quotes:approve, mesmo a porta genérica de aprovações recusa decidir a cotação.
   const q2 = await w.quotes.create(requester as never, { supplier_id: w.supplierB.id, title: "Filtro", items: [{ description: "Filtro", quantity: "1", unit_value: "30.00" }] });
-  const s2 = await w.quotes.update(requester as never, q2.id, { status: "submitted" });
+  const sender = await w.actor(["manager"], [...QUOTE_KEYS]);
+  const s2 = await w.quotes.update(sender as never, q2.id, { status: "submitted" });
   const readOnly = await w.actor(["manager"], ["purchase_quotes:read", "work_orders:approve"]);
+  assert.equal(await w.quotes.mayDecide(requester as never, s2), false, "oculta decisão de quem criou");
+  assert.equal(await w.quotes.mayDecide(sender as never, s2), false, "oculta decisão de quem enviou");
+  assert.equal(await w.quotes.mayDecide(other as never, s2), true, "oferece decisão a outro aprovador");
+  assert.equal(await w.quotes.mayDecide(readOnly as never, s2), undefined, "omite o campo sem a chave nominal");
   await assert.rejects(
     () => createMemoryApprovalService().approve(readOnly as unknown as ApprovalActorContext, s2.approval_id!, {}),
     (error: unknown) => error instanceof ApprovalError && error.statusCode === 403 && error.reason === "purchase_quote_approve_required",

@@ -1,27 +1,26 @@
-import { Lock } from "lucide-react";
+import { Filter, Lock } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
+import { usePaletteSource } from "../../../../components/command-palette";
 import {
   ColumnSelector,
   DEFAULT_PAGE_SIZE,
   DenseListPagination,
   PAGE_SIZE_OPTIONS,
-  columnPrefsStorageKey,
-  readColumnPrefs,
-  resolveVisibleColumns,
   toggleColumn,
-  writeScreenColumns,
 } from "../../../../components/dense-list";
 import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
 import { StatusPill } from "../../../../components/patterns";
-import { Button, Input, SearchBar, Select } from "../../../../components/ui";
+import { Button, Input, Select } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { EXIT_QUEUE_ACCESS, canAccessExitQueue } from "../../../../layouts/appSidebarNav";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { useDefaultYardFilter } from "../../../account/default-yard";
+import { useAccountColumns } from "../../../account/useAccountColumns";
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
 import { OtherQueueLink } from "../components/aparencias/exitQueue.shared";
@@ -29,6 +28,7 @@ import type { ExitQueueViewProps } from "../components/aparencias/exitQueue.shar
 import { ExitQueueViewB } from "../components/aparencias/ExitQueueViewB";
 import type { ListFocus } from "../components/aparencias/processos.shared";
 import { formatDate, formatDateTime } from "../processes.adapter";
+import { listProcessesFromApi } from "../processes.service";
 import { EXIT_ALTERNATE_COLUMNS, EXIT_COLUMNS_SCREEN_KEY, EXIT_DEFAULT_COLUMNS, exitColumnOptions, fitExitColumns } from "../exit-queue.columns";
 import { applyExitFocus, daysUntilExit, exitIndicatorFilters, NO_SERVER_DATA } from "../exit-queue.list";
 import type { ExitQueue, ProcessExitDestinationType, ProcessListItem, ProcessesFilters } from "../processes.types";
@@ -100,6 +100,7 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
   const { activeContext } = useTenantContext();
   const { permissions } = usePermissions();
   const [search, setSearch] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [yardFilter, setYardFilter] = useState("");
   const [destinationFilter, setDestinationFilter] = useState<ProcessExitDestinationType | "">("");
   const [periodStart, setPeriodStart] = useState("");
@@ -155,6 +156,25 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
       active = false;
     };
   }, [activeContext, context]);
+  const paletteSource = useCallback(async (query: string) => {
+    const result = await listProcessesFromApi(context, { ...filters, search: query, offset: 0 });
+    if (result.source === "fallback") return [];
+    return result.items.map((item) => ({
+      id: item.id,
+      label: `${item.vehiclePlate || "Sem placa"} · ${vehicleText(item)}`,
+      open: () => {
+        setSearch(query);
+        setPage(1);
+        setExpandedKey(item.id);
+      },
+    }));
+  }, [context, filters]);
+  const requiredAccess = EXIT_QUEUE_ACCESS[queue === "judicial" ? "judicialRemovals" : "otherDestinations"];
+  usePaletteSource(activeContext && !denied && !error &&
+    canAccessExitQueue(permissions, session?.user?.backendRoles, requiredAccess.permissions, requiredAccess.screenPermission)
+    ? paletteSource : null);
+  const yardIds = useMemo(() => yards.map((yard) => yard.id), [yards]);
+  const { markChosen } = useDefaultYardFilter({ yardIds, apply: setYardFilter });
   const yardNameById = useMemo(() => new Map(yards.map((yard) => [yard.id, yard.name])), [yards]);
 
   // Atalho para a outra fila: o MESMO predicado do menu e da rota (E-01C-04). Sem ele, o texto fica sem link.
@@ -163,34 +183,18 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
   const canOpenOther = canAccessExitQueue(permissions, session?.user?.backendRoles, other.permissions, other.screenPermission);
   const otherQueueLink = canOpenOther ? <OtherQueueLink to={other.path} label={isOther ? "Ordens judiciais" : "Outros destinos"} /> : null;
 
-  // B-FECHA-PATIO-COLUNAS-SAIDA — "Informações Adicionais" (patio-entrada-saida-010): colunas visíveis lembradas por
-  // USUÁRIO (organização + usuário) e por FILA, no molde de `ProcessosPage.tsx`. Só escolhe o que mostrar do que a lista
-  // já trouxe; nenhuma consulta nova.
-  const columnScreenKey = EXIT_COLUMNS_SCREEN_KEY[queue];
   const columnOptions = exitColumnOptions(queue);
   const defaultColumns = EXIT_DEFAULT_COLUMNS[queue];
-  const columnPrefsKey = columnPrefsStorageKey(activeContext?.tenantId, session?.user?.id);
-  const [visibleColumns, setVisibleColumns] = useState<readonly string[]>(() =>
-    resolveVisibleColumns(readColumnPrefs(columnPrefsKey), columnScreenKey, columnOptions, defaultColumns),
-  );
-  useEffect(() => {
-    setVisibleColumns(resolveVisibleColumns(readColumnPrefs(columnPrefsKey), columnScreenKey, columnOptions, defaultColumns));
-  }, [columnPrefsKey, columnScreenKey, columnOptions, defaultColumns]);
-  const chooseColumns = useCallback(
-    (next: readonly string[]) => {
-      const resolved = resolveVisibleColumns({ [columnScreenKey]: next }, columnScreenKey, columnOptions, defaultColumns);
-      setVisibleColumns(resolved);
-      writeScreenColumns(columnPrefsKey, columnScreenKey, resolved);
-    },
-    [columnPrefsKey, columnScreenKey, columnOptions, defaultColumns],
-  );
+  const { visibleColumns, chooseColumns, saveError: columnSaveError } = useAccountColumns({
+    context, userId: session?.user?.id, screen: EXIT_COLUMNS_SCREEN_KEY[queue], options: columnOptions, defaults: defaultColumns,
+  });
 
   const columns = useMemo<DenseColumn<ProcessListItem>[]>(() => {
     const plate: DenseColumn<ProcessListItem> = {
       key: "plate",
       header: "Placa",
       width: 96,
-      render: (process) => <strong className="pat-mono">{process.vehiclePlate || "Sem placa"}</strong>,
+      render: (process) => <span>{process.vehiclePlate || "Sem placa"}</span>,
     };
     const vehicle: DenseColumn<ProcessListItem> = {
       key: "vehicle",
@@ -204,7 +208,7 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
       tabular: true,
       width: 100,
       render: (process) =>
-        process.exit ? <span className="pat-mono" title={formatDateTime(process.exit.exitAt)}>{formatDate(process.exit.exitAt)}</span> : <span style={mutedStyle}>—</span>,
+        process.exit ? <span title={formatDateTime(process.exit.exitAt)}>{formatDate(process.exit.exitAt)}</span> : <span style={mutedStyle}>—</span>,
     };
     const days: DenseColumn<ProcessListItem> = {
       key: "days",
@@ -223,7 +227,7 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
       width: 170,
       render: (process) =>
         process.vehicleChassis ? (
-          <span className="pat-mono" style={ellipsisStyle} title={process.vehicleChassis}>{process.vehicleChassis}</span>
+          <span style={ellipsisStyle} title={process.vehicleChassis}>{process.vehicleChassis}</span>
         ) : (
           <span style={mutedStyle}>—</span>
         ),
@@ -240,7 +244,11 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
         ),
     };
     // A ordem da grade é a do array; o seletor só decide quais aparecem (as travadas sempre).
-    const shown = (all: readonly DenseColumn<ProcessListItem>[]) => [...fitExitColumns(queue, all.filter((column) => visibleColumns.includes(column.key)))];
+    const shown = (all: readonly DenseColumn<ProcessListItem>[]) =>
+      fitExitColumns(queue, all.filter((column) => visibleColumns.includes(column.key))).map((column) => ({
+        ...column,
+        width: typeof column.width === "number" ? `calc(${column.width}px * var(--saida-col-factor, 1))` : column.width,
+      }));
     if (isOther) {
       return shown([
         plate,
@@ -278,7 +286,7 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
         width: 210,
         render: (process) =>
           process.exit?.courtCaseNumber ? (
-            <span className="pat-mono" style={ellipsisStyle} title={process.exit.courtCaseNumber}>{process.exit.courtCaseNumber}</span>
+            <span style={ellipsisStyle} title={process.exit.courtCaseNumber}>{process.exit.courtCaseNumber}</span>
           ) : (
             <span style={mutedStyle}>—</span>
           ),
@@ -310,15 +318,28 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
     <ExitRowDetail process={process} queue={queue} yardName={process.yardId ? yardNameById.get(process.yardId) ?? "Pátio" : null} />
   );
 
-  const headerActions = <SearchBar value={search} onChange={setSearch} placeholder="Buscar por placa, chassi, RENAVAM, documento, fabricante, modelo ou cor…" />;
+  const filterId = `saida-filtros-${queue}`;
+  const dateCount = Number(Boolean(periodStart)) + Number(Boolean(periodEnd));
+  const headerActions = (
+    <button
+      type="button"
+      className={dateCount ? "pat-btn pat-btn--engaged" : "pat-btn"}
+      aria-expanded={filtersOpen}
+      aria-controls={filtersOpen ? filterId : undefined}
+      onClick={() => setFiltersOpen((open) => !open)}
+    >
+      <Filter size={15} aria-hidden="true" /> Filtrar
+      {dateCount ? <span className="pat-btn__count">{dateCount}</span> : null}
+    </button>
+  );
 
   // Atalho de período (veio da antiga fila do que falta): 7 dias em Outros destinos, 90 dias nas Ordens judiciais.
   const shortcut = exitIndicatorFilters(queue, isOther ? "week" : "last90", today) ?? {};
   const shortcutOn = periodStart === shortcut.periodStart && periodEnd === shortcut.periodEnd;
 
   const filterRow = (
-    <div style={filterRowStyle}>
-      <Select label="Pátio" value={yardFilter} onChange={(event) => setYardFilter(event.target.value)}>
+    <div className="pat-table__topbar exit-queue-toolbar">
+      <Select label="Pátio" value={yardFilter} onChange={(event) => { markChosen(); setYardFilter(event.target.value); }}>
         <option value="">Todos os pátios</option>
         {yards.map((yard) => (
           <option key={yard.id} value={yard.id}>
@@ -327,7 +348,10 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
         ))}
       </Select>
       {isOther ? (
-        <Select label="Destino" value={destinationFilter} onChange={(event) => setDestinationFilter(event.target.value as ProcessExitDestinationType | "")}>
+        <Select label="Destino" value={destinationFilter} onChange={(event) => {
+          setDestinationFilter(event.target.value as ProcessExitDestinationType | "");
+          setFocus(null);
+        }}>
           <option value="">Todos os destinos</option>
           {DESTINATION_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>
@@ -336,23 +360,12 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
           ))}
         </Select>
       ) : null}
-      <Input type="date" label="Saída (de)" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} />
-      <Input type="date" label="Saída (até)" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} />
-      <Button
-        type="button"
-        size="sm"
-        variant="secondary"
-        aria-pressed={shortcutOn}
-        onClick={() => {
-          setPeriodStart(shortcutOn ? "" : shortcut.periodStart ?? "");
-          setPeriodEnd(shortcutOn ? "" : shortcut.periodEnd ?? "");
-        }}
-      >
-        {isOther ? "Últimos 7 dias" : "Últimos 90 dias"}
-      </Button>
+      {search ? <button className="pat-btn" type="button" onClick={() => setSearch("")}>Limpar busca: {search}</button> : null}
       <ColumnSelector
-        options={exitColumnOptions(queue)}
+        menu
+        options={columnOptions}
         visible={visibleColumns}
+        saveError={columnSaveError}
         onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, columnOptions, columnKey))}
         presets={[
           { label: "Visão principal", columns: defaultColumns },
@@ -362,6 +375,26 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
       />
     </div>
   );
+
+  const advancedFilters = filtersOpen ? (
+    <div id={filterId} className="pat-an-card" role="group" aria-label="Período da saída" style={filterRowStyle}>
+      <Input type="date" label="Saída (de)" value={periodStart} onChange={(event) => { setFocus(null); setPeriodStart(event.target.value); }} />
+      <Input type="date" label="Saída (até)" value={periodEnd} onChange={(event) => { setFocus(null); setPeriodEnd(event.target.value); }} />
+      <Button
+        type="button"
+        size="sm"
+        variant="secondary"
+        aria-pressed={shortcutOn}
+        onClick={() => {
+          setFocus(null);
+          setPeriodStart(shortcutOn ? "" : shortcut.periodStart ?? "");
+          setPeriodEnd(shortcutOn ? "" : shortcut.periodEnd ?? "");
+        }}
+      >
+        {isOther ? "Últimos 7 dias" : "Últimos 90 dias"}
+      </Button>
+    </div>
+  ) : null;
 
   const pager = (
     <DenseListPagination
@@ -384,6 +417,7 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
     queue,
     headerActions,
     filters: filterRow,
+    advancedFilters,
     items,
     total: pagination.total,
     loading,
@@ -429,7 +463,7 @@ function ExitRowDetail({ process, queue, yardName }: { readonly process: Process
   const judicial = exit?.kind === "JUDICIAL";
   return (
     <div className="pat-ab-detail-content" data-detalhe-de={process.id}>
-      <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
+      <div className="pat-ab-detail-grid saida-detalhe-grid">
         <div className="pat-ab-detail-col">
           <strong>Veículo</strong>
           {field("Chassi", process.vehicleChassis || "Não informado")}

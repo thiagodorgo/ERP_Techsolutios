@@ -42,7 +42,7 @@ function cashText(line: YardCashLine): string {
 
 export type FinanceShortcutLink = { readonly to: string; readonly label: string };
 
-/** Faixa abaixo do cabeçalho do Financeiro: as subtelas próprias, a baixa agrupada e a situação do caixa de cada pátio. */
+/** Subtelas do Financeiro, baixa agrupada e situação do caixa dos pátios. */
 export function FinanceiroAtalhos({ board, onBatch, onNewPayable, onCash, links = [] }: { readonly board: FinanceCashBoard; readonly onBatch?: () => void; readonly onNewPayable?: () => void; readonly onCash: (yardId?: string) => void; readonly links?: readonly FinanceShortcutLink[] }) {
   if (!onBatch && !onNewPayable && !board.enabled && links.length === 0) return null;
   const lines = [...board.lines].sort((a, b) => Number(b.current !== null) - Number(a.current !== null));

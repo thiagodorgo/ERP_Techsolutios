@@ -19,6 +19,7 @@ import { AUTHORITY_LOCATION_NOTICE_TEXT, AUTHORITY_LOCATION_NOTICE_VERSION } fro
 import type { AuthorityCredentialLoginPort } from "./authority-credential.repository.js";
 import type { AuthorityCredential } from "./authority-credential.types.js";
 import { toAuthorityLoginResponse, type AuthorityLoginResponse } from "./authority-portal.dto.js";
+import { resolveAuthorityUnitIds } from "./authority-portal-read-context.js";
 import { resolveAuthoritySession } from "./authority-portal.session.js";
 import type { LoginRequest } from "./authority-portal.validators.js";
 
@@ -271,10 +272,11 @@ export class AuthorityPortalService {
     return units.listPortalYards(this.deps.tenantId, credential.authorityUnitId);
   }
 
-  async authenticatePhotoAuthor(authorization: string | undefined) {
+  async authenticatePhotoAuthor(authorization: string | undefined, units: Pick<AuthorityUnitService, "descendantUnitIds">) {
     const credential = await this.activeCredentialFor(authorization);
     if (!credential) return undefined;
-    return { tenantId: this.deps.tenantId, credentialId: credential.id };
+    const unitIds = await resolveAuthorityUnitIds(units, this.deps.tenantId, credential.authorityUnitId);
+    return { tenantId: this.deps.tenantId, credentialId: credential.id, unitIds };
   }
 
   // B-GRAVE-LOC-GATE-AUTORIDADE — aceite vigente ⇔ versão igual à vigente E timestamp presente.

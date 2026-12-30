@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "ereqcadb-2812-t13-baixas",
+  "reason": "F10. Baixa das chaves dos locais anteriores, depois dos eventos que as registraram.",
+  "decisionRef": "Mandato ereqcadb-2812 e ordem de continuação de 30/12 para classificar os acessos do próprio recorte.",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/yard-persistence.ts\t-.lockAndReadLegacyYardTarget\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Leitura do mapa movida para readLegacyYardTarget, reutilizada pela prévia."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/yard-persistence.ts\t-.persistLegacyYardCreation\ttx\tRAW-SQL($queryRaw)\tbranches\tPARAMETRO(tx)\t×1",
+      "reason": "Leitura da filial movida para decideLegacyYardRow, usado na prévia e na carga."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.persistCutoverUser\ttx.auditLog\tauditLog.findFirst\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "Leitura movida para a decisão compartilhada, avaliação de destino ou leitor de recibo."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.persistCutoverUser\ttx.legacyImportIssue\tlegacyImportIssue.findFirst\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "Leitura movida para a decisão compartilhada, avaliação de destino ou leitor de recibo."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.persistCutoverUser\ttx.legacyRecordMap\tlegacyRecordMap.findFirst\tlegacy_record_maps\tPARAMETRO(tx)\t×2",
+      "reason": "Leitura movida para a decisão compartilhada, avaliação de destino ou leitor de recibo."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.persistCutoverUser\ttx.user\tuser.findUnique\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Leitura movida para a decisão compartilhada, avaliação de destino ou leitor de recibo."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/yard/yard-prisma.repository.ts\t-.createYardInTransaction\ttx\tRAW-SQL($queryRaw)\tyard_groups\tPARAMETRO(tx)\t×1",
+      "reason": "Conferência de grupo movida para checkYardCreationGroup, usado na prévia e na criação."
+    }
+  ]
+}

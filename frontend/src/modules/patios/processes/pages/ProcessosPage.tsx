@@ -8,11 +8,7 @@ import {
   ColumnSelector,
   DenseListPagination,
   PAGE_SIZE_OPTIONS,
-  columnPrefsStorageKey,
-  readColumnPrefs,
-  resolveVisibleColumns,
   toggleColumn,
-  writeScreenColumns,
 } from "../../../../components/dense-list";
 import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
 import { usePaletteSource } from "../../../../components/command-palette/sources";
@@ -24,11 +20,13 @@ import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { QrLabelPrintAction } from "../qr-label/QrLabelPrintAction";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { useAccountColumns } from "../../../account/useAccountColumns";
 import { useNavigationMenu } from "../../../navigation/useNavigationMenu";
 import { NfseRowNotes } from "../../../finance/fiscal-documents/components/NfsePrintAction";
 import { FISCAL_INDICATOR_LABEL, fiscalIndicatorOf, useFiscalProcessSummaries } from "../../../finance/fiscal-documents/useFiscalProcessSummaries";
 import { useFinancialInstitutions } from "../../../registry/financial-institutions/useFinancialInstitutions";
 import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
+import { useDefaultYardFilter } from "../../../account/default-yard";
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
 import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
@@ -100,6 +98,9 @@ function PartyFilterSelect({ label, all, value, status, items, onChange }: { rea
   );
 }
 
+/** Valor de `patio` no endereço quando a pessoa tem pátio padrão e escolheu ver todos. */
+const ALL_YARDS = "todos";
+
 export function ProcessosPage() {
   const navigate = useNavigate();
   const { session } = useAuth();
@@ -139,6 +140,21 @@ export function ProcessosPage() {
   const [focus, setFocus] = useState<ListFocus | null>(() => panelFocusFromSearchParams(searchParams) ?? focusFromCardKey(searchParams.get("cartao"), today, "B"));
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
+  const [yards, setYards] = useState<YardItem[]>([]);
+  // Pátio padrão da pessoa: só quando o endereço chegou sem filtro nenhum. "Todos os pátios" escolhido à mão fica no
+  // endereço, para a volta da ficha não religar o padrão.
+  const [allYardsChosen, setAllYardsChosen] = useState(() => searchParams.get("patio") === ALL_YARDS);
+  const yardIds = useMemo(() => yards.map((yard) => yard.id), [yards]);
+  const { defaultYardId, markChosen } = useDefaultYardFilter({
+    yardIds,
+    explicit: searchParams.size > 0,
+    apply: (yardId) => {
+      setYardFilter(yardId);
+      setUopFilter("");
+      setAllYardsChosen(false);
+    },
+  });
+
   // Filtro, foco ou ordenação trocados → volta para a primeira página (o servidor é a fonte da página). Na montagem
   // nada foi trocado: a página que veio do endereço fica.
   const querySignature = JSON.stringify([serverSearch, queueFilter, statusFilter, restrictionFilter, yardFilter, sectorFilter, uopFilter, partyFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, focus]);
@@ -154,7 +170,9 @@ export function ProcessosPage() {
     vehicleTypeId: vehicleTypeFilter, financialInstitutionId: financialInstitutionFilter, financed: financedOnly, authority: authorityFilter,
     periodStart, periodEnd, missingPhotos: missingRequiredEntryPhotos, personGap, sort, page, pageSize,
   };
-  const listQuery = writeProcessListUrl(urlState, focus).toString();
+  const listParams = writeProcessListUrl(urlState, focus);
+  if (allYardsChosen && !yardFilter && defaultYardId) listParams.set("patio", ALL_YARDS);
+  const listQuery = listParams.toString();
   useEffect(() => {
     if (listQuery !== searchParams.toString()) setSearchParams(listQuery, { replace: true });
   }, [listQuery, searchParams, setSearchParams]);
@@ -205,7 +223,6 @@ export function ProcessosPage() {
   );
   useAutoRefresh(reload, { enabled: Boolean(activeContext) });
 
-  const [yards, setYards] = useState<YardItem[]>([]);
   const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeItem[]>([]);
   const [sectors, setSectors] = useState<readonly ProcessBranchOption[]>([]);
   const canReadFinancialInstitutions = can("financial_institutions:read");
@@ -299,24 +316,11 @@ export function ProcessosPage() {
   const yardNameById = useMemo(() => new Map(yards.map((yard) => [yard.id, yard.name])), [yards]);
   const vehicleTypeNameById = useMemo(() => new Map(vehicleTypes.map((item) => [item.id, item.name])), [vehicleTypes]);
 
-  // Colunas visíveis lembradas por USUÁRIO (chave por organização + usuário, no molde da aparência pessoal).
-  const columnPrefsKey = columnPrefsStorageKey(activeContext?.tenantId, session?.user?.id);
   const narrow = useNarrowScreen("(max-width: 980px)");
-  const defaultColumns = narrow ? COMPACT_PROCESS_COLUMNS : PROCESS_DEFAULT_COLUMNS;
-  const [visibleColumns, setVisibleColumns] = useState<readonly string[]>(() =>
-    resolveVisibleColumns(readColumnPrefs(columnPrefsKey), PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, defaultColumns),
-  );
-  useEffect(() => {
-    setVisibleColumns(resolveVisibleColumns(readColumnPrefs(columnPrefsKey), PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, defaultColumns));
-  }, [columnPrefsKey, defaultColumns]);
-  const chooseColumns = useCallback(
-    (next: readonly string[]) => {
-      const resolved = resolveVisibleColumns({ [PROCESS_LIST_SCREEN_KEY]: next }, PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS);
-      setVisibleColumns(resolved);
-      writeScreenColumns(columnPrefsKey, PROCESS_LIST_SCREEN_KEY, resolved);
-    },
-    [columnPrefsKey],
-  );
+  const { visibleColumns, chooseColumns, saveError: columnSaveError } = useAccountColumns({
+    context, userId: session?.user?.id, screen: PROCESS_LIST_SCREEN_KEY, options: PROCESS_COLUMN_OPTIONS,
+    defaults: narrow ? COMPACT_PROCESS_COLUMNS : PROCESS_DEFAULT_COLUMNS,
+  });
 
   const fiscalColumnOn = canReadFiscal && visibleColumns.includes("fiscal");
   const pageProcessIds = useMemo(() => items.map((process) => process.id), [items]);
@@ -528,13 +532,16 @@ export function ProcessosPage() {
       <ColumnSelector
         options={columnOptions}
         visible={visibleColumns}
-        onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, columnOptions, columnKey))}
+        saveError={columnSaveError}
+        onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, PROCESS_COLUMN_OPTIONS, columnKey))}
         presets={[
           { label: "Visão principal", columns: PROCESS_DEFAULT_COLUMNS },
           { label: "Visão alternativa", columns: PROCESS_ALTERNATE_COLUMNS },
           { label: "Visão compacta", columns: COMPACT_PROCESS_COLUMNS },
         ]}
-        onPreset={chooseColumns}
+        onPreset={(preset) => chooseColumns(canReadFiscal ? preset : [
+          ...preset, ...visibleColumns.filter((key) => key === "fiscal" || key === "fiscalAmount"),
+        ])}
       />
       {canAccessProcessReport(permissions, "movements") ? (
         <Link className="pat-btn" to={`/relatorios/entradas-saidas${listQuery ? `?${listQuery}` : ""}`} title="Abre Entradas e saídas com o pátio, o setor, a UOP, o tipo, o prestador, o guincheiro, a situação e o período desta lista. Sem período, mostra os últimos 30 dias.">
@@ -560,6 +567,8 @@ export function ProcessosPage() {
     setQueueFilter("all");
     setStatusFilter("all");
     setRestrictionFilter("");
+    markChosen();
+    setAllYardsChosen(true);
     setYardFilter("");
     setSectorFilter("");
     setUopFilter("");
@@ -610,7 +619,7 @@ export function ProcessosPage() {
               </option>
             ))}
           </Select>
-          <Select label="Pátio" value={yardFilter} onChange={(event) => { setYardFilter(event.target.value); setUopFilter(""); }}>
+          <Select label="Pátio" value={yardFilter} onChange={(event) => { markChosen(); setAllYardsChosen(!event.target.value); setYardFilter(event.target.value); setUopFilter(""); }}>
             <option value="">Todos os pátios</option>
             {yards.map((yard) => (
               <option key={yard.id} value={yard.id}>
@@ -686,15 +695,15 @@ export function ProcessosPage() {
 
   // FP-5b — a contagem da fila de recebimento e o foco da lista usam a mesma consulta do servidor.
   const receiptSpecs = useMemo(() => ({ awaitingReceipt: AWAITING_RECEIPT_FILTERS }), []);
-  const { counts: receiptCounts } = useProcessCounts(receiptSpecs, true, countsRevision);
+  const { counts: receiptCounts } = useProcessCounts(receiptSpecs, true, countsRevision, yardFilter);
   const onFocus = (next: ListFocus) => setFocus((current) => (current?.key === next.key ? null : next));
 
   // Indicador "Financiados" do B-LEG-M12-07b: o número e o foco da lista usam a mesma consulta do servidor.
   const financedSpecs = useMemo(() => ({ financed: { queue: "in_yard" as const, financed: true } }), []);
-  const { counts: financedCounts } = useProcessCounts(financedSpecs, true, countsRevision);
+  const { counts: financedCounts } = useProcessCounts(financedSpecs, true, countsRevision, yardFilter);
   const financedFocused = focus?.key === "financed";
   const personGapSpecs = useMemo(() => ({ missingOwner: { personGap: "missing_owner" as const }, ownerWithoutAddress: { personGap: "owner_missing_address" as const } }), []);
-  const { counts: personGapCounts } = useProcessCounts(personGapSpecs, true, countsRevision);
+  const { counts: personGapCounts } = useProcessCounts(personGapSpecs, true, countsRevision, yardFilter);
   const extraIndicator =
     <KpiStatCard
       icon={Landmark}
@@ -761,6 +770,7 @@ export function ProcessosPage() {
     lastUpdatedAt,
     onRetry: () => void reload(),
     countsRevision,
+    yardId: yardFilter,
     emptyTitle: awaitingReceipt ? "Nenhum veículo aguardando recebimento" : undefined,
     emptyDetail: awaitingReceipt ? "O veículo aparece aqui quando o guincho conclui a entrega no pátio." : hasAnyFilter ? "Ajuste a busca, a situação ou o pátio para encontrar processos." : "Os processos nascem da solicitação de remoção da autoridade. Você também pode registrar um processo manualmente.",
     columns,
@@ -810,9 +820,14 @@ export function ProcessosPage() {
           onClose={() => setModalOpen(false)}
           onCreated={(created, warnings) => {
             setModalOpen(false);
-            setCreateWarnings(warnings);
-            if (created) navigate(createdProcessPhotoTarget(created.id), { state: backState });
-            else void reload();
+            if (created) {
+              navigate(createdProcessPhotoTarget(created.id), {
+                state: { ...backState, creationNotice: { processId: created.id, warnings } },
+              });
+            } else {
+              setCreateWarnings(warnings);
+              void reload();
+            }
           }}
         />
       ) : null}

@@ -250,6 +250,9 @@
   "GET /api/v1/financial-accounts/:financialAccountId/balance": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-accounts/:financialAccountId/posting-yards": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/financial-accounts/:financialAccountId/statement": {
     "classe": "NAO-ALCANCADA"
   },
@@ -466,6 +469,12 @@
   },
   "GET /api/v1/impound-processes/:processId/checklist-runs": {
     "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/cte": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/cte/transport-confirmation": {
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/custody-history": {
     "classe": "SEM-DADO-DE-OS"
@@ -1087,6 +1096,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/platform/tenants/:tenantId/provider-change-confirmers": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/platform/tenants/:tenantId/vehicle-connect/:environment": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/platform/vehicle-margins": {

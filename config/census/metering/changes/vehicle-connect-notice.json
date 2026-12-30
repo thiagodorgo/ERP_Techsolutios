@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "vehicle-connect-notice",
+  "reason": "Avisos e evidências de taxa da cobrança direta de veículos são armazenados por organização.",
+  "decisionRef": "EM-GLOBAL-custo-no-rateio",
+  "operations": [
+    { "kind": "include", "table": "vehicle_connect_notice_inbox" },
+    { "kind": "include", "table": "vehicle_connect_notice_cursors" },
+    { "kind": "include", "table": "vehicle_margin_fee_evidence" }
+  ]
+}

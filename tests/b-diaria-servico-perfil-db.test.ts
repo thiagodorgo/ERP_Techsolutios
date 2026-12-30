@@ -337,6 +337,7 @@ test("varredura e liberação juntas lançam cada dia uma vez", { timeout: 30_00
     tenant_id: tenantId, name: "Convênio", scope: "PUBLIC_AGREEMENT", daily_service_catalog_id: original,
   } });
   const process = await h.admin.impoundProcess.create({ data: {
+    owner_name: "Pessoa proprietária",
     tenant_id: tenantId, yard_id: yard.id, profile_id: profile.id, status: "ACTIVE_CUSTODY",
     origin_authority: "Autoridade de teste", entered_at: enteredAt, vehicle_plate: "VAR1A23",
     vehicle_brand: "Marca", vehicle_model: "Automóvel", vehicle_color: "Prata",
@@ -403,9 +404,9 @@ async function dbSettlementFixture(priced: boolean, overdueDays = 3) {
   const daily = await seedDbDailyPricing(h.admin, tenantId);
   const now = new Date();
   const enteredAt = new Date(now.getTime() - overdueDays * DAY - 600_000);
-  const setPrice = (is_active: boolean) => h.admin.tariff.updateMany({
+  const setPrice = (is_active: boolean, unitPrice = "41.00") => h.admin.tariff.updateMany({
     where: { tenant_id: tenantId, service_catalog_id: daily },
-    data: { is_active, unit_price: "41.00", valid_from: enteredAt },
+    data: { is_active, unit_price: unitPrice, valid_from: enteredAt },
   });
   await setPrice(priced);
   const profile = await h.admin.jurisdictionProfile.create({ data: {
@@ -413,6 +414,7 @@ async function dbSettlementFixture(priced: boolean, overdueDays = 3) {
     release_requirements: [], daily_service_catalog_id: daily,
   } });
   const process = await h.admin.impoundProcess.create({ data: {
+    owner_name: "Pessoa proprietária",
     tenant_id: tenantId, yard_id: yard.id, profile_id: profile.id, status: "ACTIVE_CUSTODY",
     origin_authority: "Autoridade de teste", entered_at: enteredAt,
     vehicle_plate: "QUI1A23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Prata",
@@ -486,7 +488,7 @@ if (!historicalYardFixture) test("N1: prévia e quitação no Prisma conservam o
   const [daily] = await f.dailyLines();
   assert.ok(daily);
   const discount = await f.addCharge({
-    kind: "ADJUSTMENT", unit_amount: "50.00", total_amount: "-50.00",
+    kind: "ADJUSTMENT", unit_amount: "10.00", total_amount: "-10.00",
     adjustment_of_charge_id: daily.id, description: "Desconto autorizado", client_action_id: randomUUID(),
   });
   assert.equal(discount.status, 201, JSON.stringify(discount.json));
@@ -497,13 +499,13 @@ if (!historicalYardFixture) test("N1: prévia e quitação no Prisma conservam o
   const book = await ledger();
   const preview = await f.preview();
   assert.equal(preview.status, 200, JSON.stringify(preview.json));
-  assert.equal(preview.json.data.amount, "283.00");
+  assert.equal(preview.json.data.amount, "323.00");
   const paid = await f.pay(preview.json.data.amount);
   assert.equal(paid.status, 200, JSON.stringify(paid.json));
   assert.equal(paid.json.data.settlement.amount, preview.json.data.amount);
   const receipt = await f.receipt(paid.json.data.settlement.id);
   assert.equal(receipt.status, 200, JSON.stringify(receipt.json));
-  assert.equal(receipt.json.data.originalAmount, "283.00");
+  assert.equal(receipt.json.data.originalAmount, "323.00");
   assert.deepEqual(await ledger(), book);
   assert.equal((await charge.getReleaseChargeState(f.tenantId, f.process.id, f.now))?.debtsSettled, true);
   assert.ok(await f.stoppedAt());
@@ -544,7 +546,138 @@ test("N4: a unidade de quitação lança as diárias e seus eventos em lote", as
   assert.equal(head.custody_hash_head, events.at(-1)?.hash);
 });
 
+test("P-DIARIA-ZERO: tarifa gratuita cobre todos os dias e fica fora do recibo de banco", async () => {
+  const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
+  const f = await dbSettlementFixture(true);
+  await f.setPrice(true, "0.00");
+  const initial = await f.preview();
+  assert.equal(initial.status, 200);
+  assert.equal(initial.json.data.dailyPending.code, "DAILY_POSTING_PENDING");
+  assert.deepEqual(await f.dailyLines(), []);
+
+  const charge = await createDefaultChargeService();
+  assert.equal((await charge.accrueProcess(f.tenantId, f.process.id, f.now)).accrued, 3);
+  assert.equal((await charge.accrueProcess(f.tenantId, f.process.id, f.now)).accrued, 0);
+  const preview = await f.preview();
+  assert.deepEqual([preview.status, preview.json.data.amount, preview.json.data.chargeCount, preview.json.data.dailyPending],
+    [200, "210.00", 1, null]);
+  const paid = await f.pay();
+  assert.equal(paid.status, 200, JSON.stringify(paid.json));
+  const receipt = await f.receipt(paid.json.data.settlement.id);
+  assert.deepEqual(receipt.json.data.lines.map(({ kind, amount }: { kind: string; amount: string }) => [kind, amount]), [["REMOVAL", "210.00"]]);
+  assert.deepEqual((await f.dailyLines()).map((line) => [line.total_amount.toFixed(2), line.settled_at]),
+    [["0.00", null], ["0.00", null], ["0.00", null]]);
+  assert.equal((await charge.getReleaseChargeState(f.tenantId, f.process.id, f.now))?.debtsSettled, true);
+});
+
+test("P-DISPENSA e P-DIARIA-ACRESCIMO: a rota recusa antes de alterar o livro e a cadeia", async () => {
+  const { PrismaSettlementUnitRunner } = await import("../src/modules/charging/charge-prisma.repository.js");
+  const f = await dbSettlementFixture(true);
+  const runner = new PrismaSettlementUnitRunner(h.client);
+  await runner.run(f.tenantId, (unit) => unit.postDueDailies(f.tenantId, f.process.id, f.now, f.userId));
+  const [daily] = (await f.dailyLines()).sort((a, b) => a.period_seq! - b.period_seq!);
+  assert.ok(daily);
+  const snapshot = async () => ({
+    ledger: await h.admin.processCharge.findMany({
+      where: { tenant_id: f.tenantId, process_id: f.process.id },
+      orderBy: { id: "asc" }, select: { id: true, total_amount: true },
+    }),
+    chain: await h.admin.impoundProcess.findUniqueOrThrow({
+      where: { id: f.process.id }, select: { custody_seq_head: true, custody_hash_head: true },
+    }),
+  });
+  const beforeWaiver = await snapshot();
+  const waived = await f.addCharge({
+    kind: "ADJUSTMENT", unit_amount: "41.00", total_amount: "-41.00",
+    adjustment_of_charge_id: daily.id, description: "   ", client_action_id: randomUUID(),
+  });
+  assert.deepEqual([waived.status, waived.json.error.reason], [422, "daily_waiver_description_required"]);
+  assert.deepEqual(await snapshot(), beforeWaiver);
+  await runner.run(f.tenantId, (unit) => unit.charges.reverseDailyCharges({
+    tenantId: f.tenantId, processId: f.process.id, occurredAt: f.now,
+    description: "Estorno de diária sobre-acumulada (correção da data de entrada)",
+    estornos: [{ dailyChargeId: daily.id, currency: daily.currency }],
+  }));
+  const beforeIncrease = await snapshot();
+  const increase = await f.addCharge({
+    kind: "ADJUSTMENT", unit_amount: "5.00", total_amount: "5.00",
+    adjustment_of_charge_id: daily.id, description: "Acréscimo solicitado", client_action_id: randomUUID(),
+  });
+  assert.deepEqual([increase.status, increase.json.error.reason], [409, "daily_system_reversed"]);
+  assert.deepEqual(await snapshot(), beforeIncrease);
+});
+
+test("P-DIARIA-LOTE: desconto acompanha o dia relançado e a repetição não grava", async () => {
+  const { PrismaSettlementUnitRunner } = await import("../src/modules/charging/charge-prisma.repository.js");
+  const f = await dbSettlementFixture(true);
+  const runner = new PrismaSettlementUnitRunner(h.client);
+  const post = () => runner.run(f.tenantId, (unit) => unit.postDueDailies(f.tenantId, f.process.id, f.now, f.userId));
+  assert.equal((await post()).accrued, 3);
+
+  const [line] = (await f.dailyLines()).sort((a, b) => a.period_seq! - b.period_seq!);
+  assert.ok(line);
+  const discount = await f.addCharge({
+    kind: "ADJUSTMENT", unit_amount: "10.00", total_amount: "-10.00",
+    adjustment_of_charge_id: line.id, description: "Desconto autorizado", client_action_id: randomUUID(),
+  });
+  assert.equal(discount.status, 201, JSON.stringify(discount.json));
+  await runner.run(f.tenantId, (unit) => unit.charges.reverseDailyCharges({
+    tenantId: f.tenantId, processId: f.process.id, occurredAt: f.now, actorId: f.userId,
+    description: "Estorno de diária sobre-acumulada (correção da data de entrada)",
+    estornos: [{ dailyChargeId: line.id, currency: line.currency }],
+  }));
+  assert.equal((await post()).accrued, 1);
+  const [replacement] = (await f.dailyLines()).filter((daily) => daily.period_seq === 4);
+  assert.ok(replacement);
+  assert.deepEqual(replacement.ref_date, line.ref_date);
+  const carried = () => h.admin.processCharge.findMany({
+    where: { tenant_id: f.tenantId, process_id: f.process.id, adjustment_of_charge_id: replacement.id },
+    select: { total_amount: true },
+  });
+  assert.deepEqual((await carried()).map((adjustment) => adjustment.total_amount.toFixed(2)), ["-10.00"]);
+  assert.equal((await post()).accrued, 0);
+  assert.equal((await carried()).length, 1);
+});
+
+test("P-DIARIA-LOTE: data local repetida usa duas ocorrências e lote inválido não grava", async () => {
+  const { PrismaChargeRepository, PrismaSettlementUnitRunner } = await import("../src/modules/charging/charge-prisma.repository.js");
+  const { withTenantRls } = await import("../src/database/rls.js");
+  const f = await dbSettlementFixture(true);
+  const enteredAt = new Date("2026-11-01T04:30:00Z");
+  const now = new Date("2026-11-03T05:00:00Z");
+  assert.ok(f.process.yard_id);
+  await h.admin.yard.update({ where: { id: f.process.yard_id }, data: { timezone: "America/New_York" } });
+  await h.admin.impoundProcess.update({ where: { id: f.process.id }, data: { entered_at: enteredAt } });
+  await h.admin.tariff.updateMany({ where: { tenant_id: f.tenantId }, data: { valid_from: enteredAt } });
+  const tariff = await h.admin.tariff.findFirstOrThrow({ where: { tenant_id: f.tenantId, billing_mode: "DAILY" } });
+  assert.ok(tariff.service_catalog_id);
+
+  const first = {
+    tenantId: f.tenantId, processId: f.process.id, duePeriodSeq: 1, refDateOccurrence: 1, refDate: "2026-11-01",
+    unitAmount: "41.00", currency: "BRL", serviceCatalogId: tariff.service_catalog_id, tariffId: tariff.id,
+    occurredAt: now, actorId: f.userId,
+  };
+  const snapshot = () => h.admin.impoundProcess.findUniqueOrThrow({
+    where: { id: f.process.id }, select: { custody_seq_head: true, custody_hash_head: true },
+  });
+  const before = await snapshot();
+  await assert.rejects(withTenantRls(h.client, f.tenantId, (tx) => new PrismaChargeRepository(tx).accrueDailyChargesInTransaction([
+    first, { ...first, duePeriodSeq: 2, refDateOccurrence: 1 },
+  ])), { statusCode: 409, reason: "daily_not_due_under_lock" });
+  assert.deepEqual(await f.dailyLines(), []);
+  assert.deepEqual(await snapshot(), before);
+
+  const runner = new PrismaSettlementUnitRunner(h.client);
+  const post = () => runner.run(f.tenantId, (unit) => unit.postDueDailies(f.tenantId, f.process.id, now, f.userId));
+  assert.equal((await post()).accrued, 2);
+  assert.deepEqual((await f.dailyLines()).sort((a, b) => a.period_seq! - b.period_seq!)
+    .map((daily) => [daily.period_seq, daily.ref_date?.toISOString().slice(0, 10)]), [[1, "2026-11-01"], [2, "2026-11-01"]]);
+  assert.equal((await post()).accrued, 0);
+});
+
 test("CA-2a a CA-2d: a rota de catálogo nomeia somente os perfis no alcance", async () => {
+  // Os logins dos testes anteriores saem da mesma origem; servidor novo, contagem do limite por origem nova (o limite tem teste próprio).
+  await h.religarServidor();
   const org = await diaryTestOrg(h, "diaria-alcance");
   const { tenantId } = org;
   const yardA = await yardFixture(tenantId);

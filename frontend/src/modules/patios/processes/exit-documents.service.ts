@@ -53,12 +53,16 @@ export async function getExitDocument(
   context: ExitDocumentsApiContext,
   processId: string,
   documentType: ExitDocumentType,
+  printId?: string,
 ): Promise<ExitDocumentPayload | null> {
   if (isMockMode()) return null;
   try {
-    const response = await apiRequest<unknown>(`${basePath(processId)}/${exitDocumentSlug(documentType)}`, context);
+    const printed = printId === undefined ? "" : `?print_id=${encodeURIComponent(printId)}`;
+    const response = await apiRequest<unknown>(`${basePath(processId)}/${exitDocumentSlug(documentType)}${printed}`, context);
     const payload = adaptExitDocument(response);
-    if (!payload) throw new ExitDocumentError(502, "document_contract_invalid");
+    if (!payload || (printId !== undefined && (payload.process.id !== processId || payload.documentType !== documentType))) {
+      throw new ExitDocumentError(502, "document_contract_invalid");
+    }
     return payload;
   } catch (error) {
     rethrow(error);
@@ -70,16 +74,20 @@ export async function registerPrint(
   context: ExitDocumentsApiContext,
   processId: string,
   documentType: "TRANSPORT_AUTHORIZATION",
+  printId?: string,
 ): Promise<ExitDocumentPrintRecord> {
   if (isMockMode()) throw new ExitDocumentError(503, "mock_mode");
   try {
     const response = await apiRequest<unknown>(`${basePath(processId)}/${exitDocumentSlug(documentType)}/prints`, {
       ...context,
       method: "POST",
-      body: {},
+      expectedStatus: 201,
+      body: printId === undefined ? {} : { print_id: printId },
     });
     const record = adaptPrintRecord(response);
-    if (!record) throw new ExitDocumentError(502, "print_contract_invalid");
+    if (!record || record.processId !== processId || record.documentType !== documentType) {
+      throw new ExitDocumentError(502, "print_contract_invalid");
+    }
     return record;
   } catch (error) {
     rethrow(error);
@@ -111,10 +119,12 @@ export async function getIssuedExitDocument(
   processId: string,
   documentType: Exclude<VersionedExitDocumentType, "TRANSPORT_AUTHORIZATION">,
   documentId: string,
+  version?: number,
 ): Promise<ExitDocumentPayload> {
   try {
-    const path = `${documentsPath(processId)}/${encodeURIComponent(documentId)}`;
-    const issue = adaptIssuedDocumentDetail(await apiRequest<unknown>(path, context), documentType, documentId);
+    const documentPath = `${documentsPath(processId)}/${encodeURIComponent(documentId)}`;
+    const path = version === undefined ? documentPath : `${documentPath}/versions/${version}`;
+    const issue = adaptIssuedDocumentDetail(await apiRequest<unknown>(path, context), documentType, documentId, version);
     if (!issue) throw new ExitDocumentError(502, "issued_contract_invalid");
     return issue.payload;
   } catch (error) {
@@ -132,6 +142,7 @@ export async function issueAndPrintExitDocument(
   documentType: VersionedExitDocumentType,
   documentId?: string,
   partyId?: string,
+  version?: number,
 ): Promise<IssuedExitDocument> {
   if (isMockMode()) throw new ExitDocumentError(503, "mock_mode");
   try {
@@ -139,10 +150,11 @@ export async function issueAndPrintExitDocument(
       ...context,
       method: "POST",
       expectedStatus: 201,
-      body: documentId ? { documentId } : partyId ? { partyId } : {},
+      body: documentId ? { documentId, ...(version === undefined ? {} : { version }) } : partyId ? { partyId } : {},
     });
     const issued = adaptIssuedPrint(response, documentType);
     if (!issued || (documentId && issued.issue.documentId !== documentId)) throw new ExitDocumentError(502, "issue_contract_invalid");
+    if (version !== undefined && issued.issue.version !== version) throw new ExitDocumentError(502, "issue_version_mismatch");
     return issued;
   } catch (error) {
     rethrow(error);

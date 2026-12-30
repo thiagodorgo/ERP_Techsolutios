@@ -21,7 +21,8 @@ type ConsumptionExpense = VehicleExpense & (
       readonly purchasedPartsCents: number;
       readonly stockPartsUsedCents: number;
     }
-  | { readonly sourceType: "expense_report_item"; readonly amountCents: number; readonly fuelLogId?: string }
+  | { readonly sourceType: "expense_report_item"; readonly amountCents: number; readonly fuelLogId?: string; readonly toll?: boolean }
+  | { readonly sourceType: "fine" | "insurance_policy"; readonly amountCents: number }
   | { readonly sourceType: "driver_recovery"; readonly amountCents: number }
 );
 
@@ -69,6 +70,8 @@ export function classifyFleetConsumption(sources: readonly FleetConsumptionSourc
         // O abastecimento conserva o custo mesmo quando o RDV aparece em outro recorte.
         return source.fuelLogId === undefined ? [consumptionLine(source, source.amountCents)] : [];
       case "fuel_log":
+      case "fine":
+      case "insurance_policy":
       case "driver_recovery":
         return [consumptionLine(source, source.amountCents)];
       case "damage":
@@ -79,8 +82,56 @@ export function classifyFleetConsumption(sources: readonly FleetConsumptionSourc
   });
 }
 
+const COST_LABELS = {
+  fuel_log: "Abastecimento",
+  maintenance_order: "Manutenção",
+  fine: "Multa",
+  insurance_policy: "Seguro",
+  toll: "Pedágio",
+  expense_report_item: "Despesa de viagem",
+} as const;
+
+type CostType = keyof typeof COST_LABELS;
+
+export function fleetCostDetails(sources: readonly FleetConsumptionSource[]) {
+  const tolls = new Set(sources.flatMap((source) => source.sourceType === "expense_report_item" && source.toll ? [source.sourceId] : []));
+  const amounts = new Map<CostType, number>();
+  const lines = classifyFleetConsumption(sources).flatMap((line) => {
+    if (line.sourceType === "driver_recovery") return [];
+    const id: CostType = line.sourceType === "expense_report_item" && tolls.has(line.sourceId) ? "toll" : line.sourceType;
+    amounts.set(id, (amounts.get(id) ?? 0) + line.amountCents);
+    return [{ ...line, label: COST_LABELS[id] }];
+  });
+  const byType = (Object.keys(COST_LABELS) as CostType[]).flatMap((id) => {
+    const costCents = amounts.get(id);
+    return costCents === undefined ? [] : [{ id, label: COST_LABELS[id], costCents }];
+  });
+  return { byType, lines };
+}
+
 type Totals = { costCents: number; recoveredCents: number; netCents: number };
 type Group = Totals & Pick<FleetConsumptionLine, "month" | "vehicleId" | "yardId">;
+
+export function groupFleetCost(
+  groups: readonly Group[],
+  dimension: "vehicleId" | "yardId",
+  labels: ReadonlyMap<string, string>,
+) {
+  const grouped = new Map<string | null, Totals>();
+  for (const row of groups) {
+    const id = row[dimension];
+    const group = grouped.get(id) ?? { costCents: 0, recoveredCents: 0, netCents: 0 };
+    group.costCents += row.costCents;
+    group.recoveredCents += row.recoveredCents;
+    group.netCents += row.netCents;
+    grouped.set(id, group);
+  }
+  return Array.from(grouped, ([id, totals]) => ({
+    id,
+    label: (id && labels.get(id)) || (dimension === "yardId" ? "Sem pátio registrado" : "Viatura não identificada"),
+    ...totals,
+  })).sort((left, right) => right.costCents - left.costCents || left.label.localeCompare(right.label, "pt-BR"));
+}
 
 export function summarizeFleetConsumption(sources: readonly FleetConsumptionSource[]) {
   const groups = new Map<string, Group>();

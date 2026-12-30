@@ -16,10 +16,42 @@ function parseCteMunicipality(value: unknown, field: "origin" | "destination"): 
   const city = typeof raw.city === "string" ? raw.city.trim() : "";
   const uf = typeof raw.uf === "string" ? raw.uf.trim() : "";
   const ibge = typeof raw.ibge === "string" ? raw.ibge.trim() : "";
-  for (const [name, valid] of [["city", !!city], ["uf", CTE_UFS.has(uf)], ["ibge", CTE_IBGE.test(ibge)]] as const) {
+  for (const [name, valid] of [["city", city.length > 0 && city.length <= 160], ["uf", CTE_UFS.has(uf)], ["ibge", CTE_IBGE.test(ibge)]] as const) {
     if (!valid) throw new FiscalDocumentError(422, "INVALID_CTE_REQUEST", "cte_field_invalid", `${field}.${name} is missing or invalid.`);
   }
   return { city, uf, ibge };
+}
+
+function parseLastAuthorization(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value >= 2_147_483_647) {
+    throw new FiscalDocumentError(422, "INVALID_CTE_REQUEST", "cte_last_authorization_invalid",
+      "Informe o último número autorizado como inteiro válido.");
+  }
+  return value;
+}
+
+export function parseCteTransportConfirmationBody(body: unknown) {
+  const raw = body && typeof body === "object" && !Array.isArray(body) ? body as Raw : {};
+  const version = raw.expectedVersion;
+  if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0 || version >= 2_147_483_647) {
+    throw new FiscalDocumentError(422, "INVALID_CTE_REQUEST", "cte_route_version_invalid", "Confira a versão atual do trajeto.");
+  }
+  return {
+    expectedVersion: version,
+    origin: parseCteMunicipality(raw.origin, "origin"),
+    destination: parseCteMunicipality(raw.destination, "destination"),
+  };
+}
+
+export function parseCteSequenceBody(body: unknown) {
+  const raw = body && typeof body === "object" && !Array.isArray(body) ? body as Raw : {};
+  const profileId = raw.profile_id;
+  if (typeof profileId !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(profileId)) {
+    throw new FiscalDocumentError(422, "INVALID_CTE_REQUEST", "cte_sequence_profile_invalid",
+      "Informe o perfil de CT-e.");
+  }
+  const confirmedLastNumber = parseLastAuthorization(raw.confirmed_last_number);
+  return { profileId, confirmedLastNumber };
 }
 
 export function parseCteIssueBody(body: unknown): CTeIssueInput {

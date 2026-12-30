@@ -5,7 +5,7 @@ import React from "react";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
-import { APPEARANCE_SCREENS } from "../src/modules/appearance/appearance.registry";
+import { APPEARANCE_SCREENS, READY_SCREENS, appearanceScopeOf } from "../src/modules/appearance/appearance.registry";
 import { NO_BILLING_OPS_ACCESS, type BillingOpsAccess } from "../src/modules/platform/billing-operations/billing-ops.access";
 import { buildBillingOpsView, INITIAL_UI, selectTarget, toggleRow, type BillingOpsUi, type BillingOpsView } from "../src/modules/platform/billing-operations/billing-ops.state";
 import { PlatformBillingOpsScreen, type BillingOpsScreenProps } from "../src/modules/platform/billing-operations/pages/PlatformBillingOpsPage";
@@ -19,7 +19,7 @@ import * as fixture from "./helpers/billing-ops.fixture";
 const FULL: BillingOpsAccess = { read: true, readTenants: true, settle: true, manageProviders: true };
 const noop = () => undefined;
 
-function render(options: { readonly appearance?: string; readonly ui?: BillingOpsUi; readonly access?: BillingOpsAccess; readonly data?: BillingOpsData; readonly fixtureOptions?: fixture.FixtureOptions; readonly details?: BillingOpsScreenProps["details"]; readonly model?: BillingOpsView } = {}): string {
+function render(options: { readonly ui?: BillingOpsUi; readonly access?: BillingOpsAccess; readonly data?: BillingOpsData; readonly fixtureOptions?: fixture.FixtureOptions; readonly details?: BillingOpsScreenProps["details"]; readonly model?: BillingOpsView } = {}): string {
   const ui = options.ui ?? INITIAL_UI;
   const data = options.data ?? fixture.fixtureData(options.fixtureOptions);
   const model = options.model ?? fixture.fixtureModel(ui, options.fixtureOptions);
@@ -27,7 +27,6 @@ function render(options: { readonly appearance?: string; readonly ui?: BillingOp
     data,
     model,
     access: options.access ?? FULL,
-    appearance: options.appearance ?? "A",
     details: options.details ?? {},
     channelPanel: React.createElement("section", { "data-painel-canal": "" }, "painel do canal"),
     handlers: { onTarget: noop, onToggleRow: noop, onClearTarget: noop, onSearch: noop, onMonth: noop, onRefresh: noop, onRetryOrg: noop, onRetryDetail: noop, onDialog: noop, onOpenOrg: noop },
@@ -63,8 +62,8 @@ test("T-EST-3 erro: a lista de organizações falhou → erro de tela inteira co
 });
 
 test("T-EST-4 vazio: nenhum demonstrativo no mês → 'Nenhum demonstrativo em outubro de 2026'", () => {
-  for (const appearance of ["A", "B", "C"]) {
-    const html = visible(render({ appearance, fixtureOptions: { empty: true } }));
+  for (const appearance of ["A"]) {
+    const html = visible(render({ fixtureOptions: { empty: true } }));
     assert.match(html, /Nenhum demonstrativo em outubro de 2026/, appearance);
   }
 });
@@ -77,7 +76,13 @@ test("T-EST-5 dados desatualizados: a releitura falhou e os últimos dados ficam
 });
 
 test("T-EST-6 sem a chave do canal: o bloco diz 'Sem permissão para ver os provedores' e o resto segue", () => {
-  const html = visible(render({ fixtureOptions: { providers: { state: "forbidden" } } }));
+  const rendered = render({
+    access: { ...FULL, manageProviders: false },
+    fixtureOptions: { providers: { state: "forbidden" } },
+    ui: { ...INITIAL_UI, canal: true },
+  });
+  assert.doesNotMatch(rendered, /data-alvo="canal"|data-painel-canal/);
+  const html = visible(rendered);
   assert.match(html, /Sem permissão para ver os provedores/);
   assert.match(html, /Demonstrativos de outubro de 2026/);
   assert.doesNotMatch(html, /Canal de cobrança desligado/, "sem ler o canal, a tela não afirma que ele está desligado");
@@ -162,30 +167,23 @@ test("T-PERM-1 (tela) sem settle, o detalhe não desenha botão de escrita: 'Seu
 });
 
 // ---- R-APAR ----------------------------------------------------------------------------------------------------------------
-test("T-APA-1 A, B e C desenham o MESMO modelo: os mesmos números de indicador e a mesma lista", () => {
+test("T-APA-1 o desenho único mostra os números do modelo e a lista inteira", () => {
   const balances: Record<string, string[]> = {};
-  for (const appearance of ["A", "B", "C"]) {
-    const html = render({ appearance });
+  for (const appearance of ["A"]) {
+    const html = render();
     assert.match(html, new RegExp(`data-aparencia="${appearance}"`));
     const text = visible(html);
     for (const org of fixture.ORGS) assert.match(text, new RegExp(org.name), `${appearance}: ${org.name}`);
     balances[appearance] = (text.match(/R\$ [\d.]+,\d{2}/g) ?? []).filter((value) => ["R$ 1.890,00", "R$ 980,00", "R$ 0,00"].includes(value)).sort();
     assert.ok(balances[appearance]!.length >= 3, `${appearance}: os saldos do servidor`);
   }
-  assert.deepEqual(new Set(balances.A), new Set(balances.C), "A e C mostram os mesmos saldos");
-  assert.deepEqual(new Set(balances.A), new Set(balances.B), "A e B mostram os mesmos saldos");
+  assert.deepEqual(new Set(balances.A), new Set(["R$ 1.890,00", "R$ 980,00", "R$ 0,00"]), "os três saldos do servidor");
 });
 
-test("T-APA-2 a aparência desconhecida cai na A (nunca tela vazia)", () => {
-  assert.match(render({ appearance: "Z" }), /data-aparencia="A"/);
-});
-
-test("T-APA-3 a entrada platform-billing do registro tem as 3 opções, no escopo da plataforma", () => {
-  const entry = APPEARANCE_SCREENS.find((screen) => screen.key === "platform-billing");
-  assert.ok(entry);
-  assert.equal(entry.scope, "platform");
-  assert.deepEqual(entry.options.map((option) => option.value), ["A", "B", "C"]);
-  assert.deepEqual(entry.options.map((option) => option.label), ["Fiel ao console", "Mesa de revisão", "Por organização"]);
+test("T-APA-3 Cobrança usa o desenho único e conserva o escopo da plataforma", () => {
+  assert.equal(APPEARANCE_SCREENS.find((screen) => screen.key === "platform-billing"), undefined);
+  assert.equal(READY_SCREENS["platform-billing"], "A");
+  assert.equal(appearanceScopeOf("platform-billing"), "platform");
 });
 
 // ---- R-LING e R-ERRO (HTML) -------------------------------------------------------------------------------------------------
@@ -193,7 +191,7 @@ const FORBIDDEN = /Tenant|tenant|outbox|webhook|NEEDS_REVIEW|FAILED|provider|per
 
 test("T-LIN-1 / T-ERR-2 nenhum termo técnico, código snake_case nem tenantId no texto das 3 aparências (com detalhe aberto e o canal)", () => {
   const model = fixture.fixtureModel();
-  for (const appearance of ["A", "B", "C"]) {
+  for (const appearance of ["A"]) {
     for (const row of model.rows) {
       const html = render({
         appearance,
@@ -232,10 +230,22 @@ test("T-R5-1 nota emitida sobre mês não quitado: a nota fica e o contador é a
   assert.equal(row?.backlog, "live_on_unpaid", "controle: a linha é a da nota viva sem quitar");
   const ui = toggleRow(INITIAL_UI, row!.key);
   const model = buildBillingOpsView({ data, month: fixture.MONTH, ui, today: fixture.TODAY, currentMonth: fixture.CURRENT_MONTH, serverOff: null });
-  for (const appearance of ["A", "B", "C"]) {
-    const html = visible(render({ appearance, data, ui, model }));
+  for (const appearance of ["A"]) {
+    const html = visible(render({ data, ui, model }));
     assert.match(html, /Enquanto houver valor pago no mês, a nota fica como está e o contador é avisado/, appearance);
     assert.match(html, /só é cancelada quando todo o dinheiro for devolvido/, appearance);
     assert.doesNotMatch(html, /precisa ser cancelada|saiu antes do pagamento total/, appearance);
   }
+});
+
+test("CA-14 D4 Cobrança: rotina, motivos da fila e meses da organização no mesmo desenho", () => {
+  const reviewing = selectTarget(INITIAL_UI, "falha");
+  const model = fixture.fixtureModel(reviewing);
+  const first = model.rows[0]!;
+  assert.ok(first.failed.length > 0);
+  const html = render({ ui: toggleRow(reviewing, first.key) });
+  assert.match(visible(html), /Rotina de outubro de 2026/i);
+  assert.match(html, /data-motivo-pendencia/);
+  assert.match(html, /data-meses-org/);
+  assert.match(visible(html), /Perfil de cobrança/);
 });

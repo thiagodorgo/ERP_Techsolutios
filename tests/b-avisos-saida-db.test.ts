@@ -196,13 +196,13 @@ if (!connectionString) {
     (await ok(`arranjo: anexar`, upload(who, processId), 201)).data.id;
 
   const processOf = (id: string) => (query(`SELECT plate, status FROM impound_processes WHERE id = $1::uuid`, id))[0];
-  async function vehicle(options: { org?: Org; plate?: string } = {}): Promise<string> {
+  async function vehicle(options: { org?: Org; plate?: string; enteredAt?: Date } = {}): Promise<string> {
     const org = options.org ?? a;
     const t = options.plate ?? `AV${String(++plates).padStart(4, "0")}`;
     const processId = await one(
       `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, status, entered_at, origin_authority)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'ACTIVE_CUSTODY', now() - interval '1 hour', 'Órgão') RETURNING id`,
-      org.tenantId, org.profile, org.yardX, t);
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'ACTIVE_CUSTODY', COALESCE($5::timestamptz, now() - interval '1 hour'), 'Órgão') RETURNING id`,
+      org.tenantId, org.profile, org.yardX, t, options.enteredAt ?? null);
     await run(
       `INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, currency) VALUES ($1::uuid, $2::uuid, 'REMOVAL', 1, 150, 150, 'BRL')`,
       org.tenantId, processId);
@@ -242,6 +242,8 @@ if (!connectionString) {
   }
 
   const presentationsOf = async (releaseId: string) => query(`SELECT * FROM impound_presentations WHERE release_id = $1::uuid`, releaseId);
+  const repairSuspensionsOf = async (processId: string) => query(
+    `SELECT started_at, ended_at FROM impound_daily_suspensions WHERE process_id = $1::uuid AND reason = 'REPAIR_EXIT'`, processId);
   const noticesOf = async (type: string, tenantId = a.tenantId, processId?: string) => query(
     `SELECT recipient_user_id, idempotency_key, message FROM notifications WHERE tenant_id = $1::uuid AND type = $2 AND ($3::uuid IS NULL OR metadata->>'processId' = $3::text) ORDER BY created_at`,
     tenantId, type, processId ?? null);
@@ -261,6 +263,9 @@ if (!connectionString) {
     assert.equal(rows.length, 1, "cria uma obrigação");
     assert.equal(new Date(rows[0].due_at).getTime(), new Date(deadline).getTime(), "due_at é o prazo da liberação");
     assert.equal(rows[0].presented_at, null, "aberta");
+    const suspensions = await repairSuspensionsOf(processId);
+    assert.equal(suspensions.length, 1, "a saída suspende a diária");
+    assert.equal(suspensions[0].ended_at, null);
 
     // Sem autorização, a saída é recusada e não cria obrigação.
     const refused = await vehicle();
@@ -269,6 +274,7 @@ if (!connectionString) {
     assert.equal(reason(reasonReply)[1], "release_authority_missing");
     const all = await query(`SELECT count(*)::int AS n FROM impound_presentations p JOIN impound_releases r ON r.id = p.release_id WHERE r.process_id = $1::uuid`, refused);
     assert.equal(all[0].n, 0, "saída recusada não cria obrigação");
+    assert.deepEqual(await repairSuspensionsOf(refused), [], "saída recusada não suspende diária");
   });
 
   // ── T-AV-02 ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -281,6 +287,9 @@ if (!connectionString) {
 
     await ok("volta do reparo", repairReturn(who, processId), 200);
     const closed = await presentationsOf(releaseId);
+    const suspensions = await repairSuspensionsOf(processId);
+    assert.equal(suspensions.length, 1);
+    assert.equal(new Date(suspensions[0].ended_at).getTime(), new Date(closed[0].presented_at).getTime());
     assert.ok(closed[0].presented_at, "a volta fecha a obrigação");
     assert.equal(closed[0].presented_by, who.userId, "quem apresentou");
 
@@ -288,6 +297,95 @@ if (!connectionString) {
     await sweep(a.tenantId, new Date(Date.now() + 30 * MS_PER_DAY));
     const notices = await noticesOf("impound.repair_overdue", a.tenantId, processId);
     assert.equal(notices.length, 0, "veículo que voltou não gera aviso");
+  });
+
+  test("J1-1a (banco): a volta registrada pela rota reinicia o relógio de 24 horas", async () => {
+    const who = people.supervisor;
+    const hour = 3_600_000;
+    const processId = await vehicle({ enteredAt: new Date(Date.now() - 23 * hour - hour / 2) });
+    await releaseForRepair(who, processId, 1);
+    await ok("volta do reparo", repairReturn(who, processId), 200);
+    const [recorded] = await repairSuspensionsOf(processId);
+    const returnedAt = new Date(recorded.ended_at);
+    const { withTenantRls } = await import("../src/database/rls.js");
+    const { PrismaChargeRepository } = await import("../src/modules/charging/charge-prisma.repository.js");
+    const { buildAccrualParams, computeDuePeriods } = await import("../src/modules/charging/charge.accrual.js");
+    const context = await withTenantRls(role!.client, who.tenantId, (tx) =>
+      new PrismaChargeRepository(tx).loadAccrualContext(who.tenantId, processId),
+    );
+    assert.ok(context);
+    assert.equal(computeDuePeriods(buildAccrualParams(context, new Date(+returnedAt + hour))).length, 0);
+    assert.equal(computeDuePeriods(buildAccrualParams(context, new Date(+returnedAt + MS_PER_DAY))).length, 1);
+  });
+
+  test("G2b (banco): a volta de um reparo sem intervalo registrado grava a ausência desde a saída", async () => {
+    const who = people.supervisor;
+    const processId = await vehicle();
+    await releaseForRepair(who, processId, 1);
+    await run(`DELETE FROM impound_daily_suspensions WHERE process_id = $1::uuid AND reason = 'REPAIR_EXIT'`, processId);
+    const [exit] = await query(
+      `SELECT occurred_at FROM custody_events WHERE process_id = $1::uuid AND type = 'STATUS_CHANGE' AND payload->>'to' = 'RELEASED_FOR_REPAIR'`, processId);
+    await ok("volta do reparo", repairReturn(who, processId), 200);
+    const rows = await repairSuspensionsOf(processId);
+    assert.equal(rows.length, 1);
+    assert.equal(+new Date(rows[0].started_at), +new Date(exit.occurred_at));
+    assert.ok(rows[0].ended_at > rows[0].started_at);
+  });
+
+  test("J1-1b (banco): a rota de reparo abre e fecha só o seu intervalo diante da suspensão anterior", async () => {
+    const who = people.supervisor;
+    for (const closeBeforeReturn of [true, false]) {
+      const processId = await vehicle();
+      const older = await one(
+        `INSERT INTO impound_daily_suspensions (tenant_id, process_id, reason, started_at)
+         VALUES ($1::uuid, $2::uuid, 'LEGACY_FREEZE', now() - interval '10 minutes') RETURNING id`,
+        who.tenantId, processId,
+      );
+      const readOlder = async () => (await query<{ ended_at: Date | null }>(
+        `SELECT ended_at FROM impound_daily_suspensions WHERE id = $1::uuid`, older,
+      ))[0]!.ended_at;
+      const closeOlder = () => run(
+        `UPDATE impound_daily_suspensions SET ended_at = now() WHERE id = $1::uuid AND ended_at IS NULL`, older,
+      );
+
+      await releaseForRepair(who, processId, 1);
+      const [repair] = await repairSuspensionsOf(processId);
+      assert.ok(repair, "a saída abre o intervalo mesmo com a suspensão anterior");
+      assert.equal(repair.ended_at, null);
+      if (closeBeforeReturn) {
+        assert.equal(await closeOlder(), 1);
+        assert.equal((await repairSuspensionsOf(processId))[0]?.ended_at, null);
+      }
+      const priorEnd = await readOlder();
+      await ok("volta do reparo", repairReturn(who, processId), 200);
+      const [closed] = await repairSuspensionsOf(processId);
+      assert.ok(closed.ended_at >= repair.started_at);
+      assert.deepEqual(await readOlder(), priorEnd);
+      if (!closeBeforeReturn) assert.equal(await closeOlder(), 1);
+    }
+  });
+
+  test("J1-3 (banco): a busca da fila encontra placa e autoridade além de 500 linhas", async () => {
+    await run(
+      `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, status, entered_at, origin_authority)
+       SELECT $1::uuid, $2::uuid, $3::uuid, 'NVO' || lpad(n::text, 4, '0'), 'ACTIVE_CUSTODY', now(), 'Regional'
+       FROM generate_series(1, 501) AS series(n)`, a.tenantId, a.profile, a.yardX,
+    );
+    const target = await one(
+      `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, status, entered_at, origin_authority)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, 'XYZ9Z99', 'ACTIVE_CUSTODY', now() - interval '2 days', 'Trânsito Municipal')
+       RETURNING id`, a.tenantId, a.profile, a.yardX,
+    );
+    for (const term of ["XYZ9Z99", "trânsito municipal"]) {
+      const search = new URLSearchParams({
+        release_queue: "true", queue_totals: "true", include_eligible: "true", status: "ACTIVE_CUSTODY",
+        yard_id: a.yardX, sort_by: "entered_at", sort_dir: "desc", limit: "1", search: term,
+      });
+      const body = await ok("busca a fila", call(people.supervisor, "GET", `/impound-processes?${search}`), 200);
+      assert.deepEqual(body.items.map(({ id }: { id: string }) => id), [target]);
+      assert.equal(body.pagination.total, 1);
+      assert.equal(body.queueTotals.find(({ status }: { status: string }) => status === "ACTIVE_CUSTODY")?.total, 1);
+    }
   });
 
   // ── T-AV-03 e T-AV-05 ───────────────────────────────────────────────────────────────────────────────────────────

@@ -110,15 +110,16 @@ function GrowthSpark({ values, color }: { readonly values: readonly number[]; re
 export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) {
   const { model } = props;
   return (
-    <div className={kpiRowClass(model)} aria-live="polite">
+    <div className="pat-kpi-row users-kpis pat-kpi-row--5"
+      style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 6.4rem), 1fr))" }}
+      aria-live="polite">
       <KpiStatCard
         icon={Users}
         iconColor="var(--tela-info)"
         iconBg="var(--tela-info-fundo)"
         value={model.total}
         label="Usuários cadastrados"
-        hint={props.tenantHint}
-        tag={model.createdLast30Days > 0 ? { label: `+${model.createdLast30Days} no mês`, ...TAG.ok } : undefined}
+        hint={model.createdLast30Days > 0 ? `${props.tenantHint} · +${model.createdLast30Days} no mês` : props.tenantHint}
         footer={model.total > 0 ? <GrowthSpark values={model.months.map((month) => month.cumulative)} color="var(--tela-info)" /> : undefined}
         {...kpiPress(props, null, "Usuários cadastrados", model.total)}
       />
@@ -128,8 +129,7 @@ export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) 
         iconBg="var(--tela-ok-fundo)"
         value={model.active}
         label="Ativos"
-        hint="com situação ativa na organização"
-        tag={model.total > 0 ? { label: `${pct(model.active, model.total)}% do total`, ...TAG.ok } : undefined}
+        hint={model.total > 0 ? `${pct(model.active, model.total)}% do total` : "com situação ativa na organização"}
         {...kpiPress(props, "ativos", "Ativos", model.active)}
       />
       <KpiStatCard
@@ -138,14 +138,8 @@ export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) 
         iconBg="var(--tela-aviso-fundo)"
         value={model.inactive}
         label="Inativos"
-        hint="sem acesso até serem reativados"
-        tag={
-          model.inactiveWithSession
-            ? { label: `${model.inactiveWithSession} com sessão aberta`, ...TAG.crit }
-            : model.inactive
-              ? { label: "revisar", ...TAG.warn }
-              : { label: "nenhum", ...TAG.ok }
-        }
+        hint={model.inactiveWithSession ? `${model.inactiveWithSession} com sessão aberta` : "sem acesso até serem reativados"}
+        tag={model.inactiveWithSession ? { label: "Revisar", ...TAG.crit } : undefined}
         {...kpiPress(props, "inativos", "Inativos", model.inactive)}
       />
       {/* VOLTA A4 — sem o histórico de acessos o número é desconhecido: o bloco sai travado, com o motivo, e não
@@ -159,14 +153,7 @@ export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) 
           iconBg="var(--tela-roxo-fundo)"
           value={model.never}
           label="Nunca acessaram"
-          hint="cadastrados que ainda não entraram"
-          tag={
-            model.neverOver7Days
-              ? { label: `${model.neverOver7Days} há 7+ dias`, ...TAG.warn }
-              : model.never
-                ? { label: "aguardando", ...TAG.roxo }
-                : { label: "nenhum", ...TAG.ok }
-          }
+          hint={model.neverOver7Days ? `${model.neverOver7Days} há 7+ dias` : "cadastrados que ainda não entraram"}
           {...kpiPress(props, "nunca", "Nunca acessaram", model.never)}
         />
       )}
@@ -176,11 +163,10 @@ export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) 
         iconBg="var(--tela-roxo-fundo)"
         value={model.admins}
         label="Com acesso total"
-        hint="perfis administrativos"
-        tag={model.adminDormant ? { label: `${model.adminDormant} sem uso há 30+ dias`, ...TAG.crit } : model.admins ? { label: "revisar", ...TAG.roxo } : undefined}
+        hint={model.adminDormant ? `${model.adminDormant} sem uso há 30+ dias` : "perfis administrativos"}
+        tag={model.adminDormant ? { label: "Revisar", ...TAG.crit } : undefined}
         {...kpiPress(props, "admins", "Com acesso total", model.admins)}
       />
-      <InvitesKpi {...props} />
     </div>
   );
 }
@@ -447,7 +433,7 @@ function MonthColumns({ model, alvo, onAlvo }: AlvoProps & { readonly model: Use
   );
 }
 
-function HygieneTile(props: AlvoProps & { readonly filterKey: string; readonly value: number | null; readonly label: string; readonly tone: "crit" | "warn"; readonly note: string }) {
+function HygieneTile(props: AlvoProps & { readonly filterKey: string; readonly value: number | null; readonly label: string; readonly tone: "crit" | "warn" | "count"; readonly note: string }) {
   if (props.value === null) {
     return (
       <div className="users-hygiene__locked">
@@ -461,7 +447,7 @@ function HygieneTile(props: AlvoProps & { readonly filterKey: string; readonly v
   return (
     <button
       type="button"
-      className={props.value ? `users-hygiene--${props.tone}` : "users-hygiene--ok"}
+      className={props.tone === "count" ? undefined : props.value ? `users-hygiene--${props.tone}` : "users-hygiene--ok"}
       aria-pressed={props.alvo === props.filterKey}
       aria-label={`${props.label}: ${props.value} — filtrar a lista`}
       onClick={() => props.onAlvo(props.filterKey)}
@@ -509,7 +495,7 @@ export function UsersAnalyticsB(props: PanelProps) {
           <HygieneTile {...props} filterKey="admin-dormente" value={model.adminDormant} label="Acesso total sem uso há 30+ dias" tone="crit" note={props.accessNote} />
           <HygieneTile {...props} filterKey="inativo-sessao" value={model.inactiveWithSession} label="Inativos com sessão aberta" tone="crit" note={props.sessionsNote} />
           <HygieneTile {...props} filterKey="sem-primeiro" value={model.neverOver7Days} label="Cadastrados há 7+ dias sem primeiro acesso" tone="warn" note={props.accessNote} />
-          <HygieneTile {...props} filterKey="multi" value={model.multipleProfiles} label="Com mais de um perfil — confira se é intencional" tone="warn" note="" />
+          <HygieneTile {...props} filterKey="multi" value={model.multipleProfiles} label="Com mais de um perfil" tone="count" note="" />
         </div>
       </section>
     </div>

@@ -107,6 +107,8 @@ const CASH_SCREEN_TENANT_ONLY: readonly string[] = ["screen:patios.cash"];
 const AUTHORITY_UNITS_SCREEN_TENANT_ONLY: readonly string[] = ["screen:registry.authorityUnits"];
 // B-LEG-M05-07 (decisoes-dono.md:2996) — o edital mensal: dos três administradores, só tenant_admin.
 const NOTICE_EDICT_TENANT_ONLY: readonly string[] = ["impound:notice_edict", "screen:reports.noticeEdict"];
+// A saída do veículo (decisoes-dono.md:2000) e a tela de CT-e (decisoes-dono.md:1386): dos três administradores, só tenant_admin.
+const YARD_EXIT_AND_CTE_TENANT_ONLY: readonly string[] = ["impound:yard_exit_checklist_execute", "screen:patios:processo:cte"];
 // Triagem: as duas chaves são apenas do administrador da organização.
 const AUTHORITY_REMOVALS_TENANT_ONLY: readonly string[] = ["authority_removals:read", "authority_removals:receive"];
 // B-LEG-M05-01 (decisoes-dono.md:1186, RBAC_MATRIX.md) — repasse do pátio: dos três administradores, só tenant_admin.
@@ -133,6 +135,7 @@ const expectedSuperAdmin = withoutFleetScreens(
         ...CASH_SCREEN_TENANT_ONLY,
         ...AUTHORITY_UNITS_SCREEN_TENANT_ONLY,
         ...NOTICE_EDICT_TENANT_ONLY,
+        ...YARD_EXIT_AND_CTE_TENANT_ONLY,
         ...AUTHORITY_REMOVALS_TENANT_ONLY,
         ...PAYOUTS_TENANT_ONLY,
       ].includes(key),
@@ -258,6 +261,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...CASH_SCREEN_TENANT_ONLY,
     ...AUTHORITY_UNITS_SCREEN_TENANT_ONLY,
     ...NOTICE_EDICT_TENANT_ONLY,
+    ...YARD_EXIT_AND_CTE_TENANT_ONLY,
     ...AUTHORITY_REMOVALS_TENANT_ONLY,
     ...PAYOUTS_TENANT_ONLY,
   ]);
@@ -279,6 +283,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...CASH_SCREEN_TENANT_ONLY,
     ...AUTHORITY_UNITS_SCREEN_TENANT_ONLY,
     ...NOTICE_EDICT_TENANT_ONLY,
+    ...YARD_EXIT_AND_CTE_TENANT_ONLY,
     ...AUTHORITY_REMOVALS_TENANT_ONLY,
     ...PAYOUTS_TENANT_ONLY,
   ]);

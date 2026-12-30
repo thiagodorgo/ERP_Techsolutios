@@ -6,7 +6,7 @@ import test, { after } from "node:test";
 import { novaPessoa } from "./helpers/work-order-yard.js";
 import { buildApplicationName, withApplicationName } from "./helpers/pg-barrier.js";
 import {
-  COMPLETO, desmontarMundoTriagem, linha, linhasDa, montarMundoTriagem, noConsole, novaCredencial, novaPlaca, novaUnidade, novoServico, pedir, pessoa, totalDeOs, type MundoTriagem,
+  aceitarRevisado, COMPLETO, desmontarMundoTriagem, linha, linhasDa, montarMundoTriagem, noConsole, novaCredencial, novaPlaca, novaUnidade, novoServico, pedir, pessoa, totalDeOs, type MundoTriagem,
 } from "./helpers/triagem-mundo.js";
 
 // O chamado nasce completo, uma vez só, com a OS, no aceite; e o processo leva o que a triagem completou.
@@ -34,7 +34,7 @@ if (!databaseUrl) {
     assert.equal((await pedir(m, c, { ...COMPLETO, plate: novaPlaca(), ...corpo })).status, 200);
     return (await linhasDa(m, c))[0]!;
   };
-  const aceitar = (m: MundoTriagem, id: string) => noConsole(m, m.gestor, "POST", `/${id}/receive`);
+  const aceitar = (m: MundoTriagem, id: string) => aceitarRevisado(m, m.gestor, id);
   const triar = async (m: MundoTriagem, id: string, corpo: Record<string, unknown>) =>
     noConsole(m, m.gestor, "PATCH", `/${id}/triage`, { expectedUpdatedAt: (await linha(m, id)).updated_at.toISOString(), ...corpo });
 
@@ -75,7 +75,7 @@ if (!databaseUrl) {
     const viewerCall = await entrar(m);
     const initialOrders = await totalDeOs(m);
 
-    const nominal = await noConsole(m, admin, "POST", `/${adminCall.id}/receive`);
+    const nominal = await aceitarRevisado(m, admin, adminCall.id);
     assert.equal(nominal.status, 200, JSON.stringify(nominal.body));
     const denied = await noConsole(m, viewer, "POST", `/${viewerCall.id}/receive`);
     assert.equal(denied.status, 403, JSON.stringify(denied.body));
@@ -97,7 +97,7 @@ if (!databaseUrl) {
     const revoked = await noConsole(m, viewer, "POST", `/${viewerCall.id}/receive`);
     assert.equal(revoked.status, 401, JSON.stringify(revoked.body));
     assert.equal(revoked.body.error.reason, "session_inactive");
-    const received = await noConsole(m, await viewer.entrarNovamente(), "POST", `/${viewerCall.id}/receive`);
+    const received = await aceitarRevisado(m, await viewer.entrarNovamente(), viewerCall.id);
     assert.equal(received.status, 200, JSON.stringify(received.body));
     for (const call of [adminCall, viewerCall]) {
       const stored = await linha(m, call.id);
@@ -107,12 +107,41 @@ if (!databaseUrl) {
     assert.equal(await totalDeOs(m), initialOrders + 2);
   });
 
-  test("TRI aceite: sem local só avisa, e o aceite passa", async () => {
+  test("TRI fila: o filtro de pendências concorda com o detalhe para textos invisíveis herdados", async () => {
     const m = await mundo();
-    const pedido = await entrar(m, { location: undefined });
+    const pedido = await entrar(m);
+    const invisible = "\u200B\u007F\u3164\u{E0100}";
+    const legacy = { owner_name: invisible, address: invisible, location_note: invisible, latitude: null, longitude: null };
+    await m.h.admin.authorityRemovalRequest.update({ where: { id: pedido.id }, data: legacy });
+
+    const detail = await noConsole(m, m.gestor, "GET", `/${pedido.id}`);
+    assert.equal(detail.status, 200);
+    assert.deepEqual(detail.body.data.pendingFields, ["owner_name", "location"]);
+    const pending = await noConsole(m, m.gestor, "GET", "?pending=true&limit=200");
+    assert.equal(pending.status, 200);
+    assert.ok(pending.body.data.some((row: { id: string }) => row.id === pedido.id));
+
+    const fixed = await triar(m, pedido.id, { ownerName: "João", address: "Praça São João", vehicleColor: "🩶" });
+    assert.equal(fixed.status, 200);
+    assert.deepEqual(fixed.body.data.pendingFields, []);
+    const ready = await noConsole(m, m.gestor, "GET", "?pending=false&limit=200");
+    assert.equal(ready.status, 200);
+    assert.ok(ready.body.data.some((row: { id: string }) => row.id === pedido.id));
+  });
+
+  test("TRI aceite: local invisível impede a OS até a triagem completar o local", async () => {
+    const m = await mundo();
+    const pedido = await entrar(m, { location: "\u200B" });
+    const os = await totalDeOs(m);
     const detalhe = await noConsole(m, m.gestor, "GET", `/${pedido.id}`);
     assert.deepEqual(detalhe.body.data.pendingFields, ["location"]);
+    const recusado = await aceitar(m, pedido.id);
+    assert.deepEqual([recusado.status, recusado.body.error.reason, recusado.body.error.pendingFields],
+      [422, "triage_incomplete", ["location"]]);
+    assert.deepEqual([(await linha(m, pedido.id)).status, await totalDeOs(m)], ["OPEN", os]);
+    assert.equal((await triar(m, pedido.id, { latitude: 0, longitude: 0 })).status, 200);
     assert.equal((await aceitar(m, pedido.id)).status, 200);
+    assert.equal(await totalDeOs(m), os + 1);
   });
 
   test("TRI aceite: serviço inativo ou sem perfil de custódia e pátio desativado contam como falta", async () => {
@@ -159,7 +188,7 @@ if (!databaseUrl) {
       const antes = await noConsole(m, operador, "GET", "?status=OPEN&limit=100");
       assert.equal(antes.status, 200);
       assert.ok(antes.body.data.some((item: { id: string }) => item.id === pedido.id));
-      const recebido = await noConsole(m, operador, "POST", `/${pedido.id}/receive`);
+      const recebido = await aceitarRevisado(m, operador, pedido.id);
       assert.equal(recebido.status, 200, JSON.stringify(recebido.body));
       assert.equal(recebido.body.data.id, pedido.id);
       assert.equal(recebido.body.data.status, "RECEIVED");
@@ -167,7 +196,7 @@ if (!databaseUrl) {
       assert.equal(gravado.status, "RECEIVED");
       assert.ok(gravado.work_order_id);
       assert.equal(await totalDeOs(m), inicial + i + 1);
-      const repetido = await noConsole(m, operador, "POST", `/${pedido.id}/receive`);
+      const repetido = await aceitarRevisado(m, operador, pedido.id);
       assert.deepEqual([repetido.status, repetido.body.error.reason], [409, "call_already_received"]);
       assert.equal((await linha(m, pedido.id)).work_order_id, gravado.work_order_id);
       assert.equal(await totalDeOs(m), inicial + i + 1);
@@ -225,6 +254,45 @@ if (!databaseUrl) {
       where: { tenant_id: m.org, entity_id: pedido.id, action: "authority_removal.received" },
     });
     assert.equal(audits, 1);
+  });
+
+  test("P-TRIAGEM-VERSAO: aceite exige revisão e preserva pedido e OS quando a revisão ficou antiga", async () => {
+    const m = await mundo();
+    const pedido = await entrar(m);
+    const os = await totalDeOs(m);
+    const rota = `/${pedido.id}/receive`;
+    const ausente = await noConsole(m, m.gestor, "POST", rota, {});
+    assert.deepEqual([ausente.status, ausente.body.error.reason], [400, "expected_updated_at_required"]);
+    const revisao = pedido.updated_at.toISOString();
+    const salvo = await triar(m, pedido.id, { vehicleColor: "Verde" });
+    assert.equal(salvo.status, 200);
+    assert.equal(salvo.body.data.updatedAt, (await linha(m, pedido.id)).updated_at.toISOString());
+    const antigo = await noConsole(m, m.gestor, "POST", rota, { expectedUpdatedAt: revisao });
+    assert.deepEqual([antigo.status, antigo.body.error.reason], [409, "request_changed"]);
+    assert.equal((await linha(m, pedido.id)).status, "OPEN");
+    assert.equal(await totalDeOs(m), os);
+    assert.equal((await noConsole(m, m.gestor, "POST", rota, { expectedUpdatedAt: salvo.body.data.updatedAt })).status, 200);
+    assert.equal(await totalDeOs(m), os + 1);
+  });
+
+  test("P-TRIAGEM-VERSAO: juntar exige as duas revisões antes de mudar a origem", async () => {
+    const m = await mundo();
+    const origem = await entrar(m, { plate: null });
+    const destino = await entrar(m);
+    const rota = `/${origem.id}/merge`;
+    const revisaoDaOrigem = origem.updated_at.toISOString();
+    const revisaoDoDestino = destino.updated_at.toISOString();
+    for (const revisoes of [{ expectedUpdatedAt: revisaoDaOrigem }, { targetExpectedUpdatedAt: revisaoDoDestino }]) {
+      const resultado = await noConsole(m, m.gestor, "POST", rota, { targetCallId: destino.id, ...revisoes });
+      assert.deepEqual([resultado.status, resultado.body.error.reason], [400, "expected_updated_at_required"]);
+    }
+    const antes = await linha(m, origem.id);
+    assert.deepEqual([antes.status, antes.merged_into_id], ["OPEN", null]);
+    const resultado = await noConsole(m, m.gestor, "POST", rota, {
+      targetCallId: destino.id, expectedUpdatedAt: revisaoDaOrigem, targetExpectedUpdatedAt: revisaoDoDestino,
+    });
+    assert.equal(resultado.status, 200);
+    assert.equal((await linha(m, origem.id)).merged_into_id, destino.id);
   });
 
   test("TRI aceite: dez pares de aceites simultâneos dão uma OS e um só vencedor", async () => {

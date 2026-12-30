@@ -8,6 +8,28 @@ import {
 } from "../src/modules/payouts/payout.service.js";
 import { PayoutError, type YardPayoutProfileShare } from "../src/modules/payouts/payout.types.js";
 
+import { calculateYardPayoutExample } from "../src/modules/payouts/payout-allocation.engine.js";
+
+test("T-F3-05: exemplo em Pix calcula o repasse de R$ 100 com tarifa, impostos e margem configurados", () => {
+  const example = calculateYardPayoutExample(
+    { invoiceRate: "5.000000", municipalRate: "2.000000", platformMarginRate: "3.120000" },
+    { fixedFeeCents: 251, percentageRateMicros: 0 },
+    "12.500000",
+  );
+  assert.deepEqual(example, {
+    paymentMethod: "pix", serviceDue: "100.00", gatewayFee: "2.51", invoiceTax: "5.00",
+    municipalTax: "2.00", distributableBase: "93.00", platformMargin: "0.00", gross: "102.51",
+    yardPercentage: "12.500000", yardAmount: "11.63",
+  });
+  const zero = calculateYardPayoutExample(
+    { invoiceRate: "0", municipalRate: "0", platformMarginRate: "0" },
+    { fixedFeeCents: 100, percentageRateMicros: 1000000 },
+    "0.000000",
+  );
+  assert.equal(zero.gatewayFee, "2.03");
+  assert.equal(zero.yardAmount, "0.00");
+});
+
 const share = (
   recipientId: string,
   percentage: string,

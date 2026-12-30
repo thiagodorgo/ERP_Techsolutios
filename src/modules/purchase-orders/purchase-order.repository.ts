@@ -7,6 +7,8 @@ import { purchaseOrderNotApproved, purchaseOrderNotFound, purchaseOrderReceiptIt
 
 export type PurchaseOrderTransition = { readonly tenantId: string; readonly id: string; readonly from: readonly PurchaseOrderStatus[]; readonly to: PurchaseOrderStatus; readonly approvalId?: string; readonly at: Date };
 export interface PurchaseOrderStore {
+  readDetails?(order: PurchaseOrder): Promise<Partial<PurchaseOrder>>;
+  readReceiptBalances(tenantId: string, orders: readonly PurchaseOrder[]): Promise<ReadonlyMap<string, string>>;
   findById(tenantId: string, id: string): Promise<PurchaseOrder | undefined>;
   list(input: ListPurchaseOrdersInput): Promise<ListPurchaseOrdersResult>;
   create(input: CreatePurchaseOrderInput): Promise<PurchaseOrder>;
@@ -16,7 +18,11 @@ export interface PurchaseOrderStore {
   readApprovalStatus(tenantId: string, approvalId: string): Promise<ApprovalStatus | undefined>;
   receive(input: ReceivePurchaseOrderInput): Promise<PurchaseOrderReceipt>;
 }
-export interface PurchaseOrderRepository { withTenant<T>(tenantId: string, work: (store: PurchaseOrderStore) => Promise<T>): Promise<T>; reset?(): void; }
+export interface PurchaseOrderRepository {
+  withTenant<T>(tenantId: string, work: (store: PurchaseOrderStore) => Promise<T>): Promise<T>;
+  withTransaction<T>(tenantId: string, work: (store: PurchaseOrderStore) => Promise<T>): Promise<T>;
+  reset?(): void;
+}
 type MemoryOrder = Omit<PurchaseOrder, "items"> & { items: PurchaseOrderItem[] };
 
 export class InMemoryPurchaseOrderRepository implements PurchaseOrderRepository, PurchaseOrderStore {
@@ -24,6 +30,10 @@ export class InMemoryPurchaseOrderRepository implements PurchaseOrderRepository,
   private readonly receipts = new Map<string, PurchaseOrderReceipt>();
   constructor(private readonly approvals = getMemoryApprovalRepository()) {}
   withTenant<T>(_tenantId: string, work: (store: PurchaseOrderStore) => Promise<T>): Promise<T> { return work(this); }
+  withTransaction<T>(tenantId: string, work: (store: PurchaseOrderStore) => Promise<T>): Promise<T> {
+    return this.withTenant(tenantId, work);
+  }
+
   reset(): void {
     for (const order of this.orders.values()) {
       this.approvals.setPurchaseCreator(order.tenant_id, "purchase_order", order.id, null);
@@ -60,12 +70,18 @@ export class InMemoryPurchaseOrderRepository implements PurchaseOrderRepository,
   }
   requestApproval(input: RequestOperationalApprovalInput) { return this.approvals.request(input); }
   async readApprovalStatus(tenantId: string, approvalId: string) { return (await this.approvals.findById(tenantId, approvalId))?.status; }
+  async readReceiptBalances(tenantId: string, orders: readonly PurchaseOrder[]): Promise<ReadonlyMap<string, string>> {
+    const items = orders.flatMap((order) => order.items);
+    const previous = orders.flatMap((order) => previousReceiptLines(this.receipts, tenantId, order.id));
+    return calculatePurchaseReceiptBalance(items, previous, []);
+  }
   async receive(input: ReceivePurchaseOrderInput): Promise<PurchaseOrderReceipt> {
     const order = await this.findById(input.tenantId, input.orderId);
     if (!order) throw purchaseOrderNotFound();
     const replayKey = `${input.tenantId}:${input.orderId}:${input.clientActionId}`;
     const existing = this.receipts.get(replayKey);
     if (existing) return { ...existing, replayed: true };
+    if (order.status === "canceled") throw purchaseOrderNotApproved();
     const approval = order.approval_id ? await this.readApprovalStatus(input.tenantId, order.approval_id) : undefined;
     if (approval !== "approved") throw purchaseOrderNotApproved();
     const previous = previousReceiptLines(this.receipts, input.tenantId, input.orderId);

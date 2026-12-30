@@ -9,6 +9,7 @@ import { toAttendedVehicleDto } from "../work-orders/work-order.attended-vehicle
 import type { WorkOrderService } from "../work-orders/work-order.service.js";
 import { actorReadsAssignedOnly, type WorkOrderActorContext } from "../work-orders/work-order.types.js";
 import { countAnswers, readPhotos, readSignature } from "./checklist-overview.answers.js";
+import { readCollectionInstruments } from "./collection-instruments.js";
 import { InMemoryChecklistOverviewRepository } from "./checklist-overview.repository.js";
 import {
   facetsFromCube,
@@ -66,14 +67,16 @@ export class ChecklistOverviewService {
       // O mesmo erro para a que não existe e a que a pessoa não alcança.
       throw new ChecklistError(404, "CHECKLIST_RUN_NOT_FOUND", "checklist_run_not_found", "Checklist run not found.");
     }
+    const collectionInstruments = readCollectionInstruments(details.run, template.components, details.answers);
     return {
       runId: row.runId,
+      ...(collectionInstruments ? { collectionInstruments } : {}),
       vehicle: toVehicle(row, scope),
       ...countAnswers(template.components, details),
       damages: details.markers.length,
       ...readSignature(template.components, details),
       photos: readPhotos(template.components, details),
-      canOpen: actor.permissions.includes(CHECKLIST_PERMISSIONS.createRuns),
+      canOpen: details.run.role !== "custody_exit" && actor.permissions.includes(CHECKLIST_PERMISSIONS.readRuns),
       workOrderId: row.workOrderId ?? null,
     };
   }

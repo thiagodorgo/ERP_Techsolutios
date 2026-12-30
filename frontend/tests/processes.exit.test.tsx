@@ -156,6 +156,9 @@ const AGGREGATES = {
   },
 };
 
+let accountColumns: Record<string, readonly string[]> | undefined;
+const columnPatches: { tenant: string | null; listColumns: Record<string, readonly string[]> }[] = [];
+
 function installFetch() {
   calls.length = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -165,6 +168,13 @@ function installFetch() {
     const parsed = new URL(`http://x${url}`);
     const path = parsed.pathname;
     if (mode === "forbidden" && path.startsWith("/impound-processes")) return json(403, { error: { code: "FORBIDDEN", reason: "forbidden", message: "proibido" } });
+    if (path === "/me/preferences" && accountColumns !== undefined) {
+      if (init?.method === "PATCH") {
+        const { listColumns } = JSON.parse(String(init.body));
+        columnPatches.push({ tenant: headers.get("x-screen-organization"), listColumns });
+      }
+      return json(200, { data: { listColumns: accountColumns } });
+    }
     if (path === "/impound-processes/exit-aggregates") return json(200, AGGREGATES);
     if (path === "/impound-processes") {
       if (mode === "error") return json(500, { error: { code: "INTERNAL", reason: "internal", message: "falha" } });
@@ -187,12 +197,12 @@ function installFetch() {
   }) as typeof fetch;
 }
 
-function seed(permissions: readonly string[] = PERMISSIONS, userId: string = mockSession.user.id, keepStorage = false) {
+function seed(permissions: readonly string[] = PERMISSIONS, userId: string = mockSession.user.id, keepStorage = false, tenantId = TENANT_ID) {
   if (!keepStorage) dom.storage.clear();
   setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: userId, permissions: [...permissions] } });
   dom.storage.set(
     "erp-techsolutions.active-context",
-    JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Operação", permissions, enabledModules: ["dashboard", "patios"], scope: "tenant" }),
+    JSON.stringify({ tenantId, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Operação", permissions, enabledModules: ["dashboard", "patios"], scope: "tenant" }),
   );
 }
 
@@ -200,9 +210,9 @@ type Queue = "other" | "judicial";
 
 async function mount(
   queue: Queue,
-  options: { readonly permissions?: readonly string[]; readonly userId?: string; readonly keepStorage?: boolean } = {},
+  options: { readonly permissions?: readonly string[]; readonly userId?: string; readonly keepStorage?: boolean; readonly tenantId?: string } = {},
 ) {
-  seed(options.permissions, options.userId, options.keepStorage);
+  seed(options.permissions, options.userId, options.keepStorage, options.tenantId);
   installFetch();
   dom.intervals.length = 0;
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
@@ -419,6 +429,12 @@ test("T-14j Funções vindas das outras aparências: de onde saíram, atalho de 
       const card = elements(container, (el) => el.getAttribute("aria-label") === "De onde saíram")[0];
       assert.equal(Boolean(card), queue === "other", `"De onde saíram" só em Outros destinos (${queue})`);
       const label = queue === "other" ? "Últimos 7 dias" : "Últimos 90 dias";
+      const dateInputs = () => elements(container, (el) => el.localName === "input" && propsOf(el).type === "date");
+      assert.equal(dateInputs().length, 0, "datas começam fechadas");
+      assert.equal(elements(container, (el) => el.localName === "input" && propsOf(el).type === "search").length, 0, "busca só na barra lateral");
+      const filterButton = elements(container, (el) => el.localName === "button" && text(el).trim() === "Filtrar")[0];
+      await press(filterButton);
+      assert.equal(dateInputs().length, 2, "Filtrar abre as datas");
       const shortcut = elements(container, (el) => el.localName === "button" && text(el).trim() === label)[0];
       assert.ok(shortcut, `atalho ${label}`);
       calls.length = 0;
@@ -543,6 +559,53 @@ test("T-14g Filas de saída: a escolha de colunas é por usuário e por fila", a
   }
 });
 
+test("Colunas: GET sem a lista conserva o navegador e sincroniza só a conta e a organização certas", async () => {
+  mode = "ok";
+  const userId = "usr-col-preferencia";
+  const screen = COLUMN_SCREEN_KEY.other;
+  const local = ["chassis", "removalDocument", "destination", "reason", "exitAt", "days", "yard"];
+  const key = "techsol.colunas." + TENANT_ID + "." + userId;
+  dom.storage.set(key, JSON.stringify({ [screen]: local }));
+  accountColumns = { [COLUMN_SCREEN_KEY.judicial]: ["courtCase"] };
+  columnPatches.length = 0;
+  try {
+    const sameAccount = await mount("other", { userId, keepStorage: true });
+    try {
+      const headers = gridHeaders(sameAccount.container);
+      assert.ok(headers.includes("N. Chassi") && headers.includes("Documento de remoção"), headers.join(", "));
+      assert.deepEqual(storedColumns(userId)?.[screen], local);
+      assert.equal(columnPatches.length, 1);
+      assert.equal(columnPatches[0]?.tenant, TENANT_ID);
+      assert.deepEqual(columnPatches[0]?.listColumns[screen], local);
+    } finally {
+      await sameAccount.unmount();
+    }
+
+    for (const scope of [{ userId: "usr-col-outra-pessoa" }, { userId, tenantId: "org-outra" }]) {
+      const other = await mount("other", { ...scope, keepStorage: true });
+      try {
+        assert.deepEqual(gridHeaders(other.container), PRINCIPAL_HEADERS.other);
+        assert.equal(columnPatches.length, 1, "não envia escolha de outra pessoa ou organização");
+      } finally {
+        await other.unmount();
+      }
+    }
+
+    accountColumns = { [screen]: [] };
+    const serverWins = await mount("other", { userId, keepStorage: true });
+    try {
+      assert.deepEqual(gridHeaders(serverWins.container), ["Placa", "Veículo"]);
+      assert.deepEqual(storedColumns(userId)?.[screen], []);
+      assert.equal(columnPatches.length, 1, "uma preferência vazia do servidor também é uma escolha");
+    } finally {
+      await serverWins.unmount();
+    }
+  } finally {
+    accountColumns = undefined;
+    columnPatches.length = 0;
+  }
+});
+
 test("T-14h Filas de saída: o seletor de colunas aparece e Placa/Veículo nunca somem", async () => {
   mode = "ok";
   for (const letter of ["B"] as const) {
@@ -594,8 +657,17 @@ test("T-14i Filas de saída: a visão alternativa cabe no cartão em 1440 px, co
         await press(presetButton(container, "Visão alternativa"));
         const widths = gridWidths(container);
         assert.equal(widths.length, gridHeaders(container).length + 1, "uma largura por coluna, mais a da seta");
-        for (const width of widths) assert.ok(typeof width === "number" && width > 0, `coluna sem largura própria some (${letter}, ${queue}): ${widths.join(", ")}`);
-        const total = (widths as number[]).reduce((sum, width) => sum + width, 0);
+        const pixelWidths = widths.map((width, index) => {
+          if (index === widths.length - 1) {
+            assert.equal(typeof width, "number", "a largura da seta continua fixa");
+            return Number(width);
+          }
+          const match = typeof width === "string" && /^calc\((\d+)px \* var\(--saida-col-factor, 1\)\)$/.exec(width);
+          assert.ok(match, `coluna sem largura própria some (${letter}, ${queue}): ${String(width)}`);
+          return Number(match[1]);
+        });
+        for (const width of pixelWidths) assert.ok(width > 0, "toda coluna tem largura positiva");
+        const total = pixelWidths.reduce((sum, width) => sum + width, 0);
         assert.ok(total <= NARROWEST_CARD_1440, `a grade (${total} px) cabe no cartão (${NARROWEST_CARD_1440} px), ${letter}, ${queue}`);
         await press(presetButton(container, "Visão principal"));
         assert.deepEqual(gridWidths(container), before, "a principal volta às larguras de antes");

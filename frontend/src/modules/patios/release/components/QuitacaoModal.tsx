@@ -1,9 +1,10 @@
-import { ArrowLeftRight, Banknote, CheckCircle2, CreditCard, FileText, Printer, QrCode, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, Banknote, CheckCircle2, CreditCard, FileText, Printer, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { ApiError } from "../../../../services/api/client";
-import { Alert, Button, EmptyState, Modal, Skeleton } from "../../../../components/ui";
+import { StatePanel } from "../../../../components/patterns";
+import { Alert, Button, Modal, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { accountDayHref, titleFocusHref } from "../../../finance/pages/financeiro.state";
 import { formatMoney, formatRefDate } from "../../charges/charges.adapter";
@@ -23,8 +24,7 @@ import { ReciboQuitacao } from "./ReciboQuitacao";
 // datas vêm da prévia do servidor; o fluxo de envio, reenvio e conferência mora em `useSettlement`.
 
 const METHODS: readonly { readonly value: SettlementPaymentMethod; readonly label: string; readonly inButton: string; readonly Icon: LucideIcon }[] = [
-  { value: "pix", label: "Pix já recebido na conta", inButton: "em Pix", Icon: QrCode },
-  { value: "card", label: "Cartão na maquininha", inButton: "no cartão", Icon: CreditCard },
+  { value: "counter_received", label: "Recebido no balcão", inButton: "no balcão", Icon: CreditCard },
   { value: "transfer", label: "Transferência", inButton: "por transferência", Icon: ArrowLeftRight },
   { value: "boleto", label: "Boleto", inButton: "em boleto", Icon: FileText },
   { value: "cash", label: "Dinheiro", inButton: "em dinheiro", Icon: Banknote },
@@ -139,7 +139,10 @@ export function QuitacaoModal({
   }, []);
 
   const paying = preview?.kind === "payment";
-  const dailyPending = phase.name === "done" ? remaining?.dailyPending ?? preview?.dailyPending : preview?.dailyPending;
+  const initialDailyPending = preview?.dailyPending;
+  const dailyPending = phase.name === "done" && remaining
+    ? remaining.dailyPending ?? (initialDailyPending?.code === "DAILY_POSTING_PENDING" ? null : initialDailyPending)
+    : initialDailyPending;
   const cashEnabled = preview !== null && preview.cashSessionOpen === true; // CASH_NEEDS_OPEN_SESSION
   // Dinheiro entra no caixa aberto agora: a data é a de hoje.
   const cash = form.paymentMethod === "cash";
@@ -188,7 +191,7 @@ export function QuitacaoModal({
     if (phase.name === "load_error") {
       return (
         <>
-          {phase.denied ? <EmptyState title={AMOUNT_NOT_AVAILABLE_MESSAGE} detail={phase.text} /> : <Notice notice={{ tone: phase.retryable ? "danger" : "warning", title: phase.title, text: phase.text }} />}
+          {phase.denied ? <StatePanel embedded tone="forbidden" title={AMOUNT_NOT_AVAILABLE_MESSAGE} detail={phase.text} /> : <Notice notice={{ tone: phase.retryable ? "danger" : "warning", title: phase.title, text: phase.text }} />}
           <footer className="quitacao__rodape">
             {phase.retryable ? (
               <Button type="button" onClick={() => void reload()}>
@@ -318,9 +321,11 @@ export function QuitacaoModal({
         <>
           {notice ? <Notice notice={notice} /> : null}
           {dailyPending ? (
-            <EmptyState title="Sem cobrança lançada para quitar" detail="As diárias pendentes entram depois do cadastro." />
+            <StatePanel embedded tone="empty" title="Sem cobrança lançada para quitar" detail={dailyPending.code === "DAILY_POSTING_PENDING"
+              ? "As diárias atrasadas ainda serão lançadas."
+              : "As diárias pendentes entram depois do cadastro."} />
           ) : (
-            <EmptyState title="Nada em aberto" detail={`Este veículo não tem valor a receber em ${formatRefDate(preview.today)}. Não há o que registrar.`} />
+            <StatePanel embedded tone="empty" title="Nada em aberto" detail={`Este veículo não tem valor a receber em ${formatRefDate(preview.today)}. Não há o que registrar.`} />
           )}
           <footer className="quitacao__rodape">{footerClose}</footer>
         </>
@@ -449,7 +454,11 @@ export function QuitacaoModal({
                 </>
               ) : null}
               {dailyPending ? (
-                <Fact label="Depois do registro">As diárias pendentes serão cobradas após o cadastro.</Fact>
+                <Fact label="Depois do registro">
+                  {dailyPending.code === "DAILY_POSTING_PENDING"
+                    ? "As diárias atrasadas ainda serão lançadas."
+                    : "As diárias pendentes serão cobradas após o cadastro."}
+                </Fact>
               ) : (
                 <Fact label="Fica em aberto">{`Nada do que é devido até ${formatRefDate(preview.today)}`}</Fact>
               )}
@@ -480,7 +489,9 @@ export function QuitacaoModal({
           <Notice notice={{
             tone: "warning",
             title: "Há diárias que ainda não foram lançadas.",
-            text: `${dailyPending.message} O pagamento de agora vale para as cobranças lançadas; as diárias entram depois do cadastro e serão cobradas.`,
+            text: dailyPending.code === "DAILY_POSTING_PENDING"
+              ? dailyPending.message
+              : `${dailyPending.message} O pagamento de agora vale para as cobranças lançadas; as diárias entram depois do cadastro e serão cobradas.`,
           }} />
         ) : null}
         {body()}

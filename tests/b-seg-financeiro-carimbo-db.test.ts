@@ -180,6 +180,9 @@ if (!connectionString) {
       (
         await admin.impoundProcess.create({
           data: {
+            owner_name: "Pessoa proprietária",
+            vehicle_model: "Modelo sintético",
+            vehicle_color: "Prata",
             tenant_id: tenantId, profile_id: profileId, yard_id: yardId, origin_authority: "Autoridade sintética",
             vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`, status: "STOCKED",
             regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10, regime_auction_eligible_day: 60,

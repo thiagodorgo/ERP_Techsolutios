@@ -8,17 +8,9 @@ import { fileURLToPath } from "node:url";
 
 import { APPROVALS_DTO, LOCATIONS_DTO, PAGE_DTOS, PAGE_TOTAL, SERIES_POINTS, SUMMARY_DTO } from "./helpers/dashboard-aparencias.fixture";
 
-// B-APAR-DASH — Dashboard REAL (`DashboardPage`, o contêiner) montado com o menu de aparência REAL (`AppearanceChoices`),
-// os provedores reais e os hooks reais (`useDashboardData`, `useWorkOrderTimeseries`), no DOM mínimo compartilhado da trilha
-// (`tests/helpers/mini-dom.ts`). A rede é o único dublê: responde com os bytes do backend (os dados da referência aprovada);
-// rota não prevista responde 404 (as fontes auxiliares degradam sem fabricar). Prende por comportamento executado (§2.4):
-//   (1) sem nada guardado abre na A (padrão); o menu oferece "Dashboard" com os nomes da referência;
-//   (2) o menu troca A → B → C na página aberta, grava em `techsol.aparencia.<org>.<usuário>`, e o resumo e a série são
-//       pedidos UMA vez em toda a troca;
-//   (3) as aprovações pendentes (extra da C) só são pedidas quando a C abre, e não de novo ao voltar a ela;
-//   (4) B: a linha crítica pede `GET /work-orders/:id` só ao abrir, e abrir de novo não repete;
-//   (5) o cartão abre o painel (não navega); o botão do painel leva à lista de OS já filtrada (`/work-orders?aba=em-campo`);
-//       "Abrir OS" leva à página da OS com a volta ao Dashboard no estado da navegação.
+// Dashboard real, com o menu e os provedores reais. A rede é o único dublê.
+// A escolha antiga converge para o desenho analítico sem repetir chamadas. Cada assunto tem seu filtro, detalhe e ações.
+
 process.env.VITE_USE_MOCKS = "false";
 
 const dom = installMiniDom();
@@ -70,14 +62,18 @@ const DETAIL = { id: "wo-0418", code: "OS-2026-0418", title: "Remoção de veíc
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const calls: string[] = [];
 
-function installFetch() {
+function installFetch(permissions: readonly string[]) {
   calls.length = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(/^.*\/api\/v1/, "");
     calls.push(`${init?.method ?? "GET"} ${url}`);
     if (/^\/dashboard\/summary(\?|$)/.test(url)) return json(200, { data: SUMMARY_DTO });
     if (/^\/operations\/work-orders-timeseries/.test(url)) return json(200, { data: { from: SERIES_POINTS[0].date, to: SERIES_POINTS[29].date, points: SERIES_POINTS } });
-    if (/^\/operations\/dispatches(\?|$)/.test(url)) return json(200, { data: DISPATCHES_DTO });
+    if (/^\/operations\/dispatches(\?|$)/.test(url)) {
+      return permissions.includes("field_dispatch:read")
+        ? json(200, { data: DISPATCHES_DTO })
+        : json(403, { error: { reason: "permission_denied" } });
+    }
     if (/^\/field-locations\/latest/.test(url)) return json(200, { data: LOCATIONS_DTO });
     if (/^\/approvals\/pending/.test(url)) return json(200, { data: APPROVALS_DTO });
     if (/^\/work-orders\/wo-0418(\?|$)/.test(url)) return json(200, { data: DETAIL });
@@ -127,13 +123,17 @@ const menuItem = (container: MiniDomNode, label: string) =>
   elements(container, (el) => el.getAttribute("role") === "group" && el.getAttribute("aria-labelledby") === "aparencia-dashboard")
     .flatMap((group) => elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(label)))[0];
 const countCalls = (pattern: RegExp) => calls.filter((call) => pattern.test(call)).length;
+const priorityTabFor = (container: MiniDomNode, label: string) => elements(container, (el) => {
+  const name = el.getAttribute("aria-label");
+  return el.localName === "button" && Boolean(name?.startsWith(`${label}: `) && name.endsWith(" — filtrar a fila"));
+})[0];
 
 // Papel padrão: o gestor (nunca o Super Admin do mockSession, que passaria por cima das permissões).
 async function mount(entry = "/dashboard", permissions: readonly string[] = PERMISSIONS, roles: readonly string[] = ["Gestor Operacional"], appearance?: "A" | "B" | "C") {
   seedSessionAndContext(permissions, roles);
   // Gravada no armazenamento, a aparência inicial vence a cópia em memória que o teste anterior deixou.
   if (appearance) dom.storage.set(appearanceKey(), JSON.stringify({ dashboard: appearance }));
-  installFetch();
+  installFetch(permissions);
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
   await act(async () => {
@@ -147,6 +147,7 @@ async function mount(entry = "/dashboard", permissions: readonly string[] = PERM
               h(Routes, null,
                 h(Route, { path: "/dashboard", element: h(DashboardPage) }),
                 h(Route, { path: "/work-orders", element: h("p", null, "lista de OS") }),
+                h(Route, { path: "/operations/dispatches", element: h("p", null, "despachos") }),
                 h(Route, { path: "/work-orders/:id", element: h("p", null, "página do detalhe") })))))),
     );
   });
@@ -160,13 +161,13 @@ async function mount(entry = "/dashboard", permissions: readonly string[] = PERM
   };
 }
 
-test("[DL1] sem nada guardado abre na A (padrão); o menu oferece Dashboard com os nomes da referência", async () => {
+test("[DL1] sem preferência, o Dashboard abre o desenho analítico sem oferecer seletor ou gravar escolha", async () => {
   const { container, unmount } = await mount();
   try {
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A", serialize(container).slice(0, 300));
-    assert.equal(menuItem(container, "A · Padrão fiel")?.getAttribute("aria-checked"), "true");
-    assert.ok(menuItem(container, "B · Analítica"));
-    assert.ok(menuItem(container, "C · Central de prioridades"));
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B", serialize(container).slice(0, 300));
+    assert.equal(menuItem(container, "A · Padrão fiel"), undefined);
+    assert.equal(menuItem(container, "B · Analítica"), undefined);
+    assert.equal(menuItem(container, "C · Central de prioridades"), undefined);
     assert.ok(buttonLabel(container, "OS abertas: 18 — ver detalhes"), "os números do agregado na tela");
     assert.equal(dom.storage.has(appearanceKey()), false, "abrir não grava nada");
   } finally {
@@ -174,38 +175,38 @@ test("[DL1] sem nada guardado abre na A (padrão); o menu oferece Dashboard com 
   }
 });
 
-test("[DL2] o menu troca A → B → C → A na página aberta, grava na chave da organização e do usuário; resumo e série pedidos UMA vez", async () => {
-  const { container, unmount } = await mount();
-  try {
-    assert.equal(countCalls(/^GET \/dashboard\/summary/), 1, JSON.stringify(calls));
-    assert.equal(countCalls(/^GET \/operations\/work-orders-timeseries\?days=30/), 1, JSON.stringify(calls));
-    await press(menuItem(container, "B · Analítica"));
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
-    assert.deepEqual(JSON.parse(dom.storage.get(appearanceKey()) ?? "{}"), { dashboard: "B" });
-    assert.ok(buttonLabel(container, "Aberta: 9 OS — filtrar a lista"), "a B recorta da MESMA série/resumo");
-    await press(menuItem(container, "C · Central de prioridades"));
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "C");
-    await press(menuItem(container, "A · Padrão fiel"));
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A");
-    assert.equal(countCalls(/^GET \/dashboard\/summary/), 1, "trocar de aparência não pede o resumo de novo");
-    assert.equal(countCalls(/^GET \/operations\/work-orders-timeseries/), 1, "nem a série");
-  } finally {
-    await unmount();
+test("[DL2] as três escolhas arquivadas abrem o mesmo desenho e usam uma leitura por fonte", async () => {
+  for (const appearance of ["A", "B", "C"] as const) {
+    const { container, unmount } = await mount("/dashboard", PERMISSIONS, ["Gestor Operacional"], appearance);
+    try {
+      assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
+      const notice = buttonText(container, "Entendi");
+      assert.equal(Boolean(notice), appearance !== "B");
+      if (notice) await press(notice);
+      assert.equal(buttonText(container, "Entendi"), undefined);
+      assert.deepEqual(JSON.parse(dom.storage.get(appearanceKey()) ?? "{}"), { dashboard: "B" });
+      assert.ok(buttonLabel(container, "Aberta: 9 OS — filtrar a lista"));
+      assert.equal(countCalls(/^GET \/dashboard\/summary/), 1);
+      assert.equal(countCalls(/^GET \/operations\/work-orders-timeseries\?days=30/), 1);
+      assert.equal(countCalls(/^GET \/approvals\/pending/), 1);
+    } finally {
+      await unmount();
+    }
   }
 });
 
-test("[DL3] os extras da C (aprovações pendentes) só são pedidos quando a C abre, e não de novo ao voltar a ela", async () => {
+test("[DL3] trocar entre assuntos reaproveita a leitura das aprovações", async () => {
   const { container, unmount } = await mount();
   try {
-    assert.equal(countCalls(/^GET \/approvals\/pending/), 0, "a A não pede aprovações");
-    await press(menuItem(container, "B · Analítica"));
-    assert.equal(countCalls(/^GET \/approvals\/pending/), 0, "a B também não");
-    await press(menuItem(container, "C · Central de prioridades"));
     assert.equal(countCalls(/^GET \/approvals\/pending/), 1);
-    assert.ok(row(container, "fila:approval-ap1"), "a aprovação entra na fila única");
-    await press(menuItem(container, "A · Padrão fiel"));
-    await press(menuItem(container, "C · Central de prioridades"));
-    assert.equal(countCalls(/^GET \/approvals\/pending/), 1, "voltar à C não pede de novo (guardado no contêiner)");
+    const approvals = priorityTabFor(container, "Aprovações");
+    await press(approvals);
+    assert.ok(row(container, "fila:approval-ap1"));
+    await press(priorityTabFor(container, "Sem sinal"));
+    assert.equal(row(container, "fila:approval-ap1"), undefined);
+    await press(priorityTabFor(container, "Aprovações"));
+    assert.ok(row(container, "fila:approval-ap1"));
+    assert.equal(countCalls(/^GET \/approvals\/pending/), 1);
   } finally {
     await unmount();
   }
@@ -214,7 +215,6 @@ test("[DL3] os extras da C (aprovações pendentes) só são pedidos quando a C 
 test("[DL4] B: a linha crítica pede GET /work-orders/:id só ao abrir; abrir de novo não repete", async () => {
   const { container, unmount } = await mount();
   try {
-    await press(menuItem(container, "B · Analítica"));
     assert.equal(countCalls(/^GET \/work-orders\/wo-0418/), 0, "nada pedido antes de abrir");
     await press(row(container, "crit:OS-2026-0418"));
     assert.equal(detailRows(container).length, 1);
@@ -252,56 +252,44 @@ test("[DL5] o cartão abre o painel (não navega); o botão do painel abre a lis
   }
 });
 
-test("[DL6] Suporte (só dashboard:read), nas 3 aparências: nenhum GET da série, de aprovações nem de OS; sem 'Nova OS' nem 'Abrir OS'", async () => {
-  // O Suporte do catálogo: papel `support`, só `dashboard:read` (o papel decide; nada de papel de plataforma).
-  const { container: container2, unmount } = await mount("/dashboard", ["dashboard:read"], ["support"]);
-  try {
-    for (const option of ["A · Padrão fiel", "B · Analítica", "C · Central de prioridades"]) {
-      await press(menuItem(container2, option));
-      assert.equal(pageRoot(container2)?.getAttribute("data-aparencia"), option[0]);
-      assert.equal(buttonText(container2, "Nova OS"), undefined, `${option}: sem Nova OS`);
-      assert.equal(buttonText(container2, "Abrir OS"), undefined, `${option}: sem Abrir OS`);
+test("[DL6] Suporte não vê os três assuntos nem aciona série, aprovações ou OS", async () => {
+  for (const appearance of ["A", "B", "C"] as const) {
+    const { container, unmount } = await mount("/dashboard", ["dashboard:read"], ["support"], appearance);
+    try {
+      assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
+      assert.equal(buttonText(container, "Nova OS"), undefined);
+      assert.equal(buttonText(container, "Abrir OS"), undefined);
+      for (const label of ["Sem sinal", "Aprovações", "Sem técnico"]) {
+        assert.equal(buttonText(container, label), undefined, `${appearance}: ${label} fica oculto`);
+      }
+      assert.equal(countCalls(/^GET \/operations\/work-orders-timeseries/), 0, JSON.stringify(calls));
+      assert.equal(countCalls(/^GET \/approvals\/pending/), 0, JSON.stringify(calls));
+      assert.equal(countCalls(/^GET \/work-orders/), 0, JSON.stringify(calls));
+      assert.equal(countCalls(/^GET \/dashboard\/summary/), 1);
+    } finally {
+      await unmount();
     }
-    assert.equal(countCalls(/^GET \/operations\/work-orders-timeseries/), 0, JSON.stringify(calls));
-    assert.equal(countCalls(/^GET \/approvals\/pending/), 0, JSON.stringify(calls));
-    assert.equal(countCalls(/^GET \/work-orders/), 0, JSON.stringify(calls));
-    assert.equal(countCalls(/^GET \/dashboard\/summary/), 1);
-  } finally {
-    await unmount();
   }
 });
 
-test("[DL7] C em modo real: 'OS sem operador' vem do serviço VIVO (GET /work-orders sem limit, 1×, só ao abrir a C); o legado não é usado", async () => {
-  // A aparência escolhida no teste anterior fica na cópia em memória do armazenamento: monta explícito na A.
-  const { container, unmount } = await mount("/dashboard", PERMISSIONS, ["Gestor Operacional"], "A");
+test("[DL7] Sem técnico usa a primeira página do serviço vivo de OS e informa o universo", async () => {
+  // O despacho tem sua própria leitura da lista. Sem essa alçada, a chamada medida é só a da fila.
+  const permissions = PERMISSIONS.filter((permission) => permission !== "field_dispatch:read");
+  const { container, unmount } = await mount("/dashboard", permissions);
   try {
-    // Base: o enriquecimento dos despachos (dispatches.service.ts) já pede GET /work-orders hoje; a C soma UMA chamada.
-    const base = countCalls(/^GET \/work-orders$/);
-    assert.equal(countCalls(/^GET \/approvals\/pending/), 0, "montou na A");
-    await press(menuItem(container, "B · Analítica"));
-    assert.equal(countCalls(/^GET \/work-orders$/), base, "a A e a B não pedem a página de OS da C");
-    await press(menuItem(container, "C · Central de prioridades"));
-    assert.equal(countCalls(/^GET \/work-orders$/), base + 1, JSON.stringify(calls));
-    // Relógio REAL aqui (não o da maquete): a 0429 (agenda em 14/10) já é atrasada; a 0430, sem agenda, é "sem técnico".
-    assert.ok(row(container, "fila:os_sem_operador:OS-2026-0430"), "o tipo 'OS sem operador' entra na fila");
-    assert.ok(row(container, "fila:os_atrasada:OS-2026-0429"), "uma entidade, um lugar: a 0429 vai para o grupo mais crítico");
+    assert.equal(countCalls(/^GET \/work-orders$/), 1, JSON.stringify(calls));
+    await press(priorityTabFor(container, "Sem técnico"));
+    assert.ok(row(container, "fila:os_sem_operador:OS-2026-0430"));
+    assert.equal(row(container, "fila:os_sem_operador:OS-2026-0429"), undefined, "a OS atrasada entra no grupo mais crítico");
     assert.ok(buttonLabel(container, "Sem técnico: 1 — filtrar a fila"));
     assert.ok(text(pageRoot(container)!).includes(`OS sem técnico: entre as 11 OS carregadas, de ${PAGE_TOTAL}.`));
+    await press(priorityTabFor(container, "Aprovações"));
+    await press(priorityTabFor(container, "Sem técnico"));
+    assert.equal(countCalls(/^GET \/work-orders$/), 1, "a troca de abas reaproveita a leitura");
     await press(buttonText(container, "Ver todas"));
-    assert.equal(currentLocation, "/work-orders?aba=sem-tecnico", "'Ver todas' abre a lista já recortada");
+    assert.equal(currentLocation, "/work-orders?aba=sem-tecnico");
   } finally {
     await unmount();
-  }
-  const again = await mount("/dashboard", PERMISSIONS, ["Gestor Operacional"], "A");
-  try {
-    const base = countCalls(/^GET \/work-orders$/);
-    assert.equal(countCalls(/^GET \/approvals\/pending/), 0, "montou na A");
-    await press(menuItem(again.container, "C · Central de prioridades"));
-    await press(menuItem(again.container, "A · Padrão fiel"));
-    await press(menuItem(again.container, "C · Central de prioridades"));
-    assert.equal(countCalls(/^GET \/work-orders$/), base + 1, "voltar à C não pede de novo");
-  } finally {
-    await again.unmount();
   }
 });
 
@@ -324,4 +312,57 @@ test("[DL8] guard estático (Emenda 4): nenhum arquivo do bloco usa o repositór
   }
   const container = readFileSync(files[0], "utf8");
   assert.match(container, /listWorkOrdersFromApi\(context, \{\}\)/, "a função viva, sem filtro nem limit");
+});
+
+test("CA-14 D2: a visão analítica reúne os três tipos da fila com detalhes e ações", async () => {
+  const { container, unmount } = await mount(
+    "/dashboard", [...PERMISSIONS, "field_dispatch:create"], ["Gestor Operacional"], "B",
+  );
+  try {
+    const tab = (label: string) => priorityTabFor(container, label);
+
+    await press(tab("Sem sinal"));
+    assert.ok(row(container, "fila:stale-l1"));
+    assert.equal(row(container, "fila:approval-ap1"), undefined);
+    await press(row(container, "fila:stale-l1"));
+    assert.match(text(detailRows(container)[0]), /41% na última posição/);
+    assert.ok(buttonText(detailRows(container)[0], "Abrir mapa"));
+
+    await press(tab("Aprovações"));
+    assert.ok(row(container, "fila:approval-ap1"));
+    assert.equal(row(container, "fila:stale-l1"), undefined);
+    await press(buttonLabel(container, "Em andamento: 17 — ver detalhes"));
+    assert.equal(tab("Aprovações")?.getAttribute("aria-pressed"), "false", "o indicador volta à fila de OS");
+    assert.equal(row(container, "fila:approval-ap1"), undefined);
+
+    await press(tab("Sem técnico"));
+    assert.ok(row(container, "fila:os_sem_operador:OS-2026-0430"));
+    assert.equal(row(container, "fila:approval-ap1"), undefined);
+    assert.match(text(pageRoot(container)!), new RegExp(`OS sem técnico: entre as 11 OS carregadas, de ${PAGE_TOTAL}`));
+    await press(row(container, "fila:os_sem_operador:OS-2026-0430"));
+    await press(buttonText(container, "Despachar"));
+    assert.equal(currentLocation, "/operations/dispatches?workOrderId=wo-0430");
+    assert.equal(countCalls(/^GET \/approvals\/pending/), 1);
+    assert.equal(countCalls(/^GET \/dashboard\/summary/), 1);
+  } finally {
+    await unmount();
+  }
+});
+
+test("CA-14 D2 desenho único: a escolha antiga converge e a fila conserva as OS da primeira página", async () => {
+  const { container, unmount } = await mount("/dashboard", PERMISSIONS, ["Gestor Operacional"], "C");
+  try {
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
+    assert.equal(menuItem(container, "C · Central de prioridades"), undefined);
+    await press(buttonText(container, "Entendi"));
+    assert.equal(buttonText(container, "Entendi"), undefined);
+    assert.deepEqual(JSON.parse(dom.storage.get(appearanceKey()) ?? "{}"), { dashboard: "B" });
+
+    await press(buttonText(container, "Atrasadas"));
+    assert.ok(row(container, "crit:OS-2026-0418"), "as OS críticas do painel continuam");
+    assert.ok(row(container, "crit:OS-2026-0429"), "a OS atrasada da página, fora do agregado, continua na fila");
+    assert.equal(countCalls(/^GET \/dashboard\/summary/), 1);
+  } finally {
+    await unmount();
+  }
 });

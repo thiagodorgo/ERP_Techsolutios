@@ -1,5 +1,5 @@
 import { CalendarClock, ChevronDown, ChevronRight, Clock, Truck, UserRound } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { formatDispatchDate, getDispatchStatusTone } from "../dispatches.adapter";
 import { DISPATCH_STAGES, stagesReached } from "../dispatches-view.logic";
@@ -19,17 +19,14 @@ const ACCENT = {
 } as const;
 
 const STEP = 100 / DISPATCH_STAGES.length;
-const ellipsis: CSSProperties = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
-const footItem: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0, color: "var(--text-secondary)" };
 
 function StageTrack({ item, accent }: { readonly item: DispatchListItem; readonly accent: string }) {
   const reached = stagesReached(item.status);
   const current = (reached ?? 0) - 1;
-  const bar: CSSProperties = { position: "absolute", top: 8, left: `${STEP / 2}%`, height: 4, borderRadius: 2 };
   return (
     <span data-trilha={reached ?? "encerrado"} style={{ position: "relative", display: "grid", gridTemplateColumns: `repeat(${DISPATCH_STAGES.length}, minmax(0, 1fr))`, margin: "14px 0 12px" }}>
-      <span aria-hidden="true" style={{ ...bar, width: `${100 - STEP}%`, background: "var(--color-neutral-100)" }} />
-      {current > 0 ? <span aria-hidden="true" style={{ ...bar, width: `${current * STEP}%`, background: accent }} /> : null}
+      <span aria-hidden="true" className="despacho-cartao__trilha" style={{ left: `${STEP / 2}%`, width: `${100 - STEP}%`, background: "var(--color-neutral-100)" }} />
+      {current > 0 ? <span aria-hidden="true" className="despacho-cartao__trilha" style={{ left: `${STEP / 2}%`, width: `${current * STEP}%`, background: accent }} /> : null}
       {DISPATCH_STAGES.map((stage, index) => {
         const done = index <= current;
         const moving = index === current && (item.status === "on_route" || item.status === "arrived");
@@ -44,7 +41,7 @@ function StageTrack({ item, accent }: { readonly item: DispatchListItem; readonl
                 <span style={{ width: 13, height: 13, borderRadius: "50%", background: done ? accent : "var(--color-neutral-200)", boxShadow: "0 0 0 3px var(--surface-panel)" }} />
               )}
             </span>
-            <span style={{ ...ellipsis, maxWidth: "100%", fontSize: 11, fontWeight: index === current ? 800 : 600, color: done ? "var(--text-strong)" : "var(--text-secondary)" }}>{stage.label}</span>
+            <span className="despacho-cartao__texto" style={{ maxWidth: "100%", fontSize: 11, fontWeight: index === current ? 800 : 600, color: done ? "var(--text-strong)" : "var(--text-secondary)" }}>{stage.label}</span>
           </span>
         );
       })}
@@ -79,22 +76,22 @@ export function DispatchCard({
         style={{ borderLeft: `3px solid ${accent}` }}
       >
         <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 9, minWidth: 0 }}>
-          <span className="pat-mono" title={code} style={{ ...ellipsis, maxWidth: "30%", fontSize: 13.5, fontWeight: 800, color: "var(--color-status-info)" }}>{code}</span>
+          <span className="despacho-cartao__texto" title={code} style={{ maxWidth: "30%", fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--color-status-info)" }}>{code}</span>
           <DispatchPriorityBadge priority={item.priority} />
-          <span title={item.workOrderTitle} style={{ ...ellipsis, flex: 1, minWidth: 0, fontSize: 12.5, color: "var(--text-secondary)" }}>{item.workOrderTitle ?? "Título não carregado"}</span>
+          <span className="despacho-cartao__texto" title={item.workOrderTitle} style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: "var(--text-secondary)" }}>{item.workOrderTitle ?? "Título não carregado"}</span>
           <DispatchStatusBadge status={item.status} />
-          <span style={{ ...footItem, flexShrink: 0, fontSize: 11.5 }}>
+          <span className="despacho-cartao__rodape-item" style={{ flexShrink: 0, fontSize: 11.5 }}>
             <Clock size={13} aria-hidden="true" />
             atualizado <strong style={{ color: "var(--text-strong)", fontVariantNumeric: "tabular-nums" }}>{formatDispatchDate(item.updatedAt ?? item.createdAt)}</strong>
           </span>
         </span>
         <StageTrack item={item} accent={accent} />
         <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 16, paddingTop: 11, borderTop: "1px solid var(--border-subtle)", fontSize: 12 }}>
-          <span style={footItem}>
+          <span className="despacho-cartao__rodape-item">
             <UserRound size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
-            <span title={item.operatorUserId} style={ellipsis}>{item.operatorUserId}</span>
+            <span title={item.operatorName} className="despacho-cartao__texto">{item.operatorName ?? "Nome indisponível"}</span>
           </span>
-          <span style={{ ...footItem, flexShrink: 0 }}>
+          <span className="despacho-cartao__rodape-item" style={{ flexShrink: 0 }}>
             <CalendarClock size={14} aria-hidden="true" />
             criado {formatDispatchDate(item.createdAt)}
           </span>

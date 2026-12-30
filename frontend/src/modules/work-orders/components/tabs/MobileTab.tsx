@@ -201,7 +201,7 @@ export function MobileTimeline({ dispatch }: { dispatch: DispatchListItem }) {
           return (
             <li key={stage.label} style={{ display: "flex", gap: 12, alignItems: "flex-start", paddingBottom: index === stages.length - 1 && !terminal ? 0 : 16, position: "relative" }}>
               {index < stages.length - 1 || terminal ? (
-                <span aria-hidden style={{ position: "absolute", left: 8, top: 20, bottom: 0, width: 2, background: "var(--tela-fio)" }} />
+                <span aria-hidden style={{ position: "absolute", left: 8, top: 20, bottom: 0, width: 2, background: "var(--tela-trilho)" }} />
               ) : null}
               <span aria-hidden style={{ marginTop: 1, color: done ? "var(--tela-ok-medio)" : "var(--tela-fio-forte)", zIndex: 1, background: "var(--surface-panel)" }}>
                 {done ? <CheckCircle2 size={17} /> : <Circle size={17} />}

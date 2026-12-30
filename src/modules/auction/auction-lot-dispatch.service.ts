@@ -46,6 +46,12 @@ type SendOptions = {
   readonly now?: () => Date;
 };
 
+function assertDispatchBody(body: unknown, allowedField?: string): asserts body is Record<string, unknown> {
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => key !== allowedField)) {
+    throw new AuctionError(400, "INVALID_LOT_DISPATCH_BODY", "invalid_lot_dispatch_body", "Unexpected lot dispatch request body.");
+  }
+}
+
 // B-LEG-M06-09 (F1) — serviço de envio de lote ao leiloeiro.
 // Guarda de escopo fail-closed: evento inexistente OU fora do escopo do ator devolvem o MESMO 404
 // `event_not_found` (não vaza a existência do evento). A permissão `auction:send_lot` é
@@ -68,7 +74,8 @@ export class AuctionLotDispatchService {
     return resolveEffectiveActorAccessScope(this.accessScopes, actor);
   }
 
-  async create(actor: DispatchActor, eventId: string, body: Record<string, unknown>): Promise<{ id: string }> {
+  async create(actor: DispatchActor, eventId: string, body: unknown): Promise<{ id: string }> {
+    assertDispatchBody(body, "auctioneer_id");
     const id = parseRequiredUuid(eventId, "eventId");
     const auctioneerId = parseRequiredUuid(body.auctioneer_id, "auctioneer_id");
 
@@ -127,11 +134,12 @@ export class AuctionLotDispatchService {
     return this.repository.listDispatches(actor.tenantId, id, scope, now);
   }
 
-  async send(actor: DispatchActor, eventId: string, dispatchId: string, body: Record<string, unknown> = {}, resend = false): Promise<{
+  async send(actor: DispatchActor, eventId: string, dispatchId: string, body: unknown = {}, resend = false): Promise<{
     readonly attemptId: string;
     readonly attemptNo: number;
     readonly mail: LotMail;
   }> {
+    assertDispatchBody(body);
     if (!this.sendOptions.providerAvailable) {
       throw new AuctionError(503, "LOT_MAIL_PROVIDER_UNAVAILABLE", "lot_mail_provider_unavailable", "Lot mail provider is unavailable.");
     }
@@ -164,7 +172,6 @@ export class AuctionLotDispatchService {
       subject,
       text: `O lote está disponível por 7 dias.\nDownload: ${prefix}/portal/v1/auctioneer/links/${download.envelope}\nConfirmação: ${prefix}/portal/v1/auctioneer/links/${confirm.envelope}`,
     });
-    void body;
     const attempt = await this.repository.createSendAttempt({
       tenantId: actor.tenantId, dispatchId: dispatch.id, actorId: actor.userId, senderEmail,
       ccEmails: mail.cc, subject,

@@ -3,10 +3,16 @@ import { useCallback, useRef, useState, type ReactNode } from "react";
 
 import { Alert, Button } from "../../../components/ui";
 import { approveOperationalApproval, rejectOperationalApproval } from "../approval.service";
-import type { ApprovalApiContext, OperationalApproval } from "../approval.types";
+import type { ApprovalApiContext, OperationalApproval, OperationalApprovalStatus } from "../approval.types";
 
 // Decisão de uma aprovação, igual na fila e no detalhe. A trava é por aprovação e síncrona (ref): o segundo clique do
 // clique duplo chega antes de o botão desabilitar. Depois de aplicada, a decisão nunca é reenviada; se falhar, solta.
+export const APPROVAL_STATUS_PILL: Record<OperationalApprovalStatus, { label: string; bg: string; fg: string }> = {
+  pending_approval: { label: "Aguardando decisão", bg: "var(--ps-aviso-fundo)", fg: "var(--ps-aviso)" },
+  approved: { label: "Aprovada", bg: "var(--ps-ok-fundo)", fg: "var(--ps-ok)" },
+  rejected: { label: "Reprovada", bg: "var(--ps-perigo-fundo)", fg: "var(--ps-perigo)" },
+};
+
 type DecisionState = { readonly sending: boolean; readonly error: string | null };
 
 export function useApprovalDecision(context: ApprovalApiContext, onDecided: (updated: OperationalApproval) => void) {
@@ -48,6 +54,7 @@ export function ApprovalDecisionPanel({ approval, canDecide, decision, children 
   const { sending, error } = decision.stateOf(approval.id);
   const shownError = reasonMissing ? "Informe o motivo da reprovação." : error;
 
+  // Somente work_orders:approve autoriza o chamador a oferecer os dois POSTs de decisão.
   if (approval.status !== "pending_approval" || !canDecide) {
     return (
       <>

@@ -1,5 +1,4 @@
 import { CircleDollarSign, Globe, Scale, Undo2, X } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -42,9 +41,6 @@ const BLOCKS = [
   { key: "return", label: "A devolver ou contestados", hint: "não quitam o processo", icon: Undo2 },
 ] as const satisfies readonly { readonly key: Filter; readonly label: string; readonly hint: string; readonly icon: unknown }[];
 
-const muted: CSSProperties = { margin: 0, color: "var(--text-secondary)", fontSize: "var(--text-sm)", lineHeight: 1.45 };
-const columnTitle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", color: "var(--text-strong)" };
-const movementList: CSSProperties = { margin: 0, padding: 0, listStyle: "none", display: "grid", gap: "var(--space-6)", fontSize: "var(--text-sm)", color: "var(--text-primary)" };
 
 const plural = (count: number) => (count === 1 ? "1 pagamento" : `${count} pagamentos`);
 const dayOf = (iso: string | null) => (iso ? formatReceiptInstant(iso, null) : "—");
@@ -78,32 +74,32 @@ function HeldDetail({ payment, canApply, unanswered, onApply }: {
       {unanswered && canApply ? <Alert title="Envio sem resposta" tone="warning">Um pedido para aplicar este valor ficou sem resposta. Abra o envio para confirmar.</Alert> : null}
       <div className="pat-ab-detail-grid">
         <div className="pat-ab-detail-col">
-          <h3 style={columnTitle}>Pagamento</h3>
+          <h3 className="pagamento-retido__subtitulo">Pagamento</h3>
           <DetailProp label="Placa">{payment.plate ?? "Sem placa"}</DetailProp>
           <DetailProp label="Valor retido">{formatCents(payment.heldCents)}</DetailProp>
           <DetailProp label="Pago em">{payment.paidAt ? formatReceiptInstant(payment.paidAt, null, true) : "—"}</DetailProp>
           <DetailProp label="Motivo">{reasonOf(payment)}</DetailProp>
         </div>
         <div className="pat-ab-detail-col">
-          <h3 style={columnTitle}>Movimentos</h3>
-          {payment.movements.length === 0 ? <p style={muted}>Nenhum movimento registrado.</p> : (
-            <ul style={movementList}>
+          <h3 className="pagamento-retido__subtitulo">Movimentos</h3>
+          {payment.movements.length === 0 ? <p className="quitacao-nota">Nenhum movimento registrado.</p> : (
+            <ul className="pagamento-retido__movimentos">
               {payment.movements.map((movement) => (
                 <li key={movement.id}>
                   <strong>{heldMovementLabel(movement.kind)}</strong> em {dayOf(movement.occurredAt)}
                   {movement.serviceCents === null ? null : ` · ${formatCents(movement.serviceCents)}`}
                   <br />
-                  <span style={muted}>{movement.postingDate ? `Lançado no Financeiro em ${formatRefDate(movement.postingDate)}` : "Ainda não lançado no Financeiro"}</span>
+                  <span className="quitacao-nota">{movement.postingDate ? `Lançado no Financeiro em ${formatRefDate(movement.postingDate)}` : "Ainda não lançado no Financeiro"}</span>
                 </li>
               ))}
             </ul>
           )}
         </div>
         <div className="pat-ab-detail-col">
-          <h3 style={columnTitle}>O que fazer</h3>
-          <p style={muted}>{heldPaymentGuidance(payment.reason)}</p>
-          {payment.pending ? <p style={muted}>Este pagamento ainda está sendo lançado. Até terminar, o valor pode ser recusado.</p> : null}
-          {applicable && !canApply ? <p style={muted}>Seu perfil não aplica valores retidos. Peça a quem faz a quitação.</p> : null}
+          <h3 className="pagamento-retido__subtitulo">O que fazer</h3>
+          <p className="quitacao-nota">{heldPaymentGuidance(payment.reason)}</p>
+          {payment.pending ? <p className="quitacao-nota">Este pagamento ainda está sendo lançado. Até terminar, o valor pode ser recusado.</p> : null}
+          {applicable && !canApply ? <p className="quitacao-nota">Seu perfil não aplica valores retidos. Peça a quem faz a quitação.</p> : null}
         </div>
       </div>
       <div className="pat-ab-detail-actions">
@@ -148,7 +144,7 @@ export function PagamentosRetidosAba() {
 
   return (
     <div className="page-stack" data-screen="pagamentos-retidos">
-      <p style={muted}>Estes pagamentos chegaram pela internet, mas não quitaram o processo sozinhos. O dinheiro está guardado até alguém decidir o que fazer.</p>
+      <p className="quitacao-nota">Estes pagamentos chegaram pela internet, mas não quitaram o processo sozinhos. O dinheiro está guardado até alguém decidir o que fazer.</p>
       {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
 
       <div className="pat-kpi-row pat-kpi-row--4" aria-busy={status === "loading" ? true : undefined}>
@@ -176,7 +172,7 @@ export function PagamentosRetidosAba() {
         </div>
       ) : null}
 
-      <Card title="Pagamentos retidos" action={ready ? <span style={muted}>{plural(filter === "all" ? total : shown.length)}</span> : undefined}>
+      <Card title="Pagamentos retidos" action={ready ? <span className="quitacao-nota">{plural(filter === "all" ? total : shown.length)}</span> : undefined}>
         {status === "loading" ? <div role="status" aria-label="Carregando os pagamentos retidos"><Skeleton lines={6} /></div> : null}
         {status === "error" ? (
           <StatePanel tone="error" embedded title="Não foi possível carregar os pagamentos" detail="Verifique a conexão e tente de novo." actions={<button type="button" className="pat-btn pat-btn--primary" onClick={() => void refresh()}>Tentar novamente</button>} />

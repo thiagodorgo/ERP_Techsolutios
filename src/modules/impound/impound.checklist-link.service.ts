@@ -1,4 +1,6 @@
 import { suggestEntryInspection } from "./impound.entry-suggestion.js";
+import { isCollectionInspection, readCollectionInstruments } from "../checklists/collection-instruments.js";
+import { ChecklistError } from "../checklists/checklist.types.js";
 import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import {
@@ -225,18 +227,34 @@ export class ImpoundChecklistLinkService {
     actor: ImpoundActorContext,
     processId: string,
     body: RawRecord,
+    { startExitOnly = false }: { readonly startExitOnly?: boolean } = {},
   ): Promise<ChecklistRun> {
     const validProcessId = parseRequiredUuid(processId, "processId");
     const role = yardRoleForPhase(typeof body.phase === "string" ? body.phase.trim() : "");
 
     await this.assertYardProcessIsReachable(actor, validProcessId);
+    if (startExitOnly) {
+      const release = this.activeReleaseFrom((await this.repository.getYardExitRecipientContext(actor.tenantId, validProcessId)) ?? {});
+      if (!release?.recipientPartyId) {
+        throw new ImpoundChecklistLinkError(
+          409, "YARD_EXIT_RECIPIENT_REQUIRED", "yard_exit_recipient_required",
+          "Informe quem retira o veículo na liberação antes de iniciar a vistoria de saída.",
+        );
+      }
+    }
+    if (startExitOnly && await this.findCurrentYardRun(actor, validProcessId, role)) {
+      throw new ImpoundChecklistLinkError(
+        409, "YARD_CHECKLIST_ALREADY_ACTIVE", "yard_checklist_already_active",
+        "Já existe uma vistoria de saída para esta custódia.",
+      );
+    }
     const { checklistId } = await this.resolveYardTemplate(actor, validProcessId, role);
     const checklists = await this.resolveChecklistService();
     const current = await this.findCurrentYardRun(actor, validProcessId, role, checklistId);
 
     let run: ChecklistRun;
     if (current) {
-      if (current.status === "in_progress") {
+      if (startExitOnly || current.status === "in_progress") {
         throw new ImpoundChecklistLinkError(
           409,
           "YARD_CHECKLIST_ALREADY_ACTIVE",
@@ -249,6 +267,13 @@ export class ImpoundChecklistLinkService {
       });
       run = reopened.run.run;
     } else {
+      const link = (runId: string) => ({
+        tenantId: actor.tenantId,
+        processId: validProcessId,
+        checklistRunId: runId,
+        linkSource: "AUTO" as const,
+        createdBy: actor.userId,
+      });
       run = await checklists.createRun(actor, {
         checklistId,
         relatedEntityType: "impound_process",
@@ -256,14 +281,13 @@ export class ImpoundChecklistLinkService {
         clientRunKey: `yard:${validProcessId}:${role}`,
         answers: [],
         role,
+        ...(startExitOnly ? {
+          afterRunInserted: async (created, _inserted, transaction) => {
+            await this.repository.createLinkInTransaction(transaction, link(created.id));
+          },
+        } : {}),
       });
-      await this.repository.createLink({
-        tenantId: actor.tenantId,
-        processId: validProcessId,
-        checklistRunId: run.id,
-        linkSource: "AUTO",
-        createdBy: actor.userId,
-      });
+      if (!startExitOnly) await this.repository.createLink(link(run.id));
     }
 
     this.repository.rememberChecklistRun?.({
@@ -438,6 +462,15 @@ export class ImpoundChecklistLinkService {
       return { kind: "conflict", reason: yardConflictReasonForStatus(current.status), runId: current.id };
     }
 
+    // A saída nasce só com a permissão dela, também pela fila do aparelho. A trava fica depois do replay e do
+    // conflito: a ação já gravada continua devolvendo o mesmo recibo.
+    if (role === "custody_exit" && !actor.permissions.includes("impound:yard_exit_checklist_execute")) {
+      throw new ImpoundChecklistLinkError(
+        403, "FORBIDDEN", "permission_required",
+        "One of these permissions is required: impound:yard_exit_checklist_execute.",
+      );
+    }
+
     // 3) Criação atômica. Se dois replays da mesma chave chegam juntos, o unique `(tenant_id,
     //    client_run_key)` arbitra: o perdedor recebe `created:false` e o upsert do vínculo não duplica.
     let inserted = false;
@@ -536,10 +569,10 @@ export class ImpoundChecklistLinkService {
     actor: ImpoundActorContext,
     processId: string,
     role: YardChecklistRole,
-    checklistId: string,
+    checklistId?: string,
   ): Promise<ChecklistRun | undefined> {
     const linked = await this.repository.listChecklistRunsForProcess(actor.tenantId, processId);
-    const root = linked.find((run) => run.role === role && run.templateId === checklistId);
+    const root = linked.find((run) => run.role === role && (checklistId === undefined || run.templateId === checklistId));
     const currentId = root?.currentRunId ?? root?.id;
     if (!currentId) return undefined;
 
@@ -562,9 +595,9 @@ export class ImpoundChecklistLinkService {
     await this.assertYardProcessIsReachable(actor, validProcessId);
 
     // A ChecklistRun referenciada precisa pertencer ao MESMO tenant (404 se não — nunca vaza existência
-    // cross-tenant).
+    // cross-tenant). A vistoria de saída vale só para o processo em que nasceu: ligada a outro, passaria por saída dele.
     const run = await this.repository.findChecklistRun(actor.tenantId, checklistRunId);
-    if (!run) {
+    if (!run || (run.role === "custody_exit" && run.relatedEntityId?.toLowerCase() !== validProcessId.toLowerCase())) {
       throw new ImpoundChecklistLinkError(404, "IMPOUND_CHECKLIST_RUN_NOT_FOUND", "checklist_run_not_found", "Checklist run was not found for this tenant.");
     }
 
@@ -582,24 +615,48 @@ export class ImpoundChecklistLinkService {
   async listChecklistRuns(actor: ImpoundActorContext, processId: string): Promise<readonly ChecklistRunSummary[]> {
     const validProcessId = parseRequiredUuid(processId, "processId");
     await this.assertYardProcessIsReachable(actor, validProcessId);
-    return this.repository.listChecklistRunsForProcess(actor.tenantId, validProcessId);
+    const runs = await this.repository.listChecklistRunsForProcess(actor.tenantId, validProcessId);
+    return Promise.all(runs.map(async (run) => {
+      if (!isCollectionInspection(run)) return run;
+      const comparison = await this.readVisibleCollection(actor, run.id);
+      return comparison ? { ...run, collectionInstruments: comparison.instruments } : run;
+    }));
+  }
+
+  private async readVisibleCollection(actor: ImpoundActorContext, runId: string) {
+    const checklists = await this.resolveChecklistService();
+    try {
+      const comparison = await checklists.getComparison(actor, runId);
+      const instruments = readCollectionInstruments(comparison.run, comparison.template?.components ?? [], comparison.answers);
+      return instruments ? { run: comparison.run, instruments } : undefined;
+    } catch (error) {
+      if (error instanceof ChecklistError && error.statusCode === 404) return undefined;
+      throw error;
+    }
   }
 
   async getEntryInspectionSuggestion(actor: ImpoundActorContext, processId: string) {
     const validProcessId = parseRequiredUuid(processId, "processId");
     await this.assertYardProcessIsReachable(actor, validProcessId);
     const linked = await this.repository.listChecklistRunsForProcess(actor.tenantId, validProcessId);
-    const root = linked.find((run) => run.role === "custody_yard");
-    const currentId = root?.currentRunId ?? root?.id;
-    if (!currentId) return null;
+    const yard = linked.find((run) => run.role === "custody_yard");
+    const yardId = yard?.currentRunId ?? yard?.id;
+    if (!yardId && !linked.some(isCollectionInspection)) return null;
     const checklists = await this.resolveChecklistService();
-    const details = await checklists.getRun(actor, currentId);
-    if (details.run.status !== "completed" && details.run.status !== "completed_with_divergence") return null;
-    const entry = await this.toComparisonRun(actor, details);
+    const currentYard = yardId ? await checklists.getRun(actor, yardId) : undefined;
+    const yardRun = isCompletedInspection(currentYard?.run.status) ? currentYard : undefined;
+    const entry = await this.toComparisonRun(actor, yardRun);
+    const fields = suggestEntryInspection(entry?.components ?? []);
+    const collection = fields.hodometro === null ? linked.find(isCollectionInspection) : undefined;
+    const reading = collection ? await this.readVisibleCollection(actor, collection.currentRunId ?? collection.id) : undefined;
+    const collectionKm = isCompletedInspection(reading?.run.status) ? reading?.instruments.odometerKm : null;
+    const origin = yardRun?.run ?? (collectionKm != null ? reading?.run : undefined);
+    if (!origin) return null;
+
     return {
-      fields: suggestEntryInspection(entry?.components ?? []),
-      completedAt: details.run.completedAt?.toISOString() ?? null,
-      completedBy: details.run.completedBy ?? null,
+      fields: collectionKm == null ? fields : { ...fields, hodometro: String(collectionKm), hodometroOrigem: "coleta" as const },
+      completedAt: origin.completedAt?.toISOString() ?? null,
+      completedBy: origin.completedBy ?? null,
     };
   }
 
@@ -676,10 +733,9 @@ export class ImpoundChecklistLinkService {
       this.toComparisonRun(actor, entryDetails),
       this.toComparisonRun(actor, exitDetails),
     ]);
-    const comparison = compareYardEntryExit({
-      ...(entry ? { entry } : {}),
-      ...(exit ? { exit } : {}),
-    });
+    const comparison = entryDetails && exitDetails && (!entry || !exit)
+      ? { state: "incompatible_models" as const, differences: [] }
+      : compareYardEntryExit({ ...(entry ? { entry } : {}), ...(exit ? { exit } : {}) });
     const hasDivergence = comparison.state === "comparable" && comparison.differences.length > 0;
     const acknowledged = (exitDetails?.acknowledgements.length ?? 0) > 0;
 
@@ -733,13 +789,14 @@ export class ImpoundChecklistLinkService {
     if (!details) return undefined;
     const checklists = await this.resolveChecklistService();
     const comparisonSource = await checklists.getComparison(actor, details.run.id);
+    if (!comparisonSource.template) return undefined;
     const answers = new Map(details.answers.map((answer) => [answer.componentId, answer.value]));
 
     return {
       runId: details.run.id,
       templateId: details.run.templateId,
       templateVersion: details.run.templateVersion,
-      components: (comparisonSource.template?.components ?? []).map((component) => ({
+      components: comparisonSource.template.components.map((component) => ({
         componentKey: component.componentKey,
         label: component.label,
         type: component.type,
@@ -747,6 +804,10 @@ export class ImpoundChecklistLinkService {
       })),
     };
   }
+}
+
+function isCompletedInspection(status: string | undefined): boolean {
+  return status === "completed" || status === "completed_with_divergence";
 }
 
 // Criado no primeiro uso: o repositório e este serviço se importam em ciclo, e a classe pode ainda não existir na carga.

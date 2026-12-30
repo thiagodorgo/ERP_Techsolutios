@@ -36,7 +36,7 @@ const MODERN = ["manager", "tenant_admin", "finance", "inventory", "support", "a
 // Só as chaves que o cenário exercita: papel e concessão são tabelas globais, lidas por outras suítes no mesmo banco. As
 // chaves de tela dos perfis do legado são as que as migrações gravaram; os papéis modernos não passam por essa conferência.
 const SCENARIO_KEYS: ReadonlySet<string> = new Set([
-  "impound:read", "impound:create", "impound:inspect", "impound:transition", "impound:receive", "charging:read", "charging:create",
+  "impound:read", "impound:create", "impound:allocate", "impound:inspect", "impound:transition", "impound:receive", "charging:read", "charging:create",
   "yard:read", "jurisdiction:read", "vehicle_types:read",
 ]);
 const LIST_SCREEN = "/patios/processos";
@@ -216,7 +216,9 @@ if (!connectionString) {
     const paths = fieldPaths(response.body).filter((field) => /amount|price|total|currency|value|daily|debt|balance|billing|(?:^|\W)valor/i.test(field));
     // `declaredVehicleValue` é o valor declarado do veículo (cadastro), não cobrança.
     assert.deepEqual(paths.filter((field) => !field.endsWith("declaredVehicleValue")), [], `${label}: nenhum campo de valor`);
-    for (const price of [REMOVAL_PRICE, DAILY_PRICE]) assert.ok(!response.text.includes(price), `${label}: ${price} não aparece`);
+    // Um instante JSON como "2026-12-30T12:08:41.870Z" pode conter o texto do preço.
+    const withoutTimestamps = response.text.replace(/"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z"/g, '""');
+    for (const price of [REMOVAL_PRICE, DAILY_PRICE]) assert.ok(!withoutTimestamps.includes(price), `${label}: ${price} não aparece`);
   }
 
   test("preparo: papel sem superusuário e sem bypass, app no modo prisma, e os cinco perfis com a chave de abrir no estado que o deploy deixa", { timeout: CASE_TIMEOUT_MS }, async () => {
@@ -398,6 +400,42 @@ if (!connectionString) {
 
     // O recebimento FINAL (RECEPTION→ACTIVE_CUSTODY) também exige impound:receive: a negação individual recusa sem gravar.
     await refused(orgA.id, 403, "recebimento final sem impound:receive", () => receive(bloqueado));
+  });
+
+  test("T-REC-F0b-db: Operador, Liberação e Supervisor escolhem e ocupam vaga pelo dossiê", { timeout: CASE_TIMEOUT_MS }, async () => {
+    const [yard, otherYard] = orgA.yards as [Yard, Yard];
+    const tenant_id = orgA.id;
+    const area = await admin.yardArea.create({ data: { tenant_id, yard_id: yard.id, kind: "BLOCK", name: "Área F0b" } });
+    for (const [index, roleKey] of FIVE.slice(0, 3).entries()) {
+      const actor = await actorOf(orgA, roleKey, [{ yardId: yard.id }]);
+      const denied = await actorOf(orgA, roleKey, [{ yardId: yard.id }], "impound:allocate");
+      const opened = await post(actor, entry(orgA, yard.id, suggestedItem(orgA)));
+      assert.equal(opened.status, 201, opened.text);
+      const processId = opened.body.data.id;
+      const route = `/impound-processes/${processId}/spot`;
+      const screen = `${LIST_SCREEN}/${processId}`;
+      const spot = await admin.yardSpot.create({ data: { tenant_id, area_id: area.id, code: `R-0${index + 1}`, vehicle_class: "CAR", covered: true } });
+      const options = (actor: Actor, yardId: string) => call(actor, "GET", `/impound-processes/spot-options?yard_id=${yardId}`, screen);
+      const assign = (actor: Actor, spotId: string) => call(actor, "POST", route, screen, { spot_id: spotId });
+      const occupancy = () => admin.yardSpot.findUniqueOrThrow({ where: { id: spot.id }, select: { status: true, current_process_id: true } });
+
+      const available = await options(actor, yard.id);
+      assert.equal(available.status, 200, available.text);
+      assert.deepEqual(available.body.data, {
+        yards: [yard],
+        spots: [{ id: spot.id, code: spot.code, vehicleClass: "CAR", covered: true }],
+      });
+      assert.equal((await options(actor, otherYard.id)).status, 404, roleKey);
+      await refused(tenant_id, 404, roleKey, () => assign(actor, randomUUID()));
+      assert.equal((await options(denied, yard.id)).status, 403, roleKey);
+      await refused(tenant_id, 403, roleKey, () => assign(denied, spot.id));
+      assert.deepEqual(await occupancy(), { status: "FREE", current_process_id: null });
+
+      const allocated = await assign(actor, spot.id);
+      assert.equal(allocated.status, 200, allocated.text);
+      assert.deepEqual(await occupancy(), { status: "OCCUPIED", current_process_id: processId });
+      assert.deepEqual((await options(actor, yard.id)).body.data.spots, []);
+    }
   });
 
   for (const roleKey of FIVE) {

@@ -209,7 +209,7 @@ export class InMemoryYardRepository implements YardRepository {
 
   private async updateYardLocked(input: UpdateYardInput): Promise<Yard | undefined> {
     const current = await this.findYardById(input.tenantId, input.yardId);
-    if (!current) return undefined;
+    if (!current || (input.expectedBranchId !== undefined && current.branchId !== input.expectedBranchId)) return undefined;
 
     assertYardAccountOnUpdate(current, input.active, input.financialAccountId);
     if (input.financialAccountId === null && current.financialAccountId && await this.hasOutstandingPayment(input.tenantId, current.id)) {

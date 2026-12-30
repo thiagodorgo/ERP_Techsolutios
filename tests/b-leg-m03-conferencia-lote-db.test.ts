@@ -205,4 +205,41 @@ if (!url) {
       (error: { statusCode?: number; reason?: string }) => error.statusCode === 422 && error.reason === "invalid_acknowledged_count",
     );
   });
+
+  test("J1-01 db: lista candidatos, mede total antes da paginação e relê após gravar", async () => {
+    const clean = { signals: [], frozenUnpaid: false, openCharge: false, items: [] };
+    const first = await seedWithEvidence(clean);
+    const second = await seedWithEvidence(clean);
+    const partial = await seedWithEvidence({ ...clean, signals: ["paid_date"] });
+    const typed = await seedWithEvidence({
+      ...clean,
+      items: [{ kind: null, description: "Reboque", quantity: "1", unitAmount: "164.00", amount: "164.00" }],
+    });
+    await admin.impoundProcess.updateMany({
+      where: { id: { in: [first, second, partial, typed] } },
+      data: { vehicle_model: "Prova F5 lote" },
+    });
+    const actor = { ...own.actor, permissions: own.actor.permissions.filter((key) => key !== "charging:create") };
+    const query = { q: "Prova F5 lote", batch_only: "1", limit: "1" };
+    const preview = await service.queue(actor, { ...query, batch_only: undefined, batch_preview: "1" });
+    assert.equal(preview.meta.total, 4);
+    assert.equal(preview.meta.batchCount, 2);
+    const page = await service.queue(actor, query);
+    assert.equal(page.meta.total, 2);
+    assert.equal(page.data.length, 1);
+    const candidate = page.meta.batchCandidates?.[0];
+    assert.ok(candidate && [first, second].includes(candidate.processId));
+    assert.deepEqual(candidate, {
+      processId: page.data[0]!.processId, evidenceHash: HASH, verdict: "nothing_billed", billedThrough: null,
+    });
+    const result = await service.batch(actor, {
+      items: [{ process_id: candidate.processId, evidence_hash: candidate.evidenceHash }], acknowledged_count: 1,
+    });
+    assert.equal(result.acceptedCount, 1);
+    const remaining = await service.queue(actor, query);
+    assert.equal(remaining.meta.batchCount, 1);
+    assert.equal(remaining.meta.total, 1);
+    assert.equal(remaining.data[0]!.processId, candidate.processId === first ? second : first);
+  });
+
 }

@@ -7,6 +7,7 @@ import React from "react";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { getAccountStatement, getWholeStatement } from "../src/modules/finance/accounts/account-statement.service";
 import { AccountCard } from "../src/modules/finance/accounts/components/AccountCard";
 import type { FinancialAccount } from "../src/modules/finance/accounts/financial-accounts.types";
 import { EntryDetail } from "../src/modules/finance/entries/components/EntryDetail";
@@ -234,7 +235,7 @@ test("R-E3-3: a linha de indicadores da opção A usa a classe da biblioteca, se
     const html = renderToStaticMarkup(<FinanceiroViewA {...viewModel(loading)} />);
     const rows = [...html.matchAll(/<div[^>]*class="pat-kpi-row[^"]*"[^>]*>/g)].map((m) => m[0]);
     assert.equal(rows.length, 1, `uma linha de indicadores (loading=${loading})`);
-    assert.match(rows[0], /class="pat-kpi-row pat-kpi-row--6"/, `classe da variante de 6 (loading=${loading})`);
+    assert.match(rows[0], /class="pat-kpi-row pat-kpi-row--6 financeiro-kpis"/, `classe da variante de 6 (loading=${loading})`);
     assert.doesNotMatch(rows[0], /grid-template-columns/, `sem gridTemplateColumns inline (loading=${loading})`);
   }
   assert.ok(renderToStaticMarkup(<FinanceiroViewA {...viewModel(false)} />).includes(`class="pat-kpi__value">${formatBRL(126958.65)}<`), "o saldo chega ao .pat-kpi__value");
@@ -243,7 +244,7 @@ test("R-E3-3: a linha de indicadores da opção A usa a classe da biblioteca, se
 test("R-E3-4: VALOR e SALDO EM ABERTO da lista de títulos levam dense-col-right e dense-col-tabular no th e no td", () => {
   const html = renderToStaticMarkup(<FinanceiroViewA {...viewModel(false)} />);
   assert.match(html, /<table class="pat-ab-table">/, "a lista é o skin .pat-ab-table");
-  for (const header of ["VALOR", "SALDO EM ABERTO"]) {
+  for (const header of ["Valor", "Saldo em aberto"]) {
     assert.match(html, new RegExp(`<th scope="col" class="dense-col-right dense-col-tabular">${header}</th>`), `th ${header}`);
   }
   const cells = [...html.matchAll(/<td([^>]*)>([\s\S]*?)<\/td>/g)];
@@ -263,4 +264,33 @@ test("R-E3-4: o skin .pat-ab-table alinha à direita e tabula as colunas de dinh
     assert.ok(cssBodies(selector).some((body) => /font-variant-numeric:\s*tabular-nums/.test(body)), `${selector} { font-variant-numeric: tabular-nums }`);
   }
   assert.ok(cssBodies(".pat-ab-table th.dense-col-right .dense-sort-btn").some((body) => /justify-content:\s*flex-end/.test(body)), "botão de ordenação à direita");
+});
+
+test("P-EXTRATO-RETRATO: navegação envia a versão recebida e impressão pede um recorte novo", async () => {
+  const calls: URL[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    calls.push(new URL(String(input), "http://localhost"));
+    return Response.json({
+      data: {
+        snapshot: "versao-do-extrato",
+        consolidated: false,
+        account: { id: "conta", name: "Conta" },
+        items: [],
+        total: 0,
+      },
+    });
+  };
+  try {
+    const first = await getAccountStatement({}, "conta", {}, { limit: 20, offset: 0 });
+    await getAccountStatement({}, "conta", {}, { limit: 20, offset: 20, snapshot: first.snapshot });
+    await getWholeStatement({}, "conta", {});
+    assert.equal(calls[0]?.searchParams.has("snapshot"), false);
+    assert.equal(calls[1]?.searchParams.get("snapshot"), "versao-do-extrato");
+    assert.equal(calls[1]?.searchParams.get("offset"), "20");
+    assert.equal(calls[2]?.searchParams.get("print"), "true");
+    assert.equal(calls[2]?.searchParams.has("snapshot"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
