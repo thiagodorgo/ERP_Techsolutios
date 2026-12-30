@@ -1,6 +1,7 @@
 import type { DenseColumn } from "../../../components/dense-list";
 import { DenseTable } from "../../../components/dense-list";
 import { StatePanel } from "../../../components/patterns";
+import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 import { getNotificationCategory, NOTIFICATION_CATEGORY_LABELS } from "../notification.adapter";
 import { formatNotifyAt } from "../scheduled-notification.adapter";
 import type { NotificationItem } from "../notification.types";
@@ -47,6 +48,8 @@ export function NotificationList({
   onToggle?: (notification: NotificationItem) => void;
   emptyDetail?: string;
 }) {
+  const compact = useNarrowScreen("(max-width: 1024px)");
+
   if (notifications.length === 0) {
     return (
       <StatePanel tone="empty" embedded title="Nenhuma notificação encontrada"
@@ -59,7 +62,7 @@ export function NotificationList({
     <DenseTable
       rows={notifications}
       keyForRow={(item) => item.id}
-      columns={COLUMNS}
+      columns={compact ? COLUMNS.filter(({ key }) => key !== "category") : COLUMNS}
       cellTitle={(item, key) => (key === "title" ? `${item.title} — ${item.message}` : key === "createdAt" ? formatNotifyAt(item.createdAt) : undefined)}
       sort={null}
       onSort={NOOP_SORT}

@@ -311,19 +311,15 @@ function ApprovalPanel({
         ) : null}
         {loadState === "ready" && approval ? (
           <div className="pat-ab-detail-content">
-            <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
-              <div className="pat-ab-detail-col">
-                <DetailProp label="Tipo">{entityTypeLabel(approval.entityType)}</DetailProp>
-                {approval.recordNumber ? <DetailProp label="Número do registro">{approval.recordNumber}</DetailProp> : null}
-                <DetailProp label="Pendência">{approval.pendingReason}</DetailProp>
-                {approval.reason ? <DetailProp label="Motivo">{approval.reason}</DetailProp> : null}
-              </div>
-              <div className="pat-ab-detail-col">
-                {approval.requestedByName ? <DetailProp label="Solicitado por">{approval.requestedByName}</DetailProp> : null}
-                <DetailProp label="Solicitado em">{fmtDate(approval.requestedAt)}</DetailProp>
-                {approval.decidedByName ? <DetailProp label="Decidido por">{approval.decidedByName}</DetailProp> : null}
-                {approval.decidedAt ? <DetailProp label="Decidido em">{fmtDate(approval.decidedAt)}</DetailProp> : null}
-              </div>
+            <div className="pat-ab-detail-col">
+              <DetailProp label="Tipo">{entityTypeLabel(approval.entityType)}</DetailProp>
+              {approval.recordNumber ? <DetailProp label="Número do registro">{approval.recordNumber}</DetailProp> : null}
+              <DetailProp label="Pendência">{approval.pendingReason}</DetailProp>
+              {approval.reason ? <DetailProp label="Motivo">{approval.reason}</DetailProp> : null}
+              {approval.requestedByName ? <DetailProp label="Solicitado por">{approval.requestedByName}</DetailProp> : null}
+              <DetailProp label="Solicitado em">{fmtDate(approval.requestedAt)}</DetailProp>
+              {approval.decidedByName ? <DetailProp label="Decidido por">{approval.decidedByName}</DetailProp> : null}
+              {approval.decidedAt ? <DetailProp label="Decidido em">{fmtDate(approval.decidedAt)}</DetailProp> : null}
             </div>
             <ApprovalDecisionPanel approval={approval} canDecide={canDecide} decision={decision} />
           </div>

@@ -1,6 +1,7 @@
 import { Archive, Check, ExternalLink } from "lucide-react";
 
 import { DetailProp } from "../../../components/patterns";
+import { getNotificationCategory, NOTIFICATION_CATEGORY_LABELS } from "../notification.adapter";
 import type { NotificationItem } from "../notification.types";
 import { NotificationSeverityBadge } from "./NotificationSeverityBadge";
 import { NotificationStatusBadge } from "./NotificationStatusBadge";
@@ -25,6 +26,7 @@ export function NotificationCard({
         <DetailProp label="Quando">{new Date(notification.createdAt).toLocaleString("pt-BR")}</DetailProp>
         <DetailProp label="Mensagem">{notification.message || "—"}</DetailProp>
         <DetailProp label="Origem">{notification.sourceType ? sourceLabel(notification.sourceType) : "—"}</DetailProp>
+        <DetailProp label="Categoria">{NOTIFICATION_CATEGORY_LABELS[getNotificationCategory(notification.type, notification.sourceType)]}</DetailProp>
         <DetailProp label="Severidade"><NotificationSeverityBadge severity={notification.severity} /></DetailProp>
         <DetailProp label="Situação"><NotificationStatusBadge status={notification.status} /></DetailProp>
       </div>

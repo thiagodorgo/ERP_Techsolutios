@@ -425,7 +425,7 @@ export function NotificationsPage() {
         </Alert>
       ) : null}
 
-      <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
         {cards.map((card) => {
           const pressed = card.filter === null ? cardFilter === null && activeCategory === "all" : cardFilter === card.filter;
           const marked = pressed && card.filter !== null;
