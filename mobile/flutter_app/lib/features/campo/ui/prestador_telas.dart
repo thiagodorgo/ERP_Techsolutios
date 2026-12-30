@@ -1204,9 +1204,8 @@ class _CampoDetalhe extends StatelessWidget {
           valor,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: t.bodyMedium?.copyWith(
+          style: (mono ? t.bodySmall : t.bodyMedium)?.copyWith(
             fontFamily: mono ? 'monospace' : null,
-            fontSize: mono ? PsLetra.legenda : PsLetra.rotulo,
             fontWeight: mono ? FontWeight.w500 : FontWeight.w700,
             color: context.psCores.texto,
           ),
