@@ -119,6 +119,7 @@ export function toPrintRecordDto(record: ProcessDocumentPrint) {
     withPersonalData: record.withPersonalData,
     printedBy: record.printedBy,
     printedAt: record.printedAt.toISOString(),
+    ...(record.term ? { term: record.term } : {}),
   };
 }
 

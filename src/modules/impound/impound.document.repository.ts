@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import type { ProcessDocumentPrint } from "../parties/process-document.types.js";
+import { isExitDocumentType } from "../parties/process-document.validators.js";
 import type { ChecklistRepository, RepositoryRunDetails } from "../checklists/checklist.repository.js";
 import { parseChecklistSignatureAnswer } from "../checklists/checklist.signature.js";
 import { evaluateYardExitProof, latestAcknowledgementOf, proofInputFromRunDetails, type YardExitProofRelease } from "../checklists/yard-exit-proof.js";
@@ -436,6 +438,31 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     this.dataAccessLogs.push(...logs);
     this.actAuditLogs.push(...actLogs);
     return result;
+  }
+
+  listExitTermPrints(tenantId: string, processId: string): readonly ProcessDocumentPrint[] {
+    const versions = new Map(this.rows
+      .filter((row) => row.tenantId === tenantId && row.processId === processId)
+      .map((row) => [row.id, row]));
+    return this.prints.flatMap((print) => {
+      const { documentType } = print;
+      if (print.tenantId !== tenantId || print.processId !== processId || !isExitDocumentType(documentType)) return [];
+      const version = versions.get(print.versionedDocumentId);
+      if (!version || version.documentType !== documentType) return [];
+      return [{
+        id: print.id,
+        tenantId,
+        processId,
+        documentType,
+        partyId: print.partyId,
+        partyRole: null,
+        partyRoleId: null,
+        withPersonalData: print.withPersonalData,
+        printedBy: print.printedBy,
+        printedAt: print.printedAt,
+        term: { documentId: version.documentId, version: version.version },
+      }];
+    });
   }
 
   countDocumentVersionsForTests(): number {

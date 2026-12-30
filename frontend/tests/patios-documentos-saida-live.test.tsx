@@ -1099,3 +1099,49 @@ test("D-HISTORICO-POR-PROCESSO só abre o histórico do novo processo após nova
     await view.unmount();
   }
 });
+
+test("T-12D-HIST-01 a impressão antiga abre a versão vinculada, mesmo com outra vigente", async () => {
+  seed(["impound:read", "release:process"]);
+  decodeGate = null;
+  const first = issuedDocument("DRIVER_TERM", "doc-historico", "ANT1G00", "2026-12-10T15:00:00.000Z");
+  const latest = { ...issuedDocument("DRIVER_TERM", first.documentId, "NOV2A00", "2026-12-20T15:00:00.000Z"), version: 2 };
+  const linked = { ...ITEMS[1], term: { documentId: first.documentId, version: 1 } };
+  installFetch({ document: [200], print: [201], list: [200], listItems: [linked], issued: [latest, first] });
+  const view = await mount(panelView());
+  try {
+    await openPanel(view);
+    const [row] = all(view.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row");
+    assert.match(text(row), /Termo do condutor.*Versão 1/);
+    await press(row, "abrir registro de impressão");
+    await press(buttonByText(view.container, "Imprimir de novo"), "reimprimir");
+    await press(byAria(view.container, "Imprimir termo do condutor"), "confirmar impressão");
+    assert.deepEqual(issueBodies, [{ documentId: first.documentId, version: 1 }]);
+    assert.match(printedSheets[0], /ANT1G00/);
+  } finally {
+    await view.unmount();
+  }
+});
+
+const transportPrintAccessCases = [
+  { name: "T-12D-HIST-04 sem a chave de termos", screen: [], withPersonalData: false },
+  { name: "T-12D-HIST-05 sem acesso aos dados pessoais guardados na via", screen: ["screen:patios:termos:imprimir"], withPersonalData: true },
+];
+for (const item of transportPrintAccessCases) {
+  test(item.name + " oculta a reimpressão da autorização vinculada", async () => {
+    seed(["impound:read", "release:process", ...item.screen]);
+    const linked = {
+      ...ITEMS[0], withPersonalData: item.withPersonalData, term: { documentId: "transporte-autorizado", version: 2 },
+    };
+    installFetch({ document: [200], print: [201], list: [200], listItems: [linked] });
+    const view = await mount(panelView());
+    try {
+      await openPanel(view);
+      const [row] = all(view.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row");
+      await press(row, "abrir via de transporte vinculada");
+      assert.equal(buttonByText(view.container, "Imprimir de novo"), undefined);
+      assert.equal(timeline.some((entry) => entry.startsWith("GET " + DOCUMENTS)), false);
+    } finally {
+      await view.unmount();
+    }
+  });
+}

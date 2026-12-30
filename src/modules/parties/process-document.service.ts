@@ -413,8 +413,12 @@ function transporterNotAuthorized(): PartyError {
 }
 
 // ── runtime (env-gate memory×prisma), espelha process-party.service.ts ──
-const memoryPrintRepository = new InMemoryProcessDocumentPrintRepository((access) =>
-  getMemoryPartyRepositoryForTests().logAccess(access),
+const memoryPrintRepository = new InMemoryProcessDocumentPrintRepository(
+  (access) => getMemoryPartyRepositoryForTests().logAccess(access),
+  async (tenantId, processId) => {
+    const { getMemoryImpoundDocumentRepositoryForTests } = await import("../impound/impound.document.service.js");
+    return getMemoryImpoundDocumentRepositoryForTests().listExitTermPrints(tenantId, processId);
+  },
 );
 let defaultPromise: Promise<ProcessDocumentService> | undefined;
 

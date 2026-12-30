@@ -662,3 +662,41 @@ test("T-12B-05/08/10: rota de transporte valida fonte e ato e grava a versão qu
     await cleanup(f.tenantId);
   }
 });
+
+test("T-12D-HIST-02: histórico de impressões preserva o vínculo da via com a versão impressa", async () => {
+  const { RlsPrismaProcessDocumentPrintRepository } = await import("../src/modules/parties/process-document-prisma.repository.js");
+  const { toPrintListDto } = await import("../src/modules/parties/process-document.dto.js");
+  const f = await fixture();
+  try {
+    const documentId = randomUUID();
+    const document = {
+      tenant_id: f.tenantId, process_id: f.processId, document_type: "DRIVER_TERM",
+      document_id: documentId, title: "Termo do condutor", payload: {}, issued_by: f.actor.userId,
+    };
+    const older = await prisma.impoundProcessDocument.create({ data: { ...document, version: 1, issued_at: new Date("2026-12-21T13:00:00Z") } });
+    const newer = await prisma.impoundProcessDocument.create({
+      data: { ...document, version: 2, reason: "Correção sintética", issued_at: new Date("2026-12-21T16:00:00Z") },
+    });
+    const printBase = { tenant_id: f.tenantId, process_id: f.processId, printed_by: f.actor.userId };
+    const legacy = await prisma.processDocumentPrint.create({ data: {
+      ...printBase, document_type: "TRANSPORT_AUTHORIZATION", printed_at: new Date("2026-12-21T14:00:00Z"),
+    } });
+    const print = await prisma.processDocumentPrint.create({ data: {
+      ...printBase, document_type: document.document_type, versioned_document_id: older.id,
+      printed_at: new Date("2026-12-21T15:00:00Z"),
+    } });
+    const list = new RlsPrismaProcessDocumentPrintRepository(runtime.client);
+    const context = { tenantId: f.tenantId, processId: f.processId, limit: 1 };
+    const page = await list.listByProcess(context);
+    const [record] = toPrintListDto(page, 1).data;
+    assert.equal(record?.id, print.id);
+    assert.deepEqual(record?.term, { documentId, version: 1 });
+    assert.notEqual(record?.term?.version, newer.version);
+    assert.ok(page.nextBefore);
+    const next = toPrintListDto(await list.listByProcess({ ...context, before: page.nextBefore }), 1).data[0];
+    assert.equal(next?.id, legacy.id);
+    assert.equal(next?.term, undefined);
+  } finally {
+    await cleanup(f.tenantId);
+  }
+});

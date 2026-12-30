@@ -1,7 +1,7 @@
 import { FileText, Printer, RefreshCw } from "lucide-react";
 import { useState } from "react";
 
-import { DenseExpandableRow } from "../../../../components/dense-list/DenseExpandableRow";
+import { DenseTable } from "../../../../components/dense-list/DenseTable";
 import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -42,10 +42,19 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
   const [showTerms, setShowTerms] = useState(false);
   const terms = useTermHistory(context, processId, open && showTerms);
   const [openTermId, setOpenTermId] = useState<string | null>(null);
-  const [selectedTerm, setSelectedTerm] = useState<TermHistoryItem | null>(null);
+  const [selectedTerm, setSelectedTerm] = useState<Pick<TermHistoryItem, "documentId" | "version"> | null>(null);
   const [termLimit, setTermLimit] = useState(20);
 
   const toggleRow = (id: string) => setOpenPrintId((current) => (current === id ? null : id));
+  const openPrint = (type: ExitDocumentType, term: Pick<TermHistoryItem, "documentId" | "version"> | null = null) => {
+    setSelectedTerm(term);
+    setPrinting(type);
+  };
+  const canReprint = (record: ExitDocumentPrintRecord) => {
+    if (!canIssue) return false;
+    if (!record.term || record.documentType !== "TRANSPORT_AUTHORIZATION") return true;
+    return canVersionTransport && (!record.withPersonalData || permissions.includes("parties:read_personal"));
+  };
   const printedByLabel = (record: ExitDocumentPrintRecord) => (currentUserId && record.printedBy === currentUserId ? "Você" : "Outro usuário");
 
   return (
@@ -64,7 +73,7 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
           {canIssue ? (
             <div className="work-orders-actions" data-acoes="documentos-de-saida">
               {EXIT_DOCUMENT_TYPES.filter((type) => exitDocumentOffered(type, processStatus)).map((type) => (
-                <Button key={type} type="button" variant="secondary" size="sm" onClick={() => { setSelectedTerm(null); setPrinting(type); }} aria-label={`Emitir ${EXIT_DOCUMENT_LABELS[type].toLowerCase()}`}>
+                <Button key={type} type="button" variant="secondary" size="sm" onClick={() => openPrint(type)} aria-label={`Emitir ${EXIT_DOCUMENT_LABELS[type].toLowerCase()}`}>
                   <Printer size={14} aria-hidden /> {EXIT_DOCUMENT_LABELS[type]}
                 </Button>
               ))}
@@ -77,67 +86,55 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
             </Button>
             {!showTerms ? null : (
               <>
-            {terms.load.status === "loading" || terms.load.status === "idle" ? <p className="exit-documents-hint" role="status">Carregando os termos emitidos…</p> : null}
-            {terms.load.status === "forbidden" ? <p className="exit-documents-hint" role="note">Acesso não permitido: o seu perfil não consulta os termos deste processo.</p> : null}
-            {terms.load.status === "error" ? (
-              <p className="exit-documents-hint" role="alert">
-                Não foi possível carregar os termos emitidos.{" "}
-                <button type="button" className="pat-link" onClick={terms.reload}>Tentar de novo</button>
-              </p>
-            ) : null}
-            {terms.load.status === "ready" && terms.load.items.length === 0 ? <p className="exit-documents-hint">Nenhum termo emitido.</p> : null}
-            {terms.load.status === "ready" && terms.load.items.length > 0 ? (
-              <table className="pat-ab-table" data-lista="termos">
-                <colgroup>
-                  <col />
-                  <col style={{ width: 90 }} />
-                  <col style={{ width: 160 }} />
-                  <col style={{ width: 40 }} />
-                </colgroup>
-                <thead>
-                  <tr>
-                    <th scope="col">Termo</th>
-                    <th scope="col">Versão</th>
-                    <th scope="col">Emitido em</th>
-                    <th scope="col" aria-label="Abrir detalhe" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {terms.load.items.slice(0, termLimit).map((term) => (
-                    <DenseExpandableRow
-                      key={exitDocumentIssueKey(term)}
-                      rowKey={exitDocumentIssueKey(term)}
-                      expanded={openTermId === exitDocumentIssueKey(term)}
-                      colSpan={4}
-                      onToggle={() => {
-                        const key = exitDocumentIssueKey(term);
-                        setOpenTermId((current) => current === key ? null : key);
-                      }}
-                      cells={[
-                        { key: "termo", content: EXIT_DOCUMENT_LABELS[term.documentType], title: EXIT_DOCUMENT_LABELS[term.documentType] },
-                        { key: "versao", content: term.version ?? "—", className: "dense-col-tabular" },
-                        { key: "data", content: formatDateTime(term.issuedAt), className: "dense-col-tabular" },
-                      ]}
-                      detail={
-                        <div className="exit-documents-detail">
-                          <p className="exit-documents-hint">A reimpressão repete os dados guardados nesta emissão.</p>
-                          {canIssue && (term.documentType !== "TRANSPORT_AUTHORIZATION" || canVersionTransport) ? (
-                            <Button type="button" variant="secondary" size="sm" onClick={() => { setSelectedTerm(term); setPrinting(term.documentType); }}>
+                {terms.load.status === "loading" || terms.load.status === "idle" ? <p className="exit-documents-hint" role="status">Carregando os termos emitidos…</p> : null}
+                {terms.load.status === "forbidden" ? <p className="exit-documents-hint" role="note">Acesso não permitido: o seu perfil não consulta os termos deste processo.</p> : null}
+                {terms.load.status === "error" ? (
+                  <p className="exit-documents-hint" role="alert">
+                    Não foi possível carregar os termos emitidos.{" "}
+                    <button type="button" className="pat-link" onClick={terms.reload}>Tentar de novo</button>
+                  </p>
+                ) : null}
+                {terms.load.status === "ready" && terms.load.items.length === 0 ? <p className="exit-documents-hint">Nenhum termo emitido.</p> : null}
+                {terms.load.status === "ready" && terms.load.items.length > 0 ? (
+                  <DenseTable<TermHistoryItem>
+                    rows={terms.load.items.slice(0, termLimit)}
+                    columns={[
+                      { key: "termo", header: "Termo", render: (term) => EXIT_DOCUMENT_LABELS[term.documentType] },
+                      { key: "versao", header: "Versão", width: 78, render: (term) => term.version ?? "—", tabular: true },
+                      { key: "data", header: "Emitido em", width: 158, render: (term) => formatDateTime(term.issuedAt), tabular: true },
+                    ]}
+                    keyForRow={exitDocumentIssueKey}
+                    sort={null}
+                    onSort={() => undefined}
+                    expandedKey={openTermId}
+                    onRowClick={(term) => {
+                      const key = exitDocumentIssueKey(term);
+                      setOpenTermId((current) => current === key ? null : key);
+                    }}
+                    cellTitle={(term, column) => column === "termo" ? EXIT_DOCUMENT_LABELS[term.documentType] : undefined}
+                    renderDetail={(term) => (
+                      <div className="exit-documents-detail">
+                        <dl className="exit-documents-props">
+                          <div><dt>Termo</dt><dd>{EXIT_DOCUMENT_LABELS[term.documentType]}</dd></div>
+                          <div><dt>Versão</dt><dd>{term.version ?? "—"}</dd></div>
+                          <div><dt>Emitido em</dt><dd>{formatDateTime(term.issuedAt)}</dd></div>
+                        </dl>
+                        {canIssue && (term.documentType !== "TRANSPORT_AUTHORIZATION" || canVersionTransport) ? (
+                          <div style={{ justifySelf: "end" }}>
+                            <Button type="button" variant="secondary" size="sm" onClick={() => openPrint(term.documentType, term)}>
                               <Printer size={14} aria-hidden /> Reimprimir
                             </Button>
-                          ) : null}
-                        </div>
-                      }
-                    />
-                  ))}
-                </tbody>
-              </table>
-            ) : null}
-            {terms.load.status === "ready" && terms.load.items.length > termLimit ? (
-              <Button type="button" variant="ghost" size="sm" onClick={() => setTermLimit((limit) => limit + 20)}>
-                Mostrar mais termos
-              </Button>
-            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
+                  />
+                ) : null}
+                {terms.load.status === "ready" && terms.load.items.length > termLimit ? (
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setTermLimit((limit) => limit + 20)}>
+                    Mostrar mais termos
+                  </Button>
+                ) : null}
               </>
             )}
           </section>
@@ -161,68 +158,59 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
             </Alert>
           ) : null}
           {load.status === "ready" && load.items.length === 0 ? (
-            <EmptyState title="Nenhuma impressão registrada" detail="Cada documento de saída impresso fica registrado aqui, com a data e quem imprimiu." />
+            <EmptyState title="Nenhuma impressão registrada" detail="As vias impressas aparecem aqui com a versão do termo, a data e quem imprimiu." />
           ) : null}
           {load.status === "ready" && load.items.length > 0 ? (
-            <table className="pat-ab-table" data-lista="impressoes">
-              <colgroup>
-                <col />
-                <col style={{ width: 160 }} />
-                <col style={{ width: 140 }} />
-                <col style={{ width: 40 }} />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th scope="col">Documento</th>
-                  <th scope="col">Impresso em</th>
-                  <th scope="col">Por</th>
-                  <th scope="col" aria-label="Abrir detalhe" />
-                </tr>
-              </thead>
-              <tbody>
-                {load.items.map((record) => (
-                  <DenseExpandableRow
-                    key={record.id}
-                    rowKey={record.id}
-                    expanded={openPrintId === record.id}
-                    colSpan={4}
-                    onToggle={() => toggleRow(record.id)}
-                    cells={[
-                      { key: "documento", content: record.documentTypeLabel, title: record.documentTypeLabel },
-                      { key: "data", content: formatDateTime(record.printedAt), className: "dense-col-tabular" },
-                      { key: "por", content: printedByLabel(record) },
-                    ]}
-                    detail={
-                      <div className="exit-documents-detail">
-                        <dl className="exit-documents-props">
-                          <div>
-                            <dt>Documento</dt>
-                            <dd>{record.documentTypeLabel}</dd>
-                          </div>
-                          <div>
-                            <dt>Impresso em</dt>
-                            <dd>{formatDateTime(record.printedAt)}</dd>
-                          </div>
-                          <div>
-                            <dt>Registrado por</dt>
-                            <dd>{printedByLabel(record)}</dd>
-                          </div>
-                          <div>
-                            <dt>Dados pessoais no papel</dt>
-                            <dd>{record.withPersonalData ? "Sim" : "Não — os campos de pessoa saem em branco"}</dd>
-                          </div>
-                        </dl>
-                        {canIssue ? (
-                          <Button type="button" variant="secondary" size="sm" onClick={() => { setSelectedTerm(null); setPrinting(record.documentType); }}>
-                            <Printer size={14} aria-hidden /> Imprimir de novo
-                          </Button>
-                        ) : null}
+            <section aria-label="Histórico de impressões">
+              <DenseTable<ExitDocumentPrintRecord>
+                rows={load.items}
+                columns={[
+                  { key: "documento", header: "Documento", render: (record) => record.documentTypeLabel },
+                  { key: "versao", header: "Versão", width: 76, tabular: true, render: (record) => record.term ? `Versão ${record.term.version}` : "—" },
+                  { key: "data", header: "Impresso em", width: 158, tabular: true, render: (record) => formatDateTime(record.printedAt) },
+                  { key: "por", header: "Por", width: 118, render: printedByLabel },
+                ]}
+                keyForRow={(record) => record.id}
+                sort={null}
+                onSort={() => undefined}
+                expandedKey={openPrintId}
+                onRowClick={(record) => toggleRow(record.id)}
+                cellTitle={(record, column) => column === "documento" ? record.documentTypeLabel : undefined}
+                renderDetail={(record) => (
+                  <div className="exit-documents-detail">
+                    <dl className="exit-documents-props">
+                      <div>
+                        <dt>Documento</dt>
+                        <dd>{record.documentTypeLabel}</dd>
                       </div>
-                    }
-                  />
-                ))}
-              </tbody>
-            </table>
+                      <div>
+                        <dt>Versão do termo</dt>
+                        <dd>{record.term?.version ?? "Sem vínculo registrado"}</dd>
+                      </div>
+                      <div>
+                        <dt>Impresso em</dt>
+                        <dd>{formatDateTime(record.printedAt)}</dd>
+                      </div>
+                      <div>
+                        <dt>Registrado por</dt>
+                        <dd>{printedByLabel(record)}</dd>
+                      </div>
+                      <div>
+                        <dt>Dados pessoais no papel</dt>
+                        <dd>{record.withPersonalData ? "Sim" : "Não — os campos de pessoa saem em branco"}</dd>
+                      </div>
+                    </dl>
+                    {canReprint(record) ? (
+                      <div style={{ justifySelf: "end" }}>
+                        <Button type="button" variant="secondary" size="sm" onClick={() => openPrint(record.documentType, record.term)}>
+                          <Printer size={14} aria-hidden /> Imprimir de novo
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                )}
+              />
+            </section>
           ) : null}
         </div>
       )}

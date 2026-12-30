@@ -109,6 +109,11 @@ function adaptRecord(value: unknown): ExitDocumentPrintRecord | null {
   const row = readRecord(value);
   const documentType = readType(row?.documentType);
   if (!row || !documentType || typeof row.id !== "string" || !row.id) return null;
+  const term = readRecord(row.term);
+  const documentId = term?.documentId;
+  const version = term?.version;
+  if (row.term !== undefined && (typeof documentId !== "string" || !documentId ||
+      typeof version !== "number" || !Number.isInteger(version) || version < 1)) return null;
   return {
     id: row.id,
     processId: text(row, "processId"),
@@ -117,6 +122,7 @@ function adaptRecord(value: unknown): ExitDocumentPrintRecord | null {
     withPersonalData: row.withPersonalData === true,
     printedBy: text(row, "printedBy"),
     printedAt: text(row, "printedAt"),
+    ...(typeof documentId === "string" && typeof version === "number" ? { term: { documentId, version } } : {}),
   };
 }
 
@@ -128,7 +134,10 @@ export function adaptPrintRecord(response: unknown): ExitDocumentPrintRecord | n
 export function adaptPrintList(response: unknown): ExitDocumentPrintList | null {
   const root = readRecord(response);
   if (!root || !Array.isArray(root.data)) return null;
-  const items = root.data.map(adaptRecord).filter((item): item is ExitDocumentPrintRecord => item !== null);
+  const exitRows = root.data.filter((value) => readType(readRecord(value)?.documentType) !== null);
+  const adapted = exitRows.map(adaptRecord);
+  if (adapted.some((item) => item === null)) return null;
+  const items = adapted.filter((item): item is ExitDocumentPrintRecord => item !== null);
   const meta = readRecord(root.meta);
   const nextBefore = typeof meta?.nextBefore === "string" && meta.nextBefore ? meta.nextBefore : null;
   return { items, nextBefore };

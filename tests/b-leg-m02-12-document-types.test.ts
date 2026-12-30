@@ -630,3 +630,20 @@ test("T-12B-10: transporte reimprime retrato original e audita cada leitura pess
   assert.equal(f.repo.countPrintsForTests(), 2);
   assert.deepEqual(f.repo.dataAccessLogEntriesForTests().map((entry) => entry.partyId), [party.id, party.id, party.id]);
 });
+
+test("T-12D-HIST-03: histórico em memória reúne via versionada e registro sem vínculo", async () => {
+  const f = await fixture();
+  const { InMemoryProcessDocumentPrintRepository } = await import("../src/modules/parties/process-document.repository.js");
+  const history = new InMemoryProcessDocumentPrintRepository(undefined, async (tenantId, processId) =>
+    f.repo.listExitTermPrints(tenantId, processId),
+  );
+  const term = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "DRIVER_TERM", {});
+  const legacy = await history.create({
+    tenantId: f.tenantId, processId: f.id, documentType: "TRANSPORT_AUTHORIZATION", partyId: null,
+    partyRole: null, partyRoleId: null, withPersonalData: false, printedBy: f.actor.userId,
+  });
+  const { rows } = await history.listByProcess({ tenantId: f.tenantId, processId: f.id, limit: 10 });
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.find((row) => row.id === term.print.id)?.term, { documentId: term.document.documentId, version: term.document.version });
+  assert.equal(rows.find((row) => row.id === legacy.id)?.term, undefined);
+});
