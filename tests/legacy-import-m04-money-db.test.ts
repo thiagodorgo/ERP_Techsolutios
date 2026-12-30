@@ -119,6 +119,7 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     changeRow("above-binary-precision", { ct_valor: "90071992547409,93" }),
     row("no-author-proof", "R", true),
   ];
+  rows.patio_split = [{ sourceKey: "split-arquivado", row: { ps_nome_pessoa: null } }];
   await admin.financialPeriodClose.create({
     data: { ...where, period: "2020-03", status: "closed", closed_by: operator.id, closed_at: new Date() },
   });
@@ -198,6 +199,25 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
   };
   await assert.rejects(conflictRunner.run(conflictInput, actor(operator.id)), M04OriginClaimConflict);
   assert.deepEqual(await countsBefore(), initial, "T-57: runner reverte a tentativa antes de devolver o conflito");
+  await t.test("T-57: erro ao gravar a espera não confirma retenção nem preserva escrita parcial", async () => {
+    const expected = new Error("synthetic_m04_hold_write_failure");
+    const faultClient = conflictClient.$extends({ query: { legacyImportIssue: { async create({ args, query }) {
+      const result = await query(args);
+      if (args.data.reason === "m04_destino_previo_sem_claim") throw expected;
+      return result;
+    } } } });
+    const faultRepository = new PrismaLegacyImportRepository(faultClient as unknown as PrismaClient,
+      undefined, undefined, undefined, undefined, undefined, prove);
+    const faultService = new LegacyImportService(new LegacyImportBatchRunner(faultRepository));
+    const sourceSnapshot = "rejected-hold-write";
+    await assert.rejects(faultService.run(actor(replayOperator.id), { ...conflictInput, sourceSnapshot }), { message: expected.message });
+    const failedBatch = await admin.legacyImportBatch.findFirstOrThrow({ where: { ...where, source_snapshot: sourceSnapshot } });
+    assert.equal(failedBatch.rows_read, 0n);
+    assert.equal(m04CheckpointOf(failedBatch.checkpoint)?.nextUnitIndex, 0);
+    assert.notEqual(failedBatch.state, "paused");
+    assert.equal(await admin.legacyImportIssue.count({ where: { ...where, import_batch_id: failedBatch.id } }), 0);
+    assert.deepEqual(await countsBefore(), initial);
+  });
   const paused = await new LegacyImportService(conflictRunner).run(actor(replayOperator.id), {
     ...conflictInput, sourceSnapshot: "fingerprint-conflict-triage",
   });
@@ -209,6 +229,20 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
   assert.equal(retained[0]?.issue_code, "MONEY_UNEXPLAINED");
   assert.equal(retained[0]?.created_by, replayOperator.id);
   assert.deepEqual((await countsBefore()).slice(0, 4), initial.slice(0, 4));
+  await t.test("T-57/T-67: dois envelopes do mesmo retrato reaproveitam uma espera aberta", async () => {
+    const beforeReplay = await countsBefore();
+    const retry = await new LegacyImportService(conflictRunner).run(actor(replayOperator.id), {
+      ...conflictInput, sourceSnapshot: "fingerprint-conflict-triage-replay",
+    });
+    assert.notEqual(retry.id, paused.id);
+    assert.equal(retry.state, "paused");
+    assert.equal(retry.rows_read, 0n);
+    assert.equal(m04CheckpointOf(retry.checkpoint)?.nextUnitIndex, 0);
+    assert.deepEqual(await admin.legacyImportIssue.findMany({ where: {
+      ...where, reason: "m04_destino_previo_sem_claim", state: "open",
+    } }), retained);
+    assert.deepEqual(await countsBefore(), beforeReplay);
+  });
   const firstBatch = await service.run(actor(operator.id), input);
   const snapshot = () => Promise.all([
     admin.financialTitleLaunch.findMany({ where, orderBy: { id: "asc" } }),
@@ -225,6 +259,29 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
   assert.equal(entries.length, 2);
   assert.equal(maps.length, 5);
   assert.deepEqual([...new Set(maps.map(({ source_key }) => source_key))].sort(), ["open", "pay", "receive"]);
+  await t.test("T-22/T-31: conta encerrada e split antigo ficam no acervo sem efeito no financeiro", async () => {
+    for (const [table, sourceKey, original] of [
+      ["contas", "historical", { ct_valor: "125,12" }],
+      ["patio_split", "split-arquivado", { ps_nome_pessoa: null }],
+    ] as const) {
+      const sourceTable = `m04fin__${table}`;
+      const links = await admin.legacyRecordMap.findMany({
+        where: { ...where, source_system: input.sourceSystem, source_table: sourceTable, source_key: sourceKey },
+        select: { target_model: true, target_id: true },
+      });
+      assert.deepEqual(links.map(({ target_model }) => target_model), ["HistoricalRecord"], table);
+      const record = await admin.historicalRecord.findUniqueOrThrow({ where: {
+        tenant_id_id: { ...where, id: links[0]!.target_id },
+      } });
+      assert.equal(record.record_class, "historical", table);
+      assert.equal(record.source_table, sourceTable);
+      for (const [field, expected] of Object.entries(original)) {
+        assert.equal((record.payload as Record<string, unknown>)[field], expected, field);
+      }
+    }
+    // Contagens da organização inteira também detectam efeitos sem mapa de origem.
+    assert.deepEqual([launches.length, titles.length, entries.length], [3, 3, 2]);
+  });
   const holds = await admin.legacyImportIssue.findMany({ where, select: { reason: true } });
   for (const reason of ["sobrepagamento", "periodo_fechado", "valor_invalido", "linha_de_teste", "autor_baixa_ausente"]) {
     assert.ok(holds.some((hold) => hold.reason === "m04_" + reason), reason);

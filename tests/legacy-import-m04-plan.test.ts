@@ -196,6 +196,43 @@ test("M04 agrupa motivos de espera por código fechado sem expor origem ou valor
   ]);
 });
 
+test("T-67: cada motivo de espera M04 conserva o código e a severidade do contrato", async () => {
+  const { m04HoldDraft } = await import("../src/modules/legacy-import/importers/m04.js");
+  const matrix = [
+    ["MONEY_UNEXPLAINED", "blocking", [
+      "ajuste_sem_predecessor", "caixa_ja_efetivado", "destino_previo_sem_claim", "estorno_ou_cancelamento_de_origem_promovida",
+      "periodo_fechado", "predecessor_superado", "revisao_obsoleta", "sobrepagamento", "valor_invalido",
+    ]],
+    ["AMBIGUOUS_OPEN_STATE", "blocking", ["encerrado_reaparece_aberto"]],
+    ["ORPHAN_PARENT", "blocking", ["par_disputado", "par_incompleto", "par_recombinado", "referencia_de_outra_organizacao"]],
+    ["UNKNOWN_CODE", "blocking", ["autor_baixa_ambiguo", "autor_baixa_ausente", "campo_desconhecido", "chave_reservada", "status_desconhecido"]],
+    ["UNKNOWN_CODE", "review", ["campo_estrutural_preenchido", "conflito_de_cadastro"]],
+    ["DOCUMENTO_INVALIDO", "review", ["documento_invalido"]],
+    ["CONTA_BANCARIA_A_CONFIRMAR", "review", ["conta_bancaria_a_confirmar"]],
+    ["TEST_ROW", "info", ["linha_de_teste"]],
+    ["CREDENTIAL_REMOVED", "info", ["credencial_de_gateway"]],
+  ] as const;
+  for (const [issueCode, severity, reasons] of matrix) {
+    for (const reason of reasons) {
+      assert.deepEqual(m04HoldDraft("contas", "ref-opaca", [reason]), [
+        { sourceTable: "contas", sourceKeyRef: "ref-opaca", issueCode, severity, reason: `m04_${reason}` },
+      ], reason);
+    }
+  }
+  for (const sourceTable of ["pessoas", "auto_socorro"]) {
+    assert.deepEqual(m04HoldDraft(sourceTable, "ref-opaca", ["conflito_de_cadastro"]), [
+      { sourceTable, sourceKeyRef: "ref-opaca", issueCode: "DUPLICATE_PERSON", severity: "review", reason: "m04_conflito_de_cadastro" },
+    ], sourceTable);
+  }
+  assert.deepEqual(m04HoldDraft("contas", "ref-opaca", [
+    "campo_estrutural_preenchido", "autor_baixa_ausente", "campo_estrutural_preenchido",
+  ]), [{
+    sourceTable: "contas", sourceKeyRef: "ref-opaca", issueCode: "UNKNOWN_CODE", severity: "blocking",
+    reason: "m04_autor_baixa_ausente+campo_estrutural_preenchido",
+  }]);
+  assert.throws(() => m04HoldDraft("contas", "ref-opaca", ["fora_do_catalogo"]), /legacy_m04_hold_motive_invalid/);
+});
+
 test("M04 preserva o valor original ao reter uma conta com dinheiro inválido", async () => {
   const { projectLegacyM04AccountRow } = await import("../src/modules/legacy-import/importers/m04.js");
   const result = projectLegacyM04AccountRow(compileLegacyM04ColumnPlan(rows), { ct_id: "42", ct_valor: "1,234" });

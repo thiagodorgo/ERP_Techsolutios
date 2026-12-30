@@ -113,6 +113,26 @@ test("a evidência do lote confronta o extrator com o acervo e mantém a retenç
   assert.doesNotMatch(JSON.stringify(report), /chave privada|10,00|11,00/);
 });
 
+test("T-37: duas operações na mesma tabela continuam sem evidência mesmo com o cadastro conferido", () => {
+  const { inventory, entries } = m04CensusFixture();
+  const row = { bc_id: "002", bc_cod_func: "Banco sintético" };
+  const evidence = m04Import.produceM04BatchEvidence({
+    inventory, entries, sourceSystem, rows: { bancos: [{ sourceKey: "002", row }] },
+  }, [{ table: "bancos", sourceKey: "002", payload: row, retentionReasons: [] }]);
+  const report = reconcileM04Report(evidence);
+
+  assert.equal(report.status, "blocked");
+  const field = report.census.fields.find(({ itemId }) => itemId === "bancos.bc_cod_func");
+  assert.ok(field);
+  assert.equal(field.missingEvidence, false);
+  assert.equal(field.differences, 0);
+  assert.deepEqual(report.census.entries.map(({ itemId, missingEvidence }) => [itemId, missingEvidence]),
+    entries.map(({ id }) => [id, true]));
+  const sameTable = report.census.entries.filter(({ itemId }) => itemId === "E-014" || itemId === "E-071");
+  assert.equal(sameTable.length, 2);
+  assert.ok(sameTable.every(({ missingEvidence }) => missingEvidence));
+});
+
 test("uma retenção persistida bloqueia a conferência mesmo quando todos os valores coincidem", async () => {
   const { inventory, entries, source } = m04CensusFixture();
   const repository = new InMemoryLegacyReconciliationRepository();
