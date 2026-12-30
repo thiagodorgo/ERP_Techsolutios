@@ -610,3 +610,37 @@ test("[EL-06b] desatualizado (stale) mantém histórico, mostra banner e recuper
     assert.deepEqual(situations(container), ["SENT"]);
   }, () => { listDispatches = () => json(200, { items: [dispatch("READY")] }); });
 });
+
+
+test("L8c: recusa do pacote antigo permite montar outro com os veiculos restantes", async () => {
+  await withPage(SEND, async (container) => {
+    await open(container);
+    await openDispatch(container);
+    await press(button(container, "Reenviar ao leiloeiro"), "Reenviar");
+    await submit(container);
+    const rebuild = button(container, "Refazer pacote com os restantes");
+    assert.ok(rebuild, "a recusa real deve oferecer a montagem do pacote atualizado");
+    await press(rebuild, "Refazer pacote com os restantes");
+    assert.ok(dialog(container));
+    assert.match(text(dialog(container)!), /Veículos no lote2/);
+    action = () => {
+      listDispatches = () => json(200, { items: [dispatch("PREPARING", { id: "envio-novo" }), dispatch("SUPERSEDED")] });
+      return json(201, { id: "envio-novo" });
+    };
+    await submit(container);
+    assert.deepEqual(posts().map(({ url, body }) => ({ url, body })), [
+      { url: "/auction-events/evt-draft/lot-dispatches/envio-1/resend", body: {} },
+      { url: "/auction-events/evt-draft/lot-dispatches", body: { auctioneer_id: "leil-1" } },
+    ]);
+    assert.ok(situations(container).includes("PREPARING"));
+    assert.ok(situations(container).includes("SUPERSEDED"));
+    assert.equal(button(container, "Refazer pacote com os restantes"), undefined);
+  }, () => {
+    listDispatches = () => json(200, { items: [dispatch("SENT")] });
+    action = () => refusal(409, "lot_dispatch_package_outdated");
+  });
+  await withPage(READ, async (container) => {
+    await open(container);
+    assert.equal(button(container, "Refazer pacote com os restantes"), undefined);
+  }, () => { listDispatches = () => json(200, { items: [dispatch("SENT")] }); });
+});

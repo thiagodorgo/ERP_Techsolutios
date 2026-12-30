@@ -112,7 +112,7 @@ function LeiloesListPage() {
   // Os envios ao leiloeiro acompanham o leilão aberto; a recusa explicada pertence ao leilão em que aconteceu.
   const detail = loadedDetail?.context === context ? loadedDetail : null;
   const envio = useLotDispatches(context, tab === "ativos" || tab === "cancelados" ? openId : null);
-  const [envioNotice, setEnvioNotice] = useState<{ readonly eventId: string; readonly title: string; readonly message: string } | null>(null);
+  const [envioNotice, setEnvioNotice] = useState<{ readonly eventId: string; readonly title: string; readonly message: string; readonly canRebuild?: boolean } | null>(null);
 
   const now = new Date();
   const today = summary?.today || todayInSaoPaulo(now);
@@ -337,7 +337,7 @@ function LeiloesListPage() {
         setModalError(message);
       } else {
         closeModal();
-        setEnvioNotice({ eventId: request.event.id, title: request.kind === "montar" ? "O lote não foi montado" : request.kind === "enviar" ? "Envio não registrado" : "Reenvio não registrado", message });
+        setEnvioNotice({ eventId: request.event.id, title: request.kind === "montar" ? "O lote não foi montado" : request.kind === "enviar" ? "Envio não registrado" : "Reenvio não registrado", message, canRebuild: refusal.reason === "lot_dispatch_package_outdated" && request.kind !== "montar" });
       }
     } finally {
       setModalBusy(false);

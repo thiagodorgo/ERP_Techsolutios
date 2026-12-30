@@ -97,7 +97,7 @@ export type EnvioModel = {
   readonly dispatches: readonly LotDispatch[];
   readonly auctioneers: readonly { readonly id: string; readonly name: string }[] | null;
   readonly stale: boolean;
-  readonly notice: { readonly title: string; readonly message: string } | null;
+  readonly notice: { readonly title: string; readonly message: string; readonly canRebuild?: boolean } | null;
   readonly onRetry: () => void;
 };
 

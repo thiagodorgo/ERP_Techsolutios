@@ -39,6 +39,13 @@ export function EnvioLeiloeiro({ model, item, vehicleCount }: { readonly model: 
       {envio.notice ? (
         <div role="alert" className="leiloes-envio__aviso">
           <Alert title={envio.notice.title} tone="warning">{envio.notice.message}</Alert>
+          {maySend && !noVehicles && envio.notice.canRebuild && current && ["SENT", "EXPIRED", "CONFIRMED"].includes(current.status) ? (
+            <div className="pat-ab-detail-actions">
+              <button type="button" className="pat-btn" onClick={() => model.onEnvio({ kind: "montar", event: item, vehicleCount })}>
+                <RotateCw size={14} aria-hidden="true" /> Refazer pacote com os restantes
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
       {envio.stale ? <StaleDataBanner lastUpdatedAt={null} onRetry={envio.onRetry} /> : null}
