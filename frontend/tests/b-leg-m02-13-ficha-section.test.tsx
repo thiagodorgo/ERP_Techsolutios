@@ -121,10 +121,13 @@ test("rascunho exibe os seis dados no dossiê sem abrir um segundo editor", asyn
   }
 });
 
-test("vistoria concluída pede motivo e corrige por versão nova, com a versão vigente", async () => {
-  const view = await mount(["impound:read", "impound:inspect", VIEW], { ...ANTIGO, completedAt: "2026-12-02T12:00:00.000Z" });
+test("T-FICHA-04 vistoria concluída pede motivo e corrige por versão nova, com a versão vigente", async () => {
+  const view = await mount(["impound:read", "impound:inspect", VIEW], { ...ANTIGO, hasKey: true, completedAt: "2026-12-02T12:00:00.000Z" });
   await click(button(view.container, /Corrigir ficha/));
   await change(field(dom.doc.body, "Ano de fabricação"), "");
+  await change(field(dom.doc.body, "Quantidade de portas"), "0");
+  await change(field(dom.doc.body, "Tem chave"), "false");
+  await change(field(dom.doc.body, "Quantidade de combustível"), "7,5");
   await submit(dom.doc.body);
   assert.equal(calls.filter((call) => call.method !== "GET").length, 0, "sem motivo nada é enviado");
   assert.match(text(dom.doc.body), /motivo da correção/i);
@@ -132,7 +135,10 @@ test("vistoria concluída pede motivo e corrige por versão nova, com a versão 
   await submit(dom.doc.body);
   const post = calls.find((call) => call.method === "POST")!;
   assert.match(post.url, /\/inspection\/versions$/);
-  assert.deepEqual(post.body, { manufacture_year: "", reason: "ano conferido no documento", expected_version: 3 });
+  assert.deepEqual(post.body, {
+    manufacture_year: null, door_count: 0, has_key: false, fuel_quantity: "7,5",
+    reason: "ano conferido no documento", expected_version: 3,
+  });
   await view.unmount();
 });
 
@@ -227,7 +233,7 @@ test("T-FICHA-08 — a correção usa a versão aberta e exige recarga explícit
     served = { ...served, manufactureYear: 2018 };
     await submit(dom.doc.body);
     const posts = () => calls.filter(({ method }) => method === "POST").map(({ body }) => body);
-    assert.deepEqual(posts(), [{ door_count: "2", reason: "portas conferidas", expected_version: 3 }]);
+    assert.deepEqual(posts(), [{ door_count: 2, reason: "portas conferidas", expected_version: 3 }]);
     assert.equal(propsOf(field(dom.doc.body, "Quantidade de portas")).value, "2");
     await submit(dom.doc.body);
     assert.equal(posts().length, 1);
@@ -235,7 +241,7 @@ test("T-FICHA-08 — a correção usa a versão aberta e exige recarga explícit
     assert.equal(propsOf(field(dom.doc.body, "Ano de fabricação")).value, "2018");
     assert.equal(propsOf(field(dom.doc.body, "Quantidade de portas")).value, "2");
     await submit(dom.doc.body);
-    assert.deepEqual(posts()[1], { door_count: "2", reason: "portas conferidas", expected_version: 4 });
+    assert.deepEqual(posts()[1], { door_count: 2, reason: "portas conferidas", expected_version: 4 });
   } finally {
     await view.unmount();
   }

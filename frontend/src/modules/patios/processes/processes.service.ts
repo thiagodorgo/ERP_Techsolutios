@@ -539,6 +539,15 @@ export async function correctInspection(context: ProcessesApiContext, processId:
   return adaptInspectionCorrectionResponse(response);
 }
 
+function serializeEvaluationChanges(changes: Readonly<Record<string, string>>) {
+  return Object.fromEntries(Object.entries(changes).map(([field, value]): [string, string | number | boolean | null] => {
+    if (value === "") return [field, null];
+    if (field === "door_count" || field === "manufacture_year") return [field, Number(value)];
+    if (field === "has_key") return [field, value === "true"];
+    return [field, value];
+  }));
+}
+
 // B-LEG-M02-13b — Ficha de Avaliação de uma vistoria CONCLUÍDA: correção por versão nova, só com os campos mexidos.
 export async function correctEvaluationSheet(
   context: ProcessesApiContext,
@@ -549,7 +558,7 @@ export async function correctEvaluationSheet(
   await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/inspection/versions`, {
     ...context,
     method: "POST",
-    body: { ...input.changes, reason: input.reason, expected_version: input.expectedVersion },
+    body: { ...serializeEvaluationChanges(input.changes), reason: input.reason, expected_version: input.expectedVersion },
   });
 }
 
