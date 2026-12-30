@@ -338,6 +338,8 @@ function JanelaDoVeiculo({
   const [day, setDay] = useState("");
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [items, setItems] = useState<readonly NewItem[]>([]);
+  const [reviewedItems, setReviewedItems] = useState<readonly NewItem[] | null>(null);
+  const [typedReviewOpen, setTypedReviewOpen] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   const [note, setNote] = useState("");
   const [phase, setPhase] = useState<Phase>("editing");
@@ -402,6 +404,8 @@ function JanelaDoVeiculo({
   const noteRequired = choice === "divergent" || correcting || prepaid || removed.length > 0; // LEGACY_PREFILL_REMOVED
   const dirty = choice !== prefill.choice || answer !== prefill.answer || note.trim() !== "" || (items !== prefill.written && items.length + prefill.written.length > 0);
   const suggested = prefill.choice !== null;
+  const compareTypedItems = !asked && choice !== "divergent" && answer === "posted" && items.length > 1;
+  const typedQuestion = typedReviewOpen && compareTypedItems;
 
   function missing(): string | null {
     if (!choice) return "escolher o que o recibo antigo mostra.";
@@ -418,6 +422,7 @@ function JanelaDoVeiculo({
         if (items.some((item) => !item.description.trim() || !(parseMoneyInput(item.amountText) > 0))) return "preencher a descrição e o valor da cobrança nova.";
         if (items.filter((item) => item.kind === "REMOVAL").length > 1) return "deixar um reboque só. Para o segundo, use Outra cobrança.";
         if (asked && items.some((item) => !item.confirmed)) return "responder, para cada cobrança digitada, se é de outro serviço.";
+        if (typedQuestion && reviewedItems !== items) return "confirmar que as cobranças digitadas são de serviços diferentes.";
         if (new Set(items.map((item) => item.description.trim().toLowerCase())).size !== items.length) return "descrever cada cobrança nova de um jeito diferente.";
       }
     }
@@ -528,6 +533,12 @@ function JanelaDoVeiculo({
   async function submit(): Promise<void> {
     if (busy.current || phase !== "editing" || !review || pendingStep !== null) return;
     busy.current = true;
+    if (compareTypedItems && !typedReviewOpen) {
+      busy.current = false;
+      setReviewInputs(false);
+      setTypedReviewOpen(true);
+      return;
+    }
     const body = buildBody(review);
     lastSent.current = body;
     chargesBefore.current = new Set(review.charges.map((charge) => charge.id));
@@ -685,13 +696,13 @@ function JanelaDoVeiculo({
             </p>
           ) : null}
 
-          {mixedQuestion ? (
+          {mixedQuestion || typedQuestion ? (
             <button type="button" className="pat-btn" aria-expanded={reviewInputs} aria-controls={reviewInputsId}
               onClick={() => setReviewInputs((current) => !current)}>
               {reviewInputs ? "Ocultar dados da conferência" : "Revisar dados da conferência"}
             </button>
           ) : null}
-          <div id={reviewInputsId} style={mixedQuestion && !reviewInputs ? { display: "none" } : twoColumns}>
+          <div id={reviewInputsId} style={(mixedQuestion || typedQuestion) && !reviewInputs ? { display: "none" } : twoColumns}>
             <div style={column}>
               <fieldset style={question} disabled={locked}>
                 <legend style={questionTitle}>1. O que o recibo antigo mostra?</legend>
@@ -884,6 +895,26 @@ function JanelaDoVeiculo({
             </div>
           </div>
 
+          {typedQuestion ? (
+            <div style={{ ...factBox, borderColor: "var(--color-status-warning)", display: "grid", gap: "var(--space-8)" }} role="group" aria-label="Comparar cobranças digitadas" data-confirmar-digitados="">
+              <p style={plain}>Confira as cobranças juntas e retire qualquer serviço repetido.</p>
+              {items.map((item) => (
+                <div key={item.key} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "var(--space-8)" }}>
+                  <span>{item.description.trim() || "Cobrança sem descrição"}{item.amountText ? ` (R$ ${item.amountText})` : ""}</span>
+                  <button type="button" className="pat-btn" aria-label={`É o mesmo serviço: tirar ${item.description.trim()}`} onClick={() => removeItem(item.key)} disabled={locked}>
+                    É o mesmo: tirar
+                  </button>
+                </div>
+              ))}
+              <Checkbox
+                label="Confirmei que são serviços diferentes"
+                checked={reviewedItems === items}
+                disabled={locked}
+                onChange={(event) => setReviewedItems(event.target.checked ? items : null)}
+              />
+            </div>
+          ) : null}
+
           {asked && items.length > 0 ? (
             <div style={{ ...factBox, borderColor: "var(--color-status-warning)", display: "grid", gap: "var(--space-8)" }} role="group" aria-label="Confirmar os serviços" data-confirmar-servico="">
               <p style={plain}>
@@ -935,7 +966,7 @@ function JanelaDoVeiculo({
                     Cancelar
                   </button>
                   <button type="submit" className="pat-btn pat-btn--primary" disabled={blockedSubmit} style={blockedSubmit ? { opacity: 0.5, cursor: "not-allowed" } : undefined}>
-                    {primaryLabel}
+                    {compareTypedItems && !typedQuestion && phase === "editing" ? "Comparar cobranças" : primaryLabel}
                   </button>
                 </>
               )}
