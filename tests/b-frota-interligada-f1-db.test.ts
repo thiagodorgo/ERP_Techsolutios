@@ -277,6 +277,33 @@ if (!databaseUrl) {
     }]);
   });
 
+  test("T-F6-OS-COMPOSICAO-db: os mesmos lançamentos saem com valores só para Frota ou Financeiro", async () => {
+    const { tenantId, vehicle, branchId, seedActor } = await seedTenant(["work_orders"]);
+    const operational = await seedActor("Leitura da OS", ["work_orders:read"]);
+    const fleet = await seedActor("Leitura da OS e Abastecimento", ["work_orders:read", ...FROTA]);
+    const finance = await seedActor("Leitura da OS e Financeiro", ["work_orders:read", ...FINANCEIRO]);
+    for (const reader of [operational, fleet, finance]) await concederOrganizacao(admin, tenantId, reader.userId);
+
+    const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "Pátio de teste", address: "Endereço de teste" } });
+    const order = await admin.workOrder.create({ data: {
+      tenant_id: tenantId, yard_id: yard.id, code: "OS-CUSTO", title: "Serviço de teste", assigned_user_id: operational.userId,
+    } });
+    const fuel = await admin.fuelLog.create({ data: {
+      tenant_id: tenantId, vehicle_id: vehicle.id, work_order_id: order.id, fueled_at: fueledAt,
+      total_value: 137.59, odometer: 2500, liters: 5,
+    } });
+    const path = `/work-orders/${order.id}/fleet-cost`;
+    const group = { id: "fuel_log", label: "Abastecimento" };
+    const line = { sourceType: "fuel_log", sourceId: fuel.id, label: "Abastecimento" };
+    assert.deepEqual((await json(200, call(operational, path))).data, { byType: [group], lines: [line] });
+    for (const reader of [fleet, finance]) {
+      assert.deepEqual((await json(200, call(reader, path))).data, {
+        costCents: 13759, unpricedFuelCount: 0,
+        byType: [{ ...group, costCents: 13759 }], lines: [{ ...line, amountCents: 13759 }],
+      });
+    }
+  });
+
   test("[F3-PATIO-db] títulos automáticos preservam o pátio do lançamento", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: new Date() });
     const { tenantId, vehicle, seedActor, branchId } = await seedTenant();

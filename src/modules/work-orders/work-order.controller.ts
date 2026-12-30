@@ -5,6 +5,7 @@ import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { readDeniedPermissions } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { readFleetConsumption } from "../fleet-finance/fleet-consumption-read.js";
+import { allowedTitleDirections, titleOperationScreenDirections } from "../financial-titles/financial-title.access.js";
 import {
   toWorkOrderDto,
   toWorkOrderEventDto,
@@ -13,11 +14,15 @@ import {
 } from "./work-order.dto.js";
 import { WORK_ORDER_YARD_CHANGED_MESSAGE } from "./work-order-yard-change.js";
 import type { WorkOrderService } from "./work-order.service.js";
+import { WorkOrderError } from "./work-order.types.js";
 
 export type WorkOrderServiceResolver = () => Promise<WorkOrderService>;
 
 export class WorkOrderController {
-  constructor(private readonly resolveService: WorkOrderServiceResolver) {}
+  constructor(
+    private readonly resolveService: WorkOrderServiceResolver,
+    private readonly readConsumption: typeof readFleetConsumption = readFleetConsumption,
+  ) {}
 
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
@@ -81,14 +86,29 @@ export class WorkOrderController {
   async fleetCost(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const workOrder = await service.getForRead(actor, readRouteParam(request.params.workOrderId));
-    const showDetail = actor.permissions.includes("fuel_logs:read") && actor.permissions.includes("screen:fleet.fuel")
-      && !readDeniedPermissions(actor).includes("screen:fleet.fuel");
-    const expenseLinks = actor.permissions.includes("expense_report:read") ? "all"
-      : actor.permissions.includes("expense_report:read_own") ? "own" : "none";
-    const result = await readFleetConsumption(actor, {}, {
-      id: workOrder.id, yardId: workOrder.yardId ?? null, showDetail, expenseLinks,
+    const deniedPermissions = readDeniedPermissions(actor);
+    const has = (permission: (typeof actor.permissions)[number]) =>
+      actor.permissions.includes(permission) && !deniedPermissions.includes(permission);
+    const titleActor = { ...actor, deniedPermissions };
+    const canReadAmounts = (has("fuel_logs:read") && has("screen:fleet.fuel"))
+      || has("financial_entries:read")
+      || allowedTitleDirections({ ...titleActor, screenedDirections: titleOperationScreenDirections(titleActor) }, "read").length > 0;
+    const expenseLinks = has("expense_report:read") ? "all" : has("expense_report:read_own") ? "own" : "none";
+    const result = await this.readConsumption(actor, {}, {
+      id: workOrder.id, yardId: workOrder.yardId ?? null, expenseLinks,
+    }).catch(() => {
+      throw new WorkOrderError(503, "FLEET_COST_UNAVAILABLE", "fleet_cost_unavailable",
+        "Não foi possível consultar a composição de frota da ordem.");
     });
-    return { data: result.workOrder };
+    const cost = result.workOrder;
+    if (!cost) throw new Error("Composição de frota da ordem indisponível.");
+    if (canReadAmounts) return { data: cost };
+    return { data: {
+      byType: cost.byType.map(({ id, label }) => ({ id, label })),
+      lines: cost.lines.map(({ sourceType, sourceId, label, reportId }) => ({
+        sourceType, sourceId, label, ...(reportId ? { reportId } : {}),
+      })),
+    } };
   }
 
   /**

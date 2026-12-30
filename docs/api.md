@@ -1122,11 +1122,13 @@ gasto. O alcance restrito exclui origens sem esse pátio. O prêmio do seguro
 entra no início da vigência e a multa na data da infração. O pedágio exige uma
 despesa de viagem aprovada com viatura vinculada.
 
-`GET /api/v1/work-orders/:workOrderId/fleet-cost` autoriza a leitura da OS e
-retorna `costCents`. Quem pode consultar Abastecimento recebe também `byType`,
-`unpricedFuelCount` e `lines` com o detalhe ao alcance da sessão. O pátio da
-OS vale para um item vinculado sem pátio próprio. O link do RDV exige acesso
-ao relatório. A aba **Informações gerais** consome essa projeção.
+`GET /api/v1/work-orders/:workOrderId/fleet-cost` exige leitura da OS. A
+composição (`byType` e `lines`) segue o alcance da sessão. Com leitura de
+Abastecimento e acesso à sua tela, ou leitura financeira, a resposta inclui
+`costCents`, `unpricedFuelCount` e os valores da composição. Os demais
+recebem tipos e referências dos lançamentos, com as chaves monetárias omitidas.
+O pátio da OS vale para um item vinculado sem pátio próprio. O link do RDV
+exige acesso ao relatório. A aba **Informações gerais** consome essa projeção.
 
 ### Recebimento de pedido de compra
 

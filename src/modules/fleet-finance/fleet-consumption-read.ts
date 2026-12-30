@@ -19,7 +19,6 @@ export async function readFleetConsumption(
   workOrder?: {
     readonly id: string;
     readonly yardId: string | null;
-    readonly showDetail: boolean;
     readonly expenseLinks: "all" | "own" | "none";
   },
 ) {
@@ -32,8 +31,7 @@ export async function readFleetConsumption(
   const period = workOrder ? undefined : consumptionPeriod(query, today);
 
   return withTenantRls(prisma, tenantId, async (tx) => {
-    const needsScope = !workOrder || workOrder.showDetail;
-    const scope = needsScope && UUID_RE.test(userId) ? await readEffectiveReachInTx(tx, { tenantId, userId }) : undefined;
+    const scope = UUID_RE.test(userId) ? await readEffectiveReachInTx(tx, { tenantId, userId }) : undefined;
     if (!workOrder && !scope) throw new FuelLogError(403, "FUEL_LOG_INVALID", "fleet_scope_required", "O consumo da frota exige um usuário da organização.");
     const damageIds = workOrder
       ? (await tx.damage.findMany({
@@ -82,7 +80,7 @@ export async function readFleetConsumption(
       where: { tenant_id: tenantId, is_active: true, status: { not: "cancelada" }, vigencia_inicio: period },
       select: { id: true, vehicle_id: true, vigencia_inicio: true, valor: true },
     }) : [];
-    const titles = needsScope ? await tx.financialTitle.findMany({
+    const titles = await tx.financialTitle.findMany({
       where: {
         tenant_id: tenantId, direction: "payable", deleted_at: null,
         OR: [
@@ -93,7 +91,7 @@ export async function readFleetConsumption(
         ],
       },
       select: { source_type: true, source_id: true, yard_id: true },
-    }) : [];
+    });
     // Só o pátio gravado no título documenta o gasto. Divergência entre títulos deixa a origem sem pátio definido.
     const yards = new Map<string, string | null>();
     for (const title of titles) {
@@ -169,7 +167,7 @@ export async function readFleetConsumption(
     const summary = summarizeFleetConsumption(sources);
     if (workOrder) {
       const total = { costCents: summary.costCents };
-      if (!workOrder.showDetail || !scope) return { workOrder: total };
+      if (!scope) return { workOrder: { ...total, byType: [], lines: [], unpricedFuelCount: 0 } };
       const atOrderYard = (yardId: string | null) => canSeeFinancialRow(scope, yardId ?? workOrder.yardId);
       const detail = fleetCostDetails(sources.filter((source) => "yardId" in source && atOrderYard(source.yardId)));
       const unpricedFuelCount = unpricedFuel.filter((item) => atOrderYard(item.yardId)).length;
