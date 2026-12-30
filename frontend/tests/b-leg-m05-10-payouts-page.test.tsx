@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
+import { APPEARANCE_SCREENS } from "../src/modules/appearance/appearance.registry";
 
 // B-LEG-M05-10 (F1) — tela Repasse. As respostas têm a forma de `payout-ledger.types.ts`; as somas NÃO batem com as linhas de
 // propósito: se a tela somasse, apareceria outro número.
@@ -148,5 +149,33 @@ test("T-F1-08: filtros no endereço e no pedido; menu e rota com as duas chaves;
 
   const h = await mount({ filtersOpen: true, expandedId: "h1", detail: { status: "ready", detail: adaptPayoutDetail(RAW_DETAIL) } });
   assert.doesNotMatch(h.shown(), /tenant|payout|ledger|hold|[A-Z]+_[A-Z]+|undefined|null|NaN/);
+  await h.close();
+});
+
+test("T-F1-01: UMA aparência no padrão do dono — cards no topo, gráfico clicável, linhas clicáveis; sem A/B/C", async () => {
+  // D-DONO-2112-TELAS-UMA-APARENCIA prevalece sobre o desenho em três: o Repasse tem uma aparência só e
+  // por isso NÃO entra no registro de 3 aparências (que lista só telas com A/B/C aprovadas).
+  assert.equal(
+    APPEARANCE_SCREENS.some((screen) => screen.key === "repasse" || screen.key === "payouts"),
+    false,
+    "a tela de Repasse tem UMA aparência e não participa do menu de 3 opções",
+  );
+
+  const h = await mount();
+  const attr = (name: string) => (el: MiniDomElement) => {
+    try { return name in propsOf(el); } catch { return false; }
+  };
+  // Uma única raiz de tela, sem ramo de aparência A/B/C.
+  const roots = elements(h.container, (el) => {
+    try { return el.localName === "section" && propsOf(el)["data-screen"] === "payouts"; } catch { return false; }
+  });
+  assert.equal(roots.length, 1, "uma única aparência: uma raiz data-screen=\"payouts\"");
+  assert.equal(elements(h.container, attr("data-aparencia")).length, 0, "sem variante A/B/C");
+
+  // O padrão do dono em uma aparência: cards no topo (os cinco indicadores), gráfico de mês que filtra e linhas
+  // que abrem o detalhe (cada pilar coberto em detalhe por T-F1-02/T-F1-04/T-F1-05).
+  for (const value of ["R$ 8.765,43", "R$ 0,00", "R$ 4.321,09", "R$ 55,55", "R$ 77,77"]) assert.ok(h.shown().includes(value), `card: ${value}`);
+  assert.match(h.shown(), /Para onde foi o dinheiro, por mês/);
+  assert.match(h.shown(), /TST1A11/, "linha clicável presente");
   await h.close();
 });
