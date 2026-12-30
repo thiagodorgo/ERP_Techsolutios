@@ -85,6 +85,10 @@
 }
 
 @media screen {
+  .dossie-ficha .comparacao-saida .ui-photo-strip__nav {
+    justify-content: flex-end;
+  }
+
   .dossie-ficha .comparacao-saida .ui-photo-strip > .ui-overlay--center,
   .dossie-ficha [role="presentation"]:has(> [role="dialog"] [data-exit-folha="autorizacao-transporte"]) {
     position: absolute !important;
