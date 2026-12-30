@@ -1112,15 +1112,21 @@ as ocorrências ao alcance de pátios da sessão.
 Abastecimento e o relatório financeiro usam essa leitura no resumo **Custos da frota**.
 Os filtros de documento, parte e situação das listas não recortam o resumo da Frota.
 
-O resumo retorna `costCents`, `recoveredCents`, `netCents` e `unpricedFuelCount`.
-`groups` repete os totais monetários por competência (`month`), viatura
-(`vehicleId`) e pátio do lançamento (`yardId`, que pode ser `null`). Valores
-monetários são centavos inteiros. O contador de abastecimentos sem preço permite
-mostrar que há ocorrências cujo custo ainda precisa ser conferido.
+O resumo retorna `costCents`, `recoveredCents`, `netCents`,
+`unpricedFuelCount` e `unpricedFuelIds`. `groups` traz os totais por competência
+(`month`), viatura (`vehicleId`) e pátio do lançamento (`yardId`, que pode ser
+`null`). `byVehicle` e `byYard` trazem os totais da dimensão com `id` e
+`label`, e `byType` traz `id`, `label` e `costCents` por origem efetiva.
+Valores monetários são centavos inteiros. O pátio vem do título gravado com o
+gasto. O alcance restrito exclui origens sem esse pátio. O prêmio do seguro
+entra no início da vigência e a multa na data da infração. O pedágio exige uma
+despesa de viagem aprovada com viatura vinculada.
 
-`GET /api/v1/work-orders/:workOrderId/fleet-cost` usa o mesmo cálculo depois de
-autorizar a leitura da OS. A resposta traz `costCents` e `unpricedFuelCount`.
-A aba **Informações gerais** mostra o custo total. A quantidade de abastecimentos sem preço só aparece para quem pode consultar Abastecimento.
+`GET /api/v1/work-orders/:workOrderId/fleet-cost` autoriza a leitura da OS e
+retorna `costCents`. Quem pode consultar Abastecimento recebe também `byType`,
+`unpricedFuelCount` e `lines` com o detalhe ao alcance da sessão. O pátio da
+OS vale para um item vinculado sem pátio próprio. O link do RDV exige acesso
+ao relatório. A aba **Informações gerais** consome essa projeção.
 
 ### Recebimento de pedido de compra
 

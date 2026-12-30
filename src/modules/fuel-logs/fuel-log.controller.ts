@@ -61,7 +61,8 @@ export class FuelLogController {
 
   async fleetConsumption(request: Request) {
     const actor = requireTenantContext(request);
-    return { data: await readFleetConsumption(actor, request.query as Record<string, unknown>) };
+    const result = await readFleetConsumption(actor, request.query as Record<string, unknown>);
+    return { data: result.portfolio };
   }
 
   async listPayableReview(request: Request) {

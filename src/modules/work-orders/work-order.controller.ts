@@ -3,6 +3,7 @@ import type { Request } from "express";
 import { extractAuditRequestContext, recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
+import { readDeniedPermissions } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { readFleetConsumption } from "../fleet-finance/fleet-consumption-read.js";
 import {
   toWorkOrderDto,
@@ -80,8 +81,14 @@ export class WorkOrderController {
   async fleetCost(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const workOrder = await service.getForRead(actor, readRouteParam(request.params.workOrderId));
-    const { costCents, unpricedFuelCount } = await readFleetConsumption(actor, {}, workOrder.id);
-    return { data: { costCents, unpricedFuelCount } };
+    const showDetail = actor.permissions.includes("fuel_logs:read") && actor.permissions.includes("screen:fleet.fuel")
+      && !readDeniedPermissions(actor).includes("screen:fleet.fuel");
+    const expenseLinks = actor.permissions.includes("expense_report:read") ? "all"
+      : actor.permissions.includes("expense_report:read_own") ? "own" : "none";
+    const result = await readFleetConsumption(actor, {}, {
+      id: workOrder.id, yardId: workOrder.yardId ?? null, showDetail, expenseLinks,
+    });
+    return { data: result.workOrder };
   }
 
   /**

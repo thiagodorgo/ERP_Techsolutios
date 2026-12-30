@@ -105,3 +105,42 @@ test("T-F6-CUSTO: a leitura soma os gastos uma vez e conserva centro e recuperad
     costCents: 20115, recoveredCents: 1409, netCents: 18706,
   });
 });
+
+test("T-F6-CUSTO-DIMENSOES: os recortes preservam centavos e entregam os rótulos da origem", () => {
+  assert.equal(typeof fleetConsumption.groupFleetCost, "function");
+  assert.equal(typeof fleetConsumption.fleetCostDetails, "function");
+  const { groups } = fleetConsumption.summarizeFleetConsumption(sample);
+  const byVehicle = fleetConsumption.groupFleetCost(groups, "vehicleId", new Map([["van-a", "ABC1D23"], ["van-b", "GTF4K18"]]));
+  const byYard = fleetConsumption.groupFleetCost(groups, "yardId", new Map([["north", "Norte"], ["south", "Sul"]]));
+  assert.deepEqual(byVehicle.map(({ label, costCents, recoveredCents, netCents }) => [label, costCents, recoveredCents, netCents]), [
+    ["ABC1D23", 22187, 0, 22187], ["GTF4K18", 20115, 1409, 18706],
+  ]);
+  assert.deepEqual(byYard.map(({ label, costCents, recoveredCents, netCents }) => [label, costCents, recoveredCents, netCents]), [
+    ["Norte", 22187, 0, 22187], ["Sul", 20115, 1409, 18706],
+  ]);
+  const details = fleetConsumption.fleetCostDetails(sample);
+  assert.deepEqual(details.byType.map(({ id, costCents }) => [id, costCents]), [
+    ["fuel_log", 26285], ["maintenance_order", 9003], ["expense_report_item", 7014],
+  ]);
+  assert.equal(details.lines.some(({ sourceId }) => sourceId === "rdv-fuel"), false);
+});
+
+test("T-F6-CUSTO-TIPOS: multa, prêmio e pedágio entram uma vez na origem correspondente", () => {
+  const facts: readonly FleetConsumptionSource[] = [
+    { ...juneNorth, sourceType: "fine", sourceId: "fine", amountCents: 5012 },
+    { ...juneNorth, sourceType: "insurance_policy", sourceId: "premium", amountCents: 22510 },
+    { ...juneNorth, sourceType: "expense_report_item", sourceId: "toll", amountCents: 901, toll: true },
+    { ...juneNorth, sourceType: "driver_recovery", sourceId: "fine-settled", amountCents: 4000 },
+    { sourceType: "financial_title", sourceId: "payable-fine", originalSource: { sourceType: "fine", sourceId: "fine" }, amountCents: 5012 },
+  ];
+  const summary = fleetConsumption.summarizeFleetConsumption(facts);
+  const { byType } = fleetConsumption.fleetCostDetails(facts);
+  assert.deepEqual(byType, [
+    { id: "fine", label: "Multa", costCents: 5012 },
+    { id: "insurance_policy", label: "Seguro", costCents: 22510 },
+    { id: "toll", label: "Pedágio", costCents: 901 },
+  ]);
+  assert.equal(summary.costCents, 28423);
+  assert.equal(summary.recoveredCents, 4000);
+  assert.equal(summary.netCents, 24423);
+});

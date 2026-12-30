@@ -298,6 +298,30 @@ if (!databaseUrl) {
     assert.equal((await title(first.id)).amount.toFixed(2), "310.00");
     const { data: second } = await json(201, call(author, "/fuel-logs", "POST", { ...input, odometer: 50001 }));
     assert.equal((await title(second.id)).yard_id, secondYard.id);
+
+    const northernReader = await seedActor("Consulta do primeiro pátio", FROTA);
+    await admin.userAccessScope.create({
+      data: {
+        tenant_id: tenantId, user_id: northernReader.userId, scope_type: "YARD", yard_id: firstYard.id,
+        created_by: author.userId, updated_by: author.userId,
+      },
+    });
+    const route = "/fuel-logs/fleet-consumption";
+    const north = (await json(200, call(northernReader, route))).data;
+    assert.equal(north.costCents, 31000);
+    assert.deepEqual(north.byType, [{ id: "fuel_log", label: "Abastecimento", costCents: 31000 }]);
+    assert.deepEqual(north.byVehicle, [{
+      id: vehicle.id, label: vehicle.plate, costCents: 31000, recoveredCents: 0, netCents: 31000,
+    }]);
+    assert.deepEqual(north.byYard, [{
+      id: firstYard.id, label: firstYard.name, costCents: 31000, recoveredCents: 0, netCents: 31000,
+    }]);
+
+    const all = (await json(200, call(author, route))).data;
+    assert.equal(all.costCents, 62290);
+    assert.deepEqual(all.byYard.map((yard: { id: string; costCents: number }) => [yard.id, yard.costCents]), [
+      [secondYard.id, 31290], [firstYard.id, 31000],
+    ]);
   });
 
   test("[FI-02-db] replay concorrente de posto externo grava um abastecimento e um título, sem movimento", async () => {
