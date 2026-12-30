@@ -368,6 +368,7 @@ test("T-V1 período pela metade avisa e não filtra", async () => {
   docs = [doc("71"), doc("82")];
   const view = await mount();
   try {
+    await click(button(view.container, /^Filtrar$/));
     await type(byLabel(view.container, /^Início do período$/), daysAgo(3));
     assert.match(text(view.container), /Preencha as duas datas/);
     assert.equal(at("").at(-1)!.searchParams.has("issued_from"), false);
