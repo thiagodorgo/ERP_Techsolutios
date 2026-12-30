@@ -53,8 +53,8 @@ export function MiniCalendar({ model }: { readonly model: LeiloesViewModel }) {
               >
                 <span className="leiloes-cal__d">{formatDateBr(day.date)}</span>
                 <span className="leiloes-cal__tags">
-                  {day.auctions > 0 ? <Chip tone="info">{day.auctions} leilão{day.auctions > 1 ? "ões" : ""}</Chip> : null}
-                  {day.edicts > 0 ? <Chip tone="warning">{day.edicts} edital{day.edicts > 1 ? "is" : ""}</Chip> : null}
+                  {day.auctions > 0 ? <Chip tone="info">{day.auctions} {day.auctions === 1 ? "leilão" : "leilões"}</Chip> : null}
+                  {day.edicts > 0 ? <Chip tone="warning">{day.edicts} {day.edicts === 1 ? "edital" : "editais"}</Chip> : null}
                 </span>
               </button>
             </li>

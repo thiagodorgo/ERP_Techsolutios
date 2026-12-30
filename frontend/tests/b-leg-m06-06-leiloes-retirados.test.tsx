@@ -354,6 +354,7 @@ test("T-RET-07: sem a chave da tela, a aba some, o endereço diz que não há ac
   await view.unmount();
   view = await mount("/patios/leiloes?aba=retirados", permissions);
   assert.match(text(region(view.container)), /Acesso não permitido/);
+  assert.ok(!tabButtons(view.container).some((label) => label.includes("Retirados")), "A aba deve ficar oculta mesmo ao acessar pelo endereço");
   assert.equal(queries.length, 0);
   await view.unmount();
 });

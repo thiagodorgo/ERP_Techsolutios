@@ -228,7 +228,7 @@ export function LeiloesToolbar({ model }: { readonly model: LeiloesViewModel }) 
     return formatCountDash(model.funnel.total);
   };
   // Sem as chaves da rota, a aba some; quem chega pelo endereço vê "Acesso não permitido".
-  const tabs = TABS.filter((item) => item.key !== "retirados" || model.pickups.canRead || model.tab === "retirados");
+  const tabs = TABS.filter((item) => item.key !== "retirados" || model.pickups.canRead);
   return (
     <div className="pat-table__topbar">
       <div className="pat-os-tabs" role="group" aria-label="O que mostrar">
@@ -244,6 +244,26 @@ export function LeiloesToolbar({ model }: { readonly model: LeiloesViewModel }) 
           </button>
         ))}
       </div>
+      {model.tab === "ativos" && !noAccess ? (
+        <select
+          className="pat-btn"
+          aria-label="Situação do leilão"
+          value={model.filter?.filters.situation ?? ""}
+          onChange={(event) => {
+            const situation = event.currentTarget.value;
+            if (situation !== "draft" && situation !== "published" && situation !== "passed") {
+              model.onClearFilter();
+              return;
+            }
+            model.onFilter({ key: situation, label: auctionEventSituationLabel(situation), filters: { situation } });
+          }}
+        >
+          <option value="">Todas as situações</option>
+          <option value="draft">{auctionEventSituationLabel("draft")}</option>
+          <option value="published">{auctionEventSituationLabel("published")}</option>
+          <option value="passed">{auctionEventSituationLabel("passed")}</option>
+        </select>
+      ) : null}
       <span className="pat-table__count">{model.loading ? "…" : count}</span>
     </div>
   );
@@ -364,7 +384,7 @@ export function EventDetail({ model, item }: { readonly model: LeiloesViewModel;
           <EventHistory detail={detail} />
         </div>
       </div>
-      <EventLotTable key={item.id} eventId={item.id} access={item.status === "CANCELLED" ? undefined : model.lotAccess} detail={detail} lotCount={item.lotCount} onMore={model.onMoreLots} />
+      <EventLotTable key={item.id} eventId={item.id} access={item.status === "CANCELLED" ? undefined : model.lotAccess} detail={detail} lotCount={item.lotCount} onMore={model.onMoreLots} onRetry={model.onRetryDetail} />
       <EnvioLeiloeiro model={model} item={item} vehicleCount={vehicleCount} />
       <EventActions model={model} item={item} situation={situation} />
     </div>
@@ -373,6 +393,7 @@ export function EventDetail({ model, item }: { readonly model: LeiloesViewModel;
 
 function EventHistory({ detail }: { readonly detail: LeiloesViewModel["detail"] }) {
   if (!detail || detail.loading) return <p className="rnota">Carregando o histórico…</p>;
+  if (detail.failure) return <p className="rnota">Histórico indisponível.</p>;
   if (detail.changes.length === 0) return <p className="rnota">Sem alterações registradas.</p>;
   return (
     <ul className="hist">
@@ -390,7 +411,7 @@ function EventHistory({ detail }: { readonly detail: LeiloesViewModel["detail"] 
   );
 }
 
-type EventLotTableProps = { readonly detail: LeiloesViewModel["detail"]; readonly lotCount: number | null; readonly onMore: () => void };
+type EventLotTableProps = { readonly detail: LeiloesViewModel["detail"]; readonly lotCount: number | null; readonly onMore: () => void; readonly onRetry?: () => void };
 
 function isActiveEventLot(lot: AuctionLotRow): boolean {
   return lot.status === "PLANNED" && !lot.withdrawnAt;
@@ -405,7 +426,7 @@ function eventLotWithdrawalLabel(lot: AuctionLotRow): string | undefined {
 const eventLotColumns: readonly DenseColumn<AuctionLotRow>[] = [
   { key: "placa", header: "Placa", width: 90, render: (lot) => lot.plate ?? "—" },
   { key: "veiculo", header: "Veículo", render: (lot) => lot.vehicleLabel ?? "—" },
-  { key: "classe", header: "Classe", render: (lot) => lot.classificationLabel ?? "—" },
+  { key: "classe", header: "Classe", render: (lot) => lot.processRestricted ? "—" : lot.classificationLabel ?? "—" },
   { key: "situacao", header: "Situação", render: (lot) => {
     if (lot.processRestricted) return <span><Lock size={12} aria-hidden="true" /> Veículo de outro pátio</span>;
     if (lot.closeReason === "DESERTED") return <Chip tone="warning">Sem lance</Chip>;
@@ -416,10 +437,20 @@ const eventLotColumns: readonly DenseColumn<AuctionLotRow>[] = [
   } },
 ];
 
-function EventLotTable({ eventId, access, detail, lotCount, onMore }: EventLotTableProps & { readonly eventId: string; readonly access?: EventLotAccess }) {
+function EventLotTable({ eventId, access, detail, lotCount, onMore, onRetry }: EventLotTableProps & { readonly eventId: string; readonly access?: EventLotAccess }) {
   const [openLotId, setOpenLotId] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const canAct = Boolean(access && (access.canRecordResult || access.canWithdraw));
+  if (detail?.failure) {
+    return (
+      <div className="leiloes-lote" role="alert">
+        <Alert tone="danger" title={detail.failure === "forbidden" ? "Acesso não permitido" : "Não foi possível carregar os veículos do leilão"}>{null}</Alert>
+        {detail.failure === "unavailable" && onRetry ? (
+          <button type="button" className="pat-btn" onClick={onRetry}>Tentar de novo</button>
+        ) : null}
+      </div>
+    );
+  }
   if (detail && !detail.loading && detail.lotsTotal === 0 && !lotCount) {
     return (
       <div className="leiloes-lote">

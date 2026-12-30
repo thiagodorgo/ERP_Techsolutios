@@ -86,12 +86,12 @@ function installFetch(summaryStatus = 200) {
   }) as typeof fetch;
 }
 
-function seedSessionAndContext() {
+function seedSessionAndContext(permissions = PERMISSIONS) {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...PERMISSIONS] } });
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...permissions] } });
   dom.storage.set(
     "erp-techsolutions.active-context",
-    JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: BRANCH_ID, branchName: "Matriz", role: "Gestor Operacional", permissions: PERMISSIONS, enabledModules: ["patios"], scope: "tenant" }),
+    JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: BRANCH_ID, branchName: "Matriz", role: "Gestor Operacional", permissions, enabledModules: ["patios"], scope: "tenant" }),
   );
 }
 
@@ -156,8 +156,8 @@ async function captureCsv(run: () => Promise<void>): Promise<readonly string[]> 
   return Promise.all(blobs.map((blob) => blob.text()));
 }
 
-async function mount(entry = "/patios/leiloes", summaryStatus = 200) {
-  seedSessionAndContext();
+async function mount(entry = "/patios/leiloes", summaryStatus = 200, permissions = PERMISSIONS) {
+  seedSessionAndContext(permissions);
   installFetch(summaryStatus);
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
@@ -225,6 +225,57 @@ test("[LL3] a linha abre o detalhe embaixo (um por vez) e só então pede a tril
     assert.equal(detailRows(container).length, 1, "um detalhe por vez");
     await press(row(container, "evt-pub"));
     assert.equal(detailRows(container).length, 0, "re-clique fecha o detalhe");
+  } finally {
+    await unmount();
+  }
+});
+
+test("T-LEILOES-PLURAL · a agenda distingue um edital e vários leilões ou editais", async () => {
+  const { container, unmount } = await mount();
+  try {
+    const agenda = elements(container, (el) => el.getAttribute("aria-label") === "Calendário do mês")[0];
+    assert.ok(agenda);
+    const labels = elements(agenda, (el) => hasClass(el, "ui-chip")).map((el) => text(el).trim());
+    assert.deepEqual(labels, ["1 leilão", "1 edital", "2 leilões", "3 editais"]);
+  } finally {
+    await unmount();
+  }
+});
+
+test("T-LEILOES-DETALHE-ERRO · falha nos veículos é visível e permite tentar de novo", async () => {
+  const { container, unmount } = await mount();
+  const installed = globalThis.fetch;
+  let attempts = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (/^.*\/api\/v1\/auction-events\/evt-draft\/lots(\?|$)/.test(String(input)) && ++attempts === 1) {
+      return json(503, { error: { code: "UNAVAILABLE" } });
+    }
+    return installed(input, init);
+  }) as typeof fetch;
+  try {
+    await press(row(container, "evt-draft"));
+    assert.match(text(container), /Não foi possível carregar os veículos do leilão/);
+    assert.doesNotMatch(text(container), /Nenhum veículo foi incluído/);
+    await press(buttonText(container, "Tentar de novo"));
+    assert.equal(attempts, 2);
+    assert.ok(row(container, "lot-1"));
+  } finally {
+    globalThis.fetch = installed;
+    await unmount();
+  }
+});
+
+test("T-LEILOES-BARRA-LISTA · situação na barra da lista e busca só no menu lateral", async () => {
+  const { container, unmount } = await mount();
+  try {
+    const situation = elements(container, (el) => el.localName === "select" && el.getAttribute("aria-label") === "Situação do leilão")[0];
+    assert.ok(situation, "A situação precisa estar na barra da lista");
+    assert.equal(buttonText(container, "Filtrar"), undefined, "a aba não oferece outra busca por texto");
+    await act(async () => {
+      (propsOf(situation).onChange as (event: unknown) => void)({ currentTarget: { value: "draft" } });
+    });
+    await settle();
+    assert.ok(countCalls(/^GET \/auction-events\?[^ ]*situation=draft/) >= 1);
   } finally {
     await unmount();
   }
@@ -368,6 +419,34 @@ test("[T-10b] retirado por outro motivo mostra a frase genérica com a data", as
   try {
     await press(row(container, "evt-draft"));
     assert.match(serialize(container), /Retirado do leilão em 24\/02\/2026/, "outro motivo usa a frase genérica com a data");
+  } finally {
+    globalThis.fetch = installed;
+    await unmount();
+  }
+});
+
+test("T-LOTE-DESERTO-UI · mostra o lote sem lance no histórico e oculta ações de resultado", async () => {
+  const { container, unmount } = await mount("/patios/leiloes", 200, [...PERMISSIONS, "auction:record_result", "impound:transition"]);
+  const installed = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (/^.*\/api\/v1\/auction-events\/evt-draft\/lots(\?|$)/.test(String(input))) {
+      const { items } = eventLots("evt-draft") as { items: Record<string, unknown>[] };
+      const deserted = { ...items[0], id: "lot-deserto", status: "CANCELLED", close_reason: "DESERTED", closed_at: "2026-02-24T14:00:00Z" };
+      return json(200, { items: [...items, deserted], total: 4 });
+    }
+    return installed(input, init);
+  }) as typeof fetch;
+  try {
+    await press(row(container, "evt-draft"));
+    assert.match(text(container), /2 no lote · 1 sem lance · 1 retirado/);
+    await press(row(container, "lot-1"));
+    assert.ok(buttonText(container, "Arrematado"), "o usuário pode registrar resultado no lote ativo");
+    const deserted = row(container, "lot-deserto");
+    assert.ok(deserted);
+    assert.match(text(deserted), /Sem lance/);
+    await press(deserted);
+    assert.match(text(container), /Resultado em.*24\/02\/2026/);
+    assert.equal(buttonText(container, "Arrematado"), undefined);
   } finally {
     globalThis.fetch = installed;
     await unmount();
