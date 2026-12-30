@@ -698,10 +698,9 @@ export class ImpoundChecklistLinkService {
       this.toComparisonRun(actor, entryDetails),
       this.toComparisonRun(actor, exitDetails),
     ]);
-    const comparison = compareYardEntryExit({
-      ...(entry ? { entry } : {}),
-      ...(exit ? { exit } : {}),
-    });
+    const comparison = entryDetails && exitDetails && (!entry || !exit)
+      ? { state: "incompatible_models" as const, differences: [] }
+      : compareYardEntryExit({ ...(entry ? { entry } : {}), ...(exit ? { exit } : {}) });
     const hasDivergence = comparison.state === "comparable" && comparison.differences.length > 0;
     const acknowledged = (exitDetails?.acknowledgements.length ?? 0) > 0;
 
@@ -755,13 +754,14 @@ export class ImpoundChecklistLinkService {
     if (!details) return undefined;
     const checklists = await this.resolveChecklistService();
     const comparisonSource = await checklists.getComparison(actor, details.run.id);
+    if (!comparisonSource.template) return undefined;
     const answers = new Map(details.answers.map((answer) => [answer.componentId, answer.value]));
 
     return {
       runId: details.run.id,
       templateId: details.run.templateId,
       templateVersion: details.run.templateVersion,
-      components: (comparisonSource.template?.components ?? []).map((component) => ({
+      components: comparisonSource.template.components.map((component) => ({
         componentKey: component.componentKey,
         label: component.label,
         type: component.type,

@@ -1345,7 +1345,8 @@ export class ChecklistService {
     const details = await this.assertRunReadScope(actor, runId); // B-WO-LEITURA:vistoria-comparacao
     const authorId = details.run.collectionJustifiedBy;
     const [template, collectionJustifiedByName] = await Promise.all([
-      this.repository.getTemplateForRun(actor.tenantId, details.run.templateId),
+      this.repository.getTemplateForRun(actor.tenantId, details.run.templateId,
+        details.run.role === "custody_yard" || details.run.role === "custody_exit" ? details.run : undefined),
       authorId ? this.repository.findCollectionAuthorName?.(actor.tenantId, authorId) : undefined,
     ]);
 

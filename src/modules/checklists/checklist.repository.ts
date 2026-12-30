@@ -304,7 +304,7 @@ export interface ChecklistRepository {
   createTemplate(data: CreateTemplateData): Promise<ChecklistTemplate>;
   getTemplate(tenantId: string, checklistId: string): Promise<ChecklistTemplate | null>;
   getTemplateDetail(tenantId: string, checklistId: string): Promise<{ readonly template: ChecklistTemplate; readonly activeRuns: number } | null>;
-  getTemplateForRun(tenantId: string, checklistId: string): Promise<ChecklistTemplate | null>;
+  getTemplateForRun(tenantId: string, checklistId: string, execution?: YardChecklistExecution): Promise<ChecklistTemplate | null>;
   updateTemplate(data: UpdateTemplateData): Promise<TemplateMutationResult | null>;
   archiveTemplate(tenantId: string, checklistId: string, actorUserId: string, expectedUpdatedAt?: Date): Promise<TemplateMutationResult | null>;
   /** Publica e grava a aplicabilidade declarada numa só unidade: sem componente ou sem regra viva, nada muda. */
@@ -387,10 +387,19 @@ export interface ChecklistRepository {
 // vínculos em memória) a ignora. A garantia de atomicidade é do PostgreSQL e é medida lá (T-06).
 const MEMORY_CHECKLIST_TRANSACTION: ChecklistTransactionToken = { checklistTransaction: null };
 
+export type YardChecklistExecution = Pick<ChecklistRun, "id" | "templateVersion">;
+
+export const YARD_CHECKLIST_ROLES = ["custody_yard", "custody_exit"] as const;
+
+export function isYardChecklistRun(run: Pick<ChecklistRun, "role">): boolean {
+  return run.role === "custody_yard" || run.role === "custody_exit";
+}
+
 export class InMemoryChecklistRepository implements ChecklistRepository {
   readonly applicability = new InMemoryChecklistApplicabilityRepository();
   private readonly templates = new Map<string, ChecklistTemplate>();
   private readonly runs = new Map<string, ChecklistRun>();
+  private readonly templateSnapshots = new Map<string, ChecklistTemplate>();
   private readonly answers = new Map<string, ChecklistRunAnswer>();
   private readonly attachments = new Map<string, ChecklistAttachment>();
   private readonly markers = new Map<string, ChecklistMarker>();
@@ -453,9 +462,20 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     return template;
   }
 
-  async getTemplateForRun(tenantId: string, checklistId: string): Promise<ChecklistTemplate | null> {
+  async getTemplateForRun(tenantId: string, checklistId: string, execution?: YardChecklistExecution): Promise<ChecklistTemplate | null> {
     const template = this.templates.get(checklistId);
-    return template?.tenantId === tenantId ? template : null;
+    if (template?.tenantId !== tenantId) return null;
+    if (!execution) return template;
+    return this.templateSnapshots.get(execution.id) ?? (template.version === execution.templateVersion ? template : null);
+  }
+
+  private preserveYardTemplates(template: ChecklistTemplate): void {
+    for (const run of this.runs.values()) {
+      if (run.tenantId === template.tenantId && run.templateId === template.id && run.templateVersion === template.version &&
+          isYardChecklistRun(run) && !this.templateSnapshots.has(run.id)) {
+        this.templateSnapshots.set(run.id, structuredClone(template));
+      }
+    }
   }
 
   async getTemplateDetail(tenantId: string, checklistId: string) {
@@ -512,6 +532,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       ...(status === "published" && !template.publishedAt ? { publishedAt: now } : {}),
     };
 
+    this.preserveYardTemplates(template);
     this.templates.set(updated.id, updated);
 
     return { ...updated, template: updated, previous: template, activeRuns };
@@ -535,6 +556,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       deletedAt: now,
     };
 
+    this.preserveYardTemplates(template);
     this.templates.set(updated.id, updated);
 
     return { ...updated, template: updated, previous: template, activeRuns: await this.countActiveRunsForTemplate(tenantId, checklistId) };
@@ -578,6 +600,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       schema: buildSchema(template.schema, template.components),
     };
 
+    this.preserveYardTemplates(template);
     this.templates.set(updated.id, updated);
 
     return { ...updated, template: updated, previous: template, activeRuns: await this.countActiveRunsForTemplate(tenantId, checklistId) };
@@ -1120,6 +1143,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     this.applicability.reset();
     this.templates.clear();
     this.runs.clear();
+    this.templateSnapshots.clear();
     this.answers.clear();
     this.attachments.clear();
     this.markers.clear();
