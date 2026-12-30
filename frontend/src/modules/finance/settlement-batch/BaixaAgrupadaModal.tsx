@@ -26,7 +26,7 @@ import {
   canResendBatch, canReverseBatchEntry, canSendBatch, canSettle, canViewCompletedBatches, EMPTY_LINE,
   clearAttempt, keepAttempt, partsFor, readAttempts, titleBalance, titleLabel, type BatchAccess,
 } from "./settlement-batch.logic";
-import { batchEntryStatus, batchErrorMessage, readBatchCheques, readBatchEntries, rereadTitles, submitSettlementBatch } from "./settlement-batch.service";
+import { batchEntryStatus, batchErrorMessage, hasClosedCashAccount, readBatchCheques, readBatchEntries, rereadTitles, submitSettlementBatch } from "./settlement-batch.service";
 import type { BatchAttempt, CommonDraft, LineDraft, SettlementBatchPart, SettlementBatchResult } from "./settlement-batch.types";
 
 // B-J4-BAIXA-AGRUPADA-CAIXA (F4) — a janela da baixa agrupada: marcar parcelas do mesmo pátio e tipo → dizer como cada
@@ -162,11 +162,29 @@ export function BaixaAgrupadaModal({
   const payments = prepared.flatMap((item) => (typeof item.parts === "string" ? [] : item.parts));
   const incomplete = prepared.some((item) => typeof item.parts === "string");
   const tooMany = payments.length > MAX_BATCH_PAYMENTS;
-  const usesCash = payments.some((part) => part.payment_method === "cash");
+  const cashAccountKey = direction === "receivable" && step === "pagar" && view === "nova"
+    ? [...new Set(payments.filter((part) => part.payment_method === "cash").map((part) => part.account_id))].sort().join(",")
+    : "";
+  const canReadCash = can("financial_entries:read");
+  const [cashCheck, setCashCheck] = useState<{
+    context: FinanceApiContext; yardId: string; accounts: string; closed: boolean;
+  } | null>(null);
+  useEffect(() => {
+    if (!canReadCash || !yardId || !cashAccountKey) return;
+    const request = new AbortController();
+    setCashCheck(null);
+    void hasClosedCashAccount(context, yardId, cashAccountKey.split(","), request.signal).then((closed) => {
+      if (!request.signal.aborted) setCashCheck({ context, yardId, accounts: cashAccountKey, closed });
+    }, () => {
+      // Sem leitura confirmada, a resposta da baixa continua sendo a autoridade.
+    });
+    return () => request.abort();
+  }, [context, yardId, cashAccountKey, canReadCash]);
   const hasCheque = fresh.some((title) => lines[title.id]?.mode === "cheque");
   const canConfirm = canSendBatch(access, direction, hasCheque);
-  const yardCash = cashBoard.status === "ready" ? cashBoard.lines.find((line) => line.yardId === yardId) : undefined;
-  const cashWarning = cashClosed || (direction === "receivable" && usesCash && yardCash !== undefined && yardCash.current === null);
+  const checkedClosed = canReadCash && cashCheck?.context === context && cashCheck.yardId === yardId
+    && cashCheck.accounts === cashAccountKey && cashCheck.closed;
+  const cashWarning = cashClosed || checkedClosed;
 
   function restart() {
     setSelected([]);
@@ -548,7 +566,7 @@ export function BaixaAgrupadaModal({
               Não foi possível reler os saldos. O registro fica travado até a conferência.
             </p>
           ) : null}
-          {cashWarning && !message ? <p className="ui-alert ui-alert--warning">O caixa deste pátio está fechado: o recebimento em dinheiro só entra com ele aberto.</p> : null}
+          {cashWarning && !message ? <p className="ui-alert ui-alert--warning">Há conta selecionada sem caixa aberto. Confira o caixa da conta que vai receber em dinheiro.</p> : null}
           <div className="baixa-agrupada__acoes">
             <span className="baixa-agrupada__nota">
               {tooMany ? `São ${payments.length} pagamentos; o máximo é ${MAX_BATCH_PAYMENTS}. Volte e marque menos parcelas.` : `${plural(fresh.length, "parcela", "parcelas")} · ${yardName(yardId)}. O sistema confere o total antes de gravar.`}
