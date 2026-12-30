@@ -128,7 +128,7 @@ test("B-CONFIG-USUARIO T-11: engrenagem nos dois shells, só as seções que fun
       assert.equal(gear(view.container)[0].getAttribute("aria-current"), "page");
       assert.deepEqual(
         sections(view.container),
-        ["Meu perfil", "Aparência", "Segurança", "Preferências de trabalho", "Ajuda"],
+        ["Meu perfil", "Aparência", "Segurança", "Preferências de trabalho", "Ajuda", ...(scope === "tenant" ? ["Notificações"] : [])],
       );
       assert.equal(elements(view.container, (el) => el.getAttribute("aria-label") === "Aparência das telas").length, 0, "o menu antigo saiu");
       const card = elements(view.container, (el) => (el.getAttribute("class") ?? "") === "ps-sb__info")[0];
@@ -294,4 +294,39 @@ test("CA-12: a preferencia salva abre no console enquanto existir no menu efetiv
   const user = { roles: ["Super Admin"], permissions: ["platform:tenants:read", "platform:health:read"] };
   assert.equal(await resolveStartRoute(context, user, "/platform/tenants", "platform"), "/platform/health");
   assert.equal(await resolveStartRoute(context, { ...user, permissions: ["platform:tenants:read"] }, "/platform/tenants", "platform"), "/platform/tenants");
+});
+
+test("CA-F6-AVISOS: configura somente assuntos autorizados e preserva os outros na gravação", async () => {
+  seed({ mutedNotifications: ["insurance.renewal"] });
+  const permissions = ["notifications:read", "fines:read"];
+  setStoredAuthSession({ ...mockSession, user: {
+    ...mockSession.user, id: "pessoa-1", name: "Pessoa Exemplo", roles: ["support"], permissions,
+  } as typeof mockSession.user });
+  const { container, unmount } = await mount("/minhas-configuracoes");
+  try {
+    const section = button(container, "Notificações");
+    assert.ok(section, "a seção aparece para quem pode gerenciar ao menos um assunto");
+    await click(section);
+    const option = (label: string) => elements(container, (el) => el.localName === "label" && text(el).includes(label))
+      .flatMap((labelEl) => elements(labelEl, (el) => el.localName === "input" && propsOf(el).type === "checkbox"))[0];
+
+    const fine = option("Multa a vencer");
+    assert.ok(fine);
+    assert.equal(propsOf(fine).checked, true);
+    assert.equal(option("Seguro a vencer"), undefined, "sem acesso ao assunto, não aparece");
+    assert.equal(option("Segurança da conta"), undefined, "aviso obrigatório não tem controle");
+    const change = propsOf(fine).onChange as (event: { currentTarget: { checked: boolean } }) => void;
+
+    await act(() => change({ currentTarget: { checked: false } }));
+    await click(button(container, "Salvar"));
+    assert.deepEqual(patches(), [{ mutedNotifications: ["insurance.renewal", "fine.due"] }]);
+    assert.equal(propsOf(option("Multa a vencer")!).checked, false);
+
+    const enable = propsOf(option("Multa a vencer")!).onChange as typeof change;
+    await act(() => enable({ currentTarget: { checked: true } }));
+    await click(button(container, "Salvar"));
+    assert.deepEqual(patches().at(-1), { mutedNotifications: ["insurance.renewal"] });
+  } finally {
+    await unmount();
+  }
 });
