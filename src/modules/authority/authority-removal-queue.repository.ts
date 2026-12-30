@@ -17,6 +17,7 @@ import {
   type AuthorityRemovalDetailRow,
   type AuthorityRemovalQueueRow,
 } from "./authority-removal-queue.dto.js";
+import { REMOVAL_VISIBLE_TEXT_SQL_PATTERN } from "./authority-removal-text.js";
 import { authorityRemovalReachYards, type JoinedRemovalEntry } from "./authority-removal.types.js";
 import type {
   AuthorityRemovalAlarmPage,
@@ -68,10 +69,15 @@ const ITEM_COLUMNS = Prisma.sql`
   COALESCE(r.yard_id, ip.yard_id) AS yard_id, y.name AS yard_name, ry.id IS NOT NULL AS yard_ready, ${SERVICE_READY} AS service_ready`;
 
 // A mesma regra de pendingFieldsOf, para o filtro e o total saírem do banco. O teste da fila compara as duas.
+function isBlankSql(column: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`(COALESCE(${column}, '') COLLATE "C" !~ ${REMOVAL_VISIBLE_TEXT_SQL_PATTERN})`;
+}
+
 const HAS_PENDING = Prisma.sql`(r.status = 'OPEN' AND r.work_order_id IS NULL AND (
-  COALESCE(r.owner_name, '') !~ '\S' OR COALESCE(r.plate, '') !~ '\S' OR COALESCE(${VEHICLE_MODEL}, '') !~ '\S'
-  OR COALESCE(r.vehicle_color, '') !~ '\S' OR ry.id IS NULL OR NOT ${SERVICE_READY}
-  OR (COALESCE(r.address, '') !~ '\S' AND COALESCE(r.location_note, '') !~ '\S' AND (r.latitude IS NULL OR r.longitude IS NULL))))`;
+  ${isBlankSql(Prisma.sql`r.owner_name`)} OR ${isBlankSql(Prisma.sql`r.plate`)} OR ${isBlankSql(VEHICLE_MODEL)}
+  OR ${isBlankSql(Prisma.sql`r.vehicle_color`)} OR ry.id IS NULL OR NOT ${SERVICE_READY}
+  OR (${isBlankSql(Prisma.sql`r.address`)} AND ${isBlankSql(Prisma.sql`r.location_note`)}
+      AND (r.latitude IS NULL OR r.longitude IS NULL))))`;
 
 function buildQueueFilter(filter: Omit<AuthorityRemovalQueueFilter, "limit" | "offset" | "alarm">): Prisma.Sql {
   return Prisma.sql`

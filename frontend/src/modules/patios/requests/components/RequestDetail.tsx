@@ -1,3 +1,4 @@
+import { isRemovalTextBlank } from "../../../../../../src/modules/authority/authority-removal-text";
 import { Check, Combine, Info, Save } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -283,7 +284,7 @@ export function RequestDetail({
             <Input {...fieldProps("city", "Cidade")} maxLength={80} onChange={(event) => set("city")(event.target.value)} />
             <Input {...fieldProps("state", "UF")} maxLength={2} onChange={(event) => set("state")(event.target.value.toUpperCase())} />
           </div>
-          {!form.address.trim() && !detail.locationNote && detail.latitude === null ? (
+          {isRemovalTextBlank(form.address) && isRemovalTextBlank(detail.locationNote) && (detail.latitude === null || detail.longitude === null) ? (
             <p style={{ margin: "8px 0 0", fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>Sem local informado. Não impede o aceite.</p>
           ) : null}
         </section>

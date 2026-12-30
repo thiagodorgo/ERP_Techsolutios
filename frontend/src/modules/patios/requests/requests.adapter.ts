@@ -1,3 +1,4 @@
+import { isRemovalTextBlank } from "../../../../../src/modules/authority/authority-removal-text";
 import { ApiError } from "../../../services/api/client";
 import type {
   JoinedContent,
@@ -86,7 +87,7 @@ export function formOf(detail: RemovalDetail, options: RemovalOptions | null): T
 }
 
 export function missingIn(form: TriageForm): readonly PendingField[] {
-  return REQUIRED_FIELDS.filter((field) => form[field.key].trim() === "").map((field) => field.pending);
+  return REQUIRED_FIELDS.filter((field) => isRemovalTextBlank(form[field.key])).map((field) => field.pending);
 }
 
 /** Só o que mudou: ausente não mexe, `null` esvazia. `null` = nada mudou. */
@@ -94,7 +95,7 @@ export function triagePatch(base: TriageForm, form: TriageForm, expectedUpdatedA
   const changes: Record<string, string | null> = {};
   for (const key of Object.keys(form) as Array<keyof TriageForm>) {
     const next = form[key].trim();
-    if (next !== base[key].trim()) changes[key] = next === "" ? null : next;
+    if (next !== base[key].trim()) changes[key] = isRemovalTextBlank(next) ? null : next;
   }
   return Object.keys(changes).length === 0 ? null : { expectedUpdatedAt, ...changes };
 }

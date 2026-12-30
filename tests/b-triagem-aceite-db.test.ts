@@ -107,6 +107,28 @@ if (!databaseUrl) {
     assert.equal(await totalDeOs(m), initialOrders + 2);
   });
 
+  test("TRI fila: o filtro de pendências concorda com o detalhe para textos invisíveis herdados", async () => {
+    const m = await mundo();
+    const pedido = await entrar(m);
+    const invisible = "\u200B\u007F\u3164\u{E0100}";
+    const legacy = { owner_name: invisible, address: invisible, location_note: invisible, latitude: null, longitude: null };
+    await m.h.admin.authorityRemovalRequest.update({ where: { id: pedido.id }, data: legacy });
+
+    const detail = await noConsole(m, m.gestor, "GET", `/${pedido.id}`);
+    assert.equal(detail.status, 200);
+    assert.deepEqual(detail.body.data.pendingFields, ["owner_name", "location"]);
+    const pending = await noConsole(m, m.gestor, "GET", "?pending=true&limit=200");
+    assert.equal(pending.status, 200);
+    assert.ok(pending.body.data.some((row: { id: string }) => row.id === pedido.id));
+
+    const fixed = await triar(m, pedido.id, { ownerName: "João", address: "Praça São João", vehicleColor: "🩶" });
+    assert.equal(fixed.status, 200);
+    assert.deepEqual(fixed.body.data.pendingFields, []);
+    const ready = await noConsole(m, m.gestor, "GET", "?pending=false&limit=200");
+    assert.equal(ready.status, 200);
+    assert.ok(ready.body.data.some((row: { id: string }) => row.id === pedido.id));
+  });
+
   test("TRI aceite: sem local só avisa, e o aceite passa", async () => {
     const m = await mundo();
     const pedido = await entrar(m, { location: undefined });

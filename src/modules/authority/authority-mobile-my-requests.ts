@@ -17,6 +17,7 @@ import { getMemoryWorkOrderRepositoryForTests } from "../work-orders/work-order.
 import { getMemoryAuthorityCredentialRepository } from "./authority-credential.repository.js";
 import type { AuthorityMobilePrincipal } from "./authority-mobile-auth.js";
 import { AUTHORITY_MOBILE_SESSION_TTL_SECONDS } from "./authority-mobile.session.js";
+import { isRemovalTextBlank } from "./authority-removal-text.js";
 import { pendingFieldsOf } from "./authority-removal-queue.dto.js";
 import { getMemoryAuthorityRemovalRepository, type InMemoryAuthorityRemovalRepository } from "./authority-removal.repository.js";
 import { readRemovalPlate } from "./authority-removal.validators.js";
@@ -140,19 +141,19 @@ function situationOf(row: MyRequestRow): MyRequestSituation {
 
 export function toMyRequestDto(row: MyRequestRow): MyRequestDto {
   // O que a pessoa já mandou num segundo envio não aparece como falta, mesmo antes de a triagem levar às colunas.
-  const later = (name: string): string | null => row.added.map((fields) => fields[name]).find((text) => !!text?.trim()) ?? null;
+  const later = (name: string): string | null => row.added.map((fields) => fields[name]).find((text) => !isRemovalTextBlank(text)) ?? null;
   const situation = situationOf(row);
   const missing = situation !== "sent" ? [] : pendingFieldsOf({
     status: row.status,
     workOrderId: row.workOrderId,
-    ownerName: row.ownerName ?? later("ownerName"),
-    plate: row.plate ?? readRemovalPlate(later("plate")) ?? null,
-    vehicleModel: row.vehicleModel ?? later("vehicleModel"),
-    vehicleColor: row.vehicleColor ?? later("vehicleColor"),
+    ownerName: isRemovalTextBlank(row.ownerName) ? later("ownerName") : row.ownerName,
+    plate: isRemovalTextBlank(row.plate) ? readRemovalPlate(later("plate")) ?? null : row.plate,
+    vehicleModel: isRemovalTextBlank(row.vehicleModel) ? later("vehicleModel") : row.vehicleModel,
+    vehicleColor: isRemovalTextBlank(row.vehicleColor) ? later("vehicleColor") : row.vehicleColor,
     // Pátio e serviço são assunto da empresa: nunca aparecem como falta de quem pediu.
     yardReady: true,
     serviceReady: true,
-    hasLocation: row.hasCoordinates || [row.address, row.locationNote, later("address"), later("freeText")].some((text) => !!text?.trim()),
+    hasLocation: row.hasCoordinates || [row.address, row.locationNote, later("address"), later("freeText")].some((text) => !isRemovalTextBlank(text)),
   });
   return {
     client_action_id: row.clientActionId,

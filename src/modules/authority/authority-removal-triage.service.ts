@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { isRemovalTextBlank } from "./authority-removal-text.js";
 import { pendingFieldsOf } from "./authority-removal-queue.dto.js";
 import { canReadJoinedEntry } from "./authority-removal-queue.repository.js";
 import {
@@ -204,7 +205,7 @@ async function acceptCall(
       plate: row.plate!,
       serviceCatalogId: row.serviceCatalogId!,
       yardId: row.yardId,
-      serviceAddress: row.address ?? row.locationNote ?? undefined,
+      serviceAddress: [row.address, row.locationNote].find((value) => !isRemovalTextBlank(value)) ?? undefined,
       serviceCity: row.city ?? undefined,
       serviceState: row.state ?? undefined,
       serviceLatitude: row.latitude ?? undefined,
