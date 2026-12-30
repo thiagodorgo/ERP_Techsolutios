@@ -11,6 +11,8 @@ export * from "./reconciliation.engine.js";
 export * from "./reconciliation.routes.js";
 export * from "./reconciliation.service.js";
 export * from "./reconciliation.types.js";
+export * from "./financial-cutover.types.js";
+export * from "./financial-cutover-gate.js";
 export * from "./cutover-state.port.js";
 export * from "./cutover.service.js";
 export * from "./contracts/m10-cutover-contract.js";
