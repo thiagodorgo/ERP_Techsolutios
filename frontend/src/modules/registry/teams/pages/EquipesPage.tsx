@@ -1,5 +1,5 @@
 import { Ban, Building2, Pencil, Plus, RefreshCw, RotateCcw, UserMinus } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
@@ -39,9 +39,6 @@ const STATUS_TABS: readonly { value: TeamsStatusFilter; label: string }[] = [
   { value: "active", label: "Ativas" },
   { value: "inactive", label: "Inativas" },
 ];
-
-const memberTextStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)" };
-const memberListStyle: CSSProperties = { ...memberTextStyle, paddingLeft: "var(--space-16)" };
 
 function withoutMembership(team: Team): Team {
   return { ...team, members: [], memberCount: null, leaderUserId: null, leaderOutsideScope: false };
@@ -270,7 +267,7 @@ function EquipesContent() {
         <>
           <strong>{team.name}</strong>
           {missing.length > 0 ? (
-            <span title={`Falta: ${missing.join(", ")}`} style={{ marginLeft: "var(--space-8)" }}>
+            <span title={`Falta: ${missing.join(", ")}`} className="pat-teams-missing">
               <Chip tone="warning">Falta completar</Chip>
             </span>
           ) : null}
@@ -580,16 +577,16 @@ export function TeamRowDetail({
         <div className="pat-ab-detail-col">
           <div className="pat-ab-detail-label pat-ab-detail-label--section">Membros</div>
           {detailState === "loading" ? (
-            <p style={memberTextStyle}>Carregando integrantes…</p>
+            <p className="pat-teams-member-text">Carregando integrantes…</p>
           ) : detailState === "error" ? (
-            <p role="alert" style={memberTextStyle}>
+            <p role="alert" className="pat-teams-member-text">
               Não foi possível carregar os integrantes e as observações.{" "}
               <button type="button" className="pat-btn pat-btn--sm" onClick={onRetry}>Tentar novamente</button>
             </p>
           ) : team.members.length === 0 ? (
-            <p style={memberTextStyle}>Nenhum integrante vinculado.</p>
+            <p className="pat-teams-member-text">Nenhum integrante vinculado.</p>
           ) : (
-            <ul style={memberListStyle}>
+            <ul className="pat-teams-member-text pat-teams-member-detail-list">
               {team.members.map((member) => (
                 <li key={member.id}>{member.userName ?? "Usuário"}{member.roleInTeam ? ` — ${member.roleInTeam}` : ""}</li>
               ))}

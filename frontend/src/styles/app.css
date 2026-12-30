@@ -13177,6 +13177,17 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 
 .pat-teams-add-member-row { display: flex; align-items: flex-end; gap: var(--space-8); flex-wrap: wrap; margin-top: var(--space-8); }
 
+.pat-teams-member-user { flex: 1 1 200px; }
+.pat-teams-member-role { flex: 1 1 160px; }
+.pat-teams-hint { font-size: var(--text-sm); color: var(--text-secondary); }
+.pat-teams-notes { min-height: 64px; padding: var(--space-10); resize: vertical; }
+.pat-teams-members { margin-top: var(--space-16); }
+.pat-teams-members > h3 { font-size: var(--text-sm); font-weight: 700; margin-bottom: var(--space-8); }
+.pat-teams-member-list { list-style: none; margin: 0; padding: 0; }
+.pat-teams-missing { margin-left: var(--space-8); }
+.pat-teams-member-text { margin: 0; font-size: var(--text-sm); }
+.pat-teams-member-detail-list { padding-left: var(--space-16); }
+
 .pat-teams-filter-row { display: flex; align-items: center; gap: var(--space-8); flex-wrap: wrap; }
 
 .pat-branches-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-12); }
