@@ -13149,3 +13149,19 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-teams-add-member-row { display: flex; align-items: flex-end; gap: var(--space-8); flex-wrap: wrap; margin-top: var(--space-8); }
 
 .pat-teams-filter-row { display: flex; align-items: center; gap: var(--space-8); flex-wrap: wrap; }
+
+.pat-branches-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-12); }
+
+.pat-branches-section { grid-column: 1 / -1; font-size: var(--text-sm); font-weight: 600; color: var(--text-secondary); }
+
+.pat-branches-cnpj-lookup { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-12); grid-column: 1 / -1; }
+
+.pat-branches-nota { margin: 2px 0 8px; font-size: var(--text-xs); color: var(--text-secondary); }
+
+.pat-branches-logo-placeholder { width: 84px; height: 40px; flex-shrink: 0; border-radius: 8px; border: 1px dashed var(--border-subtle); display: flex; align-items: center; justify-content: center; font-size: var(--text-xs); color: var(--text-secondary); }
+
+.pat-branches-doc-card { flex: 1 1 150px; max-width: 220px; border: 1px solid var(--border-subtle); border-radius: 8px; padding: 10px; }
+
+.pat-branches-doc-logo-placeholder { width: 56px; height: 26px; flex-shrink: 0; border-radius: 5px; border: 1px dashed var(--border-subtle); display: inline-flex; align-items: center; justify-content: center; font-size: 9px; color: var(--text-secondary); }
+
+.pat-branches-comparison-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 4rem; gap: var(--space-4) var(--space-12); align-items: center; overflow-wrap: anywhere; font-size: var(--text-sm); }

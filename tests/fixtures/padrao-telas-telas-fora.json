@@ -376,7 +376,7 @@
     "/cadastros/servicos": 6,
     "/cadastros/tabelas-valores": 9,
     "/cadastros/tarifas": 10,
-    "/cadastros/filiais": 14,
+    "/cadastros/filiais": 5,
     "/cadastros/credenciais-autoridade": 3,
     "/cadastros/classificacoes-financeiras": 4,
     "/relatorios/entradas-saidas": 3,

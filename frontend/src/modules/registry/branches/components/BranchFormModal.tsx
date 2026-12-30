@@ -26,27 +26,17 @@ const FIELD_ID: Record<string, string> = {
 const CREATE_KINDS: readonly BranchKind[] = ["FILIAL", "SETOR"];
 const SECTOR_PARENT_REASONS = new Set(["sector_parent_required", "invalid_parent"]);
 
-const gridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-  gap: "var(--space-12)",
-};
-
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const sectionStyle: CSSProperties = { gridColumn: "1 / -1", fontSize: "var(--text-sm)", fontWeight: 600, color: "var(--text-secondary)" };
-const cnpjLookupStyle: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: "var(--space-12)", gridColumn: "1 / -1" };
+
 const formSections = [
   ["cadastro", "Cadastro"], ["endereco", "Endereço"], ["contatos", "Contatos"], ["marca", "Marca"],
 ] as const;
 type FormSection = (typeof formSections)[number][0] | "receita";
 type SelectedField = { readonly before: string; readonly applied: string };
 // B-LEG-M12-11b — seção "Marca" (t3-05/t3-06): caixa do logo + prévia estática de onde ele aparece.
-const notaStyle: CSSProperties = { margin: "2px 0 8px", fontSize: "var(--text-xs)", color: "var(--text-secondary)" };
+
 const logoBoxStyle: CSSProperties = { ...fullWidth, display: "flex", gap: "var(--space-12)", alignItems: "flex-start" };
-const logoPlaceholderStyle: CSSProperties = { width: 84, height: 40, flexShrink: 0, borderRadius: 8, border: "1px dashed var(--border-subtle)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "var(--text-xs)", color: "var(--text-secondary)" };
-const docCardStyle: CSSProperties = { flex: "1 1 150px", maxWidth: 220, border: "1px solid var(--border-subtle)", borderRadius: 8, padding: 10 };
-const docLogoPlaceholderStyle: CSSProperties = { width: 56, height: 26, flexShrink: 0, borderRadius: 5, border: "1px dashed var(--border-subtle)", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 9, color: "var(--text-secondary)" };
+
 const docBarStyle: CSSProperties = { display: "block", height: 6, borderRadius: 3, background: "var(--surface-panel-muted)", margin: "4px 0" };
 
 const LOGO_MAX_BYTES = 1048576;
@@ -449,7 +439,7 @@ export function BranchFormModal({
         ) : null}
 
         <div hidden={section !== "cadastro"}>
-          <div style={gridStyle}>
+          <div className="pat-branches-grid">
             {!isEdit ? (
               <div style={fullWidth}>
                 <Select label="Tipo" value={kind} onChange={(event) => {
@@ -530,8 +520,8 @@ export function BranchFormModal({
 
             {!isSector ? (
               <>
-            <span style={sectionStyle}>Dados cadastrais</span>
-            <div style={cnpjLookupStyle}>
+            <span className="pat-branches-section">Dados cadastrais</span>
+            <div className="pat-branches-cnpj-lookup">
               <Field
                 id={FIELD_ID.cnpj}
                 label="CNPJ"
@@ -555,7 +545,7 @@ export function BranchFormModal({
             </div>
             {legalCompany ? (
               <div style={fullWidth}>
-                <p style={notaStyle} aria-live="polite">{branch?.cnpj === documentDigits && branch?.receitaStatus
+                <p className="pat-branches-nota" aria-live="polite">{branch?.cnpj === documentDigits && branch?.receitaStatus
                   ? `Situação na Receita: ${branchReceitaSummary(branch)}` : "Sem consulta à Receita"}</p>
                 {mayLookup && receita.state.status === "error" ? (
                   <Alert tone="warning" title="Pesquisa na Receita">{receita.state.message}</Alert>
@@ -641,13 +631,13 @@ export function BranchFormModal({
           </div>
 
           <div hidden={section !== "contatos"}>
-            <div style={gridStyle}>
-            <span style={sectionStyle}>Contato / responsável</span>
+            <div className="pat-branches-grid">
+            <span className="pat-branches-section">Contato / responsável</span>
             <Field label="Contato" value={contactName} onChange={setContactName} maxLength={200} autoComplete="off" />
             <Field label="E-mail do contato" value={contactEmail} onChange={setContactEmail} maxLength={254} autoComplete="off" />
             <Field label="Telefone do contato" value={contactPhone} onChange={setContactPhone} maxLength={30} autoComplete="off" />
 
-            <span style={sectionStyle}>Contador</span>
+            <span className="pat-branches-section">Contador</span>
             <Field label="Contador" value={accountantName} onChange={setAccountantName} maxLength={200} autoComplete="off" />
             <Field label="E-mail do contador" value={accountantEmail} onChange={setAccountantEmail} maxLength={254} autoComplete="off" />
             <Field label="Telefone do contador" value={accountantPhone} onChange={setAccountantPhone} maxLength={30} autoComplete="off" />
@@ -655,12 +645,12 @@ export function BranchFormModal({
             </div>
           </div>
           <div hidden={section !== "marca"}>
-            <div style={gridStyle}>
+            <div className="pat-branches-grid">
             <div style={logoBoxStyle}>
               {branch && logoAttachmentId ? (
                 <BranchLogoPreview key={`${branch.id}:${logoAttachmentId}`} context={context} branchId={branch.id} logoAttachmentId={logoAttachmentId} width={84} height={40} alt={`Logo de ${branch.name}`} style={{ flexShrink: 0 }} />
               ) : (
-                <div style={logoPlaceholderStyle} aria-hidden="true">
+                <div className="pat-branches-logo-placeholder" aria-hidden="true">
                   sem logo
                 </div>
               )}
@@ -668,7 +658,7 @@ export function BranchFormModal({
                 <b style={{ fontSize: "var(--text-sm)" }}>Logo da empresa</b>
                 {branch ? (
                   <>
-                    <p style={notaStyle}>PNG, JPG ou SVG, até 1 MB. Fundo transparente fica melhor.</p>
+                    <p className="pat-branches-nota">PNG, JPG ou SVG, até 1 MB. Fundo transparente fica melhor.</p>
                     <div style={{ display: "flex", gap: "var(--space-8)", flexWrap: "wrap" }}>
                       <Button type="button" variant="secondary" size="sm" disabled={logoBusy || saving} onClick={() => logoInputRef.current?.click()}>
                         {logoBusy ? "Enviando…" : "Escolher arquivo"}
@@ -687,7 +677,7 @@ export function BranchFormModal({
                     <input ref={logoInputRef} type="file" accept={LOGO_ACCEPT} aria-label="Arquivo do logo" style={{ display: "none" }} onChange={(event) => void handleLogoFile(event)} />
                   </>
                 ) : (
-                  <p style={notaStyle}>Salve a filial para enviar o logo.</p>
+                  <p className="pat-branches-nota">Salve a filial para enviar o logo.</p>
                 )}
               </div>
             </div>
@@ -695,12 +685,12 @@ export function BranchFormModal({
               <div style={{ fontSize: "var(--text-xs)", fontWeight: 700, marginBottom: 6 }}>Onde o logo aparece</div>
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                 {DOC_PREVIEWS.map((doc) => (
-                  <div key={doc} style={docCardStyle}>
+                  <div key={doc} className="pat-branches-doc-card">
                     <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
                       {branch && logoAttachmentId ? (
                         <BranchLogoPreview key={`${branch.id}:${logoAttachmentId}`} context={context} branchId={branch.id} logoAttachmentId={logoAttachmentId} width={56} height={26} alt="" />
                       ) : (
-                        <span style={docLogoPlaceholderStyle}>sem logo</span>
+                        <span className="pat-branches-doc-logo-placeholder">sem logo</span>
                       )}
                       <b style={{ fontSize: "var(--text-xs)" }}>{doc}</b>
                     </div>
@@ -722,7 +712,7 @@ export function BranchFormModal({
           </>
         ) : null}
 
-        <footer style={footerStyle} className="exit-process-footer">
+        <footer className="pat-form-footer exit-process-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
