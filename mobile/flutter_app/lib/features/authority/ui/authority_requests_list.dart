@@ -168,7 +168,9 @@ int authorityOrphanPhotos(AuthorityRemovalsState state) {
 
 /// "Meus pedidos": só os da própria credencial.
 class AuthorityRequestsList extends ConsumerStatefulWidget {
-  const AuthorityRequestsList({super.key});
+  const AuthorityRequestsList({this.showTitle = true, super.key});
+
+  final bool showTitle;
 
   @override
   ConsumerState<AuthorityRequestsList> createState() =>
@@ -228,7 +230,7 @@ class _AuthorityRequestsListState extends ConsumerState<AuthorityRequestsList> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const PsSectionTitle('Meus pedidos'),
+        if (widget.showTitle) const PsSectionTitle('Meus pedidos'),
         ...authorityNotices(ref, state),
         if (offline)
           AuthorityNotice(
@@ -441,6 +443,7 @@ class _RequestCard extends StatelessWidget {
             AuthorityRemovalPhotos(
               key: ValueKey(item.photoTargetRef),
               photoTargetRef: item.photoTargetRef!,
+              inline: !offlineQueue,
             ),
         ],
       ),

@@ -307,10 +307,17 @@ void main() {
     expect(tab.posts, hasLength(1));
     expect(_uploads(tab), hasLength(2));
     expect(find.text('2 fotos enviadas.'), findsOneWidget);
+    expect(find.byTooltip('Pedir remoção'), findsNothing);
+    final another = find.widgetWithText(PsPrimaryButton, 'Pedir outra');
+    await tester.ensureVisible(another);
+    await ui.settle();
+    expect(another.hitTestable(), findsOneWidget);
     await ui.go('/authority/my-requests');
     await ui.tap(find.text('ABC1D23'));
     expect(find.text('Motivo: não informado'), findsOneWidget);
-    await ui.tap(find.text('Ver fotos'));
+    expect(find.text('Meus pedidos'), findsOneWidget);
+    expect(find.text('Ver fotos'), findsNothing);
+    expect(find.byType(PsPhotoGallery), findsOneWidget);
     expect(
       tab.calls.where((r) => r.method == 'GET' && r.path == _photosPath),
       hasLength(1),
@@ -347,7 +354,6 @@ void main() {
     final ui = await _Ui.open(tester, tab);
     await ui.go('/authority/my-requests');
     await ui.tap(find.text('ABC1D23'));
-    await ui.tap(find.text('Ver fotos'));
     expect(find.byKey(const Key('entrar-botao')), findsOneWidget);
     expect(
       find.text('O seu acesso terminou. Entre de novo para continuar.'),
@@ -393,7 +399,7 @@ void main() {
       await ui.tap(find.byTooltip('Atualizar'));
       await ui.settle();
       await ui.tap(find.text('ABC1D23'));
-      expect(find.text('Ver fotos'), findsOneWidget);
+      expect(find.byType(PsPhotoGallery), findsOneWidget);
       await capturar(tester, 'eaautor-2812-390x812-pedido-aberto-$name');
       await ui.close();
     });

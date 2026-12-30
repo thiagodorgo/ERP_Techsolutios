@@ -157,10 +157,13 @@ void main() {
     await page.close();
   });
 
-  for (final size in const [Size(390, 812), Size(768, 1024), Size(1440, 900)]) {
-    testWidgets('coluna central, navegação inferior e texto a 200% em $size', (
-      tester,
-    ) async {
+  for (final size in const [
+    Size(390, 812),
+    Size(768, 1024),
+    Size(924, 900),
+    Size(1440, 900),
+  ]) {
+    testWidgets('navegação responsiva e texto a 200% em $size', (tester) async {
       tester.platformDispatcher.textScaleFactorTestValue = 2;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       final page = AuthorityWebPage(tester);
@@ -172,20 +175,35 @@ void main() {
           await page.address(path);
           expect(page.path, path);
           final navigation = find.byType(NavigationBar);
-          final nav = tester.getRect(navigation);
-          expect(nav.center.dx, closeTo(size.width / 2, 1));
-          expect(nav.width, lessThanOrEqualTo(440));
-          expect(nav.bottom, closeTo(size.height, 1));
-          expect(
-            MediaQuery.textScalerOf(tester.element(navigation)).scale(10),
-            20,
-          );
+          final appBar = find.byType(AppBar);
+          if (size.width >= 900) {
+            expect(navigation, findsNothing);
+            final profile = find.widgetWithText(InkWell, 'Perfil');
+            expect(profile, findsOneWidget);
+            expect(tester.getRect(profile).right, lessThanOrEqualTo(220));
+          } else {
+            final nav = tester.getRect(navigation);
+            expect(nav.width, size.width);
+            expect(nav.bottom, closeTo(size.height, 1));
+          }
+          expect(MediaQuery.textScalerOf(tester.element(appBar)).scale(10), 20);
           expect(tester.takeException(), isNull, reason: '$mode $path');
         }
       }
       final button = find.widgetWithText(PsSecondaryButton, 'Sair');
       await tester.scrollUntilVisible(button, 120);
       expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
+      if (size.width == 768 || size.width == 1440) {
+        final rect = tester.getRect(button);
+        final bodyLeft = size.width == 1440 ? 220 : 0;
+        expect(rect.width, 720);
+        expect(rect.center.dx, (bodyLeft + size.width) / 2);
+      }
+      if (size.width == 1440) {
+        await tester.tap(find.widgetWithText(InkWell, 'Início'));
+        await page.settle();
+        expect(page.path, '/authority');
+      }
       await page.close();
     });
   }

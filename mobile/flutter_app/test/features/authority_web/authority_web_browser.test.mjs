@@ -15,10 +15,19 @@ const shots = process.env.AUTHORITY_WEB_SCREENSHOTS;
 const plate = "ABC1D23";
 const location = "Rua das Flores, 12";
 const reason = "Veículo em local proibido";
-const png = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-  "base64",
-);
+const photoSamples = await Promise.all([
+  readFile(new URL("./veiculo-ficticio-vista.jpg", import.meta.url)),
+  readFile(new URL("./veiculo-ficticio-detalhe.jpg", import.meta.url)),
+]);
+
+const previousRequests = [
+  ["MNO4P56", "Avenida Central, 970", "sent", 1],
+  ["QRS7T89", "Rua das Oficinas, 88", "received", 3],
+  ["UVW0X12", "Praça da Matriz, 45", "closed", 5],
+].map(([plate, location_note, situation, days]) => ({
+  plate, location_note, situation,
+  requested_at: new Date(Date.now() - days * 86_400_000).toISOString(),
+}));
 const sizes = [
   { width: 390, height: 812 },
   { width: 768, height: 1024 },
@@ -95,7 +104,7 @@ function mock() {
         }
         if (path === removals && method === "GET") {
           return json(response, 200, {
-            items: posts.map((post) => ({
+            items: [...posts.map((post) => ({
               client_action_id: post.client_action_id,
               plate: post.plate,
               location_note: post.location,
@@ -103,7 +112,7 @@ function mock() {
               requested_at: new Date().toISOString(),
               situation: "received",
               photo_target_ref: target,
-            })),
+            })), ...(posts.length ? previousRequests : [])],
           });
         }
         if (path === photos && method === "POST") {
@@ -111,21 +120,22 @@ function mock() {
           const multipart = await body(request);
           const id = multipart.toString().match(/name="photo_client_action_id"\r\n\r\n([0-9a-f-]+)/)?.[1];
           assert.match(id ?? "", /^[0-9a-f-]{36}$/);
-          assert.ok(multipart.includes(png));
+          const sample = photoSamples.find((photo) => multipart.includes(photo));
+          assert.ok(sample);
           uploads.push(id);
-          stored.set(id, png);
+          stored.set(id, sample);
           return json(response, 200, { status: "stored" });
         }
         if (path === photos && method === "GET") {
           return json(response, 200, [...stored.keys()].map((photo_ref) => ({
-            photo_ref, content_type: "image/png",
+            photo_ref, content_type: "image/jpeg",
           })));
         }
         if (path.startsWith(photos + "/") && method === "GET") {
           const bytes = stored.get(path.slice(photos.length + 1));
           assert.ok(bytes);
           response.writeHead(200, {
-            "Content-Type": "image/png",
+            "Content-Type": "image/jpeg",
             "Cache-Control": noStore,
           }).end(bytes);
           return;
@@ -180,16 +190,16 @@ async function typeInto(page, name, text, clear = false) {
   await page.keyboard.insertText(text);
 }
 
-async function addPhoto(page, name) {
+async function addPhoto(page, name, buffer) {
   await visibleText(page, /Adicionar foto/).first().click();
   const picker = page.waitForEvent("filechooser");
   await visibleText(page, /Galeria/).first().click();
-  await (await picker).setFiles({ name, mimeType: "image/png", buffer: png });
+  await (await picker).setFiles({ name, mimeType: "image/jpeg", buffer });
 }
 
 async function capture(page, size, screen) {
   if (shots) {
-    const name = ["eaautor-2812", size.width + "x" + size.height, screen].join("-");
+    const name = ["eaautorb-2812", size.width + "x" + size.height, screen].join("-");
     await page.screenshot({ path: join(shots, name + ".png") });
   }
 }
@@ -269,9 +279,9 @@ test("FP-9 · entrar, enviar duas fotos, reenviar só a segunda, abrir o pedido 
     await typeInto(page, /^Local do veículo/, location);
     await typeInto(page, /^Motivo/, reason);
     await page.keyboard.press("Tab");
-    await addPhoto(page, "primeira.png");
+    await addPhoto(page, "vista.jpg", photoSamples[0]);
     await expect(visibleText(page, /^Foto 1(?:\n|$)/).first()).toBeVisible();
-    await addPhoto(page, "segunda.png");
+    await addPhoto(page, "detalhe.jpg", photoSamples[1]);
     await expect(visibleText(page, /^Foto 2(?:\n|$)/).first()).toBeVisible();
     await button(page, "Pedir remoção").last().click();
     await expect(visibleText(page, /^Pedido enviado(?:\n|$)/).first()).toBeVisible();
@@ -292,18 +302,35 @@ test("FP-9 · entrar, enviar duas fotos, reenviar só a segunda, abrir o pedido 
     assert.notEqual(api.uploads[0], api.uploads[1]);
     assert.equal(api.uploads[1], api.uploads[2]);
     assert.equal(api.stored.size, 2);
+    assert.deepEqual([...api.stored.values()], photoSamples);
+
+    // Em celular, a navegação fica abaixo das ações e não lança uma dica
+    // sobre o rodapé da confirmação.
+    const another = button(page, "Pedir outra");
+    const navRequest = page.getByRole("tab", { name: /Pedir remoção/ });
+    await another.scrollIntoViewIfNeeded();
+    await expect(another).toBeInViewport();
+    await another.click({ trial: true });
+    await expect(navRequest).toBeInViewport();
+    await navRequest.hover();
+    await expect(page.locator('[role="tooltip"]')).toHaveCount(0);
+    await another.click({ trial: true });
+    await capture(page, sizes[0], "pedido-enviado-rodape");
 
     await go(page, "/authority/my-requests");
     const requestRow = button(page, new RegExp(plate));
     await expect(requestRow).toBeVisible();
+    for (const example of previousRequests) {
+      await expect(button(page, new RegExp(example.plate))).toBeVisible();
+    }
     for (const size of sizes) {
       await page.setViewportSize(size);
       await capture(page, size, "meus-pedidos");
     }
     await requestRow.click();
     await expect(visibleText(page, "Motivo: " + reason).first()).toBeVisible();
-    await visibleText(page, /Ver fotos/).first().click();
     await expect(visibleText(page, /Abrir a foto 2/).first()).toBeVisible();
+    await expect(visibleText(page, "Ver fotos")).toHaveCount(0);
     for (const size of sizes) {
       await page.setViewportSize(size);
       await capture(page, size, "pedido-aberto");

@@ -25,7 +25,7 @@ class AuthorityMyRequestsScreen extends ConsumerWidget {
       child: AuthorityPage(
         children: [
           if (allowed)
-            const AuthorityRequestsList()
+            const AuthorityRequestsList(showTitle: false)
           else
             const PsEmptyState(
               icon: Icons.lock_outline,
