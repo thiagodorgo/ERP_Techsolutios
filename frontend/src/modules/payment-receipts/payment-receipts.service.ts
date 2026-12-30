@@ -18,6 +18,7 @@ function filterQuery(filters: ReceiptFilters): URLSearchParams {
   if (filters.yardId) query.set("yard_id", filters.yardId);
   if (filters.branchId) query.set("branch_id", filters.branchId);
   if (filters.recipientId) query.set("recipient_id", filters.recipientId);
+  if (filters.search) query.set("search", filters.search);
   return query;
 }
 
@@ -70,7 +71,7 @@ export function periodFits(from: string, to: string): boolean {
 const STATUSES: Readonly<Record<string, ReceiptStatus>> = {
   "a-repassar": "TO_PAY", enviado: "SENT", recebido: "RECEIVED", retido: "RETAINED", liberado: "RELEASED", devolvido: "REFUNDED", margem: "PLATFORM_MARGIN",
 };
-const METHODS: Readonly<Record<string, ReceiptMethod>> = { pix: "pix", credito: "credit_card", debito: "debit_card", boleto: "boleto" };
+const METHODS: Readonly<Record<string, ReceiptMethod>> = { pix: "pix", credito: "credit_card", debito: "debit_card", boleto: "boleto", "sem-forma": "unknown" };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /** Valor que o servidor recusaria não entra. */
@@ -82,7 +83,7 @@ export function filtersFromSearch(params: URLSearchParams, today: string): Recei
   const period = isCivilDate(from) && isCivilDate(to) && periodFits(from, to) ? { from, to } : defaultPeriod(today);
   const page = Number(/^\d{1,5}$/.test(params.get("pagina") ?? "") ? params.get("pagina") : 1);
   return {
-    ...period, status: pick("situacao", STATUSES), method: pick("forma", METHODS),
+    ...period, search: normalizeReceiptPlate(params.get("q") ?? "") || undefined, status: pick("situacao", STATUSES), method: pick("forma", METHODS),
     yardId: uuid("patio"), branchId: uuid("filial"), recipientId: uuid("destinatario"),
     limit: RECEIPTS_PAGE_SIZE, offset: (Math.max(page, 1) - 1) * RECEIPTS_PAGE_SIZE,
   };
@@ -98,9 +99,12 @@ export function searchFromFilters(filters: ReceiptFilters, today: string): URLSe
   if (filters.yardId) params.set("patio", filters.yardId);
   if (filters.branchId) params.set("filial", filters.branchId);
   if (filters.recipientId) params.set("destinatario", filters.recipientId);
+  if (filters.search) params.set("q", filters.search);
   if (filters.offset > 0) params.set("pagina", String(filters.offset / filters.limit + 1));
   return params;
 }
+
+export function normalizeReceiptPlate(value: string): string { return value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10); }
 
 export function isFilterableMethod(method: string | null): method is ReceiptMethod { return (RECEIPT_METHODS as readonly (string | null)[]).includes(method); }
 
