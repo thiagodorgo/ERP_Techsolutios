@@ -14,7 +14,6 @@ export type ListCard = { readonly filter: string; readonly label: string; readon
 export type ListControls<T> = { readonly rows: readonly T[]; readonly pressed: (prefix: string) => string | null; readonly toggle: (key: string) => void };
 
 const toolbar: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-10)", alignItems: "center", justifyContent: "space-between" };
-const chartRow: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "stretch" };
 
 /** O corpo comum das duas visões: cartões e gráficos que filtram, busca, lista e o detalhe logo abaixo da linha. */
 export function RegistryListView<T extends { readonly id: string }>({
@@ -126,7 +125,7 @@ export function RegistryListView<T extends { readonly id: string }>({
         ))}
       </div>
       {known && rows.length ? (
-        <div style={chartRow}>
+        <div className="pat-authority-units-chart-row">
           {charts({ rows, pressed, toggle }).map((chart, index) => (
             <div key={index} style={{ flex: "1 1 300px", minWidth: 0 }}>
               {chart}

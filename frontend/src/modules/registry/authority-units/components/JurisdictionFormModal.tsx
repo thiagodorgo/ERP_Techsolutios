@@ -1,5 +1,5 @@
 import { Plus, X } from "lucide-react";
-import { useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { DailyServiceField } from "../../../patios/profiles/components/DailyServiceField";
@@ -22,12 +22,6 @@ const MODELS: readonly DailyModel[] = ["ROLLING_24H", "CALENDAR", "DATE_BASED"];
 const CAPS: readonly DailyCap[] = ["SIX_MONTHS", "THIRTY_DAYS_LEGACY", "UNLIMITED"];
 
 // Três colunas na janela larga; cada uma pede 300 px, então no celular (até cerca de 640 px) elas empilham.
-const columns: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: "var(--space-16)", alignItems: "start" };
-const column: CSSProperties = { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "var(--space-10)", alignContent: "start", minWidth: 0 };
-const pair: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-10)", alignItems: "end" };
-const list: CSSProperties = { display: "grid", gridAutoRows: "max-content", gap: "var(--space-6)", maxHeight: 184, overflowY: "auto", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-6)", padding: "var(--space-6) var(--space-10)" };
-const line: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", minHeight: 32, fontSize: "var(--text-sm)" };
-const grow: CSSProperties = { flex: 1, minWidth: 0 };
 
 type Props = {
   readonly context: RegistryApiContext;
@@ -149,8 +143,8 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
             </Alert>
           </div>
         ) : null}
-        <div style={columns}>
-          <div style={column}>
+        <div className="pat-authority-units-columns">
+          <div className="pat-authority-units-column">
             <div>
               <Input id="jur-name" label="Nome *" value={draft.name} maxLength={160} autoComplete="off" disabled={Boolean(profile)} aria-invalid={errors.name ? true : undefined} helper={profile ? "O nome não muda depois do cadastro." : undefined} onChange={(event) => change({ name: event.target.value })} />
               {error(errors.name)}
@@ -163,9 +157,9 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
               <div>
                 <ActiveYardsNotice source={source} emptyDetail="Cadastre ou reative um pátio, ou marque “Vale para todos os pátios”." />
                 {yards.length ? (
-                  <div style={list} role="group" aria-label="Pátios em que vale">
+                  <div className="pat-authority-units-list" role="group" aria-label="Pátios em que vale">
                     {yards.map((yard) => (
-                      <label key={yard.id} style={line}>
+                      <label key={yard.id} className="pat-authority-units-line">
                         <input type="checkbox" checked={draft.yardIds.includes(yard.id)} onChange={() => change({ yardIds: draft.yardIds.includes(yard.id) ? draft.yardIds.filter((id) => id !== yard.id) : [...draft.yardIds, yard.id] })} />
                         <span>{yard.name}</span>
                       </label>
@@ -177,8 +171,8 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
             )}
           </div>
 
-          <div style={column}>
-            <div style={pair}>
+          <div className="pat-authority-units-column">
+            <div className="pat-authority-units-pair">
               {DEADLINES.map(({ key, label }) => (
                 <div key={key}>
                   <Input id={`jur-${key}`} label={label} inputMode="numeric" maxLength={4} value={draft[key]} aria-invalid={errors[key] ? true : undefined} onChange={(event) => change({ [key]: event.target.value })} />
@@ -210,15 +204,15 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
             />
           </div>
 
-          <div style={column}>
+          <div className="pat-authority-units-column">
             <Checkbox label="Exigir os itens da entrada antes de ativar a custódia" checked={draft.entryCompositionRequired} onChange={(event) => change({ entryCompositionRequired: event.target.checked })} />
             <strong style={{ fontSize: "var(--text-sm)" }}>Documentos para liberar</strong>
             {draft.requirements.length ? (
-              <div style={list} role="group" aria-label="Documentos para liberar">
+              <div className="pat-authority-units-list" role="group" aria-label="Documentos para liberar">
                 {draft.requirements.map((item, index) => (
-                  <div key={item.code} style={line}>
-                    <span style={grow}>{item.label}</span>
-                    <label style={line}>
+                  <div key={item.code} className="pat-authority-units-line">
+                    <span className="pat-tag-colors__value">{item.label}</span>
+                    <label className="pat-authority-units-line">
                       <input type="checkbox" aria-label={`${item.label}: obrigatório`} checked={item.required} onChange={(event) => change({ requirements: draft.requirements.map((other, position) => (position === index ? { ...other, required: event.target.checked } : other)) })} />
                       Obrigatório
                     </label>
@@ -234,7 +228,7 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
               </Button>
             )}
             <div style={{ display: "flex", gap: "var(--space-8)", alignItems: "end" }}>
-              <div style={grow}>
+              <div className="pat-tag-colors__value">
                 <Input id="jur-requirement" label="Outro documento" value={requirement} maxLength={160} autoComplete="off" onChange={(event) => setRequirement(event.target.value)} />
               </div>
               <Button type="button" variant="secondary" aria-label="Incluir o documento" disabled={!requirement.trim()} onClick={addRequirement}>

@@ -13367,3 +13367,17 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-authority-credentials-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-12) var(--space-16); align-items: start; }
 
 .pat-authority-credentials-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-16); align-items: end; }
+
+.pat-authority-units-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: var(--space-16); align-items: start; }
+
+.pat-authority-units-column { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-10); align-content: start; min-width: 0; }
+
+.pat-authority-units-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-10); align-items: end; }
+
+.pat-authority-units-list { display: grid; grid-auto-rows: max-content; gap: var(--space-6); max-height: 184px; overflow-y: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-6); padding: var(--space-6) var(--space-10); }
+
+.pat-authority-units-line { display: flex; align-items: center; gap: var(--space-8); min-height: 32px; font-size: var(--text-sm); }
+
+.pat-authority-units-chart-row { display: flex; flex-wrap: wrap; gap: var(--space-16); align-items: stretch; }
+
+.pat-authority-units-muted { color: var(--text-secondary); margin: 0; }

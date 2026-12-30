@@ -8,7 +8,6 @@ import type { RegistryApiContext, UnitYards } from "../authority-units.types";
 
 const grid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "var(--space-10)", margin: 0, padding: 0, border: 0 };
 const option: CSSProperties = { display: "flex", alignItems: "center", gap: 8, minHeight: 44 };
-const muted: CSSProperties = { color: "var(--text-secondary)", margin: 0 };
 
 type Reading = { readonly state: "loading" } | { readonly state: "failed"; readonly message: string } | { readonly state: "denied" } | { readonly state: "ok"; readonly yards: UnitYards };
 
@@ -36,7 +35,7 @@ function useUnitYards(context: RegistryApiContext, unitId: string) {
 }
 
 function ReadingState({ reading, retry }: { readonly reading: Reading; readonly retry: () => void }) {
-  if (reading.state === "loading") return <p role="status" style={muted}>Carregando os pátios da unidade…</p>;
+  if (reading.state === "loading") return <p role="status" className="pat-authority-units-muted">Carregando os pátios da unidade…</p>;
   if (reading.state === "denied") return <Alert title="Acesso não permitido" tone="warning">Só quem tem acesso à organização inteira vê os pátios das unidades.</Alert>;
   if (reading.state === "failed") {
     return (
@@ -151,7 +150,7 @@ function UnitYardsModal({ context, unitId, unitName, onClose, onSaved }: { reado
     <Modal open size="lg" title={`Pátios de ${unitName}`} onClose={onClose}>
       <form className="page-stack" onSubmit={(event) => void save(event)} noValidate>
         <ReadingState reading={reading} retry={() => void load()} />
-        {yards && options.length === 0 ? <p style={muted}>Não há pátio ativo cadastrado.</p> : null}
+        {yards && options.length === 0 ? <p className="pat-authority-units-muted">Não há pátio ativo cadastrado.</p> : null}
         {yards && options.length > 0 ? (
           <>
             <fieldset style={grid}>
@@ -169,7 +168,7 @@ function UnitYardsModal({ context, unitId, unitName, onClose, onSaved }: { reado
             </Select>
           </>
         ) : null}
-        {leaving.length ? <p style={muted}>Ao salvar, sai da unidade por estar desativado: {leaving.map((yard) => yard.name).join(", ")}.</p> : null}
+        {leaving.length ? <p className="pat-authority-units-muted">Ao salvar, sai da unidade por estar desativado: {leaving.map((yard) => yard.name).join(", ")}.</p> : null}
         {error ? <div role="alert"><Alert title="Não foi possível salvar" tone="danger">{error}</Alert></div> : null}
         <footer className="quitacao__rodape">
           <Button type="button" variant="secondary" onClick={onClose} disabled={saving}>Cancelar</Button>
