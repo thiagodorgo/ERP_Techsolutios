@@ -222,6 +222,14 @@ export function LiberacoesPage() {
         kicker="Pátios"
         title="Liberações"
         subtitle="Restituições e saídas para reparo em andamento — abra o dossiê para conduzir a liberação (quem retira, quitação, autorização e comprovante)."
+        actions={mayOutput && !otherTab ? (
+          <ReleaseQueueOutputActions
+            key={JSON.stringify([session?.user.id, session?.sessionId, context.tenantId, context.branchId, outputFilters])}
+            filters={outputFilters}
+            context={context}
+            busyReading={loading || stale || sliceLoading || missingRows || Boolean(error)}
+          />
+        ) : undefined}
       />
 
       {canCheckLegacy || canSeeHeld ? (
@@ -248,18 +256,6 @@ export function LiberacoesPage() {
       ) : (
         <>
       {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
-
-      <div style={filterRowStyle}>
-        <Checkbox label="Incluir processos elegíveis (custódia ativa)" checked={includeEligible} onChange={(event) => setIncludeEligible(event.target.checked)} />
-        {mayOutput ? (
-          <ReleaseQueueOutputActions
-            key={JSON.stringify([session?.user.id, session?.sessionId, context.tenantId, context.branchId, outputFilters])}
-            filters={outputFilters}
-            context={context}
-            busyReading={loading || stale || sliceLoading || missingRows || Boolean(error)}
-          />
-        ) : null}
-      </div>
 
       <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
         {kpiCards.map((card) => {
@@ -312,9 +308,6 @@ export function LiberacoesPage() {
         </div>
       ) : null}
 
-      <FilterChip label={queueFilter ? filterText(queueFilter) : null} onClear={() => applyFilter(null)} />
-      <FilterChip label={searching ? `Busca: ${dense.search}` : null} onClear={() => dense.setSearch("")} />
-
       <Card
         title="Liberações"
         action={
@@ -324,6 +317,16 @@ export function LiberacoesPage() {
           </span>
         }
       >
+        <div style={filterRowStyle}>
+          <Checkbox
+            label="Incluir processos elegíveis (custódia ativa)"
+            checked={includeEligible}
+            onChange={(event) => setIncludeEligible(event.target.checked)}
+          />
+          <FilterChip label={queueFilter ? filterText(queueFilter) : null} onClear={() => applyFilter(null)} />
+          <FilterChip label={searching ? `Busca: ${dense.search}` : null} onClear={() => dense.setSearch("")} />
+        </div>
+
         {(loading && items.length === 0) || awaitingRows ? <Skeleton lines={5} /> : null}
 
         {missingRows ? (
