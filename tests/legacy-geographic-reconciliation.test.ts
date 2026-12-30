@@ -155,6 +155,9 @@ test("reconciliação compara geografia entregue pelo repositório", async () =>
   assert.equal(report.status, "blocked");
   assert.equal(report.version, "legacy_reconciliation@2");
   assert.equal(saved, report);
+  // Quem monta a evidência recebe a mesma comparação, sem ler de novo.
+  const measured = await service.record("tenant", null, snapshot);
+  assert.deepEqual(measured, { report, snapshot: { ...snapshot, geography: comparisons } });
 });
 
 test("comparações detectam mapa, espera e descritor ausentes", async () => {

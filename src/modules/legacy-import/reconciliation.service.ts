@@ -25,13 +25,23 @@ export class LegacyReconciliationService {
   ) {}
 
   async generate(tenantId: string, actorUserId: string | null, snapshot: LegacyReconciliationSnapshot) {
+    return (await this.record(tenantId, actorUserId, snapshot)).report;
+  }
+
+  /** Mede e grava. Devolve também o retrato medido, com a comparação dos endereços que entrou no relatório. */
+  async record(tenantId: string, actorUserId: string | null, snapshot: LegacyReconciliationSnapshot) {
+    const measured = await this.measure(tenantId, snapshot);
+    await this.repository.save(tenantId, actorUserId, measured.report);
+    return measured;
+  }
+
+  /** O mesmo relatório de `record`, sem gravar. */
+  async measure(tenantId: string, snapshot: LegacyReconciliationSnapshot) {
     const geography = snapshot.reportVersion === undefined && snapshot.geographicProjection
       ? await this.repository.geographicComparisons?.(tenantId, snapshot.batchId, snapshot.geographicProjection)
       : snapshot.geography;
     const input = geography === undefined ? snapshot : { ...snapshot, geography };
-    const report = await this.withCarriedParts(tenantId, input);
-    await this.repository.save(tenantId, actorUserId, report);
-    return report;
+    return { report: await this.withCarriedParts(tenantId, input), snapshot: input };
   }
 
   /** Acrescenta ao relatório o que a volta depois de abrir precisa para reler mídia, endereços e linhas de teste. */
