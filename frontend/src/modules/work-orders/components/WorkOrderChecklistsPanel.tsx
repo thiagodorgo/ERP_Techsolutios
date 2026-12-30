@@ -35,6 +35,8 @@ import {
 import { adjustWorkOrderChecklists } from "../work-orders.service";
 import { getWorkOrderChecklistRoleLabel, getWorkOrderChecklistSourceLabel } from "../work-orders.adapter";
 import type { WorkOrderChecklistLink, WorkOrderDetail, WorkOrderEvent, WorkOrdersApiContext } from "../work-orders.types";
+import { kpiRowClass } from "../../../components/patterns/kpiRow";
+import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 import { formatClockTime } from "../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../components/patterns/StatePanel";
 
@@ -148,6 +150,7 @@ export function WorkOrderChecklistsPanel({
   useEffect(() => setSavedWorkOrder(null), [incomingWorkOrder]);
   const workOrder = savedWorkOrder ?? incomingWorkOrder;
 
+  const compactIndicators = useNarrowScreen("(max-width: 1024px)");
   const access = checklistPanelAccess(permissions, workOrder.status);
   const [forcedReadOnly, setForcedReadOnly] = useState<"terminal" | "forbidden_on_save" | null>(null);
   const [offlineSince, setOfflineSince] = useState<string | null>(null);
@@ -506,7 +509,7 @@ export function WorkOrderChecklistsPanel({
           <SkeletonBlocks count={4} columns={4} />
         </div>
       ) : (
-        <div className={`pat-kpi-row pat-kpi-row--${templates.status === "ready" ? 4 : 2} vistorias-os__indicadores`}>
+        <div className={`${kpiRowClass(templates.status === "ready" && !compactIndicators ? 4 : 2)} vistorias-os__indicadores`}>
           <KpiBlock
             icon={<Car size={16} />}
             color="var(--tela-info)"

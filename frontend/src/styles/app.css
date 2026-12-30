@@ -11415,8 +11415,4 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
     gap: var(--space-4);
   }
-
-  .vistorias-os__indicadores.pat-kpi-row--4 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
