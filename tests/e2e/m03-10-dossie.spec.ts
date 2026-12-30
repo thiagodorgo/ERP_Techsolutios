@@ -46,7 +46,7 @@ async function prepareDossier(page: Page, grants: readonly string[], cte = false
     const headers = {
       "access-control-allow-origin": request.headers().origin ?? "*",
       "access-control-allow-headers": request.headers()["access-control-request-headers"] ?? "*",
-      "access-control-allow-methods": "GET, PUT, OPTIONS",
+      "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
     };
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
     reads.push(url);
@@ -65,7 +65,15 @@ async function prepareDossier(page: Page, grants: readonly string[], cte = false
         },
       } });
     }
-    if (cte && url.pathname === `${processApiPath}/cte`) return route.fulfill({ headers, json: { data: [] } });
+    if (cte && url.pathname === `${processApiPath}/cte`) {
+      if (request.method() === "POST") {
+        expect(request.postDataJSON()).toMatchObject({
+          confirmationVersion: 1, recipientRole: "OWNER", stateRegistration: "123456789",
+        });
+        return route.fulfill({ status: 503, headers, json: { error: { code: "CTE_DISPATCH_CLOSED", reason: "cte_dispatch_closed" } } });
+      }
+      return route.fulfill({ headers, json: { data: [] } });
+    }
     if (cte && url.pathname === `${processApiPath}/cte/transport-confirmation`) {
       if (request.method() === "PUT") {
         const { expectedVersion, origin, destination } = request.postDataJSON();
@@ -162,7 +170,11 @@ test("T-16 confirmação de trajeto pelo teclado e releitura da versão", async 
   await destination.getByLabel("Código do município (IBGE)").fill("2609600");
   await dialog.getByRole("button", { name: "Confirmar trajeto" }).click();
   await expect(panel.getByText("Trajeto confirmado.")).toBeVisible();
-  await expect(panel.getByRole("button", { name: "Revisar trajeto" })).toBeVisible();
+  await panel.getByRole("button", { name: "Revisar trajeto" }).click();
+  await dialog.getByRole("combobox", { name: "Tomador", exact: true }).selectOption("OWNER");
+  await dialog.getByLabel("Inscrição estadual do proprietário com CNPJ").fill("123456789");
+  await dialog.getByRole("button", { name: "Conferir emissão" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("A emissão de CT-e está indisponível.");
 });
 
 test("T-16 consulta sem a chave de tela não oferece confirmação de trajeto", async ({ page }) => {

@@ -3187,6 +3187,10 @@
   "classe": "R",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/cte": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/documents": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
