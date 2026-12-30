@@ -54,7 +54,7 @@ test("T-R9 projection and T-R10 threshold", () => {
 
 import { receitaInput } from "../src/modules/branches/branch-receita-apply.js";
 
-test("T-R16 recusa situação enviada pelo cliente", () => {
+test("T-R19 recusa situação enviada pelo cliente", () => {
   for (const key of ["receitaStatus", "receitaStatusDate", "receitaCheckedAt"]) {
     assert.throws(() => receitaInput({ [key]: "ATIVA" }), { reason: "field_not_accepted" });
   }
@@ -63,7 +63,7 @@ test("T-R16 recusa situação enviada pelo cliente", () => {
 
 import { receitaFields } from "../src/modules/branches/branch-receita-apply.js";
 
-test("A14/A15 aplica somente FOUND do CNPJ gravado", async () => {
+test("T-R17 aplica somente FOUND do CNPJ gravado", async () => {
   const cnpj = "11222333000181";
   const row = { status: "FOUND", cnpj, situation_status: "ATIVA",
     situation_status_date: new Date("2026-12-01"), created_at: new Date() };
@@ -86,3 +86,23 @@ test("configuração de consumo sem ativar provedor externo", () => {
   assert.equal(cfg.provider, undefined);
   assert.equal(receitaConfig({}).ttlHours, 0);
 });
+
+for (const operation of ["create", "update"] as const) {
+  test(`T-R18 memória: ${operation} recusa consulta inexistente sem gravar a filial`, async () => {
+    const { BranchService } = await import("../src/modules/branches/branch.service.js");
+    const { InMemoryBranchRepository } = await import("../src/modules/branches/branch.repository.js");
+    const { FILIAL_COMPLETA } = await import("./helpers/filial-completa.js");
+    const service = new BranchService(new InMemoryBranchRepository());
+    const actor = { tenantId: "organizacao-sintetica", userId: "pessoa-sintetica", roles: [], permissions: [] };
+    const original = await service.create(actor, { ...FILIAL_COMPLETA, name: "Filial gravada", code: "GRAVADA" });
+    const receitaLookupId = "00000000-0000-4000-8000-000000000005";
+
+    const request = operation === "create"
+      ? service.create(actor, { ...FILIAL_COMPLETA, receitaLookupId, name: "Outra filial", code: "OUTRA" })
+      : service.update(actor, original.id, { receitaLookupId, name: "Nome que não deve ser salvo" });
+
+    await assert.rejects(request, { statusCode: 404, reason: "not_found" });
+    assert.equal((await service.list(actor, {})).total, 1);
+    assert.deepEqual(await service.get(actor, original.id), original);
+  });
+}
