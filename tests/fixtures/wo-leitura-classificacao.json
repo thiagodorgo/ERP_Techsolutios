@@ -370,6 +370,9 @@
   "GET /api/v1/fuel-logs/:id/payable": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/fuel-logs/fleet-consumption": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/fuel-logs/payable-review": {
     "classe": "NAO-ALCANCADA"
   },
@@ -656,6 +659,9 @@
   "GET /api/v1/insurance-policies/:insurancePolicyId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/insurance-policies/payable-review": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/inventory-items": {
     "classe": "NAO-ALCANCADA"
   },
@@ -714,6 +720,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/legacy-import/batches/:batchId/reconciliation": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/legacy-import/issues": {
@@ -781,6 +790,9 @@
   },
   "GET /api/v1/me/tenants": {
     "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/me/vehicle-margins": {
+    "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/mobile/bootstrap": {
     "classe": "SEM-DADO-DE-OS"
@@ -933,6 +945,9 @@
   "GET /api/v1/payouts/yards/:yardId/rules/history": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/payouts/yards/:yardId/tax-profile": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/platform/billing/additional-services": {
     "classe": "NAO-ALCANCADA"
   },
@@ -1066,6 +1081,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/platform/tenants/:tenantId/payout-share-rate/versions": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/platform/vehicle-margins": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/pois": {
@@ -1397,6 +1415,10 @@
   "GET /api/v1/work-orders/:workOrderId/financial-items": {
     "classe": "OS·LEITURA-ESCOPO",
     "marcador": "canario:ITEMCANX"
+  },
+  "GET /api/v1/work-orders/:workOrderId/fleet-cost": {
+    "classe": "OS·LEITURA-ESCOPO",
+    "marcador": "custo-frota-exige-prisma"
   },
   "GET /api/v1/work-orders/:workOrderId/map-start-points": {
     "classe": "OS·LEITURA-ESCOPO",

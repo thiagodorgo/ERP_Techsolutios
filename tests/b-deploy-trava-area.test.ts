@@ -260,6 +260,7 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
     "src/modules/professional-statements/professional-statement.service.ts", // ler e montar o extrato de outra pessoa
     "src/modules/teams/team.service.ts", // integrantes da equipe, alcance efetivo em lote
     "src/modules/technician-performance/technician-performance.service.ts", // filtrar técnicos no desempenho, alcance efetivo em lote
+    "src/modules/work-orders/approval.controller.ts", // nomes nas aprovações, alcance efetivo em lote
     "src/modules/work-orders/work-order.service.ts", // atribuir OS a outra pessoa, alcance efetivo em lote
   ]);
   for (const arquivo of ["src/modules/auth/services/identity-link.service.ts", "src/modules/auth/services/session-admin.service.ts"]) {
@@ -276,12 +277,18 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
   }
   // Quem, no núcleo de acesso, ainda encosta na leitura crua.
   assert.deepEqual(quemUsa(CRUA, /^src\/(app\.ts|modules\/(core-saas|auth)\/)/).filter((arquivo) => /resolveActorAccessScope|resolveCanonicalUserAccessScopes|AccessScopeRepository/.test(semComentario(arquivo))), [
+    "src/modules/auth/routes/me.routes.ts", // resolve o alcance efetivo da própria sessão para o relatório de margem
     "src/modules/core-saas/access-scope/effective-reach.ts", // a conta única parte dela
     "src/modules/core-saas/access-scope/user-access-scope.ts", // a definição
     "src/modules/core-saas/access-scope/user-target-reach.ts", // só no modo memória, que não guarda perfil no banco
     "src/modules/core-saas/repositories/user-access-scope.repository.ts", // o leitor
     "src/modules/core-saas/store/prisma-core-saas.store.ts", // só confere se HÁ alcance gravado antes de promover a administrador
   ]);
+  assert.match(
+    semComentario("src/modules/auth/routes/me.routes.ts"),
+    /return resolveEffectiveActorAccessScope\(new RlsUserAccessScopeRepository\(prisma\), \{ userId, tenantId \}\);/,
+    "margem de veículos aplica o alcance efetivo da sessão",
+  );
   const alvo = semComentario("src/modules/core-saas/access-scope/user-target-reach.ts");
   assert.match(alvo, /const actorScope = await reachOf\(input\.actorUserId, input\.tenantId\);\s*const targetScope = await reachOf\(input\.targetUserId, input\.tenantId\);/, "autor e alvo pela mesma função");
 });

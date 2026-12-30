@@ -142,7 +142,10 @@ test("T04C-15 C-2 — kind ADJUSTMENT nasce exatamente nos dois repositórios de
     if (sites > 0) out[file] = sites;
   }
   // 5º do CH_PRISMA (N4): o ajuste mantido do lote de diárias da quitação, sob a mesma guarda fiscal do lançamento avulso.
-  assert.deepEqual(out, { [CH_PRISMA]: 5, [CH_MEMORY]: 4 });
+  // O classificador da carga antiga só devolve o tipo do item; não importa repositório nem grava.
+  const classifier = "src/modules/legacy-import/importers/m04-vehicle-items.ts";
+  assert.deepEqual(out, { [CH_PRISMA]: 5, [CH_MEMORY]: 4, [classifier]: 1 });
+  assert.equal(count(FILES.get(classifier)!, /\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(|\$(executeRaw|queryRaw)|INSERT INTO|Repository/g), 0, "o classificador de itens só lê a linha recebida");
   assert.equal(adjustmentSites(billing, FILES.get(billing)!), 2);
   assert.equal(count(FILES.get(billing)!, /(?<!auditLog)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(|\$executeRaw|INSERT INTO|UPDATE "/g), 0, "o faturamento só lê (a única gravação é a auditoria da consulta)");
 

@@ -17,6 +17,7 @@ import {
   createPrismaPortalAccessLogRepository,
   type PortalAccessLogRepository,
 } from "../portal-shared/index.js";
+import { createDefaultCepService } from "../registry/geo/cep.service.js";
 import { createDefaultYardService } from "../yard/yard.service.js";
 import { PhotoConcurrencyGuard } from "./photo-concurrency-guard.js";
 import { PhotoLruCache } from "./owner-portal.photo-cache.js";
@@ -79,6 +80,7 @@ export async function createDefaultOwnerPortalService(): Promise<OwnerPortalServ
       yard,
       jurisdiction,
       payerRepository,
+      lookupCep: async (cep) => (await createDefaultCepService()).lookupByCep(cep),
       releaseRequests,
       accessLog,
       antiAbuse: new AntiAbuse(OWNER_ANTI_ABUSE_DEFAULTS),

@@ -803,10 +803,10 @@ test("F7 ponta a ponta DB+HTTP: create -> prepare (foto EXIF6 >1600 + PNG) -> se
       await writeFile(path.join(storageBase, key1), bigExifJpeg);
       await writeFile(path.join(storageBase, key2), smallPng);
       await tx.$executeRaw`
-        INSERT INTO attachments (tenant_id, entity_type, entity_id, file_url, file_name, content_type, size_bytes, storage_provider, storage_key, status, metadata)
+        INSERT INTO attachments (tenant_id, entity_type, entity_id, file_url, file_name, content_type, size_bytes, storage_provider, storage_key, status, metadata, created_at)
         VALUES
-          (${org.tenantId}::uuid, 'impound_intake_inspection', ${ins.id}::uuid, ${`local://checklist-attachments/${key1}`}, 'foto1.jpg', 'image/jpeg', ${bigExifJpeg.length}, 'local', ${key1}, 'stored', '{}'::jsonb),
-          (${org.tenantId}::uuid, 'impound_intake_inspection', ${ins.id}::uuid, ${`local://checklist-attachments/${key2}`}, 'foto2.png', 'image/png', ${smallPng.length}, 'local', ${key2}, 'stored', '{}'::jsonb)
+          (${org.tenantId}::uuid, 'impound_intake_inspection', ${ins.id}::uuid, ${`local://checklist-attachments/${key1}`}, 'foto1.jpg', 'image/jpeg', ${bigExifJpeg.length}, 'local', ${key1}, 'stored', '{}'::jsonb, now() - interval '1 minute'),
+          (${org.tenantId}::uuid, 'impound_intake_inspection', ${ins.id}::uuid, ${`local://checklist-attachments/${key2}`}, 'foto2.png', 'image/png', ${smallPng.length}, 'local', ${key2}, 'stored', '{}'::jsonb, now())
       `;
       return [ins];
     });
@@ -912,7 +912,10 @@ test("F7 ponta a ponta DB+HTTP: create -> prepare (foto EXIF6 >1600 + PNG) -> se
     assert.equal(listed[0]?.status, "CONFIRMED");
     assert.ok(listed[0]?.downloadedAt instanceof Date);
     assert.ok(listed[0]?.confirmedAt instanceof Date);
-    assert.equal(listed[0]?.confirmedIpPrefix, "127.0.0.0/24");
+    const [confirmed] = await withTenantRls(role.client, org.tenantId, (tx) => tx.$queryRawUnsafe<Array<{ confirmed_ip_prefix: string | null }>>(
+      `SELECT confirmed_ip_prefix FROM auction_lot_dispatches WHERE id=$1::uuid`, created.id,
+    ));
+    assert.equal(confirmed?.confirmed_ip_prefix, "127.0.0.0/24");
   } finally {
     if (portalServer) await new Promise<void>((resolve) => portalServer!.close(() => resolve()));
     if (storageTenantDir) await rm(storageTenantDir, { recursive: true, force: true });

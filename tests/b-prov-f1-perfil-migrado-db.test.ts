@@ -100,10 +100,14 @@ test("T-F1-17 · F1 migração sem semente: auditor lista, escritas são recusad
 
   const listed = await request(auditor);
   assert.equal(listed.status, 200, `auditor GET: ${JSON.stringify(listed.body)}`);
+  const [row] = listed.body as unknown as Array<Record<string, unknown>>;
+  assert.ok(typeof row?.createdAt === "string" && typeof row.updatedAt === "string");
+  const apiToken = { configured: true, last4: "aaaa", updatedAt: saved.body.updatedAt };
+  const webhookSecret = { configured: false, last4: null, updatedAt: null };
   assert.deepEqual(listed.body, [{
-    ...draft, id: connectionId, status: "draft", isDefault: false,
-    apiToken: { configured: true, last4: "aaaa", updatedAt: saved.body.updatedAt },
-    webhookSecret: { configured: false, last4: null, updatedAt: null },
+    ...draft, id: connectionId, status: "draft", isDefault: false, adapterAvailable: true,
+    createdAt: row.createdAt, updatedAt: row.updatedAt,
+    credentials: { api_token: apiToken, webhook_secret: webhookSecret }, apiToken, webhookSecret,
   }]);
 
   const grants = await db.rolePermission.findMany({

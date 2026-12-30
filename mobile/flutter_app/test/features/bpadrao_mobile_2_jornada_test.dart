@@ -24,6 +24,7 @@ void main() {
         ) async {
           final world = GateWorld(
             accepted: true,
+            cacheBootstrap: true,
             themeStore: InMemoryThemeModeStore({
               themeStorageKey(gateUser): theme.storageKey,
             }),

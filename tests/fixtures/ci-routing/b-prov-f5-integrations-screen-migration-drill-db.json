@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-prov-f5-integrations-screen-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Ensaio da migração da chave da tela Integrações em base descartável: precisa de CREATE DATABASE, migrate deploy e provisionamento dos papéis."
+}

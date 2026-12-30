@@ -447,6 +447,13 @@ export type InspectionData = {
   readonly internalObjects: string | null;
   readonly missingEquipment: string | null;
   readonly odometerKm: string | null;
+  // B-LEG-M02-13b — Ficha de Avaliação (opcionais; o servidor devolve `null` quando não preenchido).
+  readonly doorCount?: number | null;
+  readonly manufactureYear?: number | null;
+  readonly plateCondition?: string | null;
+  readonly fuelType?: string | null;
+  readonly fuelQuantity?: string | null;
+  readonly hasKey?: boolean | null;
   readonly observations: string | null;
   readonly signerName: string | null;
   readonly signatureStatus: SignatureStatus;

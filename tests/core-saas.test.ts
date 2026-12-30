@@ -31,7 +31,7 @@ test("censo RBAC M01-05a registra hold e revoga void revert dos tres admins", ()
   const suffixes = {
     manager: ["impound:hold", "screen:finance.accounts", "screen:finance.statement", "screen:finance.reconciliation", "screen:finance.archive"],
     legacy_yard_supervisor: ["impound:hold"],
-    legacy_unit_manager: ["impound:hold", "screen:finance.accounts"],
+    legacy_unit_manager: ["impound:hold", "checklist_runs:execute_collection_exception", "screen:finance.accounts"],
     legacy_unit_authority_manager: ["impound:hold", "screen:finance.accounts"],
   };
   for (const [role, suffix] of Object.entries(suffixes)) {

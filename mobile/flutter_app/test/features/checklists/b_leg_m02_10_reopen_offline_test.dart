@@ -36,6 +36,7 @@ import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_atta
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_remote_api.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_comparison.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_models.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_signature_answer.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -112,6 +113,27 @@ class _RemoteCorrecao extends PendingBackendChecklistRemoteApi
     if (handler != null) return handler(processId, clientActionId);
     return const YardRunCreateOutcome(serverRunId: _runOrig);
   }
+
+  @override
+  Future<YardChecklistAvailability> fetchYardExitAvailability(
+    String processId,
+  ) => Future.error(const ApiNetworkError());
+
+  @override
+  Future<YardExitComparison> fetchYardExitComparison(String processId) =>
+      Future.error(const ApiNetworkError());
+
+  @override
+  Future<String> createYardExitRun({
+    required String processId,
+    required String clientActionId,
+  }) => Future.error(const ApiNetworkError());
+
+  @override
+  Future<YardRunCreateOutcome> createOrAdoptYardExitRun({
+    required String processId,
+    required String clientActionId,
+  }) => Future.error(const ApiNetworkError());
 }
 
 /// Lote fake que responde pelo CODEC REAL (o produto decodifica o corpo cru).

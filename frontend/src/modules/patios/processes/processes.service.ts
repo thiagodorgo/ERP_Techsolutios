@@ -539,6 +539,20 @@ export async function correctInspection(context: ProcessesApiContext, processId:
   return adaptInspectionCorrectionResponse(response);
 }
 
+// B-LEG-M02-13b — Ficha de Avaliação de uma vistoria CONCLUÍDA: correção por versão nova, só com os campos mexidos.
+export async function correctEvaluationSheet(
+  context: ProcessesApiContext,
+  processId: string,
+  input: { readonly reason: string; readonly expectedVersion: number; readonly changes: Readonly<Record<string, string>> },
+): Promise<void> {
+  if (isMockMode()) throw new ApiError(404, "Recurso não encontrado.", "IMPOUND_NOT_FOUND", "inspection_not_found");
+  await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/inspection/versions`, {
+    ...context,
+    method: "POST",
+    body: { ...input.changes, reason: input.reason, expected_version: input.expectedVersion },
+  });
+}
+
 // Ω-VID PR-09 — Histórico de Custódias: os outros processos do MESMO veículo (identidade). GET /impound-processes/
 // :id/custody-history sob impound:read (mesma do dossiê). Mock → []; erros sobem para o hook decidir o estado.
 export async function listCustodyHistory(context: ProcessesApiContext, processId: string): Promise<CustodyHistoryItem[]> {

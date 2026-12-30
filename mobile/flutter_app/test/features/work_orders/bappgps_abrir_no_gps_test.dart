@@ -40,6 +40,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../capturas/captura_helper.dart'
     show GuinchoChecklistRepository, GuinchoRemote, GuinchoRemoteApi, fixarTela;
+import '../../support/mobile_access_test_support.dart';
 
 const _tenant = 'tenant-abrirgps';
 const _user = 'user-abrirgps';
@@ -173,6 +174,7 @@ class _Mundo {
     );
     return ProviderScope(
       overrides: [
+        towMobileScreenOverride,
         bootstrapSessionProvider.overrideWith(
           (_) => Future.value(_session(_todas)),
         ),
@@ -434,23 +436,26 @@ void main() {
     }
 
     testWidgets('a navegação inferior não tem a aba "Mapa"', (t) async {
-      await t.pumpWidget(
-        MaterialApp.router(
-          routerConfig: GoRouter(
-            initialLocation: '/',
-            routes: [
-              GoRoute(
-                path: '/',
-                builder: (_, _) => const ErpScaffold(
-                  permissions: PermissionSet({
-                    'work_orders:read',
-                    'expense_report:read',
-                  }),
-                  body: SizedBox.shrink(),
-                ),
-              ),
-            ],
+      final router = GoRouter(
+        initialLocation: '/',
+        routes: [
+          GoRoute(
+            path: '/',
+            builder: (_, _) => const ErpScaffold(
+              permissions: PermissionSet({
+                'work_orders:read',
+                'expense_report:read',
+              }),
+              body: SizedBox.shrink(),
+            ),
           ),
+        ],
+      );
+      addTearDown(router.dispose);
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [towMobileScreenOverride],
+          child: MaterialApp.router(routerConfig: router),
         ),
       );
       await t.pumpAndSettle();

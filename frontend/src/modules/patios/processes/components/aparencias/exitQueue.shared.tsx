@@ -232,16 +232,18 @@ export function ExitListCard(props: ExitQueueViewProps & { readonly table?: Reac
         {items.length > 0 ? (
           <>
             {table ?? (
-              <DenseTable
-                rows={items}
-                keyForRow={(process) => process.id}
-                columns={columns}
-                sort={sort}
-                onSort={onSort}
-                onRowClick={onToggleRow}
-                expandedKey={expandedKey}
-                renderDetail={(process) => renderDetail(process)}
-              />
+              <div className="saidas-table-scroll">
+                <DenseTable
+                  rows={items}
+                  keyForRow={(process) => process.id}
+                  columns={columns}
+                  sort={sort}
+                  onSort={onSort}
+                  onRowClick={onToggleRow}
+                  expandedKey={expandedKey}
+                  renderDetail={(process) => renderDetail(process)}
+                />
+              </div>
             )}
             <p style={{ margin: "8px 0 0", fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>Clique na linha para ver o detalhe.</p>
             {pager}

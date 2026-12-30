@@ -37,7 +37,7 @@ async function montar() {
 
   const ordens = workOrders.createMemoryWorkOrderService();
   const vistorias = checklists.createMemoryChecklistService();
-  const atorVistoria = { tenantId, userId: gestor.userId };
+  const atorVistoria = { tenantId, userId: gestor.userId, permissions: ["checklist_runs:execute_collection_exception"] };
   const modelo = await vistorias.createTemplate(atorVistoria, {
     name: "Vistoria do veículo",
     type: "towing_collection",
@@ -56,6 +56,7 @@ async function montar() {
       relatedEntityId: os,
       role,
       answers: [],
+      collectionJustification: "Não foi possível concluir no local.",
     });
   const concluirVistoria = (id: string) => vistorias.completeRun(atorVistoria, id, { hasDivergence: false });
   const novaOs = async () => {

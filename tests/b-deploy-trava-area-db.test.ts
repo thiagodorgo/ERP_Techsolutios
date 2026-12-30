@@ -323,6 +323,7 @@ if (!connectionString) {
     assert.deepEqual(revisaoFrota, [
       "GET /fines/payable-review",
       "GET /fuel-logs/payable-review",
+      "GET /insurance-policies/payable-review",
       "GET /maintenance-orders/payable-review",
       "POST /fines/payable-review",
       "POST /fuel-logs/payable-review",
@@ -330,7 +331,7 @@ if (!connectionString) {
     ]);
     // Emitir a chave de aviso do provedor é ato da organização inteira, como o resto das credenciais externas.
     assert.equal(fechadas.filter((linha) => linha.method === "POST" && linha.pattern === "/provider-connections/:connectionId/webhook-key").length, 1);
-    assert.equal(fechadas.length, 130, "123 rotas anteriores, seis portas de revisão de valores da frota e a chave de aviso do provedor");
+    assert.equal(fechadas.length, 135, "130 rotas anteriores, a revisão de valores do seguro, as duas da volta da virada e as duas da regularização da venda importada");
 
     await t.test("toda rota trancada dá a mesma recusa a pátio, filial e sem pátio, exista ou não o recurso, e nada é gravado", async () => {
       const antes = await retrato();

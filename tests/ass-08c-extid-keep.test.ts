@@ -34,6 +34,7 @@ type Writer = { readonly file: string; readonly form: "sql" | "prisma" | "duble"
 
 /** Os escritores de HOJE, congelados, com o porquê de cada um. Nenhum grava nulo, salvo o nascimento da linha no dublê. */
 const FROZEN_WRITERS: ReadonlyArray<Writer & { readonly why: string }> = [
+  { file: "src/modules/legacy-import/cutover-notice-mailbox.prisma.ts", form: "sql", value: "${externalId}", why: "leitura da caixa de avisos da virada em legacy_cutover_notices (WHERE), não toca billing_outbox" },
   { file: "src/modules/subscription-billing/outbox/outbox.prisma.ts", form: "prisma", value: "externalId", why: "markSent: o id que o provedor devolveu" },
   { file: "src/modules/subscription-billing/outbox/outbox.prisma.ts", form: "sql", value: "$4", why: "recordChargeOutcome: a cobrança criada ou adotada" },
   { file: "src/modules/subscription-billing/outbox/outbox.prisma.ts", form: "sql", value: "$5", why: "recordChargeCancelOutcome: a cobrança cancelada" },

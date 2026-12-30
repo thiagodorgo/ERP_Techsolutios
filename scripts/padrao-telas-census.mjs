@@ -2,8 +2,19 @@
 // B-PADRAO-TRAVA-b — as checagens estruturais usam a árvore do TypeScript do repositório.
 import { readdirSync, readFileSync, statSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+
+// O job do frontend na CI só instala frontend/node_modules: tenta o typescript da raiz e, se faltar, o do frontend.
+function carregarTypescript() {
+  try {
+    return createRequire(new URL("../package.json", import.meta.url))("typescript");
+  } catch (erro) {
+    if (erro.code !== "MODULE_NOT_FOUND") throw erro;
+    return createRequire(new URL("../frontend/package.json", import.meta.url))("typescript");
+  }
+}
+const ts = carregarTypescript();
 
 const SRC = "frontend/src";
 const BIBLIOTECA = `${SRC}/components/`;

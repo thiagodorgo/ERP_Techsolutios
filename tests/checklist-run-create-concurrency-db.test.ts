@@ -125,7 +125,7 @@ if (!connectionString) {
       const clientRunKey = `dispatch:${workOrderId}:${template.id}`;
 
       // Reproduz FIELMENTE o provisioner do field-dispatch (buildChecklistRunProvisioner) DENTRO do fail-open
-      // do serviço: findRunByClientKey → createRun; QUALQUER erro cairia no `catch`, que é EXATAMENTE onde o
+      // do serviço: findRunByClientKey → provisionDispatchRun; QUALQUER erro cairia no `catch`, que é EXATAMENTE onde o
       // field-dispatch emite o evento `field_dispatch_checklist_run_failed` + notifica o operador. Se o `catch`
       // nunca roda, não há evento/notificação espúrios.
       const spuriousFailures: unknown[] = [];
@@ -135,12 +135,12 @@ if (!connectionString) {
           if (existing) {
             return;
           }
-          await service.createRun(actor, {
+          await service.provisionDispatchRun(actor, {
             checklistId: template.id,
             clientRunKey,
             relatedEntityType: "work_order",
             relatedEntityId: workOrderId,
-            answers: [],
+            role: "generic",
           });
         } catch (error) {
           // ramo fail-open do field-dispatch: o evento + a notificação ESPÚRIOS nasceriam AQUI.

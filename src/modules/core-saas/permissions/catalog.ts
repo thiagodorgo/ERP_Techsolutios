@@ -129,6 +129,8 @@ export const PERMISSION_CATALOG = [
   "financial_institutions:manage",
   "provider_connections:read",
   "provider_connections:manage",
+  // Chave da tela Integrações: só quem lê as conexões. Fica fora da lista dos perfis do sistema antigo.
+  "screen:tenant.integrations",
   "price_tables:read",
   "branches:read",
   "suppliers:read",
@@ -1094,7 +1096,7 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|B-LEG-M04-07a|8e01d80f6|decisoes-dono\.md:(491|3767|1186|1206|1212|1216|1217|1393|1579|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3424|3429))$/;
+const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|B-LEG-M04-07a|8e01d80f6|decisoes-dono\.md:(491|3767|1186|1206|1212|1216|1217|1393|1437|1579|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3424|3429))$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "platform:payout-share:manage", roles: ["super_admin", "platform_admin"], decisionRef: "decisoes-dono.md:491" },
@@ -1110,6 +1112,7 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "impound:receive", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1579" },
   { permission: "provider_connections:read", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
   { permission: "provider_connections:manage", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
+  { permission: "screen:tenant.integrations", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
   { permission: "charging:entry_items", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2277-2281" },
   { permission: "payouts:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
   { permission: "payouts:manage_rules", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
@@ -1135,6 +1138,8 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "screen:patios.judicialRemovals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "screen:patios.otherDestinations", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "screen:patios:processo:nfse", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  // B-LEG-M02-13 (13b) — D-DONO-1412-RESPOSTAS: a seção Ficha de Avaliação NÃO nasce bloqueada; os três admins veem.
+  { permission: "screen:patios:processo:ficha-avaliacao", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1437" },
   { permission: "screen:reports.processMovements", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "screen:reports.removals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "legacy_import:write", roles: ["tenant_admin", "platform_admin"], decisionRef: "decisoes-dono.md:1608" },
@@ -1335,6 +1340,7 @@ const BASE_ROLE_PERMISSIONS = {
     "screen:registry.authorityUnits",
     "impound:read",
     "screen:patios:processo:fotos",
+    "screen:patios:processo:ficha-avaliacao", // B-LEG-M02-13 (13b)
     // B-LEG-M01-01b — gestão lê as filas de saída R/O (EM-3c). tenant_admin/super_admin/platform_admin herdam
     // pelo catálogo integral; os perfis de pátio do legado recebem via YARD_WORK.
     "impound:read_other_destinations",
@@ -1741,6 +1747,7 @@ const BASE_ROLE_PERMISSIONS = {
     "impound:receive",
     "parties:external_lookup",
     "screen:patios:processo:fotos",
+    "screen:patios:processo:ficha-avaliacao", // B-LEG-M02-13 (13b)
     "impound:photos_upload_repairs",
     "impound:read_dashboard",
     "charging:read",
@@ -2039,6 +2046,7 @@ const BASE_ROLE_PERMISSIONS = {
   ],
   auditor: [
     "provider_connections:read",
+    "screen:tenant.integrations",
     "faq:read",
     "authority_removals:read",
     "screen:ajuda:duvidas",

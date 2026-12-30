@@ -2485,9 +2485,10 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       // Sem originais neste recorte não há trabalho a registrar.
       if (records.length > 0 && (!saved || typeof saved !== "object" || Array.isArray(saved) ||
           saved.scanned !== result.scanned || saved.unresolved !== unresolved)) {
+        const yardLinkRepair = { ...repaired, [sourceSystem]: { ...sources, [source]: result } };
         await tx.legacyImportBatch.update({
           where: { id: batchId, tenant_id: tenantId },
-          data: { checkpoint: { ...checkpoint, m05YardLinkRepair: { ...repaired, [sourceSystem]: { ...sources, [source]: result } } } },
+          data: { checkpoint: { ...checkpoint, m05YardLinkRepair: yardLinkRepair } },
         });
       }
       return result;

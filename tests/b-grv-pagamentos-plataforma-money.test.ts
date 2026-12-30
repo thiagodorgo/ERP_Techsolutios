@@ -67,6 +67,8 @@ for (const [due, rate, tariffRate, fixedFee, margin, gross, fee] of [
     const input = charge(due);
     const snapshot = buildLedgerSnapshot({
       ...input,
+      // A taxa só entra no bruto quando a cobrança leva a divisão pelo Stripe.
+      hasPlatformSplit: true,
       platformMarginPercentage: rate,
       tariff: { ...input.tariff, percentageRateMicros: tariffRate, fixedFeeCents: fixedFee },
     });

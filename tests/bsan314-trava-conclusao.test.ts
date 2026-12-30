@@ -45,7 +45,7 @@ async function montar(options: { readonly phases?: () => Promise<readonly RunPha
       })
     : memoryService;
   const checklistService = checklists.createMemoryChecklistService();
-  const atorChecklist = { tenantId, userId };
+  const atorChecklist = { tenantId, userId, permissions: ["checklist_runs:execute_collection_exception"] };
 
   const template = await checklistService.createTemplate(atorChecklist, {
     name: "Vistoria do Veículo",
@@ -96,6 +96,7 @@ async function montar(options: { readonly phases?: () => Promise<readonly RunPha
       relatedEntityId: workOrderId,
       role,
       answers: [],
+      collectionJustification: "Não foi possível concluir no local.",
     });
   const concluir = (workOrderId: string) => service.changeStatus(gestao as never, workOrderId, { status: "completed" });
   // O desfecho da conclusão como texto: "completed" ou "recusada: <motivo>" — a asserção compara o desfecho, e uma

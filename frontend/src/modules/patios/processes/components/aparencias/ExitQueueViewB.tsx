@@ -84,7 +84,7 @@ export function ExitQueueViewB(props: ExitQueueViewProps) {
           </p>
           <ExitRetry queue={queue} error={error} onRetry={props.onRetry} />
 
-          <div style={{ display: "grid", gridTemplateColumns: isOther ? "repeat(auto-fit, minmax(220px, 1fr))" : "1.1fr 1fr 1fr", gap: 12, marginBottom: 14 }}>
+          <div className={isOther ? undefined : "graficos-tres"} style={isOther ? { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, marginBottom: 14 } : undefined}>
             <section style={analyticCardStyle} aria-label={isOther ? "Saídas por mês" : "Ordens por mês"} data-grafico="saidas-por-mes">
               <h3 style={analyticTitleStyle}>
                 {isOther ? "Saídas por mês" : "Ordens por mês"}

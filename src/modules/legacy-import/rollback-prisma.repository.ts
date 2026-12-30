@@ -1,7 +1,11 @@
-import type { LegacyCutoverEvent, Prisma } from "@prisma/client";
+import type { LegacyCutoverEvent, Prisma, PrismaClient } from "@prisma/client";
 import { isDeepStrictEqual } from "node:util";
+import { withTenantRls } from "../../database/rls.js";
+import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
 import { validateCutoverEventMetadata, type CutoverEventType } from "./cutover-events.js";
-import { foldRollbackState } from "./rollback.service.js";
+import { computeRollbackEventIntegrity, type RollbackExecuteContext } from "./rollback.repository.js";
+import { executeBeforeOpenRollback, foldRollbackState, type RollbackScope } from "./rollback.service.js";
+import { cutoverLockKey, readCutoverPolicy } from "./cutover-write-gate.js";
 
 type Scope = { readonly tenantId: string; readonly importBatchId: string; readonly rollbackId: string };
 type Executor = Pick<Prisma.TransactionClient, "legacyCutoverEvent">;
@@ -56,4 +60,76 @@ export async function appendRollbackEvent(tx: Executor, scope: Scope, event: Pre
       sequence_no: events.length + 1, previous_hash: events.at(-1)?.integrity_sha256 ?? null,
     },
   });
+}
+
+/**
+ * Executor Prisma da volta antes da abertura. Todas as portas operam na mesma
+ * unidade transacional do chamador; a composição preserva a trava exclusiva da
+ * virada e a atomicidade (CA-2812-2 / T-05).
+ */
+function prismaRollbackExecutor(tx: Prisma.TransactionClient, scope: Scope, context: RollbackExecuteContext) {
+  const now = context.sourceOccurredAt ?? new Date();
+  return {
+    async readEvents() {
+      const events = await readRollbackEvents(tx, scope);
+      return events.map((row) => ({ eventType: row.event_type, metadata: row.metadata }));
+    },
+    async append(_scope: RollbackScope, eventType: CutoverEventType, metadata: Record<string, unknown>) {
+      const events = await readRollbackEvents(tx, scope);
+      const previousHash = events.at(-1)?.integrity_sha256 ?? null;
+      const client_action_id = `${scope.rollbackId}:execute:${eventType}`;
+      const eventRef = `${scope.rollbackId}_${eventType}`;
+      const integrity_sha256 = computeRollbackEventIntegrity({
+        eventType, eventRef, clientActionId: client_action_id, sourceOccurredAt: now.toISOString(),
+        actorUserId: context.actorUserId, reasonCode: context.reasonCode, reasonNote: context.reasonNote,
+        metadata, previousHash,
+      });
+      await appendRollbackEvent(tx, scope, {
+        phase: "BEFORE_OPEN", event_type: eventType, event_ref: eventRef, client_action_id,
+        source_occurred_at: now, actor_user_id: context.actorUserId, reason_code: context.reasonCode,
+        reason_note: context.reasonNote, metadata, integrity_sha256,
+      });
+    },
+    async readCurrentMode(tenantId: string, lock: "exclusive") {
+      const state = await readCutoverPolicy(tx, tenantId, lock);
+      return state?.operational_mode;
+    },
+    async markBatchRolledBack(tenantId: string, batchId: string) {
+      const result = await tx.legacyImportBatch.updateMany({
+        where: { tenant_id: tenantId, id: batchId, state: { not: "rolled_back" } },
+        data: { state: "rolled_back" },
+      });
+      if (result.count !== 1 && result.count !== 0) throw new Error("legacy_rollback_batch_conflict");
+    },
+    async deactivateCutover(tenantId: string) {
+      await tx.$executeRaw`
+        UPDATE public.legacy_cutover_states SET is_current = false
+        WHERE tenant_id = ${tenantId}::uuid AND is_current
+      `;
+    },
+  };
+}
+
+/** Volta antes da abertura na unidade RLS da organização, sob a trava exclusiva da virada. */
+export function runPrismaRollbackBeforeOpen(client: PrismaClient, scope: RollbackScope, context: RollbackExecuteContext) {
+  return withTenantRls(client, scope.tenantId, async (tx) => {
+    await acquireScopedTransactionLock(tx, cutoverLockKey(scope.tenantId), "exclusive");
+    return executeBeforeOpenRollback(prismaRollbackExecutor(tx, scope, context), scope);
+  }, { isolationLevel: "ReadCommitted" });
+}
+
+/** Serviço Prisma da volta: leitura do estado dobrado e execução antes da abertura. */
+export function createPrismaLegacyRollbackService(client: PrismaClient) {
+  return {
+    async readState(tenantId: string, batchId: string, rollbackId: string) {
+      const events = await withTenantRls(client, tenantId, (tx) =>
+        readRollbackEvents(tx, { tenantId, importBatchId: batchId, rollbackId }));
+      const phase = events[0]?.phase === "AFTER_OPEN" ? "AFTER_OPEN" : "BEFORE_OPEN";
+      const state = foldRollbackState(phase, events.map((row) => ({ eventType: row.event_type, metadata: row.metadata })));
+      return { batchId, rollbackId, state };
+    },
+    async executeBeforeOpen(tenantId: string, batchId: string, rollbackId: string, context: RollbackExecuteContext) {
+      return runPrismaRollbackBeforeOpen(client, { tenantId, importBatchId: batchId, rollbackId }, context);
+    },
+  };
 }

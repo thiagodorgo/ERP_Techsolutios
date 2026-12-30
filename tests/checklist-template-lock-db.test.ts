@@ -115,7 +115,7 @@ if (!connectionString) {
         actorUserId: seed.userId, expectedUpdatedAt: pending!.updatedAt, components: [component("obs", "Ainda bloqueado")] }), ChecklistTemplateInUseError);
       assert.deepEqual(await snapshot(ctx, seed.tenantId, seed.template.id), before);
 
-      await ctx.service.acknowledgeRun({ tenantId: seed.tenantId, userId: seed.userId }, run.id, {
+      await ctx.service.acknowledgeRun({ tenantId: seed.tenantId, userId: seed.userId, permissions: ["checklist_runs:acknowledge"] }, run.id, {
         message: "Ciência para encerrar o controle pending_acknowledgement.",
         metadata: {},
       });
@@ -134,7 +134,7 @@ if (!connectionString) {
       const current = await ctx.repo.getTemplate(seed.tenantId, seed.template.id);
       await ctx.repo.archiveTemplate(seed.tenantId, seed.template.id, seed.userId, current!.updatedAt);
       assert.equal((await ctx.service.renderChecklist({ tenantId: seed.tenantId, userId: seed.userId }, seed.template.id)).id, seed.template.id);
-      const attachment = await ctx.service.createAttachment({ tenantId: seed.tenantId, userId: seed.userId }, run.id,
+      const attachment = await ctx.service.createAttachment({ tenantId: seed.tenantId, userId: seed.userId, permissions: ["checklist_runs:update"] }, run.id,
         { componentId: seed.photoId, fileUrl: "https://storage.example/checklists/arquivada.jpg", metadata: {} });
       assert.equal(attachment.componentId, seed.photoId);
       const written = await ctx.repo.updateRun({ tenantId: seed.tenantId, runId: run.id,

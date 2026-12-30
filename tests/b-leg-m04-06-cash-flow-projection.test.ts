@@ -35,6 +35,24 @@ test("T-07 acumula desde hoje mesmo quando from é futuro e soma centavos exatos
   assert.deepEqual(result.overdueOpen, { receivable: "0.00", payable: "5.00", count: 1 });
 });
 
+test("D23ABAT: título com abatimento — o saldo restante desconta abatementAmount", async () => {
+  const repo = new InMemoryReportRepository();
+  repo.setProjectionData(tenant, {
+    yards: [{ id: yardA, branchId: branch }],
+    accounts: [],
+    entries: [],
+    titles: [
+      { id: "abated", yardId: yardA, dueDate: "2026-12-26", direction: "receivable", amount: "10.00", paidAmount: "4.00", abatementAmount: "3.00", currency: "BRL", status: "partially_paid" },
+    ],
+  });
+  const service = new ReportService(repo);
+  const items = await service.listCashFlowProjectionItems(actor, { from: "2026-12-26", to: "2026-12-26", currency: "BRL" }, { limit: 10, offset: 0 }, now);
+  assert.equal(items.totalAmount, "3.00"); // 10 − 4 − 3 (a conta antiga daria 6.00)
+  assert.equal(items.items[0]?.amount, "3.00");
+  const proj = await service.listCashFlowProjection(actor, { from: "2026-12-26", to: "2026-12-26", currency: "BRL" }, now);
+  assert.equal(proj.days[0]?.forecastIn, "3.00");
+});
+
 test("emenda recusa from no passado antes de consultar o repositório", async () => {
   const repo = mk();
   await assert.rejects(new ReportService(repo).listCashFlowProjection(actor, { from: "2026-12-25", to: "2026-12-26", currency: "BRL" }, now), (error: unknown) => error instanceof ReportError && error.statusCode === 422 && error.reason === "projection_from_in_past");

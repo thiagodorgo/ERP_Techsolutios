@@ -122,6 +122,15 @@ test("C3 · `normalizeSummaryFilters` não produz mais a propriedade `limit`", a
   assert.ok(resultado.periodEnd instanceof Date);
 });
 
+function gestorDaVistoriaWeb() {
+  return {
+    tenantId: randomUUID(),
+    userId: randomUUID(),
+    roles: ["manager"] as const,
+    permissions: ["checklist_runs:execute_collection_exception"],
+  };
+}
+
 test("C4 · a tabela ANTES = DEPOIS por chamador: completeRun 1, registerDivergence 0, acknowledgeRun 0", async () => {
   const { ChecklistService, InMemoryChecklistRepository, usageEvents, resetUsage } = await bootstrap();
 
@@ -130,10 +139,10 @@ test("C4 · a tabela ANTES = DEPOIS por chamador: completeRun 1, registerDiverge
   // (1) `service.completeRun` — o ÚNICO chamador que publica `checklist_run.completed` hoje.
   resetUsage();
   {
-    const actor = { tenantId: randomUUID(), userId: randomUUID() };
+    const actor = gestorDaVistoriaWeb();
     const service = new ChecklistService(new InMemoryChecklistRepository());
     const template = await publicarModelo(service, actor);
-    const run = await service.createRun(actor, { checklistId: template.id, answers: [] });
+    const run = await service.createRun(actor, { checklistId: template.id, answers: [], collectionJustification: "Não foi possível concluir no local." });
     await service.completeRun(actor, run.id, { hasDivergence: false });
     medido.completeRun = (await usageEvents(actor.tenantId, "checklist_run.completed")).length;
   }
@@ -141,10 +150,10 @@ test("C4 · a tabela ANTES = DEPOIS por chamador: completeRun 1, registerDiverge
   // (2) `service.registerDivergence` — trilha C, do sync do mobile. NUNCA faturou conclusão.
   resetUsage();
   {
-    const actor = { tenantId: randomUUID(), userId: randomUUID() };
+    const actor = gestorDaVistoriaWeb();
     const service = new ChecklistService(new InMemoryChecklistRepository());
     const template = await publicarModelo(service, actor);
-    const run = await service.createRun(actor, { checklistId: template.id, answers: [] });
+    const run = await service.createRun(actor, { checklistId: template.id, answers: [], collectionJustification: "Não foi possível concluir no local." });
     await service.registerDivergence(actor, run.id, {
       componentId: template.components[0]!.id,
       observation: "Para-choque amassado",
@@ -155,10 +164,10 @@ test("C4 · a tabela ANTES = DEPOIS por chamador: completeRun 1, registerDiverge
   // (3) `service.acknowledgeRun` — a ciência que fecha a trilha C.
   resetUsage();
   {
-    const actor = { tenantId: randomUUID(), userId: randomUUID() };
+    const actor = gestorDaVistoriaWeb();
     const service = new ChecklistService(new InMemoryChecklistRepository());
     const template = await publicarModelo(service, actor);
-    const run = await service.createRun(actor, { checklistId: template.id, answers: [] });
+    const run = await service.createRun(actor, { checklistId: template.id, answers: [], collectionJustification: "Não foi possível concluir no local." });
     await service.registerDivergence(actor, run.id, {
       componentId: template.components[0]!.id,
       observation: "Vidro trincado",
@@ -181,10 +190,10 @@ test("C5 · linha LEGADA e linha NOVA da mesma run convivem — e a mesma chave 
   const { ChecklistService, InMemoryChecklistRepository, memoriaDoUso, usageEvents, resetUsage } = await bootstrap();
   resetUsage();
 
-  const actor = { tenantId: randomUUID(), userId: randomUUID() };
+  const actor = gestorDaVistoriaWeb();
   const service = new ChecklistService(new InMemoryChecklistRepository());
   const template = await publicarModelo(service, actor);
-  const run = await service.createRun(actor, { checklistId: template.id, answers: [] });
+  const run = await service.createRun(actor, { checklistId: template.id, answers: [], collectionJustification: "Não foi possível concluir no local." });
 
   // A run NASCEU no mundo antigo: a linha de criação tem chave por EMISSÃO (`{event.id}:…`), como as
   // linhas que já existem na base. Elas NÃO se deduplicam contra a chave estável — e é exatamente por
@@ -284,13 +293,13 @@ test("C7 · a SEGUNDA trava: `updateRun` não consegue levar uma run a estado co
   // (`checklist.run-lifecycle.ts`), que barra o `updateRun` — chamado por REST **e** pelo sync do
   // mobile. A emenda provava só a primeira. Se alguém relaxar a segunda amanhã, uma run chega a
   // `completed` SEM unidade faturável — o P0 de volta — e nenhum outro aceite notaria.
-  const actor = { tenantId: randomUUID(), userId: randomUUID() };
+  const actor = gestorDaVistoriaWeb();
   const repository = new InMemoryChecklistRepository();
   const service = new ChecklistService(repository);
   const template = await publicarModelo(service, actor);
 
   for (const alvo of ["completed", "completed_with_divergence", "pending_acknowledgement"] as const) {
-    const run = await service.createRun(actor, { checklistId: template.id, answers: [] });
+    const run = await service.createRun(actor, { checklistId: template.id, answers: [], collectionJustification: "Não foi possível concluir no local." });
     const antes = (await usageEvents(actor.tenantId, "checklist_run.completed")).length;
 
     await assert.rejects(

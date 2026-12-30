@@ -127,13 +127,10 @@ GoRouterWidgetBuilder _mobileScreenBuilder(GoRouterWidgetBuilder builder) =>
 final appRouterProvider = Provider<GoRouter>((ref) {
   final notifier = ref.watch(routerNotifierProvider);
 
-  final accessChanged = ChangeNotifier();
+  final accessChanged = ValueNotifier<int>(0);
   ref.onDispose(accessChanged.dispose);
-  ref.listen(
-    mobileScreenAccessProvider,
-    (_, _) => accessChanged.notifyListeners(),
-  );
-  ref.listen(appWebOnlyProvider, (_, _) => accessChanged.notifyListeners());
+  ref.listen(mobileScreenAccessProvider, (_, _) => accessChanged.value++);
+  ref.listen(appWebOnlyProvider, (_, _) => accessChanged.value++);
 
   return GoRouter(
     refreshListenable: Listenable.merge([notifier, accessChanged]),

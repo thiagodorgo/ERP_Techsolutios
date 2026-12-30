@@ -239,6 +239,7 @@ const REOPENING_WRITES: Readonly<Record<string, number>> = {
   "src/modules/impound/impound-prisma.repository.ts → active.origin_status": 1, // JUDICIAL_HOLD → a origem, aberta
   "src/modules/impound/impound-prisma.repository.ts → input.to": 1, // máquina de estados (tabela abaixo)
   "src/modules/impound/impound-prisma.repository.ts → nextStatus": 1, // origem bloqueável (aberta) → JUDICIAL_HOLD
+  "src/modules/impound/legacy-sale-regularization.service.ts → target.toStatus": 1, // AUCTION_CLOSED importada: desfazer solta a data presa e mantém frozen_at; encerrar vai a CLOSED (b-leg-m06-08g-regularizar-db)
   "src/modules/release/release-prisma.repository.ts → ACTIVE_CUSTODY": 2, // RELEASE_IN_PROGRESS; RELEASED_FOR_REPAIR
   "src/modules/release/release-prisma.repository.ts → RELEASED_FOR_REPAIR": 1, // ACTIVE_CUSTODY
   "src/modules/release/release-prisma.repository.ts → RELEASE_IN_PROGRESS": 1, // ACTIVE_CUSTODY

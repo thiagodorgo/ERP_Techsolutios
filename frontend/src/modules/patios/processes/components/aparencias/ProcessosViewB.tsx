@@ -93,7 +93,7 @@ export function ProcessosViewB(props: ProcessosViewProps) {
         Tendência em relação ao período anterior: <strong>{NO_SERVER_DATA}</strong>
       </p>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1fr 1fr", gap: 12, marginBottom: 14 }}>
+      <div className="graficos-tres">
         <section style={cardStyle} aria-label="Tempo no pátio">
           <h3 style={titleStyle}>
             Tempo no pátio<small style={smallStyle}>dias desde a entrada</small>

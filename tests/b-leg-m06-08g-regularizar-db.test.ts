@@ -15,7 +15,9 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { LegacySaleRegularizationService } from "../src/modules/impound/legacy-sale-regularization.service.js";
 
-const db = createPrismaClient();
+const connectionString = process.env.DATABASE_URL;
+assert.ok(connectionString, "DATABASE_URL é obrigatória em backend-postgres");
+const db = createPrismaClient(connectionString);
 const createdTenants: string[] = [];
 
 type Seeded = {
@@ -41,6 +43,12 @@ async function seedLegacySale(tag: string, withExit: boolean): Promise<Seeded> {
   );
 
   const { processId, attemptId } = await withTenantRls(db, tenantId, async (tx) => {
+    await tx.userAccessScope.createMany({
+      data: [requester.id, approver.id, otherApprover.id].map((userId) => ({
+        tenant_id: tenantId, user_id: userId, scope_type: "ORGANIZATION",
+        created_by: requester.id, updated_by: requester.id,
+      })),
+    });
     const service = await tx.serviceCatalog.create({ data: { tenant_id: tenantId, name: `Diaria ${tag} ${suffix}` } });
     const profile = await tx.jurisdictionProfile.create({
       data: {
@@ -61,6 +69,8 @@ async function seedLegacySale(tag: string, withExit: boolean): Promise<Seeded> {
         unidentified_reason: "Em identificação",
         status: "AUCTION_CLOSED",
         frozen_at: new Date("2025-03-01T00:00:00.000Z"),
+        billing_entry_locked_at: new Date("2025-03-01T00:00:00.000Z"),
+        billing_entered_at: new Date("2025-01-01T00:00:00.000Z"),
         entered_at: new Date("2025-01-01T00:00:00.000Z"),
         custody_seq_head: 0,
         regime_scope: "PUBLIC_AGREEMENT",
@@ -90,7 +100,7 @@ async function seedLegacySale(tag: string, withExit: boolean): Promise<Seeded> {
         data: {
           tenant_id: tenantId,
           process_id: process.id,
-          kind: "OTHER",
+          kind: "OTHER_DESTINATION",
           destination_type: "OTHER",
           destination_label: "Destino sintético",
           exit_at: new Date("2025-04-01T00:00:00.000Z"),
@@ -148,6 +158,7 @@ test("T-08G-01: desfazer (pedido+aprovação por pessoas distintas) volta a ACTI
     const process = await tx.impoundProcess.findUniqueOrThrow({ where: { tenant_id: s.tenantId, id: s.processId } });
     assert.equal(process.status, "ACTIVE_CUSTODY");
     assert.equal(process.frozen_at?.toISOString(), "2025-03-01T00:00:00.000Z", "congelamento da diária permanece até a conferência");
+    assert.deepEqual([process.billing_entry_locked_at, process.billing_entered_at], [null, null], "a passagem reaberta não conserva a data presa da cobrança");
     const attempt = await tx.auctionAttempt.findUniqueOrThrow({ where: { tenant_id: s.tenantId, id: s.attemptId } });
     assert.equal(attempt.outcome, "SOLD", "a venda importada NÃO é apagada");
     const event = await tx.custodyEvent.findFirstOrThrow({ where: { tenant_id: s.tenantId, process_id: s.processId, type: "STATUS_CHANGE" } });
@@ -336,6 +347,7 @@ after(async () => {
   for (const tenantId of createdTenants) {
     try {
       // Limpeza em cascata pelo tenant (Restrict só em FKs de processo; apagar o tenant varre as linhas sintéticas).
+      await withTenantRls(db, tenantId, (tx) => tx.userAccessScope.deleteMany({ where: { tenant_id: tenantId } }));
       await db.tenant.deleteMany({ where: { id: tenantId } });
     } catch {
       // A permanência de uma organização sintética não derruba a suíte; o banco é descartável no CI.

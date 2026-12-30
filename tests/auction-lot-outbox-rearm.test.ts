@@ -33,7 +33,18 @@ class MemoryRedis extends RedisClient {
     const [key, value, member] = args;
     switch (command) {
       case "EVAL": {
-        const [, keyCount, receipt, data, destination, envelope, id, score] = args;
+        const [, keyCount] = args;
+        if (keyCount === "1") {
+          // Reinvindicação da cabeça observada (dequeue com admit): só retira o id espiado em LINDEX,
+          // para a recusa da admissão não deixar outro trabalho fora da fila.
+          const [, , pendingKey, jobId, mode] = args;
+          assert.equal(pendingKey, "erp:jobs:pending");
+          if (this.pending[0] !== jobId) return 0;
+          const claimed = this.pending.shift();
+          if (mode === "defer") this.pending.push(claimed);
+          return 1;
+        }
+        const [, , receipt, data, destination, envelope, id, score] = args;
         assert.equal(keyCount, "3");
         this.submissions.push(id);
         const failure = this.failure;
@@ -56,6 +67,7 @@ class MemoryRedis extends RedisClient {
       case "DEL": return Number(this.values.delete(key));
       case "RPUSH": this.pending.push(value); return this.pending.length;
       case "LPOP": return this.pending.shift() ?? null;
+      case "LINDEX": return this.pending[0] ?? null;
       case "ZADD": this.delayed.set(member, Number(value)); return 1;
       case "ZREM": return Number(this.delayed.delete(value));
       case "ZRANGEBYSCORE":

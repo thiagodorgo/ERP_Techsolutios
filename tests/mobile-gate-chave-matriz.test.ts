@@ -22,7 +22,8 @@ import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 //     qualquer outro 403 FALHA (R1.5);
 //   - G1b: decidido pelo RESULTADO DA AÇÃO, nunca só pelo status (R1.3, RA1.4). Libera ⇔ 200 e a ação em
 //     `accepted`/`already_applied`; bloqueia ⇔ 403 com o motivo acima OU 200 com a ação em `rejected` e
-//     `reason == "permission_required"`. Qualquer outro desfecho FALHA na hora e a fixture não é gravada;
+//     o motivo exato da ação. O gestor chega pela chave de exceção de coleta, mas o item genérico exige
+//     checklist_runs:update. Qualquer outro desfecho FALHA na hora e a fixture não é gravada;
 //   - os 5 casos de módulo (R2.1): G1 e G1b numa organização sem o módulo; G4 com só `approvals`, só
 //     `work_orders` e nenhum dos dois;
 //   - a matriz é comparada com `mobile/flutter_app/test/fixtures/mobile_gate_matrix.json`, que é GERADA aqui
@@ -130,7 +131,12 @@ function decidirPorStatus(rotulo: string, r: Resposta): boolean {
 }
 
 // G1b (R1.3, RA1.4): pelo resultado da ação. Todo desfecho fora dos três previstos derruba a medição.
-function decidirPorAcao(rotulo: string, r: Resposta, clientActionId: string): { libera: boolean; bruto: Bruto } {
+function decidirPorAcao(
+  rotulo: string,
+  r: Resposta,
+  clientActionId: string,
+  motivoEsperado = "permission_required",
+): { libera: boolean; bruto: Bruto } {
   if (r.status === 403) {
     if (!MOTIVOS_DE_BLOQUEIO.has(r.reason)) {
       throw new Error(`${rotulo}: 403 com motivo inesperado "${r.reason}" (${JSON.stringify(r.body)})`);
@@ -146,7 +152,7 @@ function decidirPorAcao(rotulo: string, r: Resposta, clientActionId: string): { 
     if (!achada) continue;
     const motivo = String(achada.error?.reason ?? "");
     if (balde === "accepted" || balde === "already_applied") return { libera: true, bruto: bruto(r, balde, motivo) };
-    if (balde === "rejected" && motivo === "permission_required") return { libera: false, bruto: bruto(r, balde, motivo) };
+    if (balde === "rejected" && motivo === motivoEsperado) return { libera: false, bruto: bruto(r, balde, motivo) };
     throw new Error(`${rotulo}: ação em "${balde}" com motivo "${motivo}" (${JSON.stringify(achada)})`);
   }
   throw new Error(`${rotulo}: a ação ${clientActionId} não voltou em balde nenhum (${JSON.stringify(r.body)})`);
@@ -326,7 +332,12 @@ async function medirTudo(): Promise<Medicao> {
     const r1 = await chamarG1(ator.token);
     const r4 = await chamarG4(ator.token);
     const idG1b = `g1b-${papel}-${randomUUID()}`;
-    const g1b = decidirPorAcao(`${papel}/G1b`, await chamarG1b(ator.token, await novaRun(tokenAdmin, alvoDoDespacho), idG1b), idG1b);
+    const g1b = decidirPorAcao(
+      `${papel}/G1b`,
+      await chamarG1b(ator.token, await novaRun(tokenAdmin, alvoDoDespacho), idG1b),
+      idG1b,
+      papel === "manager" ? "checklist_run_action_permission_required" : "permission_required",
+    );
     const r6 = await chamarG6(ator.token);
     const idG7 = `g7-${papel}-${randomUUID()}`;
     const custodia = await semearCustodiaDePatio(tokenAdmin, ator.org.id);
@@ -449,7 +460,7 @@ test("T2 · R1.4 — G1b: o gestor passa no HTTP e é recusado na ação; o téc
   assert.equal(matriz.papeis.field_technician.libera.G1b, true, "field_technician: G1b");
   assert.equal(brutos.manager.G1b.status, 200);
   assert.equal(brutos.manager.G1b.balde, "rejected");
-  assert.equal(brutos.manager.G1b.motivoDaAcao, "permission_required");
+  assert.equal(brutos.manager.G1b.motivoDaAcao, "checklist_run_action_permission_required");
   assert.equal(brutos.field_technician.G1b.status, 200);
   assert.equal(brutos.field_technician.G1b.balde, "accepted");
 });

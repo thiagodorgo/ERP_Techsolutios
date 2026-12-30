@@ -51,7 +51,8 @@ test.after(async () => {
 
 const paidAt = new Date("2027-02-13T15:00:00Z");
 // Bruto congelado do repasse, sem a tarifa Stripe de 100 centavos.
-const payoutGrossCents = 1000;
+// O esperado da baixa é o total cobrado no livro (serviço 1000 + tarifa 100).
+const payoutGrossCents = 1100;
 const registeredAt = new Date("2027-02-14T15:00:00Z");
 
 async function fixture(chargeAmount = 10, seedPayoutCharge = false) {
@@ -464,7 +465,7 @@ for (const alreadyPaidOnLegacy of [false, true]) test("T-06 F1 DB · webhook ass
       alreadyPaidOnLegacy ? [{ receipt_id: stripeReceipt?.id, status: "OPEN" }] : []);
     assert.equal(stripeReceipt?.kind, alreadyPaidOnLegacy ? "DUPLICATE_HELD" : "PRIMARY");
     assert.equal(stripeReceipt?.payout, alreadyPaidOnLegacy ? "NO_NEW_PAYOUT" : "HELD");
-    assert.equal(stripeReceipt?.expected_cents, 1000n);
+    assert.equal(stripeReceipt?.expected_cents, 1100n);
     assert.equal(stripeReceipt?.accumulated_cents, 1100n);
 
     assert.equal(await post(true), 200);

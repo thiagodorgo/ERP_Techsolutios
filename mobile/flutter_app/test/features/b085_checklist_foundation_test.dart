@@ -23,6 +23,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
+import '../support/mobile_access_test_support.dart';
+
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
@@ -158,6 +160,7 @@ Widget _wrapAvailable({
   );
   return ProviderScope(
     overrides: [
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((_) async => session),
       checklistLocalStoreProvider.overrideWithValue(
         store ?? InMemoryChecklistLocalStore(),
@@ -191,6 +194,7 @@ Widget _wrapRun({
   );
   return ProviderScope(
     overrides: [
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((_) async => session),
       checklistLocalStoreProvider.overrideWithValue(store ?? _seededStore()),
       syncActionStoreProvider.overrideWithValue(
@@ -222,6 +226,7 @@ Widget _wrapAck({
   );
   return ProviderScope(
     overrides: [
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((_) async => session),
       checklistLocalStoreProvider.overrideWithValue(
         InMemoryChecklistLocalStore(),
@@ -506,6 +511,7 @@ void main() {
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
+              towMobileScreenOverride,
               bootstrapSessionProvider.overrideWith((_) async => _sessionFull),
               workOrderLocalStoreProvider.overrideWithValue(
                 InMemoryWorkOrderLocalStore([_wo(id: 'wo-b085-nav')]),

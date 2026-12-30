@@ -11,6 +11,7 @@ import 'package:erp_techsolutions_mobile/features/checklists/data/yard_entry_pho
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_list_screen.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
+import 'package:erp_techsolutions_mobile/features/repair_photos/data/repair_photos_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
@@ -25,6 +26,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import '../capturas/captura_helper.dart' show loadRoboto;
+import '../support/mobile_access_test_support.dart';
 
 const _session = BootstrapSession(
   activeTenant: TenantContext(tenantId: 't1', displayName: 'Pátio Sul'),
@@ -86,6 +88,7 @@ Widget _app(
   }
   return ProviderScope(
     overrides: [
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((_) async => session),
       workOrderLocalStoreProvider.overrideWithValue(ordensLocais),
       checklistLocalStoreProvider.overrideWithValue(
@@ -96,6 +99,7 @@ Widget _app(
         InMemoryYardEntryPhotoStore(),
       ),
       expenseLocalStoreProvider.overrideWithValue(InMemoryExpenseLocalStore()),
+      repairPhotoStoreProvider.overrideWithValue(InMemoryRepairPhotoStore()),
       syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore(fila)),
     ],
     child: MaterialApp.router(
@@ -281,6 +285,7 @@ void main() {
       await t.pumpWidget(
         ProviderScope(
           overrides: [
+            towMobileScreenOverride,
             bootstrapSessionProvider.overrideWith((_) async => _session),
             workOrderLocalStoreProvider.overrideWithValue(
               InMemoryWorkOrderLocalStore([antiga]),

@@ -268,7 +268,7 @@ if (!databaseUrl) {
     assert.notEqual(second[0]!.id, first[0]!.id);
   });
 
-  test("[FI-07-db] mês fechado recusa pela rota e não grava gasto nem conta", async () => {
+  test("[FI-07-db] mês fechado: o gasto tardio guarda a data real e a conta entra no mês aberto (D-DONO-2212-RODADA-14 item 3)", async () => {
     const w = await seedFrota();
     await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
     await admin.$executeRawUnsafe(`INSERT INTO financial_period_closes (tenant_id, period, status) VALUES ($1::uuid, '2026-01', 'closed')`, w.tenantId);
@@ -276,13 +276,19 @@ if (!databaseUrl) {
       vehicle_id: w.vehicleId, operator_id: w.autorA.userId, fueled_at: "2026-01-02T10:00:00Z", liters: 10,
       total_value: 123.45, odometer: 50000, client_action_id: randomUUID(),
     });
-    assert.equal(reply.status, 422, JSON.stringify(reply));
-    assert.equal(reply.body.error?.reason, "period_closed");
-    const actual = await rows<{ fuels: number; titles: number }>(
-      `SELECT (SELECT count(*)::int FROM fuel_logs WHERE tenant_id = $1::uuid) fuels,
-              (SELECT count(*)::int FROM financial_titles WHERE tenant_id = $1::uuid) titles`, w.tenantId,
+    assert.equal(reply.status, 201, JSON.stringify(reply));
+    const posting = (reply.body.data as { accountingPosting?: { incurredPeriod: string; postedPeriod: string } }).accountingPosting;
+    assert.equal(posting?.incurredPeriod, "2026-01");
+    assert.notEqual(posting?.postedPeriod, "2026-01");
+    const actual = await rows<{ fuel_date: string; competencia: string; amount: number }>(
+      `SELECT f.fueled_at::text AS fuel_date, t.competencia, t.amount::float8 AS amount FROM fuel_logs f
+         JOIN financial_titles t ON t.tenant_id = f.tenant_id AND t.source_id = f.id AND t.source_type = 'fuel_log' AND t.deleted_at IS NULL
+        WHERE f.tenant_id = $1::uuid`, w.tenantId,
     );
-    assert.deepEqual(actual, [{ fuels: 0, titles: 0 }]);
+    assert.equal(actual.length, 1, "um gasto e uma conta");
+    assert.ok(actual[0]!.fuel_date.startsWith("2026-01-02 10:00:00"), "a data real do abastecimento fica");
+    assert.equal(actual[0]!.competencia, posting?.postedPeriod, "a conta entra no mês aberto, nunca no fechado");
+    assert.equal(actual[0]!.amount, 123.45);
   });
 
   test("[FI-03-db] corrigir gasto corrige a conta", async () => {

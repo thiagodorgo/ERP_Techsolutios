@@ -19,6 +19,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../support/mobile_access_test_support.dart';
+
 // ---------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------
@@ -132,6 +134,7 @@ Widget _wrap({
   return ProviderScope(
     overrides: [
       appDatabaseProvider.overrideWithValue(db),
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((_) async => _session),
       workOrderLocalStoreProvider.overrideWithValue(store),
       syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore([])),

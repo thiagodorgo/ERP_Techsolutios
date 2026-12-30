@@ -38,6 +38,11 @@ export function createOwnerPortalRouter(
     handle((request) => controller.releaseRequest(request)),
   );
 
+  router.get(
+    "/payer/cep/:cep",
+    handle((request) => controller.payerCep(request)),
+  );
+
   router.post(
     "/payer",
     handle((request) => controller.payer(request)),

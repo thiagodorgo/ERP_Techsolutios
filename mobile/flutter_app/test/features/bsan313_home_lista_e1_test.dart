@@ -23,6 +23,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
+import '../support/mobile_access_test_support.dart';
+
 const _tenant = 'tenant-bsan313';
 
 const _session = BootstrapSession(
@@ -62,6 +64,7 @@ Widget _wrap(Widget child, List<WorkOrder> seed) {
   );
   return ProviderScope(
     overrides: [
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((_) async => _session),
       workOrderLocalStoreProvider.overrideWithValue(
         InMemoryWorkOrderLocalStore(seed),

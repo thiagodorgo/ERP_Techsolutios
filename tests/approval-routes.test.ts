@@ -4,6 +4,8 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
+import type { Request } from "express";
+
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 
 test("approval routes listam, aprovam, rejeitam e aplicam RBAC/tenant", async () => {
@@ -34,11 +36,16 @@ test("approval routes listam, aprovam, rejeitam e aplicam RBAC/tenant", async ()
       pendingReason: "Evidencia armazenada.",
     });
 
+    const { signAccessToken } = await import("../src/modules/auth/index.js");
+    const token = await signAccessToken({
+      user_id: seed.managerA.id, tenant_id: seed.tenantA.id, email: seed.managerA.email, roles: ["manager"],
+    });
+    const sessionHeaders = { authorization: `Bearer ${token}` };
     const listed = await requestJson(baseUrl, `/api/v1/approvals/pending?work_order_id=${workOrderId}`, {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: sessionHeaders,
     });
     const detailed = await requestJson(baseUrl, `/api/v1/approvals/${approvalA.id}`, {
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: sessionHeaders,
     });
     const forbidden = await requestJson(baseUrl, `/api/v1/approvals/${approvalA.id}/approve`, {
       method: "POST",
@@ -55,7 +62,7 @@ test("approval routes listam, aprovam, rejeitam e aplicam RBAC/tenant", async ()
     });
     const approved = await requestJson(baseUrl, `/api/v1/approvals/${approvalA.id}/approve`, {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      headers: sessionHeaders,
       body: { note: "Conferido com evidencias." },
     });
     const rejected = await requestJson(baseUrl, `/api/v1/approvals/${approvalB.id}/reject`, {
@@ -72,14 +79,20 @@ test("approval routes listam, aprovam, rejeitam e aplicam RBAC/tenant", async ()
     assert.equal(listed.status, 200);
     assert.equal(listed.body.data.length, 2);
     assert.equal(detailed.body.data.status, "pending_approval");
+    assert.ok(listed.body.data.every((approval: { requested_by_name: string }) => approval.requested_by_name === seed.viewerA.name));
+    assert.equal(detailed.body.data.requested_by_name, seed.viewerA.name);
+    assert.equal(detailed.body.data.decided_by_name, null);
+    assert.equal(detailed.body.data.record_number, null);
+    assert.equal(approved.body.data.requested_by_name, seed.viewerA.name);
+    assert.equal(approved.body.data.decided_by_name, seed.managerA.name);
     assert.equal(forbidden.status, 403);
     assert.equal(crossTenant.status, 404);
     assert.equal(rejectWithoutReason.status, 400);
     assert.equal(rejectWithoutReason.body.error.reason, "required_field");
     assert.equal(approved.body.data.status, "approved");
-    assert.equal(approved.body.data.safe_message, "Aprovacao registrada.");
+    assert.equal(approved.body.data.safe_message, "Aprovação registrada.");
     assert.equal(rejected.body.data.status, "rejected");
-    assert.equal(rejected.body.data.safe_message, "Reprovacao registrada.");
+    assert.equal(rejected.body.data.safe_message, "Reprovação registrada.");
     assert.equal(secondDecision.status, 409);
     assert.equal(secondDecision.body.error.reason, "approval_already_decided");
 
@@ -123,7 +136,31 @@ test("conclusao de OS cria pendencia operacional idempotente", async () => {
     assert.equal(pending.body.data[0].entity_type, "work_order");
     assert.equal(pending.body.data[0].entity_id, workOrderId);
     assert.equal(pending.body.data[0].status, "pending_approval");
+    assert.equal(typeof created.body.data.code, "string");
+    assert.equal(pending.body.data[0].record_number, created.body.data.code);
   });
+});
+
+test("a projeção da aprovação omite nomes sem users.read e nem consulta o resolvedor", async () => {
+  const { ApprovalController } = await import("../src/modules/work-orders/approval.controller.js");
+  const { ApprovalService } = await import("../src/modules/work-orders/approval.service.js");
+  const { InMemoryApprovalRepository } = await import("../src/modules/work-orders/approval.repository.js");
+  const tenantId = randomUUID();
+  const service = new ApprovalService(new InMemoryApprovalRepository());
+  const approval = await service.request({
+    tenantId, entityType: "work_order", entityId: randomUUID(), requestedByUserId: randomUUID(), pendingReason: "Teste.",
+  });
+  const lookups: string[] = [];
+  const controller = new ApprovalController(async () => service, async (_tenant, id) => {
+    lookups.push(id);
+    return "Nome sintetico";
+  });
+  const response = await controller.get({
+    params: { approvalId: approval.id },
+    tenantContext: { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["work_orders:read"] },
+  } as unknown as Request);
+  assert.equal(response.data?.requested_by_name, null);
+  assert.deepEqual(lookups, []);
 });
 
 type SeedData = {

@@ -23,6 +23,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../support/mobile_access_test_support.dart';
+
 // B-SAN3-14 — A ENTREGA DO GUINCHO ALCANÇÁVEL NO APP (item 34): os passos
 // "Rota entrega" e "Entrega" acendem, a tela de execução mostra a coleta e a
 // entrega (opção A aprovada), a conclusão espera a entrega CONFIRMADA pelo
@@ -223,6 +225,7 @@ Widget _app(WorkOrder wo, ChecklistRepository clRepo) {
   );
   return ProviderScope(
     overrides: [
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((ref) async => _session),
       workOrderRepositoryProvider.overrideWithValue(woRepo),
       checklistRepositoryProvider.overrideWithValue(clRepo),
@@ -363,8 +366,8 @@ void main() {
         'por /run(?=[?\'"]); allowlist = helper + router.dart)', () {
       final pattern = RegExp('/run(?=[?\'"])');
       const allowlist = {
-        // Declara as rotas (não navega).
-        'lib/app/router.dart': 2,
+        // Duas declarações de rota e duas referências no portão de acesso.
+        'lib/app/router.dart': 4,
         // A única porta de navegação, com a fase obrigatória.
         'lib/features/checklists/ui/checklist_navigation.dart': 1,
       };
@@ -386,7 +389,7 @@ void main() {
       for (final e in allowlist.entries) {
         expect(found[e.key], e.value, reason: e.key);
       }
-      expect(found.values.fold<int>(0, (a, b) => a + b), 3);
+      expect(found.values.fold<int>(0, (a, b) => a + b), 5);
     });
   });
 

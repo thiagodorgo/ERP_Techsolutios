@@ -1,6 +1,6 @@
 import { FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../modules/finance/screen-access";
 import { canAccessGovernedMenuPath, BILLING_REPORT_NAVIGATION, NOTICE_EDICT_NAVIGATION, STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, reportNavigationItem, type ReportNavigationSession } from "../modules/navigation/report-navigation.access";
-import {
+import { PlugZap,
   UserCheck,
   KeyRound,
   AlertTriangle,
@@ -148,6 +148,9 @@ const CONFIGURACOES: NavItem = { label: "Configurações", path: "/administrator
 // (`canAccessFiscalConfiguration`); o servidor é a autoridade de cada leitura e gravação.
 export const FISCAL_CONFIGURATION_PATH = "/administrator/settings/finance/fiscal";
 const CONFIGURACAO_FISCAL: NavItem = { label: "Configuração fiscal", path: "/administrator/settings/finance/fiscal", icon: Receipt };
+// B-PROVEDORES-POR-PATIO F5 — só com a chave de leitura das integrações (`hidden` abaixo).
+export const INTEGRATIONS_PATH = "/administrator/settings/integrations";
+const INTEGRACOES: NavItem = { label: "Integrações", path: "/administrator/settings/integrations", icon: PlugZap };
 const AUDITORIA: NavItem = { label: "Auditoria", path: "/audit", icon: ScrollText };
 // B-LEG-M11-08 (fatia 08b) — o acervo do sistema velho, logo depois de Auditoria. A rota decide quem entra (`read_yard` ou
 // as três chaves de pessoas); o esconde-fino do menu do servidor (`computeHiddenNavPaths`) tira o item de quem não o tem.
@@ -233,7 +236,7 @@ const G_GESTAO_FULL: NavGroup = {
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
-  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, CREDENCIAIS_AUTORIDADE, NOTIFICACOES, CENTRAL_NOTIFICACOES, CONFIGURACOES, CONFIGURACAO_FISCAL, AUDITORIA, ACERVO, CONTAS_ANTIGAS, MINHA_ASSINATURA],
+  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, CREDENCIAIS_AUTORIDADE, NOTIFICACOES, CENTRAL_NOTIFICACOES, CONFIGURACOES, CONFIGURACAO_FISCAL, INTEGRACOES, AUDITORIA, ACERVO, CONTAS_ANTIGAS, MINHA_ASSINATURA],
 };
 // Ω4C PR-14 — grupo TELEMETRIA (papéis com telemetry:read: tenant_admin/manager/field_dispatcher/auditor).
 // Visível para os roleKind admin/gestor/dispatcher; o backend é a autoridade final (rota PermissionGuard
@@ -303,7 +306,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
     { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
     { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, DOCUMENTOS_FISCAIS, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, PRESTACAO_MENSAL] },
-    { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, CONFIGURACAO_FISCAL, MINHA_ASSINATURA] },
+    { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, CONFIGURACAO_FISCAL, INTEGRACOES, MINHA_ASSINATURA] },
   ],
   // B-SAN3-04a (item 38, P-026) — Estoque (inventory): menu PRÓPRIO. Antes o papel não tinha rótulo, caía em "gestor"
   // e o backend negava 24 dos 28 itens que o menu oferecia. Cada item aqui tem guard que o papel TEM
@@ -410,6 +413,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/administrator/checklists",
   "/administrator/settings",
   "/administrator/settings/finance/fiscal",
+  INTEGRATIONS_PATH,
   "/administrator/subscription",
   "/legacy-archive",
   "/relatorios/financeiro",
@@ -685,6 +689,9 @@ export function computeHiddenNavPaths(
   }
   if (permissions && !canAccessFiscalConfiguration(permissions)) {
     hidden.add(CONFIGURACAO_FISCAL.path);
+  }
+  if (permissions && !permissions.includes("provider_connections:read") && !permissions.includes("provider_connections:manage")) {
+    hidden.add(INTEGRACOES.path);
   }
   // As filas de saída fecham por conta própria, com ou sem menu do servidor: com as permissões da sessão em mãos,
   // falta de qualquer parcela esconde (mesmo contrato de Leilões: sem permissões informadas, não se esconde nada aqui).

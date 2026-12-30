@@ -60,7 +60,7 @@ test("charging-entry-gate-db — T-32 passa pela rota real de transição", asyn
       "x-tenant-id": tenant,
       "x-user-id": actor,
       "x-role": "tenant_admin",
-      "x-permissions": "impound:transition",
+      "x-permissions": "impound:transition,impound:receive",
     };
     const confirmed = await fetch(`${base}/api/v1/impound-processes/${processId}/reception-documents/confirm`, {
       method: "POST", headers, body: JSON.stringify({ paper: ["trv"], version: 0 }),

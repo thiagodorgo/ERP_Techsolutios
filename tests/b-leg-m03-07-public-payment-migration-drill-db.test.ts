@@ -204,8 +204,8 @@ test("T-R2-D03 / T-R1-D02: public domain replay and projection on the migrated d
     const result = await applyOnlinePayment(runner, {
       tenantId, intentId: first.id, provider: "stripe", reference: "patio:" + first.id,
       ledgerReference: ledger.external_reference, providerIntentId, chargeId, account: first.account,
-      grossCents: 10_350, method: "pix", registeredAt: paidAt,
-      captures: [{ providerFactKey: chargeId, grossCents: 10_350, occurredAt: paidAt }],
+      grossCents: 10_100, method: "pix", registeredAt: paidAt,
+      captures: [{ providerFactKey: chargeId, grossCents: 10_100, occurredAt: paidAt }],
     });
     assert.ok(result.outcome === "applied" && result.kind === "settled", JSON.stringify(result));
     const settlementId = result.receipt.settlementId;

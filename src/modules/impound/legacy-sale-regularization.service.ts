@@ -7,7 +7,10 @@
 // openDailySuspensionTx. A venda importada (auction_attempts origin=LEGACY_IMPORT, outcome=SOLD) NÃO é apagada.
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { insertCustodyEventTx, lockCustodyProcessTx, type LockedProcessRow } from "./impound.custody-chain-tx.js";
+import { assertPhysicalExitAllowedTx } from "./impound-renajud.js";
+import { YardTransferReader } from "./impound-yard-transfer.js";
 import { ImpoundError } from "./impound.types.js";
 import { decideApprove, type RegularizationApprovalEvent, type RegularizationRequestEvent } from "./legacy-sale-regularization.decision.js";
 import type {
@@ -48,7 +51,10 @@ export class LegacySaleRegularizationService {
   ): Promise<LegacySaleRegularizationRequestResult> {
     const input = parseRegularizeLegacySaleRequestBody(body);
     this.assertTenantAdmin(actor);
-    return withTenantRls(client, actor.tenantId, (tx) => this.requestTx(tx, actor, processId, input));
+    return withTenantRls(client, actor.tenantId, async (tx) => {
+      await this.assertOrganizationReach(tx, actor);
+      return this.requestTx(tx, actor, processId, input);
+    });
   }
 
   async approve(
@@ -59,12 +65,22 @@ export class LegacySaleRegularizationService {
   ): Promise<LegacySaleRegularizationResult> {
     const input = parseApproveLegacySaleRequestBody(body);
     this.assertTenantAdmin(actor);
-    return withTenantRls(client, actor.tenantId, (tx) => this.approveTx(tx, actor, processId, input));
+    return withTenantRls(client, actor.tenantId, async (tx) => {
+      await this.assertOrganizationReach(tx, actor);
+      return this.approveTx(tx, actor, processId, input);
+    });
   }
 
   private assertTenantAdmin(actor: LegacySaleRegularizationActor): void {
     if (!actor.roles.includes("tenant_admin")) {
       throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "tenant_admin_required", "Somente administrador da organização pode regularizar venda importada.");
+    }
+  }
+
+  private async assertOrganizationReach(tx: Prisma.TransactionClient, actor: LegacySaleRegularizationActor): Promise<void> {
+    const reach = await readEffectiveReachInTx(tx, actor);
+    if (!reach.organizationWide) {
+      throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "area_needs_whole_company", "A regularização exige acesso à organização inteira.");
     }
   }
 
@@ -118,6 +134,12 @@ export class LegacySaleRegularizationService {
     const attemptId = await this.readAttempt(tx, actor.tenantId, processId);
     const exit = await this.readExit(tx, actor.tenantId, processId);
     const target = this.resolveTarget(open.action, { locked, attemptId, exit }, open.documentReference);
+    await assertPhysicalExitAllowedTx(tx, {
+      tenantId: actor.tenantId,
+      processId,
+      from: { status: LEGACY_SOLD_STATUS },
+      to: { status: target.toStatus },
+    }, new YardTransferReader(tx));
     const occurredAt = this.now();
 
     const approved = await insertCustodyEventTx(tx, actor.tenantId, processId, locked.custody_seq_head, locked.custody_hash_head, {
@@ -126,7 +148,10 @@ export class LegacySaleRegularizationService {
       occurredAt,
       actorId: actor.userId,
     });
-    await tx.impoundProcess.update({ where: { tenant_id: actor.tenantId, id: processId }, data: { status: target.toStatus } });
+    // Desfazer reabre uma passagem encerrada: solta a data presa da cobrança na mesma escrita. `frozen_at` fica, e
+    // nenhuma diária corre até a conferência do período (T-08G-01).
+    const reopened = target.toStatus === "ACTIVE_CUSTODY" ? { billing_entry_locked_at: null, billing_entered_at: null } : {};
+    await tx.impoundProcess.update({ where: { tenant_id: actor.tenantId, id: processId }, data: { status: target.toStatus, ...reopened } });
     await insertCustodyEventTx(tx, actor.tenantId, processId, approved.process.custody_seq_head, approved.process.custody_hash_head, {
       type: "STATUS_CHANGE",
       payload: target.payload,
@@ -172,7 +197,7 @@ export class LegacySaleRegularizationService {
     action: LegacySaleRegularizationAction,
     context: TransitionContext,
     documentReference: string | null,
-  ): { readonly toStatus: string; readonly reason: string; readonly payload: Record<string, string | null> } {
+  ): { readonly toStatus: "ACTIVE_CUSTODY" | "CLOSED"; readonly reason: string; readonly payload: Record<string, string | null> } {
     const { locked, attemptId, exit } = context;
     if (action === "undo") {
       if (exit) {

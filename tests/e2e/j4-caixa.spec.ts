@@ -7,7 +7,7 @@ import { getMockNavigationMenu } from "../../frontend/src/modules/navigation/nav
 
 const grants = [
   "financial_entries:read", "financial_entries:create", "financial_titles:read", "financial_accounts:read",
-  "yard:read", "charging:settle", "screen:impound_settlement", "screen:patios.cash",
+  "yard:read", "charging:settle", "screen:impound_settlement", "screen:patios.cash", "screen:finance.statement", "screen:finance.reconciliation",
 ];
 const yards = [
   { id: "patio-centro", name: "Pátio Centro", code: "C", isActive: true },
@@ -98,7 +98,7 @@ async function checkAppearance(page: Page, preferenceKey: string, appearance: Ap
   await expect(modal).toBeVisible();
   const modalSize = await modal.boundingBox();
   expect(modalSize?.width ?? 0).toBeGreaterThan(modalSize?.height ?? 0);
-  await modal.getByLabel("Pátio", { exact: true }).selectOption("patio-centro");
+  await modal.getByRole("combobox", { name: /^Pátio/ }).selectOption("patio-centro");
   const first = modal.locator("tr[data-row-key='title-0']");
   const second = modal.locator("tr[data-row-key='title-1']");
   await expect(first).toBeVisible();

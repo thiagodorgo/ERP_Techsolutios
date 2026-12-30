@@ -485,6 +485,15 @@ test("Checklists lista os publicados, inicia uma execucao e recusa concluir com 
   await publicados.getByRole("button", { name: /^E2E Coleta obrigatoria/ }).first().click();
   await expect(page).toHaveURL(new RegExp(`/operations/checklists/${e2eChecklistId}/run$`));
   await expect(page.getByRole("heading", { level: 1, name: "E2E Coleta obrigatoria", exact: true })).toBeVisible();
+
+  // Coleta pela web é exceção: nada se cria nem se preenche antes da justificativa.
+  const justificativa = page.getByRole("dialog", { name: "Vistoria pela web: por que não foi feita no local?" });
+  await expect(justificativa).toBeVisible();
+  await expect(page.getByRole("button", { name: "Concluir checklist", exact: true })).toHaveCount(0);
+  await justificativa.getByRole("textbox", { name: /Justificativa/ }).fill("Aparelho sem bateria no local da coleta.");
+  await justificativa.getByRole("button", { name: "Registrar e preencher", exact: true }).click();
+  await expect(page).toHaveURL(/\/operations\/checklists\/vistoria\/[^/]+$/);
+  await expect(page.getByText("Feita pela web", { exact: true }).first()).toBeVisible();
   await expect(page.getByLabel("Progresso de preenchimento")).toBeVisible();
 
   await page.getByRole("button", { name: "Concluir checklist", exact: true }).click();

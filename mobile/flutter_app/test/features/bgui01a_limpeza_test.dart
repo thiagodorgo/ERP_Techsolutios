@@ -39,6 +39,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import '../capturas/captura_helper.dart';
+import '../support/mobile_access_test_support.dart';
 
 const _tenant = 'tenant-gui01a';
 const _semLocalizacao = 'Não foi possível obter a localização deste aparelho.';
@@ -159,6 +160,7 @@ Widget _app({required String initial, List<WorkOrder> orders = const []}) {
   );
   return ProviderScope(
     overrides: [
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((_) async => _session),
       workOrderRepositoryProvider.overrideWithValue(
         WorkOrderRepository(

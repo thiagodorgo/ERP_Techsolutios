@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { authSessionStorageKey } from "../../frontend/src/modules/auth/auth.storage.js";
 import { mockSession } from "../../frontend/src/mocks/auth/context.js";
+import { getMockNavigationMenu } from "../../frontend/src/modules/navigation/navigation.mock.js";
 
 const processId = "77777777-7777-4777-8777-777777777777";
 const processApiPath = `/api/v1/impound-processes/${processId}`;
@@ -49,7 +50,11 @@ async function prepareDossier(page: Page, grants: readonly string[]) {
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
     reads.push(url);
     if (url.pathname === "/api/v1/navigation/menu") {
-      return route.fulfill({ headers, json: { data: [], metadata: { governedPaths: [] } } });
+      return route.fulfill({ headers, json: {
+        // A tela só abre o que o servidor concede: o menu simulado declara as mesmas telas da pessoa.
+        data: getMockNavigationMenu().data,
+        metadata: { governedPaths: [], allowedScreenPermissions: grants.filter((key) => key.startsWith("screen:")) },
+      } });
     }
     if (url.pathname === processApiPath) {
       return route.fulfill({ headers, json: {
@@ -81,6 +86,11 @@ async function checkDossierKeyboard(page: Page, viewport: { width: number; heigh
     "impound:read", "charging:read", "screen:impound_charges", "fiscal_documents:read", "screen:finance.fiscalDocuments",
   ]);
   await page.goto(dossierPath);
+  // As seções da ficha nascem recolhidas: a guia abre pela linha, também só com o teclado.
+  const section = page.locator('tr[data-row-key="liberacao"]');
+  await section.focus();
+  await page.keyboard.press("Enter");
+  await expect(section).toHaveAttribute("aria-expanded", "true");
   const guide = page.locator(".m03-guia-debitos");
   await expect(guide.getByRole("heading", { name: "Guia de débitos" })).toBeVisible();
   await expect(guide.getByRole("button", { name: /Saldo devido:.*123,45/ })).toBeVisible();
@@ -108,6 +118,8 @@ test("T-M03-10-14-URL: perfil sem as chaves de tela vê o dossiê sem débitos e
   const reads = await prepareDossier(page, ["impound:read", "charging:read", "fiscal_documents:read"]);
   await page.goto(dossierPath);
   await expect(page.getByRole("heading", { level: 1, name: /TST0A00/ })).toBeVisible();
+  await page.getByRole("button", { name: "Abrir todas", exact: true }).click();
+  await expect(page.locator('tr[data-row-key="liberacao"]')).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByRole("heading", { name: "Guia de débitos" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Documentos fiscais do processo" })).toHaveCount(0);
   await page.goto(fiscalDestination);

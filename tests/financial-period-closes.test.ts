@@ -113,11 +113,11 @@ test("guard M2: período 'closing' bloqueia CREATE de título e lançamento → 
 test("[pós-análise M-1] balance.receivableOpen/payableOpen EXCLUEM títulos cancelados (mas material os mantém p/ o checksum)", () => {
   const ctx = { period: "2026-07", computedAt: "2026-07-31T00:00:00.000Z", closedBy: null, forced: false, forcedReason: null };
   const titles = [
-    { id: "t1", direction: "receivable", amount: 1000, paidAmount: 0, status: "open" },
-    { id: "t2", direction: "receivable", amount: 500, paidAmount: 0, status: "cancelled" }, // NÃO é aberto
-    { id: "t3", direction: "receivable", amount: 300, paidAmount: 100, status: "partially_paid" }, // aberto: 200
-    { id: "t4", direction: "payable", amount: 400, paidAmount: 0, status: "cancelled" }, // NÃO é aberto
-    { id: "t5", direction: "payable", amount: 700, paidAmount: 0, status: "scheduled" },
+    { id: "t1", direction: "receivable", amount: 1000, paidAmount: 0, abatementAmount: 0, status: "open" },
+    { id: "t2", direction: "receivable", amount: 500, paidAmount: 0, abatementAmount: 0, status: "cancelled" }, // NÃO é aberto
+    { id: "t3", direction: "receivable", amount: 300, paidAmount: 100, abatementAmount: 0, status: "partially_paid" }, // aberto: 200
+    { id: "t4", direction: "payable", amount: 400, paidAmount: 0, abatementAmount: 0, status: "cancelled" }, // NÃO é aberto
+    { id: "t5", direction: "payable", amount: 700, paidAmount: 0, abatementAmount: 0, status: "scheduled" },
   ] as never;
   const snap = computeSnapshotBody(titles, [] as never, ctx);
   // aberto = Σ(amount−paid) dos NÃO-cancelados: receivable 1000 + 200 = 1200; payable 700.
@@ -127,6 +127,42 @@ test("[pós-análise M-1] balance.receivableOpen/payableOpen EXCLUEM títulos ca
   assert.equal(snap.material.titles.receivable.sumAmount, 1800); // 1000+500+300
   assert.equal(snap.material.titles.payable.sumAmount, 1100); // 400+700
   assert.equal(snap.titles.byStatus.cancelled, 2);
+});
+
+// G1 P-SNAPSHOT-FECHAMENTO-ABATIMENTO-2112 — sumOpen tem de descontar abatement_amount: título quitado
+// com abatimento (paid + abated == amount) NÃO pode aparecer como saldo em aberto no fechamento.
+test("[abatement] balance.*Open desconta abatement_amount (título quitado com abatimento não fica em aberto)", () => {
+  const ctx = { period: "2026-07", computedAt: "2026-07-31T00:00:00.000Z", closedBy: null, forced: false, forcedReason: null };
+  const titles = [
+    // quitado: 500 pagos + 500 abatidos → aberto 0 (antes do conserto: 500)
+    { id: "t1", direction: "receivable", amount: 1000, paidAmount: 500, abatementAmount: 500, status: "paid" },
+    // parcial com abatimento: 800 − 200 − 100 → 500
+    { id: "t2", direction: "receivable", amount: 800, paidAmount: 200, abatementAmount: 100, status: "partially_paid" },
+    // parcial sem abatimento: 600 − 100 → 500
+    { id: "t3", direction: "payable", amount: 600, paidAmount: 100, abatementAmount: 0, status: "partially_paid" },
+  ] as never;
+  const snap = computeSnapshotBody(titles, [] as never, ctx);
+  assert.equal(snap.balance.receivableOpen, 500); // 0 + 500
+  assert.equal(snap.balance.payableOpen, 500); // 500
+});
+
+// G1 — o caminho real do fechamento (memória) carrega abatement_amount e o subtrai do saldo em aberto.
+test("[abatement] fechamento pelo serviço desconta abatimento do saldo em aberto", async () => {
+  const { periods, titles, accounts, titleRepo } = setup();
+  const ctx = actor();
+  const account = await accounts.create(ctx, { name: `Caixa ${randomUUID()}` });
+  const title = await titles.create(ctx, receivable({ account_id: account.id, amount: 1000 }));
+  await titleRepo.applyPaymentGuarded({
+    tenantId: ctx.tenantId,
+    financialTitleId: title.id,
+    amount: 500,
+    abatementAmount: 500,
+    updatedBy: ctx.userId,
+  });
+  const { record } = await periods.close(ctx, "2026-07", {});
+  const snap = record.snapshot!.latest;
+  assert.equal(snap.titles.byStatus.paid, 1);
+  assert.equal(snap.balance.receivableOpen, 0); // 1000 − 500 − 500
 });
 
 // 4 — reconcile em período FECHADO PASSA (exento do chokepoint) e NÃO altera o snapshot congelado (M1).
@@ -172,7 +208,7 @@ test("D1: pagamento cross-mês NÃO quebra a re-derivação material do período
   // re-derivação MATERIAL das linhas vivas de julho segue idêntica ao snapshot congelado (o pagamento cross-mês
   // não alterou amount/direction/count; o lançamento nasceu em agosto).
   const rederived = computeMaterialSnapshot(
-    liveJuly.map((t) => ({ id: t.id, direction: t.direction, amount: t.amount, paidAmount: t.paidAmount, status: t.status })),
+    liveJuly.map((t) => ({ id: t.id, direction: t.direction, amount: t.amount, paidAmount: t.paidAmount, abatementAmount: t.abatementAmount ?? 0, status: t.status })),
     [],
   );
   assert.deepEqual(rederived, frozenMaterial);

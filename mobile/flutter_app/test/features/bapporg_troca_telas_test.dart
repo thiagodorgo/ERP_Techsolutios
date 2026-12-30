@@ -54,6 +54,7 @@ import 'package:erp_techsolutions_mobile/core/auth/listen_token_journal.dart';
 import 'package:erp_techsolutions_mobile/core/auth/pending_revocations.dart';
 import 'package:erp_techsolutions_mobile/core/auth/session_http_client.dart';
 import 'package:erp_techsolutions_mobile/core/auth/session_renewal.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
@@ -85,6 +86,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/location_gate_test_support.dart';
+import '../support/mobile_access_test_support.dart';
 import 'package:go_router/go_router.dart';
 
 // ── Dados fictícios ──────────────────────────────────────────────────────────
@@ -247,12 +249,20 @@ class _Boot implements MobileBootstrapRepository {
   Completer<void>? gate;
   Object? failWith;
 
+  BootstrapSession? _cached;
+
   @override
   Future<BootstrapSession> fetch(AuthSession? session) async {
     if (session == null) throw const ApiUnauthorizedError();
     await gate?.future;
     final error = failWith;
     if (error != null) throw error;
+    final response = _forSession(session);
+    await cache(response);
+    return response;
+  }
+
+  BootstrapSession _forSession(AuthSession session) {
     final id = session.user.tenantId;
     TenantContext ctx(String o) => TenantContext(
       tenantId: o,
@@ -260,6 +270,8 @@ class _Boot implements MobileBootstrapRepository {
       userRole: 'field_technician',
     );
     return BootstrapSession(
+      mobileAppAllowed: true,
+      screenAccess: towMobileScreenAccess,
       activeTenant: ctx(id),
       availableTenants: [for (final o in orgs) ctx(o)],
       enabledModules: const [],
@@ -280,13 +292,13 @@ class _Boot implements MobileBootstrapRepository {
   }
 
   @override
-  Future<BootstrapSession?> restoreCached() async => null;
+  Future<BootstrapSession?> restoreCached() async => _cached;
 
   @override
-  Future<void> cache(BootstrapSession session) async {}
+  Future<void> cache(BootstrapSession session) async => _cached = session;
 
   @override
-  Future<void> clearCache() async {}
+  Future<void> clearCache() async => _cached = null;
 }
 
 // ── Sementes: o que é de A e o que é de B no aparelho ────────────────────────
@@ -360,11 +372,13 @@ Future<_H> _abre(
 
   final server = _Server();
   final storage = InMemoryAuthTokenStorage();
-  await storage.saveSession(_sessaoA());
+  final session = _sessaoA();
+  await storage.saveSession(session);
   final authDio = Dio(BaseOptions(baseUrl: 'https://teste.local'))
     ..transformer = SyncTransformer()
     ..httpClientAdapter = server;
   final boot = _Boot(orgs);
+  await boot.cache(boot._forSession(session));
   final ordem = <String>[];
   final porta = _Porta(ordem);
   final queue = InMemorySyncActionStore([
@@ -426,6 +440,7 @@ Future<_H> _abre(
     ],
   );
   addTearDown(container.dispose);
+  container.listen(appEntryKnownProvider, (_, _) {});
   // A tela Sincronização, ao voltar depois de a sessão mudar, reconstrói esta
   // cadeia de providers durante o build e o Flutter acusa "setState durante o
   // build" (modo debug). É anterior ao bloco (sync_screen.dart e
@@ -443,8 +458,12 @@ Future<_H> _abre(
       ),
     ),
   );
-  await tester.pump(const Duration(milliseconds: 2300));
-  await tester.pumpAndSettle();
+  await settleGate(tester);
+  expect(container.read(appEntryKnownProvider), isTrue);
+  expect(container.read(appWebOnlyProvider), isFalse);
+  // Deixa o temporizador do splash terminar antes de abrir a rota do cenário.
+  await tester.pump(const Duration(milliseconds: 2200));
+  await settleGate(tester);
   h.router.go(inicio);
   await tester.pumpAndSettle();
   return h;

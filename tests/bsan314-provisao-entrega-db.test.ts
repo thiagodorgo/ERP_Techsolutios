@@ -91,8 +91,10 @@ if (!connectionString) {
       const entrega = (await c.execucoes(workOrderId)).find((run) => run.role === "delivery");
       assert.ok(entrega, "a entrega não nasceu no despacho");
 
-      await c.checklists.completeRun(c.atorChecklist, entrega.id, { hasDivergence: false });
-      const reaberta = await c.checklists.reopenRun(c.atorChecklist, entrega.id, { reason: "Foto ilegível" });
+      // Fora do app, só a gestão conclui a entrega, e com justificativa (d15colsrv F2).
+      await c.checklists.recordCollectionJustification(c.gestao as never, entrega.id, "Não foi possível concluir no local.");
+      await c.checklists.completeRun(c.gestao as never, entrega.id, { hasDivergence: false });
+      const reaberta = await c.checklists.reopenRun(c.gestao as never, entrega.id, { reason: "Foto ilegível" });
 
       const [linha] = await c.sql(
         "SELECT role, reopened_from_run_id::text FROM checklist_runs WHERE tenant_id = $1::uuid AND id = $2::uuid",
@@ -202,6 +204,7 @@ async function montarCenario(admin: any) {
     tecnicoB: tecnicoB.id as string,
     checklists,
     atorChecklist,
+    gestao,
     sql,
     async criarOsComPar(): Promise<string> {
       const os = await ordens.create(gestao as never, {

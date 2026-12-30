@@ -68,6 +68,11 @@ enum MobileChecklistRunKind {
   delivery,
   yardEntry,
 
+  /// B-LEG-M02-04b — a vistoria de SAÍDA do pátio (`role = custody_exit`),
+  /// distinta da entrada e sem ordem de serviço. Serve à camada de dados da
+  /// saída (assinatura/ciência de quem retira, comparação lida do servidor).
+  yardExit,
+
   /// Fase que ESTA versão do app não reconhece (valor futuro do backend —
   /// ex.: o eixo `role` da aplicabilidade, `generic`). Existe para que valor
   /// desconhecido NUNCA colapse em coleta: o resumo de divergências
@@ -80,6 +85,7 @@ enum MobileChecklistRunKind {
     MobileChecklistRunKind.collection => 'collection',
     MobileChecklistRunKind.delivery => 'delivery',
     MobileChecklistRunKind.yardEntry => 'custody_yard',
+    MobileChecklistRunKind.yardExit => 'custody_exit',
     // Marcador local de "não reconhecido". Nunca é enviado ao backend como
     // fase real, e a persistência local nunca o grava por cima de uma fase
     // conhecida (guarda em DriftChecklistLocalStore.saveRun).
@@ -90,6 +96,7 @@ enum MobileChecklistRunKind {
     MobileChecklistRunKind.collection => 'Coleta',
     MobileChecklistRunKind.delivery => 'Entrega',
     MobileChecklistRunKind.yardEntry => 'Entrada no pátio',
+    MobileChecklistRunKind.yardExit => 'Saída do pátio',
     MobileChecklistRunKind.unknown => 'Fase não identificada',
   };
 
@@ -101,6 +108,7 @@ enum MobileChecklistRunKind {
     'collection' => MobileChecklistRunKind.collection,
     'delivery' => MobileChecklistRunKind.delivery,
     'custody_yard' => MobileChecklistRunKind.yardEntry,
+    'custody_exit' => MobileChecklistRunKind.yardExit,
     _ => MobileChecklistRunKind.unknown,
   };
 
@@ -124,6 +132,7 @@ enum MobileChecklistRunKind {
     'generic' => MobileChecklistRunKind.collection,
     'delivery' => MobileChecklistRunKind.delivery,
     'custody_yard' => MobileChecklistRunKind.yardEntry,
+    'custody_exit' => MobileChecklistRunKind.yardExit,
     null => MobileChecklistRunKind.collection,
     _ => MobileChecklistRunKind.unknown,
   };

@@ -21,6 +21,7 @@ import { useChargeComments } from "../../charges/useChargeComments";
 import { useEntryComposition } from "../../charges/useEntryComposition";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { ExitDocumentsPanel } from "../components/ExitDocumentsPanel";
+import { EvaluationSheet } from "../components/EvaluationSheet";
 import { ManualNotesPanel } from "../../../finance/fiscal-documents/components/ManualNotesPanel";
 import { canListFiscalDocuments } from "../../../finance/fiscal-documents/fiscal-documents.labels";
 import { NfseProcessPanel, NfseReleaseTrigger } from "../../../finance/fiscal-documents/components/NfseProcessPanel";
@@ -367,6 +368,8 @@ function ProcessoDossiePageContent() {
                 <InspectionSection view={inspection} context={context} />
               </Card>
 
+              <EvaluationSheet key={process.id} processId={process.id} view={inspection} context={context} onChanged={() => void reload()} />
+
               <Card title="Fotos do veículo">
                 <InspectionPhotosPanel processId={process.id} view={inspection} context={context} processSummary={{ status: process.status, enteredAt: process.enteredAt }} onChanged={() => void reload()} />
               </Card>
@@ -390,7 +393,7 @@ function ProcessoDossiePageContent() {
       ),
       // P-DOSSIE-PAGE-TABS — Checklist do Guincho (PR-08): só para quem tem checklist_runs:read (gate duplo).
       checklist: canReadChecklist ? (
-        <ChecklistRunsPanel runs={checklistRuns} loading={checklistLoading} error={checklistError} denied={checklistDenied} onRetry={() => void reloadChecklist()} />
+        <ChecklistRunsPanel runs={checklistRuns} loading={checklistLoading} error={checklistError} denied={checklistDenied} onRetry={() => void reloadChecklist()} showStage />
       ) : null,
       fsm: (
         <>

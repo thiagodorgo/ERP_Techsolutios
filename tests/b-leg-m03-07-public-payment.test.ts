@@ -141,8 +141,8 @@ test("T-F4 · a leitura pública só entrega Pix válido da intenção vigente",
   repository.seedIntentForTests(pix);
   assert.deepEqual(await service.readPublicPayment(session), {
     method: "pix", status: "pending", expiresAt: intent.expiresAt.toISOString(),
-    yardAmountCents: 10_000, platformFeeCents: 250, providerFeeCents: 100,
-    totalPayableCents: 10_350, currency: "BRL", checkoutAvailable: false, pixCopyPaste: "pix-fixture",
+    yardAmountCents: 10_000, platformFeeCents: 0, providerFeeCents: 100, // sem divisão no Stripe, a margem não entra na cobrança
+    totalPayableCents: 10_100, currency: "BRL", checkoutAvailable: false, pixCopyPaste: "pix-fixture",
   });
   repository.seedIntentForTests({ ...pix, expiresAt: intent.createdAt });
   assert.equal("pixCopyPaste" in await service.readPublicPayment(session), false);

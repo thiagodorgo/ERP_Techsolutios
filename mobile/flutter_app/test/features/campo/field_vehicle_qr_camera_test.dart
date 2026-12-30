@@ -30,6 +30,8 @@ import '../../capturas/captura_helper.dart'
 import '../../support/location_gate_test_support.dart';
 import 'campo_test_support.dart';
 
+import '../../support/mobile_access_test_support.dart';
+
 const _placa = 'ABC-1D**';
 const _recusa = 'Este veículo não está em nenhuma OS sua.';
 const _aponte = 'Aponte para o código da etiqueta.';
@@ -179,6 +181,8 @@ BootstrapSession _sessao({
     'expense_report:read_own',
   },
 }) => BootstrapSession(
+  mobileAppAllowed: true,
+  screenAccess: towMobileScreenAccess,
   activeTenant: const TenantContext(
     tenantId: gateTenant,
     displayName: gateOrganizationName,
@@ -207,7 +211,7 @@ class _Bootstrap extends BootstrapNotifier {
 }
 
 class _Mundo extends GateWorld {
-  _Mundo() : super(accepted: true);
+  _Mundo() : super(accepted: true, cacheBootstrap: true);
 
   final transporte = _Transporte();
   final leitores = <_Leitor>[];
@@ -274,7 +278,7 @@ class _Mundo extends GateWorld {
     addTearDown(_router.dispose);
     await t.pumpWidget(
       ProviderScope(
-        overrides: overrides,
+        overrides: [...overrides, towMobileScreenOverride],
         child: RepaintBoundary(
           key: capturaKey,
           child: MaterialApp.router(

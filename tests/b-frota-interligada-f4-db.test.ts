@@ -198,7 +198,7 @@ if (!databaseUrl) {
     const period = await admin.financialPeriodClose.create({
       data: { tenant_id: tenantId, period: "2026-11", status: "closed", closed_at: new Date(), closed_by: actor.userId, snapshot },
     });
-    const body = { vehicle_id: vehicle.id, damage_id: damage.id, type: "corretiva", description: "Conserto" };
+    const body = { vehicle_id: vehicle.id, damage_id: damage.id, type: "corretiva", supplier: "Oficina de teste", description: "Conserto" };
     const { data: created } = await json(201, call(actor, "/maintenance-orders", "POST", body));
     assert.equal(created.damageId, damage.id);
     const path = `/maintenance-orders/${created.id}`;
@@ -243,7 +243,7 @@ if (!databaseUrl) {
   });
 
   test("T-F5-MIGRACAO-db: prefixos revertem e a migração preserva manutenção antiga", async () => {
-    const sql = await readFile(new URL("../prisma/migrations/20270110141610_fleet_maintenance_damage/migration.sql", import.meta.url), "utf8");
+    const sql = await readFile(new URL("../prisma/migrations/20270110150004_fleet_maintenance_damage/migration.sql", import.meta.url), "utf8");
     const statements = sql.split(";").map((statement) => statement.trim()).filter(Boolean);
     const changes = statements.slice(1, -1);
     const db = new pg.Client({ connectionString: databaseUrl });

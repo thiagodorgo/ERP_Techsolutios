@@ -32,6 +32,7 @@
   "GET /portal/v1/authority/reports/notification-edicts/print",
   "GET /portal/v1/authority/yards",
   "GET /portal/v1/owner/dossier",
+  "GET /portal/v1/owner/payer/cep/:cep",
   "GET /portal/v1/owner/photos/:opaqueRef",
   "POST /portal/v1/authority-mobile/approve",
   "POST /portal/v1/authority-mobile/bootstrap",

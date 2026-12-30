@@ -22,6 +22,8 @@ const ENTRY = "src/modules/legacy-import/importers/fiscal-documents.ts";
 const FORBIDDEN_MODULE = /(gateway|asaas|payment|billing|charg|invoice|nfse|nfe|notification|notify|mail|sms|whatsapp|push|outbox|queue|jobs?\b|\.jobs|scheduler|cron|webhook|emitter|providers)/i;
 const LIVE_FISCAL_MODULE = "src/modules/fiscal/";
 const ALLOWED_PACKAGES = new Set(["@prisma/client", "node:crypto", "node:util"]);
+// Par nomeado: `zod` só confere a forma da linha do extrato antigo, em memória. Qualquer outro arquivo com ele segue acusado.
+const SHAPE_CHECK_PACKAGES = new Set(["src/modules/legacy-import/m03-payment-statement.service.ts -> zod"]);
 const FORBIDDEN_CALL = /(?<![.\w])(fetch|XMLHttpRequest|axios|got|undici|spawn|exec|execFile)\s*\(|\b(?:http|https|net|dgram|child_process)\.\w+\s*\(/;
 
 type Edge = { readonly from: string; readonly specifier: string; readonly typeOnly: boolean };
@@ -55,7 +57,7 @@ function runtimeGraph() {
         continue;
       }
       if (edge.specifier.startsWith(".")) pending.push(resolveLocal(file, edge.specifier));
-      else packages.add(edge.specifier);
+      else if (!SHAPE_CHECK_PACKAGES.has(`${file} -> ${edge.specifier}`)) packages.add(edge.specifier);
     }
   }
   return { files, packages, typeOnly };
@@ -64,7 +66,10 @@ function runtimeGraph() {
 test("B-LEG-M07-08 R1: o grafo da carga fiscal não alcança emissão, gateway, cobrança, notificação nem job", () => {
   const graph = runtimeGraph();
   assert.ok(graph.files.has(ENTRY));
-  assert.deepEqual([...graph.files].filter((file) => FORBIDDEN_MODULE.test(file)), [], "módulo de efeito externo no caminho");
+  // Uma exceção nomeada: o leitor puro do extrato antigo (CSV → fatos, só `zod` e o leitor de CSV). Ele segue no grafo:
+  // o que importar e o que chamar continuam sob as demais guardas.
+  const statementParser = "src/modules/legacy-import/m03-payment-statement.service.ts";
+  assert.deepEqual([...graph.files].filter((file) => file !== statementParser && FORBIDDEN_MODULE.test(file)), [], "módulo de efeito externo no caminho");
   assert.deepEqual([...graph.files].filter((file) => file.startsWith(LIVE_FISCAL_MODULE)), [], "módulo fiscal vivo (emissão) no caminho");
   assert.deepEqual([...graph.packages].filter((name) => !ALLOWED_PACKAGES.has(name)).sort(), [], "pacote fora da lista fechada");
   assert.deepEqual(graph.typeOnly.filter((edge) => FORBIDDEN_MODULE.test(edge.specifier) || edge.specifier.includes("modules/fiscal/")), [], "nem por tipo");

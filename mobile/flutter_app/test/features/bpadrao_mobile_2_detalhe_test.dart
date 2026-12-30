@@ -17,6 +17,7 @@ void main() {
         testWidgets('T-06 detalhe da OS ${theme.name} $size $scale', (t) async {
           final world = GateWorld(
             accepted: true,
+            cacheBootstrap: true,
             themeStore: InMemoryThemeModeStore({
               themeStorageKey(gateUser): theme.storageKey,
             }),
@@ -26,12 +27,14 @@ void main() {
           await app
               .read(workOrderLocalStoreProvider)
               .saveWorkOrder(guinchoOrder().copyWith(tenantId: gateTenant));
+          await app.read(workOrderRepositoryProvider).refreshLocalState();
 
           fixarTela(t, size);
           t.platformDispatcher.textScaleFactorTestValue = scale;
           addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
           await gateGo(t, app, '/work-orders/$guinchoWo');
 
+          expect(gateRoute(app), '/work-orders/$guinchoWo');
           final detalhe = find.byType(DetalheOsView);
           expect(detalhe, findsOneWidget);
           expect(

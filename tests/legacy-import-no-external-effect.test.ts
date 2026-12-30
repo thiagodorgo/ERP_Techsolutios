@@ -37,9 +37,10 @@ const FORBIDDEN_MODULE = /(gateway|asaas|payment|billing|charg|invoice|fiscal|nf
 const ALLOWED_PACKAGES = new Set(["@prisma/client", "node:crypto", "node:util"]);
 // Dois pares nomeados: a régua de criação LÊ config/requisitos-de-criacao.json. Qualquer outro arquivo com esses pacotes continua acusado.
 const CRITERIA_FILE_PACKAGES = new Set(["node:fs", "node:url"].map((name) => `src/modules/creation-requirements/creation-requirements.ts -> ${name}`));
-// Dois pares nomeados: `zod` só confere a forma de um dado em memória (o mapa de permissões e o recibo da decisão da virada).
+// Pares nomeados: `zod` só confere a forma de um dado em memória (mapa de permissões, recibo da decisão da virada, extrato antigo).
 const SHAPE_CHECK_PACKAGES = new Set([
   "src/modules/legacy-import/legacy-user-reconciliation.ts -> zod",
+  "src/modules/legacy-import/m03-payment-statement.service.ts -> zod",
   "src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts -> zod",
 ]);
 // Chamada solta (não método: `regex.exec(` é leitura) ou de módulo de rede/processo.
@@ -48,6 +49,9 @@ const FORBIDDEN_CALL = /(?<![.\w])(fetch|XMLHttpRequest|axios|got|undici|spawn|e
 // O nome literal do plano contém "nfe" dentro de "conference". Só esse trecho dos dois caminhos
 // é normalizado; os imports desses arquivos continuam no grafo e sujeitos a todas as demais guardas.
 function forbiddenModulePath(file: string): boolean {
+  // Leitor puro do extrato antigo (CSV → fatos): o nome diz "payment", mas ele não paga nem cobra. Segue no grafo, sob as
+  // guardas de pacote, de tipo e de chamada.
+  if (file === "src/modules/legacy-import/m03-payment-statement.service.ts") return false;
   const names = new Set([
     "src/modules/legacy-import/importers/m03-conference-evidence.ts",
     "src/modules/legacy-import/importers/m03-conference-evidence.import.ts",
@@ -104,7 +108,9 @@ test("B-LEG-M14-05 C2/C4 varredura: o grafo de execução do importador não alc
   // Uma exceção nomeada (B-LEG-M03-11a): a triagem de cartão usa SÓ o tipo da entrada do arquivo fiscal antigo, que mora
   // no próprio importador e não alcança o módulo fiscal vivo. Qualquer outro par arquivo → módulo continua proibido.
   const forbiddenTypeImports = graph.typeOnly.filter((edge) => FORBIDDEN_MODULE.test(edge.specifier) &&
-    !(edge.from === "src/modules/legacy-import/card-sanitizer.ts" && edge.specifier === "./importers/fiscal-documents.js"));
+    !(edge.from === "src/modules/legacy-import/card-sanitizer.ts" && edge.specifier === "./importers/fiscal-documents.js") &&
+    // B-LEG-M04-08: o item do veículo usa SÓ o nome do tipo da cobrança (`ChargeKind`); nada da cobrança entra em execução.
+    !(edge.from === "src/modules/legacy-import/importers/m04-vehicle-items.ts" && edge.specifier === "../../charging/charge.types.js"));
   assert.deepEqual(forbiddenTypeImports, [], "nem por tipo o caminho de carga depende de módulo de efeito externo");
   const callers = [...graph.files].filter((file) => FORBIDDEN_CALL.test(readFileSync(path.join(ROOT, file), "utf8")));
   assert.deepEqual(callers, [], "chamada de rede ou de processo no caminho de carga");

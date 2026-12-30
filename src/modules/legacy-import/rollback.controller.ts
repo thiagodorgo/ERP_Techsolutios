@@ -1,0 +1,32 @@
+import type { Request } from "express";
+
+import { foldRollbackState, type LegacyRollbackState } from "./rollback.service.js";
+import type { RollbackExecuteContext } from "./rollback.repository.js";
+
+export type LegacyRollbackReadModel = {
+  readonly batchId: string;
+  readonly rollbackId: string;
+  readonly state: LegacyRollbackState;
+};
+
+export type LegacyRollbackService = {
+  readState(tenantId: string, batchId: string, rollbackId: string): Promise<LegacyRollbackReadModel>;
+  executeBeforeOpen(tenantId: string, batchId: string, rollbackId: string, context: RollbackExecuteContext): Promise<{ readonly status: "executed" }>;
+};
+
+export type LegacyRollbackServiceResolver = () => Promise<LegacyRollbackService>;
+
+/** Lê os eventos e dobra o estado da volta, para a visão de reconciliação. */
+export function foldLegacyRollbackState(
+  events: readonly { eventType: string; metadata?: unknown }[],
+  phase: "BEFORE_OPEN" | "AFTER_OPEN",
+): LegacyRollbackState {
+  return foldRollbackState(phase, events as never);
+}
+
+export function readRollbackParams(request: Request): { readonly batchId: string; readonly rollbackId: string } {
+  const batchId = request.params.batchId;
+  const rollbackId = request.params.rollbackId;
+  if (typeof batchId !== "string" || typeof rollbackId !== "string" || !batchId || !rollbackId) throw new TypeError("legacy_rollback_missing_target");
+  return { batchId, rollbackId };
+}

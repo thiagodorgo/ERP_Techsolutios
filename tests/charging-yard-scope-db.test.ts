@@ -31,6 +31,7 @@ const PERMISSIONS = [
   "charging:settle",
   "charging:reverse_settlement",
   "impound:read",
+  "impound:receive",
   "impound:transition",
   "screen:impound_charges",
   "screen:impound_settlement",

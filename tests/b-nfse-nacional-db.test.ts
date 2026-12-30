@@ -30,6 +30,7 @@ import {
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { sweepTenant } from "./helpers/sweep-tenant.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+import { startNfseNationalFake } from "./helpers/fake-providers/nfse-national.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -796,7 +797,7 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
       await tx.fiscalServiceClassification.update({
         where: { tenant_id_id: { tenant_id: tenantId, id: input.classification.id } },
         data: {
-          all_branches: true, service_municipality_code: "3550308", municipal_service_code: "06.04",
+          all_branches: true, service_municipality_code: "3550308", municipal_service_code: "06.04", national_service_code: "060401",
           effective_from: new Date("2026-01-01T00:00:00Z"),
           municipal_source_ref: "https://municipio.example/diario/2026-01/lei-1#06.04",
         },
@@ -831,13 +832,10 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
     const eventId = "EVT" + accessKey + "101101001";
     const notePath = "/v2/nfse/" + accessKey;
     const eventsPath = notePath + "/eventos";
-    const events: string[] = [];
     let noteXml = "";
     let eventXml = "";
     let refuseCancel = true;
-    const client = new NationalNfseHttpClient(async ({ method, url, body }) => {
-      const path = new URL(url).pathname;
-      events.push(method + " " + path);
+    function providerResponse(method: string, path: string, body: string): Response {
       if (method === "POST" && path === "/v2/nfse") {
         const { dpsXmlGZipB64 } = JSON.parse(body ?? "{}");
         const sent = gunzipSync(Buffer.from(dpsXmlGZipB64, "base64")).toString("utf8");
@@ -874,6 +872,30 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
       assert.equal(method + " " + path, "GET " + eventsPath + "/101101/1");
       if (!eventXml) return Response.json({ ...metadata, erro: { codigo: "E1831" } }, { status: 404 });
       return Response.json({ ...metadata, eventoXmlGZipB64: gzipSync(eventXml).toString("base64") });
+    }
+    const fakeErrors: unknown[] = [];
+    const fake = await startNfseNationalFake(async (request, response, body) => {
+      try {
+        const result = providerResponse(request.method ?? "", request.url ?? "", body);
+        response.statusCode = result.status;
+        result.headers.forEach((value, name) => response.setHeader(name, value));
+        response.end(Buffer.from(await result.arrayBuffer()));
+      } catch (error) {
+        fakeErrors.push(error);
+        response.writeHead(500).end();
+      }
+    });
+    t.after(async () => {
+      await fake.close();
+      assert.deepEqual(fakeErrors, []);
+    });
+    const client = new NationalNfseHttpClient(({ method, url, body, signal, redirect }) => {
+      const requested = new URL(url);
+      assert.equal(requested.origin, "https://sefin.nfse.gov.br");
+      assert.equal(requested.search, "");
+      const local = new URL(fake.baseUrl);
+      local.pathname = requested.pathname;
+      return fetch(local, { method, body, signal, redirect });
     });
     const originalIssuer = {
       tenantId, issuerSettingId: issuerSetting.id, document: issuerDocument,
@@ -904,6 +926,7 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
         return originalIssuer;
       },
     } as FiscalService;
+    let municipalityAdhered = false;
     const service = new FiscalDocumentService(
       repository, fiscal, new RlsPrismaProcessPartyRoleRepository(db),
       {
@@ -915,7 +938,20 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
           return { organizationWide: false, yardIds: new Set([yardId]), branchIds: new Set<string>(),
             teamIds: new Set<string>(), authorityIds: new Set<string>() };
         },
-      }, issuer, actions,
+      }, issuer, actions, undefined, undefined, undefined,
+      {
+        requiredParameterNames: ["issRate"],
+        port: {
+          async lookup({ municipalityCode, nationalTaxCode }) {
+            assert.deepEqual({ municipalityCode, nationalTaxCode }, { municipalityCode: "3550308", nationalTaxCode: "060401" });
+            return {
+              municipalityCode,
+              adhesion: municipalityAdhered ? "confirmed" : "not_adhered",
+              service: { nationalTaxCode, parameters: { issRate: "5.00" } },
+            };
+          },
+        },
+      },
     );
     const app = express();
     const permissions = ["fiscal_documents:read", "fiscal_documents:issue", "screen:patios:processo:nfse",
@@ -941,28 +977,47 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
     }
     const issueUrl = apiUrl + "/impound-processes/" + input.processId + "/charges/" + input.chargeId + "/nfse";
     const issueBody = { recipientRole: "OWNER", client_action_id: input.clientActionId };
-    const issue = () => readData(issueUrl, 202, {
+    const issue = (status = 202) => readData(issueUrl, status, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(issueBody),
     });
+    await issue(422);
+    assert.equal(await repository.findByCharge(tenantId, input.processId, input.chargeId), undefined);
+    assert.deepEqual(fake.recorded, []);
+    municipalityAdhered = true;
     const issued = await issue();
     assert.equal(issued.status, "DRAFT");
     assert.equal(issued.totalAmount, "10.01");
     const document = await repository.findById(tenantId, issued.id);
     assert.ok(document?.dpsId);
+    assert.equal(document.dpsNumber, "1");
     reservedDpsId = document.dpsId;
     assert.equal((await issue()).id, document.id);
-    assert.deepEqual(events, []);
+    assert.deepEqual(fake.recorded, []);
+
+    // T-04f: a nota ainda sem emissão entra em Todos e Em Processamento.
+    const documentsUrl = apiUrl + "/fiscal/documents";
+    async function assertPendingInFiscalList() {
+      for (const query of ["", "?status=PROCESSING"]) {
+        const list = await readData(documentsUrl + query);
+        assert.deepEqual(list.items.map(({ id, status }: { id: string; status: string }) => [id, status]),
+          [[document.id, "PROCESSING"]]);
+        assert.equal(list.pagination.totalItems, 1);
+        assert.equal(list.summary.byStatus.PROCESSING, 1);
+        assert.equal(list.total_amount_cents, 1001);
+      }
+    }
+    await assertPendingInFiscalList();
 
     const lookupAt = new Date(document.createdAt.getTime() + 120_000);
     assert.deepEqual(await service.dispatchNextPending(tenantId, { now: document.createdAt, providerCode: "NATIONAL" }),
       { documentId: document.id, outcome: "unknown" });
+    await assertPendingInFiscalList();
     assert.deepEqual(await service.resolveStalledDispatch(tenantId, { now: lookupAt, providerCode: "NATIONAL" }),
       { documentId: document.id, outcome: "confirmed" });
     assert.equal((await repository.findById(tenantId, document.id))?.accessKey, accessKey);
 
-    const documentsUrl = apiUrl + "/fiscal/documents";
     const documentUrl = documentsUrl + "/" + document.id;
     async function assertDanfse(text: string) {
       const response = await fetch(documentUrl + "/print");
@@ -1007,7 +1062,7 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
     assert.equal(record.cancelled_at?.getTime(), afterLease.getTime());
     assert.equal(record.provider_xml_sha256, createHash("sha256").update(noteXml).digest("hex"));
     assert.deepEqual(record.events.map((event) => [event.to_status, event.provider_reference]), [["CANCELLED", eventId]]);
-    assert.deepEqual(events, [
+    assert.deepEqual(fake.recorded.map(({ method, path }) => method + " " + path), [
       "POST /v2/nfse", "GET /v2/dps/" + document.dpsId, "GET " + notePath,
       "GET " + notePath, "GET " + eventsPath + "/101101/1",
       "POST " + eventsPath, "POST " + eventsPath, "GET " + eventsPath + "/101101/1",

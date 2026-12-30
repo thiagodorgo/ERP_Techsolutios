@@ -34,6 +34,7 @@ import 'package:erp_techsolutions_mobile/shared/ui/erp_components.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../capturas/captura_helper.dart' show loadRoboto;
+import '../../support/mobile_access_test_support.dart';
 
 // B-APP-GUINCHO-ENXUTO F5 — "Conferir" e concluir: com a liberação da
 // pré-entrada o guincheiro vai à conclusão; sem ela, conclui como hoje (pergunta
@@ -257,6 +258,7 @@ Widget _app(
   return ProviderScope(
     key: UniqueKey(),
     overrides: [
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((ref) async => session),
       workOrderRepositoryProvider.overrideWithValue(woRepo),
       checklistRepositoryProvider.overrideWithValue(clRepo),

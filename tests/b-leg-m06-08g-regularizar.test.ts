@@ -3,7 +3,9 @@
 // custódia gravado pelo servidor — a mutação que retira a comparação de pessoas deixa T-08G-S4 VERMELHO.
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { LegacySaleRegularizationService } from "../src/modules/impound/legacy-sale-regularization.service.js";
 import { decideApprove, type RegularizationApprovalEvent, type RegularizationRequestEvent } from "../src/modules/impound/legacy-sale-regularization.decision.js";
 import {
   parseApproveLegacySaleRequestBody,
@@ -128,4 +130,21 @@ test("T-08G-S9: pedido e aprovação por pessoas distintas é aprovado e devolve
     assert.equal(decision.request.requesterId, REQUESTER);
     assert.equal(decision.request.seq, 1);
   }
+});
+test("08g: administrador restrito a um pátio não pede nem aprova regularização", async () => {
+  const tx = {
+    $executeRaw: async () => 0,
+    $queryRaw: async () => [],
+    userAccessScope: {
+      findMany: async () => [{
+        id: REQUESTER, tenant_id: T, user_id: REQUESTER, scope_type: "YARD", yard_id: P,
+      }],
+    },
+  } as unknown as Prisma.TransactionClient;
+  const db = { $transaction: (run: (client: Prisma.TransactionClient) => unknown) => run(tx) } as unknown as PrismaClient;
+  const service = new LegacySaleRegularizationService();
+  const actor = { tenantId: T, userId: REQUESTER, roles: ["tenant_admin"] };
+  const denied = fetchError("area_needs_whole_company", 403);
+  await assert.rejects(service.request(db, actor, P, { action: "undo", reason: "Motivo" }), denied);
+  await assert.rejects(service.approve(db, actor, P, { action: "undo" }), denied);
 });

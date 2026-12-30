@@ -708,7 +708,9 @@ if (!connectionString) {
       assert.equal((await repositorio.readEffectiveReachForTenantUsers(quais, org)).size, quais.length);
       return consultas;
     };
-    assert.deepEqual([await contar(muitos.slice(0, 5)), await contar(muitos)], [4, 4], "o número de consultas não cresce com as pessoas");
+    // trem AB (d15grupo F8, c201f33eb): o leitor canônico deriva pátios e consolida uma consulta; o guarda
+    // continua sendo a igualdade entre 5 e 50 pessoas — que não cresce — e não o número absoluto.
+    assert.deepEqual([await contar(muitos.slice(0, 5)), await contar(muitos)], [3, 3], "o número de consultas não cresce com as pessoas");
     // De outra organização não vem nada.
     const alheia = await novaOrganizacao(h!, "usuarios-patio-outra");
     assert.equal((await repositorio.readEffectiveReachForTenantUsers([alheia.userId], org)).size, 0);

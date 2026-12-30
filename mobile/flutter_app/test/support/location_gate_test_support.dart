@@ -9,6 +9,7 @@ import 'dart:async';
 import 'package:erp_techsolutions_mobile/app/app.dart';
 import 'package:erp_techsolutions_mobile/app/router.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
+import 'package:erp_techsolutions_mobile/core/auth/session_renewal.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/location/field_location_store.dart';
@@ -208,6 +209,9 @@ class GateConsentStore extends InMemoryLocationConsentStore {
   /// Um estado fixo no lugar do registro (ex.: o aceite do texto antigo).
   LocationConsentStatus? forced;
 
+  /// Resposta pendente durante a conferência do portão.
+  Future<LocationConsentStatus>? heldStatus;
+
   /// A leitura falha (R4).
   Object? failure;
 
@@ -215,6 +219,8 @@ class GateConsentStore extends InMemoryLocationConsentStore {
   Future<LocationConsentStatus> status() {
     statusCalls++;
     if (statusCalls > readCap) return Completer<LocationConsentStatus>().future;
+    final pending = heldStatus;
+    if (pending != null) return pending;
     final error = failure;
     if (error != null) return Future<LocationConsentStatus>.error(error);
     final fixed = forced;
@@ -339,12 +345,37 @@ SyncAction gateWorkAction(String id, String type) => SyncAction(
   createdAt: DateTime.utc(2026, 12, 4, 12),
 );
 
+/// Bootstrap de um teste que já entrou e guarda a resposta para uso offline.
+class _GateCachedBootstrap implements MobileBootstrapRepository {
+  _GateCachedBootstrap(this.reply) : cached = reply;
+
+  Future<BootstrapSession?> cached;
+  final Future<BootstrapSession> reply;
+
+  @override
+  Future<BootstrapSession> fetch(AuthSession? session) => reply;
+
+  @override
+  Future<BootstrapSession?> restoreCached() async => cached;
+
+  @override
+  Future<void> cache(BootstrapSession session) async {
+    cached = Future.value(session);
+  }
+
+  @override
+  Future<void> clearCache() async {
+    cached = Future.value();
+  }
+}
+
 /// O mundo de um teste do portão.
 class GateWorld {
   GateWorld({
     bool accepted = false,
     this.send = true,
     this.plainPort,
+    this.cacheBootstrap = false,
     ThemeModeStore? themeStore,
   }) : store = GateConsentStore(accepted: accepted),
        themeStore = themeStore ?? InMemoryThemeModeStore();
@@ -353,6 +384,7 @@ class GateWorld {
   final ThemeModeStore themeStore;
 
   final bool send;
+  final bool cacheBootstrap;
 
   /// Uma porta só com a interface histórica (sem leitura de precisão), no
   /// lugar de [port]: o portão tem de falhar fechado.
@@ -403,6 +435,15 @@ class GateWorld {
     ),
     expenseLocalStoreProvider.overrideWithValue(expenses),
     themeModeStoreProvider.overrideWithValue(themeStore),
+    if (cacheBootstrap)
+      mobileBootstrapRepositoryProvider.overrideWithValue(
+        _GateCachedBootstrap(
+          bootstrap.future.then(
+            (session) =>
+                session.withOwnerKey(sessionKeyOf(gateAuthState().session!)),
+          ),
+        ),
+      ),
   ];
 }
 

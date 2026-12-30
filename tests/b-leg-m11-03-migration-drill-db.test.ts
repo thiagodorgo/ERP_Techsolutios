@@ -237,7 +237,8 @@ test("B-LEG-M11-03/M03-01 migration drill: catálogo runtime e migrações seque
       [
         ...LEGACY_ACCESS_ROLE_PERMISSIONS[role],
         // Triagem e a tela Órgãos e unidades são suplemento M09 no catálogo final, não na base dos perfis fixos.
-        ...ROLE_PERMISSIONS[role].filter((key) => ["authority_removals:read", "authority_removals:receive", "screen:registry.authorityUnits"].includes(key)),
+        // A vistoria de coleta pela web (D-DONO-2912-VISTORIA-COLETA-WEB-TRES-REGRAS) também entra como suplemento.
+        ...ROLE_PERMISSIONS[role].filter((key) => ["authority_removals:read", "authority_removals:receive", "screen:registry.authorityUnits", "checklist_runs:execute_collection_exception"].includes(key)),
       ].sort(),
       [...(migrated.get(role) ?? [])].sort(),
       `perfil divergente: ${role}`,
