@@ -62,6 +62,9 @@ const refusal = (status: number): Reply => ({ status, body: { error: { code: "X"
 let boards: Reply = ok([line()]);
 let days: (query: URLSearchParams) => Reply = () => ok(day());
 let reviews: Reply = ok(history());
+/** Pedidos que o servidor deixou sem resposta; `dropHung` derruba a conexão deles. */
+let hung: (() => void)[] = [];
+const dropHung = async () => { const drop = hung; hung = []; await act(async () => { for (const fail of drop) fail(); }); await idle(); };
 let calls: { readonly method: string; readonly path: string; readonly query: URLSearchParams }[] = [];
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -70,7 +73,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x");
   calls.push({ method: init?.method ?? "GET", path: url.pathname, query: url.searchParams });
   const reply = url.pathname === "/yard-cash-sessions" ? boards : url.pathname.endsWith("/movements") ? days(url.searchParams) : url.pathname.endsWith("/history") ? reviews : ok(null);
-  if (reply === "never") return new Promise<Response>(() => undefined);
+  if (reply === "never") return new Promise<Response>((_, reject) => { hung.push(() => reject(new TypeError("Failed to fetch"))); });
   if (reply === "offline") throw new TypeError("Failed to fetch");
   return new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "content-type": "application/json" } });
 }) as typeof fetch;
@@ -304,6 +307,12 @@ test("virada do dia: o que é de ontem sai com a data dele, nunca como hoje, at�
       assert.match(said, /Movimento de 27\/12.*Nada entrou em 27\/12/s, reply);
       assert.doesNotMatch(said, /hoje/i, reply);
       assert.equal(elements(view.container, (el) => /hoje/i.test(el.getAttribute("aria-label") ?? "")).length, 0, `${reply}: nem no nome acessível`);
+      // Com uma leitura ainda sem resposta, a tela não empilha outra (B-O6R-10); a próxima só sai depois que a conexão cai.
+      const asked = calls.length;
+      await tick();
+      if (reply === "never") assert.equal(calls.length, asked, "leitura pendente: nenhum pedido novo");
+      else assert.ok(calls.length > asked, "a leitura que falhou volta a ser tentada");
+      await dropHung();
     }
     // Trocar o filtro com o servidor fora mantém o total guardado, e a data dele.
     await press(button(view.container, /^Pix/), "a forma Pix");

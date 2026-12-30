@@ -1,4 +1,4 @@
-import { PAYOUT_DISPATCH_NEEDS_REVIEW, PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN, payoutProofHash } from "./payout-outbox.types.js";
+import { PAYOUT_DISPATCH_NEEDS_REVIEW, PAYOUT_REFUND_RECOVERY_SEEN, PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN, payoutProofHash } from "./payout-outbox.types.js";
 import type { PayoutCounterEntryBinding } from "./payout-refund-counters.js";
 import type {
   RecoveryPart, SplitPaymentProviderPort, SplitRole,
@@ -17,6 +17,8 @@ export type PayoutDispatchLease = {
   token: string;
   attempt: number;
   sendWindowOpen: boolean;
+  /** A concessão anterior expirou sem persistir a resposta da consulta. */
+  reclaimed?: boolean;
   operationFingerprint: string | null;
 };
 
@@ -51,6 +53,8 @@ export interface PayoutDispatchStore {
   readCommand(lease: PayoutDispatchLease): Promise<PayoutDispatchCommand | undefined>;
   beginSend(lease: PayoutDispatchLease, now: Date): Promise<boolean>;
   checkRefundCounters(lease: PayoutDispatchLease, command: Extract<PayoutDispatchCommand, { kind: "refund" }>): Promise<void>;
+  /** Registra a devolução vista mesmo que a concessão já tenha passado a outra execução. */
+  noteRecovery(lease: PayoutDispatchLease): Promise<void>;
   finish(lease: PayoutDispatchLease, command: PayoutDispatchCommand | undefined, result: PayoutDispatchResult, now: Date): Promise<boolean>;
 }
 
@@ -112,7 +116,8 @@ export class PayoutOutboxDispatcher {
     const result: PayoutDispatchResult = observation.status !== "PENDING" ? observation : {
       status: "PENDING",
       reason: lease.attempt >= OUTBOX_MAX_ATTEMPTS ? PAYOUT_DISPATCH_NEEDS_REVIEW : observation.reason,
-      operationFingerprint: observation.operationFingerprint,
+      operationFingerprint: observation.operationFingerprint ??
+        (lease.operationFingerprint === "refund_refused_once" ? PAYOUT_SEND_OUTCOME_UNKNOWN : undefined),
       retryAt: new Date(now.getTime() + (retryAfterMs ?? backoffMsForAttempt(lease.attempt))),
     };
     try {
@@ -125,7 +130,7 @@ export class PayoutOutboxDispatcher {
       const retry: PayoutDispatchResult = {
         status: "PENDING",
         reason: lease.attempt >= OUTBOX_MAX_ATTEMPTS ? PAYOUT_DISPATCH_NEEDS_REVIEW : "dispatch_completion_unavailable",
-        operationFingerprint: payoutSendMayHaveStarted(lease.operationFingerprint) ? undefined : PAYOUT_SEND_OUTCOME_UNKNOWN,
+        operationFingerprint: command?.kind === "refund" ? PAYOUT_REFUND_RECOVERY_SEEN : payoutSendMayHaveStarted(lease.operationFingerprint) ? undefined : PAYOUT_SEND_OUTCOME_UNKNOWN,
         retryAt: new Date(failedAt.getTime() + backoffMsForAttempt(lease.attempt)),
       };
       return await this.deps.store.finish(lease, command, retry, failedAt) ? "PENDING" : "LEASE_LOST";
@@ -191,6 +196,13 @@ export class PayoutOutboxDispatcher {
     };
   }
 
+  /** A anotação não espera o fechamento: quem perde a concessão não grava o resultado, mas o débito já aconteceu. */
+  private async keepRecovery(lease: PayoutDispatchLease, parts: readonly RecoveryPart[]): Promise<void> {
+    if (lease.operationFingerprint === PAYOUT_REFUND_RECOVERY_SEEN || !parts.some(showsRecovery)) return;
+    // Se a anotação falhar, o fechamento desta mesma execução leva o marcador.
+    await this.deps.store.noteRecovery(lease).catch(() => undefined);
+  }
+
   private async refund(
     lease: PayoutDispatchLease, port: PayoutDispatchProvider, command: Extract<PayoutDispatchCommand, { kind: "refund" }>,
     beginSend: () => Promise<boolean>,
@@ -198,7 +210,22 @@ export class PayoutOutboxDispatcher {
     const idempotencyKey = `payout-refund:${command.refundId}`;
     const recorded = await port.getRefundStatus(command.chargeRef, idempotencyKey);
     if (recorded.length) {
+      await this.keepRecovery(lease, recorded);
       const observation = verifiedRecovery(command.debits, recorded);
+      // Dinheiro já devolvido por uma parte não some se o provedor responder "recusado" depois.
+      // Sem esta memória, duas recusas posteriores recomporiam uma retenção já debitada.
+      if (observation.status === "PENDING" &&
+          (lease.operationFingerprint === PAYOUT_REFUND_RECOVERY_SEEN || recorded.some(showsRecovery))) {
+        return { ...observation, operationFingerprint: PAYOUT_REFUND_RECOVERY_SEEN };
+      }
+      if (observation.status === "PENDING" && observation.reason === "recipient_recovery_refused") {
+        // FAILED não tem garantia de finalidade. Só duas consultas em concessões distintas contam.
+        // Uma consulta abandonada pode ter visto uma recuperação antes de perder a concessão.
+        // A primeira leitura após essa interrupção abre uma nova sequência.
+        return !lease.reclaimed && lease.operationFingerprint === "refund_refused_once"
+          ? { status: "FAILED", reason: observation.reason }
+          : { ...observation, operationFingerprint: "refund_refused_once" };
+      }
       return observation.status === "PENDING"
         ? { ...observation, operationFingerprint: PAYOUT_SEND_OUTCOME_UNKNOWN }
         : observation;
@@ -224,14 +251,25 @@ export class PayoutOutboxDispatcher {
     }
     if (!await beginSend()) return { status: "LEASE_LOST" };
     const result = await port.refundSplit({ tenantId: lease.tenantId, chargeId: command.chargeRef, refundCents, idempotencyKey });
-    return verifiedRecovery(command.debits, result);
+    await this.keepRecovery(lease, result);
+    const observation = verifiedRecovery(command.debits, result);
+    return observation.status === "PENDING" && result.some(showsRecovery)
+      ? { ...observation, operationFingerprint: PAYOUT_REFUND_RECOVERY_SEEN }
+      : observation;
   }
+}
+
+function showsRecovery(part: RecoveryPart): boolean {
+  return part.status === "RECOVERED" || (part.recoveredCents ?? 0) > 0 || Boolean(part.recoveryRef);
 }
 
 function verifiedRecovery(expected: readonly PayoutDebit[], parts: readonly RecoveryPart[]): Observation {
   if (!expected.length || parts.length !== expected.length) return { status: "PENDING", reason: "recipient_recovery_missing" };
   const evidence: ConfirmedPart[] = [];
   const references = new Set<string>();
+  if (new Set(expected.map(({ role, recipientRef }) => JSON.stringify([role, recipientRef]))).size !== expected.length) {
+    return { status: "PENDING", reason: "recipient_recovery_mismatch" };
+  }
   let refused = 0;
   for (const debit of expected) {
     const matching = parts.filter((part) => part.role === debit.role && part.recipientRef === debit.recipientRef &&
@@ -240,7 +278,7 @@ function verifiedRecovery(expected: readonly PayoutDebit[], parts: readonly Reco
     if (matching.length !== 1 || !part) {
       return { status: "PENDING", reason: "recipient_recovery_mismatch" };
     }
-    if (part.status === "FAILED" && (part.recoveredCents ?? 0) === 0) {
+    if (part.status === "FAILED" && (part.recoveredCents === undefined || part.recoveredCents === 0) && !part.recoveryRef) {
       refused++;
       continue;
     }
@@ -252,8 +290,7 @@ function verifiedRecovery(expected: readonly PayoutDebit[], parts: readonly Reco
     references.add(part.recoveryRef);
     evidence.push({ role: part.role, amountCents: debit.amountCents, referenceHash: payoutProofHash(part.recoveryRef), partKeys: debit.partIds.map((id) => `payout-refund-part:${id}`) });
   }
-  // O pedido já reduziu o saldo da retenção. Encerrar como FAILED prenderia esse valor sem caminho de volta:
-  // a recusa total fica aberta para reconsulta e revisão, e nunca é reenviada.
+  // A resposta do envio não conta como consulta independente.
   if (refused === expected.length) {
     return { status: "PENDING", reason: "recipient_recovery_refused", operationFingerprint: PAYOUT_SEND_OUTCOME_UNKNOWN };
   }

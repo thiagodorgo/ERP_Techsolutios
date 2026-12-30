@@ -188,7 +188,7 @@ function RollbackDashboard({ view, stale, onRetry }: { view: RollbackView; stale
         )}
         {visible.length > pageSize && <TablePager pageSize={pageSize} pageSizeOptions={[15, 30, 50]} onPageSize={(size) => { setPageSize(size); setPage(1); }} rangeLabel={String(start + 1) + "–" + Math.min(start + pageSize, visible.length) + " de " + visible.length} canPrev={effectivePage > 1} canNext={start + pageSize < visible.length} onPrev={() => setPage(effectivePage - 1)} onNext={() => setPage(effectivePage + 1)} />}
       </section>
-      {windowKind && <RollbackWindow kind={windowKind} view={view} stamps={stamps} onClose={() => setWindowKind(null)} />}
+      {windowKind && <RollbackWindow key={windowKind} kind={windowKind} view={view} stamps={stamps} onClose={() => setWindowKind(null)} />}
     </div>
   );
 }

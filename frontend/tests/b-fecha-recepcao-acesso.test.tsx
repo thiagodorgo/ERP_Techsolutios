@@ -85,6 +85,9 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       },
     });
   }
+  // Quem fez a remoção (B-LEG-M09-06): cada cadastro com a chave da rota dele.
+  const partyKey = method === "GET" ? ({ "/suppliers": "suppliers:read", "/tow-drivers": "tow_drivers:read", "/authority-credentials": "authority_credentials:manage" } as Record<string, string>)[path] : undefined;
+  if (partyKey) return can(partyKey) ? reply(200, { items: [], pagination: { limit: 100, offset: 0, total: 0 } }) : denied();
   if (method === "POST" && path === "/impound-processes") {
     if (server.refuseCreate) return reply(403, { error: { code: "IMPOUND_FORBIDDEN", reason: server.refuseCreate, message: "recusado" } });
     return reply(201, { data: { id: "77777777-7777-4777-8777-777777777777", status: "IN_REMOVAL", vehiclePlate: "ABC1D23", warnings: [] } });
@@ -152,7 +155,11 @@ test("T-REC-13a: os cinco perfis abrem e salvam com o item sugerido, sem pedir n
     const read = [...new Set(calls.filter((call) => call.method === "GET").map((call) => call.path))].sort();
     assert.deepEqual(
       read,
-      ["/impound-processes/branch-options", can.includes("charging:read") ? "/impound-processes/entry-charge-preview" : "/impound-processes/entry-charge-suggestion", "/impound-processes/entry-options"].sort(),
+      ["/impound-processes/branch-options", can.includes("charging:read") ? "/impound-processes/entry-charge-preview" : "/impound-processes/entry-charge-suggestion", "/impound-processes/entry-options",
+        ...(can.includes("suppliers:read") ? ["/suppliers"] : []),
+        // Sem os prestadores não há como conferir de quem é o guincheiro.
+        ...(can.includes("suppliers:read") && can.includes("tow_drivers:read") ? ["/tow-drivers"] : []),
+        ...(can.includes("authority_credentials:manage") ? ["/authority-credentials"] : [])].sort(),
       `${asRole}: só as leituras que o papel tem`,
     );
     await m.unmount();

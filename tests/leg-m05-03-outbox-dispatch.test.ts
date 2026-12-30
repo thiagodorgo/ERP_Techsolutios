@@ -5,7 +5,7 @@ import {
   PayoutOutboxDispatcher, type PayoutDispatchCommand, type PayoutDispatchLease, type PayoutDispatchResult, type PayoutDispatchStore,
 } from "../src/modules/payouts/payout-outbox.dispatcher.js";
 import type { RecoveryPart, SplitPart, SplitPaymentProviderPort } from "../src/modules/subscription-billing/providers/payment/split-payment-provider.port.js";
-import { PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN } from "../src/modules/payouts/payout-outbox.types.js";
+import { PAYOUT_REFUND_RECOVERY_SEEN, PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN } from "../src/modules/payouts/payout-outbox.types.js";
 import { OUTBOX_MAX_ATTEMPTS } from "../src/modules/subscription-billing/outbox/outbox.types.js";
 
 const release: Extract<PayoutDispatchCommand, { kind: "release" }> = {
@@ -62,6 +62,10 @@ function fixture(command: PayoutDispatchCommand, enabled?: boolean, priorAttempt
       return true;
     },
     async checkRefundCounters() {},
+    async noteRecovery(current) {
+      assert.equal(current.id, "event");
+      if (!terminal) fingerprint = PAYOUT_REFUND_RECOVERY_SEEN;
+    },
     async finish(current, input, result) {
       assert.equal(open, false);
       assert.equal(current, lease);
@@ -69,7 +73,7 @@ function fixture(command: PayoutDispatchCommand, enabled?: boolean, priorAttempt
       results.push(result);
       terminal = result.status !== "PENDING";
       if (result.status === "PENDING") {
-        fingerprint = result.operationFingerprint ?? fingerprint ?? PAYOUT_SEND_NOT_STARTED;
+        if (fingerprint !== PAYOUT_REFUND_RECOVERY_SEEN) fingerprint = result.operationFingerprint ?? fingerprint ?? PAYOUT_SEND_NOT_STARTED;
         now = result.retryAt;
       }
       return true;
@@ -296,20 +300,36 @@ for (const attempt of [1, 8]) {
   });
 }
 
-test("G1 · recusa de toda a devolução fica aberta para revisão, sem reenvio e sem prender o saldo", async () => {
+test("G1 · recusa de toda a devolução encerra após duas consultas, sem reenvio e sem prender o saldo", async () => {
   const { dispatcher, port, results } = fixture(refund, true, 7);
-  port.getRefundStatus = async () => recovered.map(({ role, recipientRef, amountCents, holdReductionCents }) => ({
+  const refused: readonly RecoveryPart[] = recovered.map(({ role, recipientRef, amountCents, holdReductionCents }) => ({
     role, recipientRef, amountCents, holdReductionCents, status: "FAILED",
   }));
+  port.getRefundStatus = async () => refused;
+  const orphan = fixture(refund, true, 7);
+  orphan.port.getRefundStatus = async () => refused;
+  assert.equal(await orphan.dispatcher.dispatchOne("org"), "PENDING");
+  const claim = orphan.store.claim;
+  let reclaimed = true;
+  orphan.store.claim = async (...args) => {
+    const current = await claim(...args);
+    if (current) current.reclaimed = reclaimed;
+    return current;
+  };
+  assert.equal(await orphan.dispatcher.dispatchOne("org"), "PENDING");
+  reclaimed = false;
+  assert.equal(await orphan.dispatcher.dispatchOne("org"), "FAILED");
+  const interrupted = fixture(refund, true, 7);
+  for (const response of [refused, [], refused, [refused[0]!], refused, recovered]) {
+    interrupted.port.getRefundStatus = async () => response;
+    assert.equal(await interrupted.dispatcher.dispatchOne("org"), response === recovered ? "SENT" : "PENDING");
+  }
   let sends = 0;
   port.refundSplit = async () => { sends++; return recovered; };
   assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
-  assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
-  assert.deepEqual(results.map(({ status }) => status), ["PENDING", "PENDING"]);
-  assert.equal(results[0]?.status === "PENDING" && results[0].operationFingerprint, "outcome_unknown");
+  assert.equal(await dispatcher.dispatchOne("org"), "FAILED");
+  assert.deepEqual(results.map(({ status }) => status), ["PENDING", "FAILED"]);
   assert.equal(sends, 0);
-  port.getRefundStatus = async () => recovered;
-  assert.equal(await dispatcher.dispatchOne("org"), "SENT");
 });
 
 test("G1 · falha local após confirmação agenda reconsulta e preserva um lançamento", async () => {
@@ -364,6 +384,73 @@ test("G1 · recusa de uma parte e débito confirmado de outra exigem conferênci
   assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
   port.getRefundStatus = async () => recovered;
   assert.equal(await dispatcher.dispatchOne("org"), "SENT");
+});
+
+test("DIN-01 · débito já confirmado de uma parte impede encerrar o estorno como recusado", async () => {
+  const refused: readonly RecoveryPart[] = recovered.map((part) => ({
+    ...part, status: "FAILED", recoveredCents: 0, recoveryRef: undefined,
+  }));
+  const partial = [recovered[0]!, refused[1]!];
+
+  // Visto na reconsulta.
+  const seen = fixture(refund, true, 7);
+  for (const response of [partial, refused, [], refused, refused]) {
+    seen.port.getRefundStatus = async () => response;
+    assert.equal(await seen.dispatcher.dispatchOne("org"), "PENDING");
+  }
+  seen.port.getRefundStatus = async () => recovered;
+  assert.equal(await seen.dispatcher.dispatchOne("org"), "SENT");
+
+  // Visto na resposta do próprio envio.
+  const sent = fixture(refund, true);
+  sent.port.getSplitStatus = async (id) => ({ chargeId: id, status: "paid", parts: [funding, credit] });
+  sent.port.refundSplit = async () => partial;
+  assert.equal(await sent.dispatcher.dispatchOne("org"), "PENDING");
+  sent.port.getRefundStatus = async () => refused;
+  for (let round = 0; round < 3; round++) assert.equal(await sent.dispatcher.dispatchOne("org"), "PENDING");
+
+  // Devolução inteira vista, mas o fechamento local falhou.
+  const unsaved = fixture(refund, true, 7);
+  const finish = unsaved.store.finish;
+  unsaved.store.finish = async (lease, command, result, now) => {
+    if (result.status === "SENT") throw new Error("competência indisponível no fechamento");
+    return finish(lease, command, result, now);
+  };
+  unsaved.port.getRefundStatus = async () => recovered;
+  assert.equal(await unsaved.dispatcher.dispatchOne("org"), "PENDING");
+  unsaved.port.getRefundStatus = async () => refused;
+  for (let round = 0; round < 3; round++) assert.equal(await unsaved.dispatcher.dispatchOne("org"), "PENDING");
+});
+
+test("DIN-02 · devolução vista por quem perdeu a vez continua valendo para o próximo", async () => {
+  const refused: readonly RecoveryPart[] = recovered.map((part) => ({
+    ...part, status: "FAILED", recoveredCents: 0, recoveryRef: undefined,
+  }));
+  const partial = [recovered[0]!, refused[1]!];
+  // A devolução é vista na reconsulta (parcial e inteira) ou na resposta do próprio envio.
+  for (const [first, sent] of [[partial, false], [recovered, false], [partial, true]] as const) {
+    const { dispatcher, port, store } = fixture(refund, true, sent ? 0 : 7);
+    port.getSplitStatus = async (id) => ({ chargeId: id, status: "paid", parts: [funding, credit] });
+    port.refundSplit = async () => first;
+    const { claim, finish } = store;
+    let round = 0;
+    store.claim = async (...args) => {
+      const lease = await claim(...args);
+      if (lease) lease.reclaimed = round === 1;
+      return lease;
+    };
+    store.finish = async (lease, command, result, now) => {
+      if (round++ === 0) return false;
+      if (result.status !== "PENDING") return assert.fail("o estorno não pode encerrar");
+      return finish(lease, command, result, now);
+    };
+    const outcomes: string[] = [];
+    for (const response of [sent ? [] : first, refused, refused, refused]) {
+      port.getRefundStatus = async () => response;
+      outcomes.push(await dispatcher.dispatchOne("org"));
+    }
+    assert.deepEqual(outcomes, ["LEASE_LOST", "PENDING", "PENDING", "PENDING"]);
+  }
 });
 
 test("G1 · transferência explicitamente recusada continua terminal", async () => {

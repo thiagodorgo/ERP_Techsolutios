@@ -386,10 +386,11 @@ test("J1-F4B-01 PostgreSQL | DPS reservada sem código entra no worker e confirm
   } finally {
     try {
       for (const tenant of tenants) {
-        // A nota confirmada deixa trilha e ocupação imutáveis: a limpeza da organização sintética as tira primeiro.
+        // A nota confirmada deixa trilha e uso imutáveis: a limpeza da organização sintética os tira primeiro.
+        // A ocupação fica: o gatilho das regras e classificações dá baixa nela quando a varredura as apaga e, sem ela, falha (P0002).
         await db.$transaction(async (tx) => {
           await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
-          for (const table of ["fiscal_document_events", "fiscal_charge_uses", "fiscal_open_occupancy"]) {
+          for (const table of ["fiscal_document_events", "fiscal_charge_uses"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenant);
           }
         });

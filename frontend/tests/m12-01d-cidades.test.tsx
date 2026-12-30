@@ -106,8 +106,10 @@ test("resposta atrasada de uma consulta antiga não passa por cima da mais nova"
     hold = true;
     await view.tick();
     await view.tick();
-    assert.ok(pending.length >= 2);
-    await act(async () => pending.at(-1)!(page([city("c2", "Recente")])));
+    assert.equal(pending.length, 1, "com uma recarga pendente, o relógio não abre outra");
+    await view.net(true);
+    assert.equal(pending.length, 2, "a volta da conexão consulta de novo, com a antiga ainda no ar");
+    await act(async () => pending[1]!(page([city("c2", "Recente")])));
     await settle();
     await act(async () => pending[0]!(page([city("c3", "Antiga")])));
     await settle();

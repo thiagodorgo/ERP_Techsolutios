@@ -287,7 +287,7 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
   assert.deepEqual(await state(), covered);
 
   tamperReport = false;
-  assert.deepEqual(await finalize(), { status: 200, body: { phase: "AFTER_OPEN", status: "FINALIZED" } });
+  assert.deepEqual(await finalize(), { status: 200, body: { data: { phase: "AFTER_OPEN", status: "FINALIZED" } } });
   const finalized = await state();
   assert.deepEqual(finalized.policy, frozen.policy);
   assert.deepEqual(finalized.events.slice(-2).map(({ event_type }) => event_type), ["RECONCILED", "FINALIZED"]);
