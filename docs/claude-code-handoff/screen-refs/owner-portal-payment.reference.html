@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pagamento do veículo · Portal do proprietário</title>
+  <link rel="stylesheet" href="../../../portals/owner-portal/src/styles.css">
+  <style>
+    #app { max-width: none; }
+    .brand, .screen { max-width: 64rem; margin-inline: auto; }
+    .screen { width: 100%; }
+    .screen-title { font-size: clamp(22px, 4vw, 30px); }
+    .heading { display: grid; gap: 8px; }
+    .payment-columns { display: grid; gap: 16px; align-items: start; }
+    .payment-amounts[hidden], .payment-amounts [hidden], .payment-columns[hidden], #payment-status:empty { display: none; }
+    .payment-columns h2, .payment-dialog h2 { margin: 0 0 10px; font-size: 18px; }
+    .payment-list, .payment-amounts { margin: 0; }
+    .payment-list details { border-top: 1px solid var(--line); }
+    .payment-list summary {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 12px;
+      min-height: 44px;
+      cursor: pointer;
+    }
+    .payment-list summary::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-inline-end: 2px solid currentColor;
+      border-block-end: 2px solid currentColor;
+      transform: rotate(-45deg);
+    }
+    .payment-list details[open] summary::before { transform: rotate(45deg); }
+    .payment-list details p { margin: 0 0 12px 19px; }
+    .payment-list summary span:last-child, .payment-amounts dd {
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .payment-amounts div {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: baseline;
+      padding-block: 8px;
+    }
+    .payment-amounts dd { margin: 0; font-weight: 650; }
+    .payment-total { border-top: 1px solid var(--line); margin-top: 4px; font-weight: 700; }
+    .payment-total dd { font-size: 22px; }
+    .payment-actions { display: grid; gap: 8px; margin-top: 12px; }
+    .payment-dialog {
+      width: min(40rem, calc(100% - 32px));
+      max-height: calc(100% - 32px);
+      padding: 24px;
+      color: var(--ink);
+    }
+    .payment-dialog[open] { display: flex; flex-direction: column; }
+    .payment-dialog-body { min-height: 0; overflow-y: auto; }
+    .payment-dialog::backdrop { background: color-mix(in srgb, var(--navy) 62%, transparent); }
+    .method-grid { display: grid; gap: 12px; margin-block: 16px; }
+    .method {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px 10px;
+      padding: 14px;
+      min-height: 44px;
+      text-align: start;
+      background: var(--card);
+      color: var(--ink);
+      font: inherit;
+      cursor: pointer;
+    }
+    .method:enabled:hover, .method[aria-pressed="true"] { border-color: var(--brand); }
+    .method:disabled { cursor: default; }
+    .method:focus-visible { outline-offset: -4px; }
+    .method-total { font-variant-numeric: tabular-nums; font-weight: 650; }
+    .payment-dialog h3 { font-size: 16px; margin: 0 0 4px; }
+    .payment-dialog .payment-amounts div { padding-block: 4px; }
+    .payment-dialog footer { display: flex; justify-content: flex-end; margin-top: 12px; }
+    .payment-dialog footer button { width: auto; padding-inline: 16px; }
+    .pix-code { width: 100%; margin-block: 8px; }
+    .payment-dialog [hidden] { display: none; }
+    .skip-link {
+      position: absolute;
+      inset: 8px auto auto 8px;
+      padding: 12px;
+      background: var(--card);
+      transform: translateY(-200%);
+    }
+    .skip-link:focus { transform: none; }
+    :focus-visible { outline: 3px solid var(--navy); outline-offset: 3px; }
+    .payment-skeleton {
+      display: block;
+      width: min(100%, 30rem);
+      height: 12px;
+      margin-block: 12px;
+      border-radius: var(--radius);
+      background: var(--line);
+    }
+    .payment-skeleton:last-child { width: min(75%, 22rem); }
+    @media (min-width: 48rem) {
+      .screen { padding-block-start: 32px; }
+      .payment-columns { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+      .method-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .payment-panel { padding: 22px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">◈</span>
+        Consulta de veículo em pátio
+      </div>
+    </header>
+    <main class="screen" id="conteudo" tabindex="-1">
+      <div class="heading">
+        <h1 class="screen-title">Pagamento do veículo</h1>
+        <p class="screen-lead" id="payment-date">Valores atualizados em <time datetime="2027-01-05">05/01/2027</time></p>
+      </div>
+
+      <div id="payment-status" aria-live="polite"></div>
+      <div class="payment-columns" id="payment-ready">
+        <section class="card payment-panel" aria-labelledby="items-heading">
+          <h2 id="items-heading">O que está sendo cobrado</h2>
+          <div class="payment-list">
+            <details name="payment-item">
+              <summary><span>Remoção do veículo</span><span>R$ 148,00</span></summary>
+              <p class="screen-lead">Transporte do veículo até o pátio.</p>
+            </details>
+            <details name="payment-item">
+              <summary><span>Diárias no pátio</span><span>R$ 92,00</span></summary>
+              <p class="screen-lead">Diárias de 04/01/2027 a 05/01/2027.</p>
+            </details>
+          </div>
+        </section>
+
+        <section class="card payment-panel" aria-labelledby="amounts-heading">
+          <h2 id="amounts-heading">Resumo do pagamento</h2>
+          <dl class="payment-amounts">
+            <div><dt>Valor devido ao pátio</dt><dd>R$ 240,00</dd></div>
+            <div id="platform-fee-row" hidden><dt>Taxa da plataforma</dt><dd id="platform-fee"></dd></div>
+          </dl>
+          <div class="payment-actions">
+            <button type="button" class="btn-primary" id="choose-payment">Escolher forma de pagamento</button>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <dialog class="card payment-dialog" id="payment-methods" aria-labelledby="methods-heading">
+    <div class="payment-dialog-body">
+      <h2 id="methods-heading">Como você quer pagar?</h2>
+      <p class="screen-lead">Confira o total da forma escolhida antes de pagar.</p>
+      <div class="method-grid">
+        <button class="card method" type="button" data-method="pix" aria-pressed="false" disabled>
+          <strong>Pix</strong>
+          <span class="method-total">Total indisponível</span>
+          <span class="screen-lead">Copiar código para o aplicativo do banco.</span>
+        </button>
+        <button class="card method" type="button" data-method="credit_card" aria-pressed="false" disabled>
+          <strong>Cartão</strong>
+          <span class="method-total">Total indisponível</span>
+          <span class="screen-lead">Continuar na página de pagamento.</span>
+        </button>
+      </div>
+      <section class="card" id="method-preview" hidden aria-live="polite" aria-labelledby="method-preview-heading">
+        <h3 id="method-preview-heading">Composição do total</h3>
+        <dl class="payment-amounts">
+          <div><dt>Valor devido ao pátio</dt><dd id="method-yard"></dd></div>
+          <div><dt>Taxa da plataforma</dt><dd id="method-platform-fee"></dd></div>
+          <div><dt id="method-fee-label"></dt><dd id="method-fee"></dd></div>
+          <div class="payment-total"><dt>Total a pagar</dt><dd id="method-total"></dd></div>
+        </dl>
+      </section>
+    </div>
+    <footer>
+      <form method="dialog"><button class="btn-secondary" type="submit">Voltar</button></form>
+    </footer>
+  </dialog>
+
+  <template id="pix-gerado">
+    <section class="card" aria-labelledby="pix-heading">
+      <h2 class="screen-title" id="pix-heading">Pix gerado</h2>
+      <p class="screen-lead">Copie o código e cole no aplicativo do seu banco.</p>
+      <dl class="payment-amounts" data-pix-total hidden>
+        <div><dt>Total a pagar com Pix</dt><dd></dd></div>
+      </dl>
+      <label for="pix-code">Código Pix de exemplo</label>
+      <input class="field-input pix-code" id="pix-code" readonly value="PIX-EXEMPLO-SEM-VALOR">
+      <button class="btn-primary" type="button" data-copy-pix>Copiar código Pix</button>
+      <p class="screen-lead" data-copy-feedback role="status"></p>
+    </section>
+  </template>
+
+  <template id="loading">
+    <section class="card" aria-busy="true">
+      <h2 class="screen-title">Carregando pagamento</h2>
+      <span class="payment-skeleton" aria-hidden="true"></span>
+      <span class="payment-skeleton" aria-hidden="true"></span>
+    </section>
+  </template>
+
+  <script>
+    // A prova local injeta a saída de projectPublicPayment com provedor dublado.
+    // A referência só formata centavos recebidos e mantém indisponíveis as opções sem cotação.
+    const quotes = window.ownerPaymentReferenceQuotes ?? {};
+    const formatMoney = (cents, currency) =>
+      new Intl.NumberFormat("pt-BR", { style: "currency", currency }).format(cents / 100);
+    const available = Object.values(quotes).filter(Boolean);
+    const firstQuote = available[0];
+    if (firstQuote && available.every(quote =>
+      quote.platformFeeCents === firstQuote.platformFeeCents && quote.currency === firstQuote.currency)) {
+      document.querySelector("#platform-fee").textContent =
+        formatMoney(firstQuote.platformFeeCents, firstQuote.currency);
+      document.querySelector("#platform-fee-row").hidden = false;
+    }
+    const states = {
+      vazio: ["Nenhum valor a pagar", "Não há cobrança disponível para este veículo."],
+      erro: ["Não foi possível carregar o pagamento", "Tente consultar novamente.", "Tentar novamente"],
+      offline: ["Você está sem conexão", "Reconecte-se à internet e consulte o pagamento novamente.", "Tentar novamente"],
+      sessao: ["Sua consulta expirou", "Faça uma nova consulta do veículo para continuar."],
+      acesso: ["Pagamento indisponível nesta consulta", "Consulte o veículo pelo portal para verificar as opções disponíveis."],
+      limite: ["Muitas tentativas seguidas", "Aguarde o prazo informado antes de consultar novamente."],
+      desatualizado: ["Precisamos atualizar os valores", "Consulte os valores atualizados antes de continuar.", "Atualizar valores"],
+      pendente: ["Aguardando confirmação", "Se você já pagou, aguarde a confirmação antes de tentar pagar novamente.", "Atualizar situação"],
+      expirado: ["O prazo deste pagamento acabou", "Consulte os valores atualizados para verificar as opções.", "Atualizar valores"],
+      cancelado: ["Pagamento cancelado", "Consulte a situação do veículo para verificar as opções."],
+      confirmado: ["Pagamento confirmado", "Consulte a situação da liberação do veículo no portal."],
+    };
+    const params = new URLSearchParams(location.search);
+    const state = params.get("estado");
+    const payStatus = document.querySelector("#payment-status");
+    const ready = document.querySelector("#payment-ready");
+
+    if (state === "pix-gerado" || state === "carregando" || Object.hasOwn(states, state)) {
+      ready.hidden = true;
+      document.querySelector("#payment-date").hidden = true;
+      if (state === "pix-gerado") {
+        payStatus.append(document.querySelector("#pix-gerado").content.cloneNode(true));
+        if (quotes.pix) {
+          const total = payStatus.querySelector("[data-pix-total]");
+          total.querySelector("dd").textContent = formatMoney(quotes.pix.totalPayableCents, quotes.pix.currency);
+          total.hidden = false;
+        }
+        payStatus.querySelector("[data-copy-pix]").addEventListener("click", async () => {
+          const code = payStatus.querySelector("#pix-code");
+          const feedback = payStatus.querySelector("[data-copy-feedback]");
+          try {
+            await navigator.clipboard.writeText(code.value);
+            feedback.textContent = "Código copiado.";
+          } catch {
+            code.focus();
+            code.select();
+            feedback.textContent = "Copie o código selecionado.";
+          }
+        });
+      } else if (state === "carregando") {
+        payStatus.append(document.querySelector("#loading").content.cloneNode(true));
+      } else {
+        const [title, message, action] = states[state];
+        const section = document.createElement("section");
+        section.className = "card";
+        if (["erro", "offline", "sessao", "acesso", "limite"].includes(state)) {
+          section.setAttribute("role", "alert");
+        }
+        const heading = document.createElement("h2");
+        heading.className = "screen-title";
+        heading.textContent = title;
+        const detail = document.createElement("p");
+        detail.className = "screen-lead";
+        detail.textContent = message;
+        section.append(heading, detail);
+        if (action) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "btn-secondary payment-actions";
+          button.textContent = action;
+          button.addEventListener("click", () => location.reload());
+          section.append(button);
+        }
+        payStatus.append(section);
+      }
+    }
+
+    const methods = document.querySelector("#payment-methods");
+    const methodPreview = document.querySelector("#method-preview");
+    const methodButtons = methods.querySelectorAll("[data-method]");
+    document.querySelector("#choose-payment").addEventListener("click", () => {
+      methodPreview.hidden = true;
+      methodButtons.forEach(button => button.setAttribute("aria-pressed", "false"));
+      methods.showModal();
+    });
+    for (const button of methodButtons) {
+      const quote = quotes[button.dataset.method];
+      if (!quote) continue;
+      const label = button.querySelector("strong").textContent;
+      const total = formatMoney(quote.totalPayableCents, quote.currency);
+      button.querySelector(".method-total").textContent = total;
+      button.disabled = false;
+      button.addEventListener("click", () => {
+        methodButtons.forEach(option => option.setAttribute("aria-pressed", String(option === button)));
+        document.querySelector("#method-yard").textContent = formatMoney(quote.yardAmountCents, quote.currency);
+        document.querySelector("#method-platform-fee").textContent = formatMoney(quote.platformFeeCents, quote.currency);
+        document.querySelector("#method-fee-label").textContent = "Tarifa · " + label;
+        document.querySelector("#method-fee").textContent = formatMoney(quote.providerFeeCents, quote.currency);
+        document.querySelector("#method-total").textContent = total;
+        methodPreview.hidden = false;
+      });
+    }
+  </script>
+</body>
+</html>

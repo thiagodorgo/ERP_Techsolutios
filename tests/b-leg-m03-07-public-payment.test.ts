@@ -8,12 +8,12 @@ import { ImpoundPaymentService } from "../src/modules/impound-payments/impound-p
 import type { ImpoundLedgerInputsPort } from "../src/modules/impound-payments/impound-payment.types.js";
 import type { ProviderTariff } from "../src/modules/subscription-billing/providers/provider-tariff.repository.js";
 
-function fixture(tariffSource: { paymentMethod: unknown } = { paymentMethod: "pix" }) {
+function fixture(tariffSource: { paymentMethod: unknown; fixedFeeCents?: number } = { paymentMethod: "pix" }) {
   const tenantId = randomUUID();
   const processId = randomUUID();
   const yardId = randomUUID();
   const payer = { id: randomUUID(), name: "Pagador de teste", document: "11144477735" };
-  const now = new Date("2026-12-28T15:00:00Z");
+  let now = new Date("2026-12-28T15:00:00Z");
   let currentPayer: typeof payer | undefined = payer;
   let dueCents = 10_000;
   const repository = new InMemoryImpoundPaymentRepository({
@@ -33,7 +33,7 @@ function fixture(tariffSource: { paymentMethod: unknown } = { paymentMethod: "pi
           paymentMethod: tariffSource.paymentMethod as ProviderTariff["paymentMethod"],
           cardRegion: tariffSource.paymentMethod === "credit_card" ? "domestic" : "not_applicable",
           installmentCount: tariffSource.paymentMethod === "credit_card" ? 1 : 0,
-          fixedFeeCents: 100, percentageRateMicros: 0,
+          fixedFeeCents: tariffSource.fixedFeeCents ?? 100, percentageRateMicros: 0,
           calculationRule: "gross_up_minimum_net_v1", effectiveFrom: now, createdBy: null, createdAt: now,
         },
         chargeBusinessAt: input.at,
@@ -49,6 +49,7 @@ function fixture(tariffSource: { paymentMethod: unknown } = { paymentMethod: "pi
   return { service, repository, payer, session: { tenantId, processId },
     changePayer: (next: typeof payer | undefined) => { currentPayer = next; },
     changeDue: (next: number) => { dueCents = next; },
+    moveClock: (next: Date) => { now = next; },
   };
 }
 
@@ -101,6 +102,50 @@ for (const { method, paymentMethod } of [
     });
   });
 }
+
+test("CA-012/022: o servidor devolve total e tarifa da forma cotada, sem criar cobrança", async () => {
+  for (const [method, providerFeeCents, totalPayableCents] of [
+    ["pix", 143, 10_143],
+    ["credit_card", 719, 10_719],
+  ] as const) {
+    const { service, repository, session } = fixture({ paymentMethod: method, fixedFeeCents: providerFeeCents });
+    assert.deepEqual(await service.projectPublicPayment(session, method), {
+      yardAmountCents: 10_000,
+      platformFeeCents: 0,
+      providerFeeCents,
+      totalPayableCents,
+      currency: "BRL",
+    });
+    assert.equal(repository.allIntentsForTests().length, 0);
+    assert.equal(repository.allRefsForTests().length, 0);
+    assert.equal(repository.outboxForTests().length, 0);
+  }
+});
+
+test("T-R1-02: adaptador público preserva a cotação exata da forma e a validade da intenção", async () => {
+  const { createOwnerPortalPayment } = await import("../src/modules/owner-portal/owner-portal.payment.js");
+  const { service, repository, session } = fixture({ paymentMethod: "pix", fixedFeeCents: 143 });
+  const adapter = createOwnerPortalPayment(service);
+  const amounts = {
+    yardAmountLabel: "R$ 100,00",
+    platformFeeLabel: "R$ 0,00",
+    providerFeeLabel: "R$ 1,43",
+    totalPayableLabel: "R$ 101,43",
+  };
+  assert.deepEqual(await adapter.project(session, "pix"), { method: "pix", ...amounts });
+  assert.equal(repository.allIntentsForTests().length, 0);
+  const intent = await service.createOrReplayPublic(session, { method: "pix", clientActionId: randomUUID() });
+  repository.seedIntentForTests({ ...intent, pixCopyPaste: "pix-fixture", payUrl: "https://checkout.stripe.com/test" });
+  assert.deepEqual(await adapter.getCurrent(session), {
+    method: "pix", status: "pending", expiresAt: intent.expiresAt.toISOString(),
+    checkoutAvailable: false, pixCopyPaste: "pix-fixture", ...amounts,
+  });
+  const card = fixture({ paymentMethod: "credit_card", fixedFeeCents: 719 });
+  assert.deepEqual(await createOwnerPortalPayment(card.service).project(card.session, "credit_card"), {
+    ...amounts, method: "credit_card", providerFeeLabel: "R$ 7,19", totalPayableLabel: "R$ 107,19",
+  });
+  assert.equal(card.repository.outboxForTests().length, 0);
+});
 
 test("T-R2-04: concurrent replay has one intent, reference and outbox; a different method conflicts", async () => {
   const { service, repository, payer, session, changePayer, changeDue } = fixture();
@@ -161,6 +206,30 @@ test("T-F4 · a leitura pública só entrega Pix válido da intenção vigente",
   assert.equal("payUrl" in view, false);
 });
 
+test("T-R1-F2: a validade da intenção pública termina no vencimento sem mudar o livro", async () => {
+  for (const method of ["pix", "credit_card"] as const) {
+    const { service, repository, session, moveClock } = fixture({ paymentMethod: method });
+    const intent = await service.createOrReplayPublic(session, { method, clientActionId: randomUUID() });
+    const payableIntent = {
+      ...intent,
+      ...(method === "pix" ? { pixCopyPaste: "pix-fixture" } : { payUrl: "https://checkout.stripe.com/test" }),
+    };
+    repository.seedIntentForTests(payableIntent);
+    assert.equal((await service.readPublicPayment(session)).status, "pending");
+
+    const ledgerBeforeExpiry = structuredClone(repository.outboxForTests());
+    const refsBeforeExpiry = structuredClone(repository.allRefsForTests());
+    moveClock(intent.expiresAt);
+    assert.deepEqual(await service.readPublicPayment(session), {
+      method, status: "expired", expiresAt: intent.expiresAt.toISOString(),
+      yardAmountCents: 10_000, platformFeeCents: 0, providerFeeCents: 100,
+      totalPayableCents: 10_100, currency: "BRL", checkoutAvailable: false,
+    });
+    assert.deepEqual(repository.allIntentsForTests(), [payableIntent]);
+    assert.deepEqual(repository.outboxForTests(), ledgerBeforeExpiry);
+    assert.deepEqual(repository.allRefsForTests(), refsBeforeExpiry);
+  }
+});
 test("CA-4: portal status reads the frozen ledger after the current debt changes", async () => {
   const { service, repository, session, changeDue, changePayer } = fixture();
   await service.createOrReplayPublic(session, { clientActionId: randomUUID(), method: "pix" });

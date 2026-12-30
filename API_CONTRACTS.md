@@ -108,6 +108,33 @@ montado em **`/portal/v1/owner/*`** (`app.use("/portal/v1/owner", createOwnerPor
 > `src/modules/owner-portal/owner-portal.service.ts`. Existe também um **authority-portal**
 > (PWA credenciado) previsto na mesma família de superfícies isoladas — **(a mapear)** aqui.
 
+#### Pagamento no portal do proprietário (B-LEG-M03-07, contrato de integração)
+
+A superfície de pagamento aguarda o aceite de B-O6R-10 e a composição do portal. A tabela
+abaixo descreve as rotas planejadas sob `/portal/v1/owner`. O provedor externo permanece
+desligado.
+
+| Método e caminho | Entrada | Resposta prevista |
+|---|---|---|
+| GET `/payment-projection` | Sessão de portal e data `asOf` em AAAA-MM-DD | Itens, valores devidos e estado público, sem gravar cobrança. |
+| POST `/payment-intent` | Sessão de portal e somente `method` e `client_action_id` | Intenção pública. Repetição equivalente devolve a mesma intenção. A chave reutilizada com dados divergentes retorna 409. |
+| GET `/payment-intent` | Sessão de portal | Intenção pública vigente, com situação, validade e forma de pagamento. |
+| POST `/payment-intent/requery` | Sessão de portal e corpo vazio | Situação após reconsulta no mesmo aplicador de pagamento. A confirmação vem da aplicação no servidor. |
+| POST `/payment-intent/checkout-handoff` | Sessão de portal e corpo vazio | 204 e cookie de 60 segundos, `HttpOnly`, `Secure`, `SameSite=Strict`, restrito ao caminho de checkout. |
+| GET `/payment-intent/checkout` | Cookie válido de handoff | 303 e expiração do cookie. |
+| POST `/qr-session` | Somente `code` opaco válido | Sessão curta vinculada à organização, ao processo e à forma autorizada. Reabrir o mesmo QR dentro da validade retoma o pagamento sem criar outra cobrança. |
+
+A autorização da intenção usa o vínculo ativo do pagador no processo da sessão. A
+projeção separa, para cada forma cotada, o valor devido ao pátio, a taxa da plataforma,
+a tarifa daquela forma e o total fornecido pelo servidor. O portal exibe esses valores em
+centavos convertidos para moeda de apresentação, com a tarifa identificada pela forma
+selecionada. A tarifa e a taxa seguem as fontes vigentes. Para cartão, o servidor precisa de
+região e número de parcelas verificados. Sem essas dimensões ou sem cotação válida, o
+portal apresenta a opção sem total disponível. O material Pix só aparece enquanto a
+intenção estiver apta para pagamento. O checkout retorna apenas sua
+disponibilidade no JSON. O endereço de pagamento viaja no redirecionamento 303.
+
+
 ### 2.1-bis Ingestão do Traccar — rota de SERVIÇO, **não é API de cliente** (B-TRC-01)
 
 **Contrato:** `traccar_position_ingest@2026-10-11.b-trc-01`. **App Express SEPARADO**
