@@ -373,8 +373,13 @@ test("J1-01 [CA-02] ausência confirmada da mesma DPS libera reenvio nacional", 
   assert.equal(pending.externalId ?? null, null);
 });
 
-test("T-NAC-02 [CA-02] emissor legado consulta a chave local e reenvia em found:false", async () => {
+test("T-NAC-02 [CA-02] emissor privado com vínculo consulta a chave local e reenvia em found:false", async () => {
   const run = setup(null);
+  const previous = await run.readDocument();
+  const stamp = { connectionId: "conexao-privada", provider: "focusnfe", environment: "sandbox" } as const;
+  run.repository.reset();
+  run.repository.seedDocumentForTests({ ...previous, providerConnectionId: stamp.connectionId, provider: stamp.provider });
+  Object.assign(run.repository, { readProviderStamp: async () => stamp });
   await run.attempt();
   assert.deepEqual(await run.recover(), { documentId, outcome: "accepted" });
   assert.deepEqual(run.calls, ["build:null", "POST", `legacy:nfse-${documentId}`, "build:null", "POST"]);

@@ -341,13 +341,17 @@ test("F4b nota histórica sem evidência fica retida sem envio nem consulta", as
   assert.deepEqual(scenario.consulted, []);
 });
 
-test("F4b código nacional ou DPS gravada identificam nota nacional sem procurar vínculo privado", async () => {
+test("F4b código nacional ou DPS válida identificam nota nacional sem procurar vínculo privado", async () => {
   const scenario = setup(undefined);
-  const document = await scenario.read();
+  const privateDocument = await scenario.read();
+  assert.ok(privateDocument);
+  const document = await setup(undefined, undefined, true).read();
   assert.ok(document);
+  const dpsId = "DPS355030821234567800019000001000000000000001";
   let reads = 0;
   const repository = { readProviderStamp: async () => { reads++; return undefined; } };
   assert.equal(await readProviderStamp(repository, { ...document, providerCode: "NATIONAL" }), undefined);
-  assert.equal(await readProviderStamp(repository, { ...document, dpsId: "DPS-test" }), undefined);
+  assert.equal(await readProviderStamp(repository, { ...document, dpsId }), undefined);
+  await assert.rejects(readProviderStamp(repository, { ...privateDocument, dpsId }), { code: "nfse_dispatch_closed" });
   assert.equal(reads, 0);
 });
