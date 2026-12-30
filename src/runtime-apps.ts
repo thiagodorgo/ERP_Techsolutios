@@ -3,6 +3,7 @@ import type { Express } from "express";
 import { createApp } from "./app.js";
 import { env } from "./config/env.js";
 import { createPortalApp } from "./portal-app.js";
+import { UUID_PATTERN } from "./modules/auth/services/session-liveness.service.js";
 import type { ICoreSaasService } from "./modules/core-saas/services/core-saas-service.interface.js";
 import type { LegacyImportRunDependencies } from "./modules/legacy-import/legacy-import-run.runtime.js";
 import { createAuthorityMobileRouter } from "./modules/authority/index.js";
@@ -125,7 +126,11 @@ export function composeRuntimeApps(
   deps: ComposeRuntimeAppsDeps = {},
 ): { app: Express; portalApp: Express } {
   const getAuthorityMobileAuthService = composeMobileAuthServiceGetter(deps);
-  const legacyImportRun = env.CORE_SAAS_PERSISTENCE === "prisma" && deps.legacyImportRun && {
+  const legacyImportRun: LegacyImportRunDependencies | undefined = env.CORE_SAAS_PERSISTENCE === "prisma" ? {
+    async resolvePlatformDestination(session) {
+      // A autenticação já conferiu o vínculo da sessão ao usuário e à organização.
+      return session.sessionId && UUID_PATTERN.test(session.tenantId) ? session.tenantId : undefined;
+    },
     ...deps.legacyImportRun,
     async resolveTarget() {
       const [{ prisma }, { createPrismaLegacyImportRunTarget }, { readApprovedCutoverLoad }] = await Promise.all([
@@ -135,7 +140,7 @@ export function composeRuntimeApps(
       ]);
       return createPrismaLegacyImportRunTarget(prisma, readApprovedCutoverLoad);
     },
-  };
+  } : undefined;
   // B-LEG-M14-11 · volta antes da abertura — serviço real composto só com persistência Prisma
   // (fail-closed: sem Prisma o resolver fica ausente e a rota responde 503). A alçada de plataforma
   // já é guardada pela rota (`platform:legacy-import:run` / `legacy_import:read`).
@@ -150,7 +155,7 @@ export function composeRuntimeApps(
     : undefined;
   const app = createApp(coreSaasRuntime, {
     getAuthorityMobileAuthService,
-    legacyImportRun: legacyImportRun || undefined,
+    legacyImportRun,
     resolveLegacyRollbackService,
   });
   const portalApp = createPortalApp({

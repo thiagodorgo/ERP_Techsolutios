@@ -40,11 +40,23 @@ export async function runCutoverWork<T>(
 
 // Somente caminhos de leitura verificados. GET que grava ou emite URL passa pela admissão.
 const reads = new Set(["/roles", "/navigation/menu"]);
+const rollbackReadPath = /^\/legacy-import\/batches\/[^/]+\/rollback\/[^/]+\/?$/i;
+const rollbackExecutePath = /^\/legacy-import\/batches\/[^/]+\/rollback\/[^/]+\/execute-before-open\/?$/i;
+const loadPath = /^\/legacy-import\/run\/?$/i;
+
+function usesCutoverUnit(method: string, path: string): boolean {
+  // Estas rotas consultam ou executam o corte na unidade própria. A carga
+  // continua sujeita à comparação de identidade, lote, fase e dreno no alvo.
+  return (method === "GET" && rollbackReadPath.test(path))
+    || (method === "POST" && (rollbackExecutePath.test(path) || loadPath.test(path)));
+}
 
 export function createCutoverHttpGuard(port?: CutoverAdmission): RequestHandler {
   return async (request, response, next) => {
     const tenantId = request.actor?.tenantId;
-    if (!tenantId || tenantId === "platform" || (request.method === "GET" && reads.has(request.path))) {
+    if (!tenantId || tenantId === "platform" ||
+        (request.method === "GET" && reads.has(request.path)) ||
+        usesCutoverUnit(request.method, request.path)) {
       next();
       return;
     }
