@@ -49,11 +49,11 @@ const cases = [
   {
     path: "/cadastros/filiais",
     endpoint: "/branches",
-    item: { id: "filial-1", name: "Filial de atendimento", code: "FIL-01", kind: "FILIAL", status: "active", trade_name: "Nome cadastrado", tradeName: "Nome cadastrado", createdAt: "2026-12-05T12:00:00Z" },
+    item: { id: "filial-1", name: "Filial de atendimento", code: "FIL-01", kind: "FILIAL", status: "active", contactName: "Contato cadastrado", createdAt: "2026-12-05T12:00:00Z" },
     permissions: ["branches:read", "branches:update"],
     edit: /Editar/,
     input: "#branch-field-name",
-    oldValue: "Nome cadastrado",
+    oldValue: "Contato cadastrado",
     save: "Salvar alterações",
   },
 ];
