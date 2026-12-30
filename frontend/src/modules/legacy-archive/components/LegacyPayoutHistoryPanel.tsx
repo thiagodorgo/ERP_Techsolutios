@@ -37,16 +37,24 @@ export type LegacyPayoutHistoryContentProps = {
   readonly onMore: () => void;
 };
 
+const LOADED_FILTERS = {
+  amount: { label: "Com valor gravado", matches: (group: LegacyPayoutGroup) => group.amountCents !== null },
+  parts: { label: "Com partes gravadas", matches: (group: LegacyPayoutGroup) => group.parts.length > 0 },
+  missingStatus: { label: "Sem situação", matches: hasNoStatus },
+};
+type LoadedFilter = keyof typeof LOADED_FILTERS;
+
 export function LegacyPayoutHistoryContent(props: LegacyPayoutHistoryContentProps) {
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [withoutStatus, setWithoutStatus] = useState(false);
+  const [loadedFilter, setLoadedFilter] = useState<LoadedFilter | null>(null);
   const dateDialog = useRef<HTMLDialogElement>(null);
   const dateDialogId = useId();
   const { page, status, filters, embedded = false } = props;
   const filtered = Boolean(filters.from || filters.to || filters.status);
-  const rows = withoutStatus ? page?.groups.filter(hasNoStatus) : page?.groups;
+  const facet = loadedFilter ? LOADED_FILTERS[loadedFilter] : null;
+  const rows = facet ? page?.groups.filter(facet.matches) : page?.groups;
   const resetFilters = () => {
-    setWithoutStatus(false);
+    setLoadedFilter(null);
     setExpanded(null);
     props.onFilters({ processId: filters.processId });
   };
@@ -69,6 +77,7 @@ export function LegacyPayoutHistoryContent(props: LegacyPayoutHistoryContentProp
     ...(filters.from ? [{ key: "from", label: `De ${legacyDay(filters.from)}`, clear: () => props.onFilters({ ...filters, from: undefined }) }] : []),
     ...(filters.to ? [{ key: "to", label: `Até ${legacyDay(filters.to)}`, clear: () => props.onFilters({ ...filters, to: undefined }) }] : []),
     ...(filters.status ? [{ key: "status", label: `Situação: ${filters.status}`, clear: () => props.onFilters({ ...filters, status: undefined }) }] : []),
+    ...(facet ? [{ key: "loaded", label: facet.label, clear: () => setLoadedFilter(null) }] : []),
   ];
   return (
     <div data-repasse-antigo="" className="page-stack">
@@ -80,9 +89,9 @@ export function LegacyPayoutHistoryContent(props: LegacyPayoutHistoryContentProp
             </button>,
           )}
           <LegacyDateFilters id={dateDialogId} dialog={dateDialog} filters={filters} onFilters={applyFilters} />
-          <LegacySummary page={page} filtered={filtered} withoutStatus={withoutStatus} onReset={resetFilters} onWithoutStatus={() => {
+          <LegacySummary page={page} filtered={filtered} loadedFilter={loadedFilter} onReset={resetFilters} onSelect={(next) => {
             setExpanded(null);
-            setWithoutStatus((current) => !current);
+            setLoadedFilter((current) => current === next ? null : next);
           }} />
         </>
       )}
@@ -92,20 +101,20 @@ export function LegacyPayoutHistoryContent(props: LegacyPayoutHistoryContentProp
           <div className="pat-os-toolbar">
             {props.tabs}
             <LegacyStatusFilter key={filters.status ?? ""} filters={filters} onFilters={(next) => {
-              setWithoutStatus(false);
+              setLoadedFilter(null);
               applyFilters(next);
             }} />
             {page ? <span className="pat-os-count">{integer(page.total)} {page.total === 1 ? "repasse" : "repasses"}</span> : null}
           </div>
         )}
-        <ActiveFilterChips chips={withoutStatus ? [...chips, { key: "missing", label: "Sem situação", clear: () => setWithoutStatus(false) }] : chips} />
+        <ActiveFilterChips chips={chips} />
         {status === "loading" ? <div className="pat-skel" data-state="loading"><Skeleton lines={5} /></div> : null}
         {status === "error" ? <StatePanel embedded tone="error" title="Não foi possível carregar o repasse antigo" detail="Nada foi alterado. Tente novamente." actions={<StatePanelAction label="Tentar novamente" onClick={props.onRetry} />} /> : null}
         {status === "empty" ? <StatePanel embedded tone="empty" title={filtered ? "Nenhum repasse antigo com estes filtros" : "Nenhum repasse do sistema antigo"} detail={filtered ? "Mude ou limpe os filtros para ver outros." : "Não há repasse gravado pelo sistema antigo para mostrar aqui."} /> : null}
         {status === "ready" && page && rows ? (
           <>
             <p className="rp-nota rep-ant-aviso">{page.groups[0]?.warning}</p>
-            {rows.length === 0 ? <StatePanel embedded tone="empty" title="Nenhum repasse carregado sem situação" detail={page.nextCursor ? "Carregue mais registros para continuar a consulta." : "Remova o filtro para ver os demais repasses."} /> : (
+            {rows.length === 0 ? <StatePanel embedded tone="empty" title="Nenhum repasse carregado atende ao filtro" detail={page.nextCursor ? "Carregue mais registros para continuar a consulta." : "Remova o filtro para ver os demais repasses."} /> : (
               <div className="rep-ant-tabela">
                 <DenseTable
                   rows={rows} keyForRow={(group) => group.id} columns={COLUMNS} sort={null} onSort={() => undefined} expandedKey={expanded} detailColumnWidth={28}
@@ -115,7 +124,7 @@ export function LegacyPayoutHistoryContent(props: LegacyPayoutHistoryContentProp
               </div>
             )}
             <div className="rep-ant-paginacao">
-              <span>{withoutStatus ? `${integer(rows.length)} sem situação em ${integer(page.groups.length)} carregados` : `${integer(page.groups.length)} de ${integer(page.total)}`}</span>
+              <span>{facet ? `${integer(rows.length)} de ${integer(page.groups.length)} carregados` : `${integer(page.groups.length)} de ${integer(page.total)}`}</span>
               {page.nextCursor ? <Button type="button" size="sm" variant="secondary" disabled={props.loadingMore} onClick={() => props.onMore()}>{props.loadingMore ? "Carregando…" : "Carregar mais"}</Button> : null}
             </div>
           </>
@@ -133,12 +142,12 @@ function hasNoStatus(group: LegacyPayoutGroup) {
   return group.status === null && group.parts.every((part) => part.status === null);
 }
 
-function LegacySummary({ page, filtered, withoutStatus, onReset, onWithoutStatus }: {
+function LegacySummary({ page, filtered, loadedFilter, onReset, onSelect }: {
   readonly page: LegacyPayoutPage | null;
   readonly filtered: boolean;
-  readonly withoutStatus: boolean;
+  readonly loadedFilter: LoadedFilter | null;
   readonly onReset: () => void;
-  readonly onWithoutStatus: () => void;
+  readonly onSelect: (filter: LoadedFilter) => void;
 }) {
   const groups = page?.groups;
   const amounts = groups?.flatMap(({ amountCents }) => amountCents === null ? [] : [amountCents]);
@@ -148,10 +157,10 @@ function LegacySummary({ page, filtered, withoutStatus, onReset, onWithoutStatus
   const missing = groups?.filter(hasNoStatus).length;
   return (
     <div className="pat-kpi-row pat-kpi-row--4 rep-ant-indicadores" role="group" aria-label="Resumo dos repasses antigos">
-      <KpiStatCard value={page ? integer(page.total) : "—"} label="Repasses antigos" hint={filtered || withoutStatus ? "Limpar filtros" : "No resultado da consulta"} ariaLabel="Repasses gravados: ver todos" onClick={filtered || withoutStatus ? onReset : undefined} />
-      <KpiStatCard value={value} label="Valor total" hint="Valores gravados nos repasses carregados" />
-      <KpiStatCard value={parts === undefined ? "—" : integer(parts)} label="Partes" hint="Nos repasses carregados" />
-      <KpiStatCard value={missing === undefined ? "—" : integer(missing)} label="Sem situação" hint="Nos repasses carregados" pressed={withoutStatus} onClick={missing || withoutStatus ? onWithoutStatus : undefined} />
+      <KpiStatCard value={page ? integer(page.total) : "—"} label="Repasses antigos" hint={filtered || loadedFilter ? "Limpar filtros" : "No resultado da consulta"} ariaLabel="Repasses gravados: ver todos" onClick={filtered || loadedFilter ? onReset : undefined} />
+      <KpiStatCard value={value} label="Valor total" hint="Valores gravados nos repasses carregados" ariaLabel="Valor total: filtrar repasses com valor gravado" pressed={loadedFilter === "amount"} onClick={groups ? () => onSelect("amount") : undefined} />
+      <KpiStatCard value={parts === undefined ? "—" : integer(parts)} label="Partes" hint="Nos repasses carregados" ariaLabel="Partes: filtrar repasses com partes" pressed={loadedFilter === "parts"} onClick={groups ? () => onSelect("parts") : undefined} />
+      <KpiStatCard value={missing === undefined ? "—" : integer(missing)} label="Sem situação" hint="Nos repasses carregados" pressed={loadedFilter === "missingStatus"} onClick={groups ? () => onSelect("missingStatus") : undefined} />
     </div>
   );
 }
