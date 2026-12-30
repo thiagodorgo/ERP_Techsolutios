@@ -195,7 +195,9 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
         <aside aria-label="Liberação e integridade" className="dossie-section-summary">
           {releaseBox}
           {sections.integrity}
-          <KpiStatCard icon={Link2} iconColor="var(--color-status-audit)" iconBg="var(--surface-panel-muted)" value={process.custodySeqHead} label="Eventos encadeados" hint="registro de custódia" onClick={() => only("linha")} pressed={isOnly("linha")} />
+          <div className="pat-kpi-row pat-kpi-row--auto">
+            <KpiStatCard icon={Link2} iconColor="var(--color-status-audit)" iconBg="var(--surface-panel-muted)" value={process.custodySeqHead} label="Eventos encadeados" hint="registro de custódia" onClick={() => only("linha")} pressed={isOnly("linha")} />
+          </div>
         </aside>
       </div>
       <details className="processos-more">

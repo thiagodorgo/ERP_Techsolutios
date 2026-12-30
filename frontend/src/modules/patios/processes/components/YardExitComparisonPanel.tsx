@@ -156,7 +156,7 @@ function Comparison({ data, context, runs }: { readonly data: YardExitComparison
   return (
     <div className="page-stack comparacao-saida">
       <div className="comparacao-saida__indicadores">
-        <div className="pat-kpi-row comparacao-saida__grade-indicadores">
+        <div className="pat-kpi-row pat-kpi-row--4 comparacao-saida__grade-indicadores">
           <KpiStatCard value={comparable ? data.differences.length : "—"} label="Itens diferentes" hint={comparable ? "Toque para ver a lista" : "Sem comparação"} onClick={() => { setFilter("all"); setExpanded(data.differences[0]?.key ?? null); }} />
           <KpiStatCard value={count("entry")} label="Fotos da entrada" hint={!entryRun ? (data.entryRunId ? "Vistoria registrada" : "Sem vistoria") : entryRun.supersededByRunId ? "Versão substituída" : getChecklistRunStatusLabel(entryRun.status)} pressed={filter === "entry-photos"} onClick={() => toggle("entry-photos")} />
           <KpiStatCard value={count("exit")} label="Fotos da saída" hint={!exitRun ? (data.exitRunId ? "Vistoria registrada" : "Sem vistoria") : exitRun.supersededByRunId ? "Versão substituída" : getChecklistRunStatusLabel(exitRun.status)} pressed={filter === "exit-photos"} onClick={() => toggle("exit-photos")} />

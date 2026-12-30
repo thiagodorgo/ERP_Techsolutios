@@ -198,8 +198,7 @@ function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
 
   return (
     <>
-      <div className="pat-kpi-row conciliacao-carga__indicadores"
-        style={{ gridTemplateColumns: `repeat(${indicators.length}, minmax(0, 1fr))` }}>
+      <div className="pat-kpi-row pat-kpi-row--auto conciliacao-carga__indicadores">
         {indicators.map(({ key, value, hint }) => (
           <KpiStatCard key={key} label={NAMES[key]} value={value.toLocaleString("pt-BR")} hint={hint}
             onClick={() => toggle(key)} pressed={filter === key} />
