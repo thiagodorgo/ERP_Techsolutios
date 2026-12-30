@@ -690,3 +690,40 @@ test("fila: Detalhar fica na mesma linha de Aprovar e Recusar", async () => {
   assert.equal(sem.acoes("Detalhar").length, 1, "quem não decide também abre a página");
   await sem.fechar();
 });
+
+test("P-APROVACAO-NOMES: o detalhe apresenta número e nomes fornecidos na leitura", async () => {
+  const approval = {
+    ...aprovacoes[0],
+    status: "approved",
+    record_number: "OS-2048",
+    requested_by_name: "Pessoa solicitante",
+    decided_by: "decisor-interno",
+    decided_by_name: "Pessoa responsável",
+    decided_at: horasAtras(1),
+  };
+  const tela = await montar("aprovacao", {
+    responder: ({ url }) => PRINCIPAL.aprovacao.test(url) ? { corpo: { data: approval } } : undefined,
+  });
+  try {
+    assert.match(tela.texto(), /OS-2048/);
+    assert.match(tela.texto(), /Pessoa solicitante/);
+    assert.match(tela.texto(), /Pessoa responsável/);
+    assert.doesNotMatch(tela.texto(), /solicitante-1|decisor-interno/);
+  } finally {
+    await tela.fechar();
+  }
+});
+
+for (const rota of ["estoque", "item"] as const) {
+  test(`P-ESTOQUE-VEHICLES-403 (${rota}): consulta veículos só com a permissão da rota`, async () => {
+    for (const allowed of [false, true]) {
+      const tela = await montar(rota, { permissoes: allowed ? [...TODAS, "vehicles:read"] : TODAS });
+      try {
+        assert.equal(tela.pedidos.some(({ metodo, url }) => metodo === "GET" && /^\/api\/v1\/vehicles(?:\?|$)/.test(url)), allowed);
+        assert.match(tela.texto(), /Material/);
+      } finally {
+        await tela.fechar();
+      }
+    }
+  });
+}

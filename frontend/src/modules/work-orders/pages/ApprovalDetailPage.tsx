@@ -79,6 +79,8 @@ export function ApprovalDetailView({
           <div className="pat-ab-detail-content">
             <div className="pat-ab-detail-col">
               <DetailProp label="Tipo">{entityTypeLabel(approval.entityType)}</DetailProp>
+              {approval.recordNumber ? <DetailProp label="Número do registro">{approval.recordNumber}</DetailProp> : null}
+              {approval.requestedByName ? <DetailProp label="Solicitado por">{approval.requestedByName}</DetailProp> : null}
               <DetailProp label="Pendência">{approval.pendingReason}</DetailProp>
               <DetailProp label="Solicitado em">{formatApprovalDate(approval.requestedAt)}</DetailProp>
               {approval.status === "pending_approval" ? (
@@ -86,6 +88,7 @@ export function ApprovalDetailView({
                   <StatusPill sm label={age.label} bg={AGE_COLOR[age.tone].bg} fg={AGE_COLOR[age.tone].fg} />
                 </DetailProp>
               ) : null}
+              {approval.decidedByName ? <DetailProp label="Decidido por">{approval.decidedByName}</DetailProp> : null}
               {approval.decidedAt ? <DetailProp label="Decidido em">{formatApprovalDate(approval.decidedAt)}</DetailProp> : null}
               {approval.note ? <DetailProp label="Observação">{approval.note}</DetailProp> : null}
               {approval.reason ? <DetailProp label="Motivo">{approval.reason}</DetailProp> : null}

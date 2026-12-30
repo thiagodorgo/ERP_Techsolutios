@@ -99,7 +99,6 @@ function filterText(filter: QueueFilter): string {
   return filter.kind === "day" ? "Há 24 horas ou mais" : "Há 72 horas ou mais";
 }
 
-/** O detalhe da linha: as propriedades que têm nome (o servidor só manda o código de quem pediu e do registro) e as ações, com as condições de permissão de sempre. */
 export function ApprovalQueueDetail({
   approval,
   canDecide,
@@ -118,11 +117,14 @@ export function ApprovalQueueDetail({
         <div className="pat-ab-detail-col">
           <DetailProp label="Pendência">{approval.pendingReason}</DetailProp>
           <DetailProp label="Tipo">{entityTypeLabel(approval.entityType)}</DetailProp>
+          {approval.recordNumber ? <DetailProp label="Número do registro">{approval.recordNumber}</DetailProp> : null}
           <DetailProp label="Situação">
             <StatusPill sm label={status.label} bg={status.bg} fg={status.fg} />
           </DetailProp>
         </div>
         <div className="pat-ab-detail-col">
+          {approval.requestedByName ? <DetailProp label="Solicitado por">{approval.requestedByName}</DetailProp> : null}
+          {approval.decidedByName ? <DetailProp label="Decidido por">{approval.decidedByName}</DetailProp> : null}
           <DetailProp label="Solicitado em">{formatApprovalDate(approval.requestedAt)}</DetailProp>
           <DetailProp label="Espera">{formatPendingAge(approval.requestedAt, now).label}</DetailProp>
         </div>

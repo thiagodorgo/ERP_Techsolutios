@@ -342,10 +342,12 @@ function ApprovalPanel({
         <>
           <div style={{ border: "1px solid var(--tela-fio)", borderRadius: 12, overflow: "hidden", marginBottom: 16 }}>
             {[
-              { k: "Entidade", v: `${entityTypeLabel(approval.entityType)} · ${workOrderCode}` },
+              { k: "Entidade", v: `${entityTypeLabel(approval.entityType)} · ${approval.recordNumber ?? workOrderCode}` },
               { k: "Pendência", v: approval.pendingReason },
-              { k: "Solicitado por", v: `${approval.requestedBy} · ${fmtDate(approval.requestedAt)}` },
-              ...(approval.decidedBy ? [{ k: "Decidido por", v: `${approval.decidedBy} · ${fmtDate(approval.decidedAt)}` }] : []),
+              { k: "Solicitado em", v: fmtDate(approval.requestedAt) },
+              ...(approval.requestedByName ? [{ k: "Solicitado por", v: approval.requestedByName }] : []),
+              ...(approval.decidedAt ? [{ k: "Decidido em", v: fmtDate(approval.decidedAt) }] : []),
+              ...(approval.decidedByName ? [{ k: "Decidido por", v: approval.decidedByName }] : []),
               ...(approval.reason ? [{ k: "Motivo", v: approval.reason }] : []),
             ].map((r, i, arr) => (
               <div key={r.k} style={{ display: "flex", gap: 10, padding: "11px 14px", borderBottom: i < arr.length - 1 ? "1px solid var(--tela-neutro-fundo)" : "none" }}>

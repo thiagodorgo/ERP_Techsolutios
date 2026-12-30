@@ -132,7 +132,7 @@ function EstoqueDetailPageForContext() {
     unavailable: movementsUnavailable,
   } = useKeptList({ items: fetchedMovements, total: movementsPagination.total, failed: movementsSource === "fallback", scope: "" });
   const { items: workOrders } = useWorkOrders(STABLE_WORK_ORDER_FILTERS);
-  const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS);
+  const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS, can("vehicles:read"));
 
   const workOrderById = useMemo(() => new Map(workOrders.map((workOrder) => [workOrder.id, workOrder])), [workOrders]);
   const vehicleById = useMemo(() => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])), [vehicles]);

@@ -128,7 +128,7 @@ function EstoquePageForContext() {
   const items = itemsKept.rows;
   const movements = movementsKept.rows;
   const { items: workOrders } = useWorkOrders(STABLE_WORK_ORDER_FILTERS);
-  const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS);
+  const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS, can("vehicles:read"));
 
   const canCreateItem = can("inventory_items:create");
   const canUpdateItem = can("inventory_items:update");
