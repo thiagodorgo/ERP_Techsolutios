@@ -330,22 +330,29 @@ async function seedExitInspection(f: Awaited<ReturnType<typeof fixture>>) {
   });
   const template = await checklists.createTemplate({
     tenantId, actorUserId, name: "Vistoria de saída de teste", type: "custom", schema: {},
-    components: [{ componentKey: "signature", type: "signature", label: "Assinatura",
-      required: false, config: { signatureRole: "responsible" }, validationRules: {}, visibilityRules: {} }],
+    components: [
+      { componentKey: "signature", type: "signature", label: "Assinatura",
+        required: false, config: { signatureRole: "responsible" }, validationRules: {}, visibilityRules: {} },
+      { componentKey: "car.vi_pneus_dianteiros", type: "single_choice", label: "Pneus dianteiros",
+        required: false, config: { sourceColumn: "vi_pneus_dianteiros", options: ["S", "N", "A"] }, validationRules: {}, visibilityRules: {} },
+    ],
   });
-  await checklists.publishTemplate(tenantId, template.id, actorUserId, undefined, [{ role: "custody_exit", vehicleInspectionType: "CAR" }]);
-  const componentId = template.components[0]!.id;
+  const published = await checklists.publishTemplate(tenantId, template.id, actorUserId, undefined, [{ role: "custody_exit", vehicleInspectionType: "CAR" }]);
+  assert.ok(published);
+  const componentId = published.components[0]!.id;
+  const itemId = published.components[1]!.id;
   const { run } = await checklists.createRun({
     tenantId, actorUserId, checklistId: template.id, relatedEntityType: "impound_process",
     relatedEntityId: f.id, role: "custody_exit", answers: [],
-  }, template);
+  }, published);
   links.rememberChecklistRun(run);
   await links.createLink({ tenantId, processId: f.id, checklistRunId: run.id, linkSource: "AUTO", createdBy: actorUserId });
   const stamp = { recipientPartyId, recipientVersion: 0 };
   async function recordEvidence(runId: string, observation: string) {
-    await checklists.updateRun({ tenantId, runId, answers: [{
-      componentId, value: { status: "refused", role: "responsible", name: "Retirante sintético" }, metadata: stamp,
-    }] });
+    await checklists.updateRun({ tenantId, runId, answers: [
+      { componentId, value: { status: "refused", role: "responsible", name: "Retirante sintético" }, metadata: stamp },
+      { componentId: itemId, value: "A", metadata: {} },
+    ] });
     await checklists.createAcknowledgement(tenantId, runId, actorUserId, {
       message: "Ciência registrada", observation,
       metadata: { ...stamp, refused: true, refusalReason: "Recusa registrada", witnesses: ["Pessoa Um", "Pessoa Dois"] },
@@ -353,6 +360,10 @@ async function seedExitInspection(f: Awaited<ReturnType<typeof fixture>>) {
   }
   return {
     run, recordEvidence,
+    recordPhoto: (runId: string) => checklists.createAttachment(tenantId, runId, actorUserId, {
+      componentId: itemId, fileUrl: "https://example.invalid/saida-exemplo.jpg",
+      mimeType: "image/jpeg", metadata: { position: "PHOTO_06" },
+    }),
     complete: (runId: string) => checklists.completeRun(tenantId, runId, actorUserId, "completed", { meterCompletion: false }),
     reopen: (runId: string) => checklists.reopenRun({ tenantId, actorUserId, runId, reason: "Nova conferência de saída" }),
   };
@@ -378,6 +389,8 @@ test("T-12B-09: nova vistoria de saída não muda o retrato da primeira emissão
   assert.equal(isImpoundDocumentType(exitInspectionType), true);
   const source = await seedExitInspection(f);
   await source.recordEvidence(source.run.id, "Primeira conferência");
+  const photo = await source.recordPhoto(source.run.id);
+  assert.ok(photo);
   await source.complete(source.run.id);
   const issued = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, exitInspectionType, {});
   assert.deepEqual(issued.document.payload.sourceAct, { kind: "EXIT_CHECKLIST_RUN", id: source.run.id, version: 1 });
@@ -392,7 +405,7 @@ test("T-12B-09: nova vistoria de saída não muda o retrato da primeira emissão
   assert.equal(fields.acknowledgement.observation, "Primeira conferência");
   const { print } = issued.document.payload.documentFields as { print: {
     title: string; paper: string; pages: number; header: { fields: { label: string }[] }; vehicle: { fields: { label: string }[] };
-    inspection: { title: string; fields: { label: string; x: number; y: number; valueX: number }[] }; signatures: { label: string; name: string | null }[];
+    inspection: { title: string; fields: { label: string; value: string | null; x: number; y: number; valueX: number }[] }; signatures: { label: string; name: string | null }[];
     photos: { position: number; page: number; x: number; y: number; width: number; height: number; attachmentId: string | null }[];
   } };
   assert.equal(print.title, "CHECKLIST DE SAÍDA DO VEÍCULO");
@@ -404,6 +417,7 @@ test("T-12B-09: nova vistoria de saída não muda o retrato da primeira emissão
     "Cor", "Marca", "Modelo", "Chassi", "Km", "DRV", "Placa", "Renavam", "Destino", "Motivo",
   ]);
   assert.equal(print.inspection.title, "Dados do Vistoria");
+  assert.equal(print.inspection.fields[0]?.value, "A");
   // Dossiê legado, gerarpdfVistSaida, sequência e coordenadas de rótulo e valor.
   assert.deepEqual(print.inspection.fields.map(({ label, x, y, valueX }) => [label, x, y, valueX]), [
     ["Pneus Dianteiros", 30, 260, 110],
@@ -473,7 +487,7 @@ test("T-12B-09: nova vistoria de saída não muda o retrato da primeira emissão
     [position, page, x, y, width, height, attachmentId]), [
     [1, 1, 30, 430, 230, 150, null], [2, 1, 330, 430, 230, 150, null],
     [3, 2, 40, 240, 135, 80, null], [4, 2, 225, 240, 135, 80, null], [5, 2, 420, 240, 135, 80, null],
-    [6, 2, 40, 370, 135, 80, null], [7, 2, 225, 370, 135, 80, null], [8, 2, 420, 370, 135, 80, null],
+    [6, 2, 40, 370, 135, 80, photo.id], [7, 2, 225, 370, 135, 80, null], [8, 2, 420, 370, 135, 80, null],
     [9, 2, 40, 500, 135, 80, null], [10, 2, 225, 500, 135, 80, null], [11, 2, 420, 500, 135, 80, null],
   ]);
   assert.deepEqual(print.signatures.map(({ label, name }) => [label, name]), [
