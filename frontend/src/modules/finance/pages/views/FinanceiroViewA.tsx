@@ -388,13 +388,13 @@ export function FinanceiroViewA({
   );
 
   const faixa = model.summaryLoading || !readStatement || !readReconciliation ? null : (
-    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.25fr) minmax(0, 1fr)", gap: 16, marginBottom: 16 }}>
+    <>
       <div style={card}>
         <div style={cardTitle}>Entradas × saídas · 6 meses</div>
-        <div style={cardSub}>Resumo do servidor. Clique no mês para ver o extrato daquele mês.</div>
+        <div style={cardSub}>Clique em um mês para abrir o extrato.</div>
         <TrendChart
           type="bar"
-          height={130}
+          height={104}
           showLegend={false}
           labels={summary.cashFlow.map((point) => MONTH_SHORT[Number(point.competencia.slice(5)) - 1] ?? point.competencia)}
           valueFormat={formatBRL}
@@ -427,7 +427,7 @@ export function FinanceiroViewA({
       </div>
       <div style={card}>
         <div style={cardTitle}>Conciliação por conta</div>
-        <div style={cardSub}>Lançamentos a conciliar em cada conta (contagem do servidor).</div>
+        <div style={cardSub}>Lançamentos que ainda precisam de conciliação.</div>
         {!access.readAccounts ? (
           <p style={{ fontSize: 12.5, color: "var(--tela-texto-3)" }}>Seu perfil não inclui as contas desta organização.</p>
         ) : activeAccounts.length === 0 ? (
@@ -457,15 +457,15 @@ export function FinanceiroViewA({
           </div>
         )}
       </div>
-    </div>
+    </>
   );
 
   // B-LEG-M13-08 (08a) — liquidado por meio na competência corrente; clicar filtra o extrato por aquele meio (R-1850.1).
   const meioAtivo = state.target?.startsWith("meio:") ? state.target.slice(5) : null;
   const meios = model.summaryLoading || !readStatement ? null : (
-    <div style={{ ...card, marginBottom: 16 }}>
+    <div style={card}>
       <div style={cardTitle}>{`Liquidado por meio de pagamento${competencia ? ` · ${monthName(competencia)}` : ""}`}</div>
-      <div style={cardSub}>Resumo do servidor. Clique num meio para ver o extrato filtrado por ele.</div>
+      <div style={cardSub}>Clique em um meio de pagamento para filtrar o extrato.</div>
       <PaymentMethodSettlementBlocks
         settled={summary.settledByPaymentMethod}
         activeMethod={meioAtivo}
@@ -845,7 +845,17 @@ export function FinanceiroViewA({
           )}
         </div>
       ) : null}
-      {model.summaryAllowed !== false ? <>{kpis}{faixa}{meios}</> : null}
+      {model.summaryAllowed !== false ? (
+        <>
+          {kpis}
+          {faixa || meios ? (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 16rem), 1fr))", gap: "var(--space-16)", marginBottom: "var(--space-16)" }}>
+              {faixa}
+              {meios}
+            </div>
+          ) : null}
+        </>
+      ) : null}
       <div className="pat-table">
         <div className="pat-table__topbar">
           <div className="pat-os-tabs" role="tablist" aria-label="Seções do Financeiro">
