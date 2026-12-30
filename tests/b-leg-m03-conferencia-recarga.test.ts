@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
+import { buildAccrualParams, computeDuePeriods } from "../src/modules/charging/charge.accrual.js";
+import { legacyAccrualFields } from "../src/modules/charging/charge.repository.js";
 import type { AccrualContext } from "../src/modules/charging/charge.types.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import {
   decideBatchItem, projectReviewEvidence, readBatchSettledAmount, verifiedBatchThrough,
 } from "../src/modules/release/legacy-billed-period-evidence.js";
-import { changedReceipt, conferenceReload, positiveReceipt, zeroReceipt } from "./helpers/conference-reload-fixture.js";
+import { readLegacyChargeBasisTx } from "../src/modules/release/release-legacy-billed-period.js";
+import { changedReceipt, conferenceReload, positiveReceipt, threeDayReceipt, zeroReceipt } from "./helpers/conference-reload-fixture.js";
 
 const context: AccrualContext = {
   tenantId: "tenant", processId: "process", enteredAt: new Date("2026-06-10T17:30:00Z"), timezone: "America/Sao_Paulo",
@@ -22,7 +25,9 @@ function setup() {
   const decision = { id: "check", checkedBy: "manager", checkedAt: now, status: "confirmed" };
   const review = { previousAmount: null as string | null, summaryUpdates: 0, markers: 0, holds: 0 };
   const transaction = {
-    $queryRaw: async () => [{ id: context.processId }],
+    $queryRaw: async (sql: TemplateStringsArray) => sql.join("?").includes("conferencia_evidencia")
+      ? [{ process_id: context.processId, payload: summary.payload }]
+      : [{ id: context.processId }],
     $executeRaw: async (sql: TemplateStringsArray, amount: string) => {
       const statement = sql.join("?");
       if (statement.includes("set_config")) return 1;
@@ -37,7 +42,10 @@ function setup() {
       findFirst: async () => review.holds ? { reason: "conferencia_fonte_incompleta:prova_ausente_ou_invalida:contas" } : null,
       create: async () => { review.holds++; },
     },
-    legacyRecordMap: { findMany: async () => [{ source_key: "1", target_id: context.processId }] },
+    legacyRecordMap: { count: async () => 1, findMany: async () => [{ source_key: "1", target_id: context.processId }] },
+    legacyBilledPeriodCheck: { findFirst: async () => ({
+      status: decision.status, checked_at: decision.checkedAt, legacy_billed_through: null, other_charges: "none",
+    }) },
     impoundProcess: { findMany: async () => [{ id: context.processId, status: "ACTIVE_CUSTODY" }] },
     historicalRecord: {
       findMany: async () => [{ source_key: "1", payload: input.vehicles[0], branch_id: null, import_batch: { source_snapshot: packageHash } }],
@@ -63,6 +71,13 @@ function setup() {
       });
     },
     current: () => summary,
+    dueDays: async () => {
+      const basis = await readLegacyChargeBasisTx(
+        transaction as unknown as Parameters<typeof readLegacyChargeBasisTx>[0], context.tenantId, context.processId,
+      );
+      const fields = legacyAccrualFields(basis, [], context.timezone);
+      return computeDuePeriods(buildAccrualParams({ ...context, ...fields }, now)).map(({ refDate }) => refDate);
+    },
     decide: (hash = summary.integrity_sha256) => {
       const evidence = projectReviewEvidence(summary.integrity_sha256, summary.payload);
       assert.ok(evidence);
@@ -215,4 +230,37 @@ test("recarga: carga parcial registra a pendência e preserva a evidência anter
   assert.ok(current.accepted);
   assert.equal(current.settledAmount, "61.75");
   assert.deepEqual(flow.review, { previousAmount: null, summaryUpdates: 0, markers: 0, holds: 1 });
+});
+
+test("CA-13 recarga: zero para positivo não devolve as diárias comprovadamente pagas; repetir não tem segundo efeito", async () => {
+  const flow = setup();
+  const decision = { ...flow.decision };
+  await flow.load("no-rows");
+  const before = await flow.dueDays();
+  assert.deepEqual(before.slice(0, 5), ["2026-06-10", "2026-06-11", "2026-06-12", "2026-06-13", "2026-06-14"]);
+
+  await flow.load(positiveReceipt, "b");
+  assert.equal(readBatchSettledAmount(flow.current().payload), "61.75");
+  assert.deepEqual(await flow.dueDays(), before.slice(5), "os cinco dias pagos no antigo não podem voltar a ser devidos");
+  assert.deepEqual(flow.decision, decision);
+
+  const after = flow.current();
+  await flow.load(positiveReceipt, "b");
+  assert.deepEqual(flow.current(), after, "a mesma recarga repetida não escreve");
+  assert.deepEqual(flow.review, { previousAmount: "0.00", summaryUpdates: 1, markers: 1, holds: 0 });
+  assert.deepEqual(await flow.dueDays(), before.slice(5));
+});
+
+test("CA-13 recarga parcial: três de cinco diárias quitadas saem da base, as duas restantes continuam devidas", async () => {
+  const flow = setup();
+  await flow.load("no-rows");
+  const before = await flow.dueDays();
+
+  await flow.load(threeDayReceipt, "b");
+  assert.equal(readBatchSettledAmount(flow.current().payload), "37.05");
+  assert.deepEqual(await flow.dueDays(), before.slice(3), "três dias pagos saem da base");
+  assert.deepEqual((await flow.dueDays()).slice(0, 2), ["2026-06-13", "2026-06-14"]);
+
+  await flow.load("partial", "c");
+  assert.deepEqual(await flow.dueDays(), before.slice(3), "carga parcial preserva os dias comprovados");
 });

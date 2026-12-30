@@ -154,6 +154,38 @@ export function decideLegacyChargeBasis(
   };
 }
 
+// CA-13 (J2-03) — dia comprovadamente pago no sistema antigo nunca volta a ser devido. A decisão vigente pode ter
+// ficado em "nada cobrado" (through nulo) depois de uma recarga que traz um recibo positivo; o recibo em vigor é o
+// piso da cobertura diária. Lê direto a evidência `conferencia_evidencia` do processo (mesma origem lida pelo lote).
+async function readLegacyReceiptThroughTx(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  processId: string,
+): Promise<string | null> {
+  const rows = await tx.$queryRaw<Array<{ payload: Prisma.JsonValue }>>`
+    SELECT hr.payload AS payload
+    FROM impound_processes page
+    JOIN legacy_record_maps lrm ON lrm.tenant_id = page.tenant_id AND lrm.source_system = 'patio_legacy'
+      AND lrm.source_table = 'veiculos' AND lrm.target_model = 'ImpoundProcess' AND lrm.target_id = page.id
+    JOIN historical_records hr ON hr.tenant_id = page.tenant_id AND hr.source_table = 'conferencia_evidencia'
+      AND hr.source_key = lrm.source_key AND hr.payload_schema_version = 'conferencia_evidencia@1'
+    WHERE page.tenant_id = ${tenantId}::uuid AND page.id = ${processId}::uuid
+    ORDER BY hr.imported_at DESC
+    LIMIT 1
+  `;
+  const payload = rows[0]?.payload;
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const receipt = (payload as Record<string, unknown>).batchReceipt;
+  if (receipt === null || typeof receipt !== "object" || Array.isArray(receipt)) return null;
+  const fields = receipt as Record<string, unknown>;
+  // Recibo em zero não prova pagamento: não serve de piso.
+  if (typeof fields.settledAmount === "string" && fields.settledAmount !== "0.00"
+      && /^(?:[1-9]\d{0,11})\.\d{2}$/.test(fields.settledAmount) && typeof fields.billedThrough === "string") {
+    return parseLegacyPaidOn(fields.billedThrough);
+  }
+  return null;
+}
+
 export async function readLegacyChargeBasisTx(
   tx: Prisma.TransactionClient,
   tenantId: string,
@@ -163,10 +195,20 @@ export async function readLegacyChargeBasisTx(
   const promoted = mapped === 0 ? await tx.historicalLink.count({ where: { tenant_id: tenantId, target_entity_id: processId, target_entity_type: PROMOTION_TARGET_ENTITY_TYPE, relation: PROMOTION_LINK_RELATION } }) : 0;
   const legacyMapped = mapped + promoted;
   const latest = legacyMapped === 0 ? null : await readLatestCheckTx(tx, tenantId, processId);
-  const basis = decideLegacyChargeBasis(legacyMapped, latest);
+  let basis = decideLegacyChargeBasis(legacyMapped, latest);
+  if (basis === null) return null;
   // A data do antigo só é lida quando o resto já vale: a varredura não ganha uma consulta por processo.
-  if (basis === null || basis.through === null || latest?.otherCharges !== "none") return basis; // LEGACY_PAID_ON_READ_ONLY_IF_NEEDED
-  return decideLegacyChargeBasis(legacyMapped, latest, await readLegacyPaidOnTx(tx, tenantId, processId));
+  const paidOn = latest !== null && basis.through !== null && latest.otherCharges === "none"
+    ? await readLegacyPaidOnTx(tx, tenantId, processId) : null; // LEGACY_PAID_ON_READ_ONLY_IF_NEEDED
+  if (paidOn !== null) basis = decideLegacyChargeBasis(legacyMapped, latest, paidOn);
+  // O recibo vigente só alarga `through` (cobertura diária), nunca vira parada de pagamento ("quitou tudo").
+  if (!basis.hold) {
+    const receiptThrough = await readLegacyReceiptThroughTx(tx, tenantId, processId);
+    if (receiptThrough !== null && (basis.through === null || receiptThrough > basis.through)) {
+      basis = { ...basis, through: receiptThrough };
+    }
+  }
+  return basis;
 }
 
 type LegacyAuctionFacts = {
