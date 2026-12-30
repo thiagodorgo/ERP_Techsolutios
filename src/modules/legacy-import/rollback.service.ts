@@ -242,17 +242,25 @@ export type AfterOpenCapture = RollbackCapture & {
   readonly facts: readonly { readonly factRef: string; readonly decision: RollbackFactDecision }[];
 };
 
+function utcMillis(value: string): number | undefined {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value)) return undefined;
+  const millis = Date.parse(value);
+  return Number.isFinite(millis) && new Date(millis).toISOString().slice(0, 19) === value.slice(0, 19)
+    ? millis
+    : undefined;
+}
+
 export function planAfterOpenCapture(
   scope: RollbackScope, t0: string, observations: readonly AfterOpenFact[],
 ): AfterOpenCapture {
-  const start = Date.parse(t0);
-  if (!Number.isFinite(start)) throw new LegacyRollbackConflict("legacy_rollback_capture_invalid");
+  const start = utcMillis(t0);
+  if (start === undefined) throw new LegacyRollbackConflict("legacy_rollback_capture_invalid");
   const facts = new Map<string, Omit<AfterOpenFact, "sourceRef">>();
   let cents = 0n;
   let financeRequired = false;
   for (const { sourceRef, ...fact } of observations) {
-    const occurredAt = Date.parse(fact.occurredAt);
-    if (!Number.isFinite(occurredAt) || !Number.isSafeInteger(fact.cents) ||
+    const occurredAt = utcMillis(fact.occurredAt);
+    if (occurredAt === undefined || !Number.isSafeInteger(fact.cents) ||
         !["custody", "payment", "fiscal", "dispatch"].includes(fact.kind) || !sourceRef ||
         typeof fact.confirmed !== "boolean" ||
         !["REENTER_OLD", "KEEP_ERP_CONFIRMED", "FIX_FORWARD_ERP"].includes(fact.decision)) {
@@ -379,6 +387,7 @@ export async function executeAfterOpenRollback(
   if (state?.phase !== "AFTER_OPEN" || state.mode !== expectedMode || !state.t0) {
     throw new LegacyRollbackConflict("cutover_not_frozen");
   }
+  if (utcMillis(state.t0) === undefined) throw new LegacyRollbackConflict("legacy_rollback_capture_invalid");
   if (state.batchId !== scope.importBatchId) throw new LegacyRollbackConflict("legacy_rollback_batch_conflict");
   const stored = readStoredAfterOpenCapture(scope, events);
   const reconciliation = readStoredAfterOpenReconciliation(scope, stored?.capture, events);

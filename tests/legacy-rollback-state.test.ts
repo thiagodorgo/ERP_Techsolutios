@@ -214,6 +214,12 @@ test("T-16/T-19 · captura inclui T0, exige alçada financeira e veda replay con
     { reason: "legacy_rollback_confirmed_effect_replay" });
 });
 
+test("T-15 · a captura recusa T0 sem fuso explícito", async () => {
+  const { planAfterOpenCapture } = await import("../src/modules/legacy-import/rollback.service.js");
+  const scope = { tenantId: "org", importBatchId: "batch", rollbackId: "return" };
+  assert.throws(() => planAfterOpenCapture(scope, "2027-01-01T03:42:15", []), { reason: "legacy_rollback_capture_invalid" });
+});
+
 test("CA-2912-07 · captura aguarda dreno, revalida Financeiro e finaliza só sua própria conciliação", async () => {
   const { executeAfterOpenRollback } = await import("../src/modules/legacy-import/rollback.service.js");
   type Ports = import("../src/modules/legacy-import/rollback.service.js").AfterOpenRollbackPorts;
