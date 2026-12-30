@@ -135,7 +135,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
         </>
       ),
     },
-    { id: "linha", label: "Linha do tempo", summary: `${process.custodySeqHead} evento(s) encadeado(s)`, content: sections.timeline },
+    { id: "linha", label: "Linha do tempo", summary: `${process.custodySeqHead} ${process.custodySeqHead === 1 ? "evento encadeado" : "eventos encadeados"}`, content: sections.timeline },
   ];
 
   // Sem liberação aberta (404 do servidor): o quadro diz isso e não lista nada.

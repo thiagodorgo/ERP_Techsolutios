@@ -122,6 +122,8 @@ export function NfseIssueForm({
   const left = chosen.length - ready.length;
   const canSend = role !== null && ready.length > 0 && !busy;
 
+  const recipientHelpStyle = { fontSize: 11.5, color: "var(--color-status-draft)", margin: "6px 0 0" };
+
   const roleField = (
     <fieldset style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <legend style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>Emitir a nota para</legend>
@@ -134,9 +136,9 @@ export function NfseIssueForm({
         ))}
       </div>
       {suggestedRecipient ? (
-        <p className="pat-cell-muted" data-tomador-sugerido="">Sugestão do recibo: {RECIPIENT_LABEL[suggestedRecipient]}.</p>
+        <p data-tomador-sugerido="" style={recipientHelpStyle}>Sugestão do recibo: {RECIPIENT_LABEL[suggestedRecipient]}.</p>
       ) : null}
-      <p style={{ fontSize: 11.5, color: "var(--color-status-draft)", margin: "6px 0 0" }}>Não precisa ser quem retirou o veículo. O sistema confere se o cadastro tem o que a prefeitura exige.</p>
+      <p style={recipientHelpStyle}>Não precisa ser quem retirou o veículo. O sistema confere se o cadastro tem o que a prefeitura exige.</p>
     </fieldset>
   );
 
