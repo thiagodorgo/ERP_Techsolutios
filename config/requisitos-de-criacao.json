@@ -5,6 +5,7 @@
     "nf_number": "Número da nota fiscal",
     "received_at": "Data de recebimento",
     "due_date": "Data de vencimento",
+    "items": "Itens",
     "daily_service_catalog_id": "Serviço de diária",
     "recipient_name": "Nome de quem retira",
     "recipient_phone": "Telefone de quem retira",
