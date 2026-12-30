@@ -33,6 +33,7 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
   const canIssue = permissions.includes("release:process");
   const canVersionTransport =
     canIssue && permissions.includes("impound:read") && permissions.includes("screen:patios:termos:imprimir");
+  const canReadPersonal = permissions.includes("parties:read_personal");
   const [open, setOpen] = useState(false);
   const [printing, setPrinting] = useState<ExitDocumentType | null>(null);
   const [openPrintId, setOpenPrintId] = useState<string | null>(null);
@@ -46,15 +47,13 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
   const [termLimit, setTermLimit] = useState(20);
 
   const toggleRow = (id: string) => setOpenPrintId((current) => (current === id ? null : id));
-  const openPrint = (type: ExitDocumentType, term: Pick<TermHistoryItem, "documentId" | "version"> | null = null) => {
-    setSelectedTerm(term);
+  const openPrint = (type: ExitDocumentType, term?: Pick<TermHistoryItem, "documentId" | "version">) => {
+    setSelectedTerm(term ?? null);
     setPrinting(type);
   };
-  const canReprint = (record: ExitDocumentPrintRecord) => {
-    if (!canIssue) return false;
-    if (!record.term || record.documentType !== "TRANSPORT_AUTHORIZATION") return true;
-    return canVersionTransport && (!record.withPersonalData || permissions.includes("parties:read_personal"));
-  };
+  const canReprint = (type: ExitDocumentType, withPersonalData: boolean | null) =>
+    canIssue && (type !== "TRANSPORT_AUTHORIZATION" ||
+      (canVersionTransport && (withPersonalData === false || (withPersonalData === true && canReadPersonal))));
   const printedByLabel = (record: ExitDocumentPrintRecord) => (currentUserId && record.printedBy === currentUserId ? "Você" : "Outro usuário");
 
   return (
@@ -119,7 +118,7 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
                           <div><dt>Versão</dt><dd>{term.version ?? "—"}</dd></div>
                           <div><dt>Emitido em</dt><dd>{formatDateTime(term.issuedAt)}</dd></div>
                         </dl>
-                        {canIssue && (term.documentType !== "TRANSPORT_AUTHORIZATION" || canVersionTransport) ? (
+                        {canReprint(term.documentType, term.withPersonalData) ? (
                           <div style={{ justifySelf: "end" }}>
                             <Button type="button" variant="secondary" size="sm" onClick={() => openPrint(term.documentType, term)}>
                               <Printer size={14} aria-hidden /> Reimprimir
@@ -200,7 +199,9 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
                         <dd>{record.withPersonalData ? "Sim" : "Não — os campos de pessoa saem em branco"}</dd>
                       </div>
                     </dl>
-                    {canReprint(record) ? (
+                    {!record.term ? (
+                      <p className="exit-documents-hint">Esta via não guarda uma cópia para reimprimir.</p>
+                    ) : canReprint(record.documentType, record.withPersonalData) ? (
                       <div style={{ justifySelf: "end" }}>
                         <Button type="button" variant="secondary" size="sm" onClick={() => openPrint(record.documentType, record.term)}>
                           <Printer size={14} aria-hidden /> Imprimir de novo

@@ -85,7 +85,10 @@ function toListItem(document: ImpoundProcessDocument, money: DocumentMoneyVisibi
   const detail = toImpoundDocumentDto(document, money);
   const dto = { ...detail, title: detail.documentTypeLabel, reason: null };
   if (document.documentType === "TRANSPORT_AUTHORIZATION") {
-    // O seletor de reimpressão é documentId. O id da linha de versão fica restrito ao fluxo imprimível.
+    // Metadado para aplicar a mesma permissão do servidor sem carregar os dados pessoais.
+    const fields = document.payload.documentFields as
+      Partial<import("../parties/process-document.service.js").TransportAuthorizationPayload> | undefined;
+    const withPersonalData = fields?.party?.id && typeof fields.personalData === "boolean" ? fields.personalData : null;
     return {
       documentId: dto.documentId,
       processId: dto.processId,
@@ -94,6 +97,7 @@ function toListItem(document: ImpoundProcessDocument, money: DocumentMoneyVisibi
       title: dto.title,
       version: dto.version,
       issuedAt: dto.issuedAt,
+      withPersonalData,
       payload: null,
     };
   }

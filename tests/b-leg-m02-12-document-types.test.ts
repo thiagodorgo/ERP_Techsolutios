@@ -564,7 +564,7 @@ for (const [scenario, count, endSecond, reason] of [
     assert.deepEqual(items, [{
       documentId: document.documentId, processId: f.id, documentType: "TRANSPORT_AUTHORIZATION",
       documentTypeLabel: "Autorização de Transporte", title: document.title, version: 1,
-      issuedAt: document.issuedAt.toISOString(), payload: null,
+      issuedAt: document.issuedAt.toISOString(), withPersonalData: false, payload: null,
     }]);
 
     getMemoryImpoundRepositoryForTests().seedProcessForTests({ ...f.source, vehiclePlate: "SYN1B02" });
@@ -611,6 +611,13 @@ test("T-12B-10: transporte reimprime retrato original e audita cada leitura pess
   assert.equal(portrait.document, party.documentKey);
   assert.equal(portrait.contacts[0]?.phone, "11912345678");
   assert.equal(JSON.stringify(document.payload).includes("Nota fora da allowlist"), false);
+
+  const { toImpoundDocumentListDto } = await import("../src/modules/impound/impound.document.dto.js");
+  assert.deepEqual(toImpoundDocumentListDto(await f.service.listDocuments(f.actor, f.id)).items, [{
+    documentId: document.documentId, processId: f.id, documentType: type,
+    documentTypeLabel: "Autorização de Transporte", title: document.title, version: document.version,
+    issuedAt: document.issuedAt.toISOString(), withPersonalData: true, payload: null,
+  }]);
 
   const selectors = { documentId: document.documentId };
   await assert.rejects(f.service.issueAndRegisterDocumentPrint(f.actor, f.id, type, selectors), { statusCode: 403 });

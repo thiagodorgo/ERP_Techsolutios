@@ -186,14 +186,16 @@ export function exitDocumentIssueKey(issue: Pick<ExitDocumentIssue, "documentId"
   return issue.version === undefined ? issue.documentId : `${issue.documentId}:${issue.version}`;
 }
 
-function compareExitsByIssueDate(a: TermHistoryItem, b: TermHistoryItem): number {
+type ExitIssueMetadata = Omit<TermHistoryItem, "withPersonalData">;
+
+function compareExitsByIssueDate(a: ExitIssueMetadata, b: ExitIssueMetadata): number {
   return Date.parse(b.issuedAt) - Date.parse(a.issuedAt)
     || (b.version ?? 0) - (a.version ?? 0)
     || a.documentId.localeCompare(b.documentId);
 }
 
 /** Lista resumida: uma linha por documento, na maior versão. */
-export function latestExitDocuments<T extends TermHistoryItem>(items: readonly T[]): readonly T[] {
+export function latestExitDocuments<T extends ExitIssueMetadata>(items: readonly T[]): readonly T[] {
   const byDocument = new Map<string, T>();
   for (const item of items) {
     const known = byDocument.get(item.documentId);
@@ -248,7 +250,9 @@ export function exitDocumentErrorMessage(reason: string | null, status: number):
   return "Não foi possível registrar a impressão. Tente de novo.";
 }
 
-export type TermHistoryItem = Pick<ExitDocumentIssue, "documentId" | "documentType" | "version" | "issuedAt">;
+export type TermHistoryItem = Pick<ExitDocumentIssue, "documentId" | "documentType" | "version" | "issuedAt"> & {
+  readonly withPersonalData: boolean | null;
+};
 
 /** GET …/documents → histórico dos termos de saída, na última versão de cada documento. */
 export function adaptTermHistory(response: unknown): readonly TermHistoryItem[] | null {
@@ -260,7 +264,7 @@ export function adaptTermHistory(response: unknown): readonly TermHistoryItem[] 
     if (!row || !documentType) continue;
     const metadata = readIssueMetadata(row, documentType);
     if (!metadata) return null;
-    terms.push(metadata);
+    terms.push({ ...metadata, withPersonalData: typeof row.withPersonalData === "boolean" ? row.withPersonalData : null });
   }
   return latestExitDocuments(terms);
 }

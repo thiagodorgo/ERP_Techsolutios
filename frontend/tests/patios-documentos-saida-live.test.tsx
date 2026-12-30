@@ -446,14 +446,16 @@ test("T-F5 estados da tela e retry", async () => {
 
 // ================================================ T-F6 ================================================
 
+const driverPrint = { ...record("driver-term", "print-2"), documentTypeLabel: "Termo do condutor", printedBy: "user-2", printedAt: "2026-12-11T15:00:00.000Z" };
 const ITEMS = [
-  { ...record("transport-authorization", "print-1"), documentTypeLabel: "Autorização de transporte", printedAt: "2026-12-12T15:00:00.000Z" },
-  { ...record("driver-term", "print-2"), documentTypeLabel: "Termo do condutor", printedBy: "user-2", printedAt: "2026-12-11T15:00:00.000Z" },
+  { ...record("transport-authorization", "print-1"), documentTypeLabel: "Autorização de transporte", printedAt: "2026-12-12T15:00:00.000Z",
+    term: { documentId: "doc-transporte", version: 1 } },
+  { ...driverPrint, term: { documentId: "doc-antes-da-saida", version: 1 } },
   { ...record("repair-shop-term", "print-3"), documentTypeLabel: "Termo da oficina", printedAt: "2026-12-10T15:00:00.000Z" },
 ];
 
 test("T-F6 linha da lista abre um detalhe", async () => {
-  seed(["impound:read", "release:process"]);
+  seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]);
   installFetch({ document: [200], print: [201], list: [200], listItems: ITEMS });
   const view = await mount(panelView());
   await settle();
@@ -620,13 +622,13 @@ test("T-F8 painel no dossiê respeita permissão", async () => {
   await released.unmount();
 
   // Nada emitido antes da saída: nem com a prévia na tela dá para emitir.
-  installFetch({ document: [200], print: [201], list: [200], listItems: ITEMS });
+  installFetch({ document: [200], print: [201], list: [200], listItems: [driverPrint] });
   const semEmissao = await mount(panelView("RELEASED"));
   await settle();
   await openPanel(semEmissao);
-  await press(all(semEmissao.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row")[1], "linha do termo do condutor");
-  await press(buttonByText(semEmissao.container, "Imprimir de novo"), "Imprimir de novo, sem emissão guardada");
-  assert.ok(isDisabled(byAria(semEmissao.container, "Preparando… termo do condutor") ?? byAria(semEmissao.container, "Emitir e imprimir termo do condutor")), "sem emissão guardada, não emite");
+  await press(all(semEmissao.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row")[0], "linha do termo do condutor");
+  assert.equal(buttonByText(semEmissao.container, "Imprimir de novo"), undefined, "sem emissão guardada, não há ação de reimpressão");
+  assert.match(text(semEmissao.container), /Esta via não guarda uma cópia para reimprimir/);
   assert.deepEqual(issueBodies, []);
   await semEmissao.unmount();
 });
@@ -1121,6 +1123,54 @@ test("T-12D-HIST-01 a impressão antiga abre a versão vinculada, mesmo com outr
     await view.unmount();
   }
 });
+
+
+test("T-12D-G1 via sem vínculo explica a falta da cópia e nunca imprime outro termo", async () => {
+  seed(["impound:read", "release:process"]);
+  const current = { ...issuedDocument("DRIVER_TERM", "doc-atual", "NOV2A00", "2026-12-20T15:00:00.000Z"), version: 2 };
+  installFetch({ document: [200], print: [201], list: [200], listItems: [driverPrint], issued: [current] });
+  const view = await mount(panelView());
+  try {
+    await openPanel(view);
+    const [row] = all(view.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row");
+    await press(row, "via sem vínculo");
+    const reprint = buttonByText(view.container, "Imprimir de novo");
+    if (reprint) {
+      await press(reprint, "ação indevida da via sem vínculo");
+      await press(byAria(view.container, "Imprimir termo do condutor"), "confirmar a via escolhida pela ação");
+    }
+    assert.deepEqual(issueBodies, []);
+    assert.deepEqual(printedSheets, []);
+    assert.equal(Boolean(reprint), false);
+    assert.match(text(view.container), /Esta via não guarda uma cópia para reimprimir/);
+  } finally {
+    await view.unmount();
+  }
+});
+
+for (const [personalData, canReadPersonal, expected] of [
+  [true, false, false], [true, true, true], [false, false, true],
+] as const) {
+  test(`T-12D-TERMOS-PII dados pessoais=${personalData}, permissão=${canReadPersonal}`, async () => {
+    seed(["impound:read", "release:process", "screen:patios:termos:imprimir",
+      ...(canReadPersonal ? ["parties:read_personal"] : [])]);
+    const document = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-transporte", "TRA1A00", "2026-12-20T15:00:00.000Z");
+    document.payload.documentFields.personalData = personalData;
+    document.payload.documentFields.party = { id: "parte", name: "Pessoa de exemplo" };
+    installFetch({ document: [200], print: [201], list: [200], issued: [document] });
+    const view = await mount(panelView());
+    try {
+      await openPanel(view);
+      await press(buttonByText(view.container, "Termos emitidos"), "Termos emitidos");
+      const [row] = all(view.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row");
+      await press(row, "autorização emitida");
+      assert.equal(Boolean(buttonByText(view.container, "Reimprimir")), expected);
+      assert.equal(timeline.some((entry) => entry.startsWith("GET " + DOCUMENTS + "/")), false);
+    } finally {
+      await view.unmount();
+    }
+  });
+}
 
 const transportPrintAccessCases = [
   { name: "T-12D-HIST-04 sem a chave de termos", screen: [], withPersonalData: false },
