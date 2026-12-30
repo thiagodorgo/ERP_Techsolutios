@@ -46,7 +46,7 @@ function memoryTx(actor: { tenantId: string; userId: string }, call: string, yar
     auditLog: { create: async () => { audits += 1; } },
   };
   const service = new AuthorityRemovalTriageService({ $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx) });
-  return { service, initialVersion, receivedAt, writes: () => writes, audits: () => audits };
+  return { service, row, initialVersion, receivedAt, writes: () => writes, audits: () => audits };
 }
 
 test("T-C04-db · aceite replay: mesma chave+versão devolve a mesma OS; chave divergente e versão divergente dão 409", async () => {
@@ -83,6 +83,23 @@ test("T-C04-db · reenvio com a mesma chave SEM versão declarada não é aceito
 
   await service.receive(actor, call, initialVersion, key);
   await assert.rejects(service.receive(actor, call, undefined, key), { statusCode: 409, reason: "call_already_received" });
+  assert.equal(writes(), 1);
+  assert.equal(audits(), 1);
+});
+
+test("T-C04-db · aceite anterior à coluna de versão: mesma chave e mesmo ator devolvem a mesma OS", async () => {
+  const actor = { tenantId: randomUUID(), userId: randomUUID() };
+  const call = randomUUID();
+  const key = randomUUID();
+  const { service, row, initialVersion, writes, audits } = memoryTx(actor, call, randomUUID());
+
+  const first = await service.receive(actor, call, initialVersion, key);
+  row.receiveExpectedUpdatedAt = null; // como ficou o pedido aceito antes da migração
+
+  assert.deepEqual(await service.receive(actor, call, initialVersion, key), first);
+  await assert.rejects(service.receive(actor, call, initialVersion, randomUUID()), { statusCode: 409, reason: "call_already_received" });
+  row.receivedBy = randomUUID(); // aceito por outra pessoa
+  await assert.rejects(service.receive(actor, call, initialVersion, key), { statusCode: 409, reason: "call_already_received" });
   assert.equal(writes(), 1);
   assert.equal(audits(), 1);
 });

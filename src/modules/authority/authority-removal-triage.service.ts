@@ -192,13 +192,12 @@ async function acceptCall(
   if (!reaches(scope, reachYardIds)) throw removalNotFound();
   // A chave identifica o reenvio do mesmo ator para este pedido, inclusive com a versao original.
   // A mesma chave com a VERSÃO divergente do que foi gravado no aceite é um pedido diferente: 409, sem gravar de novo.
+  // Aceite gravado antes de a versão existir na tabela (nula): vale só a chave e o ator, senão o reenvio legítimo ficaria preso no 409.
   if (row.receivedAt && row.workOrderId !== null) {
     const sameAccept = clientActionId !== undefined
       && row.receiveClientActionId === clientActionId
       && row.receivedBy === actor.userId
-      && row.receiveExpectedUpdatedAt !== null
-      && expectedUpdatedAt !== undefined
-      && row.receiveExpectedUpdatedAt.getTime() === expectedUpdatedAt.getTime();
+      && (row.receiveExpectedUpdatedAt === null || row.receiveExpectedUpdatedAt.getTime() === expectedUpdatedAt?.getTime());
     if (sameAccept) {
       return { receivedAt: row.receivedAt, workOrderId: row.workOrderId };
     }
