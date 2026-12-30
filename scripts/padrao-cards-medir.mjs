@@ -498,6 +498,27 @@ async function main(filtros) {
           // CAPTURAS=<pasta> grava uma imagem por rota e janela, para conferência visual.
           if (process.env.CAPTURAS) await page.screenshot({ path: path.join(process.env.CAPTURAS, `${fatia}-${nome}-${janela[0]}x${janela[1]}.png`) });
         }
+        if (nome === "notificacoes" || nome === "central") {
+          await page.getByRole("button", { name: nome === "central" ? "Cadastrar notificação" : "Nova notificação", exact: true }).click();
+          const dialogo = page.getByRole("dialog");
+          await dialogo.waitFor();
+          for (const [width, height] of [[1440, 900], [924, 540]]) {
+            await page.setViewportSize({ width, height });
+            const problemas = await dialogo.evaluate((el) => {
+              const caixa = el.getBoundingClientRect();
+              const corpo = el.querySelector(".pat-notifications-form");
+              const rodape = el.querySelector(".pat-notifications-actions")?.getBoundingClientRect();
+              return [
+                ...(caixa.width < caixa.height ? ["janela de cadastro sem paisagem"] : []),
+                ...(caixa.left < 0 || caixa.right > innerWidth + 1 ? ["janela de cadastro passa da tela"] : []),
+                ...(corpo && corpo.scrollWidth > corpo.clientWidth + 1 ? ["formulário de cadastro rola de lado"] : []),
+                ...(rodape && rodape.bottom > innerHeight ? ["ações do cadastro ficam fora da janela"] : []),
+              ];
+            });
+            for (const problema of problemas) falha(`${width}x${height}`, problema);
+            if (process.env.CAPTURAS) await page.screenshot({ path: path.join(process.env.CAPTURAS, `${fatia}-${nome}-cadastro-${width}x${height}.png`) });
+          }
+        }
       } catch (e) {
         const texto = await page.locator("body").innerText().catch(() => "");
         falha("todas", `não deu para medir: ${String(e.message).split("\n")[0].slice(0, 160)} ${String(e.message).split("\n").slice(1, 14).join(" | ")} | tela: ${texto.replace(/\s+/g, " ").slice(-200)}`);

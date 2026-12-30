@@ -13500,3 +13500,10 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .telemetry-track-map { position: relative; width: 100%; height: 480px; border-radius: var(--radius-md, 10px); overflow: hidden; background: var(--surface-panel-muted); }
 .telemetry-track-map__canvas { position: absolute; inset: 0; }
 .telemetry-track-map__overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--tela-fio-forte); font-size: var(--text-sm); background: rgb(var(--surface-glass-navy-rgb) / 55%); pointer-events: none; }
+
+.pat-notifications-message { resize: vertical; min-height: 84px; }
+@media (min-width: 800px) {
+  .pat-notifications-form--landscape { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
+  .pat-notifications-form--landscape > :not(section) { grid-column: 1 / -1; }
+  .pat-notifications-form--landscape .pat-damages-field-grid { display: flex; flex-direction: column; }
+}

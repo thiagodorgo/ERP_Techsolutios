@@ -288,15 +288,6 @@
       "desatualizado",
       "vazio",
       "erro"
-    ],
-    "/notifications": [
-      "vazio",
-      "estado-antigo",
-      "estilo-local"
-    ],
-    "/controle/notificacoes": [
-      "estado-antigo",
-      "estilo-local"
     ]
   },
   "estiloLocal": {
@@ -345,9 +336,7 @@
     "/administrator/settings": 8,
     "/work-orders": 133,
     "/work-orders/new": 16,
-    "/work-orders/:workOrderId": 131,
-    "/notifications": 1,
-    "/controle/notificacoes": 1
+    "/work-orders/:workOrderId": 131
   },
   "biblioteca": []
 }

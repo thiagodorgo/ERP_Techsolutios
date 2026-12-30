@@ -1,8 +1,9 @@
 import { CalendarClock, Send, Users } from "lucide-react";
-import type { CSSProperties, ReactNode, Ref } from "react";
+import type { ReactNode, Ref } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { Alert, Button, Checkbox, EmptyState, Input, Modal, Select, Skeleton } from "../../../components/ui";
+import { StatePanel } from "../../../components/patterns";
+import { Alert, Button, Checkbox, Input, Modal, Select, Skeleton } from "../../../components/ui";
 import type { NotificationApiContext } from "../notification.types";
 import {
   interpretCreateError,
@@ -24,9 +25,7 @@ import type {
 // Mensagem* · Tipo* PRIVADA/PÚBLICA/PERSONALIZADA, com picker de destinatários no PERSONALIZADA) no visual do
 // ERP. Manutenção (PR-06) e Multa/Seguro (PR-09) vão invocá-lo depois via as props `defaults`/`source`.
 // Modal com SEÇÕES tituladas (Quando · Conteúdo · Destinatários). §2.8: picker só nome/id. Feedback inline por
-// Alert (o design system não tem toast).
-
-const textareaStyle: CSSProperties = { resize: "vertical", minHeight: "84px" };
+// componentes de estado da biblioteca (o design system não tem toast).
 
 function SectionTitle({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
@@ -89,21 +88,18 @@ export function CreateNotificationForm({
 
   return (
     <form
-      className="pat-notifications-form"
+      className="pat-notifications-form pat-notifications-form--landscape"
       onSubmit={(event) => {
         event.preventDefault();
         onSubmit();
       }}
     >
       {feedback ? (
-        <Alert title={feedback.tone === "success" ? "Tudo certo" : "Ação não concluída"} tone={feedback.tone === "success" ? "info" : "danger"}>
-          {feedback.message}
-        </Alert>
+        feedback.tone === "success" ? <Alert title="Tudo certo" tone="info">{feedback.message}</Alert>
+          : <StatePanel embedded tone="error" title="Ação não concluída" detail={feedback.message} />
       ) : null}
       {fieldError ? (
-        <Alert title="Revise os campos" tone="warning">
-          {fieldError}
-        </Alert>
+        <StatePanel embedded tone="error" title="Revise os campos" detail={fieldError} />
       ) : null}
 
       {/* Seção 1 — Quando */}
@@ -144,8 +140,7 @@ export function CreateNotificationForm({
         <label className="ui-field">
           <span>Mensagem *</span>
           <textarea
-            className="ui-input"
-            style={textareaStyle}
+            className="ui-input pat-notifications-message"
             value={message}
             maxLength={2000}
             rows={3}
@@ -172,13 +167,11 @@ export function CreateNotificationForm({
         {visibility === "custom" ? (
           <div className="pat-notifications-picker" role="group" aria-label="Selecionar destinatários">
             {recipientsUnavailable ? (
-              <Alert title="Destinatários indisponíveis" tone="warning">
-                Não foi possível carregar os usuários da organização agora. Tente novamente mais tarde.
-              </Alert>
+              <StatePanel embedded tone="error" title="Destinatários indisponíveis" detail="Não foi possível carregar os usuários da organização agora. Tente novamente mais tarde." />
             ) : recipientsLoading ? (
               <Skeleton lines={3} />
             ) : recipients.length === 0 ? (
-              <EmptyState title="Nenhum usuário disponível" detail="Não há usuários ativos para selecionar nesta organização." />
+              <StatePanel embedded tone="empty" title="Nenhum usuário disponível" detail="Não há usuários ativos para selecionar nesta organização." />
             ) : (
               recipients.map((recipient) => (
                 <Checkbox
@@ -321,7 +314,7 @@ export function CreateNotificationDialog({ open, onClose, context, onCreated, de
   }
 
   return (
-    <Modal title="Nova notificação" open={open} onClose={handleClose}>
+    <Modal title="Nova notificação" size="lg" open={open} onClose={handleClose}>
       <p>Origem: {getSourceTypeLabel(source?.sourceType ?? "manual")}</p>
       <CreateNotificationForm
         notifyAt={notifyAt}

@@ -420,9 +420,7 @@ export function NotificationsPage() {
         </Alert>
       ) : null}
       {error ? (
-        <Alert title="Falha nas notificações" tone="warning">
-          {error}
-        </Alert>
+        <StatePanel embedded tone="error" title="Falha nas notificações" detail={error} />
       ) : null}
 
       <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios" aria-busy={loading || undefined}>
@@ -548,9 +546,7 @@ export function NotificationsPage() {
             </Alert>
           ) : null}
           {scheduledError ? (
-            <Alert title="Falha nas notificações agendadas" tone="warning">
-              {scheduledError}
-            </Alert>
+            <StatePanel embedded tone="error" title="Falha nas notificações agendadas" detail={scheduledError} />
           ) : null}
           {scheduledStale ? <StaleDataBanner lastUpdatedAt={scheduledStale.at} onRetry={() => void loadScheduled()} /> : null}
 
