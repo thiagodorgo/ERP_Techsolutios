@@ -39,22 +39,9 @@ const FIELD_ID: Record<string, string> = {
   prazoPagamento: "fine-field-prazo-pagamento",
 };
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 const footerSplitStyle: CSSProperties = { ...footerStyle, justifyContent: "space-between" };
-const readOnlyRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)" };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const sectionStyle: CSSProperties = {
-  marginTop: "var(--space-16)",
-  paddingTop: "var(--space-12)",
-  borderTop: "1px solid var(--border-subtle)",
-  display: "flex",
-  flexDirection: "column",
-  gap: "var(--space-10)",
-};
-const sectionTitleStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 700, margin: 0 };
-const dispositionRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
 
 // ISO/date -> valor de <input type="date"> (YYYY-MM-DD).
 function toDateInputValue(iso: string | null | undefined): string {
@@ -234,15 +221,15 @@ export function FineFormModal({
 
         {isEdit && fine ? (
           <div style={{ ...fullWidth, marginBottom: "var(--space-12)" }}>
-            <span style={mutedStyle}>Situação atual</span>
-            <div style={readOnlyRowStyle}>
+            <span className="pat-maintenance-muted">Situação atual</span>
+            <div className="pat-maintenance-read-only-row">
               <Chip tone={getFineStatusTone(fine.status)}>{getFineStatusLabel(fine.status)}</Chip>
-              <span style={mutedStyle}>A situação avança pelas ações da linha (Avançar situação).</span>
+              <span className="pat-maintenance-muted">A situação avança pelas ações da linha (Avançar situação).</span>
             </div>
           </div>
         ) : null}
 
-        <div style={gridStyle}>
+        <div className="pat-form-pair">
           <div>
             <Select
               id={FIELD_ID.vehicleId}
@@ -289,7 +276,7 @@ export function FineFormModal({
                 {fieldErrors.driverId}
               </small>
             ) : (
-              <small style={mutedStyle}>Opcional — quem conduzia a viatura.</small>
+              <small className="pat-maintenance-muted">Opcional — quem conduzia a viatura.</small>
             )}
           </div>
 
@@ -395,10 +382,10 @@ export function FineFormModal({
         </div>
 
         {/* Ω4C PR-07 — seção titulada "Disposição": condutor responsável (extrato) × contas a pagar (empresa). */}
-        <section style={sectionStyle} aria-label="Disposição da multa">
-          <h4 style={sectionTitleStyle}>Disposição</h4>
+        <section className="pat-fines-section" aria-label="Disposição da multa">
+          <h4 className="pat-fines-section-title">Disposição</h4>
 
-          <div style={gridStyle}>
+          <div className="pat-form-pair">
             <div>
               <Select
                 id={FIELD_ID.responsibleOperatorProfileId}
@@ -422,7 +409,7 @@ export function FineFormModal({
                   {fieldErrors.responsibleOperatorProfileId}
                 </small>
               ) : (
-                <small style={mutedStyle}>Ao escolher, a multa é lançada como desconto no extrato do profissional.</small>
+                <small className="pat-maintenance-muted">Ao escolher, a multa é lançada como desconto no extrato do profissional.</small>
               )}
             </div>
 
@@ -502,8 +489,8 @@ function FineEditDisposition({
 
   return (
     <>
-      <div style={dispositionRowStyle}>
-        <span style={mutedStyle}>Disposição atual</span>
+      <div className="pat-teams-filter-row">
+        <span className="pat-maintenance-muted">Disposição atual</span>
         <Chip tone={getFineDispositionTone(view)}>{getFineDispositionLabel(view)}</Chip>
       </div>
 

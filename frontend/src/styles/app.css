@@ -13241,3 +13241,17 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-maintenance-menu-overlay { position: fixed; inset: 0; z-index: 40; background: transparent; border: none; cursor: default; }
 
 .pat-maintenance-menu-panel { position: absolute; top: calc(100% + 4px); right: 0; z-index: 41; min-width: 168px; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-6); background: var(--surface-panel); border: 1px solid var(--border-subtle); border-radius: var(--radius-6); box-shadow: var(--shadow-overlay); }
+
+.pat-fines-section { margin-top: var(--space-16); padding-top: var(--space-12); border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: var(--space-10); }
+
+.pat-fines-section-title { font-size: var(--text-sm); font-weight: 700; margin: 0; }
+
+.pat-fines-intro { font-size: 13px; color: var(--tela-texto-2); margin-bottom: 14px; }
+
+.pat-fines-tabs-row { margin-bottom: var(--space-10); }
+
+.pat-fines-filter-group { display: flex; align-items: flex-end; gap: var(--space-8); flex-wrap: wrap; margin-left: auto; }
+
+.pat-fines-deadline-wrap { display: flex; flex-direction: column; gap: var(--space-2); }
+
+.pat-fines-menu-panel { position: absolute; top: calc(100% + 4px); right: 0; z-index: 41; min-width: 200px; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-6); background: var(--surface-panel); border: 1px solid var(--border-subtle); border-radius: var(--radius-6); box-shadow: var(--shadow-overlay); }
