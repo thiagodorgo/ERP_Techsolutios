@@ -1081,3 +1081,43 @@ Persistencia B-109: repositório em memoria com interface substituivel. Nao houv
 Prisma ou migration. Auditoria em memoria sanitizada e auditoria persistente
 best-effort sao acionadas na decisao. Uma notificacao segura e criada para o
 solicitante, com `actionUrl` para `/work-orders/:id` quando existe vinculo de OS.
+
+## Frota
+
+### Abastecimento com combustível do estoque
+
+`GET /api/v1/inventory-items?is_active=true` fornece as opções ao perfil com
+`inventory_items:read`. O seletor do posto interno usa os itens ativos com
+`isFuel=true` e percorre as páginas antes de apresentar as opções.
+
+`POST /api/v1/fuel-logs` aceita `stockItemId` quando `stationType` é `internal`.
+O identificador pertence a um item de combustível da organização. O vínculo é
+opcional para preservar o uso existente de posto interno sem baixa. Com item
+informado, lançamento e baixa de estoque são gravados na mesma transação. A
+repetição com o mesmo `clientActionId` e conteúdo devolve o lançamento existente.
+Trocar o item informando a mesma chave retorna conflito.
+
+Para `paymentMode=paid_now` com módulo Financeiro ativo e
+`financial_entries:create`, o formulário envia `financialAccountId` e
+`paymentMethod` no mesmo POST que registra o gasto. A baixa ocorre na mesma
+transação. Sem a chave de lançamento financeiro, o gasto segue para
+confirmação do Financeiro.
+
+### Recebimento de pedido de compra
+
+`GET /api/v1/purchase-orders/:purchaseOrderId` devolve `items[].remainingQuantity`
+como texto com três casas decimais nos pedidos aprovados, feitos ou recebidos,
+quando a sessão possui `purchase_orders:receive`. O saldo usa os recebimentos
+gravados. A lista de pedidos continua com a projeção anterior.
+
+`POST /api/v1/purchase-orders/:purchaseOrderId/receive` exige as chaves
+`screen:fleet.purchase-orders` e `purchase_orders:receive`. O corpo inclui
+`clientActionId`, `nf_number`, `nf_series` (opcional), `received_at`, `due_date`
+e `items`, com `orderItemId` e `quantity` decimal em texto. As datas são
+informadas no formato `AAAA-MM-DD`. Cada envio contém só o que chegou naquela
+entrega. Pedido cancelado após aprovação não aceita novo recebimento.
+
+O servidor calcula o valor a pagar, grava a entrada de estoque e retorna os
+identificadores do recebimento e do título. Ao repetir o `clientActionId`, a
+resposta traz os efeitos já gravados. `titleAmount` é `null` para quem não pode
+ver custos.
