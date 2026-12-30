@@ -9390,7 +9390,15 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
   text-overflow: clip;
 }
 .m03-guia-debitos .m03-guia-debitos__rolagem--compacta > .pat-ab-table {
-  min-width: 525px;
+  min-width: 480px;
+}
+@media (max-width: 1040px) {
+  /* A forma de cobrança continua nas propriedades da linha aberta. */
+  .m03-guia-debitos__rolagem--compacta > .pat-ab-table > colgroup > col:nth-child(2),
+  .m03-guia-debitos__rolagem--compacta > .pat-ab-table > thead th:nth-child(2),
+  .m03-guia-debitos__rolagem--compacta .pat-ab-row > td:nth-child(2) {
+    display: none;
+  }
 }
 .m03-guia-debitos .m03-guia-debitos__rolagem--compacta .pat-ab-row > td:nth-child(5),
 .m03-guia-debitos .m03-guia-debitos__rolagem--compacta .pat-ab-row > td:nth-child(4) {
