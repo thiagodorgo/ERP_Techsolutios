@@ -19,7 +19,18 @@ test("a consulta de CT-e respeita a capacidade que o servidor declarou", async (
     assert.ok(String(input).endsWith("/impound-processes/processo%20de%20teste/cte"));
     return json({ data: [{ ...row, documentType: "CTE", privateField: "fora do contrato" }] });
   });
-  assert.deepEqual(await listCteForProcess({}, "processo de teste"), [row]);
+  assert.deepEqual(await listCteForProcess({}, "processo de teste"), [{ ...row, details: null }]);
+});
+
+test("a ficha recebe somente as propriedades do CT-e necessárias ao detalhe", async (t) => {
+  const details = {
+    totalAmount: "120.00", currency: "BRL", recipientName: "Tomador Exemplo",
+    origin: "Campinas/SP", destination: "Curitiba/PR", accessKey: null, yardName: "Pátio Exemplo",
+  };
+  t.mock.method(globalThis, "fetch", async () => json({
+    data: [{ ...row, details: { ...details, privateField: "fora do contrato" } }],
+  }));
+  assert.deepEqual(await listCteForProcess({}, "processo"), [{ ...row, details }]);
 });
 
 test("uma resposta inválida da consulta de CT-e é erro", async (t) => {

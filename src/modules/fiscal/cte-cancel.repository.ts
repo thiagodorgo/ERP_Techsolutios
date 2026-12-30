@@ -31,7 +31,20 @@ export type CteProcessDocument = {
   issuedAt: string | null;
 };
 
-export type CteProcessReadRow = CteProcessDocument & { readonly yardId: string };
+export type CteProcessDetails = {
+  readonly totalAmount: string | null;
+  readonly currency: string | null;
+  readonly recipientName: string | null;
+  readonly origin: string | null;
+  readonly destination: string | null;
+  readonly accessKey: string | null;
+  readonly yardName: string | null;
+};
+
+export type CteProcessReadRow = CteProcessDocument & {
+  readonly yardId: string;
+  readonly details: CteProcessDetails;
+};
 
 export type CteCancelIntent = FiscalCteCancelAction;
 export type CteCancelResolution = "COMPLETED" | "FAILED" | "UNKNOWN";
@@ -164,6 +177,10 @@ export class InMemoryCteCancelRepository extends CteCancelRepository {
     return documents.filter((document) => document.yard_id === yardId).map((document) => ({
       id: document.id, documentType: "CTE", status: document.status, number: document.number,
       canOpen: false, chargeId: null, issuedAt: null, yardId: document.yard_id,
+      details: {
+        totalAmount: null, currency: null, recipientName: null, origin: null, destination: null,
+        accessKey: document.access_key, yardName: null,
+      },
     }));
   }
 

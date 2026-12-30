@@ -68,6 +68,10 @@ test("T-01 consulta CT-e do processo oferece cancelamento só a quem tem a açã
     data: [{
       id: f.document.id, documentType: "CTE", number: 7, status: "CONFIRMED",
       issuedAt: null, canCancel: true,
+      details: {
+        totalAmount: null, currency: null, recipientName: null, origin: null, destination: null,
+        accessKey: f.document.access_key, yardName: null,
+      },
     }],
   });
   const readOnly = await read(["fiscal_documents:read"]);

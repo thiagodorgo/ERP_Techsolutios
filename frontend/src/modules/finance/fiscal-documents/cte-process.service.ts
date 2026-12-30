@@ -6,13 +6,35 @@ import type { FiscalApiContext } from "./fiscal-documents.types";
 const statuses = ["DRAFT", "PROCESSING", "UNKNOWN", "CONFIRMED", "REJECTED", "CANCELLED"] as const;
 type CteStatus = (typeof statuses)[number];
 
+type CteDetails = {
+  readonly totalAmount: string | null;
+  readonly currency: string | null;
+  readonly recipientName: string | null;
+  readonly origin: string | null;
+  readonly destination: string | null;
+  readonly accessKey: string | null;
+  readonly yardName: string | null;
+};
+
 export type CteRow = {
   readonly id: string;
   readonly number: number;
   readonly status: CteStatus;
   readonly issuedAt: string | null;
   readonly canCancel: boolean;
+  readonly details: CteDetails | null;
 };
+
+function readDetails(raw: unknown): CteDetails | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("Detalhe do CT-e inválido.");
+  const { totalAmount, currency, recipientName, origin, destination, accessKey, yardName } = raw as Record<string, unknown>;
+  const fields = { totalAmount, currency, recipientName, origin, destination, accessKey, yardName };
+  if (Object.values(fields).some((field) => field !== null && typeof field !== "string")) {
+    throw new Error("Detalhe do CT-e inválido.");
+  }
+  return fields as CteDetails;
+}
 
 export async function listCteForProcess(context: FiscalApiContext, processId: string): Promise<readonly CteRow[]> {
   if (isMockMode()) return [];
@@ -20,13 +42,13 @@ export async function listCteForProcess(context: FiscalApiContext, processId: st
   if (!Array.isArray(result)) throw new Error("Resposta de consulta inválida.");
   return result.map((row: unknown) => {
     if (typeof row !== "object" || row === null) throw new Error("Documento de transporte inválido.");
-    const { id, number, status, issuedAt, canCancel } = row as Record<string, unknown>;
+    const { id, number, status, issuedAt, canCancel, details } = row as Record<string, unknown>;
     if (typeof id !== "string" || typeof number !== "number" || !Number.isSafeInteger(number) ||
         !statuses.some((value) => value === status) || (issuedAt !== null && typeof issuedAt !== "string") ||
         typeof canCancel !== "boolean") {
       throw new Error("Documento de transporte inválido.");
     }
-    return { id, number, status: status as CteStatus, issuedAt, canCancel };
+    return { id, number, status: status as CteStatus, issuedAt, canCancel, details: readDetails(details) };
   });
 }
 

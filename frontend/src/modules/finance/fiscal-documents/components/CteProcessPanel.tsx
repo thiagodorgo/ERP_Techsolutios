@@ -1,8 +1,10 @@
+import { CircleCheck, FileText, FileX2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { DenseTable } from "../../../../components/dense-list";
 import { DetailProp, KpiStatCard, StaleDataBanner, StatusPill, FilterChip } from "../../../../components/patterns";
 import { EmptyState, Modal, Skeleton } from "../../../../components/ui";
+import { formatMoney } from "../../../../lib/format-money";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useFinanceApiContext } from "../../accounts/useFinancialAccounts";
@@ -10,13 +12,23 @@ import { useServerRead } from "../../useServerRead";
 import { cteCancellationError, cteCancellationUncertain, listCteForProcess, requestCteCancellation, type CteRow } from "../cte-process.service";
 import { FISCAL_READ_PERMISSION, FISCAL_SITUATION, formatDateTime, newClientActionId } from "../fiscal-documents.labels";
 
-const filterOptions = [
-  { key: "all", label: "Todos" },
-  { key: "CONFIRMED", label: "Emitidos" },
-  { key: "CANCELLED", label: "Cancelados" },
+const indicators = [
+  { key: "all", icon: FileText, hint: "Documentos deste processo" },
+  { key: "CONFIRMED", icon: CircleCheck, hint: "Com emissão confirmada" },
+  { key: "CANCELLED", icon: FileX2, hint: "Com cancelamento confirmado" },
 ] as const;
 
-type Filter = (typeof filterOptions)[number]["key"];
+type Filter = "all" | CteRow["status"];
+
+const filterLabels: Readonly<Record<Filter, string>> = {
+  all: "Todos",
+  DRAFT: "Na fila de envio",
+  PROCESSING: "Em processamento",
+  UNKNOWN: "Sem confirmação",
+  CONFIRMED: "Emitidos",
+  REJECTED: "Rejeitados",
+  CANCELLED: "Cancelados",
+};
 
 const columns = [
   { key: "number", header: "Número", tabular: true, render: (row: CteRow) => row.number },
@@ -29,6 +41,10 @@ function CteStatusPill({ row }: { readonly row: CteRow }) {
   const label = row.status === "CONFIRMED" ? "Emitido" : row.status === "REJECTED" ? "Rejeitado"
     : row.status === "CANCELLED" ? "Cancelado" : tone.label;
   return <StatusPill sm label={label} bg={tone.bg} fg={tone.fg} />;
+}
+
+function formatCteAmount({ details }: CteRow) {
+  return formatMoney(details?.totalAmount, details?.currency ?? undefined);
 }
 
 export function CteProcessPanel({ processId, yardId }: { readonly processId: string; readonly yardId: string | null }) {
@@ -57,9 +73,13 @@ function CteProcessContent({ scope, processId, context, ready, canCancel }: {
   const rows = data ?? [];
   const cancelTarget = canCancel && !stale ? rows.find((row) => row.id === cancelId && row.canCancel) : undefined;
   const filtered = filter === "all" ? rows : rows.filter((row) => row.status === filter);
+  const changeFilter = (next: Filter) => {
+    setFilter(next);
+    setExpanded(null);
+  };
 
   return (
-    <section className="ui-card" aria-label="Conhecimentos de transporte">
+    <section className="ui-card cte-process-panel" aria-label="Conhecimentos de transporte">
       <header className="ui-card__header"><h2>Conhecimentos de transporte (CT-e)</h2></header>
       {status === "loading" && <Skeleton lines={3} />}
       {status === "forbidden" && <EmptyState title="Acesso restrito" detail="Seu perfil não pode consultar os documentos deste processo." />}
@@ -75,27 +95,47 @@ function CteProcessContent({ scope, processId, context, ready, canCancel }: {
         ? <EmptyState title="Nenhum conhecimento de transporte" detail="Os documentos deste processo aparecem aqui." />
         : <>
             <div className="pat-kpi-row pat-kpi-row--3">
-              {filterOptions.map(({ key, label }) => (
-                <KpiStatCard key={key} label={label} pressed={filter === key}
+              {indicators.map(({ key, icon, hint }) => (
+                <KpiStatCard key={key} label={filterLabels[key]} icon={icon} hint={hint} pressed={filter === key}
+                  iconColor="var(--tela-info)" iconBg="var(--tela-info-fundo)"
                   value={key === "all" ? rows.length : rows.filter((row) => row.status === key).length}
-                  onClick={() => { setFilter(key); setExpanded(null); }} />
+                  onClick={() => changeFilter(filter === key ? "all" : key)} />
               ))}
             </div>
-            <FilterChip label={filter === "all" ? null : filterOptions.find(({ key }) => key === filter)?.label ?? null}
-              onClear={() => { setFilter("all"); setExpanded(null); }} />
+            <div className="cte-process-toolbar">
+              <label htmlFor="cte-process-status">Situação</label>
+              <select id="cte-process-status" className="ui-input" value={filter}
+                onChange={(event) => {
+                  const selected = event.target.value;
+                  if (Object.hasOwn(filterLabels, selected)) changeFilter(selected as Filter);
+                }}>
+                {Object.entries(filterLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </div>
+            <FilterChip label={filter === "all" ? null : filterLabels[filter]}
+              onClear={() => changeFilter("all")} />
             {filtered.length === 0 ? <EmptyState title="Nenhum documento nesta situação" detail="Selecione Todos para ver os documentos." /> : (
               <DenseTable rows={filtered} columns={columns} keyForRow={(row) => row.id} sort={null} onSort={() => undefined}
                 expandedKey={expanded} onRowClick={(row) => setExpanded(expanded === row.id ? null : row.id)}
                 renderDetail={(row) => (
                   <div className="pat-ab-detail-content">
-                    <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
-                      <DetailProp label="Número">{row.number}</DetailProp>
-                      <DetailProp label="Data de emissão">{formatDateTime(row.issuedAt)}</DetailProp>
+                    <div className="cte-process-properties">
+                      <DetailProp label="Valor">{formatCteAmount(row)}</DetailProp>
+                      <DetailProp label="Tomador">{row.details?.recipientName ?? "—"}</DetailProp>
+                      <DetailProp label="Pátio">{row.details?.yardName ?? "—"}</DetailProp>
+                      <DetailProp label="Origem">{row.details?.origin ?? "—"}</DetailProp>
+                      <DetailProp label="Destino">{row.details?.destination ?? "—"}</DetailProp>
+                      <div className="cte-process-access-key">
+                        <DetailProp label="Chave de acesso">{row.details?.accessKey ?? "—"}</DetailProp>
+                      </div>
                     </div>
                     {canCancel && row.canCancel && !stale && (
-                      <button type="button" className="ui-button ui-button--danger" onClick={() => { setNotice(null); setCancelId(row.id); }}>
-                        Cancelar CT-e
-                      </button>
+                      <div className="pat-ab-detail-actions">
+                        <button type="button" className="ui-button ui-button--secondary cte-cancel-action"
+                          onClick={() => { setNotice(null); setCancelId(row.id); }}>
+                          Cancelar CT-e
+                        </button>
+                      </div>
                     )}
                   </div>
                 )} />
@@ -166,14 +206,22 @@ function CteCancelDialog({ row, context, attempts, onClose, onSettled }: {
       <form className="rp-janela" onSubmit={(event) => void submit(event)} onKeyDown={(event) => {
         if (event.key === "Escape" && !busy) { event.stopPropagation(); onClose(); }
       }}>
+        <div className="rp-janela__campos cte-cancel-summary">
+          <DetailProp label="Número">{row.number}</DetailProp>
+          <DetailProp label="Valor">{formatCteAmount(row)}</DetailProp>
+          <DetailProp label="Data de emissão">{formatDateTime(row.issuedAt)}</DetailProp>
+        </div>
         <label className="ui-field">
           <span>Motivo do cancelamento</span>
           <textarea className="ui-input" autoFocus required rows={3} value={reason} readOnly={uncertain} disabled={busy}
             aria-describedby="cte-cancel-reason-help" onChange={(event) => setReason(event.target.value)} />
+          <span id="cte-cancel-reason-help" className="cte-cancel-help">
+            <span>15 a 255 caracteres</span>
+            <span>{length} / 255</span>
+          </span>
         </label>
-        <p id="cte-cancel-reason-help">Informe de 15 a 255 caracteres.</p>
         {problem && <div className="pat-banner pat-banner--error" role="alert">{problem}</div>}
-        <footer className="pat-ab-detail-actions">
+        <footer className="rp-janela__rodape">
           <button type="button" className="ui-button ui-button--secondary" disabled={busy} onClick={onClose}>Voltar</button>
           <button type="submit" className="ui-button ui-button--danger" disabled={busy || !valid}>
             {busy ? "Enviando…" : "Confirmar cancelamento"}

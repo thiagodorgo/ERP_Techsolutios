@@ -77,7 +77,8 @@ async function seedFixture(db: PrismaClient, tenantId?: string) {
   const document = await db.fiscalCteDocument.create({ data: {
     tenant_id, process_id, yard_id: yard.id, issuer_document: issuerDocument, series, environment,
     profile_version: profile.version, confirmation_version: confirmation.version, number: 7, total_amount: "100.00",
-    recipient_role: "OWNER", recipient_snapshot: {}, service_snapshot: {},
+    recipient_role: "OWNER",
+    recipient_snapshot: { displayName: "Tomador Exemplo", documentKey: "sintetico" }, service_snapshot: {},
     actor_id: user.id, client_action_id: randomUUID(), payload_digest: "d".repeat(64),
   } });
   await db.fiscalCteItem.create({ data: {
@@ -96,7 +97,7 @@ async function seedFixture(db: PrismaClient, tenantId?: string) {
   const action = {
     tenant_id, actor_id: user.id, document_id: document.id, client_action_id: randomUUID(), reason,
   };
-  return { tenant_id, process_id, document, charge, otherCharge, sequence, createNfse, action, classification };
+  return { tenant_id, process_id, document, charge, otherCharge, sequence, createNfse, action, classification, yard };
 }
 
 test("04b PostgreSQL: intenção durável, ocupação, D7 e sequência na mesma base", async (t) => {
@@ -116,6 +117,14 @@ test("04b PostgreSQL: intenção durável, ocupação, D7 e sequência na mesma 
       } },
     });
     const rito = () => withTenantRls(runtime, tenant_id, (tx) => assertFiscalRitoInTx(tx, tenant_id, process_id));
+
+    await t.test("P4 apresenta valor, tomador, trajeto confirmado e pátio do CT-e", async () => {
+      const [item] = await repo.listForProcess(tenant_id, process_id, fixture.yard.id);
+      assert.deepEqual(item?.details, {
+        totalAmount: "100.00", currency: "BRL", recipientName: "Tomador Exemplo",
+        origin: "São Paulo/SP", destination: "Santos/SP", accessKey: "0".repeat(44), yardName: fixture.yard.name,
+      });
+    });
 
     await t.test("T04B-11 D7 recusa estorno com CT-e vivo", async () => {
       await assert.rejects(rito(), { statusCode: 422, reason: "fiscal_rito_required" });

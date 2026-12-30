@@ -618,8 +618,8 @@ export class FiscalDocumentService {
 
     const rows = await this.cteCancellation.repository.listForProcess(actor.tenantId, processId, yardId);
     const canCancel = actor.permissions.includes("fiscal_documents:cancel");
-    return Promise.all(rows.map(async ({ id, documentType, number, status, issuedAt, yardId: documentYardId }) => ({
-      id, documentType, number, status, issuedAt,
+    return Promise.all(rows.map(async ({ id, documentType, number, status, issuedAt, details, yardId: documentYardId }) => ({
+      id, documentType, number, status, issuedAt, details,
       canCancel: canCancel && status === "CONFIRMED"
         && await this.personalYardScope.canActInYard(actor, documentYardId),
     })));

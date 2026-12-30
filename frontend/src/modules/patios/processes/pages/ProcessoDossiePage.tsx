@@ -324,6 +324,7 @@ function ProcessoDossiePageContent() {
     );
 
     const sections: DossieSections = {
+      cte: <CteProcessPanel processId={process.id} yardId={process.yardId} />,
       identity: (
         <>
           {/* B-LEG-M01-13 (13b) — Consulta externa do veículo, no topo da Identificação: fica logo abaixo
@@ -496,7 +497,6 @@ function ProcessoDossiePageContent() {
           {/* B-NFSE-TELA (F3) — as notas fiscais de serviço do processo, logo depois da Liberação (referência
               `nfse-3opcoes.reference.html`); o painel usa o desenho da ficha. */}
           <NfseProcessPanel processId={process.id} yardId={process.yardId} released={process.status === "RELEASED"} lines={statement?.lines ?? null} appearance="C" />
-          <CteProcessPanel processId={process.id} yardId={process.yardId} />
           <ManualNotesPanel key={process.id} processId={process.id} />
           <ExitDocumentsPanel processId={process.id} processStatus={process.status} context={context} />
         </>

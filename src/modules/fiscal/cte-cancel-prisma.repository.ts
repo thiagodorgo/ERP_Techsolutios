@@ -20,6 +20,11 @@ const documentFields = {
   number: true, issuer_document: true, environment: true, access_key: true, cancelled_at: true,
 } satisfies Prisma.FiscalCteDocumentSelect;
 
+function recipientDisplayName(snapshot: Prisma.JsonValue): string | null {
+  if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) return null;
+  return typeof snapshot.displayName === "string" ? snapshot.displayName.trim() || null : null;
+}
+
 export class PrismaCteCancelRepository extends CteCancelRepository {
   constructor(private readonly client: PrismaClient) { super(); }
 
@@ -34,11 +39,25 @@ export class PrismaCteCancelRepository extends CteCancelRepository {
     const rows = await withTenantRls(this.client, tenantId, (tx) => tx.fiscalCteDocument.findMany({
       where: { tenant_id: tenantId, process_id: processId, process: { tenant_id: tenantId, yard_id: yardId } },
       orderBy: [{ created_at: "desc" }, { id: "asc" }],
-      select: { id: true, status: true, number: true, confirmed_at: true, yard_id: true },
+      select: {
+        id: true, status: true, number: true, confirmed_at: true, yard_id: true,
+        total_amount: true, currency: true, recipient_snapshot: true, access_key: true,
+        yard: { select: { name: true } },
+        confirmation: { select: { origin_city: true, origin_uf: true, destination_city: true, destination_uf: true } },
+      },
     }));
-    return rows.map(({ id, status, number, confirmed_at, yard_id }) => ({
-      id, documentType: "CTE", status, number, canOpen: false, chargeId: null,
-      issuedAt: confirmed_at?.toISOString() ?? null, yardId: yard_id,
+    return rows.map((row) => ({
+      id: row.id, documentType: "CTE", status: row.status, number: row.number, canOpen: false, chargeId: null,
+      issuedAt: row.confirmed_at?.toISOString() ?? null, yardId: row.yard_id,
+      details: {
+        totalAmount: row.total_amount.toFixed(2),
+        currency: row.currency,
+        recipientName: recipientDisplayName(row.recipient_snapshot),
+        origin: `${row.confirmation.origin_city}/${row.confirmation.origin_uf}`,
+        destination: `${row.confirmation.destination_city}/${row.confirmation.destination_uf}`,
+        accessKey: row.access_key,
+        yardName: row.yard.name,
+      },
     }));
   }
 
