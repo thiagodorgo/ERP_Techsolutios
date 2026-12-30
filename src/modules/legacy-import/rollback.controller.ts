@@ -2,7 +2,7 @@ import type { Request } from "express";
 
 import { UUID_PATTERN } from "../auth/services/session-liveness.service.js";
 import type { CutoverPhase } from "./cutover-events.js";
-import type { describeRollback, RollbackPending } from "./rollback-read-model.js";
+import type { describeRollback, RollbackPending, RollbackUserAction } from "./rollback-read-model.js";
 import {
   foldRollbackState, type AfterOpenAction, type AfterOpenResult, type BeforeOpenReopeningAction, type LegacyRollbackState,
 } from "./rollback.service.js";
@@ -15,6 +15,9 @@ export type LegacyRollbackReadModel = {
 };
 
 type LegacyRollbackCurrent = ReturnType<typeof describeRollback> & {
+  readonly batchId: string;
+  readonly rollbackId: string | null;
+  readonly actions: readonly RollbackUserAction[];
   readonly pending: { readonly code: RollbackPending; readonly message: string } | null;
   readonly operationsUnavailable: boolean;
 };
