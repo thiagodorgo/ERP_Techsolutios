@@ -72,6 +72,30 @@ test("Coleta aceita app antigo e conserva as leituras da fila na versão corrigi
     assert.equal((await repository.getRun(actor.tenantId, run.id))?.run.collectionOdometerKm, 58421);
   }
 
+  await t.test("A ação já aplicada responde o recibo do ator antes do escopo; a nova e a de conteúdo trocado, não", async (s) => {
+    const own = await create();
+    const reading = (value: number) => ({
+      ...action("collection-odometer", value),
+      payload: { run_id: own.id, component_id: "collection-odometer", value },
+    });
+    const applied = reading(58430);
+    assert.equal((await send([applied])).accepted.length, 1);
+    resetMobileChecklistSyncRuntimeForTests();
+    // A OS mudou de responsável: toda escrita passa a ser recusada pelo escopo.
+    s.mock.method(service, "assertRunMutationScope", async () => { throw new Error("fora do escopo"); });
+    const changed = { ...applied, payload: { ...applied.payload, value: 58431 } };
+    const replay = await send([applied]);
+    assert.deepEqual(replay.already_applied.map((item) => item.client_action_id), [applied.client_action_id]);
+    for (const refused of [changed, reading(58432)]) {
+      resetMobileChecklistSyncRuntimeForTests();
+      const { summary } = await send([refused]);
+      assert.deepEqual([summary.accepted, summary.already_applied], [0, 0]);
+    }
+    const stranger = await syncMobileChecklistActions({ ...actor, userId: randomUUID() }, { actions: [applied] }, async () => service);
+    assert.deepEqual([stranger.summary.accepted, stranger.summary.already_applied], [0, 0], "o recibo é só do ator");
+    assert.equal((await repository.getRun(actor.tenantId, own.id))?.run.collectionOdometerKm, 58430);
+  });
+
   await t.test("Leituras sem recibo respeitam a versão e preservam o valor local no conflito", async () => {
     const historical = await create();
     const reading = (value: number, at: string, expectedVersion?: string | null) => ({
