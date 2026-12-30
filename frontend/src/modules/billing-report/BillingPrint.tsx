@@ -26,13 +26,19 @@ const PRINT_CSS = `
 .billing-print .billing-print__totals { width: auto; margin: 12px 0 0 auto; break-inside: avoid; }
 `;
 
-export function BillingPrintSheet({ name, title, children, onDone, filters, yardId }: {
+function issuingYard(rows: readonly BillingItem[]): string | undefined {
+  const yardId = rows[0]?.yardId;
+  return yardId && rows.every((row) => row.yardId === yardId) ? yardId : undefined;
+}
+
+export function BillingPrintSheet({ name, title, children, onDone, filters, yardId, rows }: {
   readonly name: string;
   readonly title: string;
   readonly children: ReactNode;
   readonly onDone: () => void;
   readonly filters: readonly string[];
   readonly yardId?: string;
+  readonly rows: readonly BillingItem[];
 }) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
@@ -43,7 +49,7 @@ export function BillingPrintSheet({ name, title, children, onDone, filters, yard
     role: activeContext.role,
     permissions: activeContext.permissions,
   } : undefined, [activeContext, session]);
-  const logo = useIssuingLogo(context, yardId);
+  const logo = useIssuingLogo(context, yardId ?? issuingYard(rows));
   const issued = new Date().toISOString();
   if (logo.status === "loading") return null;
   return (
@@ -126,7 +132,7 @@ export function RevenuePrint({ report, filters, scopes, onDone }: {
     `Período selecionado: ${formatDay(filters.from)} até ${formatDay(filters.to)}`,
   ];
   return (
-    <BillingPrintSheet name="billing-revenue" title="Relação de Faturamento" filters={labels} yardId={filters.yardId} onDone={onDone}>
+    <BillingPrintSheet name="billing-revenue" title="Relação de Faturamento" filters={labels} yardId={filters.yardId} rows={report.items} onDone={onDone}>
       <table>
         <thead><tr>{columns.map(({ label }) => <th key={label} scope="col">{label}</th>)}</tr></thead>
         <tbody>

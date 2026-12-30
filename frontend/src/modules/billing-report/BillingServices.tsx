@@ -302,7 +302,7 @@ function ServicePrintPortal({ rows, subtitle, yardId, onDone }: {
   readonly onDone: () => void;
 }) {
   return (
-    <BillingPrintSheet name="billing-services" title="Relatório de Serviços nos Veículos" filters={subtitle} yardId={yardId} onDone={onDone}>
+    <BillingPrintSheet name="billing-services" title="Relatório de Serviços nos Veículos" filters={subtitle} yardId={yardId} rows={rows} onDone={onDone}>
       <table>
         <thead><tr>{PRINT_COLUMNS.map(([key, header]) => <th key={key} scope="col">{header}</th>)}</tr></thead>
         <tbody>{rows.map((row) => <tr key={row.key}>{PRINT_COLUMNS.map(([key]) => <td key={key}>{cellText(row, key, null)}</td>)}</tr>)}</tbody>

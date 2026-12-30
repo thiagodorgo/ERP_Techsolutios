@@ -187,7 +187,7 @@ function DailiesPrint({ report, filters, scopes, onDone }: {
     ...(filters.branchId ? [`Filial: ${nameOf(scopes.branches, filters.branchId)}`] : []),
   ];
   return (
-    <BillingPrintSheet name="billing-dailies" title="Relatório de Faturamento Mensal" filters={scope} yardId={filters.yardId} onDone={onDone}>
+    <BillingPrintSheet name="billing-dailies" title="Relatório de Faturamento Mensal" filters={scope} yardId={filters.yardId} rows={report.items} onDone={onDone}>
         <table>
           <thead><tr>{DAILIES_PRINT_HEADERS.map((title) => <th key={title} scope="col">{title}</th>)}</tr></thead>
           <tbody>{report.items.map((row) => {

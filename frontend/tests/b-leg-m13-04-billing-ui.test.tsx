@@ -517,3 +517,24 @@ test("T-04c-06: a folha inteira recusa a mudança do total de veículos entre p�
     billing = byGroup;
   }
 });
+
+test("T-04c-06: a marca da folha sem filtro só consulta um pátio inequívoco", async (t) => {
+  for (const [title, rows, expected] of [
+    ["único pátio", ROWS, [`/branches/logo-by-yard/${YARD}`]],
+    ["pátios diferentes", [...ROWS, { ...car, processId: "outro", yardId: "outro-patio", amount: "1.00" }], []],
+    ["pátio não identificado", [...ROWS, { ...car, processId: "sem-patio", yardId: undefined, amount: "1.00" }], []],
+  ] as const) {
+    await t.test(title, async () => {
+      billing = (query) => json({ ...payload({ rows }), limit: Number(query.get("limit")) });
+      const page = await mount();
+      try {
+        calls = [];
+        await press(button(page.root, /^Imprimir/), "imprimir sem filtro de pátio");
+        assert.deepEqual(calls.filter((path) => path.startsWith("/branches/logo-by-yard/")), expected);
+      } finally {
+        billing = byGroup;
+        await page.close();
+      }
+    });
+  }
+});
