@@ -223,6 +223,7 @@ async function captureScreens(browser, origin, output) {
       await page.close();
     }
   }
+  await captureReference(browser);
   await captureRelease(browser, origin, output);
 }
 
@@ -292,5 +293,26 @@ async function captureRelease(browser, origin, output) {
     } finally {
       await page.close();
     }
+  }
+}
+
+async function captureReference(browser) {
+  if (!process.env.ERP_BROWSER_CACHE) return;
+  const { dirname, join } = await import("node:path");
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.route("http*/**", (route) => route.abort());
+    const file = new URL("../../../../../docs/claude-code-handoff/screen-refs/financeiro-ab.reference.html", import.meta.url);
+    await page.goto(file.href);
+    const content = await page.locator(".app-content").boundingBox();
+    if (!content) throw new Error("Área de referência do Financeiro indisponível.");
+    const x = Math.ceil(content.x);
+    const y = Math.max(0, Math.ceil(content.y));
+    await page.screenshot({
+      path: join(dirname(process.env.ERP_BROWSER_CACHE), "referencia-financeiro.png"),
+      clip: { x, y, width: Math.min(Math.floor(content.width), 1440 - x), height: 900 - y },
+    });
+  } finally {
+    await page.close();
   }
 }
