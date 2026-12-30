@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildProcessMovementsExport } from "../src/modules/reports/report.process.export.js";
 import { randomUUID } from "node:crypto";
+import { zipEntries } from "./helpers/leilao-pacote-zip.js";
 import { createMemoryImpoundService, getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
 import { createProcessSheetHistoricalReader } from "../src/modules/reports/m09-process-sheet.repository.js";
 import { ProcessSheetReport } from "../src/modules/reports/report.process-sheet.js";
@@ -194,4 +195,33 @@ test("T-DFE-07 erro ou ambiguidade do leitor recusa a geração antes da auditor
     await assert.rejects(report.request(actor, { profile: "process_sheet", format: "csv" }), { reason: "export_failed" });
   }
   assert.equal(audits, 0);
+});
+
+test("T-DFE-09 Excel preserva zeros e ausência; histórico recebe só os IDs de cada página autorizada", async () => {
+  const f = fixture();
+  const expected = Array.from({ length: 101 }, (_, index) => f.seed(`ABC${String(index).padStart(4, "0")}`));
+  const outside = f.seed("FORA111", { supplierId: randomUUID() });
+  const pages: string[][] = [];
+  const client = { $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+    $executeRaw: async () => undefined,
+    $queryRaw: async (_sql: TemplateStringsArray, ...values: unknown[]) => {
+      const ids = values.find(Array.isArray) as string[];
+      pages.push(ids);
+      return ids.includes(expected[0]!) ? [{ processId: expected[0], fiscalNumber: "000123" }] : [];
+    },
+  }) } as never;
+  const actor = { ...f.actor, permissions: ["impound:read", "fiscal_documents:read"] as ReportActor["permissions"] };
+  const result = await new ProcessSheetReport(async () => f.impound, f.reports, undefined, undefined, undefined,
+    createProcessSheetHistoricalReader(client)).request(actor, { profile: "process_sheet", format: "xlsx", supplier_id: f.supplierId });
+  assert.ok(result.status === 200);
+  if (result.status !== 200) throw new Error("Esperado Excel");
+  assert.equal(result.file.rowCount, 101);
+  assert.deepEqual(pages.map((page) => page.length), [100, 1]);
+  assert.deepEqual(new Set(pages.flat()), new Set(expected));
+  assert.equal(pages.flat().includes(outside), false);
+  const sheet = zipEntries(result.file.body).get("xl/worksheets/sheet1.xml")!.toString("utf8");
+  const lines = [...sheet.matchAll(/<row\b[^>]*>.*?<\/row>/g)].map(([line]) => line);
+  assert.match(lines.find((line) => line.includes("ABC0000"))!, /<c r="N\d+" t="inlineStr"><is><t>000123<\/t>/);
+  assert.match(lines.find((line) => line.includes("ABC0001"))!, /<c r="N\d+" t="inlineStr"><is><t><\/t>/);
+  assert.ok(!sheet.includes("FORA111"));
 });
