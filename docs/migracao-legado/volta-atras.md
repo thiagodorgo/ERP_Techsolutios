@@ -85,7 +85,8 @@ com `clientActionId`, `reasonCode` e `reasonNote` por ato.
    `snapshot.carried`; sem essa cópia o selo não confere.
    **Extrato M03 por grupo:** cada fato do lado do ERP traz em `cells` as células do acervo de cada valor. A volta soma
    as células por grupo e campo, em centavos. Um fato sem `cells` deixa o extrato inteiro sem releitura.
-   **Quem preenche:** `financial-evidence.ts compose` preenche `cells` antes da conciliação, e `financial-evidence.ts assemble`
+   **Quem preenche:** `financial-evidence.ts compose` preenche `cells` antes da conciliação, `reconcile-snapshot.ts`
+   concilia esse retrato (seco por padrão; grava só com `--record`, em linha nova) e `financial-evidence.ts assemble`
    copia o resumo e o selo do relatório gravado. Preencher `cells` depois de conciliar muda o selo e o portão não abre.
    **Abre, mas a volta fica pendente:** relatório da carga sem esses dados, como os gerados antes de eles existirem.
    A conferência avisa, e a volta responde `legacy_rollback_remeasure_unavailable:<dimensão>`. Repetir a
