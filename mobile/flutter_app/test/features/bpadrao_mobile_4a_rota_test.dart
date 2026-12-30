@@ -141,6 +141,8 @@ void main() {
           );
           final fila = find.widgetWithText(OutlinedButton, 'Ver fila de envio');
           await t.scrollUntilVisible(fila, 140, scrollable: lista);
+          await t.ensureVisible(fila);
+          await t.pumpAndSettle();
           expect(t.getSize(fila).width, greaterThanOrEqualTo(48));
           expect(t.getSize(fila).height, greaterThanOrEqualTo(48));
           expect(t.takeException(), isNull);
