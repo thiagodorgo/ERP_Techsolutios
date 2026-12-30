@@ -70,8 +70,7 @@
       "estilo-local"
     ],
     "/cadastros/reboques": [
-      "estado-antigo",
-      "estilo-local"
+      "estado-antigo"
     ],
     "/cadastros/guincheiros": [
       "estado-antigo",
@@ -361,7 +360,6 @@
     "/platform/billing": 1,
     "/approvals": 3,
     "/approvals/:approvalId": 5,
-    "/cadastros/reboques": 1,
     "/cadastros/guincheiros": 1,
     "/cadastros/equipes": 3,
     "/cadastros/servicos": 1,
