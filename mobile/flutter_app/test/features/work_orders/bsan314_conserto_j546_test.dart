@@ -1,6 +1,10 @@
+import 'dart:typed_data';
+
 import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
+import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store_contract.dart';
+import 'package:erp_techsolutions_mobile/core/evidence/evidence_picker.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
@@ -21,6 +25,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../../capturas/captura_helper.dart'
+    show
+        GuinchoCenario,
+        capturar,
+        capturasDir,
+        fixarTela,
+        guinchoApp,
+        loadMaterialIcons,
+        loadRoboto,
+        temaDe;
 
 // B-SAN3-14 — o conserto único da junta J-546 (cadeira C3), contra a opção A
 // aprovada (docs/claude-code-handoff/screen-refs/execucao-guincho-3opcoes.reference.html).
@@ -245,7 +261,12 @@ Future<ChecklistRepository> _repoWith(
   );
 }
 
-Widget _app(WorkOrder wo, ChecklistRepository clRepo, {ThemeData? theme}) {
+Widget _app(
+  WorkOrder wo,
+  ChecklistRepository clRepo, {
+  ThemeData? theme,
+  EvidencePickerService? picker,
+}) {
   final woRepo = WorkOrderRepository(
     session: _session,
     syncQueue: InMemorySyncQueueRepository(),
@@ -270,6 +291,7 @@ Widget _app(WorkOrder wo, ChecklistRepository clRepo, {ThemeData? theme}) {
       ),
       bootstrapSessionProvider.overrideWith((ref) async => _session),
       workOrderRepositoryProvider.overrideWithValue(woRepo),
+      if (picker != null) evidencePickerProvider.overrideWithValue(picker),
       checklistRepositoryProvider.overrideWithValue(clRepo),
     ],
     child: MaterialApp.router(
@@ -767,9 +789,52 @@ void main() {
     });
   });
 
+  testWidgets('D27: foto acima de 10 MB avisa sem gravar evidência', (t) async {
+    final repo = await _repoWith(_FakeRemoteApi(runs: _online), [
+      _collectionDone(),
+      _delivery(),
+    ]);
+    final picker = ImagePickerEvidenceService(
+      pick: (source) async {
+        expect(source, ImageSource.gallery);
+        return XFile.fromData(
+          Uint8List(evidenceMaxFileSizeBytes + 1),
+          name: 'foto.jpg',
+        );
+      },
+    );
+    _tela(t);
+    await t.pumpWidget(_app(_towOrder(), repo, picker: picker));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Registrar evidência'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Galeria'));
+    await t.pump(const Duration(milliseconds: 350));
+    await t.pumpAndSettle();
+
+    expect(find.text('Use foto JPG ou PNG de até 10 MB'), findsOneWidget);
+    final container = ProviderScope.containerOf(
+      t.element(find.byType(WorkOrderExecuteScreen)),
+    );
+    final orders = container.read(workOrderRepositoryProvider);
+    expect(await orders.loadEvidence(_wo), isEmpty);
+  });
+
+  test('D27: limite exato é aceito e cancelar continua silencioso', () async {
+    final picker = ImagePickerEvidenceService(
+      pick: (_) async =>
+          XFile.fromData(Uint8List(evidenceMaxFileSizeBytes), name: 'foto.jpg'),
+    );
+    final photo = await picker.pickImage(EvidenceCaptureSource.camera);
+    expect(photo?.sizeBytes, 10 * 1024 * 1024);
+    final canceled = ImagePickerEvidenceService(pick: (_) async => null);
+    expect(await canceled.pickImage(EvidenceCaptureSource.gallery), isNull);
+  });
+
   group('J-546 C3-F7 · o cartão de localização com o tema do app', () {
-    testWidgets('a tela de execução monta com ErpMobileTheme.light() sem '
-        'exceção de layout, e "Abrir mapa" aparece', (t) async {
+    testWidgets('guincho mantém localização sem mapa interno (D-DONO-1812)', (
+      t,
+    ) async {
       final repo = await _repoWith(_FakeRemoteApi(runs: _online), [
         _collectionDone(),
         _delivery(),
@@ -777,8 +842,49 @@ void main() {
       await _pump(t, repo, theme: ErpMobileTheme.light());
 
       expect(t.takeException(), isNull);
-      expect(find.text('Abrir mapa'), findsOneWidget);
-      expect(t.getSize(find.text('Abrir mapa')).width, lessThan(390));
+      expect(find.text('Localização operacional'), findsOneWidget);
+      expect(
+        find.text('Nenhuma localização registrada nesta OS.'),
+        findsOneWidget,
+      );
+      expect(find.text('Abrir mapa'), findsNothing);
     });
   });
+
+  if (capturasDir != null) {
+    for (final tema in AppThemeMode.values) {
+      testWidgets('localização com letra a 200% no tema ${tema.name}', (
+        t,
+      ) async {
+        t.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+        fixarTela(t, const Size(390, 812));
+        await t.pumpWidget(
+          await guinchoApp(GuinchoCenario.of('rota'), theme: temaDe(tema)),
+        );
+        await t.pumpAndSettle();
+        await t.ensureVisible(find.text('Localização operacional'));
+        await t.pumpAndSettle();
+        expect(t.takeException(), isNull);
+        expect(find.text('Sem registro'), findsOneWidget);
+        expect(find.text('Abrir mapa'), findsNothing);
+      });
+
+      testWidgets('execução do guincho sem mapa no tema ${tema.name}', (
+        t,
+      ) async {
+        await t.runAsync(loadRoboto);
+        await t.runAsync(loadMaterialIcons);
+        fixarTela(t, const Size(390, 812));
+        await t.pumpWidget(
+          await guinchoApp(GuinchoCenario.of('rota'), theme: temaDe(tema)),
+        );
+        await t.pumpAndSettle();
+        await t.ensureVisible(find.text('Localização operacional'));
+        await t.pumpAndSettle();
+        expect(find.text('Abrir mapa'), findsNothing);
+        await capturar(t, 'eacampo-2812-execucao-${tema.name}', pixelRatio: 1);
+      });
+    }
+  }
 }

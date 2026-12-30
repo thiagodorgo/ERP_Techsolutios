@@ -40,23 +40,26 @@ abstract class EvidencePickerService {
 }
 
 class ImagePickerEvidenceService implements EvidencePickerService {
-  const ImagePickerEvidenceService();
+  const ImagePickerEvidenceService({this.pick = _pick});
+
+  final Future<XFile?> Function(ImageSource source) pick;
+
+  static Future<XFile?> _pick(ImageSource source) => ImagePicker().pickImage(
+    source: source,
+    maxWidth: 1920,
+    maxHeight: 1920,
+    imageQuality: 85,
+  );
 
   @override
   Future<EvidencePickerResult?> pickImage(EvidenceCaptureSource source) async {
-    final picker = ImagePicker();
     final imageSource = source == EvidenceCaptureSource.camera
         ? ImageSource.camera
         : ImageSource.gallery;
 
     XFile? file;
     try {
-      file = await picker.pickImage(
-        source: imageSource,
-        maxWidth: 1920,
-        maxHeight: 1920,
-        imageQuality: 85,
-      );
+      file = await pick(imageSource);
     } catch (_) {
       return null;
     }

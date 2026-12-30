@@ -59,6 +59,17 @@ class WorkOrderOperationalMapScreen extends ConsumerWidget {
         final workOrder = workOrderId == null
             ? null
             : repository.findById(workOrderId!);
+        if (workOrder?.serviceType == WorkOrderServiceType.tow ||
+            (workOrder == null && session.screenAccess.towAllowed)) {
+          return const ErpScaffold(
+            title: 'Navegação',
+            body: EmptyState(
+              icon: Icons.navigation_outlined,
+              title: 'Use o GPS do aparelho',
+              message: 'Abra a OS e toque em Abrir no GPS para ver a rota.',
+            ),
+          );
+        }
         return ErpScaffold(
           title: 'Mapa operacional',
           body: ListView(
@@ -205,9 +216,9 @@ class _OperationalLocationCardState
                 ),
                 const SizedBox(height: 8),
                 if (latest == null)
-                  const Text('Nenhum fix operacional registrado nesta OS.')
+                  const Text('Nenhuma localização registrada nesta OS.')
                 else ...[
-                  Text('Último fix: ${_fmtDate(latest.recordedAt)}'),
+                  Text('Última localização: ${_fmtDate(latest.recordedAt)}'),
                   if (latest.accuracyMeters != null)
                     Text(
                       'Precisão: ${latest.accuracyMeters!.toStringAsFixed(1)} m',
@@ -217,20 +228,24 @@ class _OperationalLocationCardState
                   if (latest.lastSafeError != null)
                     Text('Última falha: ${latest.lastSafeError}'),
                 ],
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(48),
+                // O guincho usa o GPS do aparelho, inclusive na entrega.
+                if (widget.workOrder.serviceType !=
+                    WorkOrderServiceType.tow) ...[
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                      ),
+                      onPressed: () => context.push(
+                        '/field-map?workOrderId=${widget.workOrder.localId}',
+                      ),
+                      icon: const Icon(Icons.map_outlined),
+                      label: const Text('Abrir mapa'),
                     ),
-                    onPressed: () => context.push(
-                      '/field-map?workOrderId=${widget.workOrder.localId}',
-                    ),
-                    icon: const Icon(Icons.map_outlined),
-                    label: const Text('Abrir mapa'),
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -253,7 +268,7 @@ class _OperationalLocationCardState
     SyncStatus.conflict => 'Conflito',
     SyncStatus.syncing => 'Sincronizando',
     SyncStatus.local => 'Local',
-    null => 'Sem fix',
+    null => 'Sem registro',
   };
 
   Future<DeviceLocationStatus> _statusFor(DeviceLocationProvider provider) {
