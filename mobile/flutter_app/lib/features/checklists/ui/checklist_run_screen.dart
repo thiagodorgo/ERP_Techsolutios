@@ -10,8 +10,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/evidence/evidence_picker.dart';
 import '../../../core/network/api_error.dart';
+import '../../../shared/ui/campo_kit.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
+import '../../campo/ui/checklist_coleta_tela.dart';
 import '../../campo/ui/evidencia_assinatura_telas.dart';
 import '../../work_orders/data/work_order_repository.dart';
 import '../../work_orders/domain/work_order_models.dart';
@@ -133,16 +135,21 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
       correction: correction,
       blockedNotice: blockedNotice,
       awaitingSend: awaitingSend,
-      workOrder: _atendida(),
+      workOrder: await _atendida(),
     );
   }
 
-  /// A OS já carregada no aparelho, só para mostrar o veículo. Sem ela o cartão
-  /// simplesmente não aparece.
-  WorkOrder? _atendida() {
+  /// Abrir a vistoria por um atalho também usa a OS guardada no aparelho.
+  Future<WorkOrder?> _atendida() async {
     if (!mounted) return null;
+    final id = widget.workOrderId;
+    if (id.isEmpty) return null;
     try {
-      return ref.read(workOrderRepositoryProvider).findById(widget.workOrderId);
+      final repo = ref.read(workOrderRepositoryProvider);
+      final cache = repo.findById(id);
+      if (cache != null) return cache;
+      await repo.refreshLocalState();
+      return mounted && widget.workOrderId == id ? repo.findById(id) : null;
     } catch (_) {
       return null;
     }
@@ -281,6 +288,17 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     return FutureBuilder<_RunData>(
       future: _ensureFuture(repo),
       builder: (context, snapshot) {
+        if (snapshot.hasError &&
+            widget.kind == MobileChecklistRunKind.collection) {
+          return ChecklistColetaTela(
+            titulo: 'Checklist de coleta',
+            situacao: snapshot.error is ApiUnauthorizedError
+                ? CampoSituacao.semAcesso
+                : CampoSituacao.erro,
+            onVoltar: () => Navigator.of(context).maybePop(),
+            onTentarDeNovo: () => setState(() => _lastRepo = null),
+          );
+        }
         if (snapshot.hasError) {
           // A-09: sem termo técnico nem UUID visível — mensagem segura em
           // PT-BR por tipo de erro (acesso negado tem a frase do campo).
@@ -301,6 +319,14 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                 Expanded(child: Center(child: Text(mensagem))),
               ],
             ),
+          );
+        }
+        if (!snapshot.hasData &&
+            widget.kind == MobileChecklistRunKind.collection) {
+          return ChecklistColetaTela(
+            titulo: 'Checklist de coleta',
+            situacao: CampoSituacao.carregando,
+            onVoltar: () => Navigator.of(context).maybePop(),
           );
         }
         if (!snapshot.hasData) {
@@ -422,6 +448,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
             (!emPartes ||
                 parte == 0 ||
                 grupos[parte].parte == ParteVistoria.avarias);
+        final coleta = guincho && widget.kind == MobileChecklistRunKind.collection;
         final itens = <Widget>[
           if (emPartes)
             VistoriaParteIndicador(
@@ -452,13 +479,64 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
               cor: veiculo.attendedVehicleColor,
             ),
           for (final field in visiveis) cartaoDoCampo(field),
-          if (!emPartes) ...[
+          if (!emPartes && !coleta) ...[
             Padding(padding: const EdgeInsets.only(top: 8), child: concluir),
             if (falta != null) Text(falta),
           ],
         ];
 
-        final tela = ErpScaffold(
+        final rodapePorParte = VistoriaRodape(
+          falta: falta,
+          botao: ultima
+              ? concluir
+              : FilledButton.icon(
+                  key: const Key('vistoria-avancar'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(PsMedidas.botaoPrincipal),
+                  ),
+                  onPressed: () => _irPara(parte + 1),
+                  icon: Icon(grupos[parte + 1].parte.icone),
+                  label: Text(grupos[parte + 1].parte.acao),
+                ),
+        );
+        final tela = coleta
+            ? ChecklistColetaTela(
+                key: ValueKey('vistoria-parte-$parte'),
+                titulo: titulo,
+                identificacao: identificacao.isEmpty ? null : identificacao,
+                onVoltar: () {
+                  if (parte > 0) {
+                    _irPara(parte - 1);
+                  } else {
+                    Navigator.of(context).maybePop();
+                  }
+                },
+                progresso: obrigatorios == null
+                    ? null
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          LinearProgressIndicator(
+                            value: answeredRequired / totalRequired,
+                            semanticsLabel: 'Progresso dos campos obrigatórios',
+                          ),
+                          const SizedBox(height: 8),
+                          Text(obrigatorios),
+                        ],
+                      ),
+                campos: [
+                  if (data.offline)
+                    const CampoFaixa(
+                      tom: CampoTom.atencao,
+                      icone: Icons.cloud_off_outlined,
+                      destaque: 'Sem conexão',
+                      texto: 'As respostas ficam guardadas no aparelho.',
+                    ),
+                  ...itens,
+                ],
+                rodape: rodapePorParte,
+              )
+            : ErpScaffold(
           showAppBar: false,
           body: Column(
             children: [
@@ -596,23 +674,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                   itemBuilder: (_, i) => itens[i],
                 ),
               ),
-              if (emPartes)
-                VistoriaRodape(
-                  falta: falta,
-                  botao: ultima
-                      ? concluir
-                      : FilledButton.icon(
-                          key: const Key('vistoria-avancar'),
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size.fromHeight(
-                              PsMedidas.botaoPrincipal,
-                            ),
-                          ),
-                          onPressed: () => _irPara(parte + 1),
-                          icon: Icon(grupos[parte + 1].parte.icone),
-                          label: Text(grupos[parte + 1].parte.acao),
-                        ),
-                ),
+              if (emPartes) rodapePorParte,
             ],
           ),
         );
