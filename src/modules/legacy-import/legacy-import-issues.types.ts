@@ -79,6 +79,8 @@ export type LegacyImportIssueDto = {
   readonly archiveRecordId: string | null;
   readonly completion?: {
     readonly kind: "yard" | "user";
+    readonly yardRef: string;
+    readonly yardName: string;
     readonly label: string;
     readonly fields: readonly string[];
     readonly yardOptions?: readonly { readonly id: string; readonly name: string }[];

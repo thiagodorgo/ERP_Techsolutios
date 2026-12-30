@@ -16,6 +16,7 @@ import { LegacyImportInProgressError, LegacyImportLeaseLostError } from "./legac
 import type { LegacyImportRunInput } from "./legacy-import-run-input.js";
 import type { LegacyImportRunOperation } from "./legacy-import-run.routes.js";
 import { LegacyImportService } from "./legacy-import.service.js";
+import { canCompleteLegacyCriteria } from "./legacy-import-yard-completion-prisma.js";
 import { LegacyImportError, type LegacyImportRepository } from "./legacy-import.types.js";
 import { projectLegacyImportYardInput } from "./legacy-import-yard-input.js";
 import { legacyImportYardRelation } from "./legacy-import-yard-selection.js";
@@ -46,7 +47,7 @@ export function createLegacyImportRunOperation(dependencies?: LegacyImportRunDep
     }
 
     // A carga grava na organização inteira: a recusa vem antes de ler a fonte e é a mesma da trava de área.
-    await requireWholeCompany(actor, dependencies?.resolveReach);
+    const scope = await requireWholeCompany(actor, dependencies?.resolveReach);
 
     if (!dependencies?.approvedSource) throw sourceUnavailable();
 
@@ -67,7 +68,9 @@ export function createLegacyImportRunOperation(dependencies?: LegacyImportRunDep
       const service = new LegacyImportService(runner);
       const batch = await service.run(actor, input, { tables: request.tables });
       const canComplete = batch.rows_held > 0n && actor.permissions.includes("legacy_import:read")
-        && actor.permissions.includes("legacy_import:read_holds") && actor.permissions.includes("legacy_import:hold_resolve");
+        && actor.permissions.includes("legacy_import:read_holds")
+        && (canCompleteLegacyCriteria(actor, scope, "yard")
+          || canCompleteLegacyCriteria(actor, scope, "user"));
       response.json({ data: {
         dryRun: false,
         ...(canComplete && { completionPath: "/legacy-import/holds?completar=" + encodeURIComponent(batch.id) }),
@@ -85,7 +88,7 @@ export function createLegacyImportRunOperation(dependencies?: LegacyImportRunDep
   };
 }
 
-async function requireWholeCompany(actor: AuthenticatedActor, resolveReach: LegacyImportRunDependencies["resolveReach"]): Promise<void> {
+async function requireWholeCompany(actor: AuthenticatedActor, resolveReach: LegacyImportRunDependencies["resolveReach"]) {
   let organizationWide: boolean;
   try {
     // Sob demanda: a leitura do alcance abre repositórios de pessoa, e a carga não os alcança ao importar.
@@ -97,6 +100,7 @@ async function requireWholeCompany(actor: AuthenticatedActor, resolveReach: Lega
   if (!organizationWide) {
     throw new CoreSaasError(403, "FORBIDDEN", "area_needs_whole_company", "Esta área ainda não separa por pátio. Só quem vê a empresa inteira entra.");
   }
+  return { organizationWide };
 }
 
 export async function readApprovedInput(

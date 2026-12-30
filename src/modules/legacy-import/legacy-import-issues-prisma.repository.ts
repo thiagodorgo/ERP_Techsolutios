@@ -22,7 +22,7 @@ import {
 } from "./legacy-import-issues.repository.js";
 import type { LegacyImportApprovedSource } from "./legacy-import-approved-source.port.js";
 import { completeLegacyUserHold, readLegacyUserCompletionFields } from "./legacy-import-user-completion.js";
-import { LegacyImportIssueError } from "./legacy-import-issues.service.js";
+import { legacyIssueKeyRef, LegacyImportIssueError } from "./legacy-import-issues.service.js";
 import { completeLegacyYardInTransaction } from "./legacy-import-yard-completion-prisma.js";
 import { hasValidActivePayoutProfileInTransaction } from "./legacy-import-payout-gate.js";
 import type { LegacyImportIssueDto, LegacyImportIssueCode } from "./legacy-import-issues.types.js";
@@ -36,7 +36,10 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
     private readonly source?: LegacyImportApprovedSource,
     private readonly readCutoverDate?: () => string | undefined,
   ) {
-    if (source) this.completeUser = (actor, issueId, answers) => completeLegacyUserHold(client, source, actor, issueId, answers, readCutoverDate);
+    if (source) {
+      this.completeUser = (actor, issueId, answers, scope) =>
+        completeLegacyUserHold(client, source, actor, issueId, answers, scope.access, readCutoverDate);
+    }
   }
 
   list(tenantId: string, filters: LegacyImportIssueListFilters, scope?: LegacyImportIssueScope) {
@@ -324,7 +327,11 @@ async function readYardCompletionFields(tx: Prisma.TransactionClient, tenantId: 
       patios: [row], validatedBranchByCompany: new Map([[company, original.branch_id]]), criteriaByCompany: new Map(),
     });
     const label = typeof row.pa_descricao === "string" ? row.pa_descricao.trim() : "";
-    completions.set(id, { kind: "yard", label: label || "Pátio sem nome", fields: holds[0]?.fields ?? [] });
+    const yardName = label || "Pátio sem nome";
+    completions.set(id, {
+      kind: "yard", label: yardName, yardName, fields: holds[0]?.fields ?? [],
+      yardRef: legacyIssueKeyRef(original.source_system, "patios", original.source_key),
+    });
   }
   return completions;
 }

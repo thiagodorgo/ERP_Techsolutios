@@ -55,6 +55,7 @@ export interface LegacyImportIssueRepository {
     actor: AuthenticatedActor,
     issueId: string,
     answers: LegacyImportUserCompletionAnswers,
+    scope: LegacyImportIssueScope,
   ): Promise<string | null>;
   completeYard?(
     actor: AuthenticatedActor,

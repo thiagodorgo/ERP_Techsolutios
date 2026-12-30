@@ -33,11 +33,14 @@ type YardCompletionResult =
 export function canCompleteLegacyCriteria(
   actor: AuthenticatedActor,
   scope: Pick<EffectiveUserAccessScope, "organizationWide">,
+  kind: "yard" | "user",
 ) {
   const canRun =
     (actor.roles.includes("platform_admin") && actor.permissions.includes("platform:legacy-import:run")) ||
     (actor.roles.includes("tenant_admin") && actor.permissions.includes("legacy_import:run"));
-  return canRun && actor.permissions.includes("legacy_import:hold_resolve") && scope.organizationWide
+  const creationPermission = kind === "yard" ? "yard:create" : "users.manage";
+  return canRun && actor.permissions.includes("legacy_import:hold_resolve")
+    && actor.permissions.includes(creationPermission) && scope.organizationWide
     && isUuid(actor.tenantId) && isUuid(actor.userId);
 }
 
@@ -53,7 +56,7 @@ export async function completeLegacyYardInTransaction(
   createYardAndMap: CreateYardAndMap,
 ): Promise<YardCompletionResult> {
   const { tenantId, userId } = actor;
-  if (!canCompleteLegacyCriteria(actor, scope)) {
+  if (!canCompleteLegacyCriteria(actor, scope, "yard")) {
     throw new LegacyImportIssueError(403, "legacy_import_yard_complete_forbidden");
   }
   if (!isUuid(issueId)) throw new LegacyImportIssueError(400, "issue_id_invalid");

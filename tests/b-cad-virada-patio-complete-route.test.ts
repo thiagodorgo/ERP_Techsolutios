@@ -21,6 +21,7 @@ test("T-17/T-20 POST complete: critério, cadastro, repetição e alçada antes 
   const newUserId = randomUUID();
   let userWrites = 0;
   let offeredCompletion: boolean | undefined;
+  let offeredUser: boolean;
   let roles: Role[] = ["tenant_admin"];
   let permissions: Permission[] = ["legacy_import:run", "legacy_import:hold_resolve"];
   let delegated = 0;
@@ -52,6 +53,7 @@ test("T-17/T-20 POST complete: critério, cadastro, repetição e alçada antes 
     async list() { return []; },
     async listWithSummary(_tenantId, _filters, scope) {
       offeredCompletion = scope?.includeCompletion;
+      offeredUser = scope?.userCompletionActor !== undefined;
       return { data: [], summary: { total: 0, byCode: [], unidentifiedVehicles: 0, lastLoad: null } };
     },
     async summary() { return { total: 0, byCode: [], unidentifiedVehicles: 0, lastLoad: null }; },
@@ -81,6 +83,9 @@ test("T-17/T-20 POST complete: critério, cadastro, repetição e alçada antes 
     return { status: response.status, body: await response.json() };
   }
 
+  assert.equal((await complete({ address: "Rua de teste" })).status, 403, "T-17 exige yard:create");
+  assert.equal(delegated, 0);
+  permissions.push("yard:create");
   const missing = await complete({});
   assert.equal(missing.status, 422);
   assert.equal(missing.body.error.field, "address");
@@ -98,8 +103,9 @@ test("T-17/T-20 POST complete: critério, cadastro, repetição e alçada antes 
   roles = ["platform_admin"];
   permissions = ["platform:legacy-import:run", "legacy_import:hold_resolve"];
   assert.equal((await complete({ address: "Rua de teste" }, "platform")).status, 403);
-  assert.equal(resolved, 3);
+  assert.equal(resolved, 4);
   assert.equal(delegated, 3);
+  permissions.push("yard:create");
   assert.deepEqual(await complete({ address: "Rua de teste" }), completed);
   assert.equal(writes, 1);
 
@@ -107,6 +113,9 @@ test("T-17/T-20 POST complete: critério, cadastro, repetição e alçada antes 
   permissions = ["legacy_import:run", "legacy_import:hold_resolve"];
   assert.equal((await complete({ email: "malformado" }, tenantId, "user")).status, 400);
   assert.equal(userWrites, 0);
+  assert.equal((await complete({ email: "corrigido@example.invalid" }, tenantId, "user")).status, 403, "T-20 exige users.manage");
+  assert.equal(userWrites, 0);
+  permissions.push("users.manage");
   assert.deepEqual(await complete({ email: "corrigido@example.invalid" }, tenantId, "user"), {
     status: 200, body: { data: { userId: newUserId } },
   });
@@ -118,6 +127,13 @@ test("T-17/T-20 POST complete: critério, cadastro, repetição e alçada antes 
   };
   await service.listWithSummary(reader, {});
   assert.equal(offeredCompletion, undefined, "T-17-permissão: a lista omite completação sem hold_resolve");
-  await service.listWithSummary({ ...reader, permissions: [...reader.permissions, "legacy_import:hold_resolve"] }, {});
+  const resolver = [...reader.permissions, "legacy_import:hold_resolve"] as const;
+  await service.listWithSummary({ ...reader, permissions: resolver }, {});
+  assert.equal(offeredCompletion, undefined, "Sem yard:create a lista omite a completação de pátio");
+  await service.listWithSummary({ ...reader, permissions: [...resolver, "yard:create"] }, {});
   assert.equal(offeredCompletion, true, "T-17-permissão: a lista oferece completação com o predicado da rota");
+  assert.equal(offeredUser, false);
+  await service.listWithSummary({ ...reader, permissions: [...resolver, "users.manage"] }, {});
+  assert.equal(offeredCompletion, undefined);
+  assert.equal(offeredUser, true);
 });

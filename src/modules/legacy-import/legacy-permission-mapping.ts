@@ -135,7 +135,7 @@ type LegacyProfileMapEntry = {
 export type LegacyProfileMap = {
   readonly version: string;
   readonly approvedByRole: "group_admin";
-  readonly entries: Readonly<Pick<ReadonlyMap<string, LegacyProfileMapEntry>, "get" | "size">>;
+  readonly entries: Readonly<Pick<ReadonlyMap<string, LegacyProfileMapEntry>, "get" | "size" | "values">>;
 };
 
 const VALIDATED_MAPS = new WeakSet<LegacyProfileMap>();
@@ -184,8 +184,7 @@ export function resolveLegacyPermissionMapping(
   const entry = map.entries.get(`${userKind}:${legacyProfileKey}`);
   if (!entry) return unresolved("legacy_profile_unmapped", map.version);
 
-  const roles = new Set(entry.categories.map((code) => LEGACY_PROFILE_CATEGORY_ROLES[code]));
-  const roleKeys = LEGACY_ACCESS_ROLE_KEYS.filter((role) => roles.has(role));
+  const { roleKeys, permissionKeys } = profileAccess(entry);
   const withheldCapabilities = ["F10", "F11"].filter((letter) =>
     entry.undetermined.includes(letter) || (letter === "F11" && entry.capabilities.includes(letter)),
   );
@@ -194,12 +193,27 @@ export function resolveLegacyPermissionMapping(
     resolved: roleKeys.length > 0,
     issue: roleKeys.length > 0 ? null : "authority_portal_only",
     roleKeys,
-    permissionKeys: roleKeys.length > 0 && entry.categories.includes("PAGAR")
-      ? [...LEGACY_PROFILE_CATEGORY_PERMISSIONS.PAGAR] : [],
+    permissionKeys,
     withheldCapabilities,
     portalSuggested: entry.categories.includes("AUT"),
   });
 }
+
+function profileAccess(entry: LegacyProfileMapEntry) {
+  const roles = new Set(entry.categories.map((code) => LEGACY_PROFILE_CATEGORY_ROLES[code]));
+  const roleKeys = LEGACY_ACCESS_ROLE_KEYS.filter((role) => roles.has(role));
+  const permissionKeys = roleKeys.length > 0 && entry.categories.includes("PAGAR")
+    ? [...LEGACY_PROFILE_CATEGORY_PERMISSIONS.PAGAR] : [];
+  return { roleKeys, permissionKeys };
+}
+
+export function approvedCompanyProfiles(map: LegacyProfileMap | undefined) {
+  if (!map || !VALIDATED_MAPS.has(map)) return [];
+  return [...map.entries.values()]
+    .filter((entry) => entry.userKind === "company")
+    .map((entry) => ({ legacyProfileKey: entry.legacyProfileKey, ...profileAccess(entry) }));
+}
+
 const PRINCIPAL_ROLES = new Set<LegacyAccessRole>(
   LEGACY_FIXED_ACCESS_PROFILES.filter((profile) => profile.kind === "principal").map((profile) => profile.key),
 );
@@ -313,7 +327,11 @@ export function parseLegacyProfileMap(input: LegacyProfileMapInput): LegacyProfi
   const map = Object.freeze({
     version,
     approvedByRole: input.approvedByRole,
-    entries: Object.freeze({ get: (key: string) => entries.get(key), size: entries.size }),
+    entries: Object.freeze({
+      get: (key: string) => entries.get(key),
+      size: entries.size,
+      values: () => entries.values(),
+    }),
   });
   VALIDATED_MAPS.add(map);
   return map;

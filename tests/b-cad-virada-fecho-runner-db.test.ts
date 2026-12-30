@@ -211,7 +211,7 @@ test("T-19-db · CA-F10-5: prévia conserva as tabelas e divergência por tipo d
     async readSnapshot() { return approved; },
   });
   const operator = { tenantId: tenant.id, userId: actor.id, explicitPermissions: true, roles: ["tenant_admin"], permissions: [
-    "legacy_import:read", "legacy_import:read_holds", "legacy_import:run", "legacy_import:hold_resolve",
+    "legacy_import:read", "legacy_import:read_holds", "legacy_import:run", "legacy_import:hold_resolve", "users.manage",
   ] } as const;
   const issues = new LegacyImportIssuesService(completion, {
     listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
@@ -221,17 +221,23 @@ test("T-19-db · CA-F10-5: prévia conserva as tabelas e divergência por tipo d
   const denied = await issues.listWithSummary({ ...operator, permissions: ["legacy_import:read", "legacy_import:read_holds"] }, { batchId: failed.id });
   assert.equal(denied.data.find(({ id }) => id === waiting.id)?.completion, undefined);
 
+  assert.equal(offered.data.find(({ id }) => id === waiting.id)?.completion?.yardName, "Pátio A");
+  const withoutManage = { ...operator, permissions: ["legacy_import:read", "legacy_import:read_holds",
+    "legacy_import:run", "legacy_import:hold_resolve"] as const };
+  const restricted = await issues.listWithSummary(withoutManage, { batchId: failed.id });
+  assert.equal(restricted.data.find(({ id }) => id === waiting.id)?.completion, undefined);
+  await assert.rejects(issues.completeUser(withoutManage, waiting.id, { email: "recuperado@example.invalid" }), { statusCode: 403 });
   const beforeCompletion = await readControl();
-  await assert.rejects(completion.completeUser!(operator, waiting.id, { email: actor.email }), {
+  await assert.rejects(issues.completeUser(operator, waiting.id, { email: actor.email }), {
     reason: "email_conflicts_with_current_user",
   });
   assert.deepEqual(await readDomain(), afterFailure);
   assert.deepEqual(await readControl(), beforeCompletion);
 
   // A conta corrigida continua exigindo atividade recente para entrar.
-  const corrected = await completion.completeUser!(operator, waiting.id, { email: "recuperado@example.invalid" });
+  const corrected = await issues.completeUser(operator, waiting.id, { email: "recuperado@example.invalid" });
   assert.ok(corrected);
-  assert.equal(await completion.completeUser!(operator, waiting.id, { email: "recuperado@example.invalid" }), corrected);
+  assert.deepEqual(await issues.completeUser(operator, waiting.id, { email: "recuperado@example.invalid" }), corrected);
   const afterCompletion = await readDomain();
   assert.equal(afterCompletion.users.length, afterFailure.users.length + 1);
   assert.deepEqual(afterCompletion.archive, afterFailure.archive);

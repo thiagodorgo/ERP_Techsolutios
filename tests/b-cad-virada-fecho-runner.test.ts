@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { LegacyImportBatch, PrismaClient } from "@prisma/client";
+import type { LegacyImportBatch, LegacyImportIssue, Prisma, PrismaClient } from "@prisma/client";
+import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
+import { completeLegacyUserHold, readLegacyUserCompletionFields } from "../src/modules/legacy-import/legacy-import-user-completion.js";
+import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import type { LegacyImportRepository } from "../src/modules/legacy-import/legacy-import.types.js";
@@ -47,6 +50,78 @@ const input: RunLegacyImportInput = {
     yardLegacyIdsBySector: new Map(), chosenYardLegacyIdsByUser: new Map(),
   },
 };
+
+function completionFixture() {
+  const actor: AuthenticatedActor = {
+    tenantId, userId: branchId, roles: ["tenant_admin"], explicitPermissions: true,
+    permissions: ["legacy_import:run", "legacy_import:hold_resolve", "users.manage"],
+  };
+  const approved = {
+    ...input, reference: "fixture", sourceOrganizationMap: input.sourceOrganizationMap!,
+    sourceOrganizationMapVersion: input.sourceOrganizationMapVersion!,
+    tables: tables.map((table) => table.name === "usuarios"
+      ? { ...table, rows: table.rows.map((row) => ({ ...row, us_nivel: null })) } : table),
+    userProjection: {
+      ...input.userProjection!,
+      profileMap: syntheticLegacyProfileMap([
+        { legacyProfileKey: "P1", categories: "CONS" },
+        { legacyProfileKey: "P2", categories: "OPER" },
+        { legacyProfileKey: "P3", categories: "CONS+PAGAR" },
+        { legacyProfileKey: "P4", userKind: "authority", categories: "CONS" },
+      ]),
+    },
+  };
+  const source = { async findApproval() { return approved; }, async readSnapshot() { return approved; } };
+  const issue = {
+    id: yardId, source_table: "usuarios", state: "open", severity: "review", reason: "permission_mapping_unresolved",
+    issue_code: "hold_missing_criteria", import_batch_id: batchId, source_key_ref: legacyIssueKeyRef(input.sourceSystem, "usuarios", "41"),
+  } as LegacyImportIssue;
+  const writes: string[] = [];
+  const tx = {
+    async $executeRaw() {},
+    async $queryRaw(query: TemplateStringsArray) {
+      return query.join("").includes("legacy_import_issues") ? [issue] : [{ source_system: input.sourceSystem, source_key: "41" }];
+    },
+    legacyImportBatch: { async findUnique() { return {
+      id: batchId, target_yard_legacy_id: "7", dry_run: false, source_snapshot: input.sourceSnapshot,
+      extractor_version: "1", transformer_version: "1", dictionary_version: "1", scope: input.scope,
+      source_organization_map_version: input.sourceOrganizationMapVersion,
+    }; } },
+    legacyRecordMap: { async findMany() { return [{ target_model: "Yard", target_id: yardId }]; } },
+    legacyUserReconciliation: { async findFirst() { return null; } },
+    user: { async findMany() { return []; } },
+    auditLog: { async create() { writes.push("audit"); } },
+  };
+  const client = { $transaction: (work: (transaction: typeof tx) => Promise<unknown>) => work(tx) } as unknown as PrismaClient;
+  return { actor, source, issue, tx: tx as unknown as Prisma.TransactionClient, client, writes };
+}
+
+test("CA-F10-4: oferece perfis aprovados sem uso por outra ficha e filtra concessões", async () => {
+  const { actor, source, issue, tx } = completionFixture();
+  const fields = await readLegacyUserCompletionFields(tx, source, actor, [issue]);
+  const offer = fields.get(issue.id);
+  assert.deepEqual(offer?.profileOptions?.map(({ id }) => id), ["P1", "P2"]);
+  assert.deepEqual(offer?.fields, ["legacyProfileKey"]);
+  assert.equal(offer?.yardName, "Pátio sintético");
+  assert.equal(offer?.yardRef, legacyIssueKeyRef(input.sourceSystem, "patios", "007"));
+
+  const allowed = await readLegacyUserCompletionFields(tx, source, {
+    ...actor, permissions: [...actor.permissions, "financial_payables:read", "financial_payables:create",
+      "financial_payables:update", "suppliers:read", "suppliers:create", "suppliers:update"],
+  }, [issue]);
+  assert.deepEqual(allowed.get(issue.id)?.profileOptions?.map(({ id }) => id), ["P1", "P2", "P3"]);
+});
+
+test("CA-F10-4: concessão fora da alçada é recusada antes de criar ou auditar", async () => {
+  const { actor, source, issue, client, writes } = completionFixture();
+  const scope = {
+    organizationWide: true, yardIds: new Set<string>(), branchIds: new Set<string>(),
+    teamIds: new Set<string>(), authorityIds: new Set<string>(),
+  };
+  await assert.rejects(completeLegacyUserHold(client, source, actor, issue.id, { legacyProfileKey: "P3" }, scope),
+    { statusCode: 403, reason: "legacy_import_user_profile_forbidden" });
+  assert.deepEqual(writes, []);
+});
 
 function harness(swapped = false) {
   const writes: string[] = [];

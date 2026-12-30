@@ -35,7 +35,7 @@ test("T-17/T-20 DB: POST complete grava cadastro, mapa e decisão juntos e prese
   const where = { tenant_id };
 
   const runKey = await ensurePermission(db, "legacy_import:run");
-  const granted = await Promise.all(["legacy_import:hold_resolve", "legacy_import:read", "legacy_import:read_holds"]
+  const granted = await Promise.all(["legacy_import:hold_resolve", "legacy_import:read", "legacy_import:read_holds", "yard:create"]
     .map((key) => ensurePermission(db, key)));
 
   const fixture = await inTenant(async (tx) => {

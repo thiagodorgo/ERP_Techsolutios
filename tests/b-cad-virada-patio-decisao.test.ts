@@ -12,7 +12,7 @@ const actor: AuthenticatedActor = {
   tenantId: randomUUID(),
   userId: randomUUID(),
   roles: ["tenant_admin"],
-  permissions: ["legacy_import:run", "legacy_import:hold_resolve"],
+  permissions: ["legacy_import:run", "legacy_import:hold_resolve", "yard:create"],
   explicitPermissions: false,
 };
 const scope = { organizationWide: true };
@@ -119,11 +119,12 @@ test("T-17: mapa órfão, ambíguo ou ausente após a criação não fecha a esp
 
 test("CA-F10-6: complete exige o par de execução do papel, hold_resolve e seleção da organização", async () => {
   const platform: AuthenticatedActor = {
-    ...actor, roles: ["platform_admin"], permissions: ["platform:legacy-import:run", "legacy_import:hold_resolve"],
+    ...actor, roles: ["platform_admin"], permissions: ["platform:legacy-import:run", "legacy_import:hold_resolve", "yard:create"],
   };
   const denied: Array<{ actor: AuthenticatedActor; scope: typeof scope }> = [
-    { actor: { ...actor, permissions: ["legacy_import:run"] }, scope },
-    { actor: { ...actor, permissions: ["legacy_import:hold_resolve"] }, scope },
+    { actor: { ...actor, permissions: ["legacy_import:run", "legacy_import:hold_resolve"] }, scope },
+    { actor: { ...actor, permissions: ["legacy_import:run", "yard:create"] }, scope },
+    { actor: { ...actor, permissions: ["legacy_import:hold_resolve", "yard:create"] }, scope },
     { actor: { ...actor, roles: ["finance"] }, scope },
     { actor: { ...platform, permissions: actor.permissions }, scope },
     { actor: { ...platform, tenantId: "platform" }, scope },

@@ -2,7 +2,12 @@ import type { LegacyImportBatch, LegacyImportIssue, Prisma, PrismaClient } from 
 
 import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
-import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import { canGrantUserAccessScopes, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { assertAssignableRole, isValidPermission, RoleNotAssignableError } from "../core-saas/permissions/catalog.js";
+import { assertTenantMayGrant } from "../core-saas/permissions/fleet-grant-authority.js";
+import { assertRoleAssignmentWithinHierarchy, assertTenantAdminAssignmentAllowed } from "../core-saas/services/tenant-admin-guard.js";
+import { CoreSaasError, type AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import { canCompleteLegacyCriteria } from "./legacy-import-yard-completion-prisma.js";
 import { prepareLegacyUserSelection, projectLegacyUserDecisions, type RunLegacyImportInput } from "./import-batch.runner.js";
 import { legacyImportBatchIdentityMismatch } from "./legacy-import-approved-source.js";
 import type { LegacyImportApprovedSource } from "./legacy-import-approved-source.port.js";
@@ -14,7 +19,28 @@ import { readApprovedInput } from "./legacy-import-run.runtime.js";
 import { positiveLegacyId } from "./legacy-import-yard-selection.js";
 import { completeCutoverUserInTransaction } from "./legacy-user-reconciliation-prisma.repository.js";
 import { isLegacyUserAuthorityReviewReason, normalizeLegacyUserEmail, type LegacyUserRow } from "./legacy-user-reconciliation.js";
-import { resolveLegacyPermissionMapping } from "./legacy-permission-mapping.js";
+import { approvedCompanyProfiles, resolveLegacyPermissionMapping, type LegacyPermissionMapping } from "./legacy-permission-mapping.js";
+
+function mayGrantProfile(actor: AuthenticatedActor, mapping: Pick<LegacyPermissionMapping, "roleKeys" | "permissionKeys">) {
+  const { roleKeys, permissionKeys } = mapping;
+  if (!roleKeys.length) return false;
+  const assignment = { actorRoles: actor.roles, currentRoles: [], nextRoles: roleKeys };
+  try {
+    roleKeys.forEach(assertAssignableRole);
+    assertTenantAdminAssignmentAllowed(assignment);
+    assertRoleAssignmentWithinHierarchy(assignment);
+    // A rota de concessão avulsa exige administrador da organização.
+    if (permissionKeys.length && !actor.roles.includes("tenant_admin")) return false;
+    for (const key of permissionKeys) {
+      if (!isValidPermission(key) || !actor.permissions.includes(key)) return false;
+      assertTenantMayGrant(key, "allow");
+    }
+    return true;
+  } catch (error) {
+    if (error instanceof RoleNotAssignableError || (error instanceof CoreSaasError && error.statusCode === 403)) return false;
+    throw error;
+  }
+}
 
 export function completeLegacyUserHold(
   client: PrismaClient,
@@ -22,8 +48,12 @@ export function completeLegacyUserHold(
   actor: AuthenticatedActor,
   issueId: string,
   answers: LegacyImportUserCompletionAnswers,
+  scope: EffectiveUserAccessScope,
   readCutoverDate?: () => string | undefined,
 ) {
+  if (!canCompleteLegacyCriteria(actor, scope, "user")) {
+    throw new LegacyImportIssueError(403, "legacy_import_user_complete_forbidden");
+  }
   const { tenantId, userId } = actor;
   return withTenantRls(client, tenantId, async (tx) => {
     await acquireScopedTransactionLock(tx, 'legacy_user_review:' + tenantId, "exclusive");
@@ -81,6 +111,16 @@ export function completeLegacyUserHold(
     const current = decisions.find(({ decision }) => decision.sourceKey === origin.source_key);
     if (!current) throw new LegacyImportIssueError(422, "operational_scope_unresolved");
 
+    const { decision } = current;
+    if (decision.mappedRoleKeys.length && !mayGrantProfile(actor, {
+      roleKeys: decision.mappedRoleKeys, permissionKeys: decision.mappedPermissionKeys,
+    })) {
+      throw new LegacyImportIssueError(403, "legacy_import_user_profile_forbidden");
+    }
+    if (!canGrantUserAccessScopes(scope, current.yardIds.map((resourceId) => ({ scopeType: "YARD", resourceId })))) {
+      throw new LegacyImportIssueError(403, "scope_not_grantable");
+    }
+
     const id = await completeCutoverUserInTransaction(tx, tenantId, {
       importBatchId: hold.import_batch_id, actorUserId: userId,
       businessTimeZone: corrected.userProjection!.businessTimeZone,
@@ -137,13 +177,14 @@ export async function readLegacyUserCompletionFields(
       const email = normalizeLegacyUserEmail(us_email);
       if (email) emailCounts.set(email, (emailCounts.get(email) ?? 0) + 1);
     }
-    const profileOptions = new Map<string, { id: string; name: string }>();
-    for (const row of selection.rows) {
-      const map = resolveLegacyPermissionMapping(row, input.userProjection!.profileMap);
-      if (map.userKind === "company" && map.resolved && map.legacyProfileKey) {
-        profileOptions.set(map.legacyProfileKey, { id: map.legacyProfileKey, name: "Perfil " + map.legacyProfileKey });
-      }
-    }
+    const profileMap = input.userProjection!.profileMap;
+    const profileOptions = approvedCompanyProfiles(profileMap)
+      .filter((profile) => mayGrantProfile(actor, profile))
+      .map(({ legacyProfileKey }) => ({ id: legacyProfileKey, name: "Perfil " + legacyProfileKey }));
+    const target = input.targetYardLegacyId!;
+    const yard = input.tables.find(({ name }) => name === "patios")?.rows.find(({ pa_id }) => positiveLegacyId(pa_id) === target);
+    const yardName = typeof yard?.pa_descricao === "string" ? yard.pa_descricao.trim() : "";
+    const yardRef = legacyIssueKeyRef(input.sourceSystem, "patios", selection.projectableYards.get(target) ?? target);
     let approvedYardOptions: Awaited<ReturnType<typeof readMaterializedYardOptions>> | undefined;
     for (const { decision, availableYardIds } of decisions) {
       const ref = legacyIssueKeyRef(input.sourceSystem, "usuarios", decision.sourceKey);
@@ -155,9 +196,11 @@ export async function readLegacyUserCompletionFields(
       const fields: string[] = [];
       if (!decision.name) fields.push("name");
       if (!email || emailsInUse.has(email) || (emailCounts.get(email) ?? 0) > 1) fields.push("email");
-      const missingProfile = !resolveLegacyPermissionMapping(row, input.userProjection!.profileMap).resolved;
+      const mapping = resolveLegacyPermissionMapping(row, profileMap);
+      if (mapping.resolved && !mayGrantProfile(actor, mapping)) continue;
+      const missingProfile = !mapping.resolved;
       if (missingProfile) {
-        if (profileOptions.size === 0) continue;
+        if (!profileOptions.length) continue;
         fields.push("legacyProfileKey");
       }
       let yardOptions: readonly { id: string; name: string }[] | undefined;
@@ -172,8 +215,9 @@ export async function readLegacyUserCompletionFields(
       }
       completions.set(issue.id, {
         kind: "user", label: decision.name ?? "Usuário sem nome", fields,
+        yardRef, yardName: yardName || "Pátio sem nome",
         ...(yardOptions && { yardOptions }),
-        ...(missingProfile && { profileOptions: [...profileOptions.values()] }),
+        ...(missingProfile && { profileOptions }),
       });
     }
   }
