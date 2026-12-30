@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "gfimnfseb-2812-t13",
+  "reason": "Uma leitura interna ao cofre privado de NFS-e, autorizada pelo orquestrador em 30/12 às 17:46 por delegação do dono.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/providers/private/private-nfse.vault.ts\t-.readPrivateNfseCredential\ttx.providerConnectionCredential\tproviderConnectionCredential.findFirst\tprovider_connection_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "Filtra organização, conexão, tipo e revogação; exige conexão da mesma organização, provedor e ambiente, de tipo invoice. Select apenas id e material cifrado. Ponte desligada por padrão."
+    }
+  ]
+}

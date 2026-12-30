@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "zz-trem-ag-3012-t13",
+  "reason": "Acessos autorizados do trem AG de 30/12: retirada do gasto do relatório devolvido, que desfaz na Frota o que ele criou.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/expense-management/expense-fleet-undo.ts\t-.undoExpenseFleetEffectInTx\ttx\tRAW-SQL($queryRaw)\tdamages\tPARAMETRO(tx)\t×1",
+      "reason": "Trava a linha criada pelo gasto, por organização e id, na transação da retirada."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/expense-management/expense-fleet-undo.ts\t-.undoExpenseFleetEffectInTx\ttx\tRAW-SQL($queryRaw)\tmaintenance_orders\tPARAMETRO(tx)\t×1",
+      "reason": "Trava a linha criada pelo gasto, por organização e id, na transação da retirada."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/expense-management/expense-fleet-undo.ts\t-.undoExpenseFleetEffectInTx\ttx.maintenanceOrder\tmaintenanceOrder.count\tmaintenance_orders\tPARAMETRO(tx)\t×1",
+      "reason": "Conta as ordens ativas do dano, por organização e dano, para recusar a retirada quando a Frota já avançou."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/expense-management/withdrawn-expense-effect.ts\t-.-\tclient\tRAW-SQL($queryRaw)\tdamages\tPARAMETRO(client)\t×1",
+      "reason": "Trava a linha do registro da Frota, por organização e id, antes de conferir se o gasto que o criou foi retirado."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/expense-management/withdrawn-expense-effect.ts\t-.-\tclient\tRAW-SQL($queryRaw)\tfuel_logs\tPARAMETRO(client)\t×1",
+      "reason": "Trava a linha do registro da Frota, por organização e id, antes de conferir se o gasto que o criou foi retirado."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/expense-management/withdrawn-expense-effect.ts\t-.-\tclient\tRAW-SQL($queryRaw)\tmaintenance_orders\tPARAMETRO(client)\t×1",
+      "reason": "Trava a linha do registro da Frota, por organização e id, antes de conferir se o gasto que o criou foi retirado."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/expense-management/withdrawn-expense-effect.ts\t-.assertExpenseNotWithdrawn\tclient.expenseItem\texpenseItem.findFirst\texpense_items\tPARAMETRO(client)\t×1",
+      "reason": "Procura o gasto retirado que originou o registro, por organização e id do registro; lê só o id, na transação de quem reativa."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/expense-management/expense-fleet-undo.ts\tnew PrismaDamageRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Repositório da Frota aberto sobre a transação da retirada do gasto; todo acesso leva organização e id."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/expense-management/expense-fleet-undo.ts\tnew PrismaFuelLogRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Repositório da Frota aberto sobre a transação da retirada do gasto; todo acesso leva organização e id."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/expense-management/expense-fleet-undo.ts\tnew PrismaMaintenanceOrderItemRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Repositório da Frota aberto sobre a transação da retirada do gasto; todo acesso leva organização e id."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/expense-management/expense-fleet-undo.ts\tnew PrismaMaintenanceOrderRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Repositório da Frota aberto sobre a transação da retirada do gasto; todo acesso leva organização e id."
+    }
+  ]
+}

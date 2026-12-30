@@ -3898,3 +3898,34 @@ Na importação interrompida, HTTP 500 com `data.status=INTERRUPTED` e recibo í
 
 ### Histórico nominal de Serviços no faturamento
 A visão por serviço inclui itens pré-virada somente com vínculo nominal único ao catálogo da organização, seleção comprovada, quantidade e valor congelados consistentes e data de pagamento válida anterior à virada. A lista, os totais anteriores à paginação, a série e a exportação usam a mesma leitura. Origem ambígua, incompleta ou promovida sem prova de parcela financeira distinta permanece fora da soma e aparece na contagem de conferência do recorte. Essa contagem também inclui origens sem UUID atribuível, sem imputá-las ao serviço escolhido. Outro UUID comprovado fica fora do recorte escolhido. Não se cria estorno histórico; estornos continuam vindos do livro vivo.
+
+## NFS-e — seleção fiscal de provedor privado
+
+O cadastro versionado do emitente fiscal aceita `providerCode` (`NATIONAL`, `FOCUSNFE`,
+`NFEIO`, `PLUGNOTAS`), `providerEnvironment` (`sandbox`, `production`),
+`providerEmitterId`, `providerContractVersion`, `providerRoute` (`municipal`, `national`)
+e `providerFiscalProfile`. Os nomes com sublinhado também são aceitos na entrada.
+Na ausência de seleção, o padrão é `NATIONAL`, contrato `1.02`, em `sandbox`.
+As versões privadas reconhecidas são `focus-v2`, `nfeio-v1` e `2.4.2`, respectivamente.
+A NFE.io exige o identificador não secreto da empresa no provedor.
+
+A configuração nasce `DRAFT`. Trocar provedor, ambiente ou perfil fiscal exige uma nova
+versão; documentos anteriores conservam a versão e o provedor da reserva. O perfil
+aceita somente códigos fiscais e inscrição municipal, incluindo os códigos de ISS e
+IBS/CBS aprovados pelo contador. Credenciais continuam sendo referências ao cofre e
+não aparecem no DTO. O controle de acesso é o já existente de configuração fiscal;
+nenhuma permissão ou concessão nova é criada.
+
+O canal privado nasce desligado. Canal desligado, versão incompleta ou falta de evidência
+de credencial disponível recusam antes da reserva de número. Um timeout não autoriza
+reenviar: o worker consulta a referência original. Aceite assíncrono de cancelamento
+mantém a nota em `CANCELLING`; somente a consulta posterior confirma `CANCELLED`.
+O aviso de retorno autenticado provoca consulta ao provedor e não aplica o estado
+informado no corpo. Valores são obtidos do snapshot fiscal em centavos e convertidos
+apenas na borda da API do fornecedor.
+
+Respostas 429 do provedor conservam a mesma reserva e respeitam o prazo de `Retry-After`.
+Se o limite veio do envio, o documento aguarda na fila; se veio de consulta após envio
+ambíguo, continua indeterminado até a consulta seguinte, sem autorizar reenvio.
+O código nacional de tributação acompanha a classificação congelada do serviço e
+não é substituído por um padrão do emitente.

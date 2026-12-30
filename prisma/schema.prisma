@@ -3968,6 +3968,12 @@ model FiscalTaxRule {
 // B-LEG-M07-01 — identidade do emissor versionada e desligada por padrão. A referência do
 // cofre é opaca e nunca integra DTO público nem metadado de auditoria.
 model TenantFiscalSetting {
+  provider_code             String                @default("NATIONAL")
+  provider_environment      String                @default("sandbox")
+  provider_emitter_id        String?
+  provider_contract_version String                @default("1.02")
+  provider_route            String                @default("national")
+  provider_fiscal_profile   Json?
   id                       String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                String                @db.Uuid
   economic_group_id        String?               @db.Uuid
