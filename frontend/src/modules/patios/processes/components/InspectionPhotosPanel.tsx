@@ -823,10 +823,20 @@ export function PhotoGallery({ photos, index, context, onIndex, onClose }: { rea
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "ArrowLeft") onIndex((index - 1 + photos.length) % photos.length);
       if (event.key === "ArrowRight") onIndex((index + 1) % photos.length);
-      if (event.key === "Escape") onClose();
+    };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      // A galeria trata a tecla antes que ela chegue à linha expandida do dossiê.
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onEscape, true);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onEscape, true);
+    };
   }, [index, onClose, onIndex, photos.length]);
   useEffect(() => {
     thumbsRef.current?.children?.[index]?.scrollIntoView?.({ block: "nearest", inline: "nearest" });

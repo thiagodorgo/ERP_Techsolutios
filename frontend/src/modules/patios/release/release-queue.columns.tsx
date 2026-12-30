@@ -44,7 +44,7 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
       key: "seal",
       width: "8%",
       header: "Lacre",
-      render: (process) => process.sealNumber ? <span className="pat-mono">{process.sealNumber}</span> : <span style={mutedStyle}>Sem lacre</span>,
+      render: (process) => process.sealNumber || <span style={mutedStyle}>Sem lacre</span>,
     },
     {
       key: "brand",
