@@ -5,7 +5,7 @@ import { BUSINESS_TIMEZONE } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { assertPeriodOpenSharedInTx } from "../financial-titles/financial-title-prisma.repository.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
-import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { accountReachFromYards, NO_FINANCIAL_REACH, UUID_RE } from "./financial-yard-scope.js";
 import { FINANCIAL_ENTRY_PAYMENT_METHODS } from "./financial-entry.types.js";
 import type {
@@ -34,6 +34,7 @@ import {
   undoReasonRequiredError,
   accountNotFoundError,
   type AccountReader,
+  type FinancialAccountReadSnapshot,
   type FinancialAccountRef,
   type FinancialEntryAggregateReader,
   type FinancialEntryReplayReader,
@@ -532,8 +533,7 @@ export class PrismaFinancialStatementReader implements FinancialStatementReader 
   }
 }
 
-// RLS wrapper do extrato. E-4 — `withTenantRls` NÃO aceita isolationLevel (rls.ts), então abre a transação
-// RepeatableRead aqui, fixa a RLS e delega ao leitor base (mesmo padrão de impound-prisma.repository.ts).
+// A mesma fotografia contém a conta, o alcance e os lançamentos usados pelo extrato e pelo saldo.
 export class RlsPrismaFinancialStatementReader implements FinancialStatementReader {
   constructor(private readonly prismaClient: PrismaClient) {}
 
@@ -549,6 +549,28 @@ export class RlsPrismaFinancialStatementReader implements FinancialStatementRead
       },
       { isolationLevel: "RepeatableRead" },
     );
+  }
+
+  withAccountSnapshot<T>(
+    actor: { readonly tenantId: string; readonly userId: string },
+    accountId: string,
+    read: (snapshot: FinancialAccountReadSnapshot) => Promise<T>,
+  ): Promise<T> {
+    return withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
+      const account = await new PrismaAccountReader(tx).findAccount(actor.tenantId, accountId);
+      if (!account) throw accountNotFoundError();
+      const scope = await readFinancialScopeInTx(tx, actor);
+      const reach = await readAccountReachInTx(tx, actor, scope);
+      if (!reach.organizationWide && !reach.reachable.has(account.id)) throw accountNotFoundError();
+      const reader = new PrismaFinancialStatementReader(tx);
+      return read({
+        account,
+        consolidated: reach.organizationWide || reach.consolidated.has(account.id),
+        visibleYardIds: [...scope.yardIds],
+        readStatement: (input, openingBalanceCents) => reader.listStatement(input, openingBalanceCents),
+        sumEntries: () => new PrismaFinancialEntryRepository(tx).sumByAccount(actor.tenantId, accountId),
+      });
+    }, { isolationLevel: "RepeatableRead" });
   }
 }
 
@@ -677,11 +699,19 @@ export class RlsPrismaFinancialYardAccess implements FinancialYardAccess {
   }
 }
 
+export async function readFinancialScopeInTx(
+  tx: Prisma.TransactionClient,
+  actor: { readonly tenantId: string; readonly userId: string },
+): Promise<EffectiveUserAccessScope> {
+  return UUID_RE.test(actor.userId) ? readEffectiveReachInTx(tx, actor) : NO_FINANCIAL_REACH;
+}
+
 export async function readAccountReachInTx(
   tx: Prisma.TransactionClient,
   actor: { readonly tenantId: string; readonly userId: string },
+  snapshotScope?: EffectiveUserAccessScope,
 ): Promise<AccountReach> {
-  const scope = UUID_RE.test(actor.userId) ? await readEffectiveReachInTx(tx, actor) : NO_FINANCIAL_REACH;
+  const scope = snapshotScope ?? await readFinancialScopeInTx(tx, actor);
   if (scope.organizationWide) {
     const ids = await tx.financialAccount.findMany({ where: { tenant_id: actor.tenantId }, select: { id: true } });
     // Organização inteira: todas as contas são alcançáveis e vistas por inteiro (saldo de abertura sempre sai).

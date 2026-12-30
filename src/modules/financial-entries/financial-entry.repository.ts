@@ -79,7 +79,20 @@ export interface FinancialEntryReplayReader {
 // quando a página vem vazia). Implementado pelo InMemory e pelo Rls Prisma.
 export interface FinancialStatementReader {
   listStatement(input: FinancialStatementInput, openingBalanceCents: number): Promise<FinancialStatementPage>;
+  withAccountSnapshot?<T>(
+    actor: { readonly tenantId: string; readonly userId: string },
+    accountId: string,
+    read: (snapshot: FinancialAccountReadSnapshot) => Promise<T>,
+  ): Promise<T>;
 }
+
+export type FinancialAccountReadSnapshot = {
+  readonly account: FinancialAccountRef;
+  readonly consolidated: boolean;
+  readonly visibleYardIds: readonly string[];
+  readonly readStatement: FinancialStatementReader["listStatement"];
+  readonly sumEntries: () => ReturnType<FinancialEntryRepository["sumByAccount"]>;
+};
 
 // Leitor da Conta financeira (surrogate da FK composta): resolve nome/moeda/atividade/saldo de abertura da
 // conta que recebe/paga. InMemory lê o repositório de Contas (mesmo singleton do Ω4-1); Prisma consulta

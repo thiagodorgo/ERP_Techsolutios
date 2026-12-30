@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
-import { RlsPrismaFinancialStatementReader } from "../src/modules/financial-entries/financial-entry-prisma.repository.js";
+import { RlsPrismaAccountReader, RlsPrismaFinancialEntryRepository, RlsPrismaFinancialStatementReader, RlsPrismaFinancialYardAccess } from "../src/modules/financial-entries/financial-entry-prisma.repository.js";
 
 import {
   createMemoryFinancialAccountService,
@@ -375,4 +375,51 @@ test("07d impressão aceita 2.000 lançamentos e recusa 2.001 sem afetar a consu
   const page = await entries.statement(ctx, account.id, { limit: 1 });
   assert.equal(page.total, 2_001);
   assert.equal(page.items.length, 1);
+});
+
+test("P-1209-CORRIDA-LEITURA: saldo e extrato leem conta, alcance e valores na mesma transação de cada resposta", async () => {
+  const ctx = actor();
+  const accountId = randomUUID();
+  const tx = {
+    async $executeRaw() { return 1; },
+    userAccessScope: {
+      async findMany() {
+        return [{ id: randomUUID(), tenant_id: ctx.tenantId, user_id: ctx.userId, scope_type: "ORGANIZATION" }];
+      },
+    },
+    financialAccount: {
+      async findFirst() {
+        return { id: accountId, name: "Conta da transação", currency: "BRL", is_active: true, opening_balance: 125.75 };
+      },
+      async findMany() { return [{ id: accountId }]; },
+    },
+    financialEntry: {
+      async groupBy() { return [{ direction: "in", _sum: { amount: 5 } }]; },
+    },
+    async $queryRaw(sql: TemplateStringsArray) {
+      const query = sql.join("");
+      if (query.includes("OFFSET")) return [];
+      if (query.includes("COUNT(*)")) return [{ count: 1, inflow: "500", outflow: "0" }];
+      if (query.includes("AS saldo_cents")) return [{ saldo_cents: "500" }];
+      throw new Error("Consulta inesperada no extrato");
+    },
+  };
+  const levels: (string | undefined)[] = [];
+  const prisma = {
+    async $transaction<T>(work: (transaction: typeof tx) => Promise<T>, options?: { isolationLevel: string }) {
+      levels.push(options?.isolationLevel);
+      return work(tx);
+    },
+  } as unknown as PrismaClient;
+  const service = new FinancialEntryService(
+    new RlsPrismaFinancialEntryRepository(prisma), getMemoryFinancialPeriodCloseRepositoryForTests(),
+    new RlsPrismaAccountReader(prisma), async () => createMemoryFinancialTitleService(), undefined, undefined,
+    { statementReader: new RlsPrismaFinancialStatementReader(prisma), yardAccess: new RlsPrismaFinancialYardAccess(prisma) },
+  );
+
+  const balance = await service.balance(ctx, accountId);
+  assert.equal(balance.balance, 130.75);
+  const statement = await service.statement(ctx, accountId, { limit: 1, offset: 1 });
+  assert.equal(statement.accountBalanceCents, 13_075);
+  assert.deepEqual(levels, ["RepeatableRead", "RepeatableRead"]);
 });
