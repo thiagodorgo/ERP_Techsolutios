@@ -19,6 +19,7 @@ test("T-2912-02 HTTP aceita leitura verificada e recusa escrita, inclusive GET d
   for (const [method, path, status] of [
     ["GET", "/roles", 200], ["POST", "/roles", 409], ["GET", "/upload-url", 409], ["PATCH", "/new", 409],
     ["GET", "/legacy-import/batches/batch/rollback/rollback", 200],
+    ["GET", "/legacy-import/rollback/current", 200], ["POST", "/legacy-import/rollback/current", 409],
     ["POST", "/legacy-import/batches/batch/rollback/rollback/execute-before-open", 200],
     ["POST", "/legacy-import/run", 200],
     ["POST", "/legacy-import/run/other", 409],

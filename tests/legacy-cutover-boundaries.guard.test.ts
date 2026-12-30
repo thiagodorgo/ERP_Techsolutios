@@ -33,6 +33,16 @@ test("T-X7-MAPA rejeita a inclusão de rota, job ou envio sem classificação", 
     "Revisar fronteiras: " + changes.slice(0, 3).join("; "));
 });
 
+test("T-X7-MAPA exige motivo por fronteira classificada desde a virada", () => {
+  const reasons: Record<string, string> = JSON.parse(readFileSync("tests/fixtures/legacy-cutover-boundary-reasons.json", "utf8"));
+  const actual = new Set(inspect());
+  assert.ok(Object.keys(reasons).length > 0);
+  for (const [entry, reason] of Object.entries(reasons)) {
+    assert.ok(actual.has(entry), "Motivo sem fronteira: " + entry);
+    assert.ok(reason.trim().length >= 40, "Fronteira sem motivo: " + entry);
+  }
+});
+
 test("T-X7-MAPA exige a trava antes do primeiro efeito das bordas ligadas", () => {
   const order = [
     ["src/app.ts", "app.use(\"/api/v1\", createCutoverHttpGuard());", "app.use(\"/api/v1\", createYardAreaGate());"],
