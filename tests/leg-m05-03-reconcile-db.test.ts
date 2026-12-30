@@ -397,7 +397,7 @@ test("T-29 · sessão e permissões persistidas nas quatro portas de conferênci
     const beforeFailure = await refundSnapshot();
     interruptRefund = true;
     try {
-      assert.equal((await call("finance", refundPath, refundBody)).status, 500, "T-10: falha na segunda parte");
+      assert.equal((await call("finance", refundPath, refundBody)).status, 400, "T-10: a falha inesperada sai opaca (400), sem detalhe do banco");
       assert.equal(injectedFailure, true, "T-10: a redução da retenção executou antes da falha");
       assert.deepEqual(await refundSnapshot(), beforeFailure, "T-10: a transação não deixa nenhuma escrita");
     } finally {

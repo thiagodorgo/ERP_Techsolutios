@@ -47,7 +47,7 @@ async function seedOrganization() {
   const organizationAccountRef = "org-account-fixture";
   const { id: organizationId } = await admin.payoutRecipient.create({ data: {
     tenant_id: tenantId, yard_id: null, kind: "ORGANIZATION", display_name: "Organização", effective_from: start,
-    payment_account_ref: organizationAccountRef, created_by: actorId, updated_by: actorId,
+    status: "ACTIVE", payment_account_ref: organizationAccountRef, account_confirmed_at: start, created_by: actorId, updated_by: actorId,
   } });
   const branchId = await insertFilialSql(admin, tenantId);
   const yard = async (name: string) => (await admin.yard.create({ data: {
@@ -72,9 +72,7 @@ async function seedReleaseRule(org: Organization, yardId: string, eligiblePartne
       partners.push((await tx.payoutRecipient.create({ data: {
         tenant_id: org.tenantId, yard_id: yardId, kind: "YARD", display_name: `Sócio ${index + 1}`, effective_from: start,
         created_by: org.actorId, updated_by: org.actorId,
-        ...(eligiblePartnerIndices.includes(index)
-          ? { status: "ACTIVE", payment_account_ref: `fixture-${index}`, account_confirmed_at: start }
-          : { status: "PENDING_ACCOUNT" }),
+        status: "ACTIVE", payment_account_ref: `fixture-${index}`, account_confirmed_at: start,
       } })).id);
     }
     const profile = await tx.yardPayoutProfile.create({ data: {
@@ -87,6 +85,11 @@ async function seedReleaseRule(org: Organization, yardId: string, eligiblePartne
       tenant_id: org.tenantId, yard_id: yardId, scope: "YARD", profile_id: profile.id, yard_percentage: "100", status: "ACTIVE", version: 1,
       reason: "Fixture de release", confirmed_at: start, confirmed_by: org.actorId, effective_from: start, created_by: org.actorId, updated_by: org.actorId,
     } });
+    // A regra só ativa com todas as contas confirmadas; a retenção nasce de quem perdeu a conta DEPOIS da ativação.
+    await tx.payoutRecipient.updateMany({
+      where: { tenant_id: org.tenantId, id: { in: partners.filter((_, index) => !eligiblePartnerIndices.includes(index)) } },
+      data: { status: "PENDING_ACCOUNT", payment_account_ref: null, account_confirmed_at: null },
+    });
     return { rule, profile, partners, eligiblePartnerIndices };
   });
 }

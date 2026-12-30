@@ -140,7 +140,7 @@ if (!url) {
     const metadata = audit!.metadata as Record<string, unknown>;
     assert.deepEqual(Object.keys(metadata).sort(), [
       "report", "group", "date_type", "from", "to_exclusive", "branch_id", "yard_id", "uop_id",
-      "profile_id", "vehicle_type_id", "status", "format", "record_count",
+      "profile_id", "vehicle_type_id", "supplier_id", "tow_driver_id", "status", "format", "record_count",
     ].sort());
     assert.equal(metadata.record_count, 1);
     const raw = JSON.stringify(metadata);

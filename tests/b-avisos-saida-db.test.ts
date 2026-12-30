@@ -442,13 +442,13 @@ if (!connectionString) {
     assert.ok(notices.every((row) => !row.message.includes(motive)));
     assert.deepEqual(await noticesOf(type, b.tenantId, same.processId), []);
 
-    const [vehicle, reserved] = await Promise.all([
+    const [removed, reserved] = await Promise.all([
       admin.impoundProcess.findUniqueOrThrow({ where: { id: same.processId }, select: { vehicle_plate: true } }),
       admin.yardSpot.findUniqueOrThrow({ where: { id: transfer.toSpotId }, select: { code: true } }),
     ]);
     const received = await ok("recebe no destino", call(people.supervisorY, "POST",
       `/impound-processes/${same.processId}/yard-transfers/${transfer.id}/receive`, {
-        plate_confirmed: true, confirmed_plate: vehicle.vehicle_plate, confirmed_spot_id: transfer.toSpotId,
+        plate_confirmed: true, confirmed_plate: removed.vehicle_plate, confirmed_spot_id: transfer.toSpotId,
         confirmed_spot_code: reserved.code, client_action_id: randomUUID(),
       }), 200);
     assert.equal(received.data.status, "RECEIVED");

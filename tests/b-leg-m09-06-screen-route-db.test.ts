@@ -54,6 +54,8 @@ test("T-R4-G0-05-db: migração mantém todos os atos e concede as duas telas pa
   await client.connect();
   try {
     await client.query("BEGIN");
+    // A migração varre os papéis de todas as organizações: sem a trava, a limpeza de outra suíte apaga um papel no meio (23503).
+    await client.query("LOCK TABLE roles IN SHARE ROW EXCLUSIVE MODE");
     await client.query("INSERT INTO tenants (id, name, slug) VALUES ($1, $2, $3)", [tenantId, "Prova G0", tenantId]);
     const examples = [
       ["credenciais", [credentialAction]],

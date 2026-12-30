@@ -146,7 +146,8 @@ if (!connectionString) {
               `UPDATE impound_outbox_events SET status = 'BOGUS' WHERE tenant_id = '${ctx.tenantId}'::uuid AND id = '${outbox[0].id}'::uuid`,
             ),
           ),
-        /impound_outbox_events_status_chk/,
+        // O envio já tem horário: o banco pode acusar primeiro o CHECK do horário, que também recusa o estado fora da lista.
+        /impound_outbox_events_(status|confirmed_at)_chk/,
       );
     } finally {
       await teardown(client, ctx.tenantId);

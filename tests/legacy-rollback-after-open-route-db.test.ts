@@ -29,6 +29,16 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
   const t0 = "2027-01-01T03:42:15.271Z";
 
   await db.tenant.create({ data: { id: tenantId, name: "Organização de ensaio", slug: tenantId } });
+  // A rota confere a sessão viva no banco: cada pessoa do ensaio precisa existir e ter sessão aberta.
+  const sessionOf = async (userId: string, email: string) => {
+    await db.user.create({ data: { id: userId, tenant_id: tenantId, name: "Pessoa de ensaio", email, status: "active" } });
+    const session = await db.authSession.create({ data: {
+      tenant_id: tenantId, user_id: userId, refresh_token_hash: randomUUID(), expires_at: new Date(Date.now() + 3_600_000),
+    } });
+    return session.id;
+  };
+  const actorSessionId = await sessionOf(actorUserId, `fixture-${actorUserId}@example.invalid`);
+  const financeSessionId = await sessionOf(financeUserId, `finance-${financeUserId}@example.invalid`);
   await withTenantRls(db, tenantId, async (tx) => {
     await tx.$executeRaw`
       INSERT INTO public.legacy_import_batches
@@ -155,7 +165,7 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
   await once(server, "listening");
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/legacy-import/batches/${batchId}/rollback/${rollbackId}`;
   const token = await signAccessToken({
-    user_id: actorUserId, tenant_id: tenantId, email: "fixture@example.invalid", roles: ["platform_admin"],
+    user_id: actorUserId, tenant_id: tenantId, email: "fixture@example.invalid", roles: ["platform_admin"], session_id: actorSessionId,
   });
   async function post(action: string, clientActionId: string, reasonNote = "", destinationRef?: string) {
     const result = await fetch(`${url}/${action}`, {
@@ -179,7 +189,8 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
   }
 
   const before = await state();
-  assert.ok((await post("freeze-after-open", "freeze_1")).status >= 400);
+  const interrupted = await post("freeze-after-open", "freeze_1");
+  assert.ok(interrupted.status >= 400 && ![401, 403].includes(interrupted.status), `a falha injetada chega ao serviço: ${interrupted.status}`);
   assert.deepEqual(await state(), before);
 
   faultOnAppend = false;
@@ -218,7 +229,7 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
   assert.equal(frozenView.pending.code, "legacy_rollback_finance_pending");
 
   const financeToken = await signAccessToken({
-    user_id: financeUserId, tenant_id: tenantId, email: "finance@example.invalid", roles: ["finance"],
+    user_id: financeUserId, tenant_id: tenantId, email: "finance@example.invalid", roles: ["finance"], session_id: financeSessionId,
   });
   const approveFinance = (actorToken: string) => fetch(url + "/approvals", {
     method: "POST",

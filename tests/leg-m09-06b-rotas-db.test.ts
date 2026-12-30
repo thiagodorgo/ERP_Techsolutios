@@ -336,7 +336,7 @@ if (!connectionString) {
     assert.deepEqual(await now(), [orgA.second.supplier, null]);
   });
 
-  test("equipamento usual fora do alcance de quem grava responde igual ao desconhecido, mesmo do mesmo prestador", { timeout: TIMEOUT }, async () => {
+  test("equipamento usual fora do alcance de quem grava responde igual ao desconhecido, e a escrita segue fechada a quem não vê a empresa inteira", { timeout: TIMEOUT }, async () => {
     const tenant_id = orgA.id;
     const [near, far] = await Promise.all(["Perto", "Longe"].map(async (name) => {
       const branch = await admin.branch.create({ data: { tenant_id, name: `Filial ${name}`, code: `F${randomUUID().slice(0, 7)}`, kind: "FILIAL", status: "active" } });
@@ -350,10 +350,13 @@ if (!connectionString) {
     const { id } = await admin.towDriver.create({ data: { tenant_id, branch_id: near.branch, supplier_id: orgA.both.supplier, full_name: "Guincheiro de perto", yard_id: near.yard } });
     const patch = async (actor: Actor, vehicleId: string) => { const reply = await call(actor, "PATCH", `/tow-drivers/${id}`, { usual_vehicle_id: vehicleId }); return `${reply.status} ${reply.text}`; };
     const unknown = await patch(local, randomUUID());
-    assert.match(unknown, /^404 .*vehicle_not_found/);
+    // A gravação de guincheiro é área FECHADA (yard-areas): a trava responde antes de ler o equipamento.
+    assert.match(unknown, /^403 .*area_needs_whole_company/);
     assert.equal(await patch(local, far.vehicle), unknown);
     assert.equal((await admin.towDriver.findUniqueOrThrow({ where: { id } })).usual_vehicle_id, null);
-    assert.match(await patch(local, near.vehicle), /^200 /);
+    assert.equal(await patch(local, near.vehicle), unknown);
+    assert.equal((await admin.towDriver.findUniqueOrThrow({ where: { id } })).usual_vehicle_id, null);
+    assert.match(await patch(wide, randomUUID()), /^404 .*vehicle_not_found/);
     assert.match(await patch(wide, far.vehicle), /^200 /);
   });
 }

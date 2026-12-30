@@ -396,7 +396,7 @@ test("T-33-db · uma RULE e duas reservas distintas fecham no COMMIT, sem duplic
   ), /payout_allocations_profile_coherence_check/);
   await assert.rejects(asTenant(base.tenantId, (tx) => tx.payoutHold.updateMany({
     where: { ...partKey(base), due_recipient_id: partnerB.recipient_id }, data: { remaining_amount: 1 },
-  })), /payout_ledger_history_immutable/);
+  })), /payout_charge_unbalanced/, "reduzir a retenção sem a parte do estorno não fecha a cobrança");
   await assert.rejects(asTenant(base.tenantId, (tx) => tx.$executeRaw`
     INSERT INTO payout_holds (tenant_id, charge_id, intent_id, process_id, due_recipient_id, reason, amount, remaining_amount)
     VALUES (${base.tenantId}::uuid, ${base.chargeId}::uuid, ${base.intentId}::uuid, ${base.processId}::uuid,
