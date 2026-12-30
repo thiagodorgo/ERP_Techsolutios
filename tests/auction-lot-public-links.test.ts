@@ -75,7 +75,7 @@ test("T-5-COTA limita a origem antes de abrir o ZIP e repõe a cota pelo relógi
     assert.equal(fixture.downloadCount, 0);
     assert.equal((await fetch(`${path}/confirm`, { method: "POST" })).status, 429);
     assert.equal(fixture.lookupCount, 30, "a confirmação compartilha a cota antes de ler o link");
-    assert.equal((await fetch(path, { headers: { "x-test-ip": "198.51.100.22" } })).status, 200);
+    assert.equal((await fetch(path, { headers: { "x-test-ip": "198.51.100.22", connection: "close" } })).status, 200);
     assert.equal(fixture.lookupCount, 31, "a outra origem tem orçamento próprio");
     assert.equal((await fetch(path)).status, 429);
     now += 10_000;
