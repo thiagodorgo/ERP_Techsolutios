@@ -15,7 +15,7 @@ export function DispatchesListFilters({
   readonly onStatus: (status: DispatchesFilterState["status"]) => void;
 }) {
   return (
-    <div className="pat-filter-card">
+    <div className="pat-filter-card pat-os-toolbar">
       <div className="pat-os-tabs" role="group" aria-label="Grupo de situação" style={{ flexWrap: "wrap" }}>
         {DISPATCH_GROUPS.filter((entry) => entry.key !== "urgent" || canReadPriority).map((entry) => (
           <button
