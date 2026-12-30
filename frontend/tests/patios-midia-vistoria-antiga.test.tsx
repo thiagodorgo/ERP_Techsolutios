@@ -235,7 +235,7 @@ test("T-15c-T5 foto já mostrada nas fotos do sistema antigo não se repete", as
   pieces = [piece({ id: "m1" }), piece({ id: "d1", kind: "pdf", stage: "DOCUMENTS", position: "PHOTO_01" })];
   const view = await mount();
   try {
-    assert.equal(buttons(view.container, /^Abrir Frente$/).length, 1);
+    assert.equal(buttons(view.container, /^Abrir foto: Frente$/).length, 1);
     assert.match(text(view.container), /1 foto já aparece em Fotos do sistema antigo/);
     assert.equal(buttons(view.container, /^Abrir documento: Documento 1$/).length, 1);
   } finally {

@@ -1,7 +1,7 @@
 import { Download, FileText } from "lucide-react";
 import { useState } from "react";
 
-import { PhotoStrip } from "../../../../components/photo-strip";
+import { PhotoStrip, type PhotoStripItem } from "../../../../components/photo-strip";
 import { Alert, Button, Card, Chip, EmptyState, Modal, Skeleton } from "../../../../components/ui";
 import { VehiclePositionEmpty } from "../../../../components/vehicle-drawing";
 import { useEvidenceSources } from "../../../checklists/components/ChecklistEvidencePhotos";
@@ -89,11 +89,18 @@ export function LegacyMediaGroups({ groups, labels, processId, context }: { read
   return (
     <>
       {photos.length > 0 ? (
-        <LegacyMediaPhotoStrip
+        <LegacyProtectedPhotoStrip
           key={JSON.stringify([processId, context.tenantId, context.branchId, photoAttempt, photos.map(({ id, available }) => [id, available])])}
-          pieces={photos}
-          labels={labels}
-          processId={processId}
+          label="Fotos da vistoria antiga"
+          items={photos.map((piece) => ({
+            id: piece.id,
+            caption: labels.get(piece.id) ?? "Foto",
+            path: legacyMediaPath(processId, piece.id),
+            group: LEGACY_MEDIA_STAGE_LABELS[piece.stage],
+            side: legacyMediaSide(piece),
+            available: piece.available,
+            emptyStatus: piece.pendingLabel,
+          }))}
           context={context}
           onRetry={() => setPhotoAttempt((attempt) => attempt + 1)}
         />
@@ -119,35 +126,34 @@ export function LegacyMediaGroups({ groups, labels, processId, context }: { read
   );
 }
 
-function LegacyMediaPhotoStrip({ pieces, labels, processId, context, onRetry }: {
-  readonly pieces: readonly LegacyMediaPiece[];
-  readonly labels: ReadonlyMap<string, string>;
-  readonly processId: string;
+type ProtectedPhoto = Omit<PhotoStripItem, "src"> & { readonly path: string; readonly available: boolean };
+
+export function LegacyProtectedPhotoStrip({ label, items, context, onRetry }: {
+  readonly label: string;
+  readonly items: readonly ProtectedPhoto[];
   readonly context: ProcessesApiContext;
   readonly onRetry: () => void;
 }) {
-  const sources = useEvidenceSources(pieces.filter((piece) => piece.available), async (piece) => {
-    const blob = await downloadInspectionPhoto(context, legacyMediaPath(processId, piece.id), AbortSignal.timeout(15_000));
+  const sources = useEvidenceSources(items.filter((item) => item.available), async (item) => {
+    const blob = await downloadInspectionPhoto(context, item.path, AbortSignal.timeout(15_000));
     return {
       blob,
       objectUrl: URL.createObjectURL(blob),
-      fileName: labels.get(piece.id) ?? "Foto",
+      fileName: item.caption,
       mimeType: blob.type,
     };
   });
   return (
     <>
       <PhotoStrip
-        label="Fotos da vistoria antiga"
-        items={pieces.map((piece) => ({
-          id: piece.id,
-          caption: labels.get(piece.id) ?? "Foto",
-          group: LEGACY_MEDIA_STAGE_LABELS[piece.stage],
-          src: piece.available ? sources[piece.id] : null,
-          emptyStatus: piece.available ? "Não foi possível carregar a foto." : piece.pendingLabel,
+        label={label}
+        items={items.map(({ path: _path, available, ...item }) => ({
+          ...item,
+          src: available ? sources[item.id] : null,
+          emptyStatus: available ? "Não foi possível carregar a foto." : item.emptyStatus,
         }))}
       />
-      {pieces.some((piece) => piece.available && sources[piece.id] === null) ? (
+      {items.some((item) => item.available && sources[item.id] === null) ? (
         <Button type="button" size="sm" variant="secondary" onClick={onRetry}>Tentar carregar as fotos de novo</Button>
       ) : null}
     </>
