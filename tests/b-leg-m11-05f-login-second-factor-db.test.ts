@@ -433,6 +433,56 @@ describe("B-LEG-M11-05F Emenda 6 — contador, bloqueio, status e SAVEPOINT do 2
     assert.equal(row.locked_until, null);
   });
 
+  it("P-MFA-BLOQUEIO-REINCIDE: no fim do bloqueio, um erro inicia uma nova contagem", async () => {
+    const pair = await freshPair("fim-bloqueio");
+    await admin.mfaEnrollment.updateMany({
+      where: { tenant_id: pair.org.tenantId, user_id: pair.org.userId },
+      data: { failed_attempts: 5, locked_until: FIXED_NOW },
+    });
+    const issued = await issue(pair);
+    const wrong = wrongCode(pair.secret, FIXED_NOW);
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      const locked = attempt === 5;
+      await assert.rejects(
+        security.verifyLoginChallenge(issued.challengeToken, wrong),
+        (error: unknown) => error instanceof AccountSecurityError &&
+          error.statusCode === (locked ? 423 : 401) &&
+          error.reason === (locked ? "second_factor_locked" : "invalid_mfa_code"),
+        `tentativa da nova contagem: ${attempt}`,
+      );
+      const row = await enrollmentOf(pair);
+      assert.equal(row.failed_attempts, attempt);
+      assert.equal(row.locked_until?.getTime() ?? null, locked ? FIXED_NOW.getTime() + LOCKOUT_MS : null);
+    }
+  });
+
+  it("P-MFA-DESAFIOS-VENCIDOS: nova emissão limpa passes expirados e preserva passes válidos", async () => {
+    const pair = await freshPair("limpeza-passes");
+    const scope = { tenant_id: pair.org.tenantId, user_id: pair.org.userId };
+    await issue(pair);
+    const previous = await admin.mfaLoginChallenge.findFirstOrThrow({ where: scope });
+    await admin.mfaLoginChallenge.update({
+      where: { id: previous.id },
+      data: { consumed_at: new Date() },
+    });
+    const now = Date.now();
+    const expired = await admin.mfaLoginChallenge.create({
+      data: {
+        ...scope,
+        token_hash: `expired-${previous.id}`,
+        purpose: "verify",
+        origin: "login",
+        created_at: new Date(now - 120_000),
+        expires_at: new Date(now - 60_000),
+      },
+    });
+
+    await issue(pair);
+    assert.equal(await admin.mfaLoginChallenge.count({ where: { id: expired.id } }), 0);
+    assert.equal(await admin.mfaLoginChallenge.count({ where: { id: previous.id, consumed_at: { not: null } } }), 1);
+    assert.equal(await admin.mfaLoginChallenge.count({ where: { ...scope, consumed_at: null, revoked_at: null } }), 1);
+  });
+
   it("T-D4d dez erros concorrentes: só cinco conferem, o sexto em diante é recusado sem conferir", async () => {
     const pair = await freshPair("d");
     const issued = await issue(pair);

@@ -168,6 +168,18 @@ test("B-LEG-M11-05: convite substitui o anterior, é uso único e falha fechado 
   assert.equal(repository.invitationWrites, 2);
 });
 
+test("P-MFA-NOME-NO-APLICATIVO: cadastro identifica Pátio Sul no autenticador", async () => {
+  const { service } = fixture();
+  const { otpauthUri } = await service.startMfaEnrollment({
+    tenantId: TENANT,
+    userId: USER,
+    email: " Usuario@Example.Test ",
+  });
+  const uri = new URL(otpauthUri);
+  assert.equal(uri.searchParams.get("issuer"), "Pátio Sul");
+  assert.equal(decodeURIComponent(uri.pathname), "/Pátio Sul:usuario@example.test");
+});
+
 test("B-LEG-M11-05: MFA obrigatório não pula; TOTP e código de recuperação não aceitam replay", async () => {
   const { service } = fixture();
   await assert.rejects(

@@ -271,6 +271,8 @@ Fontes: `src/modules/auth/routes/auth.routes.ts`, `identity-links.routes.ts`, `m
 | POST | `/auth/mfa/challenge/enroll` | Passe efêmero `enroll` | Inicia/substitui o cadastro exigido e devolve segredo/URI com `Cache-Control: no-store`; nenhuma sessão é emitida. |
 | POST | `/auth/mfa/challenge/confirm` | Passe efêmero `enroll` | Confirma o primeiro código, consome o passe e devolve a sessão e dez códigos de recuperação uma única vez. |
 
+As duas rotas de cadastro retornam **Pátio Sul** como emissor e prefixo da conta na URI do aplicativo autenticador. A emissão de um passe remove, em lote limitado, passes que já venceram na mesma organização. Ao terminar o bloqueio do segundo fator, a primeira tentativa incorreta conta como a primeira de uma nova sequência de cinco.
+
 `POST /auth/login` e `POST /auth/active-tenant` respondem `401 MFA_REQUIRED` para cadastro ativo ou `401 MFA_ENROLLMENT_REQUIRED` para pessoa obrigada sem cadastro, com `challenge_token` e `challenge_expires_in`; nunca incluem token de sessão nesse 401. O segundo fator é obrigatório para `platform_admin`/`super_admin`, `tenant_admin`, `manager`, `finance` e para concessões individuais `users.manage`, `charging:settle`, `charging:reverse_settlement`, `commissions:approve` ou `financial_period:close`. Cadastro ativo sempre exige confirmação. Cinco erros bloqueiam por 15 min (`423 ACCOUNT_LOCKED`, `reason=second_factor_locked`). O passe, código, segredo, URI e códigos de recuperação não entram em log ou auditoria.
 
 > **Sessão da senha provisória (B-USERS-ACESSO-SEG, P-SEG-2; conserto do #527, P-SESSAO-RESTRITA).** A senha
