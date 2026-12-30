@@ -76,6 +76,23 @@ describe("entryDraftRevision — digest determinístico do rascunho", () => {
     assert.notEqual(base, changed);
   });
 
+  const assessmentChanges = {
+    doorCount: 4,
+    manufactureYear: 2018,
+    plateCondition: "Placa legível",
+    fuelType: "Gasolina comum",
+    fuelQuantity: "12.5",
+    hasKey: false,
+  } satisfies Partial<IntakeInspection>;
+
+  for (const [field, value] of Object.entries(assessmentChanges)) {
+    it(`P-PR886-DELTA P1 — inclui ${field} na revisão sem alterar data ou autor`, () => {
+      const revision = entryDraftRevision(inspectionFixture);
+      const edited = { ...inspectionFixture, [field]: value };
+      assert.notEqual(entryDraftRevision(edited), revision);
+    });
+  }
+
   it("é estável para o mesmo estado", () => {
     assert.equal(entryDraftRevision(inspectionFixture), entryDraftRevision({ ...inspectionFixture }));
   });
