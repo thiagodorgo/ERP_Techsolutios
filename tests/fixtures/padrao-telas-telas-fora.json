@@ -372,7 +372,7 @@
     "/approvals/:approvalId": 5,
     "/cadastros/reboques": 1,
     "/cadastros/guincheiros": 1,
-    "/cadastros/equipes": 11,
+    "/cadastros/equipes": 3,
     "/cadastros/servicos": 6,
     "/cadastros/tabelas-valores": 9,
     "/cadastros/tarifas": 10,

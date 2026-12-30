@@ -13139,3 +13139,13 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-vehicle-types-muted { color: var(--text-secondary); }
 
 .pat-vehicle-types-description-cell { max-width: 320px; display: inline-block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+
+.pat-teams-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: var(--space-12); }
+
+.pat-teams-footer { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-16); padding: var(--space-8) 0; position: sticky; bottom: 0; background: var(--surface-panel); }
+
+.pat-teams-member-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); padding: var(--space-8) 0; border-bottom: 1px solid var(--border-subtle); }
+
+.pat-teams-add-member-row { display: flex; align-items: flex-end; gap: var(--space-8); flex-wrap: wrap; margin-top: var(--space-8); }
+
+.pat-teams-filter-row { display: flex; align-items: center; gap: var(--space-8); flex-wrap: wrap; }

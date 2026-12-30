@@ -32,34 +32,9 @@ const FIELD_ID: Record<string, string> = {
   notes: "team-field-notes",
 };
 
-const gridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
-  gap: "var(--space-12)",
-};
-
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 // Rodapé preso embaixo: em tela baixa o corpo rola e o botão de salvar continua à vista.
-const footerStyle: CSSProperties = {
-  display: "flex",
-  justifyContent: "flex-end",
-  gap: "var(--space-8)",
-  marginTop: "var(--space-16)",
-  padding: "var(--space-8) 0",
-  position: "sticky",
-  bottom: 0,
-  background: "var(--surface-panel)",
-};
+
 const hintStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const memberRowStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-  gap: "var(--space-8)",
-  padding: "var(--space-8) 0",
-  borderBottom: "1px solid var(--border-subtle)",
-};
-const addMemberRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", marginTop: "var(--space-8)" };
 
 export function TeamFormModal({
   team,
@@ -281,7 +256,6 @@ export function TeamFormModal({
     }
   }
 
-
   async function handleAddMember() {
     if (!team || membersRefused || readRefused.current) return;
     if (!newMemberUserId) {
@@ -364,7 +338,7 @@ export function TeamFormModal({
           </Alert>
         ) : null}
 
-        <div style={gridStyle}>
+        <div className="pat-teams-grid">
           <Field id={FIELD_ID.name} label={isDepartment ? "Nome do departamento" : "Nome da equipe"} required value={name} onChange={setName} error={fieldErrors.name} maxLength={120} autoComplete="off" />
           {allowTypeChoice ? (
             <div>
@@ -431,12 +405,12 @@ export function TeamFormModal({
           </div>
 
           {isEdit ? (
-            <div style={fullWidth}>
+            <div className="pat-form-span">
               <Checkbox label={isDepartment ? "Departamento ativo" : "Equipe ativa"} checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
             </div>
           ) : null}
 
-          <label className="ui-field" style={fullWidth}>
+          <label className="ui-field pat-form-span">
             <span>Observações</span>
             <textarea
               id={FIELD_ID.notes}
@@ -474,7 +448,7 @@ export function TeamFormModal({
             ) : (
               <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
                 {members.map((member) => (
-                  <li key={member.id} style={memberRowStyle}>
+                  <li key={member.id} className="pat-teams-member-row">
                     <span>
                       <strong>{memberDisplayName(member)}</strong>
                       {member.roleInTeam ? <span style={hintStyle}> — {member.roleInTeam}</span> : null}
@@ -494,7 +468,7 @@ export function TeamFormModal({
               </ul>
             )}
 
-            {canWrite ? <div style={addMemberRowStyle}>
+            {canWrite ? <div className="pat-teams-add-member-row">
               <div style={{ flex: "1 1 200px" }}>
                 <Select
                   label="Adicionar membro"
@@ -531,7 +505,7 @@ export function TeamFormModal({
           </section>
         ) : null}
 
-        <footer style={footerStyle}>
+        <footer className="pat-teams-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

@@ -40,11 +40,8 @@ const STATUS_TABS: readonly { value: TeamsStatusFilter; label: string }[] = [
   { value: "inactive", label: "Inativas" },
 ];
 
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
-const sectionTitleStyle: CSSProperties = { marginBottom: 6 };
 const memberTextStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)" };
 const memberListStyle: CSSProperties = { ...memberTextStyle, paddingLeft: "var(--space-16)" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 
 function withoutMembership(team: Team): Team {
   return { ...team, members: [], memberCount: null, leaderUserId: null, leaderOutsideScope: false };
@@ -401,7 +398,7 @@ function EquipesContent() {
       </div>
 
       {byType.length > 0 ? (
-        <Card title={showDepartments ? "Departamentos por tipo" : "Equipes por tipo"} action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
+        <Card title={showDepartments ? "Departamentos por tipo" : "Equipes por tipo"} action={windowNote ? <span className="pat-vehicles-count">{windowNote}</span> : undefined}>
           <ProportionBars
             ariaLabel="Equipes por tipo"
             pressedKey={typeFilter}
@@ -417,7 +414,7 @@ function EquipesContent() {
         </Alert>
       ) : null}
 
-      <div style={filterRowStyle}>
+      <div className="pat-teams-filter-row">
         {STATUS_TABS.map((tab) => (
           <Button
             key={tab.value}
@@ -459,7 +456,7 @@ function EquipesContent() {
       <Card
         title={showDepartments ? "Departamentos" : "Equipes cadastradas"}
         action={
-          <span style={countStyle}>
+          <span className="pat-vehicles-count">
             {noData ? "—" : `${dense.total} registro(s)`}
             {windowNote ? ` · ${windowNote}` : ""}
           </span>
@@ -572,7 +569,7 @@ export function TeamRowDetail({
     <div className="pat-ab-detail-content" data-detalhe-de={team.id}>
       <div className="pat-ab-detail-grid">
         <div className="pat-ab-detail-col">
-          <div className="pat-ab-detail-label" style={sectionTitleStyle}>{isAdministrativeTeam(team) ? "Dados do departamento" : "Dados da equipe"}</div>
+          <div className="pat-ab-detail-label pat-ab-detail-label--section">{isAdministrativeTeam(team) ? "Dados do departamento" : "Dados da equipe"}</div>
           <DetailProp label="Nome"><strong>{team.name}</strong></DetailProp>
           <DetailProp label="Tipo">{getTeamTypeLabel(team.type)}</DetailProp>
           <DetailProp label="Líder">{leaderName}</DetailProp>
@@ -581,7 +578,7 @@ export function TeamRowDetail({
           <DetailProp label={isAdministrativeTeam(team) ? "Criado em" : "Criada em"}>{formatTeamDate(team.createdAt)}</DetailProp>
         </div>
         <div className="pat-ab-detail-col">
-          <div className="pat-ab-detail-label" style={sectionTitleStyle}>Membros</div>
+          <div className="pat-ab-detail-label pat-ab-detail-label--section">Membros</div>
           {detailState === "loading" ? (
             <p style={memberTextStyle}>Carregando integrantes…</p>
           ) : detailState === "error" ? (
