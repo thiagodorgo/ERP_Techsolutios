@@ -71,12 +71,12 @@ function statusPill(row: LegacyQueueRow) {
 }
 
 const COLUMNS: readonly DenseColumn<LegacyQueueRow>[] = [
-  { key: "plate", header: "Placa", width: 100, render: (row) => row.vehiclePlate ?? "Sem placa" },
+  { key: "plate", header: "Placa", width: "var(--conferencia-placa, 100px)", render: (row) => row.vehiclePlate ?? "Sem placa" },
   { key: "vehicle", header: "Veículo", render: (row) => row.vehicleModel ?? "—" },
   { key: "yard", header: "Pátio", width: "20%", render: (row) => row.yardName ?? "Sem pátio" },
-  { key: "enteredAt", header: "Entrada", tabular: true, width: 102, render: (row) => entryDay(row.enteredAt) },
-  { key: "paidOn", header: "Pago no antigo", tabular: true, width: 128, render: (row) => (row.paidOn ? formatDay(row.paidOn) : "Não consta") },
-  { key: "status", header: "Situação", width: 120, render: statusPill },
+  { key: "enteredAt", header: "Entrada", tabular: true, width: "var(--conferencia-entrada, 102px)", render: (row) => entryDay(row.enteredAt) },
+  { key: "paidOn", header: "Pago no antigo", tabular: true, width: "var(--conferencia-pagamento, 128px)", render: (row) => (row.paidOn ? formatDay(row.paidOn) : "Não consta") },
+  { key: "status", header: "Situação", width: "var(--conferencia-situacao, 120px)", render: statusPill },
 ];
 
 export function ConferenciaPeriodoAba({ tabs }: { tabs?: ReactNode }) {
@@ -321,6 +321,7 @@ function ConferenciaPeriodoFila({ tabs }: { tabs?: ReactNode }) {
                 sort={null}
                 onSort={() => undefined}
                 expandedKey={openId}
+                detailColumnWidth="var(--conferencia-expandir, 40px)"
                 onRowClick={(row) => setOpenId((current) => (current === row.processId ? null : row.processId))}
                 cellTitle={(row, key) => (key === "vehicle" ? row.vehicleModel ?? undefined : key === "yard" ? row.yardName ?? undefined : undefined)}
                 renderDetail={(row) => <ConferenciaDetalhe row={row} context={context} version={version} onCheck={() => setChecking(row)} />}

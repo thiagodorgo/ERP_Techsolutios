@@ -8070,6 +8070,19 @@ button.opmap-os--atd {
 }
 
 @media (max-width: 1024px) {
+  .conferencia-fila__tabela {
+    --conferencia-placa: 80px;
+    --conferencia-entrada: 84px;
+    --conferencia-pagamento: 100px;
+    --conferencia-situacao: 104px;
+    --conferencia-expandir: 30px;
+  }
+
+  .conferencia-fila__tabela .pat-ab-table thead th,
+  .conferencia-fila__tabela .pat-ab-row td {
+    padding-inline: var(--space-6);
+  }
+
   .conferencia-fila__tabela col:nth-child(3),
   .conferencia-fila__tabela thead th:nth-child(3),
   .conferencia-fila__tabela .pat-ab-row td:nth-child(3) {
