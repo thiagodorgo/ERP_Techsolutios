@@ -155,6 +155,10 @@ function AuthorityCredentialsView() {
         <KpiStatCard icon={ShieldX} iconBg="var(--ps-perigo-fundo)" iconColor="var(--ps-perigo)" value={unknown ? "—" : counts.REVOKED} label="Revogadas" hint="encerradas definitivamente" pressed={filter === "REVOKED"} onClick={() => setFilter(filter === "REVOKED" ? null : "REVOKED")} />
       </div>
       {filter ? <div className="pat-filtro-chip-bar"><span className="pat-filtro-chip">{filterLabels[filter]}<button type="button" aria-label={`Limpar o filtro ${filterLabels[filter]}`} onClick={() => setFilter(null)}><X size={11} aria-hidden /></button></span></div> : null}
+      <FilterChip
+        label={found ? found.agentName ?? found.username : dense.search || null}
+        onClear={() => { setFoundId(null); dense.setSearch(""); setExpandedId(null); }}
+      />
       <Card>
         <div className="pat-table__topbar credentials-toolbar">
           {tabs}
