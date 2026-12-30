@@ -294,6 +294,55 @@ if (!databaseUrl) {
     assert.equal((await agendaAtiva(tenantId, apolice.id)).length, 2);
   });
 
+  test("T-F4-SEGURO-db 3c — alcance de pátio ao cancelar, desativar e mudar o valor da apólice com parcelas", async () => {
+    const { tenantId, author, seedActor } = await seedTenant();
+    const filial = await admin.branch.create({ data: { tenant_id: tenantId, code: "SUL", name: "Filial Sul" } });
+    const patio = (name: string) => admin.yard.create({ data: { tenant_id: tenantId, branch_id: filial.id, name, address: "Rua de teste" } });
+    const [patioA, patioB] = [await patio("Pátio A"), await patio("Pátio B")];
+    const limitado = await seedActor("Pessoa do pátio A", SEGURO);
+    await admin.userAccessScope.create({
+      data: { tenant_id: tenantId, user_id: limitado.userId, scope_type: "YARD", yard_id: patioA.id, created_by: author.userId, updated_by: author.userId },
+    });
+    // O gatilho grava o pátio da viatura no cadastro: a vigência começa depois dele.
+    const inicio = new Date(Date.now() + 86_400_000);
+    const viatura = (base_yard_id: string) => admin.vehicle.create({
+      data: { tenant_id: tenantId, plate: `T${randomUUID().slice(0, 6).toUpperCase()}`, model: "Viatura de teste", base_yard_id },
+    });
+    const [daA, daB] = [await viatura(patioA.id), await viatura(patioB.id)];
+    const lancar = async (vehicleId: string) => {
+      const apolice = await criarApolice(tenantId, vehicleId, 300, inicio);
+      await admin.insurancePolicy.update({ where: { id: apolice.id }, data: { cobertura: "Colisão" } });
+      await json(201, call(author, schedulePath(apolice.id), "POST", { first_due_date: "2027-01-15", installment_count: 2 }));
+      return apolice;
+    };
+
+    const { createDefaultInsurancePolicyService } = await import("../src/modules/insurance-policies/insurance-policy.service.js");
+    const { createCoreSaasService } = await import("../src/modules/core-saas/core-saas-runtime.js");
+    const servico = await createDefaultInsurancePolicyService(await createCoreSaasService());
+    const mudar = (id: string, body: Record<string, unknown>) =>
+      servico.update({ tenantId, userId: limitado.userId, roles: ["tenant_admin"], permissions: [...SEGURO] }, id, body).then(
+        (policy) => policy,
+        (error: { statusCode: number; reason: string; message: string }) => [error.statusCode, error.reason, error.message],
+      );
+
+    const outra = await lancar(daB.id);
+    const inexistente = await mudar(randomUUID(), { status: "cancelada" });
+    assert.equal((inexistente as unknown[])[0], 404);
+    for (const body of [{ status: "cancelada" }, { is_active: false }, { valor: 200 }]) {
+      assert.deepEqual(await mudar(outra.id, body), inexistente, JSON.stringify(body));
+    }
+    assert.equal((await agendaAtiva(tenantId, outra.id)).length, 2, "nenhuma parcela saiu");
+    const atual = await admin.insurancePolicy.findUniqueOrThrow({ where: { id: outra.id } });
+    assert.deepEqual([atual.status, atual.is_active, Number(atual.valor)], ["vigente", true, 300], "a apólice não mudou");
+
+    const minha = await lancar(daA.id);
+    assert.equal((await mudar(minha.id, { status: "cancelada" }) as { status: string }).status, "cancelada");
+    assert.equal((await agendaAtiva(tenantId, minha.id)).length, 0);
+
+    const semParcela = await criarApolice(tenantId, daB.id, 300, inicio);
+    assert.equal((await mudar(semParcela.id, { status: "cancelada" }) as { status: string }).status, "cancelada");
+  });
+
   test("T-F4-SEGURO-db 4 — mês fechado recusa sem gravar nada; reaberto, lança no mês aberto preserving vencimentos", async () => {
     const { tenantId, vehicle, author } = await seedTenant();
     const agora = deriveCompetencia(new Date());
