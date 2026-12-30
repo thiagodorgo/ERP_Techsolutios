@@ -6,7 +6,8 @@ import { readFrontendEnv } from "../../../../config/env";
  *
  * Fonte de tiles: Amazon Location ("Standard" recolorido nas cores do ERP), com a chave SÓ de mapa
  * restrita ao domínio (P-MAPA-4). Termos §82.4.f/§82.10: só propriedades de COR mudam; fontes,
- * camadas, atribuição e metadados ficam como a AWS entrega. Sem chave configurada o mapa NÃO
+ * camadas, atribuição e metadados ficam como a AWS entrega. A preferência de idioma do
+ * Mapa Operacional usa as traduções que fazem parte do próprio mapa. Sem chave configurada o mapa NÃO
  * inventa tiles: os consumidores caem no esquemático (A-W3, P-MAPA-CHAVE-NO-BUILD).
  *
  * A paleta clara "voyager-like" do protótipo do dono (CARTO Voyager rejeitado por ToS; a opção de
@@ -91,6 +92,33 @@ export function awsStyleDescriptorUrl(key: string, region: string): string {
   return `https://maps.geo.${region}.amazonaws.com/v2/styles/Standard/descriptor?key=${encodeURIComponent(key)}&color-scheme=Light`;
 }
 
+// O descritor da AWS usa coalesce entre os nomes traduzidos e o nome local.
+// Preferir o idioma antes dessa sequência preserva as reservas definidas pelo provedor.
+function preferLabelLanguage(expression: unknown, property: string): unknown {
+  if (!Array.isArray(expression) || expression[0] === "literal") return expression;
+  const [, preferred, fallback] = expression;
+  if (
+    expression[0] === "coalesce" &&
+    Array.isArray(preferred) && preferred[0] === "get" &&
+    typeof preferred[1] === "string" && /^name:[a-z_-]+$/i.test(preferred[1]) &&
+    Array.isArray(fallback) && fallback[0] === "get"
+  ) {
+    return preferred[1] === property ? expression : ["coalesce", ["get", property], ...expression.slice(1)];
+  }
+  return expression.map((part: unknown) => preferLabelLanguage(part, property));
+}
+
+function localizeAwsLabels(style: StyleSpecification, language: string): StyleSpecification {
+  return {
+    ...style,
+    layers: style.layers.map((layer) => {
+      if (layer.type !== "symbol" || !layer.layout?.["text-field"]) return layer;
+      const text = preferLabelLanguage(layer.layout["text-field"], `name:${language}`) as typeof layer.layout["text-field"];
+      return { ...layer, layout: { ...layer.layout, "text-field": text } };
+    }),
+  };
+}
+
 let awsStyleRequest: Promise<StyleSpecification> | null = null;
 
 /**
@@ -98,7 +126,7 @@ let awsStyleRequest: Promise<StyleSpecification> | null = null;
  * Sem chave: recusa NA HORA — o canvas cai no fallback esquemático/honesto (A-W3), nunca num
  * mapa de terceiro. Falha da AWS vira erro SEM endereço nem chave: o mapa cai no estado honesto.
  */
-export function loadOperationalMapStyle(fetcher: typeof fetch = fetch): Promise<StyleSpecification> {
+export function loadOperationalMapStyle(fetcher: typeof fetch = fetch, labelLanguage?: "pt"): Promise<StyleSpecification> {
   const key = readFrontendEnv("VITE_AWS_LOCATION_MAP_KEY");
   if (!key) return Promise.reject(new Error("map_style_unavailable"));
   awsStyleRequest ??= fetcher(awsStyleDescriptorUrl(key, readFrontendEnv("VITE_AWS_LOCATION_REGION") || "sa-east-1"))
@@ -110,7 +138,7 @@ export function loadOperationalMapStyle(fetcher: typeof fetch = fetch): Promise<
       awsStyleRequest = null; // a próxima abertura tenta de novo
       throw new Error("map_style_unavailable");
     });
-  return awsStyleRequest;
+  return labelLanguage ? awsStyleRequest.then((style) => localizeAwsLabels(style, labelLanguage)) : awsStyleRequest;
 }
 
 // D4 (J-MAPAS-10) — default de câmera: BRASIL inteiro (verbatim do protótipo do dono:
