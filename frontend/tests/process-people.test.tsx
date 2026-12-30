@@ -290,7 +290,9 @@ test("T-24: busca segura vincula a pessoa escolhida apenas por party_id", async 
   assert.ok(link);
   await React.act(async () => link.click());
   await settle();
-  assert.deepEqual(registered, { role: "OWNER", party_id: "party-existing" });
+  const { client_action_id: actionId, ...sent } = (registered ?? {}) as Record<string, unknown>;
+  assert.match(String(actionId), /^[A-Za-z0-9_-]{1,128}$/);
+  assert.deepEqual(sent, { role: "OWNER", party_id: "party-existing" });
   assert.equal("display_name" in (registered ?? {}), false);
   assert.equal("document" in (registered ?? {}), false);
   await React.act(async () => root.unmount());

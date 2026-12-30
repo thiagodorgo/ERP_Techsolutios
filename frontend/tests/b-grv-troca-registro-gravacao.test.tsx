@@ -98,7 +98,7 @@ const statement = (call: Call) => {
 // ── a tela ──────────────────────────────────────────────────────────────────────────────────────────────────────
 const permissions = [
   ...new Set([...fs.readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8").matchAll(/"([a-z_]+[:.][a-zA-Z_:.]+)"/g)].map((match) => match[1]!)),
-  "impound:read", "impound:update", "impound:inspect", "impound:transition", "impound:void", "impound:hold", "charging:read", "charging:create", "screen:impound_charges", "screen:patios:processo:fotos",
+  "impound:read", "release:approve", "release:process", "impound:update", "impound:inspect", "impound:transition", "impound:void", "impound:hold", "charging:read", "charging:create", "screen:impound_charges", "screen:patios:processo:fotos",
   "work_orders:read", "work_orders:cancel", "professional_statements:read", "professional_statements:create", "professional_statements:update", "platform:tenants:read", "platform:modules:manage", "checklist_runs:read", "checklist_runs:reopen",
 ];
 
@@ -352,7 +352,7 @@ const CANCEL = inDialog("Cancelar ordem de serviço", async (window) => {
 });
 /** A ficha nasce com as seções recolhidas: abre a linha da seção onde mora o botão. */
 const openSection = async (root: MiniDomElement, id: string) => {
-  const row = byTag(root, "tr").filter((el) => el.getAttribute("data-row-key") === id);
+  const row = elements(root, (el) => el.localName === "button" && el.getAttribute("data-row-key") === id);
   assert.equal(row.length, 1, `seção ${id} na ficha`);
   if (row[0]!.getAttribute("aria-expanded") !== "true") await act(async () => row[0]!.click());
   await settle();

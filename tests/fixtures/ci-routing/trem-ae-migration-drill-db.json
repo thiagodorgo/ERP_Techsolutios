@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/trem-ae-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Aplica o histórico real em banco descartável com CREATE DATABASE e verifica o rollback de cada prefixo das sete migrações do trem AE."
+}

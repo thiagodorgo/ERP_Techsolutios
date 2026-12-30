@@ -266,6 +266,12 @@ test("com a leitura fiscal e sem a tela, a guia oculta o destino fiscal", async 
 test("T-M03-10-04-PROJECAO · trocar de processo descarta a data de simulação", async t => {
   const { container, go, statements } = await openGuide(t, "C", [...permissions, "charging:project"]);
   const input = () => elements(container, el => el.getAttribute("id") === "m03-guia-retirar-em")[0]!;
+  const openFilter = async () => {
+    const guide = elements(container, el => hasClass(el, "m03-guia-debitos"))[0]!;
+    const button = elements(guide, el => el.localName === "button" && text(el).trim() === "Filtrar")[0]!;
+    await act(async () => button.click());
+  };
+  await openFilter();
   const asOf = "2099-01-02";
   const change = propsOf(input()).onChange as (event: { currentTarget: { value: string } }) => void;
   await act(() => change({ currentTarget: { value: asOf } }));
@@ -273,12 +279,15 @@ test("T-M03-10-04-PROJECAO · trocar de processo descarta a data de simulação"
 
   const nextPath = `/impound-processes/${nextProcessId}/charges/statement`;
   await go(`/patios/processos/${nextProcessId}`);
+  await openReleaseSection(container, "C");
+  await openFilter();
   const nextReads = statements.filter(url => url.pathname.endsWith(nextPath));
   assert.ok(nextReads.length);
   assert.ok(nextReads.every(url => !url.searchParams.has("asOf")), nextReads.map(url => url.search).join(", "));
   assert.equal(propsOf(input()).value, "");
 
   await go(dossier);
+  await openReleaseSection(container, "C");
   assert.ok(statements.at(-1)?.pathname.endsWith(statementPath));
   assert.equal(statements.at(-1)?.searchParams.get("asOf"), null);
 });

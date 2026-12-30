@@ -39,12 +39,12 @@ if (!connectionString) {
   type Org = Awaited<ReturnType<typeof newOrg>>;
 
   // A pessoa da organização vê a empresa inteira; os pátios Norte e Sul são da mesma organização.
-  async function newOrg(tag: string) {
+  async function newOrg(tag: string, extraKeys: readonly string[] = []) {
     const h = await harness();
     const org = await novaOrganizacao(h, tag, { roleKey: "operator" });
     await concederEmpresaInteira(h.admin, org.tenantId, org.userId);
     await h.admin.tenant.update({ where: { id: org.tenantId }, data: { modules: [...TODOS_OS_MODULOS] } });
-    for (const key of KEYS) {
+    for (const key of [...KEYS, ...extraKeys]) {
       const permission = await ensurePermission(h.admin, key);
       await h.admin.rolePermission.create({ data: { role_id: org.roleId, permission_id: permission.id } });
     }
@@ -154,7 +154,7 @@ if (!connectionString) {
   });
 
   test("FP-5a DB1: concluir no app põe o carro na fila com hora e entregador; reenvio não remarca; a diária não começa", async () => {
-    const org = await newOrg("db1");
+    const org = await newOrg("db1", ["impound:receive"]);
     const os = await order(org, org.north);
     const processId = await custody(org, org.north, os, "ENT1A01");
     assert.deepEqual(await queue(org.token), [], "em andamento não chegou");
@@ -174,13 +174,62 @@ if (!connectionString) {
     assert.deepEqual(await mark(os), first, "o reenvio não mexe na marca");
 
     const h = await harness();
-    const arrival = await requestJson(h.baseUrl, `${LIST}/${processId}/transitions`, { method: "POST", headers: portador(org.token), body: { to: "RECEPTION" } });
+    const operator = await novoUsuario(h, org.tenantId, "db1-recepcao");
+    const tenant_id = org.tenantId;
+    await h.admin.userAccessScope.create({ data: {
+      tenant_id, user_id: operator.userId, scope_type: "YARD", yard_id: org.north,
+      created_by: org.userId, updated_by: org.userId,
+    } });
+    const { accessToken } = await entrar(h, { tenantId: tenant_id, email: operator.email, password: operator.password });
+    const headers = portador(accessToken);
+    const detailPath = `${LIST}/${processId}`;
+    const transition = (to: string, token = accessToken) => requestJson(h.baseUrl, `${detailPath}/transitions`, {
+      method: "POST", headers: portador(token), body: { to },
+    });
+    const readiness = async () => {
+      const detail = await requestJson(h.baseUrl, detailPath, { headers });
+      assert.equal(detail.status, 200, JSON.stringify(detail.body));
+      return (detail.body.data as { canReceiveVehicle?: boolean }).canReceiveVehicle;
+    };
+    const arrival = await transition("RECEPTION");
     assert.equal(arrival.status, 200, JSON.stringify(arrival.body));
-    const [inReception] = await queue(org.token);
+    const [inReception] = await queue(accessToken);
     assert.ok(inReception.enteredAt, "a entrada nasce na chegada registrada na web");
     assert.ok(new Date(inReception.enteredAt) >= first.completed_at!);
-    await h.admin.impoundProcess.update({ where: { id: processId }, data: { status: "ACTIVE_CUSTODY" } });
-    assert.deepEqual(await queue(org.token), [], "recebido sai da fila");
+
+    // A vistoria concluída é a pré-condição deste teste da entrega até o recebimento.
+    await h.admin.jurisdictionProfile.update({ where: { id: org.profile.id }, data: { required_photo_sets: ["FRONT"] } });
+    const inspection = await h.admin.intakeInspection.create({ data: {
+      tenant_id, process_id: processId, inspected_at: new Date(), completed_at: new Date(), completed_by: operator.userId,
+      bodywork_state: "Sem avarias", paint_state: "Sem riscos", tires_state: "Em bom estado",
+      internal_objects: "Nenhum", missing_equipment: "Nenhum",
+    } });
+    await h.admin.attachment.create({ data: {
+      tenant_id, entity_type: "impound_intake_inspection", entity_id: inspection.id,
+      file_url: "local://front.jpg", file_name: "front.jpg", status: "stored", metadata: { stage: "ENTRY", position: "FRONT" },
+    } });
+    assert.equal(await readiness(), false);
+    const beforeReview = await transition("ACTIVE_CUSTODY");
+    assert.equal(beforeReview.status, 409, JSON.stringify(beforeReview.body));
+    assert.equal(beforeReview.body.error?.reason, "reception_documents_unconfirmed");
+    assert.deepEqual(await queue(accessToken), [inReception]);
+
+    const confirmed = await requestJson(h.baseUrl, `${detailPath}/reception-documents/confirm`, {
+      method: "POST", headers, body: { version: 0, paper: ["trv"] },
+    });
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+    assert.equal(await readiness(), true);
+
+    const rejected = await transition("ACTIVE_CUSTODY", org.token);
+    assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
+    assert.equal(rejected.body.error?.reason, "reception_deliverer_cannot_receive");
+    const received = await transition("ACTIVE_CUSTODY");
+    assert.equal(received.status, 200, JSON.stringify(received.body));
+    const final = received.body.data as { status: string; enteredAt: string };
+    assert.equal(final.status, "ACTIVE_CUSTODY");
+    assert.equal(final.enteredAt, inReception.enteredAt);
+    assert.deepEqual(await queue(accessToken), [], "recebido sai da fila");
+    assert.deepEqual(await mark(os), first, "o recebimento não muda a autoria da entrega");
   });
 
   test("FP-5a DB2: a falha no meio da conclusão não deixa marca nem põe o carro na fila", async () => {

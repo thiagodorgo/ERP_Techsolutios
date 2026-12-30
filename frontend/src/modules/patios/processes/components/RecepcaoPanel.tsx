@@ -153,7 +153,12 @@ type DocumentsLoad =
 /**
  * FP-6 — "Documentos de entrada". Faltar documento avisa e NÃO trava o recebimento (o que falta se completa no cadastro).
  */
-function EntryDocuments({ processId, context, canConfirm }: { readonly processId: string; readonly context: ProcessesApiContext; readonly canConfirm: boolean }) {
+function EntryDocuments({ processId, context, canConfirm, onConfirmed }: {
+  readonly processId: string;
+  readonly context: ProcessesApiContext;
+  readonly canConfirm: boolean;
+  readonly onConfirmed?: () => void;
+}) {
   const [load, setLoad] = useState<DocumentsLoad>({ status: "loading" });
   const [paper, setPaper] = useState<readonly ReceptionDocumentType[]>([]);
   const [attempt, setAttempt] = useState(0);
@@ -185,7 +190,9 @@ function EntryDocuments({ processId, context, canConfirm }: { readonly processId
     setSaving(true);
     setNotice(null);
     try {
-      setLoad({ status: "ready", data: await confirmReceptionDocuments(context, processId, { version, paper }) });
+      const data = await confirmReceptionDocuments(context, processId, { version, paper });
+      setLoad({ status: "ready", data });
+      onConfirmed?.();
     } catch (error) {
       const reason = errorReason(error);
       if (reason === "reception_documents_changed") {
@@ -268,7 +275,9 @@ function EntryDocuments({ processId, context, canConfirm }: { readonly processId
               </li>
             ))}
           </ul>
-          {missing > 0 ? <p>Você pode receber o veículo mesmo assim; o documento que falta se completa no cadastro.</p> : null}
+          {missing > 0 ? (
+            <p>{canConfirm ? "Você pode receber o veículo mesmo assim; o documento que falta se completa no cadastro." : "O documento que falta pode ser completado no cadastro."}</p>
+          ) : null}
           <div className="recepcao__docs-acao">
             <p>
               {data.checkedAt ? `Conferido em ${formatDateTime(data.checkedAt)}${data.checkedBy ? ` por ${data.checkedBy}` : ""}.` : "Ainda não conferido."}
@@ -294,7 +303,10 @@ export function RecepcaoPanel({
   canInspect,
   canTransition,
   canReceive,
+  canConfirmDocuments = false,
   canRegisterPending = false,
+  canReceiveVehicle = false,
+  onReceiptChanged,
   onOpen,
 }: {
   readonly processId: string;
@@ -304,10 +316,17 @@ export function RecepcaoPanel({
   readonly canInspect: boolean;
   readonly canTransition: boolean;
   readonly canReceive: boolean;
+  readonly canConfirmDocuments?: boolean;
   /** FP-7: resposta do servidor para quem está lendo. */
   readonly canRegisterPending?: boolean;
+  readonly canReceiveVehicle?: boolean;
+  readonly onReceiptChanged?: () => void;
   readonly onOpen: (target: ReceptionTarget) => void;
 }) {
+  const receiving = useRef(false);
+  const [receiptSaving, setReceiptSaving] = useState(false);
+  const [receiptDone, setReceiptDone] = useState(false);
+  const [receiptError, setReceiptError] = useState<string | null>(null);
   if (status === "IN_REMOVAL") {
     return (
       <Card title="Recepção do veículo">
@@ -320,7 +339,7 @@ export function RecepcaoPanel({
   const current = reading.view;
   const documents = (
     <>
-      <EntryDocuments key={processId} processId={processId} context={context} canConfirm={canReceive} />
+      <EntryDocuments key={processId} processId={processId} context={context} canConfirm={canReceive && canConfirmDocuments} onConfirmed={onReceiptChanged} />
       {canReceive && canRegisterPending ? <RegistrarPendencia key={`pendencia-${processId}`} processId={processId} context={context} /> : null}
     </>
   );
@@ -340,6 +359,23 @@ export function RecepcaoPanel({
   const photosDone = photos !== null && photos.done === photos.required;
   const completed = Boolean(current?.inspection.completedAt);
   const ready = completed && (current?.complete ?? false);
+  const canConfirmReceipt = ready && canTransition && canReceive && canReceiveVehicle;
+  const receive = async () => {
+    if (!canConfirmReceipt || receiving.current) return;
+    receiving.current = true;
+    setReceiptSaving(true);
+    setReceiptError(null);
+    try {
+      await transitionProcess(context, processId, "ACTIVE_CUSTODY");
+      setReceiptDone(true);
+    } catch (error) {
+      receiving.current = false;
+      setReceiptError(error instanceof TransitionError ? error.message : "Não foi possível receber o veículo. Confira a conexão e tente de novo.");
+    } finally {
+      setReceiptSaving(false);
+      onReceiptChanged?.();
+    }
+  };
   const open = (target: ReceptionTarget) => (canInspect ? () => onOpen(target) : undefined);
   const situation = ready ? "Vistoria concluída" : completed ? (noRequiredPhotos ? "Dados pendentes" : "Falta foto") : current ? "Vistoria em andamento" : "Vistoria não iniciada";
   const requiredWork = noRequiredPhotos ? "os dados" : "os dados e as fotos";
@@ -381,7 +417,7 @@ export function RecepcaoPanel({
       <div className="recepcao__resumo-acao">
         <p>
           {ready
-            ? "A vistoria está pronta. Falta ativar a custódia do veículo."
+            ? canConfirmReceipt ? "Vistoria e conferência registradas." : "A vistoria está pronta. Confira os documentos de entrada para receber o veículo."
             : completed
               ? (noRequiredPhotos
                   ? "Confira os dados da vistoria antes de ativar a custódia."
@@ -392,12 +428,21 @@ export function RecepcaoPanel({
         </p>
         <EntryInspectionPrintAction processId={processId} context={context} completed={completed} />
         {canInspect ? (
-          <Button type="button" onClick={() => onOpen(completed ? "conclusao" : "dados")}>
-            {ready && canTransition && canReceive ? "Ativar custódia" : completed ? "Ver vistoria" : current ? "Continuar vistoria" : "Preencher vistoria"}
+          <Button type="button" variant={completed ? "secondary" : "primary"} onClick={() => onOpen(completed ? "conclusao" : "dados")}>
+            {completed ? "Ver vistoria" : current ? "Continuar vistoria" : "Preencher vistoria"}
           </Button>
         ) : null}
       </div>
       {documents}
+      {receiptError ? <div role="alert"><Alert title="Recebimento não confirmado" tone="danger">{receiptError}</Alert></div> : null}
+      {receiptDone ? <p role="status">Veículo recebido.</p> : null}
+      {canConfirmReceipt && !receiptDone ? (
+        <div className="recepcao__resumo-acao" style={{ justifyContent: "flex-end", marginTop: "var(--space-12)" }}>
+          <Button type="button" onClick={() => void receive()} disabled={receiptSaving} aria-busy={receiptSaving}>
+            {receiptSaving ? "Recebendo…" : "Receber veículo"}
+          </Button>
+        </div>
+      ) : null}
     </Card>
   );
 }
@@ -824,7 +869,9 @@ function ReceptionWindow({
         {readOnly ? (
           <Alert title="Vistoria concluída">
             {`Concluída em ${formatDateTime(view.inspection.completedAt)}. `}
-            {view.complete ? "Falta só ativar a custódia." : "Uma foto obrigatória está faltando: envie outra no lugar dela para poder ativar a custódia."}
+            {view.complete
+              ? "O recebimento do veículo fica na ficha do processo."
+              : "Uma foto obrigatória está faltando: envie outra no lugar dela para poder receber o veículo."}
           </Alert>
         ) : null}
         {notStored.length > 0 ? (

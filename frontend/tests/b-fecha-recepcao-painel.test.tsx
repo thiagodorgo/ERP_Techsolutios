@@ -686,12 +686,12 @@ const ACTIVE_CONTEXT = {
   scope: "tenant",
 };
 
-async function mountInApp(node: unknown, path = "/", appearance = "A") {
+async function mountInApp(node: unknown, path = "/", appearance = "A", permissions = PERMISSIONS) {
   dom.storage.clear();
   dom.win.localStorage.setItem(`techsol.aparencia.${ACTIVE_CONTEXT.tenantId}.${mockSession.user.id}`, JSON.stringify({ "processo-dossie": appearance, "vistoria-correcao": appearance }));
   dom.intervals.length = 0;
-  setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [] } }, PERMISSIONS);
-  dom.win.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify(ACTIVE_CONTEXT));
+  setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [] } }, permissions);
+  dom.win.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify({ ...ACTIVE_CONTEXT, permissions }));
   const page = await mount(h(MemoryRouter, { initialEntries: [path] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, node)))));
   if (await abrirTodas(page.container, act)) await settle();
   return page;
@@ -702,6 +702,82 @@ async function backgroundRefresh() {
   });
   await settle();
 }
+
+test("F8: confirmar os documentos libera Receber veículo e a ficha mostra o recebimento", async () => {
+  const server = createServer({
+    inspection: { ...COMPLETE_DRAFT, completedAt: "2026-12-20T13:00:00.000Z" },
+    photos: ["FRONT", "ROOF"],
+  });
+  let checked = false;
+  const documents = () => ({
+    version: checked ? 1 : 0,
+    checkedAt: checked ? "2026-12-20T13:30:00.000Z" : null,
+    items: [{ type: "crlv", present: false }, { type: "trv", present: true }],
+    paper: [],
+    missing: ["crlv"],
+  });
+  server.intercept = (method, path) => {
+    if (path === `/impound-processes/${ID}`) {
+      return json(200, { data: { ...processDto(server.status), canConfirmReceptionDocuments: server.status === "RECEPTION", canReceiveVehicle: checked && server.status === "RECEPTION" } });
+    }
+    if (path.endsWith("/reception-documents")) return json(200, { data: documents() });
+    if (path.endsWith("/reception-documents/confirm") && method === "POST") {
+      checked = true;
+      return json(200, { data: documents() });
+    }
+    return undefined;
+  };
+  const node = h(Routes, null, h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) }));
+  const page = await mountInApp(node, `/patios/processos/${ID}?acao=receber`, "A", [...PERMISSIONS, "impound:receive"]);
+  try {
+    assert.equal(buttons(page.container, "Ativar custódia").length, 0, "a vistoria pronta ainda não autoriza o ato");
+    assert.equal(buttons(page.container, "Receber veículo").length, 0);
+    await press(page.container, "Confirmar conferência");
+    await press(page.container, "Receber veículo");
+    assert.equal(server.status, "ACTIVE_CUSTODY");
+    assert.equal(server.log.filter(({ path, method }) => path.endsWith("/transitions") && method === "POST").length, 1);
+    assert.equal(buttons(page.container, "Receber veículo").length, 0);
+    assert.match(visible(page.container), /Em custódia/);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("F8: quem entregou consulta os documentos sem oferecer a confirmação nas duas fichas", async () => {
+  const server = createServer();
+  server.intercept = (_method, path) => {
+    if (path === `/impound-processes/${ID}`) {
+      return json(200, { data: {
+        ...processDto(server.status),
+        canConfirmReceptionDocuments: false,
+        canRegisterReceptionPending: false,
+        canReceiveVehicle: false,
+      } });
+    }
+    if (path.endsWith("/reception-documents")) {
+      return json(200, { data: { version: 0, items: [{ type: "trv", present: true }], paper: [] } });
+    }
+    return undefined;
+  };
+  const permissions = [...PERMISSIONS, "impound:receive"];
+  const entries = [
+    [h(Routes, null, h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) })), `/patios/processos/${ID}?acao=receber`],
+    [h(VehicleDossieModal, { processId: ID, onClose: () => undefined }), "/"],
+  ] as const;
+  for (const [node, path] of entries) {
+    const page = await mountInApp(node, path, "A", permissions);
+    try {
+      if (path === "/") await press(page.container, /^Vistorias e correções/);
+      assert.match(visible(page.container), /Guia de recolhimento/);
+      assert.equal(buttons(page.container, "Confirmar conferência").length, 0, path);
+      assert.equal(elements(page.container, (el) => Boolean(el.getAttribute("aria-label")?.includes("veio em papel"))).length, 0, path);
+      assert.equal(buttons(page.container, "Registrar pendência").length, 0, path);
+      assert.equal(buttons(page.container, "Receber veículo").length, 0, path);
+    } finally {
+      await page.unmount();
+    }
+  }
+});
 
 test("A15: modal e página do dossiê montam Pessoas do processo para o mesmo processo", async () => {
   const path = `/patios/processos/${ID}`;
@@ -837,12 +913,19 @@ test("T-REC-04e a leitura da vistoria usa os nomes em português da janela, nas 
           if (readsSection) {
             assert.match(shown, /45\.210,5/, "hodômetro no formato brasileiro");
             for (const [, label] of ALL_POSITIONS) assert.ok(shown.includes(label), label);
-            assert.match(shown, /Frente do veículo · 1 foto/);
             assert.match(shown, /Foto de posição não identificada/);
             // A aba com versões (vistoria concluída na janela do veículo) não mostra a assinatura; nunca "Ausente" solto.
             if (name === "página do dossiê" || !completed) assert.match(shown, /Assinatura do condutor: ausente/);
             assert.doesNotMatch(shown, /Ausente/);
-            assert.ok(elements(page.container, (el) => el.localName === "img" && el.getAttribute("alt") === "Foto da vistoria: Frente do veículo").length > 0, "a foto carregou, com nome legível");
+            // As fotos ficam só no painel delas, uma linha por posição.
+            if (name === "janela do veículo") await press(page.container, /^Fotos/);
+            const front = elements(page.container, (el) => el.localName === "button" && el.getAttribute("data-photo-position") === "FRONT")[0]!;
+            assert.match(visible(front), /Frente do veículo.*1 foto$/);
+            if (front.getAttribute("aria-expanded") !== "true") {
+              await act(async () => front.click());
+              await settle();
+            }
+            assert.ok(buttons(page.container, /Abrir foto: .*Frente/).some((item) => elements(item, (el) => el.localName === "img").length > 0), "a foto carregou, com nome legível");
           }
           await page.unmount();
         });
@@ -955,11 +1038,11 @@ async function mountSwitch(kind: "janela" | "página" | "recepção") {
   return { ...page, go: async (id: string) => { await act(async () => go(id)); await settle(); } };
 }
 
-// Aqui a página é montada SEM a casca: prova a peça sozinha. No sistema montado a página recomeça ao trocar de veículo; o que
-// acontece com a recepção aberta está no T-21 (`b-grv-troca-registro-gravacao.test.tsx`).
+// Aqui a página é montada SEM a casca: prova a peça sozinha. A ficha recomeça ao trocar de veículo; o que
+// acontece com a recepção aberta no sistema montado está no T-21 (`b-grv-troca-registro-gravacao.test.tsx`).
 test("T-REC-04g trocar de veículo com a janela da recepção aberta: o que é de A continua em A", async (t) => {
   for (const kind of ["janela", "página"] as const) {
-    await t.test(`${kind}: a foto que falhou em A nunca vai para B, e o texto digitado não se perde`, async () => {
+    await t.test(`${kind}: a foto que falhou e o texto digitado em A nunca vão para B`, async () => {
       const { server } = createTwoVehicles();
       const page = await mountSwitch(kind);
       try {
@@ -971,14 +1054,12 @@ test("T-REC-04g trocar de veículo com a janela da recepção aberta: o que é d
         await type(page.container, "observations", "Digitado para A");
         server.intercept = vehicles;
         await page.go(OTHER);
-        const dialog = elements(page.container, (el) => el.getAttribute("role") === "dialog" && el.getAttribute("aria-label") === "Recepção do veículo")[0]!;
-        assert.match(visible(dialog), /TST1A23/, "a janela diz de qual veículo é");
-        assert.equal(valueOf(dialog, "observations"), "Digitado para A");
-        const before = server.log.length;
-        await press(dialog, /^Tentar de novo\|Tentar de novo: Teto$/);
-        await blur(dialog, "observations");
-        const writes = server.log.slice(before).filter((item) => item.method !== "GET");
-        assert.ok(writes.length >= 2, "a foto e o texto foram enviados");
+        // A ficha recomeça a cada veículo: a janela de A se fecha e nada dela é oferecido nem gravado em B.
+        assert.equal(elements(page.container, (el) => el.getAttribute("role") === "dialog" && el.getAttribute("aria-label") === "Recepção do veículo").length, 0);
+        assert.equal(buttons(page.container, /Tentar de novo: Teto/).length, 0);
+        assert.doesNotMatch(visible(dom.doc.body), /Digitado para A/);
+        const writes = server.log.filter((item) => item.method !== "GET");
+        assert.ok(writes.length >= 1, "a foto de A foi tentada");
         for (const write of writes) assert.ok(write.path.includes(ID), `gravou no veículo errado: ${write.method} ${write.path}`);
       } finally {
         await page.unmount();
@@ -1024,6 +1105,10 @@ test("T-REC-04h trocar de veículo: a vistoria de A não aparece no dossiê de B
         const page = await mountSwitch(kind);
         try {
           if (kind === "janela") await press(page.container, /^Vistorias e correções/);
+          if (source === "leitura própria") {
+            await act(async () => buttons(page.container, "Tentar de novo")[0]!.click());
+            await settle();
+          }
           assert.match(visible(dom.doc.body), new RegExp(TEXT_A), "a vistoria de A está na tela");
           two.setAnswerB(() => refusal(404, "inspection_not_found"));
           two.hold(OTHER);
@@ -1032,6 +1117,8 @@ test("T-REC-04h trocar de veículo: a vistoria de A não aparece no dossiê de B
           assert.doesNotMatch(visible(dom.doc.body), new RegExp(TEXT_A), "com a leitura de B no ar, nada de A aparece");
           assert.doesNotMatch(visible(dom.doc.body), /ainda não registrada|Vistoria não iniciada/, "sem resposta, a tela não afirma que B não tem vistoria");
           await two.release(OTHER);
+          // A ficha recomeça a cada veículo: a janela volta à primeira aba.
+          if (kind === "janela") await press(page.container, /^Vistorias e correções/);
           assert.match(visible(page.container), /Vistoria não iniciada/);
           assert.doesNotMatch(visible(dom.doc.body), new RegExp(TEXT_A));
         } finally {
@@ -1052,6 +1139,7 @@ test("T-REC-04h trocar de veículo: a vistoria de A não aparece no dossiê de B
         assert.match(visible(dom.doc.body), /TST2B34/);
         assert.doesNotMatch(visible(dom.doc.body), /ainda não registrada|Vistoria não iniciada/);
         await two.release(OTHER);
+        if (kind === "janela") await press(page.container, /^Vistorias e correções/);
         assert.match(visible(page.container), /Sem acesso à vistoria/);
         assert.doesNotMatch(visible(dom.doc.body), /ainda não registrada|Vistoria não iniciada/);
       } finally {

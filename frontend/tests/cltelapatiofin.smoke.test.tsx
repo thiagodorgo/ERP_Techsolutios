@@ -86,7 +86,8 @@ const filaDoServidor: Reply = ({ url }) => {
   const data = fila.filter((item) => (!query.get("status") || item.status === query.get("status"))
     && (!query.get("yard_id") || item.yardId === query.get("yard_id"))
     && (!query.get("authority") || item.originAuthority === query.get("authority"))
-    && (!query.get("restriction_type") || item.restrictionAlerts.length > 0));
+    && (!query.get("restriction_type") || item.restrictionAlerts.length > 0)
+    && (!query.get("search") || item.vehiclePlate.includes(query.get("search")!.toUpperCase())));
   const contar = (rows: typeof fila, field: "yardId" | "originAuthority") =>
     [...new Set(rows.map((item) => item[field]))].map((key) => ({ [field]: key, count: rows.filter((item) => item[field] === key).length }));
   return {
@@ -631,7 +632,8 @@ for (const [tela, query, key, total] of [["liberacoes", "BBB2B22", "i2", 3], ["r
       await screen.esperar();
       assert.deepEqual(screen.rowKeys(), [key]);
       assert.equal(screen.row(key)?.getAttribute("aria-expanded"), "true");
-      await screen.clicar(screen.all((el) => el.getAttribute("aria-label") === "Limpar filtro")[0]!);
+      const limpar = tela === "liberacoes" ? "Limpar busca" : "Limpar filtro";
+      await screen.clicar(screen.all((el) => el.getAttribute("aria-label") === limpar)[0]!);
       assert.equal(screen.rowKeys().length, total);
     } finally {
       await screen.fechar();

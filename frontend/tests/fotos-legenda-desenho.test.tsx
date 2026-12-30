@@ -206,7 +206,8 @@ test("T-FL-02 sistema antigo: foto não disponível vira o desenho da posição,
   const mounted = await mount(React.createElement(LegacyPhotosSection, { processId: P, context } as never));
   try {
     const empty = byClass(mounted.container, "vehicle-empty");
-    assert.deepEqual(empty.map(text), ["Lateral esquerdaFoto não disponível", "TraseiraFoto não disponível", "TetoFoto não disponível"]);
+    assert.deepEqual(empty.map(text), ["Foto não disponível", "Foto não disponível", "Foto não disponível"]);
+    assert.match(text(mounted.container), /Lateral esquerda.*Traseira.*Teto/, "a legenda diz a posição");
     assert.deepEqual(empty.map((el) => drawings(el).map((src) => src.split("/").pop())), [["sedan-left.png"], ["sedan-back.png"], []]);
   } finally {
     await mounted.unmount();

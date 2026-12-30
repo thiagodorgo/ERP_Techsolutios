@@ -403,6 +403,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
             </Alert>
           ) : null}
           <RecepcaoPanel
+            key={`recepcao-${process.id}`}
             processId={process.id}
             context={context}
             status={process.status}
@@ -410,7 +411,13 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
             canInspect={canInspect}
             canTransition={canTransition}
             canReceive={canReceive}
+            canConfirmDocuments={process.canConfirmReceptionDocuments === true}
             canRegisterPending={process.canRegisterReceptionPending === true}
+            canReceiveVehicle={process.canReceiveVehicle === true}
+            onReceiptChanged={() => {
+              void reload();
+              void reloadStatement();
+            }}
             onOpen={(target) => setReception({ target, processId: process.id, status: process.status, label: getVehicleLabel(process), detail: [process.vehicleBrand, process.vehicleModel, process.vehicleColor, yardName].filter(Boolean).join(" · ") })}
           />
           {/* Leitura recusada ou sem rede não é "não há vistoria": o motivo aparece no lugar das duas seções de leitura. */}
@@ -472,7 +479,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
               processId={process.id}
               status={process.status}
               inspectionComplete={inspection?.complete ?? false}
-              canTransition={canTransition && (process.status !== "RECEPTION" || canReceive)}
+              canTransition={canTransition && (process.status !== "RECEPTION" || (canReceive && process.canReceiveVehicle === true))}
               holdActive={activeHold !== null}
               eventsUnread={eventsUnread}
               onRetry={() => void reload(true)}
@@ -718,7 +725,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
           vehicleDetail={reception.detail}
           status={reception.status}
           context={context}
-          canTransition={canTransition && canReceive}
+          canTransition={canTransition && canReceive && process?.id === reception.processId && process.canReceiveVehicle === true}
           initialTarget={reception.target}
           onClose={() => setReception(null)}
           onChanged={() => {

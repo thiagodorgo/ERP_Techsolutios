@@ -53,7 +53,7 @@ after(() => {
 
 const TENANT_ID = "org-aparencias";
 const PROCESS_ID = "proc-1";
-const PERMISSIONS = ["impound:read", "impound:update", "impound:allocate"];
+const PERMISSIONS = ["impound:read", "impound:update", "impound:allocate", "impound:transition", "release:approve"];
 
 const ROWS = [
   { id: "proc-1", vehiclePlate: "ABC1D23", status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa", sealNumber: "LAC-0042", restrictionAlerts: [{ type: "RENAJUD", typeLabel: "Renajud", reason: "Restrição judicial de transferência" }] },

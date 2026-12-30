@@ -334,14 +334,15 @@ test("busca do sistema: Caixa só aparece para quem tem as três chaves", () => 
   for (const missing of YARD_CASH_PERMISSIONS) assert.equal(found(YARD_CASH_PERMISSIONS.filter((key) => key !== missing)), false, missing);
 });
 
-test("menu: só quem tem as três chaves vê Caixa, logo depois de Liberações", () => {
+test("menu: só quem tem as três chaves vê Caixa, depois de Liberações e Veículos a apresentar", () => {
   const all = ["charging:settle", "screen:impound_settlement", "screen:patios.cash"];
   assert.equal(canAccessYardCash(all), true);
   for (const missing of all) assert.equal(canAccessYardCash(all.filter((key) => key !== missing)), false, missing);
   assert.equal(computeHiddenNavPaths([], [], all).has("/patios/caixa"), false);
   assert.equal(computeHiddenNavPaths([], [], all.slice(0, 2)).has("/patios/caixa"), true);
   for (const paths of [MODULE_NAV.patios!.map((item) => item.path), buildSidebarNav(["Gestor Operacional"]).find((group) => group.label === "PÁTIOS")!.items.map((item) => item.path)]) {
-    assert.equal(paths.indexOf("/patios/caixa"), paths.indexOf("/patios/liberacoes") + 1);
+    assert.equal(paths.indexOf("/patios/caixa"), paths.indexOf("/patios/apresentacoes") + 1);
+    assert.equal(paths.indexOf("/patios/apresentacoes"), paths.indexOf("/patios/liberacoes") + 1);
   }
 });
 

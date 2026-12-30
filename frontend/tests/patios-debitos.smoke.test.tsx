@@ -132,8 +132,9 @@ test("T-44 pago e saldo do servidor; o simulador some sem a permissão e aparece
   assert.match(html, /R\$\s*12,34/);
   assert.match(html, /Saldo devido/);
   assert.match(html, /R\$\s*187,66/);
-  assert.doesNotMatch(renderGuia({ canProject: false, onAsOfDateChange: () => {} }), /Retirar em/);
-  assert.match(renderGuia({ canProject: true, onAsOfDateChange: () => {} }), /Retirar em/);
+  assert.doesNotMatch(renderGuia({ canProject: false, onAsOfDateChange: () => {} }), /Retirar em|Filtrar/);
+  // A data da simulação fica recolhida no botão Filtrar.
+  assert.match(renderGuia({ canProject: true, onAsOfDateChange: () => {} }), /aria-expanded="false"[^>]*>Filtrar</);
   const blocked = renderGuia({ statement: { ...STATEMENT, asOfSource: "requested", projectionBlocked: "no_current_tariff" } });
   assert.match(blocked, /Simulação indisponível/);
   assert.match(renderGuia({ stale: true, lastUpdatedAt: "2026-07-27T12:00:00.000Z" }), /Dados desatualizados/);

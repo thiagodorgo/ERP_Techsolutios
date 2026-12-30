@@ -486,6 +486,11 @@ void main() {
     await abrir(t, inicio: _conclusao);
     expect(find.byKey(const Key('tow-intake-sent')), findsOneWidget);
     expect(find.textContaining('não foi enviada'), findsNothing);
+    expect(
+      find.text('O pátio ainda precisa conferir e receber o veículo.'),
+      findsOneWidget,
+    );
+    expect(find.text('Receber veículo'), findsNothing);
   });
 
   testWidgets('N2 outra OS e outra pessoa não aparecem', (t) async {

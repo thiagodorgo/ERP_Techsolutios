@@ -440,7 +440,7 @@ function DossieContent({
               processId={process.id}
               status={process.status}
               inspectionComplete={inspection?.complete ?? false}
-              canTransition={canTransition && (process.status !== "RECEPTION" || context.permissions?.includes("impound:receive") === true)}
+              canTransition={canTransition && (process.status !== "RECEPTION" || (context.permissions?.includes("impound:receive") === true && process.canReceiveVehicle === true))}
               eventsUnread={eventsUnread}
               onRetry={onReloadAll}
               context={context}
@@ -458,6 +458,7 @@ function DossieContent({
         {/* B-FECHA-RECEPCAO-TELA — no topo da aba de vistoria nas três formas da janela: "inspection" (A) e "vistorias" (B/C). */}
         {inspectionReading && onOpenReception && (effectiveTab === "inspection" || effectiveTab === "vistorias") ? (
           <RecepcaoPanel
+            key={`recepcao-${process.id}`}
             processId={process.id}
             context={context}
             status={process.status}
@@ -465,7 +466,10 @@ function DossieContent({
             canInspect={canInspect}
             canTransition={canTransition}
             canReceive={context.permissions?.includes("impound:receive") === true}
+            canConfirmDocuments={process.canConfirmReceptionDocuments === true}
             canRegisterPending={process.canRegisterReceptionPending === true}
+            canReceiveVehicle={process.canReceiveVehicle === true}
+            onReceiptChanged={onReloadAll}
             onOpen={onOpenReception}
           />
         ) : null}
@@ -932,7 +936,7 @@ function VehicleDossieContent({ processId, onClose, onHoldChange, otherRequested
           vehicleDetail={reception.detail}
           status={reception.status}
           context={context}
-          canTransition={canTransition && can("impound:receive")}
+          canTransition={canTransition && can("impound:receive") && process?.id === reception.processId && process.canReceiveVehicle === true}
           initialTarget={reception.target}
           onClose={() => setReception(null)}
           onChanged={() => {
