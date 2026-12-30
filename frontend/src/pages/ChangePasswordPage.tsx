@@ -2,7 +2,6 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 
 import { ACCOUNT_PATH, PLATFORM_ACCOUNT_PATH } from "../modules/account/account.labels";
-import type { Appearance } from "../modules/appearance";
 import {
   newPasswordRuleChecks,
   PASSWORD_CHANGE_MESSAGES,
@@ -15,33 +14,13 @@ import { changeOwnPassword } from "../modules/auth/auth.service";
 import { useAuth } from "../providers/AuthProvider";
 import {
   ChangePasswordViewA,
+  evaluatePasswordRequirements,
   type ChangePasswordField,
   type ChangePasswordFocusRequest,
   type ChangePasswordViewModel,
 } from "./change-password/ChangePasswordViewA";
-import { ChangePasswordViewB, evaluatePasswordRequirements } from "./change-password/ChangePasswordViewB";
-import { ChangePasswordViewC } from "./change-password/ChangePasswordViewC";
 
-// B-USERS-ACESSO-SEG (T1) — troca da senha provisória na web. CONTÊINER das 3 aparências aprovadas
-// (`screen-refs/troca-senha-3opcoes.reference.html`: A · Padrão fiel, B · Com guia, C · Em duas etapas), no padrão dos
-// contêineres de aparência (`modules/work-orders/pages/WorkOrdersPage.tsx`): monta UM modelo e entrega a uma view pura.
-// Tela-modelo: `pages/LoginPage.tsx`. Fora do menu e da barra de cima, como o login.
-// Fluxo (plano do conserto do #527, T.1): quem entra com a senha provisória vem direto para cá e nenhuma outra tela abre
-// (o `AuthProvider` não conta a sessão restrita como autenticada); "Sair" encerra a sessão; o 200 revoga todas as sessões
-// do par, apaga a sessão local e volta ao login com o aviso; 401 de sessão vencida volta ao login com o aviso dela.
-// Segurança: as senhas ficam só no estado desta tela (memória); nada vai ao navegador, a log ou a telemetria; a mensagem
-// do servidor nunca aparece (o texto vem do mapa fixo, por status e motivo); UMA requisição por tentativa (RQ-6).
-
-export const CHANGE_PASSWORD_APPEARANCE_KEY = "troca-senha";
-
-/**
- * Emenda 4, item 3 (decisão do dono de 10/11: "Sim, sempre na A"): a sessão restrita abre SEMPRE na A, sem aplicar a
- * preferência guardada (ela nem tem organização ativa nem o seletor; uma organização velha no navegador não muda isso).
- * As 3 aparências ficam registradas; B e C só valeriam numa troca feita em sessão inteira, que não é deste bloco.
- */
-export function resolveChangePasswordAppearance(restricted: boolean, preferred: Appearance): Appearance {
-  return restricted ? "A" : preferred;
-}
+// A troca, provisória ou solicitada nas configurações, usa o desenho aprovado do ERP.
 
 /**
  * Validação local (espelha o servidor; quem decide é o backend): o texto fixo do primeiro problema e o campo que recebe
@@ -92,7 +71,7 @@ export type ChangePasswordFormModel = ChangePasswordViewModel & {
 };
 
 /**
- * O estado e o fluxo da troca, iguais nas 3 aparências (a C usa também a etapa). A saída da tela é sempre pela sessão que
+ * O estado e o fluxo da troca, iguais no desenho aprovado. A saída da tela é sempre pela sessão que
  * some (o 200 apaga a sessão local; sessão vencida e "Sair" chamam o `signOut`), e o contêiner leva ao login com o aviso:
  * a navegação do roteador é uma transição e a sessão que some é atualização comum, então a tela renderiza primeiro "sem
  * sessão" e é esse redirecionamento que tem de levar o aviso, marcado no MESMO passo em que a sessão some (medido no
@@ -100,7 +79,6 @@ export type ChangePasswordFormModel = ChangePasswordViewModel & {
  */
 export function useChangePasswordForm(
   email: string,
-  appearance: Appearance,
   voluntary?: { readonly onBack: () => void; readonly beforeSubmit: () => Promise<unknown> },
 ): ChangePasswordFormModel {
   const { signOut } = useAuth();
@@ -108,7 +86,6 @@ export function useChangePasswordForm(
   const [state, setState] = useState<FormState>({ status: "idle" });
   const [invalidCurrent, setInvalidCurrent] = useState(false);
   const [attempted, setAttempted] = useState(false);
-  const [step, setStep] = useState<1 | 2>(1);
   const [focusRequest, setFocusRequest] = useState<ChangePasswordFocusRequest | null>(null);
   const [exitNotice, setExitNotice] = useState<LoginNotice | null>(null);
   const inFlight = useRef(false);
@@ -148,10 +125,9 @@ export function useChangePasswordForm(
       setState({ status: "failed", failure, message });
 
       if (failure === "invalid_credentials") {
-        // A provisória fica marcada e vazia; a nova senha já digitada fica (na C, a etapa 1 reabre).
+        // A provisória fica marcada e vazia; a nova senha já digitada fica.
         setValues((current) => ({ ...current, current: "" }));
         setInvalidCurrent(true);
-        setStep(1);
         requestFocus("current");
       }
     } finally {
@@ -162,35 +138,17 @@ export function useChangePasswordForm(
   const onSubmit = useCallback(() => {
     if (inFlight.current || submitting || locked) return;
 
-    if (appearance === "C" && step === 1) {
-      if (!values.current) {
-        setState({ status: "rejected", message: PASSWORD_CHANGE_MESSAGES.invalid_payload });
-        setInvalidCurrent(true);
-        requestFocus("current");
-        return;
-      }
-      setState({ status: "idle" });
-      setStep(2);
-      requestFocus("next");
-      return;
-    }
-
     const problem = validatePasswordChange(values, email);
     if (problem) {
       setAttempted(true);
+      if (problem.field === "current") setInvalidCurrent(true);
       setState({ status: "rejected", message: problem.message });
       requestFocus(problem.field);
       return;
     }
 
     void submit();
-  }, [appearance, email, locked, requestFocus, step, submit, submitting, values]);
-
-  const onEditCurrent = useCallback(() => {
-    if (submitting || locked) return;
-    setStep(1);
-    requestFocus("current");
-  }, [locked, requestFocus, submitting]);
+  }, [email, locked, requestFocus, submit, submitting, values]);
 
   const onSignOut = useCallback(() => {
     if (inFlight.current) return;
@@ -211,16 +169,12 @@ export function useChangePasswordForm(
     voluntary: Boolean(voluntary),
     invalidCurrent,
     attempted,
-    step,
-    onEditCurrent,
     focusRequest,
     exitNotice,
   };
 }
 
-export function ChangePasswordView({ appearance, model }: { readonly appearance: Appearance; readonly model: ChangePasswordViewModel }) {
-  if (appearance === "B") return <ChangePasswordViewB model={model} />;
-  if (appearance === "C") return <ChangePasswordViewC model={model} />;
+export function ChangePasswordView({ model }: { readonly model: ChangePasswordViewModel }) {
   const requirements = evaluatePasswordRequirements(model.values, model.email, model.attempted).map((item) =>
     model.voluntary && item.key === "current" ? { ...item, label: "Diferente da senha atual" } : item,
   );
@@ -244,7 +198,7 @@ export function ChangePasswordPage() {
         : undefined,
     [backPath, navigate, session],
   );
-  const model = useChangePasswordForm(session?.user.email ?? "", "A", voluntary);
+  const model = useChangePasswordForm(session?.user.email ?? "", voluntary);
 
   if (isLoading) return null;
   // Sem sessão → login (com o aviso, quando a troca terminou aqui); sessão INTEIRA → o início (T.2). O mesmo teste
@@ -252,5 +206,5 @@ export function ChangePasswordPage() {
   if (!session) return <Navigate to="/login" replace state={model.exitNotice ? { aviso: model.exitNotice } : undefined} />;
   if (session.mustChangePassword !== true && !backPath) return <Navigate to="/select-context" replace />;
 
-  return <ChangePasswordView appearance="A" model={model} />;
+  return <ChangePasswordView model={model} />;
 }

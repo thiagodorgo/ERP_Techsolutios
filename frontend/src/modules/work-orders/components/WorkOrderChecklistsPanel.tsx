@@ -7,7 +7,6 @@ import { DenseExpandableRow } from "../../../components/dense-list";
 import { Modal } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
 import { SingleDesignNotice } from "../../appearance";
-import type { Appearance } from "../../appearance/appearance.storage";
 import { listTenantChecklists } from "../../checklists/checklist.service";
 import type { ChecklistApiContext, TenantChecklist } from "../../checklists/types";
 import {
@@ -121,7 +120,7 @@ export function WorkOrderChecklistsPanel({
   readonly timeline: readonly WorkOrderEvent[];
   readonly context: WorkOrdersApiContext;
   readonly permissions: readonly string[];
-  readonly appearance: Appearance;
+  readonly appearance: "A" | "B";
   readonly lastUpdatedAt?: string | null;
   /** Depois de gravar (ou de uma recusa que pede recarga): a página recarrega a OS e a linha do tempo. */
   readonly onChanged?: () => void;
@@ -401,52 +400,6 @@ export function WorkOrderChecklistsPanel({
       {toast}
     </div>
   );
-
-  if (appearance === "C") {
-    return (
-      <div data-aparencia="C" style={{ display: "flex", flexDirection: "column", gap: 14, minWidth: 0 }}>
-        <PanelHeading sub="Em três passos: o que o guincheiro faz na coleta, na entrega e o que chega ao app." />
-        {banners}
-        {loadingBlocks ? <SkeletonBlocks count={3} columns={3} /> : (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10 }}>
-            <StepButton
-              n={1}
-              title="Coleta"
-              line={collectionView ? collectionView.name : "Escolher o modelo"}
-              hint={collectionView ? (collectionView.requirements ? requirementsSentence(collectionView.requirements) : "o que o modelo pede não está disponível") : "sem ela, não há vistoria na retirada"}
-              tone={collectionView ? "done" : "warn"}
-              pressed={target === "coleta"}
-              onClick={() => toggleTarget("coleta")}
-            />
-            <StepButton
-              n={2}
-              title="Entrega (opcional)"
-              line={deliveryView ? deliveryView.name : "Não pedida"}
-              hint={deliveryView ? (deliveryView.requirements ? requirementsSentence(deliveryView.requirements) : "o que o modelo pede não está disponível") : "escolha se o veículo for entregue a alguém"}
-              tone={deliveryView ? "done" : "idle"}
-              pressed={target === "entrega"}
-              onClick={() => toggleTarget("entrega")}
-            />
-            <StepButton
-              n={3}
-              title="Conferir o envio"
-              line={appCountSentence(linesThatGoToApp(live))}
-              hint={dispatched ? "OS já enviada: novidade vale no próximo envio" : "o guincheiro recebe ao ser enviado"}
-              tone="idle"
-              pressed={target === "conferir"}
-              onClick={() => toggleTarget("conferir")}
-            />
-          </div>
-        )}
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 250px", gap: 14, alignItems: "start" }}>
-          <div style={card}>{listArea}</div>
-          {loadingBlocks ? <div /> : <AppPreview workOrder={workOrder} collection={collectionView} delivery={deliveryView} dispatched={dispatched} />}
-        </div>
-        {dialogNode}
-        {toastNode}
-      </div>
-    );
-  }
 
   if (appearance === "B") {
     return (
@@ -778,58 +731,6 @@ function SlotButton({ phase, view, dispatched, pressed, onClick }: { readonly ph
   );
 }
 
-function StepButton({ n, title, line, hint, tone, pressed, onClick }: { readonly n: number; readonly title: string; readonly line: string; readonly hint: string; readonly tone: "done" | "warn" | "idle"; readonly pressed: boolean; readonly onClick: () => void }) {
-  const ball: CSSProperties =
-    tone === "done"
-      ? { background: "var(--tela-acao)", borderColor: "var(--tela-acao)", color: "var(--tela-sobre-cor)" }
-      : tone === "warn"
-        ? { borderColor: "var(--tela-aviso-marca)", color: "var(--tela-aviso)", background: "var(--tela-aviso-fundo)" }
-        : { borderColor: "var(--tela-fio-forte)", color: "var(--tela-texto-3)", background: "var(--surface-panel)" };
-  return (
-    <button
-      type="button"
-      data-passo={n}
-      aria-pressed={pressed}
-      aria-label={`Passo ${n}, ${title}: ${line} — filtrar os modelos`}
-      onClick={onClick}
-      style={{
-        display: "flex",
-        alignItems: "flex-start",
-        gap: 10,
-        textAlign: "left",
-        background: "var(--surface-panel)",
-        border: `1px solid ${pressed ? "var(--tela-info)" : "var(--tela-fio)"}`,
-        boxShadow: pressed ? "0 0 0 3px var(--tela-info-fundo-2)" : undefined,
-        borderRadius: 12,
-        padding: "11px 12px",
-        cursor: "pointer",
-        minWidth: 0,
-        font: "inherit",
-      }}
-    >
-      <span style={{ width: 24, height: 24, borderRadius: "50%", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 800, flexShrink: 0, border: "2px solid", ...ball }}>
-        {tone === "done" ? <Check size={13} aria-hidden="true" /> : n}
-      </span>
-      <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-        <b style={{ fontSize: 12.5, fontWeight: 800, color: "var(--text-strong)" }}>{title}</b>
-        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--tela-texto)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={line}>
-          {line}
-        </span>
-        <small style={{ fontSize: 11, color: "var(--tela-texto-4)", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={hint}>
-          {hint}
-        </small>
-      </span>
-    </button>
-  );
-}
-
-/** Quantas vistorias viram execução no envio (a primária é a coleta; das outras, só as de entrega). */
-export function linesThatGoToApp(live: readonly WorkOrderChecklistLink[]): number {
-  if (live.length === 0) return 0;
-  const primary = live.find((line) => line.role === "collection") ?? displayOrder(live)[0];
-  return 1 + live.filter((line) => line !== primary && line.role === "delivery").length;
-}
-
 function appCountSentence(count: number): string {
   if (count === 0) return "Nenhuma vistoria vai ao app";
   return count === 1 ? "1 vistoria vai ao app" : `${count} vistorias vão ao app`;
@@ -982,7 +883,7 @@ function TemplatesArea({
 }
 
 type TemplateTableProps = {
-  readonly appearance: Appearance;
+  readonly appearance: "A" | "B";
   readonly templates: readonly TenantChecklist[];
   readonly total: number;
   readonly drafts: number;
@@ -1002,7 +903,7 @@ type TemplateTableProps = {
   readonly onRetire: (line: WorkOrderChecklistLink) => void;
 };
 
-const COLUMNS: Readonly<Record<Appearance, readonly { readonly label: string; readonly width: string }[]>> = {
+const COLUMNS: Readonly<Record<"A" | "B", readonly { readonly label: string; readonly width: string }[]>> = {
   A: [
     { label: "Modelo", width: "36%" },
     { label: "Pede", width: "30%" },
@@ -1015,11 +916,6 @@ const COLUMNS: Readonly<Record<Appearance, readonly { readonly label: string; re
     { label: "CAMPOS", width: "16%" },
     { label: "VERSÃO", width: "8%" },
     { label: "NESTA OS", width: "18%" },
-  ],
-  C: [
-    { label: "MODELO", width: "42%" },
-    { label: "PEDE", width: "32%" },
-    { label: "NESTA OS", width: "26%" },
   ],
 };
 
@@ -1140,19 +1036,13 @@ function TemplateRow({ template, colSpan, ...props }: TemplateTableProps & { rea
           { key: "versao", content: `v${template.version}` },
           { key: "nesta", content: <span style={usage.style}>{usage.text}</span>, title: usage.text },
         ]
-      : appearance === "B"
-        ? [
+      : [
             { key: "nome", content: name, title: fullTitle },
             { key: "pede", content: <RequirementIcons req={req} />, title: requirementsSentence(req) },
             { key: "campos", content: `${req.fields} · ${req.requiredFields} obrigatórios` },
             { key: "versao", content: `v${template.version}` },
             { key: "nesta", content: <span style={usage.style}>{usage.text}</span>, title: usage.text },
-          ]
-        : [
-            { key: "nome", content: name, title: fullTitle },
-            { key: "pede", content: <RequirementIcons req={req} />, title: requirementsSentence(req) },
-            { key: "nesta", content: <span style={usage.style}>{usage.text}</span>, title: usage.text },
-          ];
+        ];
 
   return (
     <DenseExpandableRow
@@ -1172,7 +1062,6 @@ function TemplateDetail({
   uses,
   req,
   onOpenTemplate,
-  appearance,
   rowError,
   nextDispatchOf,
   dispatched,
@@ -1247,7 +1136,7 @@ function TemplateDetail({
 
   return (
     <div className="pat-ab-detail-content">
-      <div className="pat-ab-detail-grid" style={appearance === "C" ? { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" } : undefined}>
+      <div className="pat-ab-detail-grid">
         <div className="pat-ab-detail-col">
           <DetailField label="Tipo" value={TEMPLATE_TYPE_LABELS[template.type]} />
           <DetailField label="Versão" value={`v${template.version}${template.publishedAt ? `, publicada em ${fmtDate(template.publishedAt).slice(0, 10)}` : ""}`} />
@@ -1257,7 +1146,7 @@ function TemplateDetail({
           <DetailField label="O app vai pedir" value={requirementsSentence(req)} />
           {template.description ? <div className="pat-ab-detail-field" style={{ color: "var(--tela-texto-3)" }}>{template.description}</div> : null}
         </div>
-        <div className="pat-ab-detail-col" style={appearance === "C" ? { gridColumn: "1 / -1", flexDirection: "row", flexWrap: "wrap", gap: "6px 18px" } : undefined}>
+        <div className="pat-ab-detail-col">
           <DetailField label="Nesta OS" value={usage} />
           <DetailField label="Origem" value={origin} />
           {comparison ? <DetailField label="Comparação" value="ligada: o mesmo modelo na coleta e na entrega" /> : null}

@@ -43,7 +43,7 @@ type TenantChecklist = import("../src/modules/checklists/types").TenantChecklist
 type WorkOrderDetail = import("../src/modules/work-orders/work-orders.types").WorkOrderDetail;
 type WorkOrderEvent = import("../src/modules/work-orders/work-orders.types").WorkOrderEvent;
 type WorkOrderChecklistLink = import("../src/modules/work-orders/work-orders.types").WorkOrderChecklistLink;
-type Appearance = "A" | "B" | "C";
+type Appearance = "A" | "B";
 
 const h = React.createElement;
 type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
@@ -342,7 +342,7 @@ test("W2 · a matriz das 4 combinações (função pura)", () => {
 });
 
 // J-596 (C2-N1) — W2 e W-A2 montados nas 3 aparências: uma regressão que atinja só a B ou a C fica vermelha aqui.
-const APPEARANCES = ["A", "B", "C"] as const;
+const APPEARANCES = ["A", "B"] as const;
 const rootAppearance = (root: MiniDomElement) =>
   elements(root, (el) => el.hasAttribute("data-aparencia")).map((el) => el.getAttribute("data-aparencia")).join();
 
@@ -568,7 +568,7 @@ for (const appearance of APPEARANCES) {
 // =============================== W5a ===============================
 
 test("W5a · o painel renderiza a raiz data-aparencia da aparência escolhida", () => {
-  for (const appearance of ["A", "B", "C"] as const) {
+  for (const appearance of ["A", "B"] as const) {
     const html = renderToString(
       h(
         MemoryRouter,
