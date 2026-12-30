@@ -188,7 +188,7 @@ test("T-06G-01 · jornada pública de cartão à vista com baixa única e recibo
       findFirst: async ({ where }: { where: Record<string, unknown> }) => {
         const row = intents.allIntentsForTests().find((candidate) => candidate.id === where.id &&
           candidate.tenantId === where.tenant_id && candidate.provider === where.provider &&
-          candidate.account.connectionId === where.payment_connection_id);
+          (candidate.account.scope === "organization" ? candidate.account.connectionId : undefined) === where.payment_connection_id);
         return row && { id: row.id, external_charge_id: row.externalChargeId ?? null };
       },
     },
@@ -196,7 +196,8 @@ test("T-06G-01 · jornada pública de cartão à vista com baixa única e recibo
       findUnique: async ({ where }: { where: { intent_id: string } }) => {
         const row = intents.allRefsForTests().find((candidate) => candidate.intentId === where.intent_id);
         return row && { tenant_id: row.tenantId, provider: row.provider,
-          payment_connection_id: row.account.connectionId, external_charge_id: row.externalChargeId ?? null };
+          payment_connection_id: row.account.scope === "organization" ? row.account.connectionId : undefined,
+          external_charge_id: row.externalChargeId ?? null };
       },
     },
     billingWebhookEvent: {
@@ -250,7 +251,7 @@ test("T-06G-01 · jornada pública de cartão à vista com baixa única e recibo
     { record: async () => {} });
   const reconcileDeps = {
     events, refs: new InMemoryStatementRefRepository(), ports: {},
-    patioPorts: { stripe: port as PaymentProviderPort },
+    patioPorts: { stripe: port as unknown as PaymentProviderPort },
     settlement: new StatementSettlementService(statements, statementService),
     resolveImpoundPaymentReference: resolveReference,
     impoundPayments: composePatioSettlement({

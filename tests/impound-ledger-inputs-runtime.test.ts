@@ -90,7 +90,7 @@ async function compose(input: {
     yardPayoutTaxSetting: { findMany: async () => [] },
     platformPayoutShareRate: { findMany: async () => (input.margins ?? [{ id: "margin", percentage: 1,
       effective_from: AT, effective_to: null, contract_approved_at: AT }]).map(row => ({
-        id: row.id, status: "ACTIVE", version: 1, rate_percent: decimal(row.percentage),
+        id: row.id, status: "ACTIVE", version: 1, rate_percent: decimal(String(row.percentage)),
         effective_from: row.effective_from, effective_to: row.effective_to, contract_approved_at: row.contract_approved_at,
       })) },
     payoutRecipient: {
