@@ -89,7 +89,7 @@ export type MobileEvidenceSyncResponse = {
 
 const MAX_BATCH_SIZE = 50;
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
-const ALLOWED_IMAGE_CONTENT_TYPES = new Set(["image/jpeg", "image/png"]);
+const ALLOWED_EVIDENCE_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "application/pdf"]);
 // B-EVIDENCIA-INDICE (§E1.3): a mesma expressão do CHECK do banco, menos o par da organização. Nome exato,
 // sem diferenciar maiúsculas, em qualquer nível. O residual (espaço/unicode/fora da lista) é declarado no plano.
 const UNSAFE_PAYLOAD_KEY_PATTERN =
@@ -649,8 +649,8 @@ function parseSafeFileName(value: unknown): string {
 function parseAllowedContentType(value: unknown): string {
   const contentType = parseRequiredString(value, "content_type").toLowerCase();
 
-  if (!ALLOWED_IMAGE_CONTENT_TYPES.has(contentType)) {
-    throw routeError(400, "BAD_REQUEST", "unsupported_content_type", "content_type must be image/jpeg or image/png.");
+  if (!ALLOWED_EVIDENCE_CONTENT_TYPES.has(contentType)) {
+    throw routeError(400, "BAD_REQUEST", "unsupported_content_type", "content_type must be image/jpeg, image/png or application/pdf.");
   }
 
   return contentType;

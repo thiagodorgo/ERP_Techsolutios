@@ -46,6 +46,8 @@ dependencies:
   equatable: ^2.0.8
   connectivity_plus: ^6.0.0
   image_picker: ^1.1.2
+  # Seletor nativo mantido pelo projeto Flutter; licença BSD-3-Clause.
+  file_selector: 1.1.0
   # Leitura da etiqueta do veículo pela câmera (J-BIBLIOTECAS-QR-2812): versão
   # exata, só Android e iOS, com o leitor embarcado no aparelho.
   mobile_scanner: 7.5.1

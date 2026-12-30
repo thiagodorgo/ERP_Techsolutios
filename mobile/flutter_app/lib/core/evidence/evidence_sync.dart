@@ -552,8 +552,14 @@ String _safeFileName(Object? value) {
 
 String _safeContentType(Object? value) {
   final contentType = _requiredString(value, 'content_type').toLowerCase();
-  if (contentType != 'image/jpeg' && contentType != 'image/png') {
-    throw ArgumentError.value(value, 'content_type', 'Unsupported image type');
+  if (contentType != 'image/jpeg' &&
+      contentType != 'image/png' &&
+      contentType != 'application/pdf') {
+    throw ArgumentError.value(
+      value,
+      'content_type',
+      'Unsupported evidence type',
+    );
   }
   return contentType;
 }
