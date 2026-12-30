@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { calculateDispatchesSummary } from "../src/modules/operations/dispatches/dispatches.adapter";
+import { inDispatchGroup, type DispatchGroup } from "../src/modules/operations/dispatches/dispatches-view.logic";
 import type { DispatchListItem } from "../src/modules/operations/dispatches/dispatches.types";
 import { elements, installMiniDom, propsOf, type MiniDomElement } from "./helpers/mini-dom";
 
@@ -14,8 +16,14 @@ const { doc, intervals } = installMiniDom();
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 const AT = "2026-12-20T12:00:00.000Z";
+const OPERATOR_NAMES: Record<string, string> = {
+  "op-a": "Pessoa operadora Alfa",
+  "op-b": "Pessoa operadora Beta",
+  "op-novo": "Nova pessoa operadora",
+  "op-z": "Pessoa operadora Zeta",
+};
 const dispatch = (n: number, status: string, extra: Record<string, unknown> = {}) => ({
-  id: `d-${n}`, workOrderId: `wo-${n}`, operatorUserId: n % 2 ? "op-a" : "op-b", status, observation: `Obs ${n}`, reason: null, createdAt: AT, updatedAt: AT, ...extra,
+  id: `d-${n}`, workOrderId: `wo-${n}`, operatorUserId: n % 2 ? "op-a" : "op-b", operatorName: OPERATOR_NAMES[n % 2 ? "op-a" : "op-b"], status, observation: `Obs ${n}`, reason: null, createdAt: AT, updatedAt: AT, ...extra,
 });
 const DISPATCHES = [
   dispatch(1, "assigned"), dispatch(2, "accepted"), dispatch(3, "reassigned"), dispatch(4, "on_route"), dispatch(5, "arrived"),
@@ -31,11 +39,12 @@ const READ = ["field_dispatch:read", "work_orders:read"];
 const CONSOLE = [...READ, "dashboard:read", "field_location:read"];
 type Mode = "ok" | "hang" | number;
 
-async function montar(cenario: { page?: "despachos" | "console"; permissions?: readonly string[]; mode?: Mode; url?: string; total?: number; items?: typeof DISPATCHES } = {}) {
+async function montar(cenario: { page?: "despachos" | "console"; permissions?: readonly string[]; mode?: Mode; url?: string; items?: typeof DISPATCHES } = {}) {
   const server = {
     mode: cenario.mode ?? ("ok" as Mode),
     detail: "ok" as Mode,
     items: cenario.items ?? DISPATCHES,
+    reads: [] as string[],
     writes: [] as { url: string; method: string; body: Record<string, unknown> }[],
     writeStatus: 200,
     held: null as null | Promise<void>,
@@ -50,10 +59,12 @@ async function montar(cenario: { page?: "despachos" | "console"; permissions?: r
       if (server.writeStatus !== 200) return json({ error: { code: "X", reason: "x", message: "corpo cru" } }, server.writeStatus);
       const id = /dispatches\/([^/]+)/.exec(url)?.[1];
       const base = server.items.find((item) => item.id === id) ?? dispatch(99, "assigned");
-      const next = { ...base, ...body, updatedAt: new Date().toISOString() } as (typeof DISPATCHES)[number];
+      const operatorId = typeof body.operatorUserId === "string" ? body.operatorUserId : base.operatorUserId;
+      const next = { ...base, ...body, operatorName: OPERATOR_NAMES[operatorId], updatedAt: new Date().toISOString() } as (typeof DISPATCHES)[number];
       server.items = id ? server.items.map((item) => (item.id === id ? next : item)) : [...server.items, next];
       return json({ data: next });
     }
+    server.reads.push(url);
     if (server.mode === "hang") return new Promise<Response>(() => {});
     if (server.mode !== "ok") return json({ error: { message: "falhou" } }, server.mode);
     const one = /\/operations\/dispatches\/([^/?]+)$/.exec(url)?.[1];
@@ -62,7 +73,36 @@ async function montar(cenario: { page?: "despachos" | "console"; permissions?: r
       const item = server.items.find((entry) => entry.id === one)!;
       return json({ data: { ...item, acceptedAt: "2026-12-20T13:00:00.000Z", timeline: [{ id: "e1", dispatchId: one, workOrderId: item.workOrderId, eventType: "dispatch_created", fromStatus: null, toStatus: "assigned", actorUserId: null, message: "Despacho operacional criado.", createdAt: AT }] } });
     }
-    if (url.includes("/operations/dispatches")) return json({ items: server.items, pagination: { limit: 20, offset: 0, total: cenario.total ?? server.items.length } });
+    if (url.includes("/operations/dispatches")) {
+      const params = new URL(url, "http://erp.invalid").searchParams;
+      const limit = Number(params.get("limit") ?? 20);
+      const offset = Number(params.get("offset") ?? 0);
+      const enriched = server.items.map((item) => {
+        const order = WORK_ORDERS.find((entry) => entry.id === item.workOrderId);
+        return {
+          ...item, workOrderCode: order?.code, workOrderTitle: order?.title,
+          priority: (order?.priority ?? "medium") as DispatchListItem["priority"],
+          status: item.status as DispatchListItem["status"],
+        };
+      });
+      const search = params.get("search")?.toLowerCase();
+      const base = enriched.filter((item) =>
+        (!params.get("workOrderId") || item.workOrderId === params.get("workOrderId"))
+        && (!params.get("operatorUserId") || item.operatorUserId === params.get("operatorUserId"))
+        && (!params.get("priority") || item.priority === params.get("priority"))
+        && (!params.get("status") || item.status === params.get("status"))
+        && (!search || [item.id, item.workOrderCode, item.workOrderTitle, item.observation].some((value) => value?.toLowerCase().includes(search))),
+      );
+      const filtered = base.filter((item) => inDispatchGroup(item, (params.get("group") ?? "all") as DispatchGroup));
+      return json({
+        items: filtered.slice(offset, offset + limit),
+        pagination: { limit, offset, total: filtered.length },
+        summary: calculateDispatchesSummary(base),
+      });
+    }
+    if (url.endsWith("/users/options")) {
+      return json({ data: Object.entries(OPERATOR_NAMES).map(([id, name]) => ({ id, name, active: true, hasTeam: false })) });
+    }
     if (url.includes("/work-orders")) return json({ items: WORK_ORDERS, pagination: { limit: 100, offset: 0, total: WORK_ORDERS.length } });
     if (url.includes("/dashboard/summary")) return json({ data: { workOrders: { total: 10, byStatus: { open: 7 }, overdue: 0 } } });
     if (url.includes("/field-locations/latest")) return json({ items: [] });
@@ -186,10 +226,12 @@ test("despachos: as somas são as de antes, e cada cartão filtra o número que 
   await tela.fechar();
 });
 
-test("despachos: a lista cortada diz nos primeiros N; o endereço com a OS filtra e mostra o filtro", async () => {
-  const cortada = await montar({ total: 57 });
-  assert.match(cortada.kpi("Urgentes").textContent, /nos primeiros 10/);
-  assert.match(cortada.texto(), /10 primeiros despachos, de 57 no total/);
+test("despachos: o indicador e a paginação refletem o total do servidor; o endereço com a OS filtra", async () => {
+  const items = Array.from({ length: 57 }, (_, index) => dispatch(index + 1, "assigned"));
+  const cortada = await montar({ items });
+  assert.equal(cortada.valor("Aguardando saída"), "57");
+  assert.match(cortada.texto(), /1–20 de 57/);
+  assert.equal(cortada.all((el) => el.localName === "button" && el.textContent.trim() === "Próxima").length, 1);
   await cortada.fechar();
   const daOs = await montar({ url: "/operations/dispatches?workOrderId=wo-4&operatorUserId=op-b" });
   assert.deepEqual(daOs.ids(), ["d-4"]);
@@ -204,7 +246,7 @@ test("despachos: o cartão abre o detalhe logo abaixo, um por vez, com as propri
   await tela.clicar(tela.abrir("d-1"));
   assert.equal(tela.abrir("d-1").getAttribute("aria-expanded"), "true");
   const texto = tela.detalhes()[0]!.textContent;
-  for (const parte of ["OS-100", "Remoção 0", "op-a", "Atribuído", "Urgente", "Obs 1", "Não informado", "Despacho operacional criado."]) assert.ok(texto.includes(parte), parte);
+  for (const parte of ["OS-100", "Remoção 0", "Pessoa operadora Alfa", "Atribuído", "Urgente", "Obs 1", "Não informado", "Despacho operacional criado."]) assert.ok(texto.includes(parte), parte);
   await tela.clicar(tela.abrir("d-8"));
   assert.equal(tela.detalhes().length, 1);
   assert.match(tela.detalhes()[0]!.textContent, /Cliente desistiu/);
@@ -236,7 +278,8 @@ test("despachos: cada ação aparece com a permissão dela e some sem ela", asyn
     assert.equal(Boolean(tela.botao("Reatribuir")), caso.reatribuir, `reatribuir: ${caso.extra}`);
     if (caso.situacao) {
       await tela.clicar(tela.botao("Alterar situação"));
-      const cancelar = tela.all((el) => el.localName === "option" && el.getAttribute("value") === "cancelled").length;
+      const form = tela.all((el) => el.localName === "section" && el.getAttribute("aria-label") === "Alterar situação")[0]!;
+      const cancelar = elements(form, (el) => el.localName === "option" && el.getAttribute("value") === "cancelled").length;
       assert.equal(cancelar, caso.extra[0] === "field_dispatch:cancel" ? 1 : 0, `cancelar: ${caso.extra}`);
     }
     await tela.fechar();
@@ -269,7 +312,8 @@ test("despachos: atribuir, trocar e cancelar com clique duplo enviam um pedido s
   await tela.clicar(tela.botao("Reatribuir"));
   await tela.mudar("Novo operador", "op-novo");
   await enviarUmaVez("Reatribuir despacho", { method: "PATCH", url: /\/dispatches\/d-1\/reassign$/, body: { operatorUserId: "op-novo" } });
-  assert.match(tela.detalhes()[0]!.textContent, /op-novo/);
+  assert.match(tela.detalhes()[0]!.textContent, /Nova pessoa operadora/);
+  assert.doesNotMatch(tela.detalhes()[0]!.textContent, /op-novo/);
   assert.equal(tela.byClass("work-order-inline-panel").length, 0, "a janela fecha depois de gravar");
 
   await tela.clicar(tela.botao("Alterar situação"));
@@ -383,5 +427,58 @@ test("console e despachos: nenhuma cor solta no código da tela", () => {
     "operations/dispatches/components/DispatchesFilters.tsx",
   ]) {
     assert.doesNotMatch(readFileSync(new URL(`../src/modules/${file}`, import.meta.url), "utf8"), /#[0-9a-f]{3,6}\b|rgba?\(/i, file);
+  }
+});
+
+test("P-DESPACHOS-OPERADOR-PELO-CODIGO: mostra o nome e abre a página seguinte do servidor", async () => {
+  const tela = await montar({ items: Array.from({ length: 22 }, (_, index) => (
+    dispatch(index + 1, "assigned", { operatorName: `Pessoa operadora ${index + 1}` })
+  )) });
+  try {
+    assert.equal(tela.cards().length, 20);
+    assert.match(tela.abrir("d-1").textContent, /Pessoa operadora 1/);
+    assert.doesNotMatch(tela.abrir("d-1").textContent, /op-a/);
+    await tela.clicar(tela.botao("Próxima"));
+    assert.deepEqual(tela.ids(), ["d-21", "d-22"]);
+    assert.match(tela.texto(), /21–22 de 22/);
+    await tela.clicar(tela.botao("Anterior"));
+    assert.equal(tela.cards().length, 20);
+  } finally {
+    await tela.fechar();
+  }
+});
+
+test("despachos: a barra lateral e o operador encontram registros além da página carregada", async () => {
+  const items = [
+    ...Array.from({ length: 20 }, (_, index) => dispatch(index + 11, "assigned")),
+    dispatch(31, "completed", { operatorUserId: "op-z", operatorName: OPERATOR_NAMES["op-z"], observation: "Local fora da primeira página" }),
+  ];
+  const tela = await montar({ items, permissions: [...READ, "users.read"] });
+  try {
+    const { act } = await import("react");
+    const { findPaletteItems } = await import("../src/components/command-palette/sources");
+    assert.equal(tela.ids().includes("d-31"), false);
+    const results = await findPaletteItems("Local fora");
+    const result = results.find((item) => item.id === "d-31");
+    assert.ok(result, "o resultado é fornecido pelo servidor");
+    await act(async () => { result.open(); });
+    await tela.esperar();
+    assert.deepEqual(tela.ids(), ["d-31"]);
+    assert.equal(tela.detalhes().length, 1);
+    assert.ok(tela.server.reads.some((url) => url.includes("search=Local+fora") && url.includes("includeSummary=true")));
+
+    await tela.clicar(tela.botao("Filtrar"));
+    await tela.clicar(tela.botao("Limpar"));
+    const operator = tela.all((el) => el.getAttribute("id") === "despachos-operador")[0]!;
+    assert.ok(elements(operator, (el) => el.textContent === OPERATOR_NAMES["op-z"]).length > 0);
+    await act(async () => { (propsOf(operator).onChange as (event: unknown) => void)({ target: { value: "op-z" } }); });
+    await tela.esperar();
+    assert.deepEqual(tela.ids(), ["d-31"]);
+    await tela.clicar(tela.kpi("Aguardando saída"));
+    assert.equal(tela.ids().length, 0);
+    assert.match(tela.texto(), /Nenhum despacho atende aos filtros escolhidos/);
+    assert.ok(tela.server.reads.some((url) => url.includes("operatorUserId=op-z") && url.includes("group=assigned")));
+  } finally {
+    await tela.fechar();
   }
 });

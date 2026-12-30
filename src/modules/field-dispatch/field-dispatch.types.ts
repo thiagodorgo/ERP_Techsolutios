@@ -1,7 +1,7 @@
 import type { ChecklistRunRole } from "../checklists/checklist.types.js";
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { WorkOrderAssignRepository } from "../work-orders/work-order-scope.js";
-import type { WorkOrderYardReadScope } from "../work-orders/work-order.types.js";
+import type { WorkOrder, WorkOrderPriority, WorkOrderYardReadScope } from "../work-orders/work-order.types.js";
 import type { FieldDispatchRepository } from "./field-dispatch.repository.js";
 
 export const FIELD_DISPATCH_STATUSES = [
@@ -106,12 +106,28 @@ export type FieldDispatchEvent = {
   readonly createdAt: Date;
 };
 
+export const FIELD_DISPATCH_GROUP_STATUSES = {
+  assigned: ["assigned", "accepted", "reassigned"],
+  inRoute: ["on_route", "arrived"],
+  inService: ["in_service"],
+  completed: ["completed"],
+  cancelled: ["cancelled", "failed"],
+} as const satisfies Record<string, readonly FieldDispatchStatus[]>;
+
+export type FieldDispatchGroup = keyof typeof FIELD_DISPATCH_GROUP_STATUSES | "urgent";
+export type FieldDispatchPriority = WorkOrderPriority | "unknown";
+export type FieldDispatchSummary = Readonly<Record<FieldDispatchGroup, number>> & { readonly total: number };
+
 export type ListFieldDispatchesInput = {
   readonly tenantId: string;
   readonly workOrderId?: string;
   readonly operatorUserId?: string;
   readonly status?: FieldDispatchStatus;
   readonly search?: string;
+  readonly group?: FieldDispatchGroup;
+  readonly priority?: FieldDispatchPriority;
+  readonly includeSummary?: boolean;
+  readonly readWorkOrderFields?: boolean;
   readonly limit: number;
   readonly offset: number;
   // B-WO-LEITURA — só o despacho cuja OS está atribuída a um destes `assigned_operator_id` (o escopo de leitura do
@@ -122,7 +138,8 @@ export type ListFieldDispatchesInput = {
 };
 
 export type ListFieldDispatchesResult = {
-  readonly items: readonly FieldDispatch[];
+  readonly items: readonly (FieldDispatch & { readonly workOrder?: Pick<WorkOrder, "code" | "title"> & { readonly priority: string } })[];
+  readonly summary?: FieldDispatchSummary;
   readonly total: number;
   readonly limit: number;
   readonly offset: number;

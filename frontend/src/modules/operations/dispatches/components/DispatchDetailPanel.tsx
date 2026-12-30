@@ -47,7 +47,7 @@ export function DispatchDetailPanel({
           <div className="pat-ab-detail-col">
             <DetailProp label="OS">{item.workOrderCode ?? item.workOrderId}</DetailProp>
             <DetailProp label="Atendimento">{item.workOrderTitle ?? "Título não carregado"}</DetailProp>
-            <DetailProp label="Operador">{item.operatorUserId}</DetailProp>
+            <DetailProp label="Operador">{(detail ?? item).operatorName ?? "Nome indisponível"}</DetailProp>
             <DetailProp label="Situação">{getDispatchStatusLabel(item.status)}</DetailProp>
             <DetailProp label="Prioridade">{getDispatchPriorityLabel(item.priority)}</DetailProp>
             <DetailProp label="Observação">{item.observation ?? "Sem observação"}</DetailProp>

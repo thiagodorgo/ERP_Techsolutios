@@ -250,6 +250,7 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
     "src/modules/core-saas/store/prisma-core-saas.store.ts", // gestor de unidade edita pelo cargo, com a conta única
     "src/modules/expense-management/expense-management.service.ts", // aprovação pelo alcance efetivo sobre o responsável
     "src/modules/field-dispatch/field-dispatch.service.ts", // escolher técnico no despacho, alcance efetivo em lote
+    "src/modules/field-dispatch/field-dispatch.controller.ts", // nomes dos operadores em lista e detalhe, alcance efetivo em lote
     "src/modules/field-location/field-location.service.ts", // consultar posição de operadores, alcance efetivo em lote
     "src/modules/field-ops-realtime/field-ops-realtime.subscriber-filter.ts", // tempo real, alcance efetivo em lote
     "src/modules/fuel-logs/fuel-log.service.ts", // operador do abastecimento, alcance efetivo em lote

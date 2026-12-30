@@ -20,6 +20,7 @@ export type DispatchListItem = {
   readonly workOrderCode?: string;
   readonly workOrderTitle?: string;
   readonly operatorUserId: string;
+  readonly operatorName?: string;
   readonly status: DispatchStatus;
   readonly priority: DispatchPriority;
   readonly observation?: string | null;
@@ -65,6 +66,7 @@ export type DispatchesSource = "api" | "mock" | "fallback";
 export type DispatchesData = {
   readonly items: DispatchListItem[];
   readonly pagination: DispatchPagination;
+  readonly summary?: DispatchesSummary;
   readonly source: DispatchesSource;
   readonly fallbackReason?: string;
   /** O servidor recusou a leitura (401/403): a tela não pode manter o que já mostrava. */
