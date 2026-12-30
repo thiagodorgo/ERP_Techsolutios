@@ -773,4 +773,41 @@ if (!databaseUrl) {
       assert.doesNotMatch(text, /"(?:operator_?id|driver_?id|driver_?name|motorista|plate|placa|liters|litros|odometer|odometer_?km|km)"\s*:/i, surface);
     }
   });
+
+  test("T-F6-MES-DO-CUSTO-db: multa e seguro de dia 01/31 ficam no mês civil, com virada de ano, no centavo", async () => {
+    const { tenantId, vehicle, seedActor } = await seedTenant();
+    const reader = await seedActor("Leitor da Frota", FROTA);
+    await concederOrganizacao(admin, tenantId, reader.userId);
+
+    const fine = (numeroAuto: string, dataInfracao: string, valor: number) => admin.fine.create({
+      data: { tenant_id: tenantId, vehicle_id: vehicle.id, numero_auto: numeroAuto,
+        data_infracao: new Date(`${dataInfracao}T00:00:00.000Z`), orgao: "DETRAN", valor },
+    });
+    await fine("A-0701", "2026-07-01", 100.00);
+    await fine("A-0731", "2026-07-31", 50.00);
+    await fine("A-1231", "2026-12-31", 11.11);
+    await fine("A-0101", "2027-01-01", 22.22);
+    await admin.insurancePolicy.create({
+      data: { tenant_id: tenantId, vehicle_id: vehicle.id, seguradora: "Seguradora", numero_apolice: "P-0701",
+        vigencia_inicio: new Date("2026-07-01T00:00:00.000Z"), vigencia_fim: new Date("2027-07-01T00:00:00.000Z"), valor: 200.00 },
+    });
+
+    const july = (await json(200, call(reader, "/fuel-logs/fleet-consumption?from=2026-07-01&through=2026-07-31"))).data;
+    assert.equal(july.costCents, 35000); // 100.00 + 50.00 + 200.00
+    assert.deepEqual(july.groups, [{
+      month: "2026-07", vehicleId: vehicle.id, yardId: null, costCents: 35000, recoveredCents: 0, netCents: 35000,
+    }]);
+    assert.deepEqual(july.byType.map((row: { id: string; costCents: number }) => [row.id, row.costCents]), [
+      ["fine", 15000], ["insurance_policy", 20000],
+    ]);
+
+    const june = (await json(200, call(reader, "/fuel-logs/fleet-consumption?from=2026-06-01&through=2026-06-30"))).data;
+    assert.equal(june.costCents, 0, "a multa de 01/07 vazou para junho");
+
+    const december = (await json(200, call(reader, "/fuel-logs/fleet-consumption?from=2026-12-01&through=2026-12-31"))).data;
+    assert.equal(december.costCents, 1111); // só 31/12
+
+    const january = (await json(200, call(reader, "/fuel-logs/fleet-consumption?from=2027-01-01&through=2027-01-31"))).data;
+    assert.equal(january.costCents, 2222); // só 01/01
+  });
 }

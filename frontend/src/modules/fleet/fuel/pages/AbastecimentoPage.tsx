@@ -33,7 +33,7 @@ import {
   getFuelTypeLabel,
   getStationTypeLabel,
 } from "../fuel-logs.adapter";
-import { getFuelLog, updateFuelLog } from "../fuel-logs.service";
+import { getFuelLog, listFuelLogsFromApi, updateFuelLog } from "../fuel-logs.service";
 import type { FuelLog, FuelLogsFilters, FuelLogsStatusFilter } from "../fuel-logs.types";
 import { useFuelLogs } from "../useFuelLogs";
 import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
@@ -328,11 +328,30 @@ export function AbastecimentoPage() {
   const dense = useDenseList<FuelLog>({ items: listItems, columns, filter: denseFilter, defaultSort: { key: "fueledAt", dir: "desc" } });
   const searchStatus = dense.status;
   const setSearch = dense.setSearch;
-  const paletteSource = useCallback((search: string) => denseFilter(items, { search, isActive: searchStatus }).slice(0, 8).map((log) => ({
-    id: log.id,
-    label: `${resolveVehicleName(log.vehicleId) ?? "Viatura"} · ${formatFuelDate(log.fueledAt)}`,
-    open: () => { setSearch(""); setListFilter({ kind: "record", key: log.id }); setExpandedId(log.id); },
-  })), [denseFilter, items, resolveVehicleName, searchStatus, setSearch]);
+  // A busca lateral consulta o SERVIDOR (search) com o alcance da lista, para achar o registro fora da
+  // janela carregada (o 101º tem de aparecer). O filtro local segue junto para viatura/nome.
+  const paletteSource = useCallback(
+    async (search: string) => {
+      const local = denseFilter(items, { search, isActive: searchStatus });
+      const remote = await listFuelLogsFromApi(context, { search, isActive: searchStatus, limit: 8 }).then(
+        (data) => (data.source === "api" ? data.items : []),
+        () => [],
+      );
+      const seen = new Set<string>();
+      const merged: FuelLog[] = [];
+      for (const log of [...local, ...remote]) {
+        if (seen.has(log.id)) continue;
+        seen.add(log.id);
+        merged.push(log);
+      }
+      return merged.slice(0, 8).map((log) => ({
+        id: log.id,
+        label: `${resolveVehicleName(log.vehicleId) ?? "Viatura"} · ${formatFuelDate(log.fueledAt)}`,
+        open: () => { setSearch(""); setListFilter({ kind: "record", key: log.id }); setExpandedId(log.id); },
+      }));
+    },
+    [context, denseFilter, items, resolveVehicleName, searchStatus, setSearch],
+  );
   usePaletteSource(source === "api" && can("fuel_logs:read") && can("screen:fleet.fuel") ? paletteSource : null);
 
   // Totais da janela filtrada (viatura/período/busca/situação): os cartões e os gráficos não mudam com o filtro deles.

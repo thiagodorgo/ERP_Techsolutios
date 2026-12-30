@@ -28,7 +28,9 @@ export async function readFleetConsumption(
   const { prisma } = await import("../../database/prisma.js");
   const { tenantId, userId } = actor;
   const today = deriveBusinessDate(new Date());
-  const period = workOrder ? undefined : consumptionPeriod(query, today);
+  const window = workOrder ? undefined : consumptionPeriod(query, today);
+  const period = window?.instant;
+  const civilDayPeriod = window?.civilDay;
 
   return withTenantRls(prisma, tenantId, async (tx) => {
     const scope = UUID_RE.test(userId) ? await readEffectiveReachInTx(tx, { tenantId, userId }) : undefined;
@@ -72,12 +74,12 @@ export async function readFleetConsumption(
     });
     const damageCostsInExpenses = new Set(damagesFromExpenses.map((row) => row.fleet_effect_id));
     const recoveries = period ? await readRecoveries(tx, tenantId, period) : [];
-    const fines = period ? await tx.fine.findMany({
-      where: { tenant_id: tenantId, is_active: true, status: { notIn: ["cancelada", "deferida"] }, data_infracao: period },
+    const fines = civilDayPeriod ? await tx.fine.findMany({
+      where: { tenant_id: tenantId, is_active: true, status: { notIn: ["cancelada", "deferida"] }, data_infracao: civilDayPeriod },
       select: { id: true, vehicle_id: true, data_infracao: true, valor: true },
     }) : [];
-    const policies = period ? await tx.insurancePolicy.findMany({
-      where: { tenant_id: tenantId, is_active: true, status: { not: "cancelada" }, vigencia_inicio: period },
+    const policies = civilDayPeriod ? await tx.insurancePolicy.findMany({
+      where: { tenant_id: tenantId, is_active: true, status: { not: "cancelada" }, vigencia_inicio: civilDayPeriod },
       select: { id: true, vehicle_id: true, vigencia_inicio: true, valor: true },
     }) : [];
     const titles = await tx.financialTitle.findMany({
@@ -151,14 +153,14 @@ export async function readFleetConsumption(
       const yardId = yards.get(`fine/${row.id}`) ?? null;
       if (canCount(yardId)) sources.push({
         sourceType: "fine", sourceId: row.id, vehicleId: row.vehicle_id, yardId,
-        incurredAt: row.data_infracao, amountCents: cents(row.valor),
+        incurredAt: asBusinessCivilDay(row.data_infracao), amountCents: cents(row.valor),
       });
     }
     for (const row of policies) {
       const yardId = yards.get(`insurance_policy/${row.id}`) ?? null;
       if (canCount(yardId)) sources.push({
         sourceType: "insurance_policy", sourceId: row.id, vehicleId: row.vehicle_id, yardId,
-        incurredAt: row.vigencia_inicio, amountCents: cents(row.valor),
+        incurredAt: asBusinessCivilDay(row.vigencia_inicio), amountCents: cents(row.valor),
       });
     }
     for (const recovery of recoveries) {
@@ -237,11 +239,35 @@ async function readRecoveries(tx: Prisma.TransactionClient, tenantId: string, pe
   });
 }
 
-function consumptionPeriod(query: Record<string, unknown>, today: string) {
+export type ConsumptionWindow = { readonly gte: Date; readonly lt: Date };
+
+// Recorte do consumo em DOIS alinhamentos. Campos com hora (fueled_at, completed_at, spent_at,
+// settled_at) usam `instant`: a borda ancorada no fuso de negócio. Campos SÓ-DATA (data_infracao,
+// vigencia_inicio) usam `civilDay`: a data sem hora vale como dia civil de São Paulo — a borda
+// alinhada à meia-noite UTC do dia, para a virada de mês (01/07 às 00:00Z não cair em 30/06 21:00
+// de São Paulo e entrar em junho). Vale nos DOIS limites do recorte.
+export function consumptionPeriod(query: Record<string, unknown>, today: string): {
+  readonly instant: ConsumptionWindow;
+  readonly civilDay: ConsumptionWindow;
+} {
   const from = consumptionDate(query.from ?? today.slice(0, 7) + "-01");
   const through = consumptionDate(query.through ?? today);
   if (through < from) throw invalidPeriod();
-  return { gte: from, lt: new Date(through.getTime() + 86_400_000) };
+  const throughCivil = new Date(`${deriveBusinessDate(through)}T00:00:00Z`);
+  return {
+    instant: { gte: from, lt: new Date(through.getTime() + 86_400_000) },
+    civilDay: {
+      gte: new Date(`${deriveBusinessDate(from)}T00:00:00Z`),
+      lt: new Date(throughCivil.getTime() + 86_400_000),
+    },
+  };
+}
+
+// Data SÓ-DATA (data_infracao, vigencia_inicio) gravada sem hora chega como meia-noite UTC.
+// Reancora esse instante no dia civil de São Paulo para deriveCompetencia não deslocar o dia 01
+// para o mês anterior. Instante com hora é preservado como veio.
+export function asBusinessCivilDay(dateOnly: Date): Date {
+  return dateOnly.getTime() % 86_400_000 === 0 ? parseBusinessDate(dateOnly.toISOString().slice(0, 10)) : dateOnly;
 }
 
 function consumptionDate(value: unknown): Date {
