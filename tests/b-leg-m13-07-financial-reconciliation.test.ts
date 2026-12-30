@@ -73,6 +73,15 @@ test("T-C05 recusa paridade quando as duas fontes omitem um dia do período", ()
   );
 });
 
+test("T-C05 só compara dias do fluxo no fuso contábil de São Paulo", () => {
+  const utcProjection = { ...projection, period: { ...projection.period, timezone: "UTC" } };
+  assert.throws(
+    () => appendFinancialComplementsParity(snapshot, source(), result, utcProjection),
+    /financial_complements_incomplete/,
+  );
+  assert.equal(snapshot.parity.length, 1);
+});
+
 test("T-C04/T-C07 pendência e fonte incompleta não viram paridade publicada", () => {
   assert.throws(() => appendFinancialComplementsParity(snapshot, source(), {
     ...result, status: "classification_pending", held: { count: 1, amount: "0.01" },

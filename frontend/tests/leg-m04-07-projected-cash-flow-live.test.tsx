@@ -40,7 +40,8 @@ test("07f fluxo projetado reproduz dias e saldo do contrato", async () => {
   assert.deepEqual([series()[0].query.get("from"), series()[0].query.get("to")], [TODAY, plus(TODAY, 29)]);
   assert.equal(calls.some((call) => call.path === "/financial-summary"), false, "não carrega a página do Financeiro");
   assert.equal(rows(container).length, 30);
-  assert.match(plain(row(container, TODAY)!), /Hoje.*R\$ 1\.000,10.*R\$ 12,34/);
+  assert.deepEqual(all(container, "th").map((header) => plain(header).trim()), ["DIA", "JÁ ENTROU", "JÁ SAIU", "A RECEBER", "A PAGAR", "SALDO PROJETADO", ""]);
+  assert.match(plain(row(container, TODAY)!), /Hoje.*R\$ 12,34.*R\$ 1\.000,10/);
   assert.match(plain(row(container, plus(TODAY, 2))!), /R\$ 250,00.*R\$ 1\.250,10/);
   assert.match(plain(row(container, plus(TODAY, 4))!), /R\$ 2\.000,55.*-R\$ 750,45/);
   assert.ok(kpi(container, /^Saldo confirmado hoje: R\$ 987,76/));
@@ -157,6 +158,13 @@ test("07f imprimir leva os dias, o pátio e os totais do servidor na mesma folha
   const sheet = all(dom.doc.body, "section").find((el) => el.getAttribute("aria-label") === "Folha do fluxo de caixa projetado");
   assert.ok(sheet);
   assert.equal(printed, 1);
+  const printStyle = all(dom.doc.body, "style").find((style) => plain(style).includes("@page"));
+  assert.ok(printStyle);
+  assert.match(plain(printStyle), /@page \{ size: A4 landscape;/);
+  assert.deepEqual(all(sheet, "th").map(plain), ["Dia", "Já entrou", "Já saiu", "A receber", "A pagar", "Saldo projetado"]);
+  const firstDay = all(sheet, "tr")[1];
+  assert.deepEqual(all(firstDay, "td").map(plain), [br(TODAY), "R$ 12,34", "R$ 0,00", "R$ 0,00", "R$ 0,00", "R$ 1.000,10"]);
+  assert.match(plain(sheet), /Total do período: já entrou R\$ 12,34 · já saiu R\$ 0,00 · a receber R\$ 777,77 · a pagar R\$ 8\.888,88/);
   const text = plain(sheet);
   assert.ok(text.includes(`De ${br(TODAY)} a ${br(plus(TODAY, 29))} · Pátio: Pátio Norte`));
   assert.match(text, /Organização de Teste.*Saldo confirmado hoje: R\$ 987,76.*R\$ 1\.250,10.*a receber R\$ 777,77 · a pagar R\$ 8\.888,88.*Vencidos em aberto.*R\$ 55,50/);

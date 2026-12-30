@@ -16,10 +16,17 @@ export type ProjectionDocument = {
 const civil = (day: string) => day.split("-").reverse().join("/");
 const balanceText = (value: number | null) => (value === null ? "não calculado" : formatBRL(value));
 
+const MOVEMENT_COLUMNS = [
+  { key: "confirmedIn", label: "Já entrou" },
+  { key: "confirmedOut", label: "Já saiu" },
+  { key: "forecastIn", label: "A receber" },
+  { key: "forecastOut", label: "A pagar" },
+] as const;
+
 export function ProjectedCashFlowPrintPortal({ onDone, organizationName, scope, projection, days }: ProjectionDocument & { readonly onDone: () => void }) {
   const { totals, overdue } = projection;
   return (
-    <FinancePrintPortal name="projected-cash-flow" onDone={onDone}>
+    <FinancePrintPortal name="projected-cash-flow" onDone={onDone} orientation="landscape">
       <section aria-label="Folha do fluxo de caixa projetado">
         {organizationName ? <p style={{ fontSize: 12, fontWeight: 700, margin: "0 0 2px" }}>{organizationName}</p> : null}
         <h1 style={{ fontSize: 16, margin: "0 0 4px" }}>Fluxo de caixa projetado</h1>
@@ -29,25 +36,27 @@ export function ProjectedCashFlowPrintPortal({ onDone, organizationName, scope, 
           <thead>
             <tr>
               <th className="financeiro-impresso__celula financeiro-impresso__cabecalho">Dia</th>
-              {["A receber", "A pagar", "Saldo projetado", "Já entrou", "Já saiu"].map((label) => (
-                <th key={label} className="financeiro-impresso__celula financeiro-impresso__valor financeiro-impresso__cabecalho">{label}</th>
+              {MOVEMENT_COLUMNS.map(({ key, label }) => (
+                <th key={key} className="financeiro-impresso__celula financeiro-impresso__valor financeiro-impresso__cabecalho">{label}</th>
               ))}
+              <th className="financeiro-impresso__celula financeiro-impresso__valor financeiro-impresso__cabecalho">Saldo projetado</th>
             </tr>
           </thead>
           <tbody>
             {days.map((day) => (
               <tr key={day.date}>
                 <td className="financeiro-impresso__celula">{civil(day.date)}</td>
-                <td className="financeiro-impresso__celula financeiro-impresso__valor">{formatBRL(day.forecastIn)}</td>
-                <td className="financeiro-impresso__celula financeiro-impresso__valor">{formatBRL(day.forecastOut)}</td>
+                {MOVEMENT_COLUMNS.map(({ key }) => (
+                  <td key={key} className="financeiro-impresso__celula financeiro-impresso__valor">{formatBRL(day[key])}</td>
+                ))}
                 <td className="financeiro-impresso__celula financeiro-impresso__valor">{day.projectedBalance === null ? "—" : formatBRL(day.projectedBalance)}</td>
-                <td className="financeiro-impresso__celula financeiro-impresso__valor">{formatBRL(day.confirmedIn)}</td>
-                <td className="financeiro-impresso__celula financeiro-impresso__valor">{formatBRL(day.confirmedOut)}</td>
               </tr>
             ))}
           </tbody>
         </table>
-        <p style={{ fontSize: 11 }}>{`Total do período: a receber ${formatBRL(totals.forecastIn)} · a pagar ${formatBRL(totals.forecastOut)} · já entrou ${formatBRL(totals.confirmedIn)} · já saiu ${formatBRL(totals.confirmedOut)}`}</p>
+        <p style={{ fontSize: 11 }}>
+          {`Total do período: ${MOVEMENT_COLUMNS.map(({ key, label }) => `${label.toLowerCase()} ${formatBRL(totals[key])}`).join(" · ")}`}
+        </p>
         {overdue.count > 0 ? <p style={{ fontSize: 11 }}>{`Vencidos em aberto, fora do saldo projetado: a receber ${formatBRL(overdue.receivable)} · a pagar ${formatBRL(overdue.payable)}`}</p> : null}
       </section>
     </FinancePrintPortal>
