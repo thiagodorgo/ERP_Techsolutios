@@ -40,7 +40,6 @@ import type {
   ProcessDetail,
   ProcessesApiContext,
 } from "../processes.types";
-import "./novo-processo-modal.css";
 
 // B-GRV-PROCESSO-ENTRADA-REENVIO — o que a tela diz quando o envio não abriu um processo novo. A decisão é pela razão do
 // servidor, nunca pelo status: o mesmo envio já abriu com outros dados, a placa já tem processo aberto no pátio, ou não deu

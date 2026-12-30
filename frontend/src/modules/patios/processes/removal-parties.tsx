@@ -4,7 +4,6 @@ import { Button, Select } from "../../../components/ui";
 import { isMockMode } from "../../../config/env";
 import { apiRequest, type ApiReadOptions } from "../../../services/api/client";
 import { adaptGuincheirosResponse } from "../../fleet/guincheiros/guincheiros.adapter";
-import "./removal-parties.css";
 import { listAuthorityCredentials } from "../../registry/authority-credentials/authority-credentials.service";
 import { adaptSuppliersResponse } from "../../registry/suppliers/suppliers.adapter";
 import type { ProcessesApiContext } from "./processes.types";

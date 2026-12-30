@@ -10879,7 +10879,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   border: 1px solid var(--tela-fio);
   border-radius: var(--radius-8);
   background: var(--surface-panel);
-  color: var(--tela-texto-2);
+  color: var(--text-secondary);
   font: inherit;
 }
 .rep-ant-situacao .pat-btn { min-height: 32px; padding: 6px 8px; }
@@ -11113,4 +11113,86 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   .maintenance-create__next {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.novo-processo-full-width {
+  grid-column: 1 / -1;
+}
+
+.novo-processo-section-title {
+  grid-column: 1 / -1;
+  margin: var(--space-8) 0 0;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.novo-processo-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-8);
+  margin-top: var(--space-16);
+}
+
+.novo-processo-note {
+  margin: 0 0 var(--space-12);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.novo-processo-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 160px) minmax(0, 1fr);
+  gap: var(--space-8) var(--space-12);
+  margin: 0;
+}
+
+.novo-processo-summary-label {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.novo-processo-warning {
+  display: block;
+  margin: var(--space-4) 0 0;
+  font-size: var(--text-sm);
+  color: var(--color-status-warning);
+}
+
+.novo-processo-tag-row {
+  display: flex;
+  gap: var(--space-8);
+  align-items: center;
+  margin-top: var(--space-4);
+}
+
+.novo-processo-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  margin-top: var(--space-4);
+}
+
+.novo-processo-charges {
+  margin-top: var(--space-16);
+}
+
+.novo-processo-money-cell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.novo-processo-note--footer {
+  margin: 0 auto 0 0;
+  align-self: center;
+}
+
+.novo-processo-section-title--charges {
+  margin: 0 0 var(--space-8);
+}
+
+.removal-party-note {
+  grid-column: 1 / -1;
+  font-size: var(--text-sm);
 }

@@ -2,7 +2,7 @@ import { AlertTriangle, CalendarClock, Camera, ChevronDown, FileText, Link2 } fr
 import { useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 
-import { KpiStatCard } from "../../../../../components/patterns";
+import { KpiStatCard, kpiRowClass } from "../../../../../components/patterns";
 import { Button, Card } from "../../../../../components/ui";
 import { formatCount, NO_RESTRICTION_TEXT } from "../../processes.adapter";
 import {
@@ -211,7 +211,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
       </div>
       <details className="processos-more">
         <summary>Integridade da custódia</summary>
-        <div className="removals-summary">
+        <div className={`${kpiRowClass(1)} removals-summary`}>
           <KpiStatCard icon={Link2} iconColor="var(--color-status-audit)" iconBg="var(--surface-panel-muted)" value={process.custodySeqHead} label="Eventos encadeados" hint="registro de custódia" onClick={() => only("linha")} pressed={isOnly("linha")} />
         </div>
       </details>
