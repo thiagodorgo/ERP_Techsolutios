@@ -439,7 +439,7 @@ test("§2.8: resposta OK = allowlist {session, authorityName}; SEM credentialId/
     assert.equal(parsed.data.authorityName, "Departamento de Trânsito XYZ");
     const { session, ...publicData } = parsed.data;
     assertOpaqueSession(session);
-    const publicText = JSON.stringify({ data: publicData });
+    const publicText = JSON.stringify({ ...parsed, data: publicData });
     // A sessão JWE é aleatória e foi provada opaca acima; o restante do corpo não pode conter campos internos.
     assert.equal(UUID_RE.test(publicText), false, "a resposta pública fora da sessão não pode conter UUID (credentialId/tenant_id)");
     assert.equal(res.text.includes(id), false, "o credentialId nunca aparece");

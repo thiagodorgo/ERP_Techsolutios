@@ -132,7 +132,7 @@ test("§2.8: resposta FOUND minimizada — allowlist de 7 campos, SEM UUID/orige
     assert.equal(parsed.data.process.yardPublicName, "Pátio Municipal Central");
     const { session, ...publicData } = parsed.data;
     assertOpaqueSession(session);
-    const publicText = JSON.stringify({ data: publicData });
+    const publicText = JSON.stringify({ ...parsed, data: publicData });
     // A sessão JWE é aleatória e foi provada opaca acima; o restante do corpo não pode conter UUID interno.
     assert.equal(UUID_RE.test(publicText), false, "a resposta pública fora da sessão não pode conter UUID");
     assert.equal(parsed.data.process.ownerNameMasked, "P. T.");
