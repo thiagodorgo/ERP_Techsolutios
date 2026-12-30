@@ -31,7 +31,7 @@ import { databaseErrorCodes, isTransientDbError } from "../../database/transient
 // sync e o classificador de falhas transitórias. Repositório e serviço o consomem.
 // -----------------------------------------------------------------------------------------------
 
-export const EXPENSE_SYNC_ACTION_TYPES = ["expense_report.create", "expense_item.create", "expense_report.submit"] as const;
+export const EXPENSE_SYNC_ACTION_TYPES = ["expense_report.create", "expense_item.create", "expense_item.withdraw", "expense_report.submit"] as const;
 export type ExpenseSyncActionType = (typeof EXPENSE_SYNC_ACTION_TYPES)[number];
 
 // B-RDV-COMPROVANTE — o 4º tipo NÃO entra em `EXPENSE_SYNC_ACTION_TYPES`: o LOTE continua a recusá-lo
@@ -141,6 +141,7 @@ export class SyncActionAlreadyClaimedError extends Error {
 export type ExpenseSyncCommand =
   | { readonly type: "expense_report.create"; readonly input: CreateExpenseReportInput }
   | { readonly type: "expense_item.create"; readonly reportId: string; readonly input: CreateExpenseItemInput }
+  | { readonly type: "expense_item.withdraw"; readonly reportId: string; readonly itemId: string; readonly reason: string }
   | { readonly type: "expense_report.submit"; readonly reportId: string };
 
 // ---------- parse PURO, o mesmo para REST e sync (v2 §4.4: "extrair rotinas puras com o mesmo parse") ----------
@@ -266,6 +267,15 @@ export function parseSyncCommand(actor: ExpenseActorContext, type: string, paylo
     const reportId = parseRequiredUuid(payload.reportId ?? payload.report_id, "reportId");
     return { type, reportId, input: parseCreateItemCommand(actor.tenantId, reportId, payload, actor.userId) };
   }
+  if (type === "expense_item.withdraw") {
+    const reason = optionalString(payload.reason, 500);
+    if (!reason) throw new ExpenseManagementError(400, "EXPENSE_INVALID", "reason_required", "Informe o motivo da retirada.", "reason");
+    return {
+      type, reason,
+      reportId: parseRequiredUuid(payload.reportId ?? payload.report_id, "reportId"),
+      itemId: parseRequiredUuid(payload.itemId ?? payload.item_id, "itemId"),
+    };
+  }
   if (type === "expense_report.submit") {
     return { type, reportId: parseRequiredUuid(payload.reportId ?? payload.report_id, "reportId") };
   }
@@ -299,7 +309,7 @@ export function prepareSyncAction(actor: ExpenseActorContext, action: RawRecord)
   return { clientActionId, actionType: command.type, command, fingerprint, receiptKey: buildSyncReceiptKey(clientActionId) };
 }
 
-/** O relatório que o comando afeta, quando o comando o nomeia (item e submit). */
+/** O relatório que o comando afeta, quando o comando o nomeia (item, retirada e submit). */
 export function syncCommandReportId(command: ExpenseSyncCommand): string | undefined {
   return command.type === "expense_report.create" ? undefined : command.reportId;
 }
@@ -348,6 +358,10 @@ export function normalizeSyncCommand(command: ExpenseSyncCommand): Record<string
       damageDescription: input.damageDescription,
       maintenanceDescription: input.maintenanceDescription,
     };
+  }
+
+  if (command.type === "expense_item.withdraw") {
+    return { reportId: command.reportId, itemId: command.itemId, reason: command.reason };
   }
 
   return { reportId: command.reportId };

@@ -4647,6 +4647,10 @@
   "classe": "R",
   "n": 1
  },
+ "PAR /api/v1/mobile/sync/expense-actions · expense_item.withdraw": {
+  "classe": "R",
+  "n": 1
+ },
  "PAR /api/v1/mobile/sync/expense-actions · expense_report.create": {
   "classe": "R",
   "n": 1

@@ -116,6 +116,7 @@ export class InMemoryMaintenanceOrderRepository implements MaintenanceOrderRepos
 
   async maxOdometerForVehicle(tenantId: string, vehicleId: string): Promise<number | undefined> {
     const odometers = this.vehicleOrders(tenantId, vehicleId)
+      .filter((order) => order.isActive || !order.expenseItemId)
       .map((order) => order.odometer)
       .filter((odometer): odometer is number => odometer !== undefined);
 

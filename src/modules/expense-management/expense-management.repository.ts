@@ -39,6 +39,7 @@ import type {
   ListResult,
   MobileActionReceipt,
   UpdateExpenseReportInput,
+  WithdrawExpenseItemInput,
 } from "./expense-management.types.js";
 
 /** Operações de domínio de despesa — as mesmas fora e dentro da transação de sync. */
@@ -76,6 +77,8 @@ export interface ExpenseSyncTransactionRepository extends ExpenseDomainRepositor
   findLastReportDecision(input: { readonly tenantId: string; readonly reportId: string }): Promise<ExpenseReportDecision | undefined>;
   launchReimbursement(report: ExpenseReport, context: ExpenseReviewContext, input: { readonly actorUserId: string; readonly dueDate: Date; readonly issueDate: Date }): Promise<ExpenseReimbursement>;
   findReimbursement(input: { readonly tenantId: string; readonly reportId: string }): Promise<ExpenseReimbursement | undefined>;
+  /** Marca o gasto como retirado, desfaz o que ele criou na Frota e refaz o total, tudo nesta transação. Nada se apaga. */
+  withdrawItem(input: WithdrawExpenseItemInput): Promise<ExpenseItem | undefined>;
   /** Busca EXATA pela chave gravada (crua do legado ou K2t). */
   findMobileActionReceipt(input: { readonly tenantId: string; readonly clientActionId: string }): Promise<MobileActionReceipt | undefined>;
   /** Lookup compatível: chave crua E K2t do mesmo id externo, origem discriminada pela busca. */
@@ -220,7 +223,7 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
     const categories: readonly string[] = input.fieldCategories ?? ["fuel"];
     const dateDirection = input.fieldDateOrder === "asc" ? 1 : -1;
     const items: FuelExpenseRow[] = input.yardId ? [] : [...this.items.values()]
-      .filter((item) => item.tenantId === input.tenantId && categories.includes(item.categoryKey)
+      .filter((item) => item.tenantId === input.tenantId && !item.withdrawal && categories.includes(item.categoryKey)
         && (!input.fieldItemId || input.fieldItemId === item.id)
         && (!input.fieldMaintenanceOrderId || (item.fleetEffectKind === "maintenance_order" && item.fleetEffectId === input.fieldMaintenanceOrderId))
         && (!input.fieldCategories || FIELD_EXPENSE_ORIGINS.includes(this.reports.get(item.reportId)?.origin ?? "")))
@@ -275,6 +278,7 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
       createdAt: now,
       updatedAt: now,
       items: [],
+      withdrawnItems: [],
     };
 
     this.reports.set(report.id, report);
@@ -339,6 +343,20 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
     this.reports.set(updated.id, { ...updated, items: [] });
 
     return item;
+  }
+
+  // A memória não guarda a Frota: desfazer o efeito é provado no PostgreSQL.
+  async withdrawItem(input: WithdrawExpenseItemInput): Promise<ExpenseItem | undefined> {
+    const report = await this.getReport(input);
+    const item = report?.items.find(({ id }) => id === input.itemId);
+    if (!report || !item) return undefined;
+    const withdrawn: ExpenseItem = {
+      ...item, updatedAt: input.withdrawnAt,
+      withdrawal: { withdrawnAt: input.withdrawnAt, withdrawnBy: input.actorUserId, reason: input.reason },
+    };
+    this.items.set(item.id, withdrawn);
+    this.reports.set(report.id, { ...this.attachItems(report), updatedAt: input.withdrawnAt, items: [] });
+    return withdrawn;
   }
 
   async submitReport(input: { readonly tenantId: string; readonly reportId: string; readonly submittedAt: Date }): Promise<ExpenseReport> {
@@ -454,7 +472,7 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
     const resultRef = input.receipt.resultRef;
     if (!resultRef) return undefined;
 
-    if (input.receipt.actionType === "expense_item.create") {
+    if (input.receipt.actionType === "expense_item.create" || input.receipt.actionType === "expense_item.withdraw") {
       const item = this.items.get(resultRef);
       return item && item.tenantId === input.tenantId ? item.reportId : undefined;
     }
@@ -582,7 +600,9 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
 
   private attachItems(report: ExpenseReport): ExpenseReport {
     const items = [...this.items.values()].filter((item) => item.tenantId === report.tenantId && item.reportId === report.id);
-    return this.recalculate({ ...report, items });
+    return this.recalculate({
+      ...report, items: items.filter((item) => !item.withdrawal), withdrawnItems: items.filter((item) => item.withdrawal),
+    });
   }
 
   private recalculate(report: ExpenseReport, totalAmount = sumExpenseItemAmounts(report.items).toNumber()): ExpenseReport {

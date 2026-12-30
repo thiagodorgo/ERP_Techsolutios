@@ -152,6 +152,8 @@ export class PrismaMaintenanceOrderRepository implements MaintenanceOrderReposit
       where: {
         tenant_id: tenantId,
         vehicle_id: vehicleId,
+        // Gasto retirado do relatório pelo autor: a leitura digitada errada não pode barrar a certa.
+        NOT: { is_active: false, expense_item_id: { not: null } },
       },
       _max: { odometer: true },
     });

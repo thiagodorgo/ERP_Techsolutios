@@ -5001,6 +5001,10 @@ model ExpenseItem {
   maintenance_description String?
   fleet_effect_kind   String?
   fleet_effect_id     String?  @db.Uuid
+  // Retirado pelo autor no relatório devolvido: os três andam juntos (CHECK na migração) e a linha nunca se apaga.
+  withdrawn_at        DateTime? @db.Timestamptz(6)
+  withdrawn_by        String?   @db.Uuid
+  withdrawal_reason   String?
   created_at   DateTime         @default(now()) @db.Timestamptz(6)
   updated_at   DateTime         @default(now()) @updatedAt @db.Timestamptz(6)
   receipts     ExpenseReceipt[]

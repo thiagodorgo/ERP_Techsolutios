@@ -157,6 +157,8 @@ export class PrismaFuelLogRepository implements FuelLogRepository {
       where: {
         tenant_id: tenantId,
         vehicle_id: vehicleId,
+        // Gasto retirado do relatório pelo autor: a leitura digitada errada não pode barrar a certa.
+        NOT: { is_active: false, payment_mode: "expense_report" },
       },
       _max: { odometer: true },
     });
