@@ -119,7 +119,7 @@ const FILIAL_A = makeBranch({
 const FILIAL_B = makeBranch({ id: "fil-b", name: "Filial Belo Horizonte", code: "BH-01", cnpj: "12345678000195", city: "Belo Horizonte", state: "MG" });
 const FILIAL_C = makeBranch({ id: "fil-c", name: "Filial Curitiba", code: "CWB-01", status: "inactive", city: "Curitiba", state: "PR" });
 
-type FetchState = { branches: Branch[] };
+type FetchState = { branches: Branch[]; refuseList?: boolean };
 
 function freshState(): FetchState {
   return { branches: [FILIAL_A, FILIAL_B, FILIAL_C].map((branch) => ({ ...branch })) };
@@ -141,9 +141,14 @@ function installFetch(state: FetchState) {
     calls.push({ method, url: path, body: init?.body instanceof FormData ? init.body : init?.body ? (JSON.parse(String(init.body)) as unknown) : null });
 
     if (method === "GET" && path === "/branches") {
+      if (state.refuseList) return apiError(403, "forbidden");
       return json(200, { data: toBranchListDto({ items: state.branches, total: state.branches.length, limit: 100, offset: 0 }) });
     }
     const byId = /^\/branches\/([^/]+)$/.exec(path);
+    if (byId && method === "GET") {
+      const branch = state.branches.find((item) => item.id === byId[1]);
+      return branch ? json(200, { data: toBranchDto(branch) }) : apiError(404, "not_found");
+    }
     if (byId && method === "PATCH") {
       const branch = state.branches.find((item) => item.id === byId[1]);
       if (!branch) return apiError(404, "not_found");
@@ -416,6 +421,31 @@ test("B-LEG-M12-11b: sem branches:read a página mostra 'Acesso não permitido' 
     assert.match(text(page.container), /Acesso não permitido/, "a página bloqueia o acesso");
     assert.match(text(page.container), /Seu perfil não pode ver os dados das filiais/, "mensagem em linguagem de negócio");
     assert.equal(rows(page.container).length, 0, "nenhuma linha renderizada");
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("P-RASCUNHO-NA-RECUSA · Filiais avisa que descartou a edição após perda de acesso", async () => {
+  seed();
+  const state = freshState();
+  installFetch(state);
+  const page = await mountPage();
+  try {
+    await press(rowForKey(page.container, "fil-a"), "abrir a filial");
+    await press(byText(page.container, "Editar dados da empresa"), "editar a filial");
+    await type(inputById(page.container, "branch-field-name"), "Alteração ainda não salva", "nome da filial");
+
+    state.refuseList = true;
+    const timers = dom.intervals.filter(({ fn }) => fn);
+    assert.ok(timers.length > 0, "a tela registrou atualização em segundo plano");
+    await act(async () => { for (const timer of timers) timer.fn?.(); });
+    await settle();
+
+    assert.equal(inputById(page.container, "branch-field-name"), undefined, "edição fechada após a recusa");
+    assert.equal(rows(page.container).length, 0, "a lista deixa de mostrar os dados");
+    assert.match(text(page.container), /As alterações que você ainda não salvou foram descartadas/);
+    assert.equal(calls.filter(({ method }) => method === "PATCH").length, 0, "nenhum cadastro foi gravado");
   } finally {
     await page.unmount();
   }
