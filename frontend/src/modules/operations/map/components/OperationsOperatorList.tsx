@@ -188,7 +188,7 @@ export function OperationsOperatorList({
                 >
                   <button
                     type="button"
-                    className="opmap-trow__hit"
+                    className={`opmap-trow__hit${route && metrics && ordem !== "indice" ? " opmap-trow__hit--rota" : ""}`}
                     aria-label={`Abrir detalhes de ${location.displayName}`}
                     onClick={() => onOpenDetail(location)}
                   >

@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-ab-2912-t13",
+  "reason": "Acessos autorizados dos vagões do trem AB de 29/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\t-.prepareInitialAccessScopeRows\ttx.yardGroup\tyardGroup.count\tyard_groups\tPARAMETRO(tx)\t×1",
+      "reason": "ACESSOS INICIAIS: conta os grupos de pátio ativos da própria organização. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fleet-finance/fleet-consumption-read.ts\t-.readRecoveries\ttx.damage\tdamage.findMany\tdamages\tPARAMETRO(tx)\t×1",
+      "reason": "CONSUMO DA FROTA: extrato, multas, danos e títulos da organização, pelos ids já lidos nela. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fleet-finance/fleet-consumption-read.ts\t-.readRecoveries\ttx.financialTitle\tfinancialTitle.findMany\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "CONSUMO DA FROTA: extrato, multas, danos e títulos da organização, pelos ids já lidos nela. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fleet-finance/fleet-consumption-read.ts\t-.readRecoveries\ttx.fine\tfine.findMany\tfines\tPARAMETRO(tx)\t×1",
+      "reason": "CONSUMO DA FROTA: extrato, multas, danos e títulos da organização, pelos ids já lidos nela. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fleet-finance/fleet-consumption-read.ts\t-.readRecoveries\ttx.professionalStatementEntry\tprofessionalStatementEntry.findMany\tprofessional_statement_entries\tPARAMETRO(tx)\t×1",
+      "reason": "CONSUMO DA FROTA: extrato, multas, danos e títulos da organização, pelos ids já lidos nela. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/legacy-sale-regularization.service.ts\tLegacySaleRegularizationService.approveTx\ttx.impoundProcess\timpoundProcess.update\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "VENDA ANTIGA: processo, venda, saída, trilha e auditoria pela organização e pelo processo. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/legacy-sale-regularization.service.ts\tLegacySaleRegularizationService.listApprovalEvents\ttx.custodyEvent\tcustodyEvent.findMany\tcustody_events\tPARAMETRO(tx)\t×1",
+      "reason": "VENDA ANTIGA: processo, venda, saída, trilha e auditoria pela organização e pelo processo. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/legacy-sale-regularization.service.ts\tLegacySaleRegularizationService.listRequestEvents\ttx.custodyEvent\tcustodyEvent.findMany\tcustody_events\tPARAMETRO(tx)\t×1",
+      "reason": "VENDA ANTIGA: processo, venda, saída, trilha e auditoria pela organização e pelo processo. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/legacy-sale-regularization.service.ts\tLegacySaleRegularizationService.readAttempt\ttx.auctionAttempt\tauctionAttempt.findFirst\tauction_attempts\tPARAMETRO(tx)\t×1",
+      "reason": "VENDA ANTIGA: processo, venda, saída, trilha e auditoria pela organização e pelo processo. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/legacy-sale-regularization.service.ts\tLegacySaleRegularizationService.readExit\ttx.processExit\tprocessExit.findFirst\tprocess_exits\tPARAMETRO(tx)\t×1",
+      "reason": "VENDA ANTIGA: processo, venda, saída, trilha e auditoria pela organização e pelo processo. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/legacy-sale-regularization.service.ts\tLegacySaleRegularizationService.writeApprovalAuditTx\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "VENDA ANTIGA: processo, venda, saída, trilha e auditoria pela organização e pelo processo. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/legacy-sale-regularization.service.ts\tLegacySaleRegularizationService.writeRequestAuditTx\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "VENDA ANTIGA: processo, venda, saída, trilha e auditoria pela organização e pelo processo. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/closeout-prisma.repository.ts\t-.assertReconciliationReady\ttx.legacyReconciliationResult\tlegacyReconciliationResult.findMany\tlegacy_reconciliation_results\tPARAMETRO(tx)\t×1",
+      "reason": "CONFERÊNCIA DA CARGA: resultado e auditoria pela organização e pelo lote. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\t-.buildBatchEvidence\ttx.historicalRecord\thistoricalRecord.findFirst\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "CONFERÊNCIA DO PERÍODO COBRADO: de-para, acervo e cobranças pela organização e pelo processo. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\t-.buildBatchEvidence\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "CONFERÊNCIA DO PERÍODO COBRADO: de-para, acervo e cobranças pela organização e pelo processo. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/financial-uow/financial-uow-prisma.ts\tnew PrismaCostCenterRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "CENTRO DE CUSTO: procura pelo nome na própria organização. Autorizado em 29/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/legacy-import/closeout-prisma.repository.ts\tnew AuditLogRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "CONFERÊNCIA DA CARGA: resultado e auditoria pela organização e pelo lote. Autorizado em 29/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/impound-payments/impound-payment-ledger-inputs.prisma.ts\t-.resolve\ttx.payoutPlatformMarginRule\tpayoutPlatformMarginRule.findMany\tpayout_platform_margin_rules\tPARAMETRO(tx)\t×1",
+      "reason": "Saiu do código: PERCENTUAL DA PLATAFORMA: a tabela de margem antiga deu lugar à taxa por organização."
+    }
+  ]
+}

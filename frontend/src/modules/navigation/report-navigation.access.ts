@@ -56,6 +56,8 @@ export type ReportNavigationSession = {
 export type ReportNavigationOutletContext = {
   readonly reportSession: ReportNavigationSession;
   readonly navigationLoading: boolean;
+  /** Organização e usuário da tela: a releitura do menu para os mesmos dois não derruba a tela aberta. */
+  readonly identity?: string;
 };
 
 export function isReportNavigationVisible(

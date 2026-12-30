@@ -10,8 +10,7 @@ import { VehicleDrawingProvider, vehicleDrawingType } from "../../../../componen
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { ApiError } from "../../../../services/api/client";
-import { defaultAppearanceFor, type Appearance } from "../../../appearance/appearance.storage";
-import { useScreenAppearance } from "../../../appearance/useScreenAppearance";
+import { SingleDesignNotice } from "../../../appearance";
 import { describeChecklistReopen, reopenChecklistRun } from "../../../checklists/checklist-runtime.service";
 import type { ChecklistApiContext } from "../../../checklists/types";
 import { isIssuingLogoSettled, useIssuingLogo, type IssuingLogoState } from "../../../registry/branches/useIssuingBranch";
@@ -21,6 +20,8 @@ import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
 import { LancamentoChargeModal } from "../../charges/components/LancamentoChargeModal";
 import type { ChargeStatementView } from "../../charges/charges.types";
 import { useStatement } from "../../charges/useStatement";
+import { LegacyPayoutHistoryPanel } from "../../../legacy-archive/components/LegacyPayoutHistoryPanel";
+import { canReadLegacyPayouts, LEGACY_PAYOUT_PERMISSIONS } from "../../../legacy-archive/legacy-payout-history.service";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
 import { NotificationsDossierSection } from "../../notifications/components/NotificationDispatchPanel";
@@ -40,17 +41,20 @@ import type {
 } from "../processes.types";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useVehicleType } from "../useVehicleType";
+import { useYardExitRequired } from "../useYardExitComparison";
 import { useLegacyInspections } from "../useLegacyInspections";
 import { useInspectionVersions, useProcessChecklistRuns } from "../useProcessChecklistRuns";
 import { useProcessDossie } from "../useProcessDossie";
 import { isIssuingLetterheadSettled, useIssuingLetterhead, type IssuingLetterheadState } from "../useIssuingLetterhead";
-import { ChecklistCorrectionPanel, ChecklistReopenDialog, isAwaitingCorrection, VistoriasCorrecoesPanel } from "./ChecklistRunsPanel";
+import { ChecklistReopenDialog, isAwaitingCorrection, VistoriasCorrecoesPanel } from "./ChecklistRunsPanel";
 // O painel somente leitura fica num import próprio: o censo do B-SAN3-11 (T24) localiza o consumidor por esta linha.
 import { ChecklistRunsPanel } from "./ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "./CustodyHistoryPanel";
 import { DossiePrintDocument } from "./DossiePrintDocument";
-import { buildInspectionVersionChain, InspectionCorrectionDialog, InspectionSection, InspectionVersionsTab, type CorrectionSubmitResult } from "./InspectionSection";
+import { EvaluationSheet } from "./EvaluationSheet";
+import { buildInspectionVersionChain, InspectionCorrectionDialog, InspectionSection, type CorrectionSubmitResult } from "./InspectionSection";
 import { InspectionPhotosPanel } from "./InspectionPhotosPanel";
+import { YardExitComparisonPanel } from "./YardExitComparisonPanel";
 import { LegacyPhotosSection } from "./LegacyPhotosSection";
 import { IntegritySeal } from "./IntegritySeal";
 import { ProcessIdentityCard } from "./ProcessIdentityCard";
@@ -89,14 +93,11 @@ export const DOSSIE_TABS: readonly { id: DossieTabId; label: string }[] = [
 const CHECKLIST_TAB = { id: "checklist" as DossieTabId, label: "Checklist do Guincho" };
 const VISTORIAS_TAB = { id: "vistorias" as DossieTabId, label: "Vistorias e correções" };
 
-// ─── B-LEG-M02-10 fatia 10d — correção de vistoria no dossiê (3 aparências por usuário, D-TELAS-SAEM-COM-TRES) ───
-// Referência aprovada: `screen-refs/vistoria-correcao-3opcoes.reference.html`. Contêiner ÚNICO da aparência
-// `vistoria-correcao` (padrão A): A "Nas abas de hoje, ação no cartão", B "Indicadores, linha das versões e comparação",
-// C "Blocos clicáveis e linhas que abrem". Quem corrige a vistoria de RECEPÇÃO concluída é quem tem `impound:inspect`
-// (os perfis que vistoriam, igual ao sistema velho — D-DONO-1112-CORRIGE-VISTORIA-IGUAL-AO-VELHO); quem REABRE o checklist
-// do guincho é a gestão (`checklist_runs:reopen`, Q5=A/Q6=A), e o guincheiro recebe a tarefa no aplicativo. O backend é a
-// autoridade das duas.
-export const VISTORIA_CORRECAO_APPEARANCE_KEY = "vistoria-correcao";
+// ─── B-LEG-M02-10 fatia 10d — correção de vistoria no dossiê (desenho único, B-CONFIGURACOES-USUARIO) ───
+// Referência aprovada: `screen-refs/vistoria-correcao-3opcoes.reference.html`, opção B (indicadores, linha das versões e
+// comparação). Quem corrige a vistoria de RECEPÇÃO concluída é quem tem `impound:inspect` (os perfis que vistoriam, igual
+// ao sistema velho — D-DONO-1112-CORRIGE-VISTORIA-IGUAL-AO-VELHO); quem REABRE o checklist do guincho é a gestão
+// (`checklist_runs:reopen`, Q5=A/Q6=A), e o guincheiro recebe a tarefa no aplicativo. O backend é a autoridade das duas.
 
 export function isDossiePrintReady(input: {
   readonly hasProcess: boolean;
@@ -133,22 +134,8 @@ export function dossiePrintReading(
   return { state: failed.length > 0 ? "failed" : "reading", missing: new Intl.ListFormat("pt-BR").format(labels), onRetry };
 }
 
-/**
- * A aparência pessoal da correção de vistoria. Sem os provedores de sessão e de organização (render isolado da View nos
- * testes de SSR), `useScreenAppearance` lança; aqui isso vira o padrão da tela (A) — o mesmo molde de
- * `useWorkOrderChecklistsAppearance`. No app, com os provedores, a leitura é a de toda tela com aparência.
- */
-export function useVistoriaCorrecaoAppearance(): Appearance {
-  try {
-    return useScreenAppearance(VISTORIA_CORRECAO_APPEARANCE_KEY).appearance;
-  } catch {
-    return defaultAppearanceFor(VISTORIA_CORRECAO_APPEARANCE_KEY);
-  }
-}
-
 /** O que a correção de vistoria precisa na View (o contêiner fia os hooks, as permissões e os diálogos). */
 export type DossieCorrectionProps = {
-  readonly appearance: Appearance;
   readonly versions: InspectionVersionsData | null;
   readonly versionsLoading: boolean;
   readonly versionsError: string | null;
@@ -201,10 +188,9 @@ export function checklistReopenFailure(error: unknown): string {
 // Ω-VID PR-08 — a aba "Checklist do Guincho" só entra para quem tem checklist_runs:read (gate duplo no backend com
 // impound:read; a UI molda/esconde, o backend é a autoridade). Posicionada logo após a Vistoria de Recepção — ambas
 // são artefatos capturados em campo na recepção do veículo.
-export function dossieTabsFor(canReadChecklist: boolean, appearance: Appearance = "A"): readonly { id: DossieTabId; label: string }[] {
-  // B-LEG-M02-10 fatia 10d — nas aparências B e C da correção de vistoria, "Vistoria de Recepção" e "Checklist do Guincho"
-  // viram UMA aba, "Vistorias e correções", no lugar da recepção (EMENDA 10d-AP, decisão de forma; a A mantém as de hoje).
-  if (appearance !== "A") return DOSSIE_TABS.map((tab) => (tab.id === "inspection" ? VISTORIAS_TAB : tab));
+export function dossieTabsFor(canReadChecklist: boolean, unified = false): readonly { id: DossieTabId; label: string }[] {
+  // Com a correção de vistoria, "Vistoria de Recepção" e "Checklist do Guincho" viram UMA aba, "Vistorias e correções".
+  if (unified) return DOSSIE_TABS.map((tab) => (tab.id === "inspection" ? VISTORIAS_TAB : tab));
   if (!canReadChecklist) return DOSSIE_TABS;
   // Insere logo APÓS a "Vistoria de Recepção" por id (robusto a novas abas — não depende de índices fixos).
   const at = DOSSIE_TABS.findIndex((tab) => tab.id === "inspection");
@@ -263,6 +249,8 @@ export type VehicleDossieViewProps = {
   readonly printReading?: PrintReading;
   readonly notificationsSection?: ReactNode;
   readonly peopleSection?: ReactNode;
+  /** B-LEG-M05-04b — o repasse deste processo gravado pelo sistema antigo, na aba Débitos; só para quem pode ler. */
+  readonly legacyPayoutSection?: ReactNode;
   /** B-LEG-M07-05 (05c) — as notas lançadas à mão, na aba Liberação (o mesmo lugar delas na página do processo). */
   readonly manualNotesSection?: ReactNode;
   /** B-LEG-M02-10 fatia 10d — sem ele, as abas de vistoria ficam como antes (somente leitura). */
@@ -285,6 +273,12 @@ function PendingNotice({ correction }: { readonly correction: DossieCorrectionPr
       </Button>
     </div>
   );
+}
+
+/** A comparação saída × entrada na janela: lê a liberação só para saber se o quadro precisa aparecer. */
+function LinkedYardExitComparison({ processId, context, runs }: { readonly processId: string; readonly context: ProcessesApiContext; readonly runs: readonly ChecklistRunSummaryItem[] }) {
+  const exitRequired = useYardExitRequired(context, processId);
+  return <YardExitComparisonPanel processId={processId} context={context} exitRequired={exitRequired} runs={runs} />;
 }
 
 /**
@@ -342,17 +336,17 @@ function DossieContent({
   printReading,
   notificationsSection,
   peopleSection,
+  legacyPayoutSection,
   manualNotesSection,
   correction,
   canInspect = false,
   inspectionReading,
   onOpenReception,
 }: VehicleDossieViewProps) {
-  const appearance: Appearance = correction?.appearance ?? "A";
-  const tabs = dossieTabsFor(canReadChecklist, appearance).filter((item) => item.id !== "charges" || !statementDenied);
-  // B-LEG-M02-10 fatia 10d — trocar de aparência com a aba de vistoria aberta leva à aba equivalente (A ⇄ B/C).
-  const mappedTab: DossieTabId =
-    appearance === "A" ? (activeTab === "vistorias" ? "inspection" : activeTab) : activeTab === "inspection" || activeTab === "checklist" ? "vistorias" : activeTab;
+  const unified = Boolean(correction);
+  const tabs = dossieTabsFor(canReadChecklist, unified).filter((item) => item.id !== "charges" || !statementDenied || Boolean(legacyPayoutSection));
+  // Links antigos para as abas "Vistoria de Recepção"/"Checklist do Guincho" levam à aba unificada.
+  const mappedTab: DossieTabId = unified && (activeTab === "inspection" || activeTab === "checklist") ? "vistorias" : activeTab;
   // Ω-VID PR-08 (junta, MÉDIA) — auto-cura: se a aba ativa não é mais válida (ex.: a permissão de checklist caiu com
   // o modal aberto e activeTab==="checklist"), degrada para a Visão Geral em vez de um painel VAZIO sem aria-label.
   const effectiveTab: DossieTabId = tabs.some((item) => item.id === mappedTab) ? mappedTab : "overview";
@@ -474,66 +468,39 @@ function DossieContent({
           </Card>
         ) : null}
 
-        {effectiveTab === "inspection" && correction && !unreadable ? (
-          <div data-aparencia="A">
-            <InspectionVersionsTab
-              view={inspection}
-              versions={correction.versions}
-              loading={correction.versionsLoading}
-              error={correction.versionsError}
-              loadedAt={correction.versionsLoadedAt}
+        {effectiveTab === "vistorias" && correction ? (
+          <div data-aparencia="B">
+            <SingleDesignNotice screenKey="vistoria-correcao" />
+            {inspection && !unreadable && (!inspection.complete || !inspection.inspection.completedAt) ? (
+              <Card title="Vistoria de recepção em andamento">
+                <InspectionSection view={inspection} context={context} />
+              </Card>
+            ) : null}
+            <VistoriasCorrecoesPanel
+              chain={chain}
+              runs={canReadChecklist ? checklistRuns : []}
+              loading={checklistLoading || correction.versionsLoading}
+              error={correction.versionsError ?? (canReadChecklist ? checklistError : null)}
+              denied={correction.versionsDenied}
+              loadedAt={correction.versionsLoadedAt ?? correction.checklistLoadedAt}
+              canReopen={correction.canReopen && canReadChecklist}
+              legacyRunIds={correction.legacyRunIds}
               canCorrect={correction.canCorrect}
               locked={correctionLocked}
-              context={context}
+              focusKey={correction.focusKey}
+              onRetry={onReloadAll}
+              onReopen={(runId) => correction.onRequestReopen(runId)}
               onCorrect={correction.onRequestCorrect}
-              onRetry={correction.onReloadVersions}
+              now={correction.now}
             />
           </div>
         ) : null}
 
-        {effectiveTab === "vistorias" && correction ? (
-          appearance === "B" ? (
-            <div data-aparencia="B">
-              <VistoriasCorrecoesPanel
-                appearance="B"
-                chain={chain}
-                runs={canReadChecklist ? checklistRuns : []}
-                loading={checklistLoading || correction.versionsLoading}
-                error={correction.versionsError ?? (canReadChecklist ? checklistError : null)}
-                denied={correction.versionsDenied}
-                loadedAt={correction.versionsLoadedAt ?? correction.checklistLoadedAt}
-                canReopen={correction.canReopen && canReadChecklist} legacyRunIds={correction.legacyRunIds}
-                canCorrect={correction.canCorrect}
-                locked={correctionLocked}
-                focusKey={correction.focusKey}
-                onRetry={onReloadAll}
-                onReopen={(runId) => correction.onRequestReopen(runId)}
-                onCorrect={correction.onRequestCorrect}
-                now={correction.now}
-              />
-            </div>
-          ) : (
-            <div data-aparencia="C">
-              <VistoriasCorrecoesPanel
-                appearance="C"
-                chain={chain}
-                runs={canReadChecklist ? checklistRuns : []}
-                loading={checklistLoading || correction.versionsLoading}
-                error={correction.versionsError ?? (canReadChecklist ? checklistError : null)}
-                denied={correction.versionsDenied}
-                loadedAt={correction.versionsLoadedAt ?? correction.checklistLoadedAt}
-                canReopen={correction.canReopen && canReadChecklist} legacyRunIds={correction.legacyRunIds}
-                canCorrect={correction.canCorrect}
-                locked={correctionLocked}
-                focusKey={correction.focusKey}
-                onRetry={onReloadAll}
-                onReopen={(runId) => correction.onRequestReopen(runId)}
-                onCorrect={correction.onRequestCorrect}
-                now={correction.now}
-              />
-            </div>
-          )
+        {(effectiveTab === "inspection" || effectiveTab === "vistorias") && !unreadable ? (
+          <EvaluationSheet key={`ficha-${process.id}`} processId={process.id} view={inspection} context={context} onChanged={onReload} />
         ) : null}
+
+        {effectiveTab === "inspection" || effectiveTab === "vistorias" ? <LinkedYardExitComparison key={process.id} processId={process.id} context={context} runs={checklistRuns} /> : null}
 
         {effectiveTab === "photos" && !unreadable ? (
           <Card title="Fotos do veículo">
@@ -547,26 +514,9 @@ function DossieContent({
             aparece sem a permissão — dossieTabsFor); o painel ainda defende com o estado "denied" (backend é a
             autoridade do gate duplo). Somente leitura: o guincheiro preenche no mobile. */}
         {effectiveTab === "checklist" && canReadChecklist && !correction ? (
-          <ChecklistRunsPanel runs={checklistRuns} loading={checklistLoading} error={checklistError} denied={checklistDenied} onRetry={onReloadChecklist} />
+          <ChecklistRunsPanel runs={checklistRuns} loading={checklistLoading} error={checklistError} denied={checklistDenied} onRetry={onReloadChecklist} showStage />
         ) : null}
 
-        {effectiveTab === "checklist" && canReadChecklist && correction ? (
-          <div data-aparencia="A">
-            <ChecklistCorrectionPanel
-              runs={checklistRuns}
-              loading={checklistLoading}
-              error={checklistError}
-              denied={checklistDenied}
-              loadedAt={correction.checklistLoadedAt}
-              canReopen={correction.canReopen} legacyRunIds={correction.legacyRunIds}
-              locked={correctionLocked}
-              focusRunId={correction.focusKey?.startsWith("checklist-") ? correction.focusKey.slice("checklist-".length) : null}
-              onRetry={onReloadChecklist}
-              onReopen={correction.onRequestReopen}
-              now={correction.now}
-            />
-          </div>
-        ) : null}
 
         {effectiveTab === "timeline" ? (
           <>
@@ -586,16 +536,22 @@ function DossieContent({
         ) : null}
 
         {effectiveTab === "charges" ? (
-          <GuiaDebitos
-            conferenceVehicle={{ label: process.vehiclePlate ?? "Veículo sem placa", enteredAt: process.enteredAt ?? null }}
-            statement={statement}
-            loading={statementLoading}
-            error={statementError}
-            denied={statementDenied}
-            canCreate={canCreateCharge}
-            onRetry={onReloadStatement}
-            onLaunch={onLaunchCharge}
-          />
+          <>
+          {/* Sem acesso à cobrança a guia não aparece; o repasse antigo tem permissão própria e continua alcançável. */}
+          {!statementDenied ? (
+            <GuiaDebitos
+              conferenceVehicle={{ label: process.vehiclePlate ?? "Veículo sem placa", enteredAt: process.enteredAt ?? null }}
+              statement={statement}
+              loading={statementLoading}
+              error={statementError}
+              denied={statementDenied}
+              canCreate={canCreateCharge}
+              onRetry={onReloadStatement}
+              onLaunch={onLaunchCharge}
+            />
+          ) : null}
+          {legacyPayoutSection}
+          </>
         ) : null}
 
         {effectiveTab === "release" ? (
@@ -639,9 +595,9 @@ export function VehicleDossieModal({
   const canCreateCharge = can("charging:create") && can("screen:impound_charges");
   const canTransition = can("impound:transition");
   const canReadChecklist = can("checklist_runs:read");
+  const canReadLegacyPayout = canReadLegacyPayouts(LEGACY_PAYOUT_PERMISSIONS.filter((permission) => can(permission)));
   const canReopenChecklist = can("checklist_runs:reopen");
   const canCorrectInspection = can("impound:inspect");
-  const appearance = useVistoriaCorrecaoAppearance();
   const orgName = activeContext?.tenantName ?? null;
 
   const [tab, setTab] = useState<DossieTabId>("overview");
@@ -877,12 +833,13 @@ export function VehicleDossieModal({
             context={context}
             canUpdate={canUpdate}
             onChanged={() => void reload()}
-            appearance={appearance}
+            appearance="B"
             financialInstitutionName={process.financialInstitutionName}
             enteredAt={process.enteredAt}
             vehiclePlate={process.vehiclePlate}
           />
         ) : null}
+        legacyPayoutSection={process && canReadLegacyPayout ? <LegacyPayoutHistoryPanel key={process.id} processId={process.id} embedded /> : null}
         manualNotesSection={process ? <ManualNotesPanel key={process.id} processId={process.id} onWindowChange={setManualNoteWindowOpen} /> : null}
         canInspect={canCorrectInspection}
         inspectionReading={inspectionReading}
@@ -891,7 +848,6 @@ export function VehicleDossieModal({
           setReception({ target, processId: process.id, status: process.status, label: getVehicleLabel(process), detail: [process.vehicleBrand, process.vehicleModel, process.vehicleColor, yardName].filter(Boolean).join(" · ") });
         }}
         correction={{
-          appearance,
           versions: versions.data,
           versionsLoading: versions.loading,
           versionsError: versions.error,

@@ -252,7 +252,7 @@ test("T-17 · OWNER_INITIAL sem notificationId oferece Registrar notificação r
 });
 
 test("T-17 · ação e modal do registro realizado funcionam nas três aparências aprovadas", async () => {
-  for (const appearance of ["A", "B", "C"] as const) {
+  for (const appearance of ["A"] as const) {
     dom.storage.clear();
     dom.win.localStorage.setItem(
       `techsol.aparencia.${CONTEXT.tenantId}.${mockSession.user.id}`,

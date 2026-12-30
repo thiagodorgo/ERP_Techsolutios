@@ -23,7 +23,7 @@ async function setup(role: "custody_yard" | "custody_exit", actorRole: "manager"
     tenantId,
     userId: randomUUID(),
     roles: [actorRole] as const,
-    permissions: ["impound:yard_checklist_create", "checklist_runs:update"] as const,
+    permissions: ["impound:yard_checklist_create", "checklist_runs:update", "checklist_runs:complete"] as const,
     explicitPermissions: true,
   };
   const organization = { ...actor, userId: randomUUID(), roles: ["manager"] as const };

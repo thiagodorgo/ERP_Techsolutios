@@ -9,6 +9,7 @@ import type {
   PayoutRulePart,
   PayoutRuleVersion,
   PendingPayoutRule,
+  PayoutPendingReason,
 } from "./payout-rules.types";
 import type { YardsApiContext } from "./yards.types";
 
@@ -40,12 +41,13 @@ export async function listPendingPayoutRules(context: YardsApiContext, yardId: s
   if (!Array.isArray(items)) return unexpected();
   return Promise.all(items.map(async (input) => {
     const item = asRecord(input);
-    const base = adaptRule(item);
-    if (item.scope === "YARD") return { ...base, forItem: false, itemName: null, obsolete: yardRule !== null };
+    const base = { ...adaptRule(item), ...adaptPending(item) };
+    const superseded = base.pendingReason === "active_rule_exists";
+    if (item.scope === "YARD") return { ...base, forItem: false, itemName: null, obsolete: superseded || yardRule !== null };
     if (item.scope !== "YARD_ITEM") return unexpected();
     const query = new URLSearchParams({ scope: "YARD_ITEM", yardPriceSheetId: requiredText(item.yardPriceSheetId), priceSheetItemId: requiredText(item.priceSheetItemId) });
     const current = await apiRequest<unknown>(`${basePath(yardId)}/rules?${query}`, context);
-    return { ...base, forItem: true, itemName: adaptItemName(item), obsolete: current !== null && Boolean(adaptRule(current)) };
+    return { ...base, forItem: true, itemName: adaptItemName(item), obsolete: superseded || (current !== null && Boolean(adaptRule(current))) };
   }));
 }
 
@@ -94,6 +96,12 @@ export async function createPayoutRuleDraft(context: YardsApiContext, yardId: st
  */
 export async function activatePayoutRule(context: YardsApiContext, yardId: string, ruleId: string, reason: string, expectedActiveRuleId: string | null, effectiveFrom?: string): Promise<void> {
   await apiRequest<unknown>(`${basePath(yardId)}/rules/${encodeURIComponent(ruleId)}/activate`, { ...context, method: "POST", body: { reason, expectedActiveRuleId, ...(effectiveFrom ? { effectiveFrom } : {}) } });
+}
+
+/** `confirmable` só vale com o `true` do servidor: rascunho sem essa resposta não ganha botão. */
+function adaptPending(item: Record<string, unknown>): { confirmable: boolean; pendingReason: PayoutPendingReason | null } {
+  const reason = item.pendingReason;
+  return { confirmable: item.confirmable === true, pendingReason: reason === "awaiting_confirmation" || reason === "active_rule_exists" ? reason : null };
 }
 
 function adaptRecipient(input: unknown): PayoutRecipient {
@@ -208,6 +216,7 @@ const REFUSALS: Readonly<Record<string, string>> = {
   payout_active_rule_changed: "A regra em vigor mudou enquanto esta janela estava aberta.",
   payout_rule_superseded: "A sua regra entrou em vigor e depois foi trocada por outra. Feche a janela para ver a atual.",
   recipient_not_eligible: "O recebedor precisa estar ativo e com a conta conferida.",
+  payout_rule_history_not_confirmable: "Há uma regra em vigor: a regra do sistema antigo não pode substituí-la.",
   invalid_percentage: "O percentual precisa ficar entre 0 e 100.",
   invalid_displayName: "Informe o nome do recebedor, com até 160 letras.",
   invalid_reason: "Informe o motivo, com até 500 letras.",

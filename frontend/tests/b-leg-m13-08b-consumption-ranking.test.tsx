@@ -4,7 +4,7 @@ import React, { type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
-import { APPEARANCE_SCREENS } from "../src/modules/appearance/appearance.registry";
+import { APPEARANCE_SCREENS, READY_SCREENS } from "../src/modules/appearance/appearance.registry";
 import {
   chipFiltroRanking,
   type EstoqueItemRow,
@@ -13,8 +13,6 @@ import {
   type EstoqueViewModel,
 } from "../src/modules/inventory/pages/views/estoque.shared";
 import { EstoqueViewA } from "../src/modules/inventory/pages/views/EstoqueViewA";
-import { EstoqueViewB } from "../src/modules/inventory/pages/views/EstoqueViewB";
-import { EstoqueViewC } from "../src/modules/inventory/pages/views/EstoqueViewC";
 
 // ---------------------------------------------------------------------------------------------------------------
 // B-LEG-M13-08 fatia 08b (plano-B-LEG-M13-08.md §5, §9) — T-08B-03: o Estoque entrega as 3 aparências registradas
@@ -30,11 +28,8 @@ import { EstoqueViewC } from "../src/modules/inventory/pages/views/EstoqueViewC"
 // (ERR_MODULE_NOT_FOUND) e a entrada "estoque" não está no registro.
 // ---------------------------------------------------------------------------------------------------------------
 
-const VIEWS = [
-  ["A", EstoqueViewA],
-  ["B", EstoqueViewB],
-  ["C", EstoqueViewC],
-] as const;
+// B-CONFIGURACOES-USUARIO (F7): o Estoque tem um desenho só (o A).
+const VIEWS = [["A", EstoqueViewA]] as const;
 
 const ITEM: EstoqueItemRow = {
   id: "itm-1",
@@ -118,19 +113,9 @@ function botoesRanking(html: string): string[] {
 }
 
 test("T-08B-03: Estoque entrega A B C com ranking clicável e operações preservadas", () => {
-  // (0) Registro: a tela entra no menu de aparência com os rótulos da referência aprovada.
-  const estoque = APPEARANCE_SCREENS.find((screen) => screen.key === "estoque");
-  assert.ok(estoque, `telas no registro: ${JSON.stringify(APPEARANCE_SCREENS.map((s) => s.key))}`);
-  assert.equal(estoque.label, "Estoque");
-  assert.deepEqual(
-    estoque.options.map((option) => [option.value, option.label]),
-    [
-      ["A", "Padrão fiel com BI"],
-      ["B", "Analítica"],
-      ["C", "Mapa de custódia"],
-    ],
-    "rótulos = seletor de estoque-3opcoes.reference.html",
-  );
+  // (0) B-CONFIGURACOES-USUARIO: a tela está pronta (um desenho só) e saiu da escolha de aparência.
+  assert.equal(APPEARANCE_SCREENS.some((screen) => screen.key === "estoque"), false);
+  assert.equal(READY_SCREENS.estoque, "A");
 
   // (0b) Helper puro do chip: o filtro ativo só vira chip quando casa com uma linha do ranking.
   assert.equal(chipFiltroRanking(RANKING, "MAT-001"), "MAT-001 · Parafuso");

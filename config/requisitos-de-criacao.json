@@ -132,6 +132,26 @@
     "timezone": "Fuso horário"
   },
   "cadastros": {
+    "payoutYardTaxProfileDraft": {
+      "classe": "CADASTRO",
+      "exige": [
+        "scope",
+        "tax_code",
+        "rate_percent",
+        "regime",
+        "source"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout.service.ts",
+        "funcao": "prepareTaxProfileDraft"
+      },
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/payouts/yards/:yardId/tax-profile"
+      ],
+      "falta": null
+    },
     "platformPayoutShareRate": {
       "classe": "CADASTRO",
       "exige": [
@@ -1400,6 +1420,153 @@
     }
   },
   "internos": {
+    "legacy_cutover_notices": {
+      "classe": "INTERNO",
+      "exige": ["origin", "external_id", "kind", "envelope_ref"],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/cutover-notice-mailbox.prisma.ts",
+        "funcao": "receive"
+      },
+      "tela": null,
+      "teste": "tests/legacy-cutover-notice-mailbox-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Guarda o aviso externo que chega com a organização fechada na virada; tabela técnica, não é cadastro de negócio."
+    },
+    "legacyRollbackBeforeOpen": {
+      "classe": "INTERNO",
+      "exige": ["batchId", "rollbackId"],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/rollback.validators.ts",
+        "funcao": "validateRollbackRef"
+      },
+      "tela": null,
+      "teste": "tests/legacy-rollback-before-open-route-db.test.ts",
+      "rotas": ["POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/execute-before-open"],
+      "falta": null,
+      "motivo": "Desfaz a carga antes da abertura a partir de lote e plano já existentes; só a plataforma, não cria cadastro de negócio."
+    },
+    "legacyCutoverEvent": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/rollback-prisma.repository.ts",
+        "funcao": "appendRollbackEvent"
+      },
+      "tela": null,
+      "teste": null,
+      "falta": null,
+      "rotas": [],
+      "motivo": "Registra cada ato de reversão na trilha do lote legado existente."
+    },
+    "legacyCutoverState": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/cutover-state-prisma.repository.ts",
+        "funcao": "transition"
+      },
+      "tela": null,
+      "teste": null,
+      "falta": null,
+      "rotas": [],
+      "motivo": "Grava o estado operacional e as evidências do lote existente durante a virada da organização."
+    },
+    "legacy_cutover_admissions": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/cutover-admission-prisma.ts",
+        "funcao": "insert"
+      },
+      "tela": null,
+      "teste": null,
+      "falta": null,
+      "rotas": [],
+      "motivo": "Grava a admissão de trabalho durante a política de virada para permitir a drenagem de escritas."
+    },
+    "branch_receita_lookups": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/branches/branch-receita.ts",
+        "funcao": "lookupReceita"
+      },
+      "tela": null,
+      "teste": null,
+      "falta": null,
+      "rotas": [
+        "POST /api/v1/branches/receita-lookup"
+      ],
+      "motivo": "Reserva e registra o resultado da consulta externa de CNPJ pedida por uma sessão autorizada."
+    },
+    "branch_receita_monthly_usage": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/branches/branch-receita.ts",
+        "funcao": "lookupReceita"
+      },
+      "tela": null,
+      "teste": null,
+      "falta": null,
+      "rotas": [],
+      "motivo": "Contabiliza as consultas ao provedor no mês da reserva e mantém o limite mensal."
+    },
+    "legacySaleRegularization": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound/legacy-sale-regularization.service.ts",
+        "funcao": "request"
+      },
+      "tela": null,
+      "teste": null,
+      "falta": null,
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/legacy-sale-regularization/request",
+        "POST /api/v1/impound-processes/:processId/legacy-sale-regularization/approve"
+      ],
+      "motivo": "Registra pedido e aprovação de atos distintos na trilha de um processo com venda importada."
+    },
+    "legacyBilledPeriodBatch": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/release/release.routes.ts",
+        "funcao": "createReleaseRouter"
+      },
+      "tela": null,
+      "teste": null,
+      "falta": null,
+      "rotas": [
+        "POST /api/v1/impound-processes/legacy-billed-periods/batch"
+      ],
+      "motivo": "Confere em lote períodos já cobrados do sistema legado, com alcance e evidência conferidos por item."
+    },
+    "collectionJustification": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/checklists/checklist.service.ts",
+        "funcao": "recordCollectionJustification"
+      },
+      "tela": null,
+      "teste": null,
+      "falta": null,
+      "rotas": [
+        "POST /api/v1/mobile/checklist-runs/:runId/collection-justification"
+      ],
+      "motivo": "Grava a justificativa de execução pela web em uma vistoria já existente e dentro do alcance do gestor."
+    },
     "fleetPayableReviewConfirmation": {
       "classe": "INTERNO",
       "door": "internal",
@@ -2344,7 +2511,10 @@
       "conferidoEm": null,
       "tela": null,
       "teste": null,
-      "rotas": [],
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/legacy-sale-regularization/request",
+        "POST /api/v1/impound-processes/:processId/legacy-sale-regularization/approve"
+      ],
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
@@ -2487,7 +2657,7 @@
       "conferidoEm": null,
       "tela": null,
       "teste": null,
-      "rotas": [],
+      "rotas": ["POST /api/v1/impound-processes/legacy-billed-periods/batch"],
       "falta": {
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
@@ -3150,6 +3320,76 @@
       "rotas": ["POST /api/v1/provider-change-requests/:requestId/cancel"],
       "falta": null,
       "motivo": "Cancela um pedido pendente que já existe, com motivo obrigatório; não cria cadastro nenhum."
+    },
+    "legacyCutoverEvent": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Evento da máquina de estado da virada; gravado pelo servidor a cada pedido, nunca é cadastro de negócio."
+    },
+    "legacyCutoverState": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Estado da virada por organização; infraestrutura do corte de escrita, gravada pelo servidor sem tela."
+    },
+    "legacy_cutover_admissions": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Admissão de escrita na virada; tabela técnica autorizada pelo servidor, não é cadastro de negócio."
+    },
+    "branch_receita_lookups": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": ["POST /api/v1/branches/receita-lookup"],
+      "falta": null,
+      "motivo": "Cache da consulta de CNPJ à Receita Federal; registro técnico da consulta, não é cadastro de filial."
+    },
+    "branch_receita_monthly_usage": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Contador mensal de uso da consulta à Receita; controle de cota da API externa, não é cadastro."
+    },
+    "checklistCollectionJustification": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": ["POST /api/v1/mobile/checklist-runs/:runId/collection-justification"],
+      "falta": null,
+      "motivo": "Grava a justificativa da vistoria de coleta/entrega numa execução já existente; não cria cadastro."
+    },
+    "yardPayoutTaxProfile": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": ["POST /api/v1/payouts/yards/:yardId/tax-profile"],
+      "falta": null,
+      "motivo": "Perfil fiscal de repasse por pátio; rota ainda não ativada no serviço (responde 503), nada é gravado."
     }
   },
   "semCriterio": [

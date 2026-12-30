@@ -184,7 +184,7 @@ export function PainelPatiosView({
       ) : null}
 
       {loading && !summary ? (
-        <div className="pat-kpi-row pat-kpi-row--3" aria-hidden="true">
+        <div className="pat-kpi-row pat-kpi-row--6" aria-hidden="true">
           {Array.from({ length: 6 }).map((_, index) => (
             <Card key={index}>
               <Skeleton lines={2} />
@@ -199,7 +199,7 @@ export function PainelPatiosView({
 
       {summary ? (
         <>
-          <div className="pat-kpi-row pat-kpi-row--3" aria-live="polite">
+          <div className="pat-kpi-row pat-kpi-row--6" aria-live="polite">
             {summaryCards.map((card) => (
               <KpiStatCard
                 key={card.label}

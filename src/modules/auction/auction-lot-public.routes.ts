@@ -3,10 +3,13 @@ import { Router, type Request } from "express";
 import type { PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { createLogger } from "../../infra/logging/logger.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { containSourceFailure, pipeFileToResponse } from "../evidence/serve-verified-file.js";
 import { createDefaultAuctionLotArtifactStore, type AuctionLotArtifactStore } from "./auction-lot-artifact-store.js";
 import { openLotLink } from "./auction-lot-link.js";
+
+const logger = createLogger();
 
 export const LINK_UNAVAILABLE_STATUS = 404;
 const SAFE_HEADERS = {
@@ -128,7 +131,16 @@ export function createAuctioneerLinkRouter(repository: AuctionLotPublicRepositor
   router.post("/links/:envelope/download", handleAsyncRoute(async (request, response) => {
     const resolved = await resolveToken(repository, request.params.envelope as string);
     if (!resolved || resolved.row.kind !== "DOWNLOAD" || !resolved.row.artifact_ref) return unavailable(response);
-    const stream = containSourceFailure(await store.open({ tenantId: resolved.tenantId, ref: resolved.row.artifact_ref }));
+    let source: Awaited<ReturnType<AuctionLotArtifactStore["open"]>>;
+    try {
+      source = await store.open({ tenantId: resolved.tenantId, ref: resolved.row.artifact_ref });
+    } catch (error) {
+      // Link público: o motivo (caminho, armazenamento) fica só no registro interno; a baixa não é contada.
+      logger.error({ err: error, dispatchId: resolved.row.dispatch_id }, "auction lot artifact unavailable");
+      response.set(SAFE_HEADERS).status(503).json({ error: { reason: "artifact_unavailable" } });
+      return;
+    }
+    const stream = containSourceFailure(source);
     try {
       if (!(await repository.countDownload(resolved.tenantId, resolved.row.token_id))) {
         stream.destroy();

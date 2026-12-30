@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/bootstrap/app_entry_provider.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/bootstrap/bootstrap_session.dart';
 import '../../../core/evidence/evidence_picker.dart';
@@ -24,7 +25,7 @@ import '../../../shared/ui/mobile_kit.dart';
 import '../../checklists/data/checklist_repository.dart';
 import '../../checklists/domain/checklist_models.dart';
 import '../../campo/domain/campo_os.dart';
-import '../../campo/ui/campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 import '../../campo/ui/checkin_chegada_tela.dart';
 import '../../checklists/ui/checklist_navigation.dart';
 import '../../prestador/domain/prestador_flow.dart';
@@ -628,6 +629,9 @@ class _WorkOrderExecuteScreenState
     final session = ref
         .watch(bootstrapSessionProvider)
         .maybeWhen(data: (v) => v, orElse: () => null);
+    final canInspect = ref
+        .watch(mobileScreenAccessProvider)
+        .allows(MobileScreen.towInspection);
     final woRepo = ref.watch(workOrderRepositoryProvider);
     final clRepo = ref.watch(checklistRepositoryProvider);
     final networkOffline =
@@ -857,7 +861,9 @@ class _WorkOrderExecuteScreenState
                         ),
                       )
                     else ...[
-                      if (wo.checklistId != null && data.isTow) ...[
+                      if (canInspect &&
+                          wo.checklistId != null &&
+                          data.isTow) ...[
                         _TowChecklistSection(
                           data: data,
                           offline: offline,
@@ -877,7 +883,7 @@ class _WorkOrderExecuteScreenState
                         // C3-F11 — com a seção, o vão até "Próxima ação" é o
                         // da opção A (28 px do botão Comparar, 30 do cartão).
                         const SizedBox(height: 26),
-                      ] else if (wo.checklistId != null) ...[
+                      ] else if (canInspect && wo.checklistId != null) ...[
                         Text(
                           'Checklist',
                           style: Theme.of(context).textTheme.titleSmall,

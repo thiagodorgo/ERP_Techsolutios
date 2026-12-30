@@ -15,11 +15,8 @@ import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dar
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
-import 'package:erp_techsolutions_mobile/features/checklists/ui/yard_processes_screen.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:go_router/go_router.dart';
 
 class _Online extends NetworkStatusNotifier {
   @override
@@ -318,36 +315,5 @@ void main() {
     api.release.complete();
     expect(await batch, isEmpty);
     expect(await queue.actionsForTenant(_tenant), [revised, actions.last]);
-  });
-  testWidgets('pátio: atualização e gatilho da folha compartilham a passada', (
-    tester,
-  ) async {
-    final router = GoRouter(
-      routes: [
-        GoRoute(path: '/', builder: (_, _) => const YardProcessesScreen()),
-      ],
-    );
-    addTearDown(router.dispose);
-    // O container e os Completers devem nascer no relógio do tester.
-    await prepare();
-    await container.read(bootstrapSessionProvider.future);
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: MaterialApp.router(routerConfig: router),
-      ),
-    );
-    await tester.pump();
-    await tester.pump(yardProcessesAutoRefresh);
-    expect(api.calls, [actions.first.clientActionId]);
-    expect(await trigger(), isEmpty);
-    auth.leave();
-    api.conflict = true;
-    api.release.complete();
-    await tester.pump();
-    expect(await queue.actionsForTenant(_tenant), actions);
-    expect(api.reads, 0);
-    expect(api.calls, hasLength(1));
-    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

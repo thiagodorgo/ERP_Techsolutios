@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "d15vir10c-2912-metering",
+  "reason": "Admissões da virada são controle técnico temporário, sem cobrança.",
+  "decisionRef": "EXEC/acessos-autorizados-2712.md 29/12 13:04",
+  "operations": [
+    {
+      "kind": "technical",
+      "table": "legacy_cutover_admissions"
+    }
+  ]
+}

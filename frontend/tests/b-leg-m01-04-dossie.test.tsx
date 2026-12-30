@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+import { abrirTodas } from "./helpers/abrir-todas";
 
 // B-LEG-M01-04 (fatia 04b) — a Ficha do processo REAL (contêiner + vistas A/B/C) com a rede dublada no contrato do
 // servidor (`legalRestrictions`, `operationalProfile`, `requiredSets`/`complete` da vistoria, `checks` da liberação).
@@ -20,7 +21,6 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Route, Routes } = await import("react-router-dom");
 const { ProcessoDossiePage } = await import("../src/modules/patios/processes/pages/ProcessoDossiePage");
-const { AppearanceChoices } = await import("../src/modules/appearance");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -188,7 +188,7 @@ function seed() {
   );
 }
 
-async function mount(options: { readonly appearance?: "A" | "B" | "C"; readonly settleAfter?: boolean } = {}) {
+async function mount(options: { readonly settleAfter?: boolean; readonly closed?: boolean } = {}) {
   seed();
   installFetch();
   dom.intervals.length = 0;
@@ -200,12 +200,11 @@ async function mount(options: { readonly appearance?: "A" | "B" | "C"; readonly 
         h(AuthProvider, null,
           h(TenantProvider, null,
             h(PermissionProvider, null,
-              h("div", { "data-menu": "" }, h(AppearanceChoices, { onChosen: () => undefined })),
               h(Routes, null, h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) })))))),
     );
   });
   if (options.settleAfter !== false) await settle();
-  if (options.appearance && options.appearance !== "A") await choose(container, options.appearance);
+  if (options.settleAfter !== false && !options.closed && (await abrirTodas(container, act))) await settle();
   return {
     container,
     unmount: async () => {
@@ -215,7 +214,6 @@ async function mount(options: { readonly appearance?: "A" | "B" | "C"; readonly 
   };
 }
 
-const LABELS = { A: "A · Página padrão, seções empilhadas", B: "B · Indicadores no topo e abas", C: "C · Resumo em blocos e seções que abrem" } as const;
 const pageRoot = (container: MiniDomNode) => elements(container, (el) => el.hasAttribute("data-aparencia"))[0];
 const byData = (container: MiniDomNode, name: string, value: string) => elements(container, (el) => el.getAttribute(name) === value)[0];
 const kpi = (container: MiniDomNode, label: string) => elements(container, (el) => el.localName === "button" && el.getAttribute("aria-label") === label)[0];
@@ -232,13 +230,6 @@ async function press(el: MiniDomElement | undefined) {
   await settle();
 }
 
-async function choose(container: MiniDomNode, letter: "A" | "B" | "C") {
-  const item = elements(container, (el) => el.getAttribute("role") === "group" && el.getAttribute("aria-labelledby") === "aparencia-processo-dossie")
-    .flatMap((group) => elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(LABELS[letter])))[0];
-  assert.ok(item, `opção ${LABELS[letter]} no menu de aparência`);
-  await press(item);
-  assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), letter);
-}
 
 function resetNet() {
   net.detailStatus = 200;
@@ -359,10 +350,10 @@ test("G-3: valor declarado ausente por permissão não vira \"Não informado\" n
   }
 });
 
-test("T-34 o que falta para liberar vem dos checks do servidor (C ao lado; B na aba Débitos e liberação)", async () => {
+test("T-34 o que falta para liberar vem dos checks do servidor (quadro ao lado das seções)", async () => {
   resetNet();
   net.release = "missing";
-  const c404 = await mount({ appearance: "C" });
+  const c404 = await mount();
   try {
     const box = byData(c404.container, "data-secao", "falta-liberar");
     assert.ok(box, "C: quadro O que falta para liberar");
@@ -373,7 +364,7 @@ test("T-34 o que falta para liberar vem dos checks do servidor (C ao lado; B na 
   }
 
   net.release = "open";
-  const c = await mount({ appearance: "C" });
+  const c = await mount();
   try {
     const box = byData(c.container, "data-secao", "falta-liberar");
     const items = elements(box!, (el) => el.localName === "li").map((el) => text(el));
@@ -384,48 +375,43 @@ test("T-34 o que falta para liberar vem dos checks do servidor (C ao lado; B na 
     await c.unmount();
   }
 
-  const b = await mount({ appearance: "B" });
+  resetNet();
+});
+
+test("T-33 os agregados sem servidor mostram \"Sem dado do servidor\" (X de Y das fotos)", async () => {
+  resetNet();
+  const view = await mount();
   try {
-    const tab = elements(b.container, (el) => el.getAttribute("role") === "tab" && /^(Débitos e liberação|Liberação)$/.test(text(el)))[0];
-    assert.equal(tab && text(tab), "Liberação", "sem acesso aos débitos, a aba não os anuncia");
-    await press(tab);
-    const box = byData(b.container, "data-secao", "falta-liberar");
-    assert.ok(box, "B: a aba mostra o que falta para liberar");
-    assert.deepEqual(elements(box!, (el) => el.localName === "li").map((el) => /Documento do veículo conferido/.test(text(el)) || /Débitos quitados/.test(text(el))), [true, true]);
+    const fotos = kpi(view.container, "Fotos obrigatórias");
+    assert.ok(fotos, "bloco Fotos obrigatórias");
+    assert.match(text(fotos!), /Incompleta/, "a situação vem do complete do servidor");
+    assert.doesNotMatch(text(fotos!), /\d+\s+de\s+\d+/, "a contagem X de Y não é calculada na tela");
+    // Os outros blocos vêm da mesma resposta: 1 restrição ativa, 7 eventos encadeados, 2 ofícios.
+    assert.equal(kpiValue(kpi(view.container, "Restrições ativas")), "1");
+    assert.equal(kpiValue(kpi(view.container, "Eventos encadeados")), "7");
+    assert.equal(kpiValue(kpi(view.container, "Documentos recebidos")), "2");
+    assert.ok(kpi(view.container, "Dias no pátio"), "o bloco da aparência B veio para a tela");
+    // A seção de vistoria lista os conjuntos exigidos e diz que a contagem não vem do servidor.
+    assert.match(text(view.container), /Conjuntos exigidos/);
+    assert.match(text(view.container), /Sem dado do servidor/);
   } finally {
-    await b.unmount();
+    await view.unmount();
   }
   resetNet();
 });
 
-test("T-33 os agregados sem servidor mostram \"Sem dado do servidor\" (Ficha B: X de Y das fotos)", async () => {
+test("D1: uma seção por vez; trocar de seção mantém montado o que já foi aberto (o digitado não se perde)", async () => {
   resetNet();
-  const b = await mount({ appearance: "B" });
+  const view = await mount({ closed: true });
   try {
-    const fotos = kpi(b.container, "Fotos obrigatórias");
-    assert.ok(fotos, "B: indicador Fotos obrigatórias");
-    assert.match(text(fotos!), /Incompleta/, "a situação vem do complete do servidor");
-    assert.match(text(fotos!), /Sem dado do servidor/, "a contagem X de Y não é calculada na tela");
-    assert.doesNotMatch(text(fotos!), /\d+\s+de\s+\d+/);
-    // Os outros indicadores vêm da mesma resposta: 1 restrição ativa, 7 eventos encadeados, 2 ofícios.
-    assert.equal(kpiValue(kpi(b.container, "Restrições ativas")), "1");
-    assert.equal(kpiValue(kpi(b.container, "Eventos encadeados")), "7");
-    assert.equal(kpiValue(kpi(b.container, "Documentos recebidos")), "2");
-    // A aba de vistoria lista os conjuntos exigidos pelo servidor.
-    await press(fotos);
-    assert.match(text(b.container), /Conjuntos exigidos/);
+    const row = (id: string) => elements(view.container, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === id)[0];
+    const details = () => elements(view.container, (el) => el.localName === "tr" && (el.getAttribute("class") ?? "") === "pat-ab-detail-row");
+    assert.equal(details().length, 1, "começa só com as restrições");
+    await press(row("ident"));
+    assert.deepEqual(details().map((el) => el.hasAttribute("hidden")), [true, false], "restrições escondida mas montada; identificação à vista");
+    await press(row("restricoes"));
+    assert.deepEqual(details().map((el) => el.hasAttribute("hidden")), [false, true]);
   } finally {
-    await b.unmount();
+    await view.unmount();
   }
-
-  const c = await mount({ appearance: "C" });
-  try {
-    const block = kpi(c.container, "Fotos obrigatórias");
-    assert.ok(block, "C: bloco Fotos obrigatórias");
-    assert.match(text(block!), /Incompleta/);
-    assert.doesNotMatch(text(block!), /\d+\s+de\s+\d+/);
-  } finally {
-    await c.unmount();
-  }
-  resetNet();
 });

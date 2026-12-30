@@ -301,7 +301,7 @@ console.error = (...args: unknown[]) => {
 
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter } = await import("react-router-dom");
+const { MemoryRouter, useLocation } = await import("react-router-dom");
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
 const { useFinancialTitles } = await import("../src/modules/finance/titles/useFinancialTitles");
 const { useEntriesAggregate } = await import("../src/modules/finance/entries/useEntriesAggregate");
@@ -605,14 +605,25 @@ const countCalls = (method: string, pattern: RegExp) => calls.filter((c) => c.me
 const pageRoot = (root: MiniNode) => all(root, (el) => el.hasAttribute("data-aparencia"))[0];
 const appearanceKey = () => `techsol.aparencia.${TENANT_ID}.${mockSession.user.id}`;
 
-async function mount(options: { permissions?: readonly string[]; role?: string; url?: string; override?: Override; guard?: boolean; appearance?: "A" | "B" | "C" } = {}) {
+let lastLocation = "";
+// Como na rota real: ao sair para o relatório, a página do Financeiro é desmontada.
+function LocationProbe({ children }: { readonly children?: React.ReactNode }) {
+  const location = useLocation();
+  lastLocation = `${location.pathname}${location.search}`;
+  return location.pathname.startsWith("/relatorios") ? null : h(React.Fragment, null, children);
+}
+
+async function mount(options: { permissions?: readonly string[]; role?: string; url?: string; override?: Override; guard?: boolean; appearance?: "A" | "B" | "C"; sameTenant?: boolean } = {}) {
   seed(options.permissions ?? FINANCE, options.role);
+  // O menu só é pedido quando a sessão é da mesma organização do contexto.
+  if (options.sameTenant) setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant!, id: TENANT_ID }, user: { ...mockSession.user, roles: [(options.role ?? "Financeiro") as never], permissions: [...(options.permissions ?? FINANCE)] } });
   if (options.appearance) dom.storage.set(appearanceKey(), JSON.stringify({ financeiro: options.appearance }));
   installFetch(options.override);
   dom.intervals.length = 0;
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
-  const page = options.guard ? h(PermissionGuard, { permissions: ["financial_entries:read", "finance:read"] }, h(FinanceiroPage)) : h(FinanceiroPage);
+  const guarded = options.guard ? h(PermissionGuard, { permissions: ["financial_entries:read", "finance:read"] }, h(FinanceiroPage)) : h(FinanceiroPage);
+  const page = h(LocationProbe, null, guarded);
   await act(async () => {
     root.render(h(MemoryRouter, { initialEntries: [options.url ?? "/finance"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, page)))));
   });
@@ -2133,5 +2144,48 @@ test("F16 desatualizado: a atualização em 2º plano falha → faixa 'Dados des
     assert.equal(all(container, (el) => el.getAttribute("data-state") === "error").length, 0, "não troca a tela pelo erro");
   } finally {
     await unmount();
+  }
+});
+
+test("[M13-01 01c] o Financeiro abre o relatório com os filtros da aba, só para quem vê relatório de dinheiro", async () => {
+  const without = await mount({ url: "/finance?aba=rec" });
+  try {
+    assert.equal(elements(without.container, (el) => el.localName === "button" && /Relatório e exportação/.test(text(el))).length, 0);
+  } finally {
+    await without.unmount();
+  }
+  const probe = await mount({ url: "/finance?aba=rec", permissions: [...FINANCE, "reports:read", "reports:money:read"] });
+  try {
+    const found = elements(probe.container, (el) => el.localName === "button" && /Relatório e exportação/.test(text(el)));
+    assert.equal(found.length, 1);
+    assert.equal(propsOf(found[0]!).disabled, false);
+  } finally {
+    await probe.unmount();
+  }
+});
+
+test("[M13-01 01c] o relatório leva a busca aplicada e o recorte da lista nas três visões", async () => {
+  const permissions = [...FINANCE, "reports:read", "reports:money:read"];
+  // As chaves `screen:*` vêm do menu do servidor; sem a resposta dele a página cai na visão A.
+  const menu: Override = (call) => call.url.startsWith("/navigation/menu")
+    ? json(200, { data: [{ id: "finance", label: "Financeiro", path: "/finance", scope: "tenant" }], metadata: { governedPaths: [], allowedScreenPermissions: FINANCE_SCREENS } })
+    : undefined;
+  for (const appearance of ["A", "B", "C"] as const) {
+    const probe = await mount({ appearance, url: "/finance?aba=rec", permissions, override: menu, sameTenant: true });
+    try {
+      assert.equal(pageRoot(probe.container)?.getAttribute("data-aparencia"), appearance);
+      const box = all(probe.container, (el) => el.localName === "input" && /pat-os-search/.test(el.parentNode && "getAttribute" in el.parentNode ? ((el.parentNode as MiniElement).getAttribute("class") ?? "") : ""))[0];
+      await type(box, "Alfa");
+      await press(all(probe.container, (el) => el.localName === "button" && /Relatório e exportação/.test(text(el)))[0]);
+      const opened = new URL(lastLocation, "http://x");
+      assert.equal(opened.pathname, "/relatorios/financeiro", appearance);
+      assert.ok([...opened.searchParams.values()].includes("Alfa"), `${appearance}: ${lastLocation}`);
+      // Só a visão C recorta a lista (vencidos, hoje e 7 dias) sem indicador escolhido.
+      // O dia é o de São Paulo: das 21h à meia-noite o relógio UTC do CI já está no dia seguinte.
+      const limit = new Date(Date.now() + 7 * 86_400_000).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+      assert.equal(opened.search.includes(limit), appearance === "C", `${appearance}: ${lastLocation}`);
+    } finally {
+      await probe.unmount();
+    }
   }
 });

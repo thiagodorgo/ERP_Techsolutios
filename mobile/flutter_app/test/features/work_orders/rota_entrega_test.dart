@@ -29,6 +29,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../capturas/captura_helper.dart'
     show GuinchoRemote, GuinchoRemoteApi, fixarTela;
+import '../../support/mobile_access_test_support.dart';
 
 const _tenant = 'tenant-entrega';
 const _wo = 'wo-entrega';
@@ -157,6 +158,7 @@ Future<_Gps> _pump(
   await t.pumpWidget(
     ProviderScope(
       overrides: [
+        towMobileScreenOverride,
         bootstrapSessionProvider.overrideWith((_) async => _session),
         expenseLocalStoreProvider.overrideWithValue(
           InMemoryExpenseLocalStore(),

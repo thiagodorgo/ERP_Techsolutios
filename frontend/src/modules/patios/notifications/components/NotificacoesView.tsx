@@ -1,4 +1,4 @@
-import { AlarmClock, AlertTriangle, BellRing, CalendarClock, CheckCircle2, Download, History, Inbox, Info, Search, type LucideIcon } from "lucide-react";
+import { AlarmClock, AlertTriangle, BellRing, CalendarClock, CheckCircle2, Download, History, Inbox, Search, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -6,7 +6,7 @@ import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseTable } from "../../../../components/dense-list";
 import { KpiStatCard, PageHeader, StaleDataBanner, StatusPill, TablePager } from "../../../../components/patterns";
 import { EmptyState, ErrorState } from "../../../../components/ui";
-import type { Appearance } from "../../../appearance/appearance.storage";
+import { SingleDesignNotice } from "../../../appearance/SingleDesignNotice";
 import {
   daysSince,
   dueLabel,
@@ -17,7 +17,7 @@ import {
   TARGET_LABELS,
   vehicleLabel,
 } from "../notifications.adapter";
-import type { LoadStatus, NotificationAnalytics, NotificationsTarget, ToNotifyItem, ToNotifyResult, TrailItem, TrailResult } from "../notifications.types";
+import type { LoadStatus, NotificationsTarget, ToNotifyItem, ToNotifyResult, TrailItem, TrailResult } from "../notifications.types";
 import { DeliveryAlert, DeliveryCell } from "./NotificationDispatchPanel";
 
 // B-LEG-M01-08 — "Notificações" (paridade com "Veículos a Notificar" e "Controle de Notificações" do sistema anterior).
@@ -25,12 +25,9 @@ import { DeliveryAlert, DeliveryCell } from "./NotificationDispatchPanel";
 // subtítulo, blocos clicáveis que filtram a lista (com o filtro visível e removível), linha de UMA altura sem botão que
 // abre o detalhe logo abaixo (um por vez), paginação do servidor. Componentes da biblioteca (PageHeader, KpiStatCard,
 // DenseTable, StatusPill, TablePager). VIEW PURA: tudo chega pelo modelo; as ações moram na página.
-// B-LEG-M08-05b — as 3 aparências aprovadas (`screen-refs/notificacoes-ar-3opcoes.reference.html`), escolhidas por
-// usuário: A "Lista de hoje, com os envios no detalhe", B "Painel analítico das cartas", C "Fila de trabalho pelo
-// próximo passo". As três recebem o MESMO modelo (trocar de aparência não refaz leitura). Os blocos novos "Aguardando
-// retorno" e "Cartas devolvidas" vêm das contagens do servidor (`deliveryCounts`); os painéis que pedem agregado que o
-// servidor ainda não tem (resultado das cartas, faixas de espera, série por semana) dizem que o dado falta, sem
-// gráfico, taxa nem série inventados.
+// B-CONFIGURACOES-USUARIO (F7) — um desenho só ("Lista de hoje, com os envios no detalhe"; referência
+// `screen-refs/notificacoes-ar-3opcoes.reference.html`, opção A). Os blocos "Aguardando retorno" e "Cartas devolvidas"
+// vêm das contagens do servidor (`deliveryCounts`).
 
 export type NotificacoesViewModel = {
   readonly status: LoadStatus;
@@ -43,10 +40,6 @@ export type NotificacoesViewModel = {
   readonly page: number;
   readonly pageSize: number;
   readonly openKey: string | null;
-  /** A aparência pessoal do usuário (A é a inicial). */
-  readonly appearance?: Appearance;
-  /** Agregado analítico da B; o servidor ainda não tem (fatia de servidor própria): sempre `null` por ora. */
-  readonly analytics?: NotificationAnalytics;
   readonly now?: Date;
   readonly onTarget: (target: NotificationsTarget | null) => void;
   readonly onPlate: (plate: string) => void;
@@ -224,17 +217,6 @@ function Weeks({ shared }: { readonly shared: Shared }) {
         ))}
       </div>
     </section>
-  );
-}
-
-/** O painel cujo agregado o servidor ainda não conta: nada desenhado, o motivo escrito. */
-function AnalyticsUnavailable({ what }: { readonly what: string }) {
-  return (
-    <div className="nt-an-vazio" data-analitico="indisponivel">
-      <Info size={16} aria-hidden="true" />
-      <strong>Dados analíticos ainda não disponíveis</strong>
-      <span>{what}</span>
-    </div>
   );
 }
 
@@ -456,13 +438,13 @@ function Rows({ shared }: { readonly shared: Shared }) {
   );
 }
 
-function ListCard({ shared, withSituation }: { readonly shared: Shared; readonly withSituation: boolean }) {
+function ListCard({ shared }: { readonly shared: Shared }) {
   const { model, onQueue } = shared;
   const situationTarget = model.target === null || model.target === "registradas" || model.target === "emitidas" || model.target === "dispensadas" || model.target === "falharam";
   return (
     <div className="pat-table">
       <Tabs shared={shared} labels={["Veículos a notificar", "Notificações registradas"]} />
-      {withSituation && !onQueue && situationTarget && model.status !== "forbidden" ? <SituationFilter shared={shared} /> : null}
+      {!onQueue && situationTarget && model.status !== "forbidden" ? <SituationFilter shared={shared} /> : null}
       <QueueExtras shared={shared} />
       <FilterChip shared={shared} />
       <Rows shared={shared} />
@@ -472,192 +454,17 @@ function ListCard({ shared, withSituation }: { readonly shared: Shared; readonly
   );
 }
 
-// ── A — Lista de hoje, com os envios no detalhe ────────────────────────────────────────────────────────────
+// ── o desenho (lista de hoje, com os envios no detalhe) ────────────────────────────────────────────────────
 function ViewA({ shared }: { readonly shared: Shared }) {
   const { model, onQueue } = shared;
   return (
     <div className="aparos aparos--a nt-tela" data-aparencia="A">
       <Header model={model} />
+      <SingleDesignNotice screenKey="notificacoes-ar" />
       <Stale model={model} />
       {model.status === "forbidden" ? null : <Kpis shared={shared} />}
       {model.status === "forbidden" || !onQueue ? null : <Weeks shared={shared} />}
-      <ListCard shared={shared} withSituation />
-    </div>
-  );
-}
-
-// ── B — Painel analítico das cartas ────────────────────────────────────────────────────────────────────────
-function ViewB({ shared, hasAnalyticCounts }: { readonly shared: Shared; readonly hasAnalyticCounts: boolean }) {
-  const { model, press } = shared;
-  const chart = weekBars(model);
-  const chartMax = Math.max(1, ...chart.map((entry) => entry[2]));
-  return (
-    <div className="aparos nt-tela" data-aparencia="B">
-      <Header model={model} />
-      <Stale model={model} />
-      {model.status === "forbidden" ? null : (
-        <>
-          <Kpis shared={shared} />
-          <div className="nt-analitico">
-            <section className="nt-an-card" aria-labelledby="nt-an-semanas">
-              <h2 id="nt-an-semanas" className="nt-an-card__t">
-                Prazos nas próximas semanas <small>a notificar</small>
-              </h2>
-              <div className="nt-colunas" role="group" aria-label="Prazos de notificação nas próximas semanas">
-                {chart.map(([target, label, value]) => (
-                  <button key={target} type="button" className="nt-coluna" aria-pressed={model.target === target} aria-label={`${label}: ${value} prazos. Filtrar a lista`} onClick={() => press(target)}>
-                    <strong>{value}</strong>
-                    <i>
-                      <b className={`nt-coluna__barra nt-coluna__barra--${target}`} style={{ height: `${Math.max(4, Math.round((value / chartMax) * 100))}%` }} />
-                    </i>
-                    <span>{label}</span>
-                  </button>
-                ))}
-              </div>
-            </section>
-            <section className="nt-an-card" aria-labelledby="nt-an-resultado">
-              <h2 id="nt-an-resultado" className="nt-an-card__t">
-                Resultado das cartas <small>último retorno de cada uma</small>
-              </h2>
-              {hasAnalyticCounts ? null : <AnalyticsUnavailable what="A contagem por resultado no universo da organização ainda não existe no servidor; contar só a página daria número parcial." />}
-            </section>
-            <section className="nt-an-card" aria-labelledby="nt-an-espera">
-              <h2 id="nt-an-espera" className="nt-an-card__t">
-                Aguardando retorno <small>dias desde o envio</small>
-              </h2>
-              {hasAnalyticCounts ? null : <AnalyticsUnavailable what="As faixas de dias desde o envio (0–7, 8–14, 15–20, 21 ou mais) ainda não são contadas no servidor. O total aguardando está no bloco acima." />}
-            </section>
-          </div>
-        </>
-      )}
-      <ListCard shared={shared} withSituation={false} />
-    </div>
-  );
-}
-
-// ── C — Fila de trabalho pelo próximo passo ────────────────────────────────────────────────────────────────
-type Group = { readonly key: string; readonly title: string; readonly tone: string };
-const QUEUE_GROUPS: readonly Group[] = [
-  { key: "agora", title: "Notificar agora · prazo vencido", tone: "late" },
-  { key: "semana", title: "Vencem em 7 dias", tone: "attention" },
-  { key: "depois", title: "Mais adiante", tone: "later" },
-];
-const TRAIL_GROUPS: readonly Group[] = [
-  { key: "atrasado", title: "AR sem retorno há mais de 20 dias", tone: "late" },
-  { key: "devolvida", title: "Carta devolvida · corrigir endereço, reenviar ou edital", tone: "attention" },
-  { key: "aguardando", title: "Aguardando retorno", tone: "info" },
-  { key: "outras", title: "Demais notificações", tone: "later" },
-];
-
-function queueGroup(item: ToNotifyItem): string {
-  return item.daysToDue < 0 || item.overdue ? "agora" : item.daysToDue <= 7 ? "semana" : "depois";
-}
-
-function trailGroup(item: TrailItem, now: Date): string {
-  if (item.delivery.openDispatches > 0) {
-    const days = daysSince(item.delivery.lastSentAt, now);
-    return days !== null && days > 20 ? "atrasado" : "aguardando";
-  }
-  return item.delivery.returnedUndelivered ? "devolvida" : "outras";
-}
-
-function GroupedRows({ shared }: { readonly shared: Shared }) {
-  const { model, onQueue, now } = shared;
-  const state = ListState({ shared });
-  if (state) return <>{state}</>;
-  if (onQueue) {
-    return (
-      <>
-        {QUEUE_GROUPS.map((group) => {
-          const rows = model.queue.items.filter((item) => queueGroup(item) === group.key);
-          if (rows.length === 0) return null;
-          return (
-            <div key={group.key} className="nt-grupo">
-              <h3 className={`nt-grupo__t nt-grupo__t--${group.tone}`}>
-                {group.title} <span>{rows.length} nesta página</span>
-              </h3>
-              <DenseTable columns={queueColumns()} rows={rows} keyForRow={queueRowKey} sort={null} onSort={() => undefined} onRowClick={(item) => model.onToggle(queueRowKey(item))} expandedKey={model.openKey} renderDetail={model.renderQueueDetail} cellTitle={queueTitle} />
-            </div>
-          );
-        })}
-      </>
-    );
-  }
-  return (
-    <>
-      {TRAIL_GROUPS.map((group) => {
-        const rows = model.trail.items.filter((item) => trailGroup(item, now) === group.key);
-        if (rows.length === 0) return null;
-        return (
-          <div key={group.key} className="nt-grupo">
-            <h3 className={`nt-grupo__t nt-grupo__t--${group.tone}`}>
-              {group.title} <span>{rows.length} nesta página</span>
-            </h3>
-            <DenseTable columns={trailColumns(now)} rows={rows} keyForRow={(item) => item.id} sort={null} onSort={() => undefined} onRowClick={(item) => model.onToggle(item.id)} expandedKey={model.openKey} renderDetail={model.renderTrailDetail} cellTitle={trailTitle} />
-          </div>
-        );
-      })}
-    </>
-  );
-}
-
-function ViewC({ shared, hasAnalyticCounts }: { readonly shared: Shared; readonly hasAnalyticCounts: boolean }) {
-  const { model, press, onQueue } = shared;
-  const blocks: readonly { readonly target: NotificationsTarget; readonly icon: LucideIcon; readonly tone: { readonly fg: string; readonly bg: string }; readonly action: string; readonly hint: string; readonly value: number }[] = [
-    { target: "vencidas", icon: AlarmClock, tone: TONE.red, action: "Notificar agora", hint: "prazo vencido", value: model.queue.counts.overdue },
-    { target: "aguardando-retorno", icon: History, tone: TONE.navy, action: "Registrar retorno", hint: "carta enviada, AR sem retorno", value: model.trail.deliveryCounts.awaitingReturn },
-    { target: "cartas-devolvidas", icon: Inbox, tone: TONE.orange, action: "Reenviar ou publicar edital", hint: "carta devolvida", value: model.trail.deliveryCounts.returnedUndelivered },
-    { target: "vencem-7-dias", icon: CalendarClock, tone: TONE.amber, action: "Vencem em 7 dias", hint: "prazo nos próximos 7 dias", value: model.queue.counts.dueSoon },
-  ];
-  return (
-    <div className="aparos nt-tela" data-aparencia="C">
-      <Header model={model} />
-      <Stale model={model} />
-      {model.status === "forbidden" ? null : (
-        <div className="nt-blocos" aria-busy={model.status === "loading" ? true : undefined}>
-          {blocks.map((block) => {
-            const Icon = block.icon;
-            return (
-              <button key={block.target} type="button" className="nt-bloco" aria-pressed={model.target === block.target} aria-label={`${block.action}: ${block.value} — filtrar a lista`} onClick={() => press(block.target)}>
-                <span className="pat-kpi__tile" style={{ background: block.tone.bg, color: block.tone.fg }} aria-hidden="true">
-                  <Icon size={16} />
-                </span>
-                <span className="nt-bloco__t">
-                  <strong>{block.value}</strong>
-                  <span>{block.action}</span>
-                  <small>{block.hint}</small>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-      <div className="nt-mesa">
-        <div className="pat-table">
-          <Tabs shared={shared} labels={["Veículos a notificar", "Notificações registradas"]} />
-          <QueueExtras shared={shared} />
-          <FilterChip shared={shared} />
-          <GroupedRows shared={shared} />
-          {!onQueue && model.status === "ready" && shared.total > 0 ? <Legend /> : null}
-          <Pager shared={shared} />
-        </div>
-        {model.status === "forbidden" ? null : (
-          <aside className="nt-lado" aria-label="Saúde das cartas">
-            <section className="nt-an-card" aria-labelledby="nt-c-resultado">
-              <h2 id="nt-c-resultado" className="nt-an-card__t">
-                Resultado das cartas <small>90 dias</small>
-              </h2>
-              {hasAnalyticCounts ? null : <AnalyticsUnavailable what="A contagem por resultado ainda não existe no servidor." />}
-            </section>
-            <section className="nt-an-card" aria-labelledby="nt-c-semanas">
-              <h2 id="nt-c-semanas" className="nt-an-card__t">
-                Envios e retornos <small>por semana</small>
-              </h2>
-              {hasAnalyticCounts ? null : <AnalyticsUnavailable what="A série de envios e retornos por semana ainda não existe no servidor." />}
-            </section>
-          </aside>
-        )}
-      </div>
+      <ListCard shared={shared} />
     </div>
   );
 }
@@ -669,10 +476,6 @@ export function NotificacoesView(model: NotificacoesViewModel) {
   const last = Math.min(model.page * model.pageSize, total);
   const press = (target: NotificationsTarget) => model.onTarget(model.target === target ? null : target);
   const shared: Shared = { model, onQueue, total, first, last, now: model.now ?? new Date(), press };
-  const analytics = model.analytics ?? null;
-  const hasAnalyticCounts = analytics !== null;
-  if (model.appearance === "B") return <ViewB shared={shared} hasAnalyticCounts={hasAnalyticCounts} />;
-  if (model.appearance === "C") return <ViewC shared={shared} hasAnalyticCounts={hasAnalyticCounts} />;
   return <ViewA shared={shared} />;
 }
 

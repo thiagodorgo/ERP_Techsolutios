@@ -455,6 +455,11 @@ body {
   grid-template-columns: 90px minmax(0, 1fr) minmax(0, 96px);
 }
 
+/* O nome do documento é a coluna larga; a data curta cabe em 68px. */
+.grid-documents {
+  grid-template-columns: minmax(0, 1fr) 68px minmax(0, 96px);
+}
+
 .grid-calls {
   grid-template-columns: 68px minmax(74px, 1fr) 54px minmax(0, 96px);
 }
@@ -897,7 +902,8 @@ body {
   margin-top: 12px;
 }
 
-.row-extra .btn-primary {
+.row-extra .btn-primary,
+.row-extra .btn-secondary {
   margin-top: 0;
 }
 
@@ -927,4 +933,44 @@ body {
 /* B-J5 F3 — acompanhar o guincho dentro do detalhe do chamado. */
 .call-tracking {
   margin: 0 0 8px;
+}
+
+/* B-LEG-M10-02b — impressão de "Meus chamados": sai a lista (e o detalhe aberto) em preto no branco, sem os controles,
+   mesmo com o tema escuro ou de alto contraste escolhido na tela. */
+@media print {
+  :root,
+  :root[data-theme] {
+    --navy: white;
+    --ink: black;
+    --muted: black;
+    --line: silver;
+    --bg: white;
+    --card: white;
+    --sobre-cabecalho: black;
+    --ok: black;
+    --ok-bg: white;
+    --danger: black;
+    --aviso-fg: black;
+    --sombra: none;
+  }
+
+  #app {
+    max-width: none;
+    min-height: 0;
+  }
+
+  .nav-tabs,
+  .chip-remove,
+  .pager-actions,
+  .screen .btn-primary,
+  .screen .btn-secondary,
+  .theme-switch,
+  .modal-overlay {
+    display: none;
+  }
+
+  .row-item,
+  .dash-card {
+    break-inside: avoid;
+  }
 }

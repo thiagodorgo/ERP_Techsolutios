@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-ab-virada-2912-t13",
+  "reason": "Acessos autorizados da caixa de avisos, da volta antes da abertura e da regularização da venda antiga.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/cutover-notice-mailbox.prisma.ts\t-.find\ttx\tRAW-SQL($queryRaw)\tlegacy_cutover_notices\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização delegada do dono (26/12), 29/12 18:35: lê um aviso da virada por tenant_id, origem e id externo; o tx vem de withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/cutover-notice-mailbox.prisma.ts\t-.insert\ttx\tRAW-SQL($executeRaw)\tlegacy_cutover_notices\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização delegada do dono (26/12), 29/12 18:35: grava o aviso com o tenant_id da organização da transação; repetido não duplica."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/cutover-notice-mailbox.prisma.ts\t-.listPending\ttx\tRAW-SQL($queryRaw)\tlegacy_cutover_notices\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização delegada do dono (26/12), 29/12 18:35: lista por tenant_id os avisos ainda não consumidos; o tx vem de withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/cutover-notice-mailbox.prisma.ts\t-.markConsumed\ttx\tRAW-SQL($queryRaw)\tlegacy_cutover_notices\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização delegada do dono (26/12), 29/12 18:35: marca como consumido por tenant_id e id, uma única vez."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-prisma.repository.ts\t-.deactivateCutover\ttx\tRAW-SQL($executeRaw)\tlegacy_cutover_states\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização delegada do dono (26/12), 29/12 18:35: desativa a virada corrente só da organização, sob a trava exclusiva da virada."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-prisma.repository.ts\t-.markBatchRolledBack\ttx.legacyImportBatch\tlegacyImportBatch.updateMany\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização delegada do dono (26/12), 29/12 18:35: marca o lote desfeito por tenant_id e id, na mesma unidade da volta."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/legacy-sale-regularization.service.ts\tnew YardTransferReader(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização delegada do dono (26/12), 29/12 18:35: a regularização da venda antiga lê troca de pátio aberta por tenant_id e processo, na transação que já travou o processo."
+    }
+  ]
+}

@@ -6,7 +6,7 @@ import { AUCTION_RETURN_PAUSED } from "../auction-return-paused";
 import { StaleDataBanner } from "../../../../components/patterns";
 import { Alert, Button, Card, EmptyState, Modal, Select, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
-import { activeRestrictions } from "../../processes/components/aparencias/ProcessoDossieViewA";
+import { activeRestrictions } from "../../processes/components/aparencias/processoDossie.shared";
 import type { ActiveHold, ProcessDetail } from "../../processes/processes.types";
 import { auctionActionErrorMessage, defaultRoundForStage, deriveScrapGate, isNewAuctionRound, resolveAuctionStage } from "../auction.adapter";
 import {

@@ -1,16 +1,18 @@
-import { LogIn } from "lucide-react";
+import { Landmark, LogIn } from "lucide-react";
 import { useMemo } from "react";
 
 import { ColumnBars, ProportionBars } from "../../../../../components/charts";
 import type { ColumnBarTone } from "../../../../../components/charts";
-import { KpiStatCard, PageHeader } from "../../../../../components/patterns";
+import { KpiStatCard, kpiRowClass, PageHeader } from "../../../../../components/patterns";
+import { SingleDesignNotice } from "../../../../appearance";
+import { usePatiosDashboardSummary } from "../../../dashboard/usePatiosDashboardSummary";
 import { ageBandFilters, lastSevenDaysFilters, NO_SERVER_DATA, PROCESS_INDICATOR_LABELS, RESTRICTION_TYPE_OPTIONS, YARD_AGE_BANDS } from "../../processes.list";
 import type { ProcessesFilters } from "../../processes.types";
 import { useProcessCounts } from "../../useProcesses";
 import {
   formatCount,
   IndicatorCard,
-  indicatorRowClass,
+  indicatorColumns,
   LIST_INDICATORS,
   listIndicatorCounts,
   PROCESSOS_SUBTITLE,
@@ -18,12 +20,12 @@ import {
   ProcessListCard,
   ProcessosBanners,
   type ProcessosViewProps,
-} from "./ProcessosViewA";
+} from "./processosLista.shared";
 
-// B-LEG-M01-04 (fatia 04b) — Processos, aparência B · "Lista com painel analítico" (referência aprovada
-// `screen-refs/processos-3opcoes.reference.html`, opção B). Os mesmos indicadores e a mesma lista da A, com uma linha
-// analítica. EMENDA 04b-M, E-M.3: cada barra é o `pagination.total` de UMA consulta (sem soma nem total tirado das
-// barras); tendência e série diária não têm endpoint e mostram "Sem dado do servidor".
+// B-LEG-M01-04 (fatia 04b) / B-CONFIGURACOES-USUARIO (F7) — Processos, desenho único: lista com painel analítico.
+// Cada barra é o `pagination.total` de UMA consulta (sem soma nem total tirado das barras); tendência não tem endpoint e
+// mostra "Sem dado do servidor". Da antiga C vieram "Elegíveis a leilão", a ocupação por pátio e a etapa no detalhe
+// (a liberação em andamento é uma opção do filtro "Situação").
 
 const BAND_TONES: readonly ColumnBarTone[] = ["age-recent", "age-week", "age-old", "age-critical", "age-critical"];
 const TYPE_COLORS: Readonly<Record<string, string>> = {
@@ -51,6 +53,7 @@ export function ProcessosViewB(props: ProcessosViewProps) {
       restricted: indicators.restricted,
       judicial: indicators.judicial,
       over30: indicators.over30,
+      auction: indicators.auction,
       last7: lastSevenDaysFilters(today),
     };
     for (const band of YARD_AGE_BANDS) entries[`band:${band.key}`] = ageBandFilters(band, today);
@@ -58,12 +61,15 @@ export function ProcessosViewB(props: ProcessosViewProps) {
     return entries;
   }, [today]);
   const { counts } = useProcessCounts(specs, true, props.countsRevision);
+  const dashboard = usePatiosDashboardSummary();
+  const occupancy = dashboard.summary?.occupancy ?? [];
 
   return (
     <div data-aparencia="B">
       <PageHeader kicker="PÁTIOS" title={PROCESSOS_TITLE} subtitle={PROCESSOS_SUBTITLE} actions={headerActions} />
+      <SingleDesignNotice screenKey="processos" />
       <ProcessosBanners {...props} />
-      <div className={indicatorRowClass(5, props)} aria-live="polite">
+      <div className={kpiRowClass(indicatorColumns(6, props))} aria-live="polite">
         {props.leadIndicator}
         {LIST_INDICATORS.map((indicator) => (
           <IndicatorCard
@@ -80,13 +86,14 @@ export function ProcessosViewB(props: ProcessosViewProps) {
             onFocus={onFocus}
           />
         ))}
+        <IndicatorCard focusKey="auction" label={PROCESS_INDICATOR_LABELS.auction} hint="prazo de leilão alcançado" icon={Landmark} tone="violet" value={counts.auction} filters={specs.auction} focus={focus} onFocus={onFocus} />
         {props.extraIndicator}
       </div>
       <p style={{ margin: "-4px 0 12px", fontSize: 12, color: "var(--text-secondary)" }}>
         Tendência em relação ao período anterior: <strong>{NO_SERVER_DATA}</strong>
       </p>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1fr 1fr", gap: 12, marginBottom: 14 }}>
+      <div className="graficos-tres">
         <section style={cardStyle} aria-label="Tempo no pátio">
           <h3 style={titleStyle}>
             Tempo no pátio<small style={smallStyle}>dias desde a entrada</small>
@@ -111,20 +118,41 @@ export function ProcessosViewB(props: ProcessosViewProps) {
           />
         </section>
 
-        <section style={cardStyle} aria-label="Entradas e saídas">
-          <h3 style={titleStyle}>Entradas e saídas por dia</h3>
-          <p style={noDataStyle}>{NO_SERVER_DATA}</p>
-          <p style={{ ...noDataStyle, margin: "4px 0 12px" }}>O sistema ainda não devolve a série diária de entradas e saídas.</p>
-          <KpiStatCard
-            icon={LogIn}
-            iconColor="var(--color-status-info)"
-            iconBg="color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))"
-            value={formatCount(counts.last7)}
-            label="Entradas nos últimos 7 dias"
-            hint="pela data de entrada"
-            onClick={() => onFocus({ key: "last7", label: "Entradas nos últimos 7 dias", filters: specs.last7 })}
-            pressed={focus?.key === "last7"}
-          />
+        <section style={cardStyle} aria-label="Ocupação por pátio">
+          <h3 style={titleStyle}>Ocupação por pátio</h3>
+          {dashboard.denied ? (
+            <p style={noDataStyle}>Acesso não permitido.</p>
+          ) : occupancy.length === 0 ? (
+            <p style={noDataStyle}>{dashboard.loading || !dashboard.loaded ? "Carregando…" : NO_SERVER_DATA}</p>
+          ) : (
+            <ProportionBars
+              ariaLabel="Ocupação de cada pátio — filtrar a lista pelo pátio"
+              pressedKey={focus?.key.startsWith("yard:") ? focus.key.slice(5) : null}
+              onSelect={(yardId) => {
+                const yard = occupancy.find((item) => item.yardId === yardId);
+                if (yard) onFocus({ key: `yard:${yard.yardId}`, label: `Pátio ${yard.yardName}`, filters: { yardId: yard.yardId } });
+              }}
+              items={occupancy.map((yard) => ({
+                key: yard.yardId,
+                label: yard.yardName,
+                value: yard.totalSpots > 0 ? yard.occupiedSpots / yard.totalSpots : null,
+                displayValue: `${yard.occupiedSpots} de ${yard.totalSpots} vagas`,
+                color: "var(--color-status-info)",
+              }))}
+            />
+          )}
+          <div style={{ marginTop: 12 }}>
+            <KpiStatCard
+              icon={LogIn}
+              iconColor="var(--color-status-info)"
+              iconBg="color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))"
+              value={formatCount(counts.last7)}
+              label="Entradas nos últimos 7 dias"
+              hint="pela data de entrada"
+              onClick={() => onFocus({ key: "last7", label: "Entradas nos últimos 7 dias", filters: specs.last7 })}
+              pressed={focus?.key === "last7"}
+            />
+          </div>
         </section>
 
         <section style={cardStyle} aria-label="Restrições ativas por tipo" data-grafico="restricao-por-tipo">
@@ -146,7 +174,17 @@ export function ProcessosViewB(props: ProcessosViewProps) {
         </section>
       </div>
 
-      <ProcessListCard {...props} />
+      <ProcessListCard
+        {...props}
+        renderDetail={(process) =>
+          props.renderDetail(
+            process,
+            <p className="pat-ab-detail-note" style={{ margin: "8px 0 0" }}>
+              Etapa: <strong>{process.statusLabel}</strong>
+            </p>,
+          )
+        }
+      />
     </div>
   );
 }

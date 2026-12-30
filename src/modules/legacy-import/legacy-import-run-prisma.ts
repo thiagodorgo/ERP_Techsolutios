@@ -1,3 +1,4 @@
+import { assertCutoverLoad, type ReadApprovedCutoverLoad } from "./cutover-admission-prisma.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
@@ -7,15 +8,18 @@ import { LegacyImportInProgressError } from "./legacy-import-lease.js";
 import type { LegacyImportRunTarget } from "./legacy-import-run.runtime.js";
 import { LegacyImportError, type CreateLegacyImportBatchInput } from "./legacy-import.types.js";
 
-export function createPrismaLegacyImportRunTarget(client: PrismaClient): LegacyImportRunTarget {
+export function createPrismaLegacyImportRunTarget(
+  client: PrismaClient, readApproval?: ReadApprovedCutoverLoad,
+): LegacyImportRunTarget {
   return {
-    repository: createPrismaLegacyImportRepositoryWithYards(client, guardNewYardBatch),
+    repository: createPrismaLegacyImportRepositoryWithYards(client, guardNewYardBatch,
+      (tx, tenantId, batchId) => assertCutoverLoad(tx, tenantId, batchId, readApproval)),
     findExistingBatch: (input) => withTenantRls(client, input.tenantId, (tx) =>
       findYardBatch(tx, input.tenantId, input, input.sourceSystem)),
   };
 }
 
-async function guardNewYardBatch(tx: Prisma.TransactionClient, tenantId: string, input: CreateLegacyImportBatchInput) {
+export async function guardNewYardBatch(tx: Prisma.TransactionClient, tenantId: string, input: CreateLegacyImportBatchInput) {
   if (!input.yardSelection) throw new Error("legacy_import_yard_selection_required");
   // Fecha a janela entre a consulta inicial e a criação de lote + lease. A trava termina no commit da criação.
   await acquireScopedTransactionLock(tx, `legacy_import_run:${tenantId}`, "exclusive");

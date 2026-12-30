@@ -42,7 +42,7 @@ import type {
   ChecklistTemplate,
   ChecklistTemplateComponent,
 } from "./checklist.types.js";
-import { ChecklistError } from "./checklist.types.js";
+import { ChecklistError, isCollectionExceptionRun } from "./checklist.types.js";
 import {
   assertChecklistRunFieldWritable,
   assertChecklistRunMutable,
@@ -61,6 +61,7 @@ import {
   actorMutatesAssignedOnly,
   actorReadsAssignedOnly,
   isPreviouslyAssignedRefusal,
+  WORK_ORDER_MUTATION_SCOPE,
   WorkOrderError,
   type WorkOrderActorContext,
 } from "../work-orders/work-order.types.js";
@@ -511,6 +512,34 @@ export class ChecklistService {
       readonly afterRunInserted?: AfterRunInserted;
     },
   ): Promise<ChecklistRun> {
+    return this.createRunInternal(actor, input, true);
+  }
+
+  // d15colsrv (F2) — ENTRADA INTERNA TIPADA para a criação vazia do despacho (D-CHK-DISPATCH-CREATE). Diferente
+  // de `createRun` (porta REST/sync), não aplica o gate de coleta/entrega: a run nasce SEM justificativa porque
+  // será preenchida pelo guincheiro no app. A distinção é por esta assinatura, NUNCA por channel/User-Agent/
+  // started_by/corpo/contexto sem papel.
+  async provisionDispatchRun(
+    actor: ActorContext,
+    input: {
+      readonly checklistId: string;
+      readonly clientRunKey: string;
+      readonly relatedEntityType: "work_order";
+      readonly relatedEntityId: string;
+      readonly role: ChecklistRunRole;
+    },
+  ): Promise<ChecklistRun> {
+    return this.createRunInternal(actor, { ...input, answers: [] }, false);
+  }
+
+  private async createRunInternal(
+    actor: ActorContext,
+    input: CreateChecklistRunInput & {
+      readonly role?: ChecklistRunRole;
+      readonly afterRunInserted?: AfterRunInserted;
+    },
+    collectionGate: boolean,
+  ): Promise<ChecklistRun> {
     this.assertCustodyScopeConfigured();
     // B-O6R-07c-b1 (plano 07c-b.4: `createRun` também passa pelo escopo) — hoje o papel de campo não tem
     // `checklist_runs:create` (a entrada do lote é `OS·SEM-ALCANCE`); se vier a ter, a vistoria que ele abre numa OS
@@ -544,6 +573,24 @@ export class ChecklistService {
 
     if (template.status !== "published") {
       throw new ChecklistError(409, "CHECKLIST_NOT_PUBLISHED", "checklist_not_published", "Checklist must be published before execution.");
+    }
+
+    // d15colsrv (F2) — criação pública de coleta/entrega: só a gestão com a chave + justificativa, e execução
+    // VAZIA (a justificativa entra antes da primeira resposta). A fase gravada (role) prevalece; criação sem
+    // role classifica pelo tipo publicado do modelo. Para criação EXTERNA (sem role) de fase não-exceção,
+    // reexige a chave antiga `checklist_runs:create` (a rota foi alargada para admitir a chave nova). A criação
+    // de custódia (role custódia, via impound) é composição interna e não passa pelo gate.
+    if (collectionGate) {
+      const isExceptionCreation = input.role !== undefined
+        ? input.role === "collection" || input.role === "delivery"
+        : template.type === "towing_collection" || template.type === "towing_delivery";
+      if (isExceptionCreation) {
+        if (input.answers.length > 0) throw collectionExecutionEmptyRunRequired();
+        if (!this.canExecuteCollectionException(actor)) throw collectionExecutionPermissionRequired();
+        if (!input.collectionJustification?.trim()) throw collectionJustificationRequired();
+      } else if (input.role === undefined && !(actor.permissions ?? []).includes("checklist_runs:create")) {
+        throw checklistRunActionPermissionRequired("checklist_runs:create");
+      }
     }
 
     const { run, created } = await this.repository.createRun(
@@ -621,6 +668,30 @@ export class ChecklistService {
   // uma unidade cobrada nova — e nenhuma vistoria nasceu.
   stampRunRole(actor: ActorContext, runId: string, role: ChecklistRunRole): Promise<boolean> {
     return this.repository.stampRunRole(actor.tenantId, runId, role);
+  }
+
+  // d15colsrv (F2) — grava a justificativa da vistoria de coleta/entrega num EXECUÇÃO JÁ PROVISIONADA (a que
+  // nasceu do despacho e será preenchida pela gestão via web). Somente a fase de exceção confirmada, versão
+  // corrente gravável e ator com a chave. Repetição idêntica do mesmo autor devolve o registro existente
+  // (`recorded:false`); texto/autor diferente... o primeiro registro vence (409 no repositório).
+  async recordCollectionJustification(
+    actor: ActorContext,
+    runId: string,
+    reason: string,
+  ): Promise<{ readonly run: ChecklistRun; readonly recorded: boolean }> {
+    this.assertCustodyScopeConfigured();
+    const details = await this.assertRunMutationScope(actor, runId);
+    assertChecklistRunFieldWritable(details.run);
+    if (!isCollectionExceptionRun(details.run)) throw collectionJustificationNotApplicable();
+    if (!this.canExecuteCollectionException(actor)) throw collectionExecutionPermissionRequired();
+    const result = await this.repository.recordCollectionJustification({
+      tenantId: actor.tenantId,
+      runId,
+      actorUserId: actor.userId,
+      reason,
+    });
+    if (!result) throw checklistRunNotFoundError();
+    return { run: result.run, recorded: result.recorded };
   }
 
   // D-CHK-DISPATCH-CREATE — o guincheiro baixa a(s) run(s) pré-criada(s) da OS despachada pelo server_run_id.
@@ -835,11 +906,63 @@ export class ChecklistService {
     return details;
   }
 
+  // d15colsrv (F2) — a chave da branch de exceção, sozinha. Não abre as demais fases (custódia/genérica):
+  // o predicado único (rotas/sync/multipart) combina esta chave com a fase da execução.
+  canExecuteCollectionException(actor: ActorContext): boolean {
+    return (actor.permissions ?? []).includes("checklist_runs:execute_collection_exception");
+  }
+
+  // d15colsrv (F2, Q3/nota b) — o técnico DE FATO atribuído à OS termina pelo ramo de campo, comprovado pelo
+  // resolvedor da OS (nunca pelo alcance amplo nem pelo rótulo). Papel de campo puro já passou por
+  // `assertRunMutationScope` (atribuição provada); papel MISTO (campo + gestão) prova a atribuição real pelo
+  // `getForAssignedRead` da mesma OS, que resolve pelo perfil de operador do ator.
+  private async isAssignedFieldOperator(actor: ActorContext, run: ChecklistRun): Promise<boolean> {
+    const woActor = toWorkOrderActor(actor);
+    const scopes: Record<string, "tenant_wide" | "assigned_only" | "no_mutation" | undefined> = WORK_ORDER_MUTATION_SCOPE;
+    const hasFieldRole = (woActor.roles ?? []).some((role) => scopes[role] === "assigned_only");
+    if (!hasFieldRole) return false;
+    if (actorMutatesAssignedOnly(woActor)) return true;
+    if (run.relatedEntityType !== "work_order" || !run.relatedEntityId) return false;
+    try {
+      await (await this.resolveWorkOrderService()).getForAssignedRead(woActor, run.relatedEntityId.trim());
+      return true;
+    } catch (error) {
+      if (error instanceof WorkOrderError && (error.statusCode === 404 || error.statusCode === 400)) return false;
+      throw error;
+    }
+  }
+
+  // d15colsrv (F2) — PREDICADO ÚNICO de autorização de escrita (rotas, sync e multipart abrem a entrada
+  // composta; aqui o serviço aplica a chave certa por fase):
+  //   · fase NÃO-exceção (custódia/genérica): reexige a chave antiga da ação (a chave nova não abre);
+  //   · fase de exceção (coleta/entrega), escrito pelo campo atribuído (app): a chave antiga da ação basta;
+  //   · fase de exceção, escrita pela GESTÃO via web: exige a chave nova E a justificativa registrada (a
+  //     sucessora de reabertura referencia a anterior e não pede uma segunda — Q4).
+  private async assertRunWriteAuthorized(
+    actor: ActorContext,
+    run: ChecklistRun,
+    actionPermission: "checklist_runs:update" | "checklist_runs:complete" | "checklist_runs:acknowledge" | "checklist_runs:create",
+  ): Promise<void> {
+    if (!isCollectionExceptionRun(run)) {
+      if (!(actor.permissions ?? []).includes(actionPermission)) throw checklistRunActionPermissionRequired(actionPermission);
+      return;
+    }
+
+    if (await this.isAssignedFieldOperator(actor, run)) {
+      if (!(actor.permissions ?? []).includes(actionPermission)) throw checklistRunActionPermissionRequired(actionPermission);
+      return;
+    }
+
+    if (!this.canExecuteCollectionException(actor)) throw collectionExecutionPermissionRequired();
+    if (!run.collectionJustification && !run.reopenedFromRunId) throw collectionJustificationRequired();
+  }
+
   async updateRun(actor: ActorContext, runId: string, input: UpdateChecklistRunInput): Promise<RepositoryRunDetails> {
     // CHECKLIST P1 PR-03 (D-CHK-P1-RUN-LIFECYCLE) — a vistoria concluída é a prova do estado do veículo:
     // nenhuma escrita passa. Corrigir = reabrir (nova versão). O repositório repete a trava (defesa em
     // profundidade); aqui ela vale para QUALQUER repositório, inclusive os de teste.
     const existing = await this.assertRunMutationScope(actor, runId);
+    await this.assertRunWriteAuthorized(actor, existing.run, "checklist_runs:update");
     assertChecklistRunFieldWritable(existing.run);
     assertChecklistRunStatusTransition(input.status);
     const template = await this.repository.getTemplateForRun(actor.tenantId, existing.run.templateId);
@@ -1045,6 +1168,7 @@ export class ChecklistService {
     input: CompleteChecklistRunInput,
   ): Promise<RepositoryRunDetails> {
     const existing = await this.assertRunMutationScope(actor, runId);
+    await this.assertRunWriteAuthorized(actor, existing.run, "checklist_runs:complete");
     const yardExit = await this.assertCurrentYardExit(actor, existing);
     const hasDivergence = yardExit
       ? yardExit.comparison.state === "comparable" && yardExit.comparison.differences.length > 0
@@ -1228,6 +1352,7 @@ export class ChecklistService {
     // divergência SEM arquivo (componente + observação): pula a criação de anexo para NUNCA gerar "anexo
     // fantasma" (schema exige file_url NOT NULL) e apenas marca a run como pending_acknowledgement.
     const existing = await this.assertRunMutationScope(actor, runId);
+    await this.assertRunWriteAuthorized(actor, existing.run, "checklist_runs:update");
     await this.assertCurrentYardExit(actor, existing);
     assertChecklistRunFieldWritable(existing.run);
 
@@ -1293,6 +1418,7 @@ export class ChecklistService {
     readonly run: RepositoryRunDetails;
   }> {
     const existing = await this.assertRunMutationScope(actor, runId);
+    await this.assertRunWriteAuthorized(actor, existing.run, "checklist_runs:acknowledge");
     const yardExit = await this.assertCurrentYardExit(actor, existing);
 
     if (existing.run.status !== "pending_acknowledgement") {
@@ -1465,6 +1591,9 @@ export class ChecklistService {
   // a trava roda ANTES de gravar o binário — vistoria travada ou fora de escopo nunca chega a escrever arquivo.
   private async assertRunComponent(actor: ActorContext, runId: string, componentId: string): Promise<ChecklistTemplateComponent> {
     const details = await this.assertRunMutationScope(actor, runId);
+    // d15colsrv (F2) — o guard de escrita (anexo/marcador) roda antes de gravar o binário: a recusa de
+    // coleta/entrega sem justificativa nunca chega a escrever arquivo.
+    await this.assertRunWriteAuthorized(actor, details.run, "checklist_runs:update");
 
     assertChecklistRunFieldWritable(details.run);
 
@@ -1529,6 +1658,27 @@ function checklistRunNotFoundError(): ChecklistError {
 // sistema antigo e não pode ser reaberta.
 function legacyHistoricalRunReadOnly(): ChecklistError {
   return new ChecklistError(409, "CHECKLIST_RUN_HISTORICAL", "legacy_historical_run_read_only", "Vistoria do sistema antigo não pode ser reaberta.");
+}
+
+// d15colsrv (F2)
+function collectionExecutionPermissionRequired(): ChecklistError {
+  return new ChecklistError(403, "COLLECTION_EXECUTION_PERMISSION_REQUIRED", "collection_execution_permission_required", "A vistoria de coleta/entrega pela web só pode ser executada pelo Gestor de unidade para cima.");
+}
+
+function collectionJustificationRequired(): ChecklistError {
+  return new ChecklistError(409, "COLLECTION_JUSTIFICATION_REQUIRED", "collection_justification_required", "A vistoria de coleta/entrega pela web exige justificativa de por que não foi feita no local.");
+}
+
+function collectionExecutionEmptyRunRequired(): ChecklistError {
+  return new ChecklistError(422, "COLLECTION_EXECUTION_EMPTY_RUN_REQUIRED", "collection_execution_empty_run_required", "A criação da vistoria de coleta/entrega pela web aceita apenas execução vazia; registre a justificativa antes da primeira resposta.");
+}
+
+function collectionJustificationNotApplicable(): ChecklistError {
+  return new ChecklistError(409, "COLLECTION_JUSTIFICATION_NOT_APPLICABLE", "collection_justification_not_applicable", "Esta vistoria não é de coleta/entrega.");
+}
+
+function checklistRunActionPermissionRequired(permission: string): ChecklistError {
+  return new ChecklistError(403, "CHECKLIST_RUN_ACTION_PERMISSION_REQUIRED", "checklist_run_action_permission_required", `A ação exige a permissão ${permission}.`);
 }
 
 function toWorkOrderActor(actor: ActorContext): WorkOrderActorContext {

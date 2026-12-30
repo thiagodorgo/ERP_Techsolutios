@@ -43,6 +43,9 @@ import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_local_store.da
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_providers.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_sync_service.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
+import 'package:erp_techsolutions_mobile/features/repair_photos/data/repair_photos_api.dart';
+import 'package:erp_techsolutions_mobile/features/repair_photos/data/repair_photos_repository.dart';
+import 'package:erp_techsolutions_mobile/features/repair_photos/domain/repair_photo_models.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -272,16 +275,41 @@ class _Expenses extends SyncReplayService {
   }
 }
 
+class _RepairApi extends PendingRepairPhotosApi {
+  final uploads = <String>[];
+
+  @override
+  Future<RepairPhotoUploadResponse> upload(
+    RepairPhotoUploadRequest request,
+  ) async {
+    uploads.add(request.clientActionId);
+    return const RepairPhotoUploadResponse(
+      id: 'stored-photo',
+      status: 'stored',
+    );
+  }
+}
+
 ProviderContainer _coordinator(
   List<String> calls, {
   required AuthSession? live,
   required BootstrapSession bootstrap,
   Completer<void>? barrier,
+  RepairPhotoStore? repairs,
+  EvidenceBlobStore? repairBlobs,
+  RepairPhotosApi? repairApi,
 }) {
   final queue = InMemorySyncQueueRepository();
   return ProviderContainer(
     overrides: [
       authStateProvider.overrideWith(() => _FixedAuth(live)),
+      repairPhotoStoreProvider.overrideWithValue(
+        repairs ?? InMemoryRepairPhotoStore(),
+      ),
+      if (repairBlobs != null)
+        evidenceBlobStoreProvider.overrideWithValue(repairBlobs),
+      if (repairApi != null)
+        repairPhotosApiProvider.overrideWithValue(repairApi),
       bootstrapSessionProvider.overrideWith((ref) async => bootstrap),
       syncQueueRepositoryProvider.overrideWithValue(queue),
       syncQueueReclaimServiceProvider.overrideWithValue(
@@ -322,6 +350,43 @@ final _sessionA = _authSession('u-a', _tenant, 'n1');
 const _keyOfA = 'u-a|$_tenant|n1';
 
 void main() {
+  test('fila de reparo sozinha acorda o coordenador e é enviada', () async {
+    final repairs = InMemoryRepairPhotoStore();
+    final blobs = InMemoryEvidenceBlobStore();
+    final api = _RepairApi();
+    final blob = await blobs.save(
+      Uint8List.fromList([2, 3]),
+      contentType: 'image/jpeg',
+    );
+    await repairs.add(
+      RepairPhotoDraft(
+        owner: (tenantId: _tenant, userId: _sessionA.user.sub),
+        processId: 'process',
+        presentationId: 'presentation',
+        clientActionId: 'repair-action',
+        position: 'PHOTO_01',
+        fileName: 'repair.jpg',
+        mimeType: 'image/jpeg',
+        sizeBytes: 2,
+        sha256: '',
+        capturedAt: DateTime.utc(2026, 12, 29),
+        localBlobRef: blob,
+      ),
+    );
+    final c = _coordinator(
+      [],
+      live: _sessionA,
+      bootstrap: _bootstrap(ownerKey: _keyOfA),
+      repairs: repairs,
+      repairBlobs: blobs,
+      repairApi: api,
+    );
+    addTearDown(c.dispose);
+    final coordinator = await _ready(c);
+    await coordinator.syncIfPending(positions: false);
+    expect(api.uploads, ['repair-action']);
+    expect(await blobs.load(blob), isNull);
+  });
   group('T-b — o cliente fica preso à sessão que o criou', () {
     test('T-b igual: com a chave viva igual à guardada, o pedido SAI, com o '
         'token da sessão', () async {

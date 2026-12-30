@@ -129,6 +129,8 @@ export const PERMISSION_CATALOG = [
   "financial_institutions:manage",
   "provider_connections:read",
   "provider_connections:manage",
+  // Chave da tela Integrações: só quem lê as conexões. Fica fora da lista dos perfis do sistema antigo.
+  "screen:tenant.integrations",
   "price_tables:read",
   "branches:read",
   "suppliers:read",
@@ -226,6 +228,9 @@ export const PERMISSION_CATALOG = [
   "impound:update",
   // impound:transition logo após update (eixo próprio da FSM — D-Ω5P-IMP-05).
   "impound:transition",
+  // B-LEG-M10-03d — confirmar a recepção no pátio é ato próprio (≠ dirigir a FSM inteira). gestão+admins+operador;
+  // guincheiro não recebe (decisoes-dono.md:1579, 29/12).
+  "impound:receive",
   "impound:hold",
   // Ω5P PR-06 (D-Ω5P-REC-06) — impound:inspect (vistoria de recepção I3 — operador de recepção) + impound:allocate
   // (allocate/vacate/move de vaga I1 — operador de pátio). Distribuição espelha impound:transition (gestão+admins).
@@ -426,6 +431,12 @@ export const PERMISSION_CATALOG = [
   // super_admin/platform_admin (catálogo integral), tenant_admin (herança, filtro não-`platform:`) e manager
   // (gestão da operação). NÃO operator/field_dispatcher/finance/inventory/auditor/viewer/support.
   "checklist_runs:reopen",
+  // d15colsrv (D-DONO-2912-VISTORIA-DE-COLETA-PELA-WEB + TRES-REGRAS) — executar a vistoria de COLETA/ENTREGA
+  // pela web, do Gestor de unidade para cima, com justificativa obrigatória. É a chave da branch de exceção:
+  // super_admin/platform_admin (catálogo integral), tenant_admin (herança), manager e legacy_unit_manager
+  // (linhas explícitas). Supervisor de pátio só consulta — não recebe. Só a branch de coleta/entrega autoriza;
+  // as demais fases (custódia/genérica) continuam com a chave antiga da ação.
+  "checklist_runs:execute_collection_exception",
   // Ω4C PR-12 (D-Ω4C-TELE-PERM) — LEITURA do console de Telemetria (Acessos/Quilometragem/Rastreamento/
   // Recusas/Dispositivos do AutEM Mobile). Concedida a gestão/despacho/auditoria: tenant_admin [auto, filtro
   // não-`platform:`], manager, field_dispatcher, auditor (+ super/platform admins). NÃO field_technician
@@ -1065,6 +1076,15 @@ for (const role of ["legacy_yard_supervisor", "legacy_unit_manager", "legacy_uni
   legacyAccessRolePermissions[role] = [...legacyAccessRolePermissions[role], "impound:hold"];
 }
 
+// d15colsrv (D-DONO-2912-VISTORIA-COLETA-WEB-TRES-REGRAS regra 1) — o Gestor de unidade (`legacy_unit_manager`)
+// executa a vistoria de coleta/entrega pela web, com justificativa. Supervisor de pátio só consulta (NÃO
+// recebe — o guard novo barra 403) e o Gestor de unidade — autoridade fica de fora (rótulo distinto e escopo do
+// portal da autoridade, não do pátio; precedente RBAC_MATRIX.md:261).
+legacyAccessRolePermissions.legacy_unit_manager = [
+  ...legacyAccessRolePermissions.legacy_unit_manager,
+  "checklist_runs:execute_collection_exception",
+];
+
 // B-SEG-PERM-NOVA-BLOQUEADA — filtro de herança admin (R7.3).
 export type AdminRole = "super_admin" | "platform_admin" | "tenant_admin";
 
@@ -1076,10 +1096,11 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|B-LEG-M04-07a|8e01d80f6|decisoes-dono\.md:(491|1186|1206|1212|1216|1217|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3424|3429))$/;
+const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|B-LEG-M04-07a|8e01d80f6|decisoes-dono\.md:(491|3767|1186|1206|1212|1216|1217|1393|1437|1579|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3424|3429))$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "platform:payout-share:manage", roles: ["super_admin", "platform_admin"], decisionRef: "decisoes-dono.md:491" },
+  { permission: "checklist_runs:execute_collection_exception", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:3767" },
   { permission: "auction:pickup_report_export", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:3424" },
   ...Object.keys(FINANCE_SUBSCREEN_READ).map((permission) => ({
     permission, roles: ALL_ADMIN_ROLES, decisionRef: "B-LEG-M04-07a",
@@ -1088,8 +1109,10 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "screen:reports.financialTitles", roles: ALL_ADMIN_ROLES, decisionRef: "8e01d80f6" },
   { permission: "screen:reports.monthlyAuthority", roles: ALL_ADMIN_ROLES, decisionRef: "8e01d80f6" },
   { permission: "impound:notice_edict", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2996" },
+  { permission: "impound:receive", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1579" },
   { permission: "provider_connections:read", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
   { permission: "provider_connections:manage", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
+  { permission: "screen:tenant.integrations", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
   { permission: "charging:entry_items", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2277-2281" },
   { permission: "payouts:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
   { permission: "payouts:manage_rules", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
@@ -1115,6 +1138,8 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "screen:patios.judicialRemovals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "screen:patios.otherDestinations", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "screen:patios:processo:nfse", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  // B-LEG-M02-13 (13b) — D-DONO-1412-RESPOSTAS: a seção Ficha de Avaliação NÃO nasce bloqueada; os três admins veem.
+  { permission: "screen:patios:processo:ficha-avaliacao", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1437" },
   { permission: "screen:reports.processMovements", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "screen:reports.removals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "legacy_import:write", roles: ["tenant_admin", "platform_admin"], decisionRef: "decisoes-dono.md:1608" },
@@ -1315,6 +1340,7 @@ const BASE_ROLE_PERMISSIONS = {
     "screen:registry.authorityUnits",
     "impound:read",
     "screen:patios:processo:fotos",
+    "screen:patios:processo:ficha-avaliacao", // B-LEG-M02-13 (13b)
     // B-LEG-M01-01b — gestão lê as filas de saída R/O (EM-3c). tenant_admin/super_admin/platform_admin herdam
     // pelo catálogo integral; os perfis de pátio do legado recebem via YARD_WORK.
     "impound:read_other_destinations",
@@ -1392,6 +1418,7 @@ const BASE_ROLE_PERMISSIONS = {
     "impound:correct_entry_date",
     "late_entry:grant",
     "impound:transition",
+    "impound:receive",
     "impound:inspect",
     "impound:photos_upload_documents",
     "impound:photos_upload_repairs",
@@ -1479,6 +1506,10 @@ const BASE_ROLE_PERMISSIONS = {
     // CHECKLIST P1 PR-03 (D-CHK-P1-REOPEN-RBAC) — o GESTOR reabre a vistoria concluída (nova versão auditada).
     // É o único papel não-admin com a permissão: quem preenche no campo não destrava a própria assinatura.
     "checklist_runs:reopen",
+    // d15colsrv (D-DONO-2912-...) — o GESTOR executa a vistoria de coleta/entrega pela web com justificativa.
+    // É a exceção explícita: o manager não tem create/update/acknowledge, e esta chave só abre a branch de
+    // coleta/entrega — não as demais fases.
+    "checklist_runs:execute_collection_exception",
     // B-LEG-M12-08 — a main já publicou as chaves M11-03; FIN/GEST lê, cria e edita.
     "cost_centers:read",
     "cost_centers:create",
@@ -1713,8 +1744,10 @@ const BASE_ROLE_PERMISSIONS = {
     "jurisdiction:read",
     "screen:registry.authorityUnits",
     "impound:read",
+    "impound:receive",
     "parties:external_lookup",
     "screen:patios:processo:fotos",
+    "screen:patios:processo:ficha-avaliacao", // B-LEG-M02-13 (13b)
     "impound:photos_upload_repairs",
     "impound:read_dashboard",
     "charging:read",
@@ -2013,6 +2046,7 @@ const BASE_ROLE_PERMISSIONS = {
   ],
   auditor: [
     "provider_connections:read",
+    "screen:tenant.integrations",
     "faq:read",
     "authority_removals:read",
     "screen:ajuda:duvidas",

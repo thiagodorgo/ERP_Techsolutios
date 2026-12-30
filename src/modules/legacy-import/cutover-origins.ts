@@ -139,6 +139,7 @@ export type CutoverOrigins = {
   }>;
   readonly rollbackReceipts?: BoundCutoverOrigin<readonly unknown[]>;
   readonly rehearsalTimings?: BoundCutoverOrigin<{
+    readonly execution_ref?: string;
     readonly phase_durations_ms: readonly number[];
     readonly tests_and_acceptance_ms: number;
     readonly agreed_window_ms: number;

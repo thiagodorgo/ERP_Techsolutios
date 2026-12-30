@@ -14,7 +14,6 @@ import {
 import { buildWorkOrderPinsFeatureCollection } from "../src/modules/operations/map/map/mapMarkers";
 import { OperationsIncomingCallsList } from "../src/modules/operations/map/components/OperationsIncomingCallsList";
 import { OperationsMapPanelsStack } from "../src/modules/operations/map/components/OperationsMapPanelsStack";
-import { GoogleMapsCanvas } from "../src/modules/operations/map/components/GoogleMapsCanvas";
 import type {
   OperationsIncomingCall,
   OperationsMapWorkOrderPin,
@@ -163,27 +162,10 @@ test("MapLibre: wo-pulse por 'pulse', pulsingWorkOrderIds nas deps e cancelAnima
   assert.match(CANVAS, /pulsingWorkOrderIds=\{pulsingWorkOrderIds\}/);
 });
 
-// 9 — Google (espelho FECHADO no PR-2): --pulse no LOSANGO do id recém-chegado; sem conjunto, sem pulso.
-test("Google: marcador de OS recebe --pulse para id novo e nada quando ausente", () => {
-  const pulsing = renderToString(
-    createElement(GoogleMapsCanvas, {
-      loadState: "ready" as const,
-      locations: [],
-      onSelect: () => undefined,
-      workOrderPins: [makePin({ id: "pin-1" })],
-      pulsingWorkOrderIds: new Set(["pin-1"]),
-    }),
-  );
-  assert.match(pulsing, /opmap-gos--pulse/);
-  const quiet = renderToString(
-    createElement(GoogleMapsCanvas, {
-      loadState: "ready" as const,
-      locations: [],
-      onSelect: () => undefined,
-      workOrderPins: [makePin({ id: "pin-1" })],
-    }),
-  );
-  assert.doesNotMatch(quiet, /opmap-gos--pulse/);
+// 9 — B-MAPA-AWS F4: o espelho Google saiu; o pulso de OS nova segue no canvas MapLibre (wo-pulse).
+test("pulso de OS nova vive no canvas MapLibre (o espelho Google foi removido)", () => {
+  assert.match(LIBRE, /wo-pulse/);
+  assert.doesNotMatch(CANVAS, /GoogleMapsCanvas|useGoogleMapsLoader/);
 });
 
 // 10 — realce "novo" no CARD .opmap-os: selo "Novo" + is-new + aria; sem newIds nada.
@@ -247,11 +229,10 @@ test("terminologia §3: 'Nenhum técnico ou chamado no mapa' e sem 'operadores' 
 });
 
 // 15 — A11y: reduced-motion desliga as animações CSS (toast M-5, selo Novo, contador novo, pulso Google).
-test("CSS: @media reduced-motion cobre toast M-5, opmap-os__new, opmap-cnt--new e pulso Google", () => {
+test("CSS: @media reduced-motion cobre toast M-5, opmap-os__new, opmap-cnt--new", () => {
   const block = CSS.slice(CSS.indexOf("@media (prefers-reduced-motion: reduce)"));
   assert.match(block, /\.operations-map-toast/);
   assert.match(block, /\.opmap-os__new/);
   assert.match(block, /\.opmap-cnt--new/);
-  assert.match(block, /\.opmap-gos--pulse/);
   assert.match(CSS, /\.operations-map-toasts\s*\{[^}]*z-index:\s*70/);
 });

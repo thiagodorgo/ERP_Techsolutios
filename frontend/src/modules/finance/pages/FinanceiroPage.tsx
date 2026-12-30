@@ -17,7 +17,9 @@ import type { FinancialAccountBalance } from "../accounts/financial-accounts.typ
 import { useFinancialAccounts } from "../accounts/useFinancialAccounts";
 import { useFinancialSummary } from "../dashboard/useFinancialSummary";
 import { canOpenFinanceSubscreen, FINANCE_SUBSCREENS, FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../screen-access";
+import { saoPauloDay } from "../../../lib/sao-paulo-day";
 import { useFinancialCategories } from "../classifications/useFinancialCategories";
+import { financialReportLink } from "./financeiro.report-link";
 import { BaixaForm } from "../entries/components/BaixaForm";
 import { ConciliarForm } from "../entries/components/ConciliarForm";
 import { EditTitleForm } from "../entries/components/EditTitleForm";
@@ -502,6 +504,9 @@ function FinanceiroTabs() {
     ...(canOpenFinanceSubscreen(permissions, "archive") ? [{ to: "/finance?aba=arquivo", label: "Financeiro antigo" }] : []),
   ];
   const atalhos = <FinanceiroAtalhos board={cashBoard} onCash={openCash} links={shortcutLinks} onNewPayable={canCreatePayable && access.readAccounts ? () => setNewPayableOpen(true) : undefined} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} />;
+  // B-LEG-M13-01 (01c) — o atalho do relatório só existe nas abas de títulos que o perfil lê.
+  const reportTab = viewState.tab === "rec" && access.readReceivables ? ("rec" as const) : viewState.tab === "pag" && access.readPayables ? ("pag" as const) : null;
+
   const model: FinanceiroViewModel = {
     shortcuts: atalhos,
     classificationChips,
@@ -548,6 +553,15 @@ function FinanceiroTabs() {
     onNewAccount: () => setNewAccountOpen(true),
     onNewEntry: () => setNewEntryOpen(true),
     onExpenses: canOpenExpenses ? () => setExpensesOpen(true) : undefined,
+    report: reportTab && can("reports:read") && can("reports:money:read")
+      ? {
+          link: (search, recorte) => financialReportLink({
+            tab: reportTab, target: viewState.target ?? recorte ?? null, search, ...titleFilters,
+            fleet: state.fleet, today: saoPauloDay(new Date().toISOString())!,
+          }),
+          open: (href) => navigate(href),
+        }
+      : undefined,
     onPay: (title, initialAccountId) => {
       setPayTitle(title);
       setPayInitialAccountId(initialAccountId ?? null);

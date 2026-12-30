@@ -746,11 +746,13 @@ class MobileBottomNav extends StatelessWidget {
   const MobileBottomNav({
     required this.currentIndex,
     required this.onTap,
+    required this.showHome,
     required this.showWorkOrders,
     required this.showExpenses,
     super.key,
   });
 
+  final bool showHome;
   final bool showWorkOrders;
   final bool showExpenses;
   final int currentIndex;
@@ -782,7 +784,9 @@ class MobileBottomNav extends StatelessWidget {
         child: Row(
           children: [
             for (var i = 0; i < items.length; i++)
-              if ((i != 1 || showWorkOrders) && (i != 2 || showExpenses))
+              if ((i != 0 || showHome) &&
+                  (i != 1 || showWorkOrders) &&
+                  (i != 2 || showExpenses))
                 Expanded(
                   child: InkWell(
                     onTap: () => onTap(i),

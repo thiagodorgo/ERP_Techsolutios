@@ -3,6 +3,7 @@ import type { Map as MlMap, GeoJSONSource } from "maplibre-gl";
 import type { Feature, FeatureCollection, LineString, Point } from "geojson";
 
 import {
+  AWS_MAP_ATTRIBUTION_CONTROL,
   loadOperationalMapStyle,
   OPERATIONAL_MAP_DEFAULT_CENTER,
   OPERATIONAL_MAP_DEFAULT_ZOOM,
@@ -11,7 +12,7 @@ import type { RoutePoint } from "./routeProvider";
 
 /**
  * Ω3F-8b (J-MAPAS-5) — canvas da aba Mapa da OS. ESPELHA `OperationsMapLibreCanvas`: MapLibre GL +
- * OpenFreeMap como base (custo zero, sem chave), `maplibre-gl` carregado por `import()` DINÂMICO dentro do
+ * Amazon Location como base (chave SÓ de mapa; sem chave o pai cai no fallback estático), `maplibre-gl` carregado por `import()` DINÂMICO dentro do
  * efeito (nunca no grafo estático → testes SSR não instanciam WebGL), listeners/`map.remove()` limpos no
  * unmount. Falha de init (sem WebGL, tile server fora) → `onInitError` e o pai cai no fallback estático:
  * a tela NUNCA quebra. Desenha marcadores (partida/origem/destino) + polyline RETA (haversine no pai).
@@ -101,7 +102,7 @@ export function MapRouteCanvas({ markers, routeGeometry, onInitError }: Props) {
           style,
           center: OPERATIONAL_MAP_DEFAULT_CENTER,
           zoom: OPERATIONAL_MAP_DEFAULT_ZOOM,
-          attributionControl: { compact: true },
+          attributionControl: AWS_MAP_ATTRIBUTION_CONTROL,
           dragRotate: false,
           pitchWithRotate: false,
         });

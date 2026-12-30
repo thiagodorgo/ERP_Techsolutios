@@ -55,7 +55,7 @@ import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_repos
 import 'package:erp_techsolutions_mobile/features/prestador/data/technician_stock_cache.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/data/technician_stock_remote_api.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/domain/prestador_models.dart';
-import 'package:erp_techsolutions_mobile/features/prestador/ui/technician_stock_screen.dart';
+import 'package:erp_techsolutions_mobile/features/prestador/ui/estoque_tecnico_screen.dart';
 // Folhas de Check-in e Detalhe.
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/detalhe_os_view.dart';
@@ -593,7 +593,7 @@ Future<void> _abrirStock(WidgetTester t, {required AppThemeMode mode}) async {
             GoRoute(
               path: '/work-orders/:id/technician-stock',
               builder: (_, s) =>
-                  TechnicianStockScreen(workOrderId: s.pathParameters['id']!),
+                  EstoqueTecnicoScreen(workOrderId: s.pathParameters['id']!),
             ),
           ],
         ),

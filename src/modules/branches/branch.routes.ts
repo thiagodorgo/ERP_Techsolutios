@@ -1,10 +1,11 @@
+import { lookupReceita, type ReceitaConfig } from "./branch-receita.js";
 import type { Readable } from "node:stream";
 
 import { Router, type NextFunction, type Request, type Response } from "express";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requirePermission, requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { sendVerifiedFile, sendVerifiedLogoFile } from "../evidence/serve-verified-file.js";
@@ -33,12 +34,32 @@ export const BRANCH_PERMISSIONS = {
 
 export function createBranchRouter(
   resolveService: BranchServiceResolver = createDefaultBranchService,
+  config: ReceitaConfig = {},
 ): Router {
   const router = Router();
   const controller = new BranchController(resolveService);
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
+
+  router.post(
+    "/branches/receita-lookup",
+    requirePermission(BRANCH_PERMISSIONS.update),
+    handleAsyncRoute(async (request, response) => {
+      const actor = requireTenantContext(request);
+      const result = await lookupReceita(
+        { tenantId: actor.tenantId, userId: actor.userId },
+        request.body?.cnpj,
+        config,
+      );
+      await recordRequestAuditBestEffort(request, {
+        action: "branch.receita_lookup", resourceType: "branch", resourceId: request.path,
+        outcome: result.status === 200 ? "success" : "failure", severity: "info", metadata: {},
+      });
+      sendResult(response, result);
+    }),
+  );
+
 
   router.get(
     "/branches",

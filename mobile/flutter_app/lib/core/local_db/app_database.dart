@@ -19,7 +19,7 @@ class AppDatabase extends GeneratedDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 27;
+  int get schemaVersion => 28;
 
   @override
   Iterable<TableInfo<Table, dynamic>> get allTables => const [];
@@ -53,6 +53,7 @@ class AppDatabase extends GeneratedDatabase {
       await m.database.customStatement(_kYardEntryPhotoDrafts); // onCreate
       await m.database.customStatement(_kYardEntryPhotoPlans); // onCreate
       await m.database.customStatement(_kYardReceptionDrafts);
+      await m.database.customStatement(_kRepairPhotoDrafts);
     },
     onUpgrade: (m, from, to) async {
       if (from < 2) {
@@ -369,6 +370,11 @@ class AppDatabase extends GeneratedDatabase {
         await m.database.customStatement(_kExpenseDamageDraft);
         await m.database.customStatement(_kYardReceptionDrafts);
       }
+      if (from < 28) {
+        await m.database.transaction(
+          () => m.database.customStatement(_kRepairPhotoDrafts),
+        );
+      }
     },
   );
 
@@ -401,6 +407,25 @@ CREATE TABLE IF NOT EXISTS yard_entry_photo_drafts (
   user_id TEXT NOT NULL,
   client_action_id TEXT NOT NULL,
   process_id TEXT NOT NULL,
+  position TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  captured_at INTEGER NOT NULL,
+  local_blob_ref TEXT,
+  status TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (tenant_id, user_id, client_action_id)
+)''';
+
+const _kRepairPhotoDrafts = '''
+CREATE TABLE IF NOT EXISTS repair_photo_drafts (
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  client_action_id TEXT NOT NULL,
+  process_id TEXT NOT NULL,
+  presentation_id TEXT NOT NULL,
   position TEXT NOT NULL,
   file_name TEXT NOT NULL,
   mime_type TEXT NOT NULL,

@@ -90,9 +90,9 @@ test("T-10B-EST-REV PostgreSQL: recusa HTTP conserva quitação, requisito, diá
     await tx.$executeRaw`
       INSERT INTO legacy_cutover_states
         (tenant_id, import_batch_id, batch_ref, snapshot_sha256, manifest_sha256, approved_head,
-         contract_version, transformer_version, phase, is_current, t0)
+         contract_version, transformer_version, phase, operational_mode, is_current, t0)
       VALUES (${tenantId}::uuid, ${batchId}::uuid, 'lote-sintetico', ${"a".repeat(64)}, ${"b".repeat(64)},
-              ${"c".repeat(40)}, 'v1', 'v1', 'BEFORE_OPEN', true, ${new Date().toISOString()})
+              ${"c".repeat(40)}, 'v1', 'v1', 'BEFORE_OPEN', 'FROZEN_FOR_LOAD', true, ${new Date().toISOString()})
     `;
   });
 
@@ -109,7 +109,7 @@ test("T-10B-EST-REV PostgreSQL: recusa HTTP conserva quitação, requisito, diá
   assert.deepEqual(await picture(admin, tenantId, accountId), before);
 
   await admin.$executeRaw`
-    UPDATE legacy_cutover_states SET phase = 'AFTER_OPEN'
+    UPDATE legacy_cutover_states SET phase = 'AFTER_OPEN', operational_mode = 'OPEN'
     WHERE tenant_id = ${tenantId}::uuid AND import_batch_id = ${batchId}::uuid
   `;
   const reopened = await reverse();

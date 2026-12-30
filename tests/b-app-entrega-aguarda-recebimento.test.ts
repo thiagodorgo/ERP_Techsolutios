@@ -99,7 +99,7 @@ test("lista: a linha diz quando e quem entregou, com o nome, e não vira entrada
 test("T-7-2 memória · motivo obrigatório, normalizado e visível só na fila de recebimento", async () => {
   const { service, impounds, orders } = setup();
   const tenantId = randomUUID();
-  const operator = { ...actor(tenantId), permissions: ["impound:read", "impound:transition"] };
+  const operator = { ...actor(tenantId), permissions: ["impound:read", "impound:transition", "impound:receive"] };
   const orderId = await newOrder(orders, tenantId);
   assert.ok(await deliver(orders, tenantId, orderId, randomUUID()));
   const process = processOf(tenantId, "REC0001", "RECEPTION", orderId);

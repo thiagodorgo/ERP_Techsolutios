@@ -30,7 +30,8 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Route, Routes } = await import("react-router-dom");
 const { PlatformLayout } = await import("../src/layouts/PlatformLayout");
-const { AppearanceChoices, APPEARANCE_SCREENS, useScreenAppearance } = await import("../src/modules/appearance");
+const { APPEARANCE_SCREENS, useScreenAppearance } = await import("../src/modules/appearance");
+const { AppearanceChoices } = await import("./helpers/appearance-choices");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -90,44 +91,14 @@ test("T-APAR-1 (a) o menu do shell da organização não lista \"Cloud Billing\"
   } finally {
     await unmount();
   }
-  const shell = readFileSync(resolve(SRC, "layouts/AppShell.tsx"), "utf8");
-  const uses = [...shell.matchAll(/<AppearanceMenu\b[^>]*\/>/g)].map((match) => match[0]);
-  assert.ok(uses.length >= 1, "o AppShell monta o menu");
-  assert.deepEqual(uses.filter((use) => /scope=/.test(use)), [], "o AppShell não pede o escopo de plataforma");
-});
-
-test("T-APAR-1 (b) o PlatformLayout, montado e aberto pelo gatilho, lista só as telas de plataforma", async () => {
-  seedPlatformSession();
-  const tree = providers(h(Routes, null, h(Route, { element: h(PlatformLayout) }, h(Route, { path: "/platform/overview", element: h("div", null, "Visão Geral") }))));
-  const { container, unmount } = await mount(tree);
-  try {
-    const triggers = elements(container, (el) => el.getAttribute("aria-label") === "Aparência das telas" && el.localName === "button");
-    assert.equal(triggers.length, 1, "um gatilho de aparência no rodapé da barra lateral");
-    await act(async () => {
-      (propsOf(triggers[0]).onClick as () => void)();
-    });
-    const options = radios(container).map((el) => text(el).replace(/padrão$/, "").trim());
-    assert.deepEqual(options, PLATFORM_LABELS, "só as opções das telas de plataforma (Custo da nuvem e Cobrança)");
-    assert.match(text(radios(container)[0]), /padrão$/, "a A é o padrão da tela");
-    assert.match(text(radios(container)[3]), /padrão$/, "a A é o padrão da Cobrança");
-    const groups = elements(container, (el) => (el.getAttribute("id") ?? "").startsWith("aparencia-")).map((el) => text(el).trim());
-    assert.deepEqual(groups, ["Custo da nuvem", "Cobrança"], "um grupo por tela de plataforma");
-    assert.match(text(container), /no console da plataforma/);
-  } finally {
-    await unmount();
-  }
+  for (const layout of ["layouts/AppShell.tsx", "layouts/PlatformLayout.tsx"]) assert.doesNotMatch(readFileSync(resolve(SRC, layout), "utf8"), /AppearanceMenu/, `${layout}: o menu antigo saiu`);
 });
 
 test("T-APAR-1 (c) a escolha grava sem organização ativa, na chave da plataforma, e o hook lê dali", async () => {
   seedPlatformSession();
   assert.equal(dom.storage.has("erp-techsolutions.active-context"), false, "sem organização ativa");
-  const tree = providers(h(Routes, null, h(Route, { element: h(PlatformLayout) }, h(Route, { path: "/platform/overview", element: h("div", null, "Visão Geral") }))));
-  const { container, unmount } = await mount(tree);
+  const { container, unmount } = await mount(providers(h("div", { role: "menu" }, h(AppearanceChoices, { onChosen: () => undefined, scope: "platform" }))));
   try {
-    const trigger = elements(container, (el) => el.getAttribute("aria-label") === "Aparência das telas" && el.localName === "button")[0];
-    await act(async () => {
-      (propsOf(trigger).onClick as () => void)();
-    });
     const optionB = radios(container).find((el) => text(el).includes("B · Analítica"));
     assert.ok(optionB, "a opção B existe");
     await act(async () => {

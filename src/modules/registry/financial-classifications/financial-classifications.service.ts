@@ -310,6 +310,10 @@ export function createMemoryFinancialClassificationService(): FinancialClassific
   return new FinancialClassificationService(memoryCostCenters, memoryCategories);
 }
 
+export function findMemoryCostCenterByName(tenantId: string, name: string): Promise<CostCenter | undefined> {
+  return memoryCostCenters.findByName(tenantId, name);
+}
+
 export function getMemoryCostCenterRepositoryForTests(): InMemoryCostCenterRepository {
   return memoryCostCenters;
 }

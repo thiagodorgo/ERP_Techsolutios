@@ -447,6 +447,13 @@ export type InspectionData = {
   readonly internalObjects: string | null;
   readonly missingEquipment: string | null;
   readonly odometerKm: string | null;
+  // B-LEG-M02-13b — Ficha de Avaliação (opcionais; o servidor devolve `null` quando não preenchido).
+  readonly doorCount?: number | null;
+  readonly manufactureYear?: number | null;
+  readonly plateCondition?: string | null;
+  readonly fuelType?: string | null;
+  readonly fuelQuantity?: string | null;
+  readonly hasKey?: boolean | null;
   readonly observations: string | null;
   readonly signerName: string | null;
   readonly signatureStatus: SignatureStatus;
@@ -774,6 +781,32 @@ export type ChecklistRunStatus =
   | "pending_acknowledgement"
   | "cancelled";
 
+export type YardChecklistComparison = {
+  readonly state: "missing_entry" | "missing_exit" | "incompatible_models" | "comparable";
+  readonly entryRunId: string | null;
+  readonly exitRunId: string | null;
+  readonly entryStatus: string | null;
+  readonly exitStatus: string | null;
+  readonly acknowledgementStatus: "not_required" | "pending" | "acknowledged";
+  readonly exitProofStatus: string;
+  readonly releaseId: string | null;
+  readonly recipientName: string | null;
+  readonly recipientPartyId: string | null;
+  readonly recipientVersion: number | null;
+  readonly differences: readonly {
+    readonly componentKey: string;
+    readonly label: string;
+    readonly entryValue: unknown;
+    readonly exitValue: unknown;
+  }[];
+};
+
+export type YardExitChecklistRun = {
+  readonly kind: "created" | "existing";
+  readonly runId: string;
+  readonly status: ChecklistRunStatus;
+};
+
 export type ChecklistRunSummaryItem = {
   readonly id: string;
   readonly templateId: string;
@@ -792,6 +825,8 @@ export type ChecklistRunSummaryItem = {
   readonly supersededByRunId: string | null;    // quem substituiu ESTA versão (sucessor imediato); null = vigente
   readonly currentRunId: string | null;         // fim da cadeia (a que vale hoje); null na própria vigente
   readonly historical?: boolean;                // veio do sistema antigo: só consulta, o servidor recusa reabrir
+  // d15colsrv (F4) — vistoria de coleta/entrega preenchida pela web: motivo e data, por versão. null = feita no local.
+  readonly collectionJustification?: { readonly reason: string; readonly justifiedBy: string | null; readonly justifiedAt: string } | null;
 };
 
 // Ω-VID PR-09 — item do Histórico de Custódias: uma passagem do MESMO veículo (identidade) pelo pátio. §allowlist:
@@ -903,6 +938,8 @@ export type VehicleLookupItem = {
   readonly restrictions: readonly VehicleLookupRestriction[] | null;
   readonly observedAt: string | null;
   readonly performedByName: string | null;
+  readonly unitCost?: string;
+  readonly currency?: string;
 };
 
 export type VehicleLookupAvailability = "AVAILABLE" | "PROVIDER_UNAVAILABLE" | "NO_DAILY_LIMIT" | "LIMIT_REACHED";

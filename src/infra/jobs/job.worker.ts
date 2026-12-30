@@ -1,3 +1,4 @@
+import { beginCutoverWork, type CutoverAdmission } from "../../modules/legacy-import/cutover-work.js";
 import { JobQueue, getDefaultJobQueue } from "./job.queue.js";
 import { createLogger } from "../logging/logger.js";
 import { JobRegistry, getDefaultJobRegistry } from "./job.registry.js";
@@ -7,6 +8,7 @@ import {
 } from "../../modules/cloud-usage/cloud-usage.capture.js";
 
 export type JobWorkerOptions = {
+  readonly admission?: CutoverAdmission;
   readonly queue?: JobQueue;
   readonly registry?: JobRegistry;
   readonly pollIntervalMs?: number;
@@ -15,6 +17,7 @@ export type JobWorkerOptions = {
 };
 
 export class JobWorker {
+  private readonly admission?: CutoverAdmission;
   private readonly queue: JobQueue;
   private readonly registry: JobRegistry;
   private readonly logger: Pick<Console, "info" | "warn" | "error">;
@@ -25,6 +28,7 @@ export class JobWorker {
   private lastSuccessfulTickAtValue: Date | undefined;
 
   constructor(options: JobWorkerOptions = {}) {
+    this.admission = options.admission;
     this.queue = options.queue ?? getDefaultJobQueue();
     this.registry = options.registry ?? getDefaultJobRegistry();
     this.logger = options.logger ?? createLogger();
@@ -54,9 +58,13 @@ export class JobWorker {
   }
 
   private async runTick(): Promise<boolean> {
-    const job = await this.queue.dequeue();
+    let complete: (() => Promise<void>) | undefined;
+    const job = await this.queue.dequeue(new Date(), async (candidate) => {
+      if (candidate.tenantId) complete = await beginCutoverWork(candidate.tenantId, "job", this.admission);
+    });
 
     if (!job) {
+      await complete?.();
       return false;
     }
 
@@ -64,6 +72,7 @@ export class JobWorker {
 
     if (!handler) {
       await this.queue.fail(job, new Error(`No handler registered for job ${job.name}.`));
+      await complete?.();
       this.logger.warn({ jobId: job.id, jobName: job.name }, "Job failed because no handler is registered.");
       return true;
     }
@@ -78,8 +87,9 @@ export class JobWorker {
     } catch (error) {
       const failed = await this.queue.fail(job, error);
       this.logger.error({ jobId: job.id, jobName: job.name, status: failed.status }, "Job failed.");
+      return true;
     }
-
+    await complete?.();
     return true;
   }
 

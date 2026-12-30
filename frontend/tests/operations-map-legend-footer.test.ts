@@ -26,7 +26,7 @@ import type { FieldLocationItem } from "../src/modules/operations/map/operations
 
 const SRC = new URL("../src/modules/operations/map/components/", import.meta.url);
 const LIBRE_SRC = readFileSync(fileURLToPath(new URL("OperationsMapLibreCanvas.tsx", SRC)), "utf8");
-const GOOGLE_SRC = readFileSync(fileURLToPath(new URL("GoogleMapsCanvas.tsx", SRC)), "utf8");
+const CANVAS_SRC = readFileSync(fileURLToPath(new URL("OperationsMapCanvas.tsx", SRC)), "utf8");
 const CSS = readFileSync(fileURLToPath(new URL("../src/styles/app.css", import.meta.url)), "utf8");
 
 function makeLocation(overrides: Partial<FieldLocationItem> = {}): FieldLocationItem {
@@ -166,7 +166,7 @@ test("hint verbatim do protótipo + disclaimer de estimativas ('linha reta'/'sem
 // 7 — a legenda é PAGE-LEVEL (D6, paridade de graça): nenhum canvas renderiza legenda própria.
 test("nenhum canvas renderiza a legenda (o filtro/legenda vive na página)", () => {
   assert.doesNotMatch(LIBRE_SRC, /OperationsMapLegendFooter/);
-  assert.doesNotMatch(GOOGLE_SRC, /OperationsMapLegendFooter/);
+  assert.doesNotMatch(CANVAS_SRC, /OperationsMapLegendFooter/);
   // A <ul> informativa antiga morreu junto com o CSS dela.
   assert.ok(!CSS.includes(".operations-map-legend-footer {"), "CSS da legenda informativa antiga sobrou");
 });
@@ -179,4 +179,22 @@ test("contagem honesta: sem dados → todos os grupos contam 0 (nada fabricado)"
   }
   const built = buildLegendFilterEntries(LEGEND_FILTER_ALL_ON, counts);
   assert.ok(built.every((entry) => entry.tip.startsWith("0 ")));
+});
+
+test("com rotas do servidor o rodapé não promete linha reta sem trânsito", () => {
+  const originais = { rotas: process.env.VITE_AWS_LOCATION_ROUTES_ENABLED, mocks: process.env.VITE_USE_MOCKS };
+  const rodape = () => renderToString(createElement(OperationsMapLegendFooter, { entries: [], onToggle: () => undefined }));
+  try {
+    delete process.env.VITE_AWS_LOCATION_ROUTES_ENABLED;
+    process.env.VITE_USE_MOCKS = "false";
+    assert.match(rodape(), /sem trânsito/);
+    process.env.VITE_AWS_LOCATION_ROUTES_ENABLED = "true";
+    assert.doesNotMatch(rodape(), /sem trânsito/);
+    assert.match(rodape(), /rota pela rua, com trânsito/);
+  } finally {
+    for (const [chave, valor] of [["VITE_AWS_LOCATION_ROUTES_ENABLED", originais.rotas], ["VITE_USE_MOCKS", originais.mocks]] as const) {
+      if (valor === undefined) delete process.env[chave];
+      else process.env[chave] = valor;
+    }
+  }
 });

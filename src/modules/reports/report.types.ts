@@ -339,3 +339,39 @@ export type CashFlowProjectionItemsResult = {
   readonly limit: number;
   readonly offset: number;
 };
+
+export type FinancialResultEffect = {
+  readonly key: string;
+  readonly kind: "removal" | "daily" | "auction" | "cost" | "other_revenue";
+  readonly cents: bigint;
+  readonly tenantId: string;
+  readonly yardId: string;
+  readonly competence: string;
+  readonly currency: string;
+  readonly source: "live" | "historical";
+  readonly classificationKey?: string;
+  readonly held?: boolean;
+};
+
+export type FinancialResultScope = {
+  readonly tenantId: string;
+  readonly yardIds: ReadonlySet<string>;
+  readonly competence: string;
+  readonly currency: string;
+};
+
+export type FinancialResultPolicy = {
+  readonly classifyCost: (key: string) => { readonly kind: "variable" } | {
+    readonly kind: "fixed";
+    readonly code: string;
+    readonly label: string;
+  } | undefined;
+  readonly isAuctionReceived: (effectKey: string) => boolean;
+};
+
+export type FinancialResultRow = {
+  readonly code: string;
+  readonly group: "revenue" | "variable_cost" | "gross_result" | "fixed_cost" | "net_result";
+  readonly label: string;
+  readonly amount: string;
+};

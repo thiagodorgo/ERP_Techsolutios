@@ -30,6 +30,7 @@ export type OperationalApproval = {
   readonly entityType: ApprovalEntityType;
   readonly entityId: string;
   readonly workOrderId?: string;
+  readonly recordNumber?: string;
   readonly status: ApprovalStatus;
   readonly requestedByUserId: string;
   readonly requestedAt: Date;

@@ -641,6 +641,9 @@ test("T24: gerador — conjuntos efetivos L3/L4 vazios → diagnósticos explíc
     mutate(panelPath, (source) => source
       .replace(/getChecklistRunStatusLabel\(run\.status\)/g, '"—"')
       .replace(/getChecklistRunStatusTone\(run\.status\)/g, '"default"'));
+    // A comparação saída × entrada também apresenta a situação: os dois pontos dela saem junto.
+    mutate(join(dirname(panelPath), "YardExitComparisonPanel.tsx"), (source) => source
+      .replace(/getChecklistRunStatusLabel\((?:entry|exit)Run\.status\)/g, '"—"'));
     assert.doesNotMatch(
       readFileSync(panelPath, "utf8"),
       /getChecklistRunStatus(?:Label|Tone)\(|run\.status/,

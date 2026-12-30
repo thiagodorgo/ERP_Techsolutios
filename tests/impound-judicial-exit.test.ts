@@ -70,7 +70,11 @@ function body(overrides: Record<string, unknown> = {}): Record<string, unknown> 
   };
 }
 
-function harness(state: ReleaseChargeState | undefined, totalDueCents: number) {
+function harness(
+  state: ReleaseChargeState | undefined,
+  totalDueCents: number,
+  legacyPaidInFull?: (tenantId: string, processId: string, expectedDailyCount: number) => Promise<boolean>,
+) {
   let captured: JudicialExitInput | undefined;
   const repository = {
     async performJudicialExit(input: JudicialExitInput): Promise<ImpoundProcessExitResult> {
@@ -87,6 +91,7 @@ function harness(state: ReleaseChargeState | undefined, totalDueCents: number) {
     async () => state,
     async () => ({ totalDueCents }),
     async () => ({ examined: true, accrued: 0, errors: 0 }),
+    legacyPaidInFull ?? (async () => false),
   );
   return { service, captured: () => captured };
 }
@@ -130,6 +135,27 @@ test("T-06: diária não calculada (dailyShortfall>0) -> 409 charges_missing", a
 test("T-06: sem linha de cobrança (exigibleCount=0) -> 409 no_charges_posted", async () => {
   const { service } = harness(chargeState({ exigibleCount: 0 }), 15000);
   await expectError(service.exitByCourtOrder(actor(), process(), body()), 409, "no_charges_posted");
+});
+
+// G3 P-JUDICIAL-PAGO-NO-ANTIGO — quem pagou TUDO no sistema antigo sai por ordem judicial SEM cobrar de novo:
+// zero cobrança lançada (exigibleCount 0) e débito zero deixam de recusar quando o processo é "pago no antigo".
+test("G3: pago no antigo (legacyPaidInFull) sai por ordem judicial com saldo 0.00", async () => {
+  const { service, captured } = harness(
+    chargeState({ exigibleCount: 0, settledTotal: "0.00", persistedDailyCount: 0, nDueNow: 0, nAccrueAtFreeze: 0, debtsSettled: true }),
+    0,
+    async () => true,
+  );
+  const result = await service.exitByCourtOrder(actor(), process(), body());
+  assert.equal(result.exit.kind, "JUDICIAL");
+  const input = captured();
+  assert.ok(input, "repositório chamado");
+  assert.equal(input!.debtOpenAmount, "0.00", "sem cobrar de novo: saldo aberto zero");
+});
+
+// G3 — o escape do "pago no antigo" NÃO dispensa a apuração das diárias (charges_missing continua recusando).
+test("G3: pago no antigo NÃO dispensa apuração (dailyShortfall>0 ainda recusa charges_missing)", async () => {
+  const { service } = harness(chargeState({ dailyShortfall: 2 }), 15000, async () => true);
+  await expectError(service.exitByCourtOrder(actor(), process(), body()), 409, "charges_missing");
 });
 
 test("T-06: ledger não apurado (chargeState undefined) -> 409 charges_missing sem mutação", async () => {

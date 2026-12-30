@@ -40,12 +40,17 @@ export async function reconcileFleetCostInUnit(
       })).items[0]
     : undefined;
   const wanted = payable && (!cost.legacy || current !== undefined || !!cost.launchLegacy || previous?.deletedAt !== undefined);
-  const competencia = deriveCompetencia(cost.incurredAt);
   if (!current && !wanted) return { kind: "not_required" };
 
-  for (const period of [...new Set([competencia, ...(current ? [current.competencia] : [])])].sort()) {
-    await ctx.assertPeriodOpenShared(period, periodClosedError);
+  let issueDate = cost.incurredAt;
+  if (!current && !previous && cost.postLateAt) {
+    issueDate = await lockNewFleetCostPosting(ctx, cost.incurredAt, cost.postLateAt);
+  } else {
+    for (const period of [...new Set([deriveCompetencia(issueDate), ...(current ? [current.competencia] : [])])].sort()) {
+      await ctx.assertPeriodOpenShared(period, periodClosedError);
+    }
   }
+  const competencia = deriveCompetencia(issueDate);
   if (current) {
     const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, current.id);
     if (!locked || locked.deletedAt) throw new FinancialTitleError(409, "FINANCIAL_TITLE_CONFLICT", "title_status_conflict", "A conta mudou; tente novamente.");
@@ -89,12 +94,27 @@ export async function reconcileFleetCostInUnit(
   }
   if (previous) assertCurrentTitleAccess?.(previous);
   const title = await ctx.titles.create({
+    costCenterId: previous ? previous.costCenterId : await ctx.findActiveCostCenterIdByName?.("Frota"),
     tenantId: actor.tenantId, direction: "payable", partyType: cost.partyId ? "supplier" : "other", partyId: cost.partyId,
     partyName: cost.partyName, description: cost.description, amount, currency: "BRL",
-    issueDate: cost.incurredAt, dueDate: cost.dueDate, status: "open", competencia, sourceType: cost.sourceType, sourceId: cost.sourceId, yardId: previous?.yardId ?? cost.yardId,
+    issueDate, dueDate: cost.dueDate, status: "open", competencia, sourceType: cost.sourceType, sourceId: cost.sourceId, yardId: previous?.yardId ?? cost.yardId,
     createdBy: actor.userId, updatedBy: actor.userId,
   });
   await ctx.titleChanges.record({ tenantId: actor.tenantId, titleId: title.id, kind: "launched",
     changes: { amount: title.amount, dueDate: title.dueDate.toISOString() }, actorUserId: actor.userId });
   return { kind: "created", title };
+}
+
+/** A origem e o vencimento ficam intactos. Só a data de contabilização segue o mês aberto. */
+async function lockNewFleetCostPosting(ctx: FinancialUowContext, incurredAt: Date, postingAt: Date): Promise<Date> {
+  const incurredPeriod = deriveCompetencia(incurredAt);
+  const postingPeriod = deriveCompetencia(postingAt);
+  try {
+    await ctx.assertPeriodOpenShared(incurredPeriod, periodClosedError);
+    return incurredAt;
+  } catch (error) {
+    if (!(error instanceof FinancialTitleError) || error.reason !== "period_closed" || postingPeriod <= incurredPeriod) throw error;
+  }
+  await ctx.assertPeriodOpenShared(postingPeriod, periodClosedError);
+  return postingAt;
 }

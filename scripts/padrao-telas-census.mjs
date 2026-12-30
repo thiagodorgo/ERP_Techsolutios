@@ -2,8 +2,19 @@
 // B-PADRAO-TRAVA-b — as checagens estruturais usam a árvore do TypeScript do repositório.
 import { readdirSync, readFileSync, statSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+
+// O job do frontend na CI só instala frontend/node_modules: tenta o typescript da raiz e, se faltar, o do frontend.
+function carregarTypescript() {
+  try {
+    return createRequire(new URL("../package.json", import.meta.url))("typescript");
+  } catch (erro) {
+    if (erro.code !== "MODULE_NOT_FOUND") throw erro;
+    return createRequire(new URL("../frontend/package.json", import.meta.url))("typescript");
+  }
+}
+const ts = carregarTypescript();
 
 const SRC = "frontend/src";
 const BIBLIOTECA = `${SRC}/components/`;
@@ -336,6 +347,12 @@ export const BESPOKE_COM_REFERENCIA = [
 // D-DONO-2811-MAPA-SEM-TITULO ("Sem título, como o seu desenho", 28/11): o mapa não tem cabeçalho visível (o h1 para
 // leitor de tela continua). Só este código, só esta rota.
 export const SEM_TITULO_VISIVEL = ["/operations/map"];
+// B-PADRAO-ONDAS-WEB 3G — paradas honestas: telas só com aviso, sem fonte de dado nenhuma (o teste
+// padrao-ondas-onda3g prova). Não há o que carregar, falhar, envelhecer ou recusar (o acesso é da rota).
+export const PARADAS_HONESTAS = [
+  "/platform/plans-modules", "/platform/audit", "/platform/apis", "/platform/settings",
+];
+export const CODIGOS_DE_DADOS = ["sem-acesso", "desatualizado", "erro", "carregando"];
 export const CODIGOS_DE_LAYOUT = ["header-ausente", "header-proprio", "header-copiado", "acoes-na-linha", "kpi-popup", "lista-sem-detalhe"];
 
 const ISENTAS_FORA_DO_SHELL = {
@@ -376,6 +393,7 @@ function codigosDaTela(textos, analises, acoes, totalEstilos) {
 export function aplicarIsencoes(rota, codigos) {
   return codigos.filter((codigo) => {
     if (Object.hasOwn(ISENTAS_FORA_DO_SHELL, rota)) return codigo === "componente-local";
+    if (PARADAS_HONESTAS.includes(rota) && CODIGOS_DE_DADOS.includes(codigo)) return false;
     if (BESPOKE_COM_REFERENCIA.includes(rota) && CODIGOS_DE_LAYOUT.includes(codigo)) return false;
     return codigo !== "header-ausente" || !SEM_TITULO_VISIVEL.includes(rota);
   });

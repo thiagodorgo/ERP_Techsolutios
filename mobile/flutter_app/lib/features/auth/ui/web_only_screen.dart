@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_notifier.dart';
+import '../../../core/bootstrap/app_entry_provider.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/sync/auto_sync_coordinator.dart';
@@ -16,6 +17,7 @@ import '../../../shared/theme/ps_cores.dart';
 import '../../checklists/data/checklist_repository.dart';
 import '../../checklists/data/yard_entry_photo_upload.dart';
 import '../../work_orders/data/work_order_repository.dart';
+import '../../../shared/theme/ps_letra.dart';
 
 /// O que esta pessoa ainda tem no aparelho para enviar, na organização atual:
 /// as ações da fila e as fotos cujo arquivo ainda não subiu (essas não têm ação
@@ -79,6 +81,7 @@ final webOnlyPendingProvider =
       );
       ref.onDispose(photoChanges.cancel);
       photos += await entryPhotos.pendingCount(tenantId);
+      photos += await ref.watch(unsentRepairPhotosProvider(tenantId).future);
       return (actions: actions, photos: photos);
     }, retry: (_, _) => null);
 
@@ -122,6 +125,7 @@ class _WebOnlyScreenState extends ConsumerState<WebOnlyScreen> {
         if (a.lastSafeError case final String reason) reason,
     };
     final cores = context.psCores;
+    final webOnly = ref.watch(appWebOnlyProvider);
 
     // Sem a barra de abas do técnico: daqui só se envia e se sai.
     return Scaffold(
@@ -133,17 +137,21 @@ class _WebOnlyScreenState extends ConsumerState<WebOnlyScreen> {
             Icon(Icons.computer_outlined, size: 56, color: cores.acao),
             const SizedBox(height: 16),
             Text(
-              'Seu perfil usa o sistema pela web',
+              webOnly
+                  ? 'Seu perfil usa o sistema pela web'
+                  : 'Nenhuma tela inicial disponível',
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 20,
+                fontSize: PsLetra.tituloTela,
                 fontWeight: FontWeight.w800,
                 color: cores.texto,
               ),
             ),
             const SizedBox(height: 8),
             Text(
-              'Entre pelo computador. Este aplicativo é do técnico de campo.',
+              webOnly
+                  ? 'Entre pelo computador. Este aplicativo é do técnico de campo.'
+                  : 'Você pode enviar o trabalho guardado neste aparelho.',
               textAlign: TextAlign.center,
               style: TextStyle(color: cores.textoMudo),
             ),

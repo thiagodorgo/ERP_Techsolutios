@@ -1,15 +1,17 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 
-import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import { createPersistentRbacContextMiddleware, type PersistentAuthorizationResolver } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
 import { FINANCIAL_ARCHIVE_SCREEN_PARAM } from "../navigation/screen-access.registry.js";
+import { rejectPlatformIdentities } from "../payouts/payout-platform-identity.js";
 import { LegacyArchiveController, type LegacyArchiveServiceResolver } from "./legacy-archive.controller.js";
 import { LegacyArchivePromotionController, type LegacyArchivePromotionServiceResolver } from "./legacy-archive-promotion.controller.js";
 import { LEGACY_ARCHIVE_SCREENS, type LegacyArchiveScreen } from "./legacy-archive.validators.js";
+import { LegacyPayoutHistoryController, type LegacyPayoutHistoryServiceResolver } from "./legacy-payout-history.controller.js";
 
 export const LEGACY_ARCHIVE_PERMISSIONS = {
   read: "legacy_archive:read",
@@ -24,12 +26,12 @@ export const LEGACY_ARCHIVE_PERMISSIONS = {
 
 type ControllerResult = { readonly status?: number; readonly data?: unknown; readonly meta?: unknown; readonly error?: unknown; readonly file?: { readonly body: Buffer | NodeJS.ReadableStream; readonly fileName: string; readonly sizeBytes?: number } };
 
-export function createLegacyArchiveRouter(resolveService?: LegacyArchiveServiceResolver, resolvePromotionService?: LegacyArchivePromotionServiceResolver): Router {
+export function createLegacyArchiveRouter(resolveService?: LegacyArchiveServiceResolver, resolvePromotionService?: LegacyArchivePromotionServiceResolver, resolvePayoutHistory?: LegacyPayoutHistoryServiceResolver, resolveAuthorization?: PersistentAuthorizationResolver): Router {
   const router = Router();
   const controller = new LegacyArchiveController(resolveService);
   const promotionController = new LegacyArchivePromotionController(resolvePromotionService);
   router.use(tenantContextMiddleware);
-  router.use(createPersistentRbacContextMiddleware());
+  router.use(createPersistentRbacContextMiddleware(resolveAuthorization ? { resolveAuthorization } : {}));
 
   const requireRead = requirePermission(LEGACY_ARCHIVE_PERMISSIONS.read);
   const readGates = [requireRead, requireLegacyArchiveScreenPermission];
@@ -54,6 +56,17 @@ export function createLegacyArchiveRouter(resolveService?: LegacyArchiveServiceR
   const recordMediaGates = [...readGates, requirePermission(LEGACY_ARCHIVE_PERMISSIONS.media)];
   router.get("/legacy-archive/records/:recordId/attachments", ...recordMediaGates, handleAsyncRoute(async (request, response) => sendResult(response, await controller.listAttachments(request))));
   router.get("/legacy-archive/records/:recordId/attachments/:attachmentId/file", ...recordMediaGates, handleAsyncRoute(async (request, response) => sendResult(response, await controller.downloadAttachment(request))));
+  // B-LEG-M05-04a — repasse gravado pelo sistema antigo: só leitura, com as três chaves do arquivo financeiro. O dado é da
+  // organização: identidade da plataforma para aqui, mesmo com as chaves.
+  const payoutHistory = new LegacyPayoutHistoryController(resolvePayoutHistory);
+  const payoutHistoryGates = [
+    rejectPlatformIdentities,
+    requirePermission(LEGACY_ARCHIVE_PERMISSIONS.read),
+    requirePermission(LEGACY_ARCHIVE_PERMISSIONS.yard),
+    requirePermission(LEGACY_ARCHIVE_PERMISSIONS.readFinancial),
+  ];
+  router.get("/legacy-archive/payouts", ...payoutHistoryGates, handleAsyncRoute(async (request, response) => sendResult(response, await payoutHistory.list(request))));
+  router.get("/legacy-archive/payouts/:groupId", ...payoutHistoryGates, handleAsyncRoute(async (request, response) => sendResult(response, await payoutHistory.get(request))));
   // B-LEG-M02-15c — vistorias antigas vinculadas ao processo: as chaves do acervo + a do processo, somente
   // leitura. O alcance de organização e pátio é resolvido no serviço, antes de ler o mapa histórico.
   const m02ProcessGates = [requirePermission(LEGACY_ARCHIVE_PERMISSIONS.read), requirePermission(LEGACY_ARCHIVE_PERMISSIONS.yard), requirePermission("impound:read")];

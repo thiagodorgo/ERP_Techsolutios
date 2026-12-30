@@ -100,7 +100,7 @@ if (!connectionString) {
           await tx.payoutHold.deleteMany({ where });
           await tx.payoutCharge.deleteMany({ where });
           await tx.payoutRecipient.deleteMany({ where });
-          await tx.payoutPlatformMarginRule.deleteMany({ where });
+          await tx.platformPayoutShareRate.deleteMany({ where });
           await tx.tenantPayoutSetting.deleteMany({ where });
         });
         for (const table of [
@@ -381,8 +381,9 @@ if (!connectionString) {
         await tx.payoutRecipient.create({ data: {
           ...common, kind: "PLATFORM", display_name: "Plataforma sintética",
         } });
-        await tx.payoutPlatformMarginRule.create({ data: {
-          ...common, version: 1, percentage: "2.5", contract_approved_at: effectiveFrom,
+        // A margem vem da taxa por empresa (platform_payout_share_rates), a mesma que o gatilho do repasse confere.
+        await tx.platformPayoutShareRate.create({ data: {
+          ...common, version: 1, rate_percent: "2.5", contract_approved_at: effectiveFrom,
           contract_approved_by: userId, reason: "Margem sintética T-04",
         } });
       });
@@ -419,7 +420,7 @@ if (!connectionString) {
           `CREATE FUNCTION ${fault}() RETURNS trigger LANGUAGE plpgsql AS $fn$
            BEGIN
              IF (SELECT count(*) FROM impound_payment_ledger_parts
-                 WHERE tenant_id = NEW.tenant_id AND ledger_id = NEW.ledger_id) = 3 THEN
+                 WHERE tenant_id = NEW.tenant_id AND ledger_id = NEW.ledger_id) = 2 THEN
                IF nextval('${attempts}'::regclass) = 2 THEN
                  RAISE EXCEPTION 'T-04-OUTBOX-FAILURE';
                END IF;
@@ -485,7 +486,8 @@ if (!connectionString) {
       assert.equal(afterReplay.ledgers.length, 1);
       const [ledger] = afterReplay.ledgers;
       assert.equal(ledger!.intent_id, replacement.intent.id);
-      assert.equal(afterReplay.parts, 3);
+      // Sem divisão pelo Stripe a taxa não é cobrada: o livro tem só as partes do pátio e da gestora.
+      assert.equal(afterReplay.parts, 2);
       assert.deepEqual(afterReplay.payouts, [{ intent_id: replacement.intent.id }]);
       assert.deepEqual(afterReplay.outbox, [{
         ledger_id: ledger!.id, reference: ledger!.external_reference, status: "PENDING",

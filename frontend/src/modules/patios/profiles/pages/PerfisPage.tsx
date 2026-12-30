@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
@@ -44,9 +45,9 @@ const ACTIVE_TABS: readonly { value: ProfilesFilters["isActive"]; label: string 
 // O filtro dos cartões de escopo e das barras: um de cada vez. A situação (abas e cartão "Ativos") soma com ele.
 type ListFilter = { readonly kind: "scope"; readonly key: ProfileScope } | { readonly kind: "model" | "cap"; readonly key: string };
 
-// Abaixo da largura mínima a tabela rola na horizontal; o detalhe acompanha a parte visível.
-const tableScrollStyle: CSSProperties = { overflowX: "auto", containerType: "inline-size" };
-const tableWidthStyle: CSSProperties = { minWidth: 860 };
+// Na janela estreita entram menos colunas (o resto está no detalhe), sem rolagem lateral.
+const tableScrollStyle: CSSProperties = { containerType: "inline-size" };
+const NARROW_COLUMNS = new Set(["name", "scope", "active"]);
 const detailStyle: CSSProperties = { position: "sticky", left: 20, width: "calc(100cqw - 40px)", boxSizing: "border-box" };
 
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
@@ -232,6 +233,8 @@ export function PerfisPage() {
     },
   ];
 
+  const narrow = useNarrowScreen("(max-width: 1100px)");
+  const visibleColumns = narrow ? columns.filter((column) => NARROW_COLUMNS.has(column.key)).map((column) => ({ ...column, width: "33%" })) : columns;
   const dense = useDenseList<ProfileItem>({ items: listItems, columns, filter: filterProfiles, defaultSort: { key: "name", dir: "asc" } });
 
   // Cartões e gráficos contam o que a busca deixou: não mudam com o filtro deles.
@@ -415,11 +418,11 @@ export function PerfisPage() {
 
         {dense.total > 0 ? (
           <>
-            <div style={tableScrollStyle}><div style={tableWidthStyle}>
+            <div style={tableScrollStyle}>
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(profile) => profile.id}
-              columns={columns}
+              columns={visibleColumns}
               cellTitle={(profile, key) => (key === "name" ? profile.name : key === "yards" ? getYardApplicationLabel(profile, yardNames) : key === "dailyModel" ? getDailyModelLabel(profile.dailyModel) : key === "dailyCap" ? capLabel(profile) : key === "dailyService" ? (profile.dailyCoverageGaps.length ? `Sem preço em ${describeCoverageGaps(profile.dailyCoverageGaps)}` : (profile.dailyServiceName ?? undefined)) : undefined)}
               sort={dense.sort}
               onSort={dense.toggleSort}
@@ -457,7 +460,7 @@ export function PerfisPage() {
                 </div>
               )}
             />
-            </div></div>
+            </div>
             <DenseListPagination
               page={dense.page}
               pageSize={dense.pageSize}

@@ -430,21 +430,14 @@ test("estoque: a aba Contagem abre pelo clique, e a sessão se abre pelo detalhe
   await sem.fechar();
 });
 
-for (const aparencia of ["B", "C"] as const) {
-  test(`estoque: a aparência ${aparencia} segue escolhida pelo usuário, com os cartões, o detalhe e as ações`, async () => {
-    const tela = await montar("estoque", { aparencia });
-    assert.equal(tela.all((el) => el.getAttribute("data-aparencia") === aparencia).length, 1);
-    conferirOrdem(tela);
-    await tela.clicar(tela.card("Abaixo do mínimo"));
-    assert.deepEqual(tela.chaves(), ["itm-2", "itm-3"]);
-    await tela.clicar(tela.row("itm-2"));
-    assert.equal(tela.detalhes().length, 1);
-    assert.equal(tela.acoes("Editar item SKU-2").length, 1);
-    await tela.clicar(tela.row("itm-2"));
-    assert.equal(tela.detalhes().length, 0);
-    await tela.fechar();
-  });
-}
+test("estoque: quem tinha escolhido outro desenho vê o aviso uma vez, e o desenho é o único", async () => {
+  const tela = await montar("estoque", { aparencia: "C" });
+  assert.equal(tela.all((el) => el.getAttribute("data-aparencia") === "A").length, 1);
+  assert.equal(tela.all((el) => el.getAttribute("data-aviso-desenho-unico") === "estoque").length, 1);
+  await tela.clicar(tela.acoes("Entendi")[0]);
+  assert.equal(tela.all((el) => el.getAttribute("data-aviso-desenho-unico") === "estoque").length, 0);
+  await tela.fechar();
+});
 
 // ── Detalhe do item ─────────────────────────────────────────────────────────────────────────────
 

@@ -13,6 +13,9 @@ export const CHECKLIST_AUDIT_ACTIONS = {
   runDivergenceRegistered: "checklist_run.divergence_reported",
   runAcknowledged: "checklist_run.acknowledgement_created",
   yardDefaultsProvisioned: "checklist_template.yard_defaults_provisioned",
+  // d15colsrv (F2) — a justificativa da vistoria de coleta/entrega pela web foi gravada. Ato atômico com a
+  // justificativa (mesma transação). Sem o texto (metadata com allowlist: nada de PII nem texto livre).
+  runCollectionJustificationRecorded: "checklist_run.collection_justification_recorded",
 } as const;
 
 export type ChecklistAuditAction =

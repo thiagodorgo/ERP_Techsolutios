@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 
-import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_cores.dart';
+
 import '../../../shared/theme/ps_letra.dart';
 import '../../checklists/ui/vehicle_asset_helper.dart';
-import 'campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 
 /// Tipo da avaria marcada no mapa.
 enum TipoAvaria { amassado, risco, quebrado }
@@ -92,8 +93,7 @@ class FotoDoVeiculo extends StatelessWidget {
   /// (artefato 37d335d8, quadro de notas, item 0) pede as fotos reais do
   /// projeto "em fundo branco também no tema escuro", porque os PNGs em
   /// assets/images têm fundo branco e ficariam recortados num fundo escuro.
-  static final Color _fundoDasFotos =
-      ErpMobileTheme.light().colorScheme.surface;
+  static final Color _fundoDasFotos = PsCores.claro.superficie;
 
   @override
   Widget build(BuildContext context) => ColoredBox(
@@ -183,7 +183,7 @@ class ChecklistColetaTela extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final c = Theme.of(context).colorScheme;
+    final c = context.psCores;
     final faltaOdometro = faltando.any((f) => f.contains('odômetro'));
     final faltaFotos = faltando.any((f) => f.contains('fotos'));
     final nesta = avarias.where((a) => a.vista == vista).toList();
@@ -309,7 +309,7 @@ class ChecklistColetaTela extends StatelessWidget {
               Text(
                 '$_feitas/${fotosDoVeiculo.length}',
                 style: t.labelLarge?.copyWith(
-                  color: faltaFotos ? c.error : null,
+                  color: faltaFotos ? c.erro : null,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -466,7 +466,7 @@ class ChecklistColetaTela extends StatelessWidget {
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(10),
                             border: Border.all(
-                              color: v == vista ? c.primary : c.outlineVariant,
+                              color: v == vista ? c.texto : c.textoMudo,
                               width: v == vista ? 2 : 1,
                             ),
                           ),
@@ -631,7 +631,7 @@ class TipoVeiculoFolha extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = Theme.of(context).colorScheme;
+    final c = context.psCores;
     final atual = VehicleAssetHelper.assetFolder(tipo);
     return CampoFolha(
       titulo: 'Tipo de veículo',
@@ -660,7 +660,7 @@ class TipoVeiculoFolha extends StatelessWidget {
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: t.$1 == atual ? c.primary : c.outlineVariant,
+                        color: t.$1 == atual ? c.texto : c.textoMudo,
                         width: t.$1 == atual ? 2 : 1,
                       ),
                     ),

@@ -8,6 +8,7 @@ import '../../core/auth/auth_notifier.dart';
 import '../../core/auth/personal_data_completion_client.dart';
 import '../../core/auth/session_renewal.dart';
 import '../../shared/theme/ps_cores.dart';
+import '../../shared/theme/ps_letra.dart';
 
 const kPersonalDataRoutePath = '/personal-data';
 
@@ -201,7 +202,7 @@ class _PersonalDataScreenState extends ConsumerState<PersonalDataScreen> {
                     child: Text(
                       'Complete seus dados',
                       style: TextStyle(
-                        fontSize: 17,
+                        fontSize: PsLetra.tituloCartao,
                         fontWeight: FontWeight.w800,
                         color: context.psCores.texto,
                         height: 1.25,
@@ -214,7 +215,7 @@ class _PersonalDataScreenState extends ConsumerState<PersonalDataScreen> {
                         ? 'Para continuar usando o aplicativo, complete os dados que faltam abaixo.'
                         : 'Faltam alguns dados do seu cadastro. Complete agora ou continue trabalhando e volte depois.',
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: PsLetra.rotulo,
                       color: context.psCores.textoMudo,
                       height: 1.35,
                     ),
@@ -225,7 +226,7 @@ class _PersonalDataScreenState extends ConsumerState<PersonalDataScreen> {
                       personalDataDeadlineMessage(progress!.deadline),
                       key: PersonalDataScreen.deadlineKey,
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: PsLetra.legenda,
                         fontWeight: FontWeight.w600,
                         color: context.psCores.textoMudo,
                         height: 1.3,
@@ -246,7 +247,7 @@ class _PersonalDataScreenState extends ConsumerState<PersonalDataScreen> {
                       'Seus dados estão completos.',
                       key: PersonalDataScreen.completeKey,
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: PsLetra.rotulo,
                         color: context.psCores.texto,
                       ),
                     )
@@ -424,7 +425,7 @@ class _Banner extends StatelessWidget {
               child: Text(
                 text,
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: PsLetra.rotulo,
                   fontWeight: FontWeight.w600,
                   color: context.psCores.textoSobreEstado(context.psCores.erro),
                   height: 1.35,
@@ -460,7 +461,7 @@ class _Notice extends StatelessWidget {
         child: Text(
           text,
           style: TextStyle(
-            fontSize: 12.5,
+            fontSize: PsLetra.rotulo,
             fontWeight: FontWeight.w600,
             color: context.psCores.texto,
             height: 1.35,

@@ -1,5 +1,4 @@
 import type { ColumnOption } from "../../../components/dense-list";
-import type { Appearance } from "../../appearance";
 import type { ExitQueue } from "./processes.types";
 
 // B-FECHA-PATIO-COLUNAS-SAIDA (fluxo patio-entrada-saida-010) — o "Informações Adicionais" do sistema antigo nas duas
@@ -78,10 +77,4 @@ const COMPACT_WIDTHS: Readonly<Record<ExitQueue, Readonly<Record<string, number>
 export function fitExitColumns<C extends { readonly key: string; readonly width?: string | number }>(queue: ExitQueue, columns: readonly C[]): readonly C[] {
   if (!columns.some((column) => ALTERNATE_EXTRA.includes(column.key))) return columns;
   return columns.map((column) => ({ ...column, width: COMPACT_WIDTHS[queue][column.key] ?? column.width }));
-}
-
-/** A aparência C não desenha a coluna "Saiu de": o seletor dela não oferece uma caixa sem efeito. */
-export function exitSelectorOptions(queue: ExitQueue, appearance: Appearance): readonly ColumnOption[] {
-  const options = EXIT_COLUMN_OPTIONS[queue];
-  return appearance === "C" ? options.filter((option) => option.key !== "yard") : options;
 }

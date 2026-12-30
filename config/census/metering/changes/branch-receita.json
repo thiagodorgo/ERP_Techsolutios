@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "branch-receita",
+  "reason": "Consultas de CNPJ por organização. O contador mensal global não possui tenant_id.",
+  "decisionRef": "D-MIG-ARQUIVO-COM-CUSTO-SEMPRE-NO-RATEIO",
+  "operations": [
+    { "kind": "include", "table": "branch_receita_lookups" }
+  ]
+}

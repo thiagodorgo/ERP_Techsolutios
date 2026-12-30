@@ -32,6 +32,10 @@
 //
 // A sessão usa só chaves do catálogo (Emenda 5.1 §7 item 4): nada da chave antiga de leitura do estoque do app.
 //
+// d14mbp (29/12) — adaptado à tela nova (`EstoqueTecnicoScreen`/`EstoqueTecnicoTela`): o nome de quem guarda o
+// estoque também aparece no selo do cabeçalho, por isso o "Responsável" é procurado dentro da linha; "Adicionar" é o
+// botão do kit (a chave `stock-add-` fica nele, com o `OutlinedButton` por dentro). T-E5 e T-E6 são novos.
+//
 // VERMELHO-CONTROLE (F0b, `main` d2737339 + F3/F6): a tela de hoje não tem os chips, a linha é um cartão com
 // "Adicionar" e −/+ e não abre detalhe; com o tema do app ela ainda quebra o layout ("Trailing widget consumes the
 // entire tile width", Emenda 5.2 §1.4). O diário registra, caso a caso, se o vermelho foi por asserção ou por exceção.
@@ -47,13 +51,16 @@ import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_repos
 import 'package:erp_techsolutions_mobile/features/prestador/data/technician_stock_cache.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/data/technician_stock_remote_api.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/domain/prestador_models.dart';
-import 'package:erp_techsolutions_mobile/features/prestador/ui/technician_stock_screen.dart';
+import 'package:erp_techsolutions_mobile/features/prestador/ui/estoque_tecnico_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/ps_letra.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+
+import '../../capturas/captura_helper.dart' show loadRoboto;
 
 const _tenant = 'tenant-bsan315-opcao-a';
 const _woId = 'wo-bsan315-opcao-a';
@@ -128,8 +135,12 @@ Future<void> _abrir(
   List<TechnicianStockItem> itens = _lista,
   bool listaSalva = false,
   DateTime? salvaEm,
+  ThemeData? tema,
+  double letra = 1,
+  Size tela = const Size(800, 2400),
+  bool comTelaAnterior = false,
 }) async {
-  t.view.physicalSize = const Size(800, 2400);
+  t.view.physicalSize = tela;
   t.view.devicePixelRatio = 1.0;
   addTearDown(t.view.resetPhysicalSize);
   addTearDown(t.view.resetDevicePixelRatio);
@@ -170,14 +181,32 @@ Future<void> _abrir(
         prestadorRepositoryProvider.overrideWithValue(repo),
       ],
       child: MaterialApp.router(
-        theme: ErpMobileTheme.light(),
+        theme: tema ?? ErpMobileTheme.light(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(letra)),
+          child: child!,
+        ),
         routerConfig: GoRouter(
-          initialLocation: '/work-orders/$_woId/technician-stock',
+          initialLocation: comTelaAnterior
+              ? '/'
+              : '/work-orders/$_woId/technician-stock',
           routes: [
+            GoRoute(
+              path: '/',
+              builder: (context, _) => Scaffold(
+                body: TextButton(
+                  onPressed: () =>
+                      context.push('/work-orders/$_woId/technician-stock'),
+                  child: const Text('abrir estoque'),
+                ),
+              ),
+            ),
             GoRoute(
               path: '/work-orders/:id/technician-stock',
               builder: (_, s) =>
-                  TechnicianStockScreen(workOrderId: s.pathParameters['id']!),
+                  EstoqueTecnicoScreen(workOrderId: s.pathParameters['id']!),
             ),
           ],
         ),
@@ -358,7 +387,10 @@ void main() {
         await _abrir(t);
         await _tocar(t, _linha(_dois));
         expect(find.text('RESPONSÁVEL'), findsOneWidget);
-        expect(find.text('Ana Souza'), findsOneWidget);
+        expect(
+          find.descendant(of: _linha(_dois), matching: find.text('Ana Souza')),
+          findsOneWidget,
+        );
         expect(find.text('ATUALIZADO'), findsNothing);
 
         final salvaEm = DateTime(2026, 11, 13, 10, 42);
@@ -408,7 +440,17 @@ void main() {
         expect(find.text('Quantidade'), findsOneWidget);
         final adicionar = find.byKey(Key('stock-add-${_meio.sku}'));
         expect(adicionar, findsOneWidget);
-        expect(t.widget<OutlinedButton>(adicionar).onPressed, isNull);
+        expect(
+          t
+              .widget<OutlinedButton>(
+                find.descendant(
+                  of: adicionar,
+                  matching: find.byType(OutlinedButton),
+                ),
+              )
+              .onPressed,
+          isNull,
+        );
         expect(
           find.text(
             'O saldo é menor que 1 un. A seleção é em números inteiros.',
@@ -445,13 +487,17 @@ void main() {
         await _tocar(t, _linha(_dois));
 
         // (1) O fundo e a borda de cima e de baixo do detalhe (`.det`), pelas cores do tema mais próximas.
-        final caixa = find.ancestor(
-          of: find.text('CÓDIGO'),
-          matching: find.byWidgetPredicate(
-            (w) =>
-                w is DecoratedBox &&
-                w.decoration is BoxDecoration &&
-                (w.decoration as BoxDecoration).color == esquema.surfaceBright,
+        final caixa = find.descendant(
+          of: _linha(_dois),
+          matching: find.ancestor(
+            of: find.text('CÓDIGO'),
+            matching: find.byWidgetPredicate(
+              (w) =>
+                  w is DecoratedBox &&
+                  w.decoration is BoxDecoration &&
+                  (w.decoration as BoxDecoration).color ==
+                      esquema.surfaceBright,
+            ),
           ),
         );
         expect(caixa, findsOneWidget, reason: 'o fundo do detalhe');
@@ -474,7 +520,11 @@ void main() {
 
         // (5) Valores com tamanho de rótulo; código monoespaçado no tamanho de legenda.
         for (final valor in ['2 ${_dois.unit}', _custodia.label]) {
-          final estilo = t.widget<Text>(find.text(valor)).style;
+          final estilo = t
+              .widget<Text>(
+                find.descendant(of: _linha(_dois), matching: find.text(valor)),
+              )
+              .style;
           expect(estilo?.fontSize, PsLetra.rotulo, reason: valor);
           expect(estilo?.fontWeight, FontWeight.w700, reason: valor);
           expect(estilo?.color, ErpMobileTheme.ink, reason: valor);
@@ -498,4 +548,87 @@ void main() {
       },
     );
   });
+
+  group('d14mbp T-E5 — em 360 px o nome não quebra; letra grande e 3 temas', () {
+    // A Roboto do repositório: a fonte de teste mede cada letra como um quadrado.
+    setUpAll(loadRoboto);
+    final temas = {
+      'claro': ErpMobileTheme.light,
+      'escuro': ErpMobileTheme.dark,
+      'alto contraste': ErpMobileTheme.highContrast,
+    };
+    const longo = TechnicianStockItem(
+      sku: 'PEC-0009',
+      name: 'Disjuntor tripolar 25A',
+      available: 6,
+      unit: 'un',
+    );
+    for (final MapEntry(key: nome, value: tema) in temas.entries) {
+      for (final letra in const [1.0, 1.3, 2.0]) {
+        testWidgets('$nome, letra $letra', (t) async {
+          await _abrir(
+            t,
+            itens: const [longo],
+            tema: tema(),
+            letra: letra,
+            tela: const Size(360, 800),
+          );
+          final titulo = find.descendant(
+            of: _linha(longo),
+            matching: find.text(longo.name),
+          );
+          expect(t.widget<Text>(titulo).maxLines, 1, reason: 'uma linha só');
+          if (letra == 1) {
+            expect(
+              t.renderObject<RenderParagraph>(titulo).didExceedMaxLines,
+              isFalse,
+              reason: 'o nome inteiro cabe',
+            );
+          }
+          await t.ensureVisible(_linha(longo));
+          await _tocar(t, _linha(longo));
+          final adicionar = find.byKey(Key('stock-add-${longo.sku}'));
+          await t.ensureVisible(adicionar);
+          await t.pumpAndSettle();
+          expect(t.getSize(adicionar).height, greaterThanOrEqualTo(48));
+          expect(
+            find.byKey(const Key('stock-detail-name')),
+            letra > 1 ? findsOneWidget : findsNothing,
+          );
+          expect(t.takeException(), isNull);
+        });
+      }
+    }
+  });
+
+  testWidgets(
+    'd14mbp T-E6 — escolher, ver em "Selecionadas", buscar e confirmar avisa',
+    (t) async {
+      await _abrir(t, comTelaAnterior: true);
+      await _tocar(t, find.text('abrir estoque'));
+      await _tocar(t, _linha(_dois));
+      await _tocar(t, find.byKey(Key('stock-add-${_dois.sku}')));
+      await _tocar(t, find.byTooltip('Aumentar ${_dois.name}'));
+      await _tocar(t, find.byTooltip('Aumentar ${_dois.name}'));
+      expect(_textoDoFiltro(t, _filtroSel), 'Selecionadas 1');
+      expect(find.text('Adicionar 2 peças à OS'), findsOneWidget);
+
+      await _tocar(t, find.byKey(_filtroSel));
+      expect(_linha(_dois), findsOneWidget);
+      expect(_linha(_um), findsNothing);
+      await _tocar(t, find.byKey(_filtroSel));
+
+      await t.enterText(find.byKey(const Key('estoque-busca')), 'cola');
+      await t.pumpAndSettle();
+      expect(_linha(_meio), findsOneWidget);
+      expect(_linha(_dois), findsNothing);
+      expect(
+        find.text('Adicionar 2 peças à OS'),
+        findsOneWidget,
+        reason: 'a busca não tira a escolha',
+      );
+      await _tocar(t, find.text('Adicionar 2 peças à OS'));
+      expect(find.text('2 itens adicionados ao serviço.'), findsOneWidget);
+    },
+  );
 }

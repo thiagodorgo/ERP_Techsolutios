@@ -58,7 +58,7 @@ export function calculatePayoutPlan(input: PayoutCalculationInput): PayoutPlan {
     const managerResidualCents = serviceDueCents - gatewayFeeCents - yardCents;
     return finish(a, managerResidualCents, [{ kind: "RULE", amountCents: yardCents, recipientId: rule.recipientId, paymentAccountRef: rule.recipient.paymentAccountRef, rate: rule.percentage, ruleId: rule.id, ruleVersion: rule.version }], []);
   }
-  const yardRateScaled = input.profileShares.reduce((acc, share) => acc + percentageToScaled(share.percentage), 0n);
+  const yardRateScaled = percentageToScaled(rule.yardPercentage ?? "100");
   const yardCents = roundHalfUp(distributableBaseCents, yardRateScaled);
   const shareCents = allocatePayoutCents(yardCents, input.profileShares);
   const rules: Omit<PayoutAllocation, "status">[] = [];

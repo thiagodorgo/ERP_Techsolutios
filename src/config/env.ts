@@ -395,6 +395,14 @@ export const envSchema = z.object({
   PORTAL_AUCTIONEER_LINK_SECRET: z.string().trim().min(32).optional(),
   AUCTION_LOT_SENDER_DOMAIN: z.string().trim().min(1).default("patiosul.com.br"),
   AUCTION_LOT_ARTIFACT_PREFIX: z.string().trim().min(1).default("auction-lot-packages"),
+  // L4 envio por e-mail (decisão do dono: SMTP do SES, sem dependência nova). Desligado por padrão; só com
+  // provider=smtp e host/usuario definidos o transporte sube — ausência mantém produção fechada.
+  AUCTION_LOT_EMAIL_PROVIDER: z.enum(["disabled", "smtp"]).default("disabled"),
+  AUCTION_LOT_SMTP_HOST: z.string().trim().default(""),
+  AUCTION_LOT_SMTP_PORT: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(65535).default(587)),
+  AUCTION_LOT_SMTP_USERNAME: z.string().trim().default(""),
+  AUCTION_LOT_SMTP_PASSWORD: z.string().default(""),
+  AUCTION_LOT_SMTP_TIMEOUT_MS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1000).max(15000).default(5000)),
   // Sessão móvel da Autoridade: segredo próprio, sem default e isolado das três outras audiências.
   PORTAL_AUTHORITY_MOBILE_SESSION_SECRET: z.string().trim().min(1).optional(),
   // Segredo do HMAC do PortalAccessLog (query_fingerprint / ip_hash) e da comparação em tempo constante do 2º
@@ -906,6 +914,17 @@ export const envSchema = z.object({
     });
   }
 
+  // G-APP-ADMIN-ENTRY (B-APP-SO-CAMPO) — a exceção que deixa o administrador entrar no app vale SÓ fora de produção.
+  // Quem SETA `true` em produção tenta reabrir a porta do app para o escritório; a subida é recusada (não há válvula).
+  if (value.NODE_ENV === "production" && value.MOBILE_APP_ADMIN_ENTRY === "true") {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["MOBILE_APP_ADMIN_ENTRY"],
+      message:
+        "B-APP-SO-CAMPO: MOBILE_APP_ADMIN_ENTRY=true is not allowed in production. A exceção do administrador no app vale só fora de produção; em produção o administrador usa a web e o valor deve ser false (ou ausente).",
+    });
+  }
+
   // G-EVIDENCE-SNIFFABLE (Ω6R-SEC-004, B-O6R-07b §3.3 + EMENDA E1·4) — a allowlist de MIME do storage é
   // configurável por env, e o gate de upload só sabe VERIFICAR os tipos que o sniff de assinatura
   // reconhece. Ligar `image/svg+xml`, `text/html` ou `image/heic` por env criaria um tipo aceito que
@@ -1109,9 +1128,11 @@ export const envSchema = z.object({
   }
 });
 
-/** B-APP-SO-CAMPO — valor efetivo de `MOBILE_APP_ADMIN_ENTRY`: o declarado; sem ele, só fora de produção. */
+/** B-APP-SO-CAMPO — a exceção do administrador vale SÓ fora de produção. `"true"` em produção é recusada na subida
+ *  pelo gate G-APP-ADMIN-ENTRY do superRefine; aqui o resolvedor é fail-closed (produção nunca devolve `true`). */
 export function resolveMobileAppAdminEntry(value: "true" | "false" | undefined, nodeEnv: string): boolean {
-  return value === undefined ? nodeEnv !== "production" : value === "true";
+  if (nodeEnv === "production") return false;
+  return value === undefined ? true : value === "true";
 }
 
 const parsedEnv = envSchema.parse(process.env);

@@ -60,6 +60,15 @@ export function createReleaseRouter(
       sendResult(response, await legacyCheck.queue(request));
     }),
   );
+  // B-LEG-M03-CONFERENCIA-PERIODO (F4) — lote. Mesma permissão do ato individual: quem confere um por um confere o lote.
+  router.post(
+    "/impound-processes/legacy-billed-periods/batch",
+    requirePermission("charging:settle"), // LEGACY_CHECK_BATCH_SETTLE
+    requirePermission(RELEASE_PERMISSIONS.process), // LEGACY_CHECK_BATCH_RELEASE
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await legacyCheck.batch(request));
+    }),
+  );
   router.get(
     "/impound-processes/:processId/release/legacy-billed-period/review",
     requirePermission("charging:settle"), // LEGACY_CHECK_REVIEW_SETTLE

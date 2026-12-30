@@ -32,12 +32,12 @@ test("[cadeia real] concluir a vistoria REABERTA registra quantidade ZERO — a 
   const { ChecklistService, InMemoryChecklistRepository, usageEvents, resetUsage } = await bootstrap();
   resetUsage();
 
-  const actor = { tenantId: randomUUID(), userId: randomUUID() };
+  const actor = { tenantId: randomUUID(), userId: randomUUID(), permissions: ["checklist_runs:create", "checklist_runs:complete"] };
   const service = new ChecklistService(new InMemoryChecklistRepository());
 
   const template = await service.createTemplate(actor, {
     name: "Vistoria de coleta",
-    type: "towing_collection",
+    type: "custom",
     schema: {},
     components: [
       {
@@ -114,7 +114,7 @@ test("[conclusão comum] duas vistorias distintas cobram 1 cada — a correção
   const { ChecklistService, InMemoryChecklistRepository, usageEvents, resetUsage } = await bootstrap();
   resetUsage();
 
-  const actor = { tenantId: randomUUID(), userId: randomUUID() };
+  const actor = { tenantId: randomUUID(), userId: randomUUID(), permissions: ["checklist_runs:create", "checklist_runs:complete"] };
   const service = new ChecklistService(new InMemoryChecklistRepository());
   const template = await publicarModelo(service, actor);
 
@@ -185,8 +185,8 @@ test("[base de rateio] a conclusão reaberta não move a agregação diária nem
     await bootstrap();
   resetUsage();
 
-  const organizacaoA = { tenantId: randomUUID(), userId: randomUUID() };
-  const organizacaoB = { tenantId: randomUUID(), userId: randomUUID() };
+  const organizacaoA = { tenantId: randomUUID(), userId: randomUUID(), permissions: ["checklist_runs:create", "checklist_runs:complete"] };
+  const organizacaoB = { tenantId: randomUUID(), userId: randomUUID(), permissions: ["checklist_runs:create", "checklist_runs:complete"] };
   const repositorio = new InMemoryChecklistRepository();
   const service = new ChecklistService(repositorio);
 
@@ -267,7 +267,7 @@ async function publicarModelo(
 ): Promise<{ id: string }> {
   const template = await service.createTemplate(actor, {
     name: "Vistoria de coleta",
-    type: "towing_collection",
+    type: "custom",
     schema: {},
     components: [
       {

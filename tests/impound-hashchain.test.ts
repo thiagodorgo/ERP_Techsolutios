@@ -30,7 +30,7 @@ function actor(tenantId = randomUUID()): ImpoundActorContext {
     tenantId,
     userId: randomUUID(),
     roles: ["manager"],
-    permissions: ["impound:read", "impound:create", "impound:update", "impound:transition"],
+    permissions: ["impound:read", "impound:create", "impound:update", "impound:transition", "impound:receive"],
   };
 }
 

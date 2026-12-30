@@ -201,6 +201,8 @@ if (!connectionString) {
       // Porta de entradas ABERTA e pronta para QUALQUER meio (CA-05B-6): devolve Y 8_000, R = devido − 8_000, margem "2.5" e a
       // tarifa pix fixa 100. O caminho feliz de reemissão usa o resolvedor Prisma com as vigências semeadas.
       let platformRecipientRef: string | undefined;
+      // A taxa só entra na cobrança com a divisão pelo Stripe (D-DONO-2912-TAXA-DA-PLATAFORMA-SO-PELO-STRIPE).
+      let hasPlatformSplit = false;
       let useRuntimeInputs = false;
       let payout: { yardActive: boolean; rule: null; plan: ReturnType<typeof calculatePayoutPlan> } | undefined;
       const ledgerInputs = {
@@ -218,6 +220,7 @@ if (!connectionString) {
               yardRecipientRef: "yard:server",
               managerRecipientRef: "manager:server",
               platformRecipientRef,
+              hasPlatformSplit,
               tariff,
               chargeBusinessAt: input.at,
             },
@@ -304,6 +307,7 @@ if (!connectionString) {
         const actor = await newActor(t1, "gestor-margem", "manager", { scope: "YARD", yardId: yardA });
         const before = await counts(t1.id);
         platformRecipientRef = "acct_external";
+        hasPlatformSplit = true;
         try {
           const response = await post(actor.token, processId, PIX);
           assert.equal(response.status, 422, response.text);
@@ -311,11 +315,12 @@ if (!connectionString) {
           assert.deepEqual(await counts(t1.id), before);
         } finally {
           platformRecipientRef = undefined;
+          hasPlatformSplit = false;
         }
       });
 
       // ------------------------------------------------------------------ CA-05B-1
-      await t.test("T-SERP-06 POST real grava o livro com a tarifa por cima (10_000 + 250 + 100 = 10_350)", async () => {
+      await t.test("T-SERP-06 POST real grava o livro com a tarifa por cima (10_000 + 100 = 10_100) e, sem divisão, não cobra a taxa", async () => {
         const processId = await newProcess(t1, yardA);
         const actor = await newActor(t1, "gestor-a", "manager", { scope: "YARD", yardId: yardA });
         portCalls.length = 0;
@@ -357,10 +362,10 @@ if (!connectionString) {
             provider: "stripe",
             currency: "BRL",
             service_due_cents: 10_000,
-            margin_micros: "2500000",
-            platform_margin_cents: 250,
+            margin_micros: "0",
+            platform_margin_cents: 0,
             provider_fee_cents: 100,
-            amount_cents: 10_350,
+            amount_cents: 10_100,
             tariff_id: tariff.id,
             tariff_payment_method: "pix",
             created_by: actor.userId,
@@ -375,7 +380,6 @@ if (!connectionString) {
         );
         assert.deepEqual(parts, [
           { kind: "MANAGER", amount_cents: 2_000, recipient_ref: "manager:server" },
-          { kind: "PLATFORM_MARGIN", amount_cents: 250, recipient_ref: "PLATFORM_MARGIN" },
           { kind: "YARD", amount_cents: 8_000, recipient_ref: "yard:server" },
         ]);
         const outbox = await admin.$queryRawUnsafe<Array<{ kind: string; status: string; reference: string }>>(
@@ -439,14 +443,14 @@ if (!connectionString) {
           await admin.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${triggerName} ON impound_payment_ledger_parts`);
           await admin.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${triggerFunction}()`);
         }
-        // Controle positivo: o MESMO pedido, sem o gatilho, grava tudo (partes YARD, MANAGER e PLATFORM_MARGIN).
+        // Controle positivo: o MESMO pedido, sem o gatilho, grava tudo (partes YARD e MANAGER; sem divisão não há parte da plataforma).
         const ok = await post(actor.token, processId, PIX);
         assert.equal(ok.status, 202, ok.text);
         assert.deepEqual(await counts(t8.id), {
           impound_payment_intents: 1,
           impound_payment_refs: 1,
           impound_payment_ledgers: 1,
-          impound_payment_ledger_parts: 3,
+          impound_payment_ledger_parts: 2,
           patio_charge_outbox: 1,
         });
       });
@@ -493,8 +497,8 @@ if (!connectionString) {
         assert.equal(missingMargin.body.error?.reason, "platform_margin_not_configured");
         assert.deepEqual(await counts(tenant.id), Object.fromEntries(LEDGER_TABLES.map(table => [table, 0])));
         assert.deepEqual(await payoutCounts(), [0, 0, 0]);
-        await admin.payoutPlatformMarginRule.create({ data: {
-          tenant_id: tenant.id, status: "ACTIVE", version: 1, percentage: 0,
+        await admin.platformPayoutShareRate.create({ data: {
+          tenant_id: tenant.id, status: "ACTIVE", version: 1, rate_percent: 0,
           effective_from: effectiveFrom, contract_approved_at: effectiveFrom, contract_approved_by: tenant.ownerId,
           created_by: tenant.ownerId, updated_by: tenant.ownerId, reason: "Margem zero aprovada no teste",
         } });
@@ -572,8 +576,8 @@ if (!connectionString) {
           tenant_id: tenant.id, kind: "PLATFORM", display_name: "Plataforma", status: "ACTIVE",
           created_by: tenant.ownerId, updated_by: tenant.ownerId, effective_from: effectiveFrom,
         } });
-        await admin.payoutPlatformMarginRule.create({ data: {
-          tenant_id: tenant.id, status: "ACTIVE", version: 1, percentage: "2.5",
+        await admin.platformPayoutShareRate.create({ data: {
+          tenant_id: tenant.id, status: "ACTIVE", version: 1, rate_percent: "2.5",
           effective_from: effectiveFrom, contract_approved_at: effectiveFrom, contract_approved_by: tenant.ownerId,
           created_by: tenant.ownerId, updated_by: tenant.ownerId, reason: "Margem do teste",
         } });
@@ -588,7 +592,7 @@ if (!connectionString) {
           `CREATE FUNCTION ${outboxTrigger}() RETURNS trigger LANGUAGE plpgsql AS $fn$
            BEGIN
              IF (SELECT count(*) FROM impound_payment_ledger_parts
-                 WHERE tenant_id = NEW.tenant_id AND ledger_id = NEW.ledger_id) = 3
+                 WHERE tenant_id = NEW.tenant_id AND ledger_id = NEW.ledger_id) = 2
              AND EXISTS (
                SELECT 1 FROM impound_payment_ledgers l
                JOIN payout_charges p ON p.tenant_id = l.tenant_id AND p.intent_id = l.intent_id
@@ -640,7 +644,7 @@ if (!connectionString) {
           impound_payment_intents: 1,
           impound_payment_refs: 1,
           impound_payment_ledgers: 1,
-          impound_payment_ledger_parts: 3,
+          impound_payment_ledger_parts: 2,
           patio_charge_outbox: 1,
         });
 

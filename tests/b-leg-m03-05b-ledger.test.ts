@@ -143,15 +143,27 @@ test("T-SERP-06M-MEM a porta de entradas do livro só é chamada com UM meio; 2 
   const lines = repository.outboxForTests();
   assert.deepEqual(
     lines.map((line) => line.ledgers.map((ledger) => [ledger.operation, ledger.yardId, ledger.serviceDueCents, ledger.platformMarginCents, ledger.providerFeeCents, ledger.amountCents])),
-    [[["charge:pix", yardId, 10_000, 250, 100, 10_350]], [], []],
+    [[["charge:pix", yardId, 10_000, 0, 100, 10_100]], [], []], // sem divisão no Stripe, a margem não entra na cobrança
   );
   assert.deepEqual(reservations, [payout, undefined, undefined], "T-02B-DOIS-LIVROS: o plano congelado segue na mesma unidade");
 
-  chosenPayout = { ...payout, plan: { ...plan, platformMarginCents: 249n } };
-  const mismatchProcess = randomUUID();
-  await assert.rejects(service.create(actor, mismatchProcess, { ...payer, methods: ["pix"] }), {
-    reason: "ledger_amount_mismatch",
-  }, "T-02B-DOIS-LIVROS: divergência recusa antes da fila");
-  assert.equal(repository.outboxForTests().length, 3);
-  assert.deepEqual(await repository.listByProcess(tenantId, mismatchProcess), []);
+  const shift = (kind: string, cents: bigint) => plan.allocations.map((part) => part.kind === kind ? { ...part, amountCents: part.amountCents + cents } : part);
+  const divergent: Record<string, typeof plan> = {
+    "margem da cabeça": { ...plan, platformMarginCents: 249n },
+    "parte da margem": { ...plan, allocations: shift("PLATFORM_MARGIN", 1n) },
+    "parte da gestora": { ...plan, allocations: shift("RESIDUAL", -1n) },
+    "retido do pátio": { ...plan, holds: plan.holds.map((hold) => ({ ...hold, amountCents: hold.amountCents - 1n })) },
+    "valor devido": { ...plan, serviceDueCents: 9_999n },
+    "total bruto": { ...plan, grossCents: plan.grossCents + 1n },
+    "tarifa descontada das partes": { ...plan, gatewayFeeCents: 100n },
+  };
+  for (const [label, changed] of Object.entries(divergent)) {
+    chosenPayout = { ...payout, plan: changed };
+    const mismatchProcess = randomUUID();
+    await assert.rejects(service.create(actor, mismatchProcess, { ...payer, methods: ["pix"] }), {
+      reason: "ledger_amount_mismatch",
+    }, `T-02B-DOIS-LIVROS: ${label} divergente recusa antes da fila`);
+    assert.equal(repository.outboxForTests().length, 3, label);
+    assert.deepEqual(await repository.listByProcess(tenantId, mismatchProcess), [], label);
+  }
 });

@@ -5,7 +5,7 @@
 // exceto as globalmente excluídas: cloud_charge_rules, roles, platform_audit_logs.
 // Regenerar: DATABASE_URL=postgresql://... node scripts/gen-tenant-tables.mjs
 
-import { buildMeteringTables } from "./build-metering-census.mjs";
+import { buildMeteringTables, buildTechnicalTables } from "./build-metering-census.mjs";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -34,11 +34,13 @@ try {
      ORDER BY c.relname`);
   const tables = rows.map((row) => row.name).filter((name) => !EXCLUDED.has(name));
   const approved = buildMeteringTables();
-  const missing = tables.filter((name) => !approved.includes(name));
+  // Tabela técnica está registrada no censo e fica fora do rateio: não falta nem entra na constante.
+  const technical = buildTechnicalTables();
+  const missing = tables.filter((name) => !approved.includes(name) && !technical.includes(name));
   const extra = approved.filter((name) => !tables.includes(name));
   if (process.argv.includes("--check")) {
     if (missing.length || extra.length) throw new Error(`censo divergente; faltando no registro=${JSON.stringify(missing)} sobrando=${JSON.stringify(extra)}`);
-    console.log(`gen-tenant-tables: ${tables.length} tabelas aprovadas, catálogo idêntico`);
+    console.log(`gen-tenant-tables: ${approved.length} tabelas aprovadas, catálogo idêntico`);
   } else {
     console.log(JSON.stringify({ schemaVersion: 1, kind: "metering-draft", include: missing, exclude: extra }, null, 2));
   }

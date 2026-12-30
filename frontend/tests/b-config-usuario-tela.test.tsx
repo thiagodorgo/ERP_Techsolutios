@@ -118,7 +118,7 @@ const click = async (el: MiniDomElement) => {
 };
 const patches = () => calls.filter((call) => call.method === "PATCH").map((call) => call.body);
 
-test("B-CONFIG-USUARIO T-11: engrenagem nos dois shells, só as seções que funcionam, e o seletor das telas continua", async () => {
+test("B-CONFIG-USUARIO T-11: engrenagem nos dois shells, só as seções que funcionam, sem o menu antigo", async () => {
   for (const [scope, path] of [["tenant", "/minhas-configuracoes"], ["platform", "/platform/minhas-configuracoes"]] as const) {
     seed({ nickname: "Nina" });
     const view = await mount(path, scope);
@@ -132,7 +132,7 @@ test("B-CONFIG-USUARIO T-11: engrenagem nos dois shells, só as seções que fun
           ? ["Meu perfil", "Aparência", "Segurança", "Preferências de trabalho", "Ajuda"]
           : ["Meu perfil", "Aparência", "Segurança", "Ajuda"],
       );
-      assert.equal(elements(view.container, (el) => el.getAttribute("aria-label") === "Aparência das telas").length, 1);
+      assert.equal(elements(view.container, (el) => el.getAttribute("aria-label") === "Aparência das telas").length, 0, "o menu antigo saiu");
       const card = elements(view.container, (el) => (el.getAttribute("class") ?? "") === "ps-sb__info")[0];
       assert.match(text(card), /^Nina/, "o apelido aparece no cartão");
       assert.match(text(view.container), /Marina Exemplo/, "o nome verdadeiro continua no perfil");

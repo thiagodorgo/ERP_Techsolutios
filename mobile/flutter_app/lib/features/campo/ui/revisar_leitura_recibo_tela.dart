@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
-import 'campo_kit.dart';
+import '../../../shared/theme/ps_cores.dart';
+
+import '../../../shared/ui/campo_kit.dart';
 
 /// Situação da leitura do recibo.
 enum LeituraRecibo {
@@ -154,7 +156,7 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
   @override
   Widget build(BuildContext context) {
     final w = widget;
-    final c = Theme.of(context).colorScheme;
+    final c = context.psCores;
     final lendo = w.leitura == LeituraRecibo.lendo;
     final semEstab = w.leitura == LeituraRecibo.semEstabelecimento;
 
@@ -165,9 +167,9 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
         height: 180,
         margin: const EdgeInsets.only(bottom: 16),
         decoration: BoxDecoration(
-          color: c.surfaceContainerHigh,
+          color: c.superficie2,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: c.outlineVariant),
+          border: Border.all(color: c.textoMudo),
           image: w.foto == null
               ? null
               : DecorationImage(image: w.foto!, fit: BoxFit.cover),
@@ -179,7 +181,7 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
                 child: Icon(
                   Icons.receipt_long_outlined,
                   size: 48,
-                  color: c.onSurfaceVariant,
+                  color: c.textoMudo,
                 ),
               ),
             if (lendo)

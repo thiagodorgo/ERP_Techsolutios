@@ -35,6 +35,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../support/mobile_access_test_support.dart';
+
 const _tenant = 'tenant-m1003';
 const _localId = 'wo-tow';
 const _serverId = 'server-wo-tow';
@@ -163,6 +165,7 @@ Widget _wrap(
   );
   return ProviderScope(
     overrides: [
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((_) async => session),
       workOrderRepositoryProvider.overrideWithValue(repo),
       if (queue != null) syncQueueRepositoryProvider.overrideWithValue(queue),
@@ -228,6 +231,7 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             appDatabaseProvider.overrideWithValue(db),
+            towMobileScreenOverride,
             bootstrapSessionProvider.overrideWith(
               (_) async => _session(
                 tenantId: tenantId,

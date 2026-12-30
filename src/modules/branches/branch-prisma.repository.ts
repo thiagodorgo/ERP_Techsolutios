@@ -1,3 +1,4 @@
+import { receitaFields } from './branch-receita-apply.js';
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
@@ -18,8 +19,10 @@ export class PrismaBranchRepository implements BranchRepository {
 
   async create(input: CreateBranchInput): Promise<Branch> {
     try {
+      const receipt = await receitaFields(this.client, input.tenantId, input.receitaLookupId, input.cnpj);
       const branch = await this.client.branch.create({
         data: {
+          ...receipt,
           tenant_id: input.tenantId,
           parent_branch_id: input.parentBranchId,
           yard_id: input.yardId,
@@ -76,9 +79,19 @@ export class PrismaBranchRepository implements BranchRepository {
 
   async update(input: UpdateBranchInput): Promise<Branch | undefined> {
     try {
+      const where = { tenant_id: input.tenantId, id: input.branchId };
+      if (input.receitaLookupId && input.cnpj === undefined) {
+        const locked = await this.client.$queryRaw<{cnpj:string | null}[]>`
+          SELECT cnpj FROM branches WHERE tenant_id=${input.tenantId}::uuid
+          AND id=${input.branchId}::uuid FOR UPDATE`;
+        if (!locked[0]) return undefined;
+        input = { ...input, cnpj: locked[0].cnpj };
+      }
+      const receipt = await receitaFields(this.client, input.tenantId, input.receitaLookupId, input.cnpj);
       const updated = await this.client.branch.updateManyAndReturn({
-        where: { tenant_id: input.tenantId, id: input.branchId },
+        where,
         data: compactRecord({
+          ...receipt,
           name: input.name,
           code: input.code,
           kind: input.kind,
@@ -199,6 +212,9 @@ function isLetterheadGeometry(value: string): value is NonNullable<Branch["lette
 }
 
 function mapBranchRecord(record: {
+  readonly receita_status?: string | null;
+  readonly receita_status_date?: Date | null;
+  readonly receita_checked_at?: Date | null;
   readonly id: string;
   readonly tenant_id: string;
   readonly parent_branch_id: string | null;
@@ -244,6 +260,9 @@ function mapBranchRecord(record: {
     code: record.code,
     kind: record.kind as Branch["kind"],
     status: record.status,
+    receitaStatus: record.receita_status ?? null,
+    receitaStatusDate: record.receita_status_date ?? null,
+    receitaCheckedAt: record.receita_checked_at ?? null,
     cnpj: record.cnpj,
     tradeName: record.trade_name,
     stateRegistration: record.state_registration,

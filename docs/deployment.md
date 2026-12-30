@@ -381,6 +381,14 @@ e escrita para o vencedor no PR 5.
   de build (`APP_VERSION`/`GIT_COMMIT`) injetados por `--build-arg` e expostos no `/health` (sem segredo).
 - **Frontend** — `frontend/Dockerfile` (Vite build -> **nginx** servindo o estatico, com gzip, cache de assets
   e proxy same-origin de `/api/` para o backend). Justificativa: nginx da cache/gzip nativos e desacopla do backend.
+
+#### CSP do mapa na Console (B-MAPA-AWS F4, 29/12/2026)
+O Mapa Operacional / aba Mapa da OS / Rastreamento passam a renderizar o mapa base pela Amazon Location
+(`VITE_AWS_LOCATION_MAP_KEY`, chave SO de mapa restrita ao dominio). Se a Console publicar uma CSP, ela precisa
+liberar — alem das origens atuais — `connect-src` e `img-src` para `https://maps.geo.sa-east-1.amazonaws.com`
+e `worker-src blob:` (o MapLibre usa worker em blob). Sem a chave configurada no build os mapas caem no
+esquematico (nao ha falha de CSP). Nenhum segredo de servidor vive no navegador (a chave que GASTA fica so no
+servidor; esta do navegador so desenha o mapa, com validade e alarme na AWS).
 - **CI publica no GHCR** — o job `docker` do `ci.yml` builda a imagem do backend em TODO PR (valida o Dockerfile)
   e **publica no GHCR** (`ghcr.io/<owner>/erp-backend:<sha>` + `:latest`) **apenas em push na `main`**, via
   `GITHUB_TOKEN` (sem conta/segredo externo).
@@ -1043,3 +1051,12 @@ vinculo de identidade**, NAO os processos movidos:
   — ha lock pessimista (`SELECT ... FOR UPDATE`) no merge; uma corrida resulta em `409 merge_conflict_retry` no
   segundo, nunca em corrupcao. O CHECK `canonical_biconditional_chk` garante no banco que `canonical_identity_id`
   so existe quando `confidence='MERGED'`.
+
+## Mapa base (Amazon Location) — política de conteúdo (29/12, B-MAPA-AWS F4)
+
+O navegador só fala com o mapa base da Amazon Location, com a chave de mapa (`VITE_AWS_LOCATION_MAP_KEY`,
+restrita ao domínio) e a região (`VITE_AWS_LOCATION_REGION`). Sem a chave, as telas mostram o esquema
+simples. Onde houver Content-Security-Policy, liberar:
+
+- `connect-src` e `img-src`: `https://maps.geo.sa-east-1.amazonaws.com`
+- `worker-src`: `blob:` (o MapLibre cria o worker a partir de um blob)

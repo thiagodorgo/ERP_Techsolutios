@@ -400,7 +400,7 @@ async function processAction(
       throw routeError(400, "BAD_REQUEST", "unsupported_action_type", "type is not supported.");
     }
 
-    requireActionPermission(actor, action, ACTION_PERMISSIONS[canonicalType]);
+    requireActionPermission(actor, canonicalType, ACTION_PERMISSIONS[canonicalType]);
 
     switch (canonicalType) {
       case "checklist.run_create":
@@ -862,10 +862,17 @@ function buildNotePayload(
 
 function requireActionPermission(
   actor: AuthenticatedActor,
-  action: MobileChecklistAction,
+  canonicalType: CanonicalChecklistActionType,
   permission: ChecklistRunPermission,
 ): void {
   if (actor.permissions.includes(permission)) {
+    return;
+  }
+
+  // d15colsrv (F2) — a chave de exceção abre a ENTRADA composta para a decisão de objeto (o serviço reaplica
+  // a chave da ação por fase). NÃO abre a vistoria de custódia (`checklist.yard_run_create`) — a chave nova não
+  // dá custódia nem outras fases (nota (c) da crítica).
+  if (canonicalType !== "checklist.yard_run_create" && actor.permissions.includes("checklist_runs:execute_collection_exception")) {
     return;
   }
 

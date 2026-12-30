@@ -112,18 +112,20 @@ test("órfãos removidos: OperationsDispatchActionsPanel e OperationsMapStatusBa
   }
 });
 
-// 5 — CSS órfão saiu junto (regra sem componente é regra morta) e o espelho Google usa .opmap-g*.
-test("CSS: regras órfãs do painel de despacho e dos pins .gmp-* saíram; espelho usa .opmap-g*", () => {
+// 5 — CSS órfão saiu junto (regra sem componente é regra morta), inclusive o do espelho retirado na F4.
+test("CSS: regras órfãs do painel de despacho e dos pins .gmp-* saíram; e do espelho .opmap-g*", () => {
   for (const dead of [
     ".operations-map-dispatch-actions",
     ".gmp-operator-pin",
     ".gmp-workorder-pin",
     ".operations-map-canvas__gmaps",
+    ".opmap-gmap",
+    ".opmap-gtech",
+    ".opmap-gos",
+    ".opmap-gcode",
+    ".opmap-gpopup",
   ]) {
     assert.ok(!CSS.includes(dead), `regra morta ainda no CSS: ${dead}`);
-  }
-  for (const alive of [".opmap-gmap", ".opmap-gtech", ".opmap-gos", ".opmap-gcode", ".opmap-gpopup"]) {
-    assert.ok(CSS.includes(alive), `regra do espelho Google ausente: ${alive}`);
   }
 });
 

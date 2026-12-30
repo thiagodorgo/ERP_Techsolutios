@@ -6,6 +6,7 @@ import { createHttpLogger } from "./infra/logging/logger.js";
 import { installFinalErrorHandler } from "./infra/http/final-error-handler.js";
 
 import { env } from "./config/env.js";
+import { createCutoverHttpGuard } from "./modules/legacy-import/cutover-work.js";
 import { createAccountRouter } from "./modules/account/account.routes.js";
 import { createCreationRequirementsRouter } from "./modules/creation-requirements/creation-requirements.routes.js";
 import {
@@ -79,6 +80,7 @@ import { createServiceQuoteItemRouter } from "./modules/service-quote-items/inde
 import { createWorkOrderFinancialRouter } from "./modules/work-order-financials/index.js";
 import { createWorkOrderCommentRouter } from "./modules/work-order-comments/index.js";
 import { createWorkOrderAuditLogRouter } from "./modules/work-order-audit-logs/index.js";
+import { receitaConfig, type ReceitaConfig } from "./modules/branches/branch-receita.js";
 import { createBranchRouter } from "./modules/branches/index.js";
 import { createProviderVehicleRouter } from "./modules/provider-vehicles/index.js";
 import { createTowDriverRouter } from "./modules/tow-drivers/index.js";
@@ -138,6 +140,8 @@ import { createLegacyMediaUploadRouter } from "./modules/legacy-import/index.js"
 import type { LegacyMediaUploadServiceResolver } from "./modules/legacy-import/legacy-media-upload.controller.js";
 import { createLegacyReconciliationRouter } from "./modules/legacy-import/reconciliation.routes.js";
 import type { LegacyReconciliationServiceResolver } from "./modules/legacy-import/reconciliation.controller.js";
+import { createLegacyRollbackRouter } from "./modules/legacy-import/rollback.routes.js";
+import type { LegacyRollbackServiceResolver } from "./modules/legacy-import/rollback.controller.js";
 import { healthRouter } from "./routes/health.routes.js";
 
 // B-O6R-01 — opções de composição do app. `getIdentityLinkService` existe para a suíte sob ROLE
@@ -145,6 +149,7 @@ import { healthRouter } from "./routes/health.routes.js";
 // no serviço de identidade e ESTE app o serve — a única configuração em que o RLS das transações
 // centrais existe de verdade.
 export type CreateAppOptions = {
+  readonly receita?: ReceitaConfig;
   readonly resolvePayoutService?: PayoutServiceResolver;
   readonly resolveBillingReportService?: BillingReportServiceResolver;
   readonly getIdentityLinkService?: Parameters<typeof createIdentityLinkRouter>[0];
@@ -156,6 +161,7 @@ export type CreateAppOptions = {
   readonly resolveLegacyImportRunAuthorization?: PersistentAuthorizationResolver;
   readonly resolveLegacyMediaUploadService?: LegacyMediaUploadServiceResolver;
   readonly resolveLegacyReconciliationService?: LegacyReconciliationServiceResolver;
+  readonly resolveLegacyRollbackService?: LegacyRollbackServiceResolver;
   readonly getAuthorityMobileAuthService?: (() => Promise<AuthorityMobileAuthService>) | undefined;
 };
 
@@ -281,6 +287,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // A identidade de plataforma é recusada por esta superfície antes do gate de módulo.
   app.use("/api/v1/payouts/yards/:yardId", attachAuthenticatedActor(), rejectPlatformIdentities);
   app.use("/api/v1", attachAuthenticatedActor(), createModuleGate(service));
+  app.use("/api/v1", createCutoverHttpGuard());
   // B-DEPLOY-ACESSOS-INICIAIS (F6) — quem não vê a empresa inteira não entra em área que ainda não separa por pátio. A
   // classe de cada rota está em src/modules/navigation/yard-areas.ts. O ator já foi posto na linha de cima.
   app.use("/api/v1", createYardAreaGate());
@@ -334,6 +341,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // B-GRV-MIGRACAO-MIDIA — envio da virada por link temporário multipart; só tenant_admin (decisoes-dono.md:1742).
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyMediaUploadRouter(options.resolveLegacyMediaUploadService));
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyReconciliationRouter(options.resolveLegacyReconciliationService));
+  app.use("/api/v1", attachAuthenticatedActor(), createLegacyRollbackRouter(options.resolveLegacyRollbackService));
   app.use("/api/v1", attachAuthenticatedActor(), createDashboardRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createCustomerRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createPartyRouter(withPersonalReadLog(createDefaultPartyService)));
@@ -429,7 +437,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // Ω3F-8a — Logs da OS (/work-orders/:id/audit-logs) em router próprio: leitura da auditoria filtrada
   // pela OS. Path não colide com o work-orders router; módulo separado evita o ciclo audit↔work-orders.
   app.use("/api/v1", attachAuthenticatedActor(), createWorkOrderAuditLogRouter(undefined, resolveUserName));
-  app.use("/api/v1", attachAuthenticatedActor(), createBranchRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createBranchRouter(undefined, { ...receitaConfig(), ...options.receita }));
   app.use("/api/v1", attachAuthenticatedActor(), createSupplierRouter());
   // B-FROTA-COMPRAS fatia (b) — cotação de compra (chaves bloqueadas; 403 a quem não as tem).
   app.use("/api/v1", attachAuthenticatedActor(), createPurchaseQuoteRouter());

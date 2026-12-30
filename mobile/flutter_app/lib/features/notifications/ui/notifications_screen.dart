@@ -10,10 +10,11 @@ import '../../../shared/theme/ps_medidas.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../../../shared/ui/ps_componentes.dart';
-import '../../campo/ui/campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 import '../../work_orders/data/work_order_repository.dart';
 import '../domain/app_notice.dart';
 import '../state/notices_controller.dart';
+import '../../../shared/theme/ps_letra.dart';
 
 /// De quanto em quanto tempo a lista se atualiza sozinha.
 const noticesRefreshInterval = Duration(minutes: 15);
@@ -142,7 +143,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
                         'Marcar todas lidas',
                         textAlign: TextAlign.end,
                         style: TextStyle(
-                          fontSize: PsMedidas.letra14,
+                          fontSize: PsLetra.rotulo,
                           fontWeight: FontWeight.w700,
                           decoration: TextDecoration.underline,
                           decorationColor: context.psCores.link,
@@ -469,7 +470,7 @@ class _FilterChip extends StatelessWidget {
             child: Text(
               label,
               style: TextStyle(
-                fontSize: PsMedidas.letra14,
+                fontSize: PsLetra.rotulo,
                 fontWeight: active ? FontWeight.w700 : FontWeight.w600,
                 color: active ? c.superficie : c.texto,
               ),
@@ -497,7 +498,7 @@ class _GroupTitle extends StatelessWidget {
       child: Text(
         text,
         style: TextStyle(
-          fontSize: PsMedidas.letra14,
+          fontSize: PsLetra.rotulo,
           fontWeight: FontWeight.w800,
           color: context.psCores.textoMudo,
         ),
@@ -526,7 +527,7 @@ class _TopicLabel extends StatelessWidget {
       child: Text(
         notice.topic.label,
         style: TextStyle(
-          fontSize: PsMedidas.letra12,
+          fontSize: PsLetra.legenda,
           fontWeight: FontWeight.w700,
           color: foreground,
           height: 1.2,
@@ -632,7 +633,7 @@ class _NoticeCard extends StatelessWidget {
             child: Text(
               time,
               textAlign: TextAlign.end,
-              style: TextStyle(fontSize: PsMedidas.letra12, color: c.textoMudo),
+              style: TextStyle(fontSize: PsLetra.legenda, color: c.textoMudo),
             ),
           ),
         ],
@@ -641,7 +642,7 @@ class _NoticeCard extends StatelessWidget {
       Text(
         notice.title,
         style: TextStyle(
-          fontSize: PsMedidas.letra16,
+          fontSize: PsLetra.corpo,
           fontWeight: notice.isRead ? FontWeight.w600 : FontWeight.w800,
           color: notice.isRead ? c.textoMudo : c.texto,
         ),
@@ -653,7 +654,7 @@ class _NoticeCard extends StatelessWidget {
             notice.message,
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: PsMedidas.letra14, color: c.textoMudo),
+            style: TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo),
           ),
         ),
     ],
@@ -687,7 +688,7 @@ class _NoticeDetail extends StatelessWidget {
                     '${_hour(at)}',
                     textAlign: TextAlign.end,
                     style: TextStyle(
-                      fontSize: PsMedidas.letra13,
+                      fontSize: PsLetra.rotulo,
                       color: c.textoMudo,
                     ),
                   ),
@@ -698,7 +699,7 @@ class _NoticeDetail extends StatelessWidget {
             Text(
               notice.title,
               style: TextStyle(
-                fontSize: PsMedidas.letra18,
+                fontSize: PsLetra.tituloCartao,
                 fontWeight: FontWeight.w800,
                 color: c.texto,
               ),
@@ -707,17 +708,14 @@ class _NoticeDetail extends StatelessWidget {
               const SizedBox(height: PsMedidas.espaco8),
               Text(
                 notice.message,
-                style: TextStyle(fontSize: PsMedidas.letra16, color: c.texto),
+                style: TextStyle(fontSize: PsLetra.corpo, color: c.texto),
               ),
             ],
             if (notice.workOrderId != null) ...[
               const SizedBox(height: PsMedidas.espaco8),
               Text(
                 'Esta OS não está na sua lista de OS agora.',
-                style: TextStyle(
-                  fontSize: PsMedidas.letra14,
-                  color: c.textoMudo,
-                ),
+                style: TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo),
               ),
             ],
             const SizedBox(height: PsMedidas.espaco20),

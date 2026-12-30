@@ -118,7 +118,7 @@ test("T-10B-EST-REV: corte recusa estorno manual antes do período e da volta à
   const observe = t.mock.method(charges, "observeManualCutover", async (observedTenant: string) => {
     assert.equal(observedTenant, tenantId);
     if (readError) throw readError;
-    return blocksSettlement({ phase, t0: now.toISOString() });
+    return blocksSettlement({ phase, operational_mode: phase === "AFTER_OPEN" ? "OPEN" : "FROZEN_FOR_LOAD" });
   });
 
   const blocked = await reverse();

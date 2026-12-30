@@ -15,7 +15,8 @@ function assertName(name, label) {
   if (typeof name !== "string" || !/^[a-z][a-z0-9_]*$/.test(name)) throw new Error(`${label}: tabela inválida ${name}`);
 }
 
-export function buildMeteringTables() {
+function buildMeteringCensus() {
+  const technical = new Set();
   const base = JSON.parse(readFileSync(baseFile, "utf8"));
   if (base.schemaVersion !== 1 || !Array.isArray(base.tables)) throw new Error("metering/base.json inválido");
   if (base.sourceRef !== METERING_BASE_SOURCE_REF) throw new Error("metering/base.json: sourceRef histórico foi alterado");
@@ -35,7 +36,10 @@ export function buildMeteringTables() {
     ids.add(event.id);
     for (const operation of event.operations ?? []) {
       assertName(operation.table, name);
-      if (operation.kind === "include") {
+      if (operation.kind === "technical") {
+        if (technical.has(operation.table)) throw new Error(`${name}: classificação técnica duplicada ${operation.table}`);
+        technical.add(operation.table);
+      } else if (operation.kind === "include") {
         if (tables.has(operation.table)) throw new Error(`${name}: inclusão duplicada ${operation.table}`);
         tables.add(operation.table);
       } else if (operation.kind === "exclude") {
@@ -43,7 +47,18 @@ export function buildMeteringTables() {
       } else throw new Error(`${name}: operação desconhecida ${operation.kind}`);
     }
   }
-  return [...tables].sort();
+  for (const table of technical) {
+    if (tables.has(table)) throw new Error(`tabela técnica incluída no rateio: ${table}`);
+  }
+  return { billable: [...tables].sort(), technical: [...technical].sort() };
+}
+
+export function buildMeteringTables() {
+  return buildMeteringCensus().billable;
+}
+
+export function buildTechnicalTables() {
+  return buildMeteringCensus().technical;
 }
 
 export function renderMeteringModule(tables = buildMeteringTables()) {

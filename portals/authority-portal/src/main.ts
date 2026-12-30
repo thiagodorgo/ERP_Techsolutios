@@ -42,6 +42,10 @@ import {
   type PortalYards,
   type RepairPhoto,
   type RepairTarget,
+  listCustodyDocuments,
+  downloadCustodyDocument,
+  uploadCustodyDocument,
+  type CustodyDocument,
 } from "./api.js";
 
 // Ω5P PR-18a/b — shell do authority-portal (PWA mobile-first, white-label, PT-BR). LOGIN (18a) + SOLICITAR REMOÇÃO
@@ -1505,7 +1509,13 @@ function renderQueuePage(meta: PortalQueueMeta, offset: number, fromDashboard: b
       emptyText: "Nenhum veículo nesta fila no momento.",
       gridClass: "grid-queue",
       columns: ["Placa", "Veículo", "Entrada", "Pátio", "Situação"],
-      rows: page.items.map(queueRow),
+      rows: page.items.map((item) => queueRow(item, () => renderCustodyDocuments({
+        processId: item.processId,
+        plate: plateLabel(item.vehiclePlate),
+        nav: `queue:${meta.id}`,
+        backLabel: `Voltar para ${meta.label}`,
+        back: () => go(offset),
+      }))),
       page,
       fromDashboard,
       go,
@@ -1513,7 +1523,11 @@ function renderQueuePage(meta: PortalQueueMeta, offset: number, fromDashboard: b
   );
 }
 
-function queueRow(item: PortalQueueItem): RowSpec {
+function documentsButton(open: () => void): HTMLButtonElement {
+  return el("button", { class: "btn-secondary", type: "button", onclick: open }, ["Documentos"]);
+}
+
+function queueRow(item: PortalQueueItem, openDocuments: () => void): RowSpec {
   const plate = plateLabel(item.vehiclePlate);
   const vehicle = [item.vehicleBrand, item.vehicleModel].filter((part): part is string => !!part).join(" ") || "Não informado";
   const yard = item.yardName ?? "Não informado";
@@ -1529,6 +1543,7 @@ function queueRow(item: PortalQueueItem): RowSpec {
       ["Pátio", yard],
       ["Situação", status],
     ],
+    extra: () => [documentsButton(openDocuments)],
   };
 }
 
@@ -1547,7 +1562,17 @@ function renderPresentations(meta: PortalQueueMeta, offset: number, fromDashboar
       emptyText: "Nenhum veículo a apresentar no momento.",
       gridClass: "grid-presentation",
       columns: ["Placa", "Prazo", "Situação"],
-      rows: page.items.map((item) => presentationRow(item, page.canUploadPhotos ? () => renderRepairPhotos(meta, item, () => go(offset)) : null)),
+      rows: page.items.map((item) => presentationRow(
+        item,
+        page.canUploadPhotos ? () => renderRepairPhotos(meta, item, () => go(offset)) : null,
+        () => renderCustodyDocuments({
+          processId: item.processId!,
+          plate: plateLabel(item.vehiclePlate),
+          nav: `queue:${meta.id}`,
+          backLabel: "Voltar aos veículos a apresentar",
+          back: () => go(offset),
+        }),
+      )),
       page,
       fromDashboard,
       go,
@@ -1555,7 +1580,7 @@ function renderPresentations(meta: PortalQueueMeta, offset: number, fromDashboar
   );
 }
 
-function presentationRow(item: PortalPresentationItem, openPhotos: (() => void) | null): RowSpec {
+function presentationRow(item: PortalPresentationItem, openPhotos: (() => void) | null, openDocuments: () => void): RowSpec {
   const plate = plateLabel(item.vehiclePlate);
   const overdue = item.state === "OVERDUE";
   const situation = overdue ? "Vencida" : "No prazo";
@@ -1568,7 +1593,9 @@ function presentationRow(item: PortalPresentationItem, openPhotos: (() => void) 
       ["Prazo para apresentar", formatDate(item.dueAt, true)],
       ["Situação", overdue ? "Vencida: o prazo de apresentação já passou." : "No prazo: apresentação pendente dentro do prazo."],
     ],
-    ...(item.processId && openPhotos ? { extra: () => [el("button", { class: "btn-primary", type: "button", onclick: openPhotos }, ["Fotos do reparo"])] } : {}),
+    ...(item.processId
+      ? { extra: () => [...(openPhotos ? [el("button", { class: "btn-primary", type: "button", onclick: openPhotos }, ["Fotos do reparo"])] : []), documentsButton(openDocuments)] }
+      : {}),
   };
 }
 
@@ -1735,6 +1762,215 @@ function repairRow(view: RepairView, position: { readonly code: string; readonly
     ],
     extra: () => [...photos.map((photo, index) => repairThumb(view, photo, `${position.label}, foto ${index + 1}`)), ...(view.blocked ? [] : repairUpload(view, position))],
   };
+}
+
+// ── DOCUMENTOS DA CUSTÓDIA (B-LEG-M02-07A) ────────────────────────────────────────────────────────────────────────
+// Mesmas peças das fotos do reparo: voltar, título, estados (carregando, vazio, erro, acesso não permitido e sem
+// internet), lista de linha única com um detalhe por vez e o envio embaixo.
+const CUSTODY_TYPES: readonly (readonly [string, string])[] = [
+  ["trv", "Guia de recolhimento (TRV)"],
+  ["crlv", "CRLV do veículo"],
+  ["oficio", "Ofício"],
+  ["procuracao", "Procuração"],
+  ["mandado", "Mandado"],
+];
+
+type CustodyView = {
+  readonly processId: string;
+  readonly plate: string;
+  readonly nav: NavKey;
+  readonly backLabel: string;
+  readonly back: () => void;
+  /** Número do envio de cada arquivo escolhido: reenviar o mesmo arquivo não cria documento em dobro. */
+  attempts?: WeakMap<File, string>;
+  notice?: string;
+};
+
+function custodyTypeLabel(type: string): string {
+  return CUSTODY_TYPES.find(([key]) => key === type)?.[1] ?? "Outro documento";
+}
+
+function fileSizeLabel(bytes: number): string {
+  return bytes >= 1024 * 1024
+    ? `${(bytes / (1024 * 1024)).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB`
+    : `${Math.max(1, Math.round(bytes / 1024)).toLocaleString("pt-BR")} KB`;
+}
+
+function custodyHeader(view: CustodyView): Node[] {
+  return [
+    el("button", { class: "btn-secondary back-button", type: "button", onclick: () => { releasePhotoUrls(); view.back(); } }, [view.backLabel]),
+    screenTitle("Documentos do veículo"),
+    el("p", { class: "screen-lead" }, [view.plate]),
+  ];
+}
+
+function custodyMessage(view: CustodyView, title: string, body: string, retry: (() => void) | null): void {
+  renderQueueScreen(view.nav, [
+    ...custodyHeader(view),
+    el("div", { class: "card message", role: "alert" }, [el("h2", { class: "message-title" }, [title]), el("p", { class: "message-body" }, [body])]),
+    ...(retry ? [el("button", { class: "btn-primary", type: "button", onclick: retry }, ["Tentar novamente"])] : []),
+  ]);
+}
+
+function custodyDenied(view: CustodyView): void {
+  custodyMessage(view, "Acesso não permitido", "Só quem pediu a remoção deste veículo vê e envia os documentos dele.", null);
+}
+
+function renderCustodyDocuments(view: CustodyView): void {
+  const session = authoritySession;
+  if (!session) {
+    renderLogin();
+    return;
+  }
+  view.attempts ??= new WeakMap();
+  const seq = ++viewSeq;
+  releasePhotoUrls();
+  const retry = (): void => renderCustodyDocuments(view);
+  if (isOffline()) {
+    custodyMessage(view, "Você está offline", "Conecte-se à internet para ver e enviar os documentos.", retry);
+    return;
+  }
+  renderQueueScreen(view.nav, [
+    ...custodyHeader(view),
+    el("div", { class: "card loading", role: "status", ariaLive: "polite" }, [
+      el("div", { class: "spinner", ariaHidden: "true" }),
+      el("p", { class: "loading-text" }, ["Carregando os documentos…"]),
+    ]),
+  ]);
+  void listCustodyDocuments(session, view.processId).then((outcome) => {
+    if (seq !== viewSeq) return;
+    if (outcome.kind === "ok") drawCustodyDocuments(view, outcome.value);
+    else if (outcome.kind === "session_expired") expireSession();
+    else if (outcome.kind === "notice_required") evaluateLocationGate();
+    else if (outcome.kind === "not_found") custodyDenied(view);
+    else if (outcome.kind === "rate_limited") custodyMessage(view, "Muitas consultas", "Muitas consultas em pouco tempo. Aguarde alguns minutos e tente novamente.", retry);
+    else custodyMessage(view, "Não foi possível carregar", "Não foi possível carregar os documentos. Confira a conexão e tente de novo.", retry);
+  });
+}
+
+function drawCustodyDocuments(view: CustodyView, documents: readonly CustodyDocument[]): void {
+  const content: Node[] = [...custodyHeader(view)];
+  if (view.notice) content.push(el("p", { class: "form-success", role: "status" }, [view.notice]));
+  view.notice = "";
+  content.push(
+    documents.length === 0
+      ? el("div", { class: "card message" }, [el("p", { class: "message-body" }, ["Nenhum documento enviado ainda."])])
+      : rowList("grid-documents", ["Documento", "Enviado em", "Situação"], documents.map((item) => custodyRow(view, item))),
+    custodyUpload(view),
+  );
+  renderQueueScreen(view.nav, content, true);
+}
+
+function custodyRow(view: CustodyView, item: CustodyDocument): RowSpec {
+  const type = custodyTypeLabel(item.documentType);
+  const stored = item.status === "stored";
+  const situation = stored ? "Guardado" : "Indisponível";
+  return {
+    cells: [type, formatDate(item.uploadedAt, false)],
+    badge: { text: situation, tone: stored ? "ok" : "neutral" },
+    summary: `${type}, ${situation}`,
+    details: [
+      ["Tipo", type],
+      ["Descrição", item.name],
+      ["Arquivo", `${item.fileName} · ${fileSizeLabel(item.sizeBytes)}`],
+      ["Enviado em", formatDate(item.uploadedAt, true)],
+      ["Situação", stored ? "Guardado e disponível para abrir." : "Ainda não disponível para abrir."],
+    ],
+    ...(stored ? { extra: () => custodyDownload(view, item) } : {}),
+  };
+}
+
+function custodyDownload(view: CustodyView, item: CustodyDocument): Node[] {
+  const error = el("p", { class: "form-error", role: "alert" });
+  const button = el("button", { class: "btn-secondary", type: "button" }, ["Baixar"]);
+  button.addEventListener("click", () => {
+    const session = authoritySession;
+    if (!session) {
+      renderLogin();
+      return;
+    }
+    if (button.disabled) return;
+    if (isOffline()) {
+      error.textContent = "Você está sem internet. Conecte-se e toque em Baixar de novo.";
+      return;
+    }
+    error.textContent = "";
+    button.disabled = true;
+    button.textContent = "Baixando…";
+    const seq = viewSeq;
+    void downloadCustodyDocument(session, view.processId, item.id).then((outcome) => {
+      if (seq !== viewSeq) return;
+      button.disabled = false;
+      button.textContent = "Baixar";
+      if (outcome.kind === "ok") {
+        const url = URL.createObjectURL(outcome.value);
+        photoUrls.push(url);
+        el("a", { href: url, download: item.fileName }).click();
+        return;
+      }
+      if (outcome.kind === "session_expired") return expireSession();
+      if (outcome.kind === "notice_required") return evaluateLocationGate();
+      error.textContent = outcome.kind === "not_found" ? "Este documento não está mais disponível." : "Não foi possível baixar o documento. Tente de novo.";
+    });
+  });
+  return [button, error];
+}
+
+function custodyUpload(view: CustodyView): HTMLElement {
+  const type = el("select", { class: "field-input", id: "documento-tipo" }, [el("option", { value: "" }, ["Escolha o tipo"]), ...CUSTODY_TYPES.map(([key, label]) => el("option", { value: key }, [label]))]);
+  type.value = "";
+  const description = el("input", { class: "field-input", id: "documento-descricao", type: "text", maxLength: 200, placeholder: "Número ou assunto" });
+  const file = el("input", { class: "field-input", id: "documento-arquivo", type: "file", accept: "application/pdf,image/jpeg,image/png,image/webp" });
+  const error = el("p", { class: "form-error", role: "alert" });
+  const send = el("button", { class: "btn-primary", type: "button" }, ["Enviar documento"]);
+  send.addEventListener("click", () => {
+    const session = authoritySession;
+    if (!session) {
+      renderLogin();
+      return;
+    }
+    if (send.disabled) return;
+    const chosen = file.files?.[0];
+    if (!type.value || !chosen) {
+      error.textContent = !type.value ? "Escolha o tipo do documento." : "Escolha o arquivo antes de enviar.";
+      return;
+    }
+    if (isOffline()) {
+      error.textContent = "Você está sem internet. Conecte-se e toque em Enviar documento de novo.";
+      return;
+    }
+    const clientActionId = view.attempts!.get(chosen) ?? crypto.randomUUID();
+    view.attempts!.set(chosen, clientActionId);
+    error.textContent = "";
+    send.disabled = true;
+    send.textContent = "Enviando…";
+    const seq = viewSeq;
+    void uploadCustodyDocument(session, view.processId, { documentType: type.value, description: description.value.trim(), clientActionId, file: chosen }).then((outcome) => {
+      if (seq !== viewSeq) return;
+      if (outcome.kind === "created" || outcome.kind === "already_uploaded") {
+        view.notice = outcome.kind === "created" ? "Documento enviado." : "Este documento já tinha sido enviado.";
+        renderCustodyDocuments(view);
+        return;
+      }
+      if (outcome.kind === "session_expired") return expireSession();
+      if (outcome.kind === "notice_required") return evaluateLocationGate();
+      if (outcome.kind === "not_found") return custodyDenied(view);
+      send.disabled = false;
+      send.textContent = "Enviar documento";
+      error.textContent = "message" in outcome ? outcome.message : "";
+    });
+  });
+  return el("div", { class: "card form" }, [
+    el("h2", { class: "message-title" }, ["Enviar documento"]),
+    el("label", { class: "field-label", htmlFor: "documento-tipo" }, ["Tipo do documento"]),
+    type,
+    el("label", { class: "field-label", htmlFor: "documento-descricao" }, ["Descrição (opcional)"]),
+    description,
+    el("label", { class: "field-label", htmlFor: "documento-arquivo" }, ["Arquivo (PDF ou foto)"]),
+    file,
+    error,
+    send,
+  ]);
 }
 
 // ── MEUS CHAMADOS (B-LEG-M10-02b) ────────────────────────────────────────────────────────────────────────────────

@@ -19,7 +19,8 @@ test("T-15/T-19/T-20 DB: POST recorta, ensaia sem gravar e retoma o lote Prisma"
   const { MemoryCoreSaasAdapter } = await import("../src/modules/core-saas/services/memory-core-saas.adapter.js");
   const { CoreSaasRegistry } = await import("../src/modules/core-saas/services/core-saas.service.js");
   const { InMemoryCoreSaasStore } = await import("../src/modules/core-saas/store/core-saas.store.js");
-  const { createPrismaLegacyImportRunTarget } = await import("../src/modules/legacy-import/legacy-import-run-prisma.js");
+  const { createPrismaLegacyImportRunTarget, guardNewYardBatch } = await import("../src/modules/legacy-import/legacy-import-run-prisma.js");
+  const { createPrismaLegacyImportRepositoryWithYards } = await import("../src/modules/legacy-import/importers/yard-persistence.js");
 
   const db = createPrismaClient(databaseUrl);
   const slug = "virada-route-" + randomUUID();
@@ -106,7 +107,14 @@ test("T-15/T-19/T-20 DB: POST recorta, ensaia sem gravar e retoma o lote Prisma"
       return query(args);
     } } },
   });
-  const target = createPrismaLegacyImportRunTarget(loadClient as unknown as typeof db);
+  // O alvo de produção só grava com a virada congelada e a carga aprovada (M14-10). Este teste mede o recorte, a queda e a
+  // retomada; por isso, depois de provar a recusa, troca só essa trava e conserva o resto da composição.
+  const productionTarget = createPrismaLegacyImportRunTarget(loadClient as unknown as typeof db);
+  const target = {
+    ...productionTarget,
+    repository: createPrismaLegacyImportRepositoryWithYards(loadClient as unknown as typeof db, guardNewYardBatch),
+  };
+  let cutoverApproved = false;
   const app = createApp(new MemoryCoreSaasAdapter(new CoreSaasRegistry(new InMemoryCoreSaasStore())), {
     resolveLegacyImportRunAuthorization: createPersistentAuthorizationResolver(db),
     legacyImportRun: {
@@ -121,7 +129,7 @@ test("T-15/T-19/T-20 DB: POST recorta, ensaia sem gravar e retoma o lote Prisma"
           return snapshot;
         },
       },
-      async resolveTarget() { return target; },
+      async resolveTarget() { return cutoverApproved ? target : productionTarget; },
     },
   });
   const server = app.listen(0, "127.0.0.1");
@@ -163,6 +171,13 @@ test("T-15/T-19/T-20 DB: POST recorta, ensaia sem gravar e retoma o lote Prisma"
     [sourceTable, sourceCount]), [["patios", 1], ["veiculos_itens", 1]]);
   assert.equal(preview.body.data.tables[0].wouldCreateCount, 1);
   assert.deepEqual(await state(), empty);
+
+  const refused = await post({ dryRun: false, tables: selection });
+  assert.equal(refused.status, 409, "sem a virada congelada e aprovada a carga não grava");
+  assert.equal(refused.body.error.reason, "cutover_in_progress");
+  assert.equal(interrupted, false);
+  assert.deepEqual(await state(), empty);
+  cutoverApproved = true;
 
   const failed = await post({ dryRun: false, tables: selection });
   assert.equal(failed.status, 500);

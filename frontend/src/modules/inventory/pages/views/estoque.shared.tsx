@@ -1,5 +1,5 @@
 import { AlertTriangle, Archive, ArchiveRestore, ArrowLeftRight, CheckCircle2, Layers, Package, Pencil, Plus, ShoppingCart, X } from "lucide-react";
-import { Fragment, useCallback, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
@@ -192,9 +192,6 @@ const successBannerStyle: CSSProperties = {
   fontSize: 13,
   fontWeight: 600,
 };
-const itemCardGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 12 };
-const itemCardStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: 8, textAlign: "left", minWidth: 0 };
-const statValueStyle: CSSProperties = { fontSize: 22, fontWeight: 800, color: "var(--text-strong)", fontVariantNumeric: "tabular-nums" };
 const clearButtonStyle: CSSProperties = { border: "none", background: "transparent", cursor: "pointer", color: "inherit", display: "inline-flex", padding: 2 };
 
 const STATUS_TABS: readonly { value: InventoryStatusFilter; label: string }[] = [
@@ -560,11 +557,11 @@ const COLUNAS_ITENS: DenseColumn<EstoqueItemRow>[] = [
 ];
 
 /**
- * Itens de estoque — tabela densa (A/B) ou grade de cartões (C, `variante="cartoes"`). A busca vem do modelo
- * (URL no contêiner); situação/ordenação/página seguem na URL via dense-list. Nas duas formas o clique abre o detalhe
+ * Itens de estoque — tabela densa. A busca vem do modelo
+ * (URL no contêiner); situação/ordenação/página seguem na URL via dense-list. O clique abre o detalhe
  * logo abaixo, um por vez, e é lá que ficam as ações.
  */
-export function EstoqueItens({ model, variante = "tabela" }: { readonly model: EstoqueViewModel; readonly variante?: "tabela" | "cartoes" }) {
+export function EstoqueItens({ model }: { readonly model: EstoqueViewModel }) {
   const columns = COLUNAS_ITENS;
   const filtroCartao = model.filtroCartao ?? null;
   const alternar = (item: EstoqueItemRow) => model.onAbrirItem?.(model.itemAberto === item.id ? null : item.id);
@@ -641,46 +638,6 @@ export function EstoqueItens({ model, variante = "tabela" }: { readonly model: E
 
         {!model.erro && dense.total > 0 ? (
           <>
-            {variante === "cartoes" ? (
-              <div style={itemCardGridStyle}>
-                {dense.visibleItems.map((item) => {
-                  const aberto = model.itemAberto === item.id;
-                  return (
-                    <Fragment key={item.id}>
-                      <button
-                        type="button"
-                        className="pat-kpi pat-kpi--clickable"
-                        data-row-key={item.id}
-                        aria-expanded={aberto}
-                        style={aberto ? { ...itemCardStyle, borderColor: PRESSED_BORDER } : itemCardStyle}
-                        onClick={() => alternar(item)}
-                      >
-                        <span style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                          <strong style={{ fontFamily: mono }}>{item.sku}</strong>
-                          <Chip tone="default">{getAbcClassLabel(item.abcClass)}</Chip>
-                        </span>
-                        <span style={{ fontSize: 13, fontWeight: 600 }}>{item.name}</span>
-                        <span style={statValueStyle}>{formatQuantity(item.saldo, item.unit)}</span>
-                        <span style={mutedStyle}>
-                          Mín/máx {formatQuantity(item.minQuantity)} / {item.maxQuantity != null ? formatQuantity(item.maxQuantity) : "—"} · pedido{" "}
-                          {formatReorderPoint(item.reorderPoint)} · custo médio {formatValor(item.avgCost)}
-                        </span>
-                        <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                          <Chip tone={getReplenishmentTone(item.belowMin)}>{getReplenishmentLabel(item.belowMin)}</Chip>
-                          {item.needsReorder ? <Chip tone={getReorderChipTone()}>{getReorderChipLabel()}</Chip> : null}
-                          <Chip tone={item.isActive ? "success" : "default"}>{item.isActive ? "Ativo" : "Inativo"}</Chip>
-                        </span>
-                      </button>
-                      {aberto ? (
-                        <div className="pat-ab-detail-row pat-ab-detail-cell" style={{ gridColumn: "1 / -1" }}>
-                          <ItemDetalhe item={item} model={model} />
-                        </div>
-                      ) : null}
-                    </Fragment>
-                  );
-                })}
-              </div>
-            ) : (
               <DenseTable
                 rows={dense.visibleItems}
                 keyForRow={(item) => item.id}
@@ -692,7 +649,6 @@ export function EstoqueItens({ model, variante = "tabela" }: { readonly model: E
                 expandedKey={model.itemAberto ?? null}
                 renderDetail={(item) => <ItemDetalhe item={item} model={model} />}
               />
-            )}
             <DenseListPagination
               page={dense.page}
               pageSize={dense.pageSize}
@@ -962,10 +918,10 @@ export function EstoqueMovimentos({ model }: { readonly model: EstoqueViewModel 
 // ── Conteúdo da aba ───────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * Troca de aba: itens (tabela ou cartões), movimentações ou o nó de contagens do contêiner. Sem permissão de
+ * Troca de aba: itens, movimentações ou o nó de contagens do contêiner. Sem permissão de
  * contagem, o vazio honesto atual. (Componente sem hooks próprios — cada seção monta os seus.)
  */
-export function EstoqueConteudo({ model, itensVariante = "tabela" }: { readonly model: EstoqueViewModel; readonly itensVariante?: "tabela" | "cartoes" }) {
+export function EstoqueConteudo({ model }: { readonly model: EstoqueViewModel }) {
   if (model.aba === "movimentacoes") return <EstoqueMovimentos model={model} />;
   if (model.aba === "contagens") {
     if (model.contagensNode != null) return <>{model.contagensNode}</>;
@@ -974,7 +930,7 @@ export function EstoqueConteudo({ model, itensVariante = "tabela" }: { readonly 
       <StatePanel tone="forbidden" title="Sem acesso à contagem cíclica" detail="Seu perfil não tem permissão para consultar as contagens cíclicas desta organização." />
     );
   }
-  return <EstoqueItens model={model} variante={itensVariante} />;
+  return <EstoqueItens model={model} />;
 }
 
 export const estoqueSectionStyle = sectionStyle;

@@ -15,6 +15,7 @@ import {
 import { PrismaFinancialTitleLaunchRepository } from "../financial-titles/financial-title-launch-prisma.repository.js";
 import { PrismaFinancialTitleChangeRepository } from "../financial-titles/financial-title-change-prisma.repository.js";
 import { PrismaWorkOrderFinancialItemRepository } from "../work-order-financials/work-order-financial-prisma.repository.js";
+import { PrismaCostCenterRepository } from "../registry/financial-classifications/financial-classifications-prisma.repository.js";
 import { PrismaSupplierRepository } from "../suppliers/supplier-prisma.repository.js";
 import type { FinancialUnitOfWork, FinancialUowContext } from "./financial-uow.js";
 
@@ -39,6 +40,10 @@ export function createFinancialUowContextForTx(
     isFleetManagedFuelLog: async (sourceId) => {
       const fuel = await tx.fuelLog.findFirst({ where: { tenant_id: tenantId, id: sourceId }, select: { is_active: true, payment_mode: true } });
       return !!fuel && fuel.is_active && fuel.payment_mode !== "not_informed";
+    },
+    findActiveCostCenterIdByName: async (name) => {
+      const center = await new PrismaCostCenterRepository(tx).findByName(tenantId, name);
+      return center?.isActive ? center.id : undefined;
     },
     titles: new PrismaFinancialTitleRepository(tx),
     classificationActions: new PrismaClassificationActionRepository(tx),

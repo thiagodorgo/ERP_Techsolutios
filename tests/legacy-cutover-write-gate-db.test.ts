@@ -25,6 +25,86 @@ if (!connectionString) {
   const connection = withApplicationName(connectionString, applicationName);
   process.env.DATABASE_URL = connection;
 
+  test("T-2912-01-db início sob trava, auditoria indivisível e aprovação revogada", async () => {
+    const h = await bootstrap(connection);
+    try {
+      const s = await seedCustody(h, "preparing", new Date());
+      const { tenantId } = s;
+      const batchId = randomUUID();
+      const scope = { tenantId, batchId, identity };
+      await h.withTenantRls(h.client, tenantId, async (tx) => {
+        await tx.$executeRaw`
+          INSERT INTO public.legacy_import_batches
+            (id, tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version, scope)
+          VALUES (${batchId}::uuid, ${tenantId}::uuid, 'fixture', 'v1', 'v2', 'v1', 'archive')
+        `;
+      });
+      const { createPrismaCutoverTransitions } = await import("../src/modules/legacy-import/cutover-state-prisma.repository.js");
+      const { createPrismaCutoverAdmission } = await import("../src/modules/legacy-import/cutover-admission-prisma.js");
+      let actorId = randomUUID();
+      let approved = true;
+      let lifetimeVerified = false;
+      const transitions = createPrismaCutoverTransitions(h.client, {
+        async readApproval() {
+          return approved ? { ...scope, actorId, t0, coverageApproved: true, openingApproved: true } : undefined;
+        },
+        async readPreviousWork() {
+          return lifetimeVerified ? { maximumLifetimeMs: 100, previousJobs: 0, previousDispatches: 0 } : {};
+        },
+      });
+      const state = () => h.withTenantRls(h.client, tenantId, async (tx) => ({
+        rows: await tx.legacyCutoverState.findMany({ where: { tenant_id: tenantId, is_current: true } }),
+        audit: await tx.auditLog.count({ where: { tenant_id: tenantId, entity_id: batchId } }),
+      }));
+      await assert.rejects(transitions.prepare(scope), { code: "P2003" });
+      assert.deepEqual(await state(), { rows: [], audit: 0 });
+      actorId = s.userId;
+      await transitions.prepare(scope);
+      const preparing = await state();
+      assert.equal(preparing.rows[0]?.operational_mode, "PREPARING");
+      assert.ok(preparing.rows[0]?.prepared_at instanceof Date);
+      assert.equal(preparing.audit, 1);
+      await assert.rejects(h.withTenantRls(h.client, tenantId, (tx) => tx.$executeRaw`
+        UPDATE public.legacy_cutover_states SET prepared_at = NULL
+        WHERE tenant_id = ${tenantId}::uuid AND import_batch_id = ${batchId}::uuid
+      `), /legacy_cutover_states_preparing_chk/);
+      await assert.rejects(h.withTenantRls(h.client, tenantId, (tx) => tx.$executeRaw`
+        UPDATE public.legacy_cutover_states SET policy_version = -1
+        WHERE tenant_id = ${tenantId}::uuid AND import_batch_id = ${batchId}::uuid
+      `), /legacy_cutover_states_policy_version_chk/);
+      assert.deepEqual(await state(), preparing);
+      const admission = createPrismaCutoverAdmission(h.client);
+      const admitted = await admission.begin(tenantId, "job");
+      assert.ok(admitted);
+      await assert.rejects(transitions.freeze(scope), /cutover_lifetime_unverified/);
+      approved = false;
+      await assert.rejects(transitions.freeze(scope), /cutover_approval_missing/);
+      assert.deepEqual(await state(), preparing);
+
+      // Fixa o instante sintético da preparação para provar o prazo sem esperar o relógio.
+      await h.withTenantRls(h.client, tenantId, (tx) => tx.legacyCutoverState.update({
+        where: { tenant_id_import_batch_id: { tenant_id: tenantId, import_batch_id: batchId } },
+        data: { prepared_at: new Date("2000-01-01T00:00:00.000Z") },
+      }));
+      approved = true;
+      lifetimeVerified = true;
+      assert.deepEqual(await transitions.freeze(scope), { mode: "FROZEN_FOR_LOAD", version: 2 });
+      const frozen = await state();
+      assert.equal(frozen.rows[0]?.t0, t0);
+      assert.equal(frozen.audit, 2);
+      await assert.rejects(transitions.open(scope), /cutover_drain_pending/);
+      assert.deepEqual(await state(), frozen);
+      await admission.complete(tenantId, admitted);
+      assert.deepEqual(await transitions.open(scope), { mode: "OPEN", version: 3 });
+      const opened = await state();
+      assert.equal(opened.rows[0]?.phase, "AFTER_OPEN");
+      assert.equal(opened.rows[0]?.t0, t0);
+      assert.equal(opened.audit, 3);
+    } finally {
+      await h.client.$disconnect();
+    }
+  });
+
   test("T-10B-EST-W PG: exclusivo publica T0 antes da leitura e balcão não grava na recusa", async () => {
     const h = await bootstrap(connection);
     try {
@@ -37,6 +117,10 @@ if (!connectionString) {
       assert.equal(before.charges, 1);
       const { acquireScopedTransactionLock } = await import("../src/database/financial-period-lock.js");
       const { cutoverLockKey } = await import("../src/modules/legacy-import/cutover-write-gate.js");
+      const { createPrismaCutoverAdmission, readPrismaCutoverDrain } =
+        await import("../src/modules/legacy-import/cutover-admission-prisma.js");
+      const admission = createPrismaCutoverAdmission(h.client);
+      assert.equal(await admission.begin(tenantId, "http"), null);
       const batchId = randomUUID();
       let pending!: ReturnType<typeof settle>;
       const settle = () => captureSettled(h.charge.settle(s.actor, s.processId, body));
@@ -50,10 +134,19 @@ if (!connectionString) {
         await tx.$executeRaw`
           INSERT INTO public.legacy_cutover_states
             (tenant_id, import_batch_id, batch_ref, snapshot_sha256, manifest_sha256, approved_head,
-             contract_version, transformer_version, is_current, t0)
+             contract_version, transformer_version, is_current, t0, operational_mode)
           VALUES (${tenantId}::uuid, ${batchId}::uuid, ${identity.batch_ref}, ${identity.snapshot_sha256},
                   ${identity.manifest_sha256}, ${identity.approved_head}, ${identity.contract_version},
-                  ${identity.transformer_version}, true, ${t0})
+                  ${identity.transformer_version}, true, NULL, 'PREPARING')
+        `;
+      });
+      const admittedBeforeFreeze = await admission.begin(tenantId, "http");
+      assert.ok(admittedBeforeFreeze);
+      await h.withTenantRls(h.client, tenantId, async (tx) => {
+        await acquireScopedTransactionLock(tx, cutoverLockKey(tenantId), "exclusive");
+        await tx.$executeRaw`
+          UPDATE public.legacy_cutover_states SET operational_mode = 'FROZEN_FOR_LOAD', t0 = ${t0}
+          WHERE tenant_id = ${tenantId}::uuid AND is_current
         `;
         pending = settle();
         await waitForOwnBlockedStatement(h.client, { applicationName, fragment: "pg_advisory_xact_lock_shared", label: "balcão aguarda virada" });
@@ -62,9 +155,35 @@ if (!connectionString) {
       assert.equal(refused.status, "rejected");
       assert.equal((refused.reason as { reason: string }).reason, "cutover_in_progress");
       assert.deepEqual(await snapshot(h, tenantId, s.processId), before);
+
+      const normal = await seedCustody(h, "outside-cutover", new Date(Date.now() - 3_600_000));
+      await seedRemoval(h, normal, "123.45");
+      const normalAccount = await seedAccount(h, normal.tenantId);
+      assert.equal(await admission.begin(normal.tenantId, "job"), null);
+      const normalCount = await h.withTenantRls(h.client, normal.tenantId, (tx) =>
+        tx.$queryRaw`SELECT count(*) AS active FROM public.legacy_cutover_admissions
+          WHERE tenant_id = ${normal.tenantId}::uuid`);
+      assert.deepEqual(normalCount, [{ active: 0n }]);
+      assert.equal(await admission.begin(tenantId, "dispatch"), undefined);
+      const readDrain = () => h.withTenantRls(h.client, tenantId, (tx) =>
+        readPrismaCutoverDrain(tx, tenantId), { isolationLevel: "ReadCommitted" });
+      assert.deepEqual(await readDrain(), { ready: false, active: 1n });
+      await admission.complete(tenantId, admittedBeforeFreeze);
+      assert.deepEqual(await readDrain(), { ready: true, active: 0n });
+      const normalResult = await h.charge.settle(normal.actor, normal.processId, {
+        ...body, account_id: normalAccount, client_action_id: randomUUID(),
+      });
+      assert.ok(normalResult && normalResult.kind === "settlement");
+      assert.equal(normalResult.receipt.amount, "123.45");
+      assert.deepEqual(await snapshot(h, tenantId, s.processId), before);
+
       await h.withTenantRls(h.client, tenantId, async (tx) => {
         await acquireScopedTransactionLock(tx, cutoverLockKey(tenantId), "exclusive");
-        await tx.legacyCutoverState.updateMany({ where: { tenant_id: tenantId, is_current: true }, data: { phase: "AFTER_OPEN" } });
+        await tx.$executeRaw`
+          UPDATE public.legacy_cutover_states
+          SET phase = 'AFTER_OPEN', operational_mode = 'OPEN'
+          WHERE tenant_id = ${tenantId}::uuid AND is_current
+        `;
       });
       // Ordem inversa: a quitação já passou pela porta e aguarda o processo.
       let exclusive!: Promise<void>;
@@ -82,6 +201,20 @@ if (!connectionString) {
       const result = accepted.value;
       assert.ok(result && result.kind === "settlement");
       assert.equal(result.receipt.amount, "123.45");
+
+      const beforeRollback = await snapshot(h, tenantId, s.processId);
+      await h.withTenantRls(h.client, tenantId, async (tx) => {
+        await acquireScopedTransactionLock(tx, cutoverLockKey(tenantId), "exclusive");
+        await tx.$executeRaw`
+          UPDATE public.legacy_cutover_states
+          SET operational_mode = 'FROZEN_FOR_ROLLBACK'
+          WHERE tenant_id = ${tenantId}::uuid AND is_current
+        `;
+      });
+      await assert.rejects(h.charge.settle(s.actor, s.processId, {
+        ...body, client_action_id: randomUUID(),
+      }), { reason: "cutover_in_progress" });
+      assert.deepEqual(await snapshot(h, tenantId, s.processId), beforeRollback);
     } finally {
       // A evidência é imutável. A janela descarta a base de integração.
       await h.client.$disconnect();

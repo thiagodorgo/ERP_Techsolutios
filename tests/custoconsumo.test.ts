@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import * as fleetConsumption from "../src/modules/fleet-finance/fleet-consumption.js";
 import {
   classifyFleetConsumption,
   type FleetConsumptionLine,
@@ -91,4 +92,16 @@ test("F6: permutar as origens mantém os totais por mês, viatura e pátio", () 
 
 test("F6: combustível do RDV pertence ao abastecimento mesmo fora do recorte", () => {
   assert.deepEqual(classifyFleetConsumption([rdvFuel]), []);
+});
+
+test("T-F6-CUSTO: a leitura soma os gastos uma vez e conserva centro e recuperado", () => {
+  assert.equal(typeof fleetConsumption.summarizeFleetConsumption, "function");
+  const result = fleetConsumption.summarizeFleetConsumption(sample);
+  assert.equal(result.costCents, 42302);
+  assert.equal(result.recoveredCents, 1409);
+  assert.equal(result.netCents, 40893);
+  assert.deepEqual(result.groups.find((row) => row.vehicleId === "van-b"), {
+    month: "2026-07", vehicleId: "van-b", yardId: "south",
+    costCents: 20115, recoveredCents: 1409, netCents: 18706,
+  });
 });

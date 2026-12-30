@@ -281,24 +281,12 @@ test("T-S8 sem ficção: o nome vem da sessão (sem nome, o perfil), e o cabeça
   }
 });
 
-test("T-S10 o menu de aparência continua no shell, sem escopo de plataforma, na linha da busca, no alto", async () => {
+test("T-S10 o menu antigo de aparência saiu do shell (B-CONFIGURACOES-USUARIO F5)", async () => {
   seed({ roles: ["Administrador"] });
   const view = await mount("/dashboard");
   try {
-    const triggers = elements(view.container, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Aparência das telas");
-    assert.equal(triggers.length, 1, "um gatilho de aparência");
-    const user = triggers[0].closest("div");
-    assert.ok(user && (user.getAttribute("class") ?? "").includes("ps-sb__linha"), "o gatilho fica na linha da busca, fora do cartão");
-    // No alto: o gatilho vem antes do nav na ordem do documento.
-    const order = elements(view.container, (el) => el === triggers[0] || el.localName === "nav").map((el) => el.localName);
-    assert.deepEqual(order, ["button", "nav"], "o gatilho fica acima do menu");
-    await act(async () => {
-      triggers[0].click();
-    });
-    const panel = elements(view.container, (el) => el.getAttribute("role") === "menu" && el.getAttribute("aria-label") === "Aparência das telas");
-    assert.equal(panel.length, 1, "o painel abre");
-    assert.doesNotMatch(text(panel[0]), /Custo da nuvem/, "sem as telas da plataforma");
-    assert.ok(elements(panel[0], (el) => el.getAttribute("role") === "menuitemradio").length >= 3, "as opções das telas da organização");
+    const triggers = elements(view.container, (el) => el.getAttribute("aria-label") === "Aparência das telas");
+    assert.equal(triggers.length, 0, "nenhum gatilho de aparência");
   } finally {
     await view.unmount();
   }

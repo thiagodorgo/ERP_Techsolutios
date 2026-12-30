@@ -25,7 +25,16 @@ after(() => {
   assert.deepEqual(consoleErrors, [], "nenhum console.error em todo o arquivo");
 });
 
-globalThis.fetch = (() => new Promise<Response>(() => undefined)) as typeof fetch;
+// Nenhuma leitura responde. A única exceção: rota guardada pelo menu do servidor só desenha depois de o menu dizer que ela
+// existe; para ela (e só enquanto ela é testada) o menu responde com o próprio endereço.
+let governed: string | null = null;
+globalThis.fetch = ((input: RequestInfo | URL) => {
+  if (governed && String(input).includes("/navigation/menu")) {
+    const item = { id: "rota-do-teste", label: "Rota do teste", path: governed, group: "operations", status: "implemented" };
+    return Promise.resolve(new Response(JSON.stringify({ data: [item], metadata: { governedPaths: [governed], allowedScreenPermissions: [...permissions] } }), { status: 200, headers: { "content-type": "application/json" } }));
+  }
+  return new Promise<Response>(() => undefined);
+}) as typeof fetch;
 
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
@@ -121,6 +130,7 @@ test("T-02 de A para B e da organização 1 para a 2, toda rota com número reco
   assert.deepEqual(redirects, ["/administrator/checklists/:checklistId"], "só o endereço antigo do editor fica de fora");
   for (const route of numbered) {
     await t.test(route, async (t) => {
+      governed = APP.includes(`<GovernedMenuRouteGuard path="${route}">`) ? route : null;
       await withApp(addressOf(route, A), route.startsWith("/platform/"), async (page) => {
         const first = page();
         await t.test("só a busca muda: a tela é a mesma", async () => {
@@ -139,6 +149,8 @@ test("T-02 de A para B e da organização 1 para a 2, toda rota com número reco
           await otherTab(SESSION_KEY, JSON.stringify(sessionOf("org-2", route.startsWith("/platform/"))));
           assert.equal(page() === before, true, "só a sessão mudou: quem manda é a organização da tela");
           await otherTab(CONTEXT_KEY, JSON.stringify(contextOf("org-2")));
+          // Rota guardada pelo menu: a tela da organização 2 só desenha quando o menu dela responde.
+          for (let turns = 0; governed && turns < 20; turns += 1) await turn();
           assert.equal(page() === before, false, "a tela da organização 1 continuou montada na 2");
         });
       });

@@ -878,3 +878,105 @@ export async function uploadRepairPhoto(
     return { kind: "refused", message: refusal(0, "") };
   }
 }
+
+// ── DOCUMENTOS DA CUSTÓDIA (B-LEG-M02-07A) ────────────────────────────────────────────────────────────────────────
+// Enviar, listar e baixar os documentos do veículo em custódia. Quem decide o acesso é o servidor (só quem pediu a
+// remoção vê); o portal manda só a sessão, o processo da linha, o tipo, a descrição e o arquivo. A lista é lida por
+// ALLOWLIST e o endereço do download é montado aqui, dentro do próprio BFF (a sessão não vai para endereço devolvido).
+export type CustodyDocument = {
+  readonly id: string;
+  readonly name: string;
+  readonly documentType: string;
+  readonly fileName: string;
+  readonly sizeBytes: number;
+  readonly status: string;
+  readonly uploadedAt: string;
+};
+
+export type CustodyFailure = { readonly kind: "session_expired" | "notice_required" | "rate_limited" | "not_found" | "error" };
+export type CustodyListOutcome = { readonly kind: "ok"; readonly value: readonly CustodyDocument[] } | CustodyFailure;
+export type CustodyDownloadOutcome = { readonly kind: "ok"; readonly value: Blob } | CustodyFailure;
+export type CustodyUploadOutcome =
+  | { readonly kind: "created" | "already_uploaded" }
+  | { readonly kind: "session_expired" | "notice_required" | "not_found" }
+  | { readonly kind: "refused"; readonly message: string };
+
+function custodyBase(processId: string): string {
+  return `/portal/v1/authority/custodies/${encodeURIComponent(processId)}/documents`;
+}
+
+function parseCustodyDocument(raw: unknown): CustodyDocument | null {
+  if (!isObject(raw)) return null;
+  const id = str(raw.id);
+  const fileName = str(raw.fileName);
+  const documentType = str(raw.documentType);
+  const status = str(raw.status);
+  const uploadedAt = str(raw.uploadedAt);
+  const sizeBytes = count(raw.sizeBytes);
+  if (!id || !fileName || !documentType || !status || !uploadedAt || sizeBytes === undefined) return null;
+  return { id, name: str(raw.name) || fileName, documentType, fileName, sizeBytes, status, uploadedAt };
+}
+
+async function custodyFailure(response: Response): Promise<CustodyFailure> {
+  if (response.status === 401) return { kind: "session_expired" };
+  if (response.status === 404) return { kind: "not_found" };
+  if (response.status === 429) return { kind: "rate_limited" };
+  if (response.status === 403 && (await errorCode(response)) === "LOCATION_NOTICE_REQUIRED") return { kind: "notice_required" };
+  return { kind: "error" };
+}
+
+export async function listCustodyDocuments(session: string, processId: string): Promise<CustodyListOutcome> {
+  try {
+    const response = await fetch(custodyBase(processId), { headers: { authorization: `Bearer ${session}` } });
+    if (response.status !== 200) return await custodyFailure(response);
+    const body: unknown = await response.json();
+    const value = parseList(isObject(body) ? body.data : undefined, parseCustodyDocument);
+    return value === null ? { kind: "error" } : { kind: "ok", value };
+  } catch {
+    return { kind: "error" };
+  }
+}
+
+export async function downloadCustodyDocument(session: string, processId: string, id: string): Promise<CustodyDownloadOutcome> {
+  try {
+    const response = await fetch(`${custodyBase(processId)}/${encodeURIComponent(id)}/download`, { headers: { authorization: `Bearer ${session}` } });
+    if (response.status !== 200) return await custodyFailure(response);
+    return { kind: "ok", value: await response.blob() };
+  } catch {
+    return { kind: "error" };
+  }
+}
+
+function custodyRefusal(status: number): string {
+  if (status === 413) return "O arquivo é grande demais. Envie um arquivo menor.";
+  if (status === 415) return "Formato não aceito. Envie um arquivo PDF, JPG, PNG ou WEBP.";
+  if (status === 422) return "O documento foi recusado na checagem de segurança. Envie outro arquivo.";
+  if (status === 429) return "Muitas tentativas em pouco tempo. Aguarde alguns minutos e envie de novo.";
+  if (status === 503) return "A checagem de segurança está indisponível agora. Tente de novo em alguns minutos.";
+  if (status === 400) return "O arquivo não foi aceito. Escolha o arquivo de novo e envie.";
+  return "Não foi possível enviar o documento. Confira a conexão e tente de novo.";
+}
+
+export async function uploadCustodyDocument(
+  session: string,
+  processId: string,
+  input: { readonly documentType: string; readonly description: string; readonly clientActionId: string; readonly file: File },
+): Promise<CustodyUploadOutcome> {
+  try {
+    const form = new FormData();
+    form.append("documentType", input.documentType);
+    if (input.description) form.append("description", input.description);
+    form.append("clientActionId", input.clientActionId);
+    form.append("file", input.file);
+    const response = await fetch(custodyBase(processId), { method: "POST", headers: { authorization: `Bearer ${session}` }, body: form });
+    if (response.status === 201) return { kind: "created" };
+    // O mesmo envio já tinha chegado (a resposta se perdeu): o documento está lá, não entra duas vezes.
+    if (response.status === 409) return { kind: "already_uploaded" };
+    if (response.status === 401) return { kind: "session_expired" };
+    if (response.status === 404) return { kind: "not_found" };
+    if (response.status === 403 && (await errorCode(response)) === "LOCATION_NOTICE_REQUIRED") return { kind: "notice_required" };
+    return { kind: "refused", message: custodyRefusal(response.status) };
+  } catch {
+    return { kind: "refused", message: custodyRefusal(0) };
+  }
+}

@@ -21,6 +21,7 @@ export function toFuelLogDto(entry: FuelLogWithEfficiency) {
     stationType: fuelLog.stationType,
     paymentMode: fuelLog.paymentMode ?? "not_informed",
     paymentDueDate: fuelLog.paymentDueDate ?? null,
+    ...(entry.accountingPosting ? { accountingPosting: entry.accountingPosting } : {}),
     supplierId: fuelLog.supplierId ?? null,
     supplierName: supplierName ?? null,
     // Ω4C PR-08b — item de estoque baixado no abastecimento INTERNO (id no MESMO tenant; §2.8: sem tenant externo).

@@ -257,7 +257,7 @@ async function seedTenant(client: BootstrapClient, suffix: string): Promise<Tena
       tenantId: tenant.id,
       userId,
       roles: ["manager"],
-      permissions: ["impound:read", "impound:create", "impound:inspect", "impound:transition"],
+      permissions: ["impound:read", "impound:create", "impound:inspect", "impound:transition", "impound:receive"],
     },
   };
 }

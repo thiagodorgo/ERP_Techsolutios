@@ -4,7 +4,7 @@ import type { Readable } from "node:stream";
 import { Router, type NextFunction, type Request, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requireAnyPermission, requirePermission, requireRole } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
@@ -44,6 +44,7 @@ import {
   type PresentationServiceResolver,
 } from "./impound.presentation.controller.js";
 import { createDefaultPresentationService } from "./impound.presentation.service.js";
+import { LegacySaleRegularizationController } from "./legacy-sale-regularization.controller.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -72,6 +73,7 @@ export const IMPOUND_PERMISSIONS = {
   create: "impound:create",
   update: "impound:update",
   transition: "impound:transition",
+  receive: "impound:receive",
   inspect: "impound:inspect",
   uploadDocumentPhotos: "impound:photos_upload_documents",
   uploadRepairPhotos: "impound:photos_upload_repairs",
@@ -139,6 +141,9 @@ export function createImpoundRouter(
   );
   const presentationController = new PresentationController(
     resolvePresentationService,
+  );
+  const legacySaleRegularizationController = new LegacySaleRegularizationController(
+    async () => (await import("../../database/prisma.js")).prisma,
   );
 
   router.use(tenantContextMiddleware);
@@ -360,14 +365,14 @@ export function createImpoundRouter(
   );
   router.post(
     "/impound-processes/:processId/reception-documents/confirm",
-    requirePermission(IMPOUND_PERMISSIONS.transition),
+    requirePermission(IMPOUND_PERMISSIONS.receive),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.confirmReceptionDocuments(request));
     }),
   );
   router.post(
     "/impound-processes/:processId/reception-pending",
-    requirePermission(IMPOUND_PERMISSIONS.transition),
+    requirePermission(IMPOUND_PERMISSIONS.receive),
     handleAsyncRoute(async (request, response) => {
       await controller.recordReceptionPending(request);
       response.status(204).end();
@@ -556,6 +561,25 @@ export function createImpoundRouter(
     requirePermission(IMPOUND_PERMISSIONS.recordEntryInspection),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.confirmLegacyInspection(request));
+    }),
+  );
+  // B-LEG-M06-08 08g — regularizar venda importada (desfazer/encerrar) em DOIS atos: PEDIR grava a identidade de
+  // quem pediu no evento da custódia (ator autenticado, nunca o corpo); APROVAR confere por OUTRO tenant_admin.
+  // A rota confere o papel antes de resolver o banco e reutiliza a permissão impound:read.
+  router.post(
+    "/impound-processes/:processId/legacy-sale-regularization/request",
+    requireRole("tenant_admin"),
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, { data: await legacySaleRegularizationController.request(request) });
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/legacy-sale-regularization/approve",
+    requireRole("tenant_admin"),
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, { data: await legacySaleRegularizationController.approve(request) });
     }),
   );
   // B-LEG-M02-10b — histórico (leitura) e correção por versão nova da vistoria CONCLUÍDA (gestão: impound:inspect).

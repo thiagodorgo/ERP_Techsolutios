@@ -25,6 +25,7 @@ import { actorReadsAssignedOnly, WorkOrderError, type WorkOrderAssignedToActorSc
 /** B-WO-LEITURA — a porta de leitura da OS, injetada (import preguiçoso do serviço de OS, como `checklist.service`). */
 export type ApprovalReadScope = {
   readScopeFor(actor: ApprovalActorContext): Promise<WorkOrderAssignedToActorScope | undefined>;
+  recordNumberFor?(actor: ApprovalActorContext, workOrderId: string): Promise<string | undefined>;
   canRead(actor: ApprovalActorContext, workOrderId: string): Promise<boolean>;
   // B-SEG-OS-PATIO (F2) — o recorte por pátio do ator, e destas OS as que ele lê (`undefined` = sem recorte).
   yardReadScopeFor(actor: ApprovalActorContext): Promise<WorkOrderYardReadScope | undefined>;
@@ -56,10 +57,10 @@ export class ApprovalService {
       workOrderId: optionalText(query.work_order_id ?? query.workOrderId),
     });
     const entityVisible = approvals.filter((approval) => canReadApprovalEntity(actor, approval));
-    if (!canRead) return this.withinYards(actor, entityVisible); // OS-PATIO:aprovacao-lista
+    if (!canRead) return this.withRecordNumbers(actor, await this.withinYards(actor, entityVisible)); // OS-PATIO:aprovacao-lista
     const visible: OperationalApproval[] = [];
     for (const approval of entityVisible) if (approval.workOrderId && (await canRead(approval.workOrderId))) visible.push(approval);
-    return visible;
+    return this.withRecordNumbers(actor, visible);
   }
 
   async get(actor: ApprovalActorContext, approvalId: string): Promise<OperationalApproval> {
@@ -69,7 +70,30 @@ export class ApprovalService {
     if (!canReadApprovalEntity(actor, approval)) throw approvalNotFoundError();
     if (canRead && !(approval.workOrderId && (await canRead(approval.workOrderId)))) throw approvalNotFoundError(); // B-WO-LEITURA:aprovacao-detalhe
     if (!canRead && (await this.withinYards(actor, [approval])).length === 0) throw approvalNotFoundError(); // OS-PATIO:aprovacao-detalhe
-    return approval;
+    return { ...approval, recordNumber: await this.recordNumberFor(actor, approval.workOrderId) };
+  }
+
+  private async withRecordNumbers(
+    actor: ApprovalActorContext,
+    approvals: readonly OperationalApproval[],
+  ): Promise<readonly OperationalApproval[]> {
+    if (!this.readScope?.recordNumberFor) return approvals;
+    const numbers = new Map<string, Promise<string | undefined>>();
+    return Promise.all(approvals.map(async (approval) => {
+      const id = approval.workOrderId;
+      if (!id) return approval;
+      let number = numbers.get(id);
+      if (!number) {
+        number = this.recordNumberFor(actor, id);
+        numbers.set(id, number);
+      }
+      return { ...approval, recordNumber: await number };
+    }));
+  }
+
+  private async recordNumberFor(actor: ApprovalActorContext, workOrderId: string | undefined) {
+    if (!workOrderId) return undefined;
+    return this.readScope?.recordNumberFor?.(actor, workOrderId);
   }
 
   /**
@@ -213,7 +237,7 @@ export class ApprovalService {
     }
 
     await this.notifyDecision(approval);
-    return approval;
+    return { ...approval, recordNumber: current.recordNumber };
   }
 
   private async denySelfDecision(
@@ -270,6 +294,14 @@ export function createWorkOrderReadScope(service?: WorkOrderService): ApprovalRe
     readScopeFor: async (actor) => (await resolve()).readScopeFor(actor),
     yardReadScopeFor: async (actor) => (await resolve()).yardReadScopeFor(actor),
     readableWorkOrderIds: async (actor, workOrderIds) => (await resolve()).readableWorkOrderIds(actor, workOrderIds),
+    recordNumberFor: async (actor, workOrderId) => {
+      try {
+        return (await (await resolve()).getForRead(actor, workOrderId)).code;
+      } catch (error) {
+        if (error instanceof WorkOrderError && (error.statusCode === 404 || error.statusCode === 400)) return undefined;
+        throw error;
+      }
+    },
     canRead: async (actor, workOrderId) => {
       try {
         await (await resolve()).getForRead(actor, workOrderId);

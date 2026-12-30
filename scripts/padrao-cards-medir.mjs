@@ -19,6 +19,7 @@ const PLAT = { plataforma: true };
 
 // fatia, nome, rota; `lista: false` = tela sem lista com detalhe; `cartoes: false` = tela sem linha de cartões.
 export const ROTAS = [
+  ["0B", "financeiras", "/cadastros/financeiras"],
   ["1A", "clientes", "/cadastros/clientes"],
   ["1A", "fornecedores", "/cadastros/fornecedores"],
   ["1A", "tags", "/cadastros/tags"],
@@ -33,6 +34,8 @@ export const ROTAS = [
   ["1E", "seguros", "/fleet/insurance"],
   ["1E", "danos", "/fleet/damages"],
   ["1E", "extrato", "/fleet/statement/11111111-1111-4111-8111-111111111111"],
+  ["2A", "pessoas", "/cadastros/pessoas"],
+  ["2A", "duplicadas", "/cadastros/pessoas?vista=duplicadas"],
   ["3A", "quilometragem", "/telemetria/quilometragem", { profissional: true }],
   ["3A", "acessos", "/telemetria/acessos", { profissional: true }],
   ["3A", "recusas", "/telemetria/recusas", { profissional: true }],
@@ -47,6 +50,11 @@ export const ROTAS = [
   ["3C", "estoque", "/inventory"],
   ["3C", "item", "/inventory/itm-1", { lista: false }],
   ["3C", "espera-legado", "/legacy-import/holds"],
+  ["3D", "liberacoes", "/patios/liberacoes"],
+  ["3D", "perfis", "/patios/perfis"],
+  ["3D", "painel", "/patios/painel", { lista: false }],
+  ["3D", "remuneracoes", "/finance/commissions", { fechar: "Voltar" }],
+  ["3D", "faturas", "/finance/documentos-fiscais"],
   ["3E", "despachos", "/operations/dispatches", { linha: "[data-despacho] button" }],
   ["3E", "console", "/dispatch/console", { lista: false }],
   ["3E", "operadores", "/field-operators"],
@@ -56,6 +64,10 @@ export const ROTAS = [
   ["3F", "modulos", "/platform/tenants/11111111-1111-4111-8111-111111111111/modules", { ...PLAT, lista: false, cartoes: false }],
   ["3F", "saude", "/platform/health", { ...PLAT, pronto: "text=Saúde do Sistema" }],
   ["3F", "configuracoes", "/administrator/settings", { lista: false, cartoes: false }],
+  ["3G", "plat-plans-modules", "/platform/plans-modules", { ...PLAT, lista: false, cartoes: false, pronto: "text=Catálogo comercial ainda sem fonte" }],
+  ["3G", "plat-audit", "/platform/audit", { ...PLAT, lista: false, cartoes: false, pronto: "text=Trilha global ainda sem fonte" }],
+  ["3G", "plat-apis", "/platform/apis", { ...PLAT, lista: false, cartoes: false, pronto: "text=Gestão de credenciais ainda indisponível" }],
+  ["3G", "plat-settings", "/platform/settings", { ...PLAT, lista: false, cartoes: false, pronto: "text=Configurações globais ainda sem fonte" }],
   ["3H", "acessos-usuarios", "/controle/usuarios/acessos"],
   ["3H", "sessoes", "/controle/usuarios/sessoes"],
   ["3H", "notificacoes", "/notifications"],
@@ -104,6 +116,9 @@ function montarApi() {
   const desp = dubles("cltelaconsoledesp.smoke.test.tsx");
   const an = dubles("cltelaacessosnotif.smoke.test.tsx");
   const plat = dubles("cltelaplataforma.smoke.test.tsx");
+  const cad = dubles("cltelacadequipes.smoke.test.tsx");
+  const pf = dubles("cltelapatiofin.smoke.test.tsx");
+  const nf = dubles("b-nfse-tela.test.tsx");
   const org = dubles("helpers/plat-org.fixture.ts");
   const lista = (items) => ({ items, pagination: { limit: 100, offset: 0, total: items.length } });
   const data = (valor) => ({ data: valor });
@@ -130,9 +145,27 @@ function montarApi() {
   }));
   const config = ["business_name", "theme"].map((chave) => ({ key: `organization.${chave}`, value: "Organização Exemplo", category: "organization", description: null, updatedAt: AT }));
 
+  const chamados = [1, 2].map((n) => ({
+    id: `00000000-0000-4000-8000-0000000000${n}1`, plate: `TST${n}A00`, vehicleModel: "Sedan", vehicleColor: "Prata", status: "RECEIVED", pendingFields: [], hasNewInfo: false,
+    joinedCount: 0, requestedAt: AT, receivedAt: AT, updatedAt: AT, authorityName: "Órgão Sintético", yardId: "y1", yardName: "Pátio Norte", workOrderId: `os-${n}`,
+  }));
+
   return (nome, caminho) => {
     const [, recurso, id] = caminho.split("/");
     switch (recurso) {
+      case "financial-institutions": return lista(cad.financeiras);
+      case "impound-processes": return { data: pf.PROCESSES, pagination: lista(pf.PROCESSES).pagination };
+      case "jurisdiction-profiles": return { data: pf.PROFILES, pagination: lista(pf.PROFILES).pagination };
+      case "patios": return data(pf.SUMMARY);
+      case "commissions": return caminho.includes("calculations") ? { items: pf.CALCULATIONS, pagination: lista(pf.CALCULATIONS).pagination } : data(pf.PAYEES);
+      case "fiscal": return /daily-summary/.test(caminho) ? data({ days: [] }) : nf.PAGE;
+      case "parties": {
+        const [um1, um2] = cad.people;
+        if (caminho === "/parties/registry") return data({ rows: cad.people.map((party) => ({ party, processCount: 1, activeProcessCount: 1 })), total: 2, page: 1, pageSize: 25, summary: { active: 2, noDocument: 0, noAddress: 2, withProcess: 2 }, byKind: { CLIENT: 1, SUPPLIER: 1 }, registrationsByMonth: [{ month: "05/2026", total: 1 }, { month: "06/2026", total: 1 }] });
+        if (caminho === "/parties/duplicates") return data({ rows: [{ target: um1, merged: um2, signals: ["same_name", "same_phone"] }], total: 1, page: 1, pageSize: 25, pending: 1, truncated: false });
+        if (caminho === "/parties/merges") return data([{ event: { id: "ev-1", reason: "Conferido com a pessoa", movedRoles: 1, createdAt: AT }, target: um1, merged: um2 }]);
+        return data({});
+      }
       case "customers": return data(id ? um(a.CUSTOMERS, id) : lista(a.CUSTOMERS));
       case "suppliers": return data(id ? um(a.SUPPLIERS, id) : lista(a.SUPPLIERS));
       case "tags": return { data: ab.TAGS, pagination: lista(ab.TAGS).pagination };
@@ -169,6 +202,7 @@ function montarApi() {
       case "stock-movements": return lista(est.movimentos);
       case "cycle-counts": return id ? data({ ...est.contagens[0], entries: [] }) : lista(est.contagens);
       case "legacy-import": return data(espera);
+      case "authority-removals": return { data: caminho === "/authority-removals" ? chamados : {}, pagination: lista(chamados).pagination };
       case "operations":
         if (caminho.startsWith("/operations/dispatches/")) return data({ ...um(desp.DISPATCHES, caminho.split("/")[3]), timeline: [] });
         if (caminho === "/operations/dispatches") return lista(desp.DISPATCHES);
@@ -303,7 +337,7 @@ async function main(filtros) {
     if (!no) throw new Error("o vite não subiu");
     browser = await chromium.launch();
     for (const [fatia, nome, rota, opcoes = {}] of escolhidas) {
-      const { lista = true, cartoes = true, plataforma = false, pronto, profissional = false, navega = false, linha: seletor = ".pat-ab-row, .pat-table__row" } = opcoes;
+      const { lista = true, cartoes = true, plataforma = false, pronto, profissional = false, navega = false, fechar, linha: seletor = ".pat-ab-row, .pat-table__row" } = opcoes;
       const contexto = await browser.newContext({ viewport: { width: JANELAS[0][0], height: JANELAS[0][1] } });
       const page = await contexto.newPage();
       const erros = [];
@@ -333,11 +367,13 @@ async function main(filtros) {
           await campo.locator("option").nth(1).waitFor({ state: "attached", timeout: 20000 });
           await campo.selectOption({ index: 1 });
         }
+        // Tela que abre numa janela de escolha (Remunerações): fecha a janela para medir a tela.
+        if (fechar) await page.getByRole("button", { name: fechar }).click();
         const linhas = page.locator(seletor);
         await (lista ? linhas.first() : page.locator(pronto ?? "h1, .pat-page-header, .pat-kpi").first()).waitFor({ timeout: 20000 });
         if (cartoes) await page.locator(".pat-kpi").first().waitFor({ timeout: 8000 }).catch(() => falha("todas", "sem linha de cartões"));
         await page.waitForTimeout(400);
-        if (new URL(page.url()).pathname !== rota) falha("todas", `a tela desviou para ${new URL(page.url()).pathname}`);
+        if (new URL(page.url()).pathname !== new URL(rota, base).pathname) falha("todas", `a tela desviou para ${new URL(page.url()).pathname}`);
         if (lista && navega) {
           const abriu = () => page.waitForURL((u) => u.pathname !== rota, { timeout: 5000 }).then(() => true, () => false);
           await linhas.first().click();
@@ -367,7 +403,7 @@ async function main(filtros) {
           await page.waitForTimeout(300);
           if (!(await aberto())) falha("1440x900", "o detalhe não abre por teclado (Enter)");
         }
-        for (const janela of JANELAS) {
+        for (const janela of process.env.CAPTURAS ? [...JANELAS, [1366, 768]] : JANELAS) {
           await page.setViewportSize({ width: janela[0], height: janela[1] });
           await page.waitForTimeout(250);
           for (const motivo of await page.evaluate(medirGeometria, janela[0] >= 1280)) falha(nomeJanela(janela), motivo);
@@ -376,7 +412,7 @@ async function main(filtros) {
         }
       } catch (e) {
         const texto = await page.locator("body").innerText().catch(() => "");
-        falha("todas", `não deu para medir: ${String(e.message).split("\n")[0].slice(0, 160)} | tela: ${texto.replace(/\s+/g, " ").slice(-200)}`);
+        falha("todas", `não deu para medir: ${String(e.message).split("\n")[0].slice(0, 160)} ${String(e.message).split("\n").slice(1, 14).join(" | ")} | tela: ${texto.replace(/\s+/g, " ").slice(-200)}`);
       }
       for (const erro of erros) falha("todas", `erro na página: ${erro.slice(0, 200)}`);
       await contexto.close();

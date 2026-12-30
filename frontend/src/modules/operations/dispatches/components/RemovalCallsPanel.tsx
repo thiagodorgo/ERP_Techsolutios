@@ -7,6 +7,7 @@ import { StaleDataBanner, StatePanel, StatePanelAction } from "../../../../compo
 import { Button, Card, Select, Skeleton } from "../../../../components/ui";
 import { adaptFieldOperators } from "../../../dispatch/field-operators.adapter";
 import { formatDateTime } from "../../../patios/processes/processes.adapter";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 import type { RemovalItem, RequestsApiContext } from "../../../patios/requests/requests.types";
 import { operatorUserIdOf } from "../../map/allocation";
 import { isRingAvailable } from "../../map/map/mapMarkers";
@@ -50,6 +51,9 @@ export function RemovalCallsPanel(props: RemovalCallsPanelProps) {
   const { items, total, status, stale, lastUpdatedAt, onRetry, offset, pageSize, changePage } = props;
   const [expanded, setExpanded] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Tela estreita: veículo e local saem da linha (o detalhe traz tudo) em vez de cortar a data e a placa.
+  const narrow = useNarrowScreen();
+  const columns = narrow ? COLUMNS.filter((column) => column.key !== "vehicle" && column.key !== "place").map((column) => ({ ...column, width: "25%" })) : COLUMNS;
 
   function goToPage(nextOffset: number) {
     setExpanded(null);
@@ -75,33 +79,29 @@ export function RemovalCallsPanel(props: RemovalCallsPanelProps) {
           <p style={{ margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>Todos os chamados aceitos já têm guincho.</p>
         ) : null}
         {status === "ready" && items.length > 0 ? (
-          <div style={{ overflowX: "auto" }}>
-            <div style={{ minWidth: 640 }}>
-              <DenseTable
-                rows={items}
-                keyForRow={(item) => item.id}
-                columns={COLUMNS}
-                sort={null}
-                onSort={() => undefined}
-                onRowClick={(item) => {
-                  setNotice(null);
-                  setExpanded((open) => (open === item.id ? null : item.id));
+          <DenseTable
+            rows={items}
+            keyForRow={(item) => item.id}
+            columns={columns}
+            sort={null}
+            onSort={() => undefined}
+            onRowClick={(item) => {
+              setNotice(null);
+              setExpanded((open) => (open === item.id ? null : item.id));
+            }}
+            expandedKey={expanded}
+            renderDetail={(item) => (
+              <CallDetail
+                key={item.id}
+                item={item}
+                {...props}
+                onAssigned={(name) => {
+                  setExpanded(null);
+                  setNotice(`Guincho designado: ${name}. O órgão já acompanha pelo portal.`);
                 }}
-                expandedKey={expanded}
-                renderDetail={(item) => (
-                  <CallDetail
-                    key={item.id}
-                    item={item}
-                    {...props}
-                    onAssigned={(name) => {
-                      setExpanded(null);
-                      setNotice(`Guincho designado: ${name}. O órgão já acompanha pelo portal.`);
-                    }}
-                  />
-                )}
               />
-            </div>
-          </div>
+            )}
+          />
         ) : null}
         {status === "ready" && total > pageSize ? (
           <nav className="dense-pagination" aria-label="Paginação dos chamados">

@@ -44,6 +44,7 @@ const credential = (id: string, agentName: string, extra: Json = {}): Json => ({
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const refusal = (status: number, reason: string) => () => reply(status, { error: { code: "X", reason, message: "texto do servidor" } });
 
+let pendingList: Promise<Response> | undefined;
 let credentials: Json[] = [];
 let answers: (() => Response)[] = [];
 let posts: { path: string; body: unknown }[] = [];
@@ -55,7 +56,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     return answers.shift()!();
   }
   reads.push(path);
-  if (path === "/authority-credentials") return reply(200, { data: credentials });
+  if (path === "/authority-credentials") return pendingList ?? reply(200, { data: credentials });
   if (path === "/yards") return reply(200, { items: [{ id: YARD, name: "Pátio Norte", address: "Rua Sintética", active: true }], pagination: { limit: 100, offset: 0, total: 1 } });
   return reply(200, { data: [] });
 }) as typeof fetch;
@@ -234,4 +235,98 @@ test("foto: gestor liga e desliga e sem gestão o interruptor não aparece", asy
   assert.equal(find((el) => el.localName === "input" && el.getAttribute("role") === "switch"), undefined);
   assert.ok(!reads.includes("/authority-credentials"));
   await denied();
+});
+
+test("A-15 / M-02B-02 / M-02B-A15 situação ACTIVE/SUSPENDED/REVOKED na lista, filtros de KPI e bloqueio sem gestão", async () => {
+  credentials = [
+    credential("a-1", "Agente Ativo", { status: "ACTIVE" }),
+    credential("s-1", "Agente Suspenso", { status: "SUSPENDED" }),
+    credential("r-1", "Agente Revogado", { status: "REVOKED" }),
+  ];
+  const unmount = await mount();
+  try {
+    const rowOf = (agent: string) => one((el) => el.localName === "tr" && typeof propsOf(el).onClick === "function" && text(el).includes(agent), `linha de ${agent}`);
+    assert.match(text(rowOf("Agente Ativo")), /Ativa/);
+    assert.doesNotMatch(text(rowOf("Agente Ativo")), /Suspensa|Revogada/);
+    assert.match(text(rowOf("Agente Suspenso")), /Suspensa/);
+    assert.doesNotMatch(text(rowOf("Agente Suspenso")), /Ativa|Revogada/);
+    assert.match(text(rowOf("Agente Revogado")), /Revogada/);
+
+    await openRow("Agente Ativo");
+    button("Suspender");
+    button("Revogar");
+    silent("Reativar");
+    await openRow("Agente Suspenso");
+    button("Reativar");
+    button("Revogar");
+    silent("Suspender");
+    await openRow("Agente Revogado");
+    says("Revogada definitivamente");
+    silent("Reativar");
+    assert.equal(find(isButton("Revogar")), undefined);
+
+    await click(card("Suspensas"));
+    says("1 registro(s)");
+    says("Agente Suspenso");
+    silent("Agente Ativo");
+    silent("Agente Revogado");
+
+    await click(card("Ativas"));
+    says("1 registro(s)");
+    says("Agente Ativo");
+    silent("Agente Suspenso");
+
+    await click(card("Revogadas"));
+    says("1 registro(s)");
+    says("Agente Revogado");
+    silent("Agente Ativo");
+  } finally {
+    await unmount();
+  }
+
+  const denied = await mount(["yard:read"]);
+  try {
+    says("Acesso não permitido");
+    assert.equal(find(isButton("Nova credencial")), undefined, "sem authority_credentials:manage o botão Nova credencial some");
+    assert.equal(reads.includes("/authority-credentials"), false, "sem permissão não consulta credenciais");
+  } finally {
+    await denied();
+  }
+});
+
+test("T-02B-01 carregamento, erro, nova tentativa, lista vazia e paginação", async () => {
+  let resolveList!: (response: Response) => void;
+  pendingList = new Promise<Response>((resolve) => { resolveList = resolve; });
+  credentials = [];
+  const close = await mount();
+  try {
+    says("Carregando");
+    await act(async () => {
+      resolveList(reply(503, { error: { code: "UNAVAILABLE", message: "Indisponível" } }));
+      await pendingList;
+    });
+    await settle();
+    says("Não foi possível carregar as credenciais");
+    silent("Nenhuma credencial cadastrada");
+    pendingList = undefined;
+    await click(button("Tentar novamente"));
+    says("Nenhuma credencial cadastrada");
+    assert.equal(reads.filter((path) => path === "/authority-credentials").length, 2);
+  } finally {
+    pendingList = undefined;
+    await close();
+  }
+
+  credentials = Array.from({ length: 151 }, (_, index) => credential(String(index), "Pessoa " + String(index).padStart(3, "0")));
+  const closeList = await mount();
+  try {
+    says("Pessoa 000");
+    silent("Pessoa 150");
+    await click(one((el) => el.getAttribute("aria-label") === "Próxima página", "avançar"));
+    silent("Pessoa 000");
+    await click(one((el) => el.getAttribute("aria-label") === "Página anterior", "voltar"));
+    says("Pessoa 000");
+  } finally {
+    await closeList();
+  }
 });

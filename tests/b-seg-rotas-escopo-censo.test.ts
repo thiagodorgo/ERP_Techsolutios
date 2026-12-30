@@ -210,6 +210,20 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "GET /api/v1/payouts", // B-LEG-M05-10
     "GET /api/v1/payouts/:payoutId", // B-LEG-M05-10
     "GET /api/v1/payouts/summary", // B-LEG-M05-10
+    // B-LEG-M05-03 (F3): conferência do pagamento (tests/leg-m05-03-reconcile-db.test.ts).
+    "GET /api/v1/payouts/reconciliation/:intentId",
+    // B-LEG-M05-04a: repasse do sistema antigo (tests/b-leg-m05-04-payout-history-db.test.ts, T-16).
+    "GET /api/v1/legacy-archive/payouts",
+    "GET /api/v1/legacy-archive/payouts/:groupId",
+    // Trem AB: perfil fiscal confere o pátio do caminho e o lote confere o alcance de cada processo.
+    "GET /api/v1/payouts/yards/:yardId/tax-profile",
+    "POST /api/v1/payouts/yards/:yardId/tax-profile",
+    "POST /api/v1/impound-processes/legacy-billed-periods/batch",
+    // Leituras da Frota, margem e justificativa passam pelo recorte de pátio da fonte.
+    "GET /api/v1/fuel-logs/fleet-consumption",
+    "GET /api/v1/me/vehicle-margins",
+    "GET /api/v1/work-orders/:workOrderId/fleet-cost",
+    "POST /api/v1/mobile/checklist-runs/:runId/collection-justification",
     "GET /api/v1/payouts/yards/:yardId/rules/history", // B-LEG-M05-10
     "GET /api/v1/reports/monthly-authority-information", // B-LEG-M13-05: prestação mensal
     "GET /api/v1/reports/monthly-authority-information/export",

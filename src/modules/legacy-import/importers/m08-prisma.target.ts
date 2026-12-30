@@ -248,7 +248,10 @@ type PrismaM08PeopleTarget = Omit<M08ProjectionTarget, "runTable"> & {
 /** Alvo completo consumido por applyLegacyM08People; mantém o alvo atômico estreito acima para os drills G1-G3. */
 export async function createPrismaM08PeopleTarget(
   client: PrismaClient,
-  { actor, importBatchId, accessScopeReader, lease }: FactoryContext & { readonly lease?: LegacyImportLeaseIdentity },
+  { actor, importBatchId, accessScopeReader, lease, guardLoad }: FactoryContext & {
+    readonly lease?: LegacyImportLeaseIdentity;
+    readonly guardLoad?: import("../legacy-import-prisma.repository.js").GuardLegacyLoad;
+  },
 ): Promise<PrismaM08PeopleTarget> {
   if (lease && lease.batchId !== importBatchId) throw new Error("legacy_m08_batch_lease_mismatch");
   const accessScope = await resolveActorAccessScope(accessScopeReader, actor);
@@ -285,6 +288,7 @@ export async function createPrismaM08PeopleTarget(
       assertScopedResource(accessScope, context);
       return withTenantRls(client, actor.tenantId, async (tx) => {
         const tenantId = actor.tenantId;
+        await guardLoad?.(tx, tenantId, importBatchId);
         if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
         const resolveMap = async (sourceTable: string, sourceKey: string, targetModel: string): Promise<string | null> => {
           const row = await tx.legacyRecordMap.findFirst({

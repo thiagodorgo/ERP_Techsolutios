@@ -17,6 +17,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
+import '../support/mobile_access_test_support.dart';
+
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
@@ -77,6 +79,7 @@ Widget _wrapHome({List<WorkOrder> seed = const []}) {
   );
   return ProviderScope(
     overrides: [
+      towMobileScreenOverride,
       bootstrapSessionProvider.overrideWith((_) async => _sessionFull),
       workOrderLocalStoreProvider.overrideWithValue(
         InMemoryWorkOrderLocalStore(seed),
@@ -256,6 +259,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            towMobileScreenOverride,
             bootstrapSessionProvider.overrideWith((_) async => _sessionFull),
             workOrderLocalStoreProvider.overrideWithValue(
               InMemoryWorkOrderLocalStore(seed),

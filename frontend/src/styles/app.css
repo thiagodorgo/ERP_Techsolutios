@@ -191,6 +191,9 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   gap: var(--space-16);
 }
 
+/* A coluna da página cabe na janela: conteúdo largo (tabela) rola dentro do próprio cartão, não a página. */
+.page-stack { grid-template-columns: minmax(0, 1fr); }
+
 .text-action {
   border: 0;
   background: transparent;
@@ -421,8 +424,15 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
 }
 
 .ui-button--primary {
-  background: var(--color-core-primary);
-  color: var(--text-inverse);
+  /* A mesma cor do botão principal da página (.pat-btn--primary), também em janelas e formulários. */
+  background: var(--tela-acao);
+  border-color: var(--tela-acao);
+  color: var(--tela-sobre-cor);
+}
+
+.ui-button--primary:hover:not(:disabled) {
+  background: var(--tela-acao-forte);
+  border-color: var(--tela-acao-forte);
 }
 
 .ui-button--secondary {
@@ -1847,8 +1857,7 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   .opmap-os__new,
   .opmap-cnt--new,
   .opmap-savenote,
-  .opmap-toast,
-  .opmap-gos--pulse {
+  .opmap-toast {
     animation: none;
     transition: none;
   }
@@ -1909,146 +1918,7 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   background: rgb(14 116 144 / 34%);
 }
 
-/* ── J-MAPAS-10 PR-2 — ESPELHO Google do canvas pixel. Namespace .opmap-g*: as MEDIDAS e as
-   CORES saem das mesmas fontes únicas do MapLibre (cor inline vinda de getAvatarColor /
-   getTechnicianBorderColor / getWorkOrderPriorityColor) — nenhum hex de domínio solto aqui. ── */
-.opmap-gmap {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  min-height: clamp(760px, 82vh, 960px);
-  height: clamp(760px, 82vh, 960px);
-  border-radius: var(--radius-8);
-  overflow: hidden;
-  background: #dde7ee;
-}
-
-.opmap-gmap__canvas {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-/* Web component gmp-map ocupa todo o slot do palco (o exemplo oficial usa height:100%). */
-.opmap-gmap__canvas gmp-map {
-  display: block;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-}
-
-/* Overlay de carregamento — espelho verbatim do .operations-map-libre__overlay. */
-.opmap-gmap__overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-8);
-  color: #cbd5e1;
-  font-size: var(--text-sm);
-  background: rgb(var(--surface-glass-navy-rgb) / 82%);
-}
-
-.opmap-gmap__spinner {
-  width: 18px;
-  height: 18px;
-  border: 2px solid rgb(148 163 184 / 35%);
-  border-top-color: #38bdf8;
-  border-radius: 999px;
-  animation: operations-map-libre-spin 0.8s linear infinite;
-}
-
-/* Técnico (protótipo .mk-tech): avatar 32px, borda 3px na cor do grupo de status (âmbar quando a
-   posição é antiga), iniciais 11px/700. O AdvancedMarkerElement ancora o conteúdo pelo rodapé;
-   translateY(50%) recoloca o disco CENTRADO na coordenada (o MapLibre desenha centrado). */
-.opmap-gtech {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border: 3px solid #94a3b8;
-  border-radius: 50%;
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  box-shadow: 0 2px 6px rgb(15 23 42 / 35%);
-  transform: translateY(50%);
-  cursor: pointer;
-}
-
-/* Grupo "fora de serviço" esmaece (.st-off do protótipo / opacity .75 da camada MapLibre). */
-.opmap-gtech[data-off="true"] {
-  opacity: 0.75;
-}
-
-/* OS (protótipo .mk-os): LOSANGO 22px — quadrado rotate(45deg), raio 5, borda 2.5 branca. */
-.opmap-gos-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transform: translateY(50%);
-}
-
-.opmap-gos {
-  display: block;
-  width: 22px;
-  height: 22px;
-  border: 2.5px solid #fff;
-  border-radius: 5px;
-  transform: rotate(45deg);
-  box-shadow: 0 2px 6px rgb(15 23 42 / 35%);
-  cursor: pointer;
-}
-
-.opmap-gos--selected {
-  outline: 3px solid rgb(59 130 246 / 65%);
-  outline-offset: 2px;
-}
-
-/* Pulso de OS urgente/nova (M-5) — halo na cor da prioridade (--call-priority inline). A classe só
-   chega para ids já filtrados por reduced-motion no hook; a animação ainda respeita o @media. */
-.opmap-gos--pulse {
-  animation: operations-workorder-pulse 1400ms ease-out infinite;
-}
-
-/* Código da OS acima do losango a partir do zoom 12 — espelho do wo-label (minzoom 12). */
-.opmap-gcode {
-  position: absolute;
-  bottom: calc(100% + 4px);
-  left: 50%;
-  transform: translateX(-50%);
-  color: #1f2937;
-  font-size: 10px;
-  font-weight: 700;
-  white-space: nowrap;
-  text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 2px #fff;
-  pointer-events: none;
-}
-
-/* Conteúdo do popup dentro da InfoWindow do Google (a bolha/seta/botão de fechar são do Google —
-   divergência declarada); o miolo usa o MESMO vidro navy do popup MapLibre. */
-.opmap-gpopup {
-  background: rgb(13 21 38 / 88%);
-  color: #e2e8f0;
-  border-radius: 10px;
-  padding: 10px 12px;
-  font-size: 12px;
-  line-height: 1.5;
-  min-width: 190px;
-}
-
-@keyframes operations-workorder-pulse {
-  0% { box-shadow: 0 2px 6px rgb(15 23 42 / 35%), 0 0 0 0 var(--call-priority, #dc2626); }
-  70% { box-shadow: 0 2px 6px rgb(15 23 42 / 35%), 0 0 0 10px rgb(220 38 38 / 0%); }
-  100% { box-shadow: 0 2px 6px rgb(15 23 42 / 35%), 0 0 0 0 rgb(220 38 38 / 0%); }
-}
-
-/* Ω1 — Mapa Operacional real (MapLibre GL + OpenFreeMap). J-MAPAS-10: basemap CLARO
+/* Ω1 — Mapa Operacional real (MapLibre GL + Amazon Location). J-MAPAS-10: basemap CLARO
    "voyager-like" (D1) — o fundo de carregamento acompanha (#dde7ee, o mesmo do protótipo). */
 .operations-map-libre {
   position: relative;
@@ -3188,7 +3058,12 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
 
 /* ── KPI card de decisão (tile 30px + tag pill; valor 27px/800 tabular) ── */
 .pat-kpi {
-  display: block;
+  /* Coluna a partir do topo: o <button> centraliza o conteúdo na vertical quando a grade estica o cartão, e o
+     ícone e o número saíam da linha dos vizinhos. */
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
   width: 100%;
   background: var(--surface-panel);
   border: 1px solid var(--tela-fio);
@@ -6189,8 +6064,16 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 }
 
 /* Dentro do stage, qualquer canvas ocupa 100% (o clamp de altura da era J-MAPAS-6 morre aqui). */
-.opmap-stage__map .operations-map-libre,
-.opmap-stage__map .opmap-gmap {
+/* Esquema simples no palco: o texto não pode ficar atrás da pilha de painéis da direita. */
+@media (min-width: 900px) {
+  .opmap-stage__map .operations-map-canvas {
+    height: 100%;
+    overflow: auto;
+    padding-right: 372px;
+  }
+}
+
+.opmap-stage__map .operations-map-libre {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -6794,6 +6677,20 @@ button.opmap-os--atd {
   font-size: 11.5px;
   color: #94a3b8;
   white-space: nowrap;
+}
+
+/* Rota do servidor: o texto é longo e vai para a segunda linha, para o nome do técnico não sumir. */
+.opmap-trow__hit--rota {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.opmap-trow__hit--rota .opmap-trow__eta {
+  flex-basis: 100%;
+  margin-left: 0;
+  padding-left: 16px;
+  text-align: left;
+  white-space: normal;
 }
 
 .opmap-trow__eta b {
@@ -8086,6 +7983,14 @@ button.opmap-os--atd {
   .pat-kpi-row[data-kpi-duplicadas] { display: block; margin-bottom: 0; }
 }
 
+/* Base (abaixo de 924 px). Fica ANTES do bloco: mesma especificidade, o bloco vence de 924 px para cima. */
+.pat-kpi-row--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pat-kpi-row--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pat-kpi-row--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.pat-kpi-row--5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+/* 6 indicadores (Financeiro, opção A): valor a 18 px, 15,5 px até 1340 px, sem quebra e com reticências (B-SAN3-12b, E3/R-E3-3) */
+.pat-kpi-row--6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+
 /* B-PADRAO-TRAVA-a: linhas de indicadores de 924 px para cima. */
 @media (min-width: 924px) {
   .pat-kpi-row {
@@ -8109,17 +8014,14 @@ button.opmap-os--atd {
     .pat-kpi-row--5, .pat-kpi-row--6 { --pat-kpi-cols: 3; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
 }
-.pat-kpi-row--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.pat-kpi-row--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.pat-kpi-row--5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-/* 6 indicadores (Financeiro, opção A): valor a 18 px, 15,5 px até 1340 px, sem quebra e com reticências (B-SAN3-12b, E3/R-E3-3) */
-.pat-kpi-row--6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .pat-kpi-row--6 .pat-kpi__value { font-size: 18px; letter-spacing: -0.5px; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 7 indicadores (Processos, com a fila de recebimento): lado a lado no desktop; abaixo disso, 4 por linha. */
 .pat-kpi-row--7 { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .pat-kpi-row--7 .pat-kpi { min-width: 0; padding-inline: 12px; display: flex; flex-direction: column; justify-content: flex-start; }
 .pat-kpi-row--7 .pat-kpi__head { align-self: stretch; min-height: 30px; }
 @media (max-width: 1240px) { .pat-kpi-row--7 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+/* Janela estreita: quatro cartões em duas linhas de dois, sem cortar rótulo. */
+@media (max-width: 900px) { .pat-kpi-row--4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 1340px) { .pat-kpi-row--6 .pat-kpi__value { font-size: 15.5px; letter-spacing: -0.4px; } }
 
 /* B-LEG-M01-08b · complementos aprovados da tela de notificações. */
@@ -8170,6 +8072,11 @@ button.opmap-os--atd {
 .pat-ab-table thead th { padding: 8px 12px; background: var(--surface-panel-muted); border-bottom: 1px solid var(--tela-fio); font-size: 10.5px; font-weight: 800; letter-spacing: .07em; color: var(--tela-texto-3); text-align: left; white-space: nowrap; overflow: hidden; }
 /* Processos: em tela estreita a tabela rola na horizontal em vez de cortar todas as colunas. */
 .processos-table-scroll { overflow-x: auto; }
+.saidas-table-scroll { overflow-x: auto; contain: inline-size; }
+.saidas-table-scroll .pat-ab-table { min-width: 780px; }
+/* Três cartões de gráfico lado a lado; na janela estreita quebram em vez de vazar. */
+.graficos-tres { display: grid; grid-template-columns: 1.1fr 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+@media (max-width: 1100px) { .graficos-tres { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); } }
 @media (max-width: 1180px) { .processos-table-scroll { contain: inline-size; } .processos-table-scroll .pat-ab-table { min-width: 900px; } }
 /* Reboques: abaixo da largura das 6 colunas (placa e selo de autorização inteiros) a tabela rola na horizontal em vez de cortar. */
 .reboques-table-scroll { overflow-x: auto; }
@@ -9444,6 +9351,12 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .pat-ab-detail-grid.dossie-ficha__perfil {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+/* Entre 761 e 1100 px, com a barra lateral aberta, a coluna de 300 px esmaga as seções: uma coluna só. */
+@media (max-width: 1100px) {
+  .dossie-ficha .dossie-ficha__mesa {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 @media (max-width: 760px) {
   .dossie-ficha .dossie-ficha__mesa,
   .dossie-ficha .pat-ab-detail-grid {
@@ -9611,7 +9524,8 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 
 /* B-LEG-M11-08b — Acervo do sistema velho (referência `acervo-legado-3opcoes.reference.html`): as 3 aparências, o detalhe do
    usuário e do perfil antigos e a mesa da C. Só tokens; o resto vem das classes `.pat-*` e `.aparos-*` que já existem. */
-.acervo { display: flex; flex-direction: column; gap: var(--space-12); color: var(--text-primary); }
+.acervo { display: flex; flex-direction: column; gap: var(--space-12); color: var(--text-primary); min-width: 0; }
+.acervo > * { min-width: 0; }
 .acervo-aviso { background: var(--surface-panel-muted); border: 1px solid var(--border-subtle); color: var(--text-secondary); }
 .acervo-aviso b { color: var(--text-strong); }
 .acervo-recortes { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); flex-wrap: wrap; }
@@ -9631,15 +9545,8 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .acervo-blocos { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .acervo-bloco { flex-direction: row; align-items: center; gap: var(--space-10); }
 .acervo-bloco__t { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
-.acervo-mesa { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: var(--space-12); align-items: start; }
-.acervo-lado { display: flex; flex-direction: column; gap: var(--space-12); }
 .acervo-seguranca__l { display: flex; align-items: center; gap: var(--space-8); margin: var(--space-6) 0 0; font-size: var(--text-sm); color: var(--text-secondary); }
 .acervo-seguranca__l svg { color: var(--color-status-success); flex-shrink: 0; }
-.acervo-perfil-btn { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: var(--space-8); width: 100%; padding: var(--space-6) var(--space-8); border: 1px solid transparent; border-radius: var(--radius-6); background: none; font: inherit; font-size: var(--text-sm); text-align: left; color: var(--text-secondary); cursor: pointer; }
-.acervo-perfil-btn:hover { background: var(--surface-panel-muted); border-color: var(--border-subtle); }
-.acervo-perfil-btn[aria-pressed="true"] { border-color: var(--color-core-primary); }
-.acervo-perfil-btn:focus-visible { outline: 2px solid var(--color-core-primary); outline-offset: 1px; }
-.acervo-perfil-btn__nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acervo-ver-perfis { display: inline-flex; align-items: center; gap: var(--space-4); margin-top: var(--space-6); }
 .acervo-filtros { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-12); }
 .acervo-filtros__check { display: inline-flex; align-items: center; gap: var(--space-6); font-size: var(--text-sm); color: var(--text-secondary); }
@@ -9665,11 +9572,10 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .acervo-cap--n { color: var(--text-muted); }
 .acervo-caps-nota { display: flex; align-items: flex-start; gap: var(--space-6); margin-top: var(--space-10); font-size: var(--text-xs); color: var(--text-secondary); }
 @media (max-width: 1100px) {
-  .acervo-mesa { grid-template-columns: minmax(0, 1fr); }
   .acervo-blocos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .acervo-caps { grid-template-columns: minmax(0, 1fr); }
 }
-.acervo-mesa .aparos-grupo-row th { padding: 9px 14px 7px; text-align: left; background: var(--surface-panel-muted); border-bottom: 1px solid var(--border-subtle); font-size: var(--text-xs); font-weight: 800; color: var(--text-strong); white-space: nowrap; }
+.acervo--b .aparos-grupo-row th { padding: 9px 14px 7px; text-align: left; background: var(--surface-panel-muted); border-bottom: 1px solid var(--border-subtle); font-size: var(--text-xs); font-weight: 800; color: var(--text-strong); white-space: nowrap; }
 /* fim B-LEG-M11-08b */
 /* B-LEG-M08-06b — documentos de saída no dossiê (só tokens) */
 .exit-documents-hint { margin: 0; color: var(--text-muted); font-size: var(--text-sm); }
@@ -9748,9 +9654,6 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 @media (max-width: 1100px) { .leiloes-bi { grid-template-columns: 1fr; } }
 
 /* Agenda (aparência C) */
-.leiloes-agenda { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--space-16); align-items: start; }
-.leiloes-agenda__side { display: grid; gap: var(--space-12); }
-@media (max-width: 1100px) { .leiloes-agenda { grid-template-columns: 1fr; } }
 .leiloes-side-card { padding: var(--space-16); border: 1px solid var(--border-subtle); border-radius: var(--radius-8); background: var(--surface-panel); }
 .leiloes-side-card__tit { display: flex; align-items: center; gap: var(--space-6); margin: 0 0 var(--space-8); font-size: var(--text-xs); font-weight: 800; letter-spacing: .02em; text-transform: uppercase; color: var(--text-secondary); }
 .leiloes-side-card__nome { margin: 0; font-size: var(--text-sm); font-weight: 800; color: var(--text-primary); }
@@ -10177,6 +10080,10 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .fiscal-dias .ui-column-bars__label { min-height: 2lh; flex-shrink: 0; }
 .fiscal-kpis .pat-kpi__head { gap: 4px 8px; flex-wrap: wrap; }
 .fiscal-kpis .pat-kpi__tag { max-width: 100%; white-space: normal; }
+/* De 901 a 1180 px o selo desce para baixo do ícone: todos os cartões da linha reservam a mesma altura. */
+@media (min-width: 901px) and (max-width: 1180px) {
+  .fiscal-kpis:has(.pat-kpi__tag) .pat-kpi__head { min-height: 68px; align-content: flex-start; }
+}
 .sem-patio__search { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
 .sem-patio .sem-patio__search .ui-field { flex: 1 1 260px; margin-bottom: 0; }
 .sem-patio .sem-patio__search .ui-input { width: 100%; min-height: 44px; }
@@ -10216,7 +10123,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .ui-modal--lg > .ui-modal__body:has(> .leiloes-incluir) { display: flex; min-height: 0; }
 .leiloes-incluir { display: flex; flex-direction: column; gap: var(--space-8); flex: 1; min-width: 0; min-height: 0; }
 .leiloes-incluir__cartoes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-8); }
-.leiloes-incluir__cartoes .pat-kpi { display: flex; align-items: center; gap: var(--space-12); padding: var(--space-8) var(--space-12); text-align: left; }
+.leiloes-incluir__cartoes .pat-kpi { display: flex; flex-direction: row; align-items: center; gap: var(--space-12); padding: var(--space-8) var(--space-12); text-align: left; }
 .leiloes-incluir__cartoes .pat-kpi[aria-pressed="true"] { border-color: var(--color-status-info); box-shadow: 0 0 0 1px var(--color-status-info); }
 .leiloes-incluir__cartoes .pat-kpi__value { margin: 0; }
 .leiloes-incluir__barra { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-8); }
@@ -10726,3 +10633,39 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   .ckl-run-detail__photos { grid-column: 1 / -1; }
   .ckl-run-detail__narrow { display: block; }
 }
+
+/* Comparação saída × entrada: mora dentro da ficha e da janela; a grade dos indicadores é a canônica "auto". */
+/* Em tela estreita indicadores e lista rolam na horizontal em vez de cortar. */
+.comparacao-saida__indicadores, .comparacao-saida__tabela { overflow-x: auto; contain: inline-size; }
+.comparacao-saida__tabela .pat-ab-table { min-width: 340px; }
+@media (max-width: 760px) { .comparacao-saida .pat-kpi__value { font-size: 20px; letter-spacing: -0.4px; } }
+
+/* Partes do repasse antigo: cabem inteiras em 1366; em tela menor viram pares campo e valor. */
+.rep-ant-partes { width: 100%; font-size: 12px; }
+.rep-ant-partes th, .rep-ant-partes td { padding: 6px 5px; white-space: nowrap; }
+.rep-ant-partes th { font-size: 10.5px; letter-spacing: 0; }
+@media (max-width: 1200px) {
+  .rep-ant-partes, .rep-ant-partes tbody { display: block; }
+  .rep-ant-partes thead { display: none; }
+  .rep-ant-partes tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 2px 10px; padding: 8px 0; border-bottom: 1px solid var(--border-subtle); }
+  .rep-ant-partes td { display: flex; flex-direction: column; border: 0; padding: 2px 0; white-space: normal; }
+  .rep-ant-partes td::before { content: attr(data-label); font-size: 10.5px; font-weight: 700; color: var(--text-secondary); }
+}
+/* A lista do repasse antigo não herda a largura mínima da lista de repasses de hoje. */
+[data-screen="payouts"] [data-repasse-antigo] .process-report-table > .pat-ab-table { min-width: 0; }
+@media (max-width: 1100px) {
+  /* Sem isto a coluna "Cobrança antiga" (sem largura própria) some. */
+  [data-repasse-antigo] .pat-ab-table col:not(:last-child) { width: auto !important; }
+}
+
+/* Formulário em paisagem dentro da janela (B-PROVEDORES-POR-PATIO F5 e B-LEG-M02-13b): três colunas e ações à direita. */
+.pat-form-colunas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.pat-form-colunas__dupla { grid-column: span 2; min-width: 0; }
+.pat-form-marcas { border: 0; padding: 0; margin: 0 0 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; }
+.pat-form-acoes { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.pat-form-grupo { display: flex; gap: 4px; }
+.pat-form-intro { margin: 0 0 12px; font-size: 13px; color: var(--text-primary); }
+.pat-form-nota { margin: 8px 0 6px; font-size: 12.5px; color: var(--text-secondary); }
+@media (max-width: 720px) { .pat-form-colunas { grid-template-columns: minmax(0, 1fr); } .pat-form-colunas__dupla { grid-column: auto; } }
+/* detalhe que reflui em janela estreita, sem partir data e texto letra a letra */
+.pat-ab-detail-grid.pat-detalhe-fluido { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }

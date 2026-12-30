@@ -629,7 +629,7 @@ test("T-F3-03 trocar: se outra pessoa trocou antes, a janela mostra a nova e ped
 const LEGACY = "88888888-8888-4888-8888-888888888888";
 const SHEET = "99999999-9999-4999-8999-999999999999";
 const ITEM = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const legacyRule = { id: LEGACY, yardId: YARD, scope: "YARD", recipientId: R1, percentage: "7.250000", status: "DRAFT", version: 0, effectiveFrom: null };
+const legacyRule = { id: LEGACY, yardId: YARD, scope: "YARD", recipientId: R1, percentage: "7.250000", status: "DRAFT", version: 0, effectiveFrom: null, pendingReason: "awaiting_confirmation", confirmable: true };
 const legacyCard = (root: MiniDomElement) => card(root, "Regras antigas a confirmar");
 async function openLegacy(root: MiniDomElement, index = 0) {
   await click(legacyCard(root));
@@ -892,5 +892,23 @@ test("troca de pátio com a leitura no ar: a resposta atrasada do pátio anterio
     globalThis.fetch = respond;
     await act(async () => root.unmount());
     dom.doc.body.removeChild(container);
+  }
+});
+
+test("T-F3-08 (A-20): confirmable = false esconde o botão, mostra o motivo e não há POST", async () => {
+  for (const [name, item, message] of [
+    ["regra em vigor", { ...legacyRule, pendingReason: "active_rule_exists", confirmable: false }, /Pendência.*Já há regra em vigor.*não pode mais ser confirmada/s],
+    ["servidor não deixa", { ...legacyRule, confirmable: false }, /não permite confirmar esta regra agora/],
+    ["resposta sem a permissão", { ...legacyRule, confirmable: undefined }, /não permite confirmar esta regra agora/],
+  ] as const) {
+    calls = [];
+    legacy = [item];
+    rule = null;
+    const view = await mount();
+    await openLegacy(view.container);
+    assert.match(text(view.container), message, name);
+    assert.equal(button(view.container, "Confirmar a regra"), undefined, name);
+    assert.equal(writes().length, 0, name);
+    await view.close();
   }
 });

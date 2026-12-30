@@ -501,11 +501,125 @@ class ChecklistRepository extends ChangeNotifier {
         type: 'checklist.yard_run_create',
         payload: {
           'process_id': processId,
-          'phase': 'entry',
+          'phase': _yardRunPhase(run),
           'local_run_id': run.localId,
         },
       ),
     );
+  }
+
+  // ── B-LEG-M02-04b — camada de dados da vistoria de SAÍDA ─────────────────
+  //
+  // A saída reusa a fila offline e o envio idempotente (`client_action_id`)
+  // da entrada; o que muda é a fase (`exit` → `custody_exit`), a assinatura/
+  // ciência de quem retira e a comparação lida do servidor.
+
+  /// Fase de sync de uma run de pátio, declarada pelo próprio kind.
+  String _yardRunPhase(MobileChecklistRun run) =>
+      run.kind == MobileChecklistRunKind.yardExit ? 'exit' : 'entry';
+
+  bool _isYardRunKind(MobileChecklistRunKind kind) =>
+      kind == MobileChecklistRunKind.yardEntry ||
+      kind == MobileChecklistRunKind.yardExit;
+
+  /// Caches o formulário de SAÍDA selecionado pelo servidor (`?phase=exit`),
+  /// mesmo contrato da entrada. Sem ação de criação até o campo iniciar.
+  Future<MobileChecklistRun> cacheYardExitAvailability(String processId) async {
+    final api = _remoteApi;
+    if (api is! YardChecklistRemoteApi) throw const ApiNetworkError();
+    final availability = await (api as YardChecklistRemoteApi)
+        .fetchYardExitAvailability(processId);
+    if (availability.processId != processId ||
+        availability.template.status != 'active') {
+      throw const ApiConflictError();
+    }
+    final tenantId = _session.activeTenant.tenantId;
+    await _localStore.saveTemplate(
+      MobileChecklistTemplate(
+        id: availability.template.id,
+        tenantId: tenantId,
+        title: availability.template.title,
+        description: availability.template.description,
+        isRequired: availability.template.isRequired,
+        schemaVersion: availability.template.schemaVersion,
+        status: availability.template.status,
+      ),
+    );
+    await _localStore.saveSchema(availability.schema);
+    final existing = _pickCurrentYardRun(
+      (await getRunsForWorkOrder(
+        processId,
+      )).where((r) => r.kind == MobileChecklistRunKind.yardExit).toList(),
+    );
+    if (existing != null) return existing;
+    final run = _buildLocalRun(
+      checklistId: availability.template.id,
+      workOrderId: processId,
+      schemaVersion: availability.schema.version,
+      kind: MobileChecklistRunKind.yardExit,
+    );
+    await _localStore.saveRun(run);
+    notifyListeners();
+    return run;
+  }
+
+  /// Inicia a vistoria de SAÍDA já em cache, inclusive sem rede.
+  Future<MobileChecklistRun> startYardExitRun(String processId) async {
+    final run = _pickCurrentYardRun(
+      (await getRunsForWorkOrder(processId))
+          .where(
+            (r) =>
+                r.kind == MobileChecklistRunKind.yardExit &&
+                r.status == MobileChecklistRunStatus.inProgress,
+          )
+          .toList(),
+    );
+    if (run == null) throw const ApiNetworkError();
+    await _ensureYardCreateAction(run, processId);
+    notifyListeners();
+    return run;
+  }
+
+  /// Prepara a vistoria de SAÍDA ANTES de navegar (espelho da entrada):
+  /// pré-carga do modelo publicado, retomada da run local `yardExit` e
+  /// criação `checklist.yard_run_create` (phase=exit) persistida na fila.
+  /// Offline no clique usa só o que já está gravado; sem cache válido, LANÇA
+  /// e não cria run vazia (nada some sem internet — A-08).
+  Future<MobileChecklistRun> prepareYardExitRun(String processId) async {
+    await load();
+    final existing = _pickCurrentYardRun(
+      (await getRunsForWorkOrder(
+        processId,
+      )).where((r) => r.kind == MobileChecklistRunKind.yardExit).toList(),
+    );
+    if (existing != null &&
+        existing.status == MobileChecklistRunStatus.completed) {
+      // Portão de localização fechado: não envia; o trabalho local fica.
+      if (!_locationBlocksSending && !_hasServerRunId(existing)) {
+        await _ensureYardCreateAction(existing, processId);
+        notifyListeners();
+      }
+      return existing;
+    }
+    MobileChecklistRun run;
+    try {
+      run = await cacheYardExitAvailability(processId);
+    } on ApiError {
+      if (existing == null) rethrow;
+      final schema = await _localStore.loadSchema(existing.checklistId);
+      if (schema == null) rethrow;
+      run = existing;
+    }
+    await _ensureYardCreateAction(run, processId);
+    notifyListeners();
+    return run;
+  }
+
+  /// Comparação ENTRADA × SAÍDA lida do servidor (fonte única — E2).
+  Future<YardExitComparison> fetchYardExitComparison(String processId) async {
+    final api = _remoteApi;
+    if (api is! YardChecklistRemoteApi) throw const ApiNetworkError();
+    return (api as YardChecklistRemoteApi).fetchYardExitComparison(processId);
   }
 
   // ── B-LEG-M02-10c — correção da vistoria de pátio (Q6=A) ─────────────────
@@ -1053,16 +1167,21 @@ class ChecklistRepository extends ChangeNotifier {
         if (run == null ||
             run.tenantId != tenantId ||
             run.executedByUserId != action.userId ||
-            run.kind != MobileChecklistRunKind.yardEntry ||
+            !_isYardRunKind(run.kind) ||
             run.workOrderId != processId) {
           continue;
         }
         try {
-          final outcome = await (api as YardCorrectionRemoteApi)
-              .createOrAdoptYardRun(
-                processId: processId,
-                clientActionId: action.clientActionId,
-              );
+          final yardApi = api as YardCorrectionRemoteApi;
+          final outcome = run.kind == MobileChecklistRunKind.yardExit
+              ? await yardApi.createOrAdoptYardExitRun(
+                  processId: processId,
+                  clientActionId: action.clientActionId,
+                )
+              : await yardApi.createOrAdoptYardRun(
+                  processId: processId,
+                  clientActionId: action.clientActionId,
+                );
           await _localStore.saveRun(
             run.copyWith(serverId: outcome.serverRunId),
           );
@@ -1115,15 +1234,21 @@ class ChecklistRepository extends ChangeNotifier {
         if (run == null ||
             run.tenantId != tenantId ||
             run.executedByUserId != action.userId ||
-            run.kind != MobileChecklistRunKind.yardEntry ||
+            !_isYardRunKind(run.kind) ||
             run.workOrderId != processId) {
           continue;
         }
         try {
-          final serverId = await (api as YardChecklistRemoteApi).createYardRun(
-            processId: processId,
-            clientActionId: action.clientActionId,
-          );
+          final yardApi = api as YardChecklistRemoteApi;
+          final serverId = run.kind == MobileChecklistRunKind.yardExit
+              ? await yardApi.createYardExitRun(
+                  processId: processId,
+                  clientActionId: action.clientActionId,
+                )
+              : await yardApi.createYardRun(
+                  processId: processId,
+                  clientActionId: action.clientActionId,
+                );
           await _localStore.saveRun(run.copyWith(serverId: serverId));
           await _stampServerRunIdOnQueue(localRunId, serverId);
           await _syncQueue.update(
@@ -1164,7 +1289,7 @@ class ChecklistRepository extends ChangeNotifier {
           run.executedByUserId != userId) {
         continue;
       }
-      if (run.kind == MobileChecklistRunKind.yardEntry) continue;
+      if (_isYardRunKind(run.kind)) continue;
       final serverId = run.serverId?.trim();
       if (serverId != null && serverId.isNotEmpty) continue; // já baixada
 
@@ -1322,7 +1447,12 @@ class ChecklistRepository extends ChangeNotifier {
     String? serverId,
   }) {
     // Prefixo c_/e_ para rastrear a fase (coleta/entrega) no id local.
-    final prefix = kind == MobileChecklistRunKind.delivery ? 'e' : 'c';
+    // B-LEG-M02-04b — x_ marca a saída do pátio (kind yardExit).
+    final prefix = switch (kind) {
+      MobileChecklistRunKind.delivery => 'e',
+      MobileChecklistRunKind.yardExit => 'x',
+      _ => 'c',
+    };
     return MobileChecklistRun(
       localId: 'clrun-${prefix}_${_uuid.v4()}',
       serverId: serverId,
@@ -1723,6 +1853,96 @@ class ChecklistRepository extends ChangeNotifier {
     return trimmedRole.isEmpty
         ? 'Ciência registrada por $who.'
         : 'Ciência registrada por $who ($trimmedRole).';
+  }
+
+  /// B-LEG-M02-04b — ciência da SAÍDA do retirante da liberação ativa.
+  /// Carrega a identidade de quem retira (`recipientPartyId`/`recipientVersion`
+  /// que a tela mostrou) e, na recusa, o motivo + duas testemunhas distintas
+  /// (Q4=A). A recusa sem motivo é recusada AQUI, antes de enfileirar (o
+  /// servidor devolveria 422 `yard_exit_refusal_incomplete`, e a fila não pode
+  /// guardar um pedido que nasce inválido).
+  Future<MobileChecklistAcknowledgement> acknowledgeYardExit({
+    required String runId,
+    required String acknowledgedByName,
+    required String acknowledgedByRole,
+    required String? recipientPartyId,
+    required int? recipientVersion,
+    String? observation,
+    bool refused = false,
+    String? refusalReason,
+    List<String> witnesses = const [],
+  }) async {
+    _assertYardExitAcknowledgementValid(
+      refused: refused,
+      refusalReason: refusalReason,
+      witnesses: witnesses,
+    );
+
+    final ack = MobileChecklistAcknowledgement(
+      localId: 'clack-local-${_uuid.v4()}',
+      runId: runId,
+      acknowledgedByName: acknowledgedByName,
+      acknowledgedByRole: acknowledgedByRole,
+      acknowledgedAt: DateTime.now().toUtc(),
+      confirmed: !refused,
+      syncStatus: SyncStatus.pending,
+    );
+    await _localStore.saveAcknowledgement(ack);
+
+    final serverRunId = await _serverRunIdFor(runId);
+    final trimmedPartyId = recipientPartyId?.trim();
+    final action = _actionFactory.create(
+      tenantId: _session.activeTenant.tenantId,
+      type: ChecklistSyncActionTypes.acknowledgementCreate,
+      payload: {
+        'local_ack_id': ack.localId,
+        'local_run_id': runId,
+        if (serverRunId != null && serverRunId.isNotEmpty)
+          'server_run_id': serverRunId,
+        'message': _buildAcknowledgementMessage(
+          acknowledgedByName,
+          acknowledgedByRole,
+        ),
+        if (observation != null && observation.trim().isNotEmpty)
+          'observation': observation.trim(),
+        if (trimmedPartyId != null && trimmedPartyId.isNotEmpty)
+          'recipient_party_id': trimmedPartyId,
+        'recipient_version': ?recipientVersion,
+        'refused': refused,
+        if (refused) 'refusal_reason': (refusalReason ?? '').trim(),
+        if (refused && witnesses.isNotEmpty) 'witnesses': witnesses,
+      },
+    );
+    await _syncQueue.enqueue(action);
+    notifyListeners();
+    return ack;
+  }
+
+  /// B-LEG-M02-04b — a recusa falha fechada sem motivo (não-vazio) e sem duas
+  /// testemunhas distintas (Q4=A, `decisoes-dono.md:480`).
+  void _assertYardExitAcknowledgementValid({
+    required bool refused,
+    required String? refusalReason,
+    required List<String> witnesses,
+  }) {
+    if (!refused) return;
+    final motivo = (refusalReason ?? '').trim();
+    if (motivo.isEmpty) {
+      throw ArgumentError.value(
+        refusalReason,
+        'refusalReason',
+        'A recusa de assinar exige um motivo.',
+      );
+    }
+    final distinct = witnesses
+        .map((w) => w.trim())
+        .where((w) => w.isNotEmpty)
+        .toSet();
+    if (distinct.length < 2) {
+      throw ArgumentError(
+        'A recusa de assinar exige duas testemunhas distintas.',
+      );
+    }
   }
 
   Future<MobileChecklistAcknowledgement?> getAcknowledgement(String runId) =>

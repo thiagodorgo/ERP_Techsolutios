@@ -106,12 +106,20 @@ function installFetch() {
     }
     if (pathname.endsWith("/nfse/pdf")) return pdf();
     if (pathname.endsWith("/nfse/eligibility")) return json(200, { data: { status: "ready", canManageSelectedYard: false } });
-    if (pathname === "/impound-processes") return json(200, { data: { items: [{ id: "proc-1", status: "RELEASED", vehiclePlate: "ZZZ9Z99" }], pagination: { total: 1, limit: 25, offset: 0 } } });
+    if (pathname === "/impound-processes") return json(200, { data: { items: [listRow], pagination: { total: 1, limit: 25, offset: 0 } } });
     return json(200, { data: { items: [] } });
   }) as typeof fetch;
 }
 
+// Liberado: a própria linha traz o estado e as contagens das notas.
+const RELEASED_ROW = { id: "proc-1", status: "RELEASED", vehiclePlate: "ZZZ9Z99", nfse: { worst: "confirmed", withNote: 1, confirmed: 1, withNoteAmount: "987.00", lines: [] } };
+// Fora de liberado a linha não traz o resumo: quem fala é o indicador de nota do processo.
+const IN_YARD_ROW = { id: "proc-1", status: "IN_CUSTODY", vehiclePlate: "ZZZ9Z99" };
+let listRow: object = RELEASED_ROW;
+const rowNote = (root: MiniDomNode) => elements(root, (el) => el.hasAttribute("data-nota-da-linha")).map((el) => text(el));
+
 function reset(initial: ServerDoc[]) {
+  listRow = RELEASED_ROW;
   docs = initial;
   pdf = pdfOk;
   listFails = false;
@@ -119,11 +127,11 @@ function reset(initial: ServerDoc[]) {
   for (const list of [tabs, blobs, downloads, calls]) list.length = 0;
 }
 
-async function mount(child: React.ReactElement, permissions: readonly string[]) {
+async function mount(child: React.ReactElement, permissions: readonly string[], columns: readonly string[] = ["status", "fiscal"]) {
   dom.storage.clear();
   setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: TENANT_ID }, user: { ...mockSession.user, roles: ["Financeiro" as never], permissions: [...permissions] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Financeiro", permissions, enabledModules: ["dashboard", "finance", "patios"], scope: "tenant" }));
-  writeScreenColumns(columnPrefsStorageKey(TENANT_ID, mockSession.user.id), PROCESS_LIST_SCREEN_KEY, ["status", "fiscal"]);
+  writeScreenColumns(columnPrefsStorageKey(TENANT_ID, mockSession.user.id), PROCESS_LIST_SCREEN_KEY, [...columns]);
   installFetch();
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
@@ -284,6 +292,7 @@ test("T-14: sair da tela com o pedido no ar descarta o arquivo; clicar duas veze
 
 test("T-12: pela coluna da lista, a linha não ganha botão; o detalhe mostra cada nota e só a que abre imprime", async () => {
   reset([OK, { id: "doc-2", chargeId: "c2", status: "PROCESSING", number: null }, { id: "doc-3", chargeId: "c3", status: "CANCELLED", number: "2026/70" }]);
+  listRow = IN_YARD_ROW;
   const { container, unmount } = await mount(h(ProcessosPage), [...READ, "impound:read"]);
   try {
     assert.match(text(container), /Nota disponível/);
@@ -294,6 +303,18 @@ test("T-12: pela coluna da lista, a linha não ganha botão; o detalhe mostra ca
     await click(printButtons(container)[1]);
     assert.ok(calls.includes("/impound-processes/proc-1/charges/c3/nfse/pdf"));
     assert.deepEqual(tabs.map((tab) => tab.url), ["blob:nota-1"]);
+  } finally {
+    await unmount();
+  }
+});
+
+test("T-12: no liberado, a célula mostra o estado e a contagem vindos da própria linha", async () => {
+  reset([OK]);
+  const { container, unmount } = await mount(h(ProcessosPage), [...READ, "impound:read"]);
+  try {
+    assert.deepEqual(rowNote(container), ["Emitida1/1"]);
+    assert.equal(printButtons(container).length, 0, "nenhum botão de nota na linha");
+    assert.equal(calls.filter((url) => url.startsWith("/fiscal/documents")).length, 0);
   } finally {
     await unmount();
   }
@@ -313,6 +334,7 @@ test("T-14: sem a permissão de ler notas, a lista não mostra a coluna nem as n
 
 test("sem a tela fiscal, a lista mantém o resumo sem consultar documentos", async () => {
   reset([OK]);
+  listRow = IN_YARD_ROW;
   const permissions = ["impound:read", "fiscal_documents:read"];
   const list = await mount(h(ProcessosPage), permissions);
   try {
@@ -333,5 +355,19 @@ test("sem a tela fiscal, o dossiê não consulta documentos nem oferece impress�
     assert.equal(printButtons(dossier.container).length, 0);
   } finally {
     await dossier.unmount();
+  }
+});
+
+test("a coluna e o valor \"Valor com nota\" só aparecem a quem lê documentos fiscais", async () => {
+  for (const [permissions, visible] of [[["impound:read", "fiscal_documents:read"], true], [["impound:read"], false]] as const) {
+    reset([]);
+    const list = await mount(h(ProcessosPage), permissions, ["status", "fiscalAmount"]);
+    try {
+      assert.match(text(list.container), /ZZZ9Z99/, "a lista carregou");
+      assert.equal(/Valor com nota/.test(text(list.container)), visible);
+      assert.equal(/987,00/.test(text(list.container)), visible);
+    } finally {
+      await list.unmount();
+    }
   }
 });

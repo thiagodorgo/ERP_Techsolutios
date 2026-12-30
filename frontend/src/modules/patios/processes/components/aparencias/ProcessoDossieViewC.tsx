@@ -1,36 +1,88 @@
-import { AlertTriangle, Camera, FileText, Link2 } from "lucide-react";
-import { useState } from "react";
-import type { ReactNode } from "react";
+import { AlertTriangle, CalendarClock, Camera, ChevronDown, FileText, Link2 } from "lucide-react";
+import { useRef, useState } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 
-import { DenseExpandableRow } from "../../../../../components/dense-list";
 import { KpiStatCard } from "../../../../../components/patterns";
-import { Card } from "../../../../../components/ui";
+import { Button, Card } from "../../../../../components/ui";
 import { formatCount, NO_RESTRICTION_TEXT } from "../../processes.adapter";
-import { photosStatus, RequiredSetsCard } from "./ProcessoDossieViewB";
 import {
   activeRestrictions,
   daysInYard,
   LegalRestrictionsCard,
   OperationalProfileCard,
   noReleaseText,
+  photosStatus,
   ReleaseChecksCard,
+  RequiredSetsCard,
   type ProcessoDossieViewProps,
-} from "./ProcessoDossieViewA";
+} from "./processoDossie.shared";
 
-// B-LEG-M01-04 (fatia 04b) — Ficha do processo, aparência C · "Resumo em blocos e seções que abrem" (referência aprovada
-// `screen-refs/processo-dossie-3opcoes.reference.html`, opção C). Blocos com as contagens da B (clicar abre a seção), o
-// mesmo conteúdo da A em seções de uma linha com o resumo em texto, que abrem logo abaixo (uma por vez; Enter, Espaço e
-// Escape — o `DenseExpandableRow` da biblioteca), e ao lado o que falta para liberar e a integridade do registro.
+// B-LEG-M01-04 (fatia 04b) — Ficha do processo, aparência única (C, `screen-refs/processo-dossie-3opcoes.reference.html`,
+// opção C): blocos com contagens (clicar abre a seção), seções de uma linha que abrem logo abaixo e, ao lado, o que falta
+// para liberar e a integridade do registro. B-CONFIGURACOES-USUARIO D1: "Abrir todas" (da A), "Dias no pátio" (da B) e
+// trocar de seção guarda o que foi digitado (a seção já aberta fica montada, só escondida).
 // EMENDA 04b-M, E-M.3: sem liberação aberta, o quadro DIZ isso; a lista do que falta nunca é montada a partir das seções.
 
 type SectionId = "restricoes" | "perfil" | "ident" | "custodia" | "vistoria" | "docs" | "liberacao" | "linha";
 
+/** Linha de seção: a mesma marcação do `DenseExpandableRow`, mas o detalhe já aberto fica montado (o rascunho não se perde). */
+function SectionRow({ id, label, summary, open, visited, onToggle, children }: { readonly id: SectionId; readonly label: string; readonly summary: string; readonly open: boolean; readonly visited: boolean; readonly onToggle: () => void; readonly children: ReactNode }) {
+  const opener = useRef<HTMLTableRowElement>(null);
+  const onKeyDown = (event: Pick<KeyboardEvent<HTMLTableRowElement>, "key" | "preventDefault">) => {
+    if (event.key === "Enter" || event.key === " " || (event.key === "Escape" && open)) {
+      event.preventDefault();
+      onToggle();
+    }
+  };
+  const onDetailKeyDown = (event: KeyboardEvent<HTMLTableCellElement>) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    event.preventDefault();
+    event.stopPropagation();
+    opener.current?.focus();
+    onToggle();
+  };
+  return (
+    <>
+      <tr ref={opener} className="pat-ab-row" tabIndex={0} aria-expanded={open} data-row-key={id} onClick={onToggle} onKeyDown={onKeyDown}>
+        <td>
+          <strong>{label}</strong>
+        </td>
+        <td title={summary}>{summary}</td>
+        <td style={{ textAlign: "right" }}>
+          <span className="pat-chevron-icon" aria-hidden="true">
+            <ChevronDown size={15} />
+          </span>
+        </td>
+      </tr>
+      {visited ? (
+        <tr className="pat-ab-detail-row" hidden={!open}>
+          <td colSpan={3} className="pat-ab-detail-cell" onKeyDown={onDetailKeyDown}>
+            <div className="page-stack">{children}</div>
+          </td>
+        </tr>
+      ) : null}
+    </>
+  );
+}
+
 export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
   const { process, header, banners, sections, inspection, release, releaseFailed, documentsCount, initialSection, now, restrictionsAction } = props;
-  const [open, setOpen] = useState<SectionId | null>(() => (initialSection === "vistoria" || initialSection === "custodia" ? initialSection : "restricoes"));
+  const first: SectionId = initialSection === "vistoria" || initialSection === "custodia" ? initialSection : "restricoes";
+  const [open, setOpen] = useState<ReadonlySet<SectionId>>(() => new Set([first]));
+  const [visited, setVisited] = useState<ReadonlySet<SectionId>>(() => new Set([first]));
   const active = activeRestrictions(process, now);
   const days = daysInYard(process, now);
-  const toggle = (id: SectionId) => setOpen((current) => (current === id ? null : id));
+  const show = (ids: readonly SectionId[]) => {
+    setOpen(new Set(ids));
+    setVisited((current) => new Set([...current, ...ids]));
+  };
+  // Uma seção por vez; com várias abertas ("Abrir todas"), a linha só fecha ou abre a si mesma.
+  const toggle = (id: SectionId) => {
+    if (open.has(id)) show([...open].filter((item) => item !== id));
+    else show(open.size > 1 ? [...open, id] : [id]);
+  };
+  const only = (id: SectionId) => show([id]);
+  const isOnly = (id: SectionId) => open.size === 1 && open.has(id);
 
   const rows: readonly { readonly id: SectionId; readonly label: string; readonly summary: string; readonly content: ReactNode }[] = [
     {
@@ -102,8 +154,9 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
     <div data-aparencia="C" className="page-stack">
       {header}
       {banners}
-      <div className="pat-kpi-row pat-kpi-row--4">
-        <KpiStatCard icon={AlertTriangle} iconColor="var(--color-status-escalated)" iconBg="var(--surface-panel-muted)" value={active.length} label="Restrições ativas" hint="registradas no sistema" onClick={() => setOpen("restricoes")} pressed={open === "restricoes"} />
+      <div className="pat-kpi-row pat-kpi-row--5">
+        <KpiStatCard icon={AlertTriangle} iconColor="var(--color-status-escalated)" iconBg="var(--surface-panel-muted)" value={active.length} label="Restrições ativas" hint="registradas no sistema" onClick={() => only("restricoes")} pressed={isOnly("restricoes")} />
+        <KpiStatCard icon={CalendarClock} iconColor="var(--color-status-info)" iconBg="var(--surface-panel-muted)" value={days === null ? "—" : days} label="Dias no pátio" hint="desde a entrada" onClick={() => only("custodia")} pressed={isOnly("custodia")} />
         <KpiStatCard
           icon={Camera}
           iconColor={inspection?.complete ? "var(--color-status-success)" : "var(--color-status-warning)"}
@@ -111,15 +164,22 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
           value={photosStatus(inspection)}
           label="Fotos obrigatórias"
           hint="situação da vistoria de recepção"
-          onClick={() => setOpen("vistoria")}
-          pressed={open === "vistoria"}
+          onClick={() => only("vistoria")}
+          pressed={isOnly("vistoria")}
         />
-        <KpiStatCard icon={FileText} iconColor="var(--color-status-info)" iconBg="var(--surface-panel-muted)" value={formatCount(documentsCount)} label="Documentos recebidos" hint="ofícios não anulados" onClick={() => setOpen("docs")} pressed={open === "docs"} />
-        <KpiStatCard icon={Link2} iconColor="var(--color-status-audit)" iconBg="var(--surface-panel-muted)" value={process.custodySeqHead} label="Eventos encadeados" hint="registro de custódia" onClick={() => setOpen("linha")} pressed={open === "linha"} />
+        <KpiStatCard icon={FileText} iconColor="var(--color-status-info)" iconBg="var(--surface-panel-muted)" value={formatCount(documentsCount)} label="Documentos recebidos" hint="ofícios não anulados" onClick={() => only("docs")} pressed={isOnly("docs")} />
+        <KpiStatCard icon={Link2} iconColor="var(--color-status-audit)" iconBg="var(--surface-panel-muted)" value={process.custodySeqHead} label="Eventos encadeados" hint="registro de custódia" onClick={() => only("linha")} pressed={isOnly("linha")} />
       </div>
 
       <div className="dossie-ficha__mesa">
-        <Card title="Seções da ficha">
+        <Card
+          title="Seções da ficha"
+          action={
+            <Button type="button" size="sm" variant="secondary" onClick={() => show(open.size === rows.length ? [] : rows.map((row) => row.id))}>
+              {open.size === rows.length ? "Fechar todas" : "Abrir todas"}
+            </Button>
+          }
+        >
           <table className="pat-ab-table">
             <colgroup>
               <col style={{ width: "32%" }} />
@@ -135,18 +195,9 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
             </thead>
             <tbody>
               {rows.map((row) => (
-                <DenseExpandableRow
-                  key={row.id}
-                  rowKey={row.id}
-                  expanded={open === row.id}
-                  colSpan={3}
-                  onToggle={() => toggle(row.id)}
-                  cells={[
-                    { key: "secao", content: <strong>{row.label}</strong> },
-                    { key: "resumo", content: row.summary, title: row.summary },
-                  ]}
-                  detail={open === row.id ? <div className="page-stack">{row.content}</div> : null}
-                />
+                <SectionRow key={row.id} id={row.id} label={row.label} summary={row.summary} open={open.has(row.id)} visited={visited.has(row.id)} onToggle={() => toggle(row.id)}>
+                  {row.content}
+                </SectionRow>
               ))}
             </tbody>
           </table>

@@ -26,7 +26,7 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Routes, Route } = await import("react-router-dom");
 const { LeiloesPage } = await import("../src/modules/patios/auction/pages/LeiloesPage");
-const { AppearanceChoices } = await import("../src/modules/appearance");
+const { AppearanceChoices } = await import("./helpers/appearance-choices");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -146,9 +146,6 @@ async function pressKey(el: MiniDomElement | undefined, key: string) {
   await settle();
 }
 
-const menuItem = (container: MiniDomNode, label: string) =>
-  elements(container, (el) => el.getAttribute("role") === "group" && el.getAttribute("aria-labelledby") === "aparencia-leiloes")
-    .flatMap((group) => elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(label)))[0];
 const pageRoot = (container: MiniDomNode) => elements(container, (el) => el.hasAttribute("data-aparencia"))[0];
 const tabButton = (container: MiniDomNode) => elements(container, (el) => el.localName === "button" && hasClass(el, "pat-os-tab") && text(el).includes("Liberados por leilão"))[0];
 const tabRegion = (container: MiniDomNode) => elements(container, (el) => el.getAttribute("data-aba") === "liberados")[0];
@@ -182,14 +179,13 @@ async function mount(entry = "/patios/leiloes?aba=liberados") {
   };
 }
 
-const OPTIONS = ["A · Lista padrão com indicadores", "B · Lista com painel analítico", "C · Agenda do leilão"];
+const OPTIONS = ["Leilões"];
 
-test("T-LL-01: aba Liberados por leilão nas aparências A, B e C e por ?aba=liberados", async () => {
+test("T-LL-01: aba Liberados por leilão por ?aba=liberados", async () => {
   mode = { released: (url) => json(200, releasedPage(Number(url.searchParams.get("offset") ?? 0), 45, Math.min(20, 45 - Number(url.searchParams.get("offset") ?? 0)))) };
   const { container, unmount } = await mount();
   try {
     for (const option of OPTIONS) {
-      await press(menuItem(container, option));
       const button = tabButton(container);
       assert.ok(button, `${option}: a aba "Liberados por leilão" existe`);
       assert.equal(button.getAttribute("aria-pressed"), "true", `${option}: ?aba=liberados deixa a aba ativa`);
@@ -239,7 +235,6 @@ test("T-LL-03: linha sem botão, detalhe com Abrir dossiê, sem proprietário e 
   const { container, unmount } = await mount();
   try {
     for (const option of OPTIONS) {
-      await press(menuItem(container, option));
       const region = tabRegion(container)!;
       const rows = rowsOf(region);
       assert.equal(rows.length, 2, `${option}: 2 linhas`);

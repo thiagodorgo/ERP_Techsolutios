@@ -22,7 +22,7 @@ const OPERATOR_ACTIONS = [
   "auction:manage", "auction:record_result", "authority_removals:read", "authority_removals:receive", "authority_units:read", "charging:entry_items", "charging:read", "checklist_runs:complete", "checklist_runs:create",
   "checklist_runs:read", "checklist_runs:update", "dashboard:read", "faq:read", "help_articles:read", "impound:allocate", "impound:create",
   "impound:inspect", "impound:photos_upload_repairs", "impound:read", "impound:read_dashboard", "impound:read_judicial_removals",
-  "impound:read_other_destinations", "impound:transition", "impound:update", "impound:yard_checklist_create", "legacy_archive:read",
+  "impound:read_other_destinations", "impound:receive", "impound:transition", "impound:update", "impound:yard_checklist_create", "legacy_archive:read",
   "notifications:read", "notifications:update", "parties:create", "parties:external_lookup", "parties:read", "parties:read_personal",
   "presentation:read", "provider_vehicles:read", "release:process", "reports:yard_in_out", "reports:yard_removals", "tow_drivers:read",
 ];

@@ -61,8 +61,8 @@ export interface FinancialPeriodCloseStore {
   reopen(tenantId: string, period: string, evaluate: ReopenEvaluator): Promise<FinancialPeriodClose>;
 }
 
-function toTitleRow(title: { id: string; direction: string; amount: number; paidAmount: number; status: string }): PeriodTitleRow {
-  return { id: title.id, direction: title.direction, amount: title.amount, paidAmount: title.paidAmount, status: title.status };
+function toTitleRow(title: { id: string; direction: string; amount: number; paidAmount: number; abatementAmount?: number; status: string }): PeriodTitleRow {
+  return { id: title.id, direction: title.direction, amount: title.amount, paidAmount: title.paidAmount, abatementAmount: title.abatementAmount ?? 0, status: title.status };
 }
 
 function toEntryRow(entry: { direction: string; amount: number; reconciled: boolean }): PeriodEntryRow {

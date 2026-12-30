@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import test, { before } from "node:test";
 import { fileURLToPath } from "node:url";
+import { readCreationRequirements } from "../src/modules/creation-requirements/creation-requirements.js";
 
 import {
   enumerarModelosComCreate,
@@ -37,6 +38,7 @@ before(async () => {
 });
 
 test("T-01 guarda verde no head: toda porta, modelo e tabela têm linha no registro", () => {
+  assert.doesNotThrow(() => readCreationRequirements(), "o servidor precisa aceitar o formato do registro");
   const resultado = verificarCobertura({ ...censo, registro: lerRegistro() });
   assert.deepEqual(resultado.violacoes, [], `violações: ${resultado.violacoes.join(" | ")}`);
 });

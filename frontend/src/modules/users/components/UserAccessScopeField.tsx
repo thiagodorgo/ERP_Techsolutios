@@ -82,12 +82,12 @@ export function UserAccessScopeField({
   }
 
   function setSingleEntry(scopeType: Exclude<UserAccessScopeType, "ORGANIZATION" | "YARD">, resourceId: string | null) {
-    const rest = nonYardEntries.filter((entry) => entry.scopeType !== scopeType);
+    const rest = value.filter((entry) => entry.scopeType !== scopeType);
     onChange([...rest, normalizeScopeEntry(scopeType, resourceId)]);
   }
 
   function clearSingleEntry(scopeType: Exclude<UserAccessScopeType, "ORGANIZATION" | "YARD">) {
-    onChange(nonYardEntries.filter((entry) => entry.scopeType !== scopeType));
+    onChange(value.filter((entry) => entry.scopeType !== scopeType));
   }
 
   return (

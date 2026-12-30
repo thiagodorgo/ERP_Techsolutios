@@ -27,7 +27,7 @@ type EvidenceName = "phase" | "t0" | "write_lock" | "rehearsal_measurement";
 type EvidenceBlocker = `${EvidenceName}_${"missing" | "identity_mismatch"}`;
 type StateBlocker = EvidenceBlocker | "cutover_state_read_failed" | "phase_mismatch"
   | "t0_invalid" | "write_lock_not_held" | "rehearsal_measurement_invalid"
-  | "cutover_origins_identity_mismatch" | "origin_read_failed";
+  | "cutover_origins_identity_mismatch" | "origin_read_failed" | "rehearsal_measurement_execution_mismatch";
 
 type StateBlock = { readonly status: "blocked"; readonly reason: StateBlocker };
 type MeasuredState = {
@@ -181,6 +181,10 @@ export async function runCutoverDryRun<UnitOfWork>(
     } catch {
       originBlockers.push("origin_read_failed");
     }
+  }
+  if (origins?.acceptanceRehearsal && "origin" in evidence.rehearsal &&
+      origins.acceptanceRehearsal.content.second_rehearsal.execution_ref !== evidence.rehearsal.origin.content.execution_ref) {
+    originBlockers.push("rehearsal_measurement_execution_mismatch");
   }
   const readOrigins = async () => ({
     ...origins,

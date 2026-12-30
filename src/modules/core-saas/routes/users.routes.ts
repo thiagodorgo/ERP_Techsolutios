@@ -36,9 +36,10 @@ import {
 import { registerPersonalDataRoutes } from "./personal-data.routes.js";
 import { readUserScreenAccess } from "./users-screen-access.js";
 
-// B-USUARIOS-POR-PATIO F2 — o alcance pedido na criação: só empresa inteira, filial e pátio. Equipe e autoridade ficam
+// B-USUARIOS-POR-PATIO F2/F8 — o alcance pedido na criação: empresa inteira, filial, pátio e grupo de pátios (o mesmo
+// conjunto do store; grupo, só quem tem a empresa inteira concede). Equipe e autoridade ficam
 // para a edição (422 scope_type_not_allowed). Ausente, a exigência de alcance fica com o store (access_scope_required).
-const CREATION_SCOPE_TYPES = new Set(["ORGANIZATION", "BRANCH", "YARD"]);
+const CREATION_SCOPE_TYPES = new Set(["ORGANIZATION", "BRANCH", "YARD", "YARD_GROUP"]);
 
 // B-USUARIOS-POR-PATIO F2 (D-DONO-2312-DADO-PESSOAL-48-HORAS) — CPF obrigatório no cadastro novo. Aceita máscara
 // (a rota normaliza para 11 dígitos) e valida os dígitos verificadores com o mesmo `isValidCpf` canônico das partes.
@@ -62,7 +63,7 @@ function parseCreationScopes(body: Record<string, unknown>): ReturnType<typeof p
       422,
       "UNPROCESSABLE_ENTITY",
       "scope_type_not_allowed",
-      "Na criação, o alcance aceita somente empresa inteira, filial ou pátio.",
+      "Na criação, o alcance aceita somente empresa inteira, filial, pátio ou grupo de pátios.",
     );
   }
   return scopes;

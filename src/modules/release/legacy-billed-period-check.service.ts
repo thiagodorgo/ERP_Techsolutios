@@ -10,7 +10,7 @@ import {
   type LegacyCheckRepository,
 } from "./legacy-billed-period-check-prisma.repository.js";
 import { buildLegacyCheckEffect, toLegacyCheckQueueDto, toLegacyCheckReviewDto, type LegacyCheckQueueStatus } from "./legacy-billed-period-check.dto.js";
-import { assertLegacyThroughDay, invalid, legacyCheckDays, parseDay, parseLegacyCheckBody, parseReviewOtherCharges } from "./legacy-billed-period-check.validators.js";
+import { assertLegacyThroughDay, invalid, legacyCheckDays, parseDay, parseLegacyBatchBody, parseLegacyCheckBody, parseReviewOtherCharges } from "./legacy-billed-period-check.validators.js";
 import { ReleaseError } from "./release.types.js";
 import { parseRequiredUuid } from "./release.validators.js";
 
@@ -94,6 +94,42 @@ export class LegacyBilledPeriodCheckService {
     return toLegacyCheckQueueDto(await this.ports.repository.queue(actor, filter, this.now()), filter);
   }
 
+  // B-LEG-M03-CONFERENCIA-PERIODO (F4) — lote. Um item recusado não derruba os outros; cada registro é uma transação
+  // no repositório, e cada aceite lança as diárias que faltam (como no ato individual).
+  async batch(actor: ChargeActorContext, body: unknown) {
+    this.assertTenantIdentity(actor);
+    const input = parseLegacyBatchBody(body);
+    // A paridade com o ato individual: quem lançar cobrança digitada no lote precisa de charging:create E ver a
+    // organização inteira (canPostNewItems). Conferido no servidor antes de qualquer escrita; o repositório recusa
+    // item a item quem não tem.
+    const scope = await this.resolveScope(actor);
+    const canPostNewItems = this.canPostNewItems(actor, scope);
+    const now = this.now();
+    const result = await this.ports.repository.registerBatch({ tenantId: actor.tenantId, actor, now, items: input.items, canPostNewItems });
+    const results: Record<string, unknown>[] = [];
+    let acceptedCount = 0;
+    let refusedCount = 0;
+    for (const item of result.results) {
+      if (!item.accepted) {
+        refusedCount += 1;
+        results.push({ processId: item.processId, accepted: false, reason: item.reason, message: item.message });
+        continue;
+      }
+      acceptedCount += 1;
+      const posting = await this.postMissingDailies(actor, item.processId, now);
+      results.push({
+        processId: item.processId,
+        accepted: true,
+        verdict: item.verdict,
+        checkId: item.checkId,
+        status: item.status,
+        legacyBilledThrough: item.legacyBilledThrough,
+        effect: { postedDailies: posting.postedDailies, postingBlocked: posting.postingBlocked },
+      });
+    }
+    return { results, acceptedCount, refusedCount, acknowledgedCount: input.acknowledgedCount };
+  }
+
   // Depois do commit, o motor lança o que ficou devido. Se faltar tarifa, o registro vale e a varredura tenta de novo; a
   // liberação segue recusando enquanto faltar diária.
   private async postMissingDailies(actor: ChargeActorContext, processId: string, now: Date) {
@@ -166,6 +202,7 @@ const memoryRepository: LegacyCheckRepository = {
     status: "not_applicable", block: "legacy_billed_period_not_applicable", history: [], legacy: { paidOn: null }, lines: [], context: undefined,
   }),
   queue: async () => ({ rows: [], total: 0, counts: { pending: 0, divergent: 0, confirmed: 0, promoted: 0 }, pendingByYard: [] }),
+  registerBatch: async () => ({ results: [] }),
 };
 
 let defaultServicePromise: Promise<LegacyBilledPeriodCheckService> | undefined;

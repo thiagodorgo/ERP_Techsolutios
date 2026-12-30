@@ -34,6 +34,9 @@ BootstrapSession _bootstrap({
       scope: fixture.user.scope,
     ),
     mobileAppAllowed: allowed,
+    screenAccess: allowed == true
+        ? fixture.screenAccess
+        : const MobileScreenAccess.closed(),
   ).withOwnerKey(owner);
 }
 
@@ -89,6 +92,7 @@ Future<ProviderContainer> _open(
       child: const ErpMobileApp(),
     ),
   );
+  await tester.pump();
   await tester.pump(const Duration(seconds: 3));
   await settleGate(tester);
   expect(repo.fetches, greaterThan(0));

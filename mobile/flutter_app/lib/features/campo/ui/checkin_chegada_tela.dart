@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../domain/campo_os.dart';
-import 'campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 import 'campo_os_widgets.dart';
 
 /// Etapa do check-in de chegada.

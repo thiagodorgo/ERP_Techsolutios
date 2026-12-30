@@ -319,51 +319,34 @@ const DELIVERY_TRAIL: TrailResult = adaptTrailResponse({
   counts: { DUE: 0, ISSUED: 1, WAIVED: 0, FAILED: 0 },
   deliveryCounts: { awaitingReturn: 4, returnedUndelivered: 5 },
 });
-const APPEARANCES = ["A", "B", "C"] as const;
+// B-CONFIGURACOES-USUARIO (F7): a tela tem um desenho só (o A).
+const APPEARANCES = ["A"] as const;
 const visible = (html: string) => html.replace(/data-[a-z-]+="[^"]*"/g, "").replace(/class="[^"]*"/g, "");
 
-test("T-F9 · A, B e C recebem o mesmo dado e cobrem carregando, vazio, erro, acesso e desatualizado", () => {
+test("T-F9 · o desenho único cobre carregando, vazio, erro, acesso e desatualizado", () => {
   for (const appearance of APPEARANCES) {
-    const ready = render(model({ appearance }));
+    const ready = render(model());
     assert.match(ready, new RegExp(`data-aparencia="${appearance}"`), `${appearance}: raiz da aparência`);
     assert.match(ready, /TST1A23/, `${appearance}: a mesma fila`);
-    const trail = render(model({ appearance, trail: DELIVERY_TRAIL, target: "registradas" }));
+    const trail = render(model({ trail: DELIVERY_TRAIL, target: "registradas" }));
     assert.match(trail, /EXM2B45/, `${appearance}: a mesma trilha`);
     assert.match(trail, /Endereço errado/, `${appearance}: o último retorno registrado`);
     // os números dos blocos novos vêm do servidor, iguais nas três
     assert.match(visible(trail), /Aguardando retorno: 4|Registrar retorno: 4/, `${appearance}: aguardando retorno = 4`);
     assert.match(visible(trail), /Cartas devolvidas: 5|Reenviar ou publicar edital: 5/, `${appearance}: cartas devolvidas = 5`);
-    assert.match(render(model({ appearance, status: "loading" })), /aria-busy="true"/, `${appearance}: carregando`);
-    assert.match(render(model({ appearance, queue: { ...QUEUE, items: [], total: 0 } })), /Nenhum prazo de notificação em aberto/, `${appearance}: vazio`);
-    const error = render(model({ appearance, status: "error" }));
+    assert.match(render(model({ status: "loading" })), /aria-busy="true"/, `${appearance}: carregando`);
+    assert.match(render(model({ queue: { ...QUEUE, items: [], total: 0 } })), /Nenhum prazo de notificação em aberto/, `${appearance}: vazio`);
+    const error = render(model({ status: "error" }));
     assert.match(error, /Não foi possível carregar as notificações/, `${appearance}: erro`);
     assert.match(error, /role="alert"/, `${appearance}: erro anunciado`);
-    const forbidden = render(model({ appearance, status: "forbidden" }));
+    const forbidden = render(model({ status: "forbidden" }));
     assert.match(forbidden, /Acesso não permitido/, `${appearance}: acesso não permitido`);
     assert.doesNotMatch(forbidden, /TST1A23|Aguardando retorno:/, `${appearance}: sem dado para quem não tem acesso`);
-    assert.match(render(model({ appearance, stale: true, lastUpdatedAt: new Date("2026-12-11T13:42:00.000Z") })), /Dados desatualizados/, `${appearance}: desatualizado`);
+    assert.match(render(model({ stale: true, lastUpdatedAt: new Date("2026-12-11T13:42:00.000Z") })), /Dados desatualizados/, `${appearance}: desatualizado`);
   }
-  // trocar a aparência não refaz leitura: a página lê a aparência UMA vez e passa o mesmo modelo
   const page = readFileSync(new URL("../src/modules/patios/notifications/pages/NotificacoesPage.tsx", import.meta.url), "utf8");
-  assert.equal((page.match(/useScreenAppearance\(/g) ?? []).length, 1, "uma leitura da aparência no contêiner");
-  assert.equal((page.match(/useNotificationQueues\(/g) ?? []).length, 1, "uma leitura dos dados para as três");
-});
-
-test("T-F10 · B não inventa resultado, faixas, taxa nem série sem o agregado do servidor", () => {
-  const b = render(model({ appearance: "B", trail: DELIVERY_TRAIL, analytics: null }));
-  assert.equal((b.match(/Dados analíticos ainda não disponíveis/g) ?? []).length, 2, "B: resultado das cartas e faixas de espera dizem que falta");
-  assert.match(b, /Prazos nas próximas semanas/, "B: o painel que tem dado aparece");
-  assert.match(b, /15 a 21 dias: 1 prazos/, "B: as barras dos prazos usam as contagens do servidor");
-  const cards = b.match(/<section class="nt-an-card"[\s\S]*?<\/section>/g) ?? [];
-  assert.equal(cards.length, 3);
-  for (const card of cards.slice(1)) {
-    assert.doesNotMatch(card, /<svg(?![^>]*lucide)/, "nenhum gráfico desenhado sem o agregado");
-    assert.doesNotMatch(card, /\d+\s*%/, "nenhuma taxa");
-    assert.doesNotMatch(card, /<button/, "nenhuma barra clicável inventada");
-  }
-  assert.doesNotMatch(visible(b), /\d+% das cartas|na semana|há \+?20 dias/, "nenhuma tendência fabricada nos blocos");
-  const c = render(model({ appearance: "C", trail: DELIVERY_TRAIL, analytics: null }));
-  assert.equal((c.match(/Dados analíticos ainda não disponíveis/g) ?? []).length, 2, "C: resultado e série semanal dizem que falta");
+  assert.equal((page.match(/useScreenAppearance\(/g) ?? []).length, 0, "um desenho só: a página não lê aparência");
+  assert.equal((page.match(/useNotificationQueues\(/g) ?? []).length, 1, "uma leitura dos dados");
 });
 
 // Linha de base medida na ref `cdadec538` (antes da 05b): literais hex por arquivo. A 05b não cria hex novo: a contagem
@@ -410,7 +393,7 @@ test("T-F6 · diff da 05b não cria hex nem termo técnico visível", () => {
   const TECH = /tenant|party|parties|dispatch|recipient|OWNER_INITIAL|REPAIR_PRESENTATION|ISSUED|WAIVED|DELIVERED|WRONG_ADDRESS|awaiting_return|returned_undelivered|impound|undefined|null/i;
   for (const appearance of APPEARANCES) {
     for (const extra of [{}, { trail: DELIVERY_TRAIL, target: "registradas" as const }, { target: "cartas-devolvidas" as const, trail: DELIVERY_TRAIL }]) {
-      const html = visible(render(model({ appearance, ...extra })));
+      const html = visible(render(model({ ...extra })));
       assert.doesNotMatch(html, TECH, `${appearance}: termo técnico visível`);
     }
   }

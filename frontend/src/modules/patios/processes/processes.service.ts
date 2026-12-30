@@ -3,6 +3,9 @@ import { ApiError, apiBlobRequest, apiFormDataRequest, apiRequest } from "../../
 import {
   adaptBranchOptionsResponse,
   adaptChecklistRunsResponse,
+  adaptYardChecklistComparison,
+  ChecklistRunContractError,
+  selectCurrentYardExitRun,
   adaptCustodyHistoryResponse,
   adaptEntryChargePreviewResponse,
   adaptEventsResponse,
@@ -29,6 +32,8 @@ import {
 import type {
   EntrySuggestion,
   ChecklistRunSummaryItem,
+  YardChecklistComparison,
+  YardExitChecklistRun,
   HoldProcessInput,
   ReenterProcessInput,
   ReleaseProcessHoldInput,
@@ -440,6 +445,51 @@ export async function listProcessChecklistRuns(context: ProcessesApiContext, pro
   return adaptChecklistRunsResponse(response);
 }
 
+export async function getYardChecklistComparison(
+  context: ProcessesApiContext,
+  processId: string,
+): Promise<YardChecklistComparison> {
+  if (isMockMode()) throw new ChecklistRunContractError("comparação das vistorias indisponível");
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/yard-checklist-comparison`, context);
+  return adaptYardChecklistComparison(response);
+}
+
+/** O POST existente pode reabrir uma saída concluída. Só inicie após uma leitura conclusiva sem saída. */
+export async function createYardExitChecklistRun(
+  context: ProcessesApiContext,
+  processId: string,
+): Promise<YardExitChecklistRun> {
+  if (isMockMode()) throw new ChecklistRunContractError("vistoria de saída indisponível");
+  const path = `/impound-processes/${encodeURIComponent(processId)}/checklist-runs`;
+  const options = { ...context, authScope: {} };
+  const readCurrent = async () => selectCurrentYardExitRun(await apiRequest<unknown>(path, options), processId);
+  const current = await readCurrent();
+  if (current) return { kind: "existing", runId: current.id, status: current.status };
+
+  try {
+    const data = await apiRequest<{ data?: {
+      id?: unknown;
+      phase?: unknown;
+      status?: unknown;
+      relatedEntityId?: unknown;
+      relatedEntityType?: unknown;
+    } }>(path, { ...options, method: "POST", body: { phase: "exit" }, expectedStatus: 201, retryOnUnauthorized: false });
+    const run = data?.data;
+    if (typeof run?.id !== "string" || !run.id.trim() || run.phase !== "exit" || run.status !== "in_progress" ||
+        run.relatedEntityType !== "impound_process" ||
+        typeof run.relatedEntityId !== "string" || run.relatedEntityId.toLowerCase() !== processId.toLowerCase()) {
+      throw new ChecklistRunContractError("resposta da criação da vistoria de saída inválida");
+    }
+    return { kind: "created", runId: run.id, status: run.status };
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 409 && error.reason === "yard_checklist_already_active")) throw error;
+
+    const latest = await readCurrent();
+    if (!latest) throw error;
+    return { kind: "existing", runId: latest.id, status: latest.status };
+  }
+}
+
 // B-LEG-M02-10 fatia 10d — versões da vistoria de recepção (contrato §3.6.4, `impound:read`). Mock → sem versão (D-007,
 // nada fabricado); 404 `inspection_not_found` (processo sem vistoria) → lista vazia honesta; o resto sobe para o hook.
 export async function listInspectionVersions(context: ProcessesApiContext, processId: string): Promise<InspectionVersionsData> {
@@ -487,6 +537,20 @@ export async function correctInspection(context: ProcessesApiContext, processId:
     body: buildInspectionCorrectionBody(input),
   });
   return adaptInspectionCorrectionResponse(response);
+}
+
+// B-LEG-M02-13b — Ficha de Avaliação de uma vistoria CONCLUÍDA: correção por versão nova, só com os campos mexidos.
+export async function correctEvaluationSheet(
+  context: ProcessesApiContext,
+  processId: string,
+  input: { readonly reason: string; readonly expectedVersion: number; readonly changes: Readonly<Record<string, string>> },
+): Promise<void> {
+  if (isMockMode()) throw new ApiError(404, "Recurso não encontrado.", "IMPOUND_NOT_FOUND", "inspection_not_found");
+  await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/inspection/versions`, {
+    ...context,
+    method: "POST",
+    body: { ...input.changes, reason: input.reason, expected_version: input.expectedVersion },
+  });
 }
 
 // Ω-VID PR-09 — Histórico de Custódias: os outros processos do MESMO veículo (identidade). GET /impound-processes/

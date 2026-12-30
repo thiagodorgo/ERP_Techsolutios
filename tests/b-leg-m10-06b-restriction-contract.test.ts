@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { adaptVehicleLookupPage, adaptVehicleLookupResult } from "../frontend/src/modules/patios/processes/processes.adapter.js";
 
 import { InMemoryExternalLookupRepository } from "../src/modules/parties/external-lookup/external-lookup.repository.js";
 import type { VehicleRegistryProvider } from "../src/modules/parties/external-lookup/external-lookup.types.js";
@@ -56,4 +57,24 @@ test("T-06B-01: restrição tem fonte e data, preserva a ficha manual e não mud
   assert.equal(process?.vehicleBrand, "Marca manual");
   assert.equal(process?.vehicleColor, "Azul");
   assert.equal(process?.status, "ACTIVE_CUSTODY");
+});
+
+test("T-06B-01-CUSTO: o adaptador preserva o custo autorizado no resultado e histórico", () => {
+  const lookup = {
+    id: "consulta-sintetica",
+    status: "FOUND",
+    occurredAt: "2026-12-07T00:00:00.000Z",
+  };
+  const priced = { ...lookup, unitCost: "2.500000", currency: "BRL" };
+  const result = adaptVehicleLookupResult({ data: priced });
+  const history = adaptVehicleLookupPage({ data: { items: [priced, lookup] } });
+
+  assert.ok(result);
+  assert.equal(result.unitCost, "2.500000");
+  assert.equal(result.currency, "BRL");
+  assert.equal(history.items[0]?.unitCost, "2.500000");
+  assert.equal(history.items[0]?.currency, "BRL");
+  assert.ok(history.items[1]);
+  assert.equal(Object.hasOwn(history.items[1], "unitCost"), false);
+  assert.equal(Object.hasOwn(history.items[1], "currency"), false);
 });

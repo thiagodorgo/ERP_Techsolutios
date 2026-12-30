@@ -48,6 +48,7 @@
   "GET /api/v1/platform/tenants/:tenantId/modules": "platform:tenants:read",
   "GET /api/v1/platform/tenants/:tenantId/payout-share-rate": "platform:payout-share:manage",
   "GET /api/v1/platform/tenants/:tenantId/payout-share-rate/versions": "platform:payout-share:manage",
+  "GET /api/v1/platform/vehicle-margins": "platform:billing:read",
   "PATCH /api/v1/platform/billing/additional-services/:code": "platform:billing:manage",
   "PATCH /api/v1/platform/billing/economic-groups/:groupId": "platform:billing:manage",
   "PATCH /api/v1/platform/billing/plans/:planId": "platform:billing:manage",

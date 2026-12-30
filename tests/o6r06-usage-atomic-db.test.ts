@@ -361,10 +361,10 @@ if (!connectionString) {
     const seed = await seedScenario(ctx);
 
     try {
-      const actor = { tenantId: seed.tenantId, userId: seed.userId };
+      const actor = { tenantId: seed.tenantId, userId: seed.userId, permissions: ["checklist_runs:execute_collection_exception"] };
 
       // (a) divergência SEM arquivo — é o caminho do sync do mobile.
-      const semArquivo = await ctx.service.createRun(actor, { checklistId: seed.templateId, answers: [] });
+      const semArquivo = await ctx.service.createRun(actor, { checklistId: seed.templateId, answers: [], collectionJustification: "Não foi possível concluir no local." });
       await ctx.service.registerDivergence(actor, semArquivo.id, {
         componentId: seed.observationId,
         observation: "Para-choque amassado",
@@ -388,7 +388,7 @@ if (!connectionString) {
       );
 
       // (b) divergência COM arquivo — o caminho REST.
-      const comArquivo = await ctx.service.createRun(actor, { checklistId: seed.templateId, answers: [] });
+      const comArquivo = await ctx.service.createRun(actor, { checklistId: seed.templateId, answers: [], collectionJustification: "Não foi possível concluir no local." });
       await ctx.service.registerDivergence(actor, comArquivo.id, {
         componentId: seed.photoId,
         observation: "Vidro trincado",
@@ -411,8 +411,8 @@ if (!connectionString) {
     const seed = await seedScenario(ctx);
 
     try {
-      const actor = { tenantId: seed.tenantId, userId: seed.userId };
-      const run = await ctx.service.createRun(actor, { checklistId: seed.templateId, answers: [] });
+      const actor = { tenantId: seed.tenantId, userId: seed.userId, permissions: ["checklist_runs:execute_collection_exception"] };
+      const run = await ctx.service.createRun(actor, { checklistId: seed.templateId, answers: [], collectionJustification: "Não foi possível concluir no local." });
 
       await ctx.service.completeRun(actor, run.id, { hasDivergence: true, observation: "Divergência declarada" });
       const depoisDaConclusao = await usageEventsOf(ctx, seed.tenantId, run.id, "checklist_run.completed");
@@ -459,8 +459,8 @@ if (!connectionString) {
 
     try {
       await assertApplicationNamePropagated(ctx.client, applicationName);
-      const actor = { tenantId: seed.tenantId, userId: seed.userId };
-      const run = await ctx.service.createRun(actor, { checklistId: seed.templateId, answers: [] });
+      const actor = { tenantId: seed.tenantId, userId: seed.userId, permissions: ["checklist_runs:execute_collection_exception"] };
+      const run = await ctx.service.createRun(actor, { checklistId: seed.templateId, answers: [], collectionJustification: "Não foi possível concluir no local." });
       const lockHeld = new Promise<void>((resolve, reject) => {
         const transaction = ctx.client.$transaction(
           async (tx) => {

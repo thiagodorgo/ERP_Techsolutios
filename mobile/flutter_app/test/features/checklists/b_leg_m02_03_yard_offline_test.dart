@@ -11,6 +11,7 @@ import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_loca
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_attachment_upload.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_remote_api.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_comparison.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_models.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_signature_answer.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -52,6 +53,21 @@ class _YardRemote extends PendingBackendChecklistRemoteApi
     if (offline) throw const ApiTimeoutError();
     return createdId ?? 'server-yard-run';
   }
+
+  @override
+  Future<YardChecklistAvailability> fetchYardExitAvailability(
+    String processId,
+  ) => Future.error(const ApiNetworkError());
+
+  @override
+  Future<YardExitComparison> fetchYardExitComparison(String processId) =>
+      Future.error(const ApiNetworkError());
+
+  @override
+  Future<String> createYardExitRun({
+    required String processId,
+    required String clientActionId,
+  }) => Future.error(const ApiNetworkError());
 }
 
 class _UploadApi implements ChecklistAttachmentUploadApi {

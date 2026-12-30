@@ -11,11 +11,11 @@ import { StatePanel, StatePanelAction } from "../../../../components/patterns/St
 import { Alert, Button, Card, Chip, EmptyState, Modal, Select, Skeleton } from "../../../../components/ui";
 import { formatDateTime, getChecklistRunStatusLabel, getChecklistRunStatusTone } from "../processes.adapter";
 import type { ChecklistRunSummaryItem, InspectionVersionItem } from "../processes.types";
+import { CorrectionReasonField } from "./CorrectionReasonField";
+import { WebCollectionSeal } from "../../../checklists/components/WebCollectionSeal";
 import {
-  ActionCard,
   changedLaudoFields,
   correctionReasonError,
-  CorrectionReasonField,
   INSPECTION_LAUDO_FIELDS,
   InspectionLaudoGrid,
   inspectionVersionAct,
@@ -24,6 +24,7 @@ import {
   visibleInspectionVersions,
   type CorrectionSubmitResult,
 } from "./InspectionSection";
+import { signatureSentence } from "../recepcao.logic";
 
 // Ω-VID PR-08 — aba "Checklist do Guincho" do dossiê. Componente PURO (presentational): recebe os runs já adaptados
 // + estados. O guincheiro PREENCHE no mobile; aqui é SÓ LEITURA (D-decisão do dono: "na web só visualização").
@@ -66,6 +67,7 @@ export function ChecklistRunsPanel({
   denied,
   onRetry,
   idPrefix = "vistoria",
+  showStage = false,
 }: {
   readonly runs: readonly ChecklistRunSummaryItem[];
   readonly loading: boolean;
@@ -74,6 +76,8 @@ export function ChecklistRunsPanel({
   readonly onRetry: () => void;
   /** Prefixo dos ids das linhas (`<prefixo>-<id>`): ids únicos no DOM quando o painel aparece duas vezes (impressão). */
   readonly idPrefix?: string;
+  /** Mostra a etapa (entrada, saída…) sob o nome, sem coluna nova: em janela estreita a tabela não cortava. Só na tela: o impresso segue como está até haver decisão. */
+  readonly showStage?: boolean;
 }) {
   const hasRuns = runs.length > 0;
   const tableRef = useRef<HTMLTableElement>(null);
@@ -151,7 +155,8 @@ export function ChecklistRunsPanel({
                           {/* Ω-VID PR-08 (junta, MÉDIA) — identidade real da linha pelo NOME do formulário; fallback ao
                               rótulo genérico só quando o backend não resolve o nome. */}
                           <span style={primaryStyle}>{run.templateName ?? "Checklist do guincho"}</span>
-                          <small style={legendStyle}>{`Formulário v${run.templateVersion}`}</small>
+                          <small style={legendStyle}>{`${showStage ? `${runStageLabel(run.role)} · ` : ""}Formulário v${run.templateVersion}`}</small>
+                          {run.collectionJustification ? <WebCollectionSeal justification={run.collectionJustification} /> : null}
                           {isSuperseded && currentInList && (
                             <small style={legendStyle}>
                               {`Versão vigente: ${currentInList.templateName ?? "Checklist do guincho"} · Formulário v${currentInList.templateVersion} · iniciada em ${formatDateTime(currentInList.startedAt)}`}{" "}
@@ -210,9 +215,19 @@ export function ChecklistRunsPanel({
 
 export default ChecklistRunsPanel;
 
-// ─────────────── B-LEG-M02-10 fatia 10d — correção de vistoria no dossiê (as 3 aparências) ───────────────
-// Referência aprovada: `screen-refs/vistoria-correcao-3opcoes.reference.html` (D-CLAUDE-APROVA-MAQUETES-LOTE2-1112), as 3
-// opções como aparências por usuário (`vistoria-correcao`, padrão A). Regra do dono (Q5=A, Q6=A): a GESTÃO reabre pelo
+/** B-LEG-M02-04 04c — a etapa de cada vistoria, para entrada e saída do pátio não se confundirem. */
+const STAGE_LABELS: Readonly<Record<string, string>> = {
+  collection: "Coleta do guincho",
+  delivery: "Entrega do guincho",
+  generic: "Guincho",
+  custody_yard: "Entrada no pátio",
+  custody_exit: "Saída do pátio",
+};
+export const runStageLabel = (role: string | null | undefined): string => (role && STAGE_LABELS[role]) || "Não informada";
+
+// ─────────────── B-LEG-M02-10 fatia 10d — correção de vistoria no dossiê (desenho único) ───────────────
+// Referência aprovada: `screen-refs/vistoria-correcao-3opcoes.reference.html` (B · indicadores, linha das versões e
+// comparação; B-CONFIGURACOES-USUARIO: um desenho só). Regra do dono (Q5=A, Q6=A): a GESTÃO reabre pelo
 // dossiê web; o guincheiro recebe a tarefa no aplicativo e nunca reabre. "Reabrir para correção" aparece só com
 // `checklist_runs:reopen` e o servidor confere de novo. Padrão D-PADRAO-BLOCOS-CLICAVEIS: indicador clicável que filtra a
 // lista (filtro visível, sai com um clique), linha de uma altura sem botão, detalhe embaixo, um aberto por vez.
@@ -340,7 +355,7 @@ export function buildVistoriaRows(chain: readonly InspectionVersionItem[], runs:
       correction,
       awaiting,
       when: correction ? run.startedAt : (run.completedAt ?? run.startedAt),
-      act: correction ? "Reaberta para correção" : "Preenchida pelo guincheiro",
+      act: correction ? "Reaberta para correção" : run.collectionJustification ? "Feita pela web" : "Preenchida pelo guincheiro",
       reason: null,
       statusLabel: !current ? "Versão substituída" : awaiting ? "Aguardando o guincheiro" : getChecklistRunStatusLabel(run.status),
       statusTone: !current ? "default" : awaiting ? "warning" : getChecklistRunStatusTone(run.status),
@@ -416,6 +431,11 @@ function FilterChip({ filter, onClear }: { readonly filter: VistoriaFilter | nul
       </span>
     </div>
   );
+}
+
+/** Quem preencheu a versão: a justificativa gravada é a prova de que foi pela web. */
+function filledBy(run: ChecklistRunSummaryItem | null): string {
+  return run?.collectionJustification ? "Pela web" : "Guincheiro (aplicativo)";
 }
 
 function Prop({ label, children }: { readonly label: string; readonly children: ReactNode }) {
@@ -497,226 +517,7 @@ function vistoriasStateFor({
 
 const LOCK_TITLE = "Atualize o dossiê antes de corrigir: a tela está com dados desatualizados.";
 
-// ─────────────── Opção A — aba "Checklist do Guincho": ação no cabeçalho do cartão ───────────────
-
-export type ChecklistCorrectionPanelProps = {
-  readonly runs: readonly ChecklistRunSummaryItem[];
-  readonly loading: boolean;
-  readonly error: string | null;
-  readonly denied: boolean;
-  readonly loadedAt: string | null;
-  readonly canReopen: boolean;
-  readonly legacyRunIds?: ReadonlySet<string>;
-  readonly locked: boolean;
-  readonly focusRunId?: string | null;
-  readonly onRetry: () => void;
-  readonly onReopen: (runId: string | null) => void;
-  readonly now?: Date;
-};
-
-type RunFilter = "todas" | "aguardando" | "anteriores";
-
-export function ChecklistCorrectionPanel({ runs, loading, error, denied, loadedAt, canReopen, legacyRunIds = NO_LEGACY_RUNS, locked, focusRunId = null, onRetry, onReopen, now = new Date() }: ChecklistCorrectionPanelProps) {
-  const [filter, setFilter] = useState<RunFilter | null>(null);
-  const [expanded, setExpanded] = useState<string | null>(focusRunId);
-
-  useEffect(() => {
-    if (focusRunId) {
-      setFilter(null);
-      setExpanded(focusRunId);
-    }
-  }, [focusRunId]);
-
-  const hasRuns = runs.length > 0;
-  if (denied) {
-    return (
-      <Card title="Checklist do guincho">
-        <EmptyState
-          title="Sem acesso aos checklists do guincho"
-          detail="Você não tem permissão para consultar os checklists preenchidos em campo neste processo de custódia."
-        />
-      </Card>
-    );
-  }
-  if (loading && !hasRuns) return <Skeleton lines={6} />;
-  if (error && !hasRuns) {
-    return (
-      <StatePanel
-        tone="error"
-        title="Não foi possível carregar os checklists"
-        detail="A conexão falhou ao buscar os checklists do guincho. O restante do dossiê continua disponível."
-        actions={<StatePanelAction label="Tentar novamente" onClick={onRetry} />}
-      />
-    );
-  }
-  if (!hasRuns) {
-    return (
-      <Card title="Checklist do guincho">
-        <EmptyState
-          title="Nenhum checklist do guincho vinculado"
-          detail="Quando o despacho gera a ordem de serviço com um checklist, o vínculo aparece aqui automaticamente. O guincheiro preenche em campo pelo aplicativo."
-        />
-      </Card>
-    );
-  }
-
-  const awaiting = runs.filter(isAwaitingCorrection);
-  const superseded = runs.filter((run) => run.supersededByRunId !== null);
-  const reopenable = runs.filter((run) => isReopenableRun(run, legacyRunIds));
-  const firstAwaiting = awaiting[0] ?? null;
-  const listed = runs.filter((run) => (filter === "aguardando" ? isAwaitingCorrection(run) : filter === "anteriores" ? run.supersededByRunId !== null : true));
-  const byId = (id: string | null) => (id ? (runs.find((run) => run.id === id) ?? null) : null);
-
-  const indicators: readonly { key: RunFilter; icon: LucideIcon; color: string; bg: string; value: number; label: string; hint: string }[] = [
-    { key: "todas", icon: ClipboardList, color: "var(--color-status-info)", bg: "color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))", value: runs.length, label: runs.length === 1 ? "Versão" : "Versões", hint: "todas as versões dos checklists" },
-    { key: "aguardando", icon: Clock, color: "var(--color-status-warning)", bg: "color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))", value: awaiting.length, label: "Aguardando o guincheiro", hint: firstAwaiting ? `pedida ${daysAgoText(firstAwaiting.startedAt, now)}` : "nenhuma em aberto" },
-    { key: "anteriores", icon: History, color: "var(--color-status-draft)", bg: "color-mix(in srgb, var(--color-status-draft) 12%, var(--surface-panel))", value: superseded.length, label: superseded.length === 1 ? "Versão anterior" : "Versões anteriores", hint: "preservadas, só consulta" },
-  ];
-
-  const columns: readonly DenseColumn<ChecklistRunSummaryItem>[] = [
-    { key: "nome", header: "Checklist", width: "32%", render: (run) => <b>{runDisplayName(run)}</b> },
-    { key: "versao", header: "Versão", width: "13%", render: (run) => versionChip({ current: run.supersededByRunId === null, version: runChainVersion(run, runs) }) },
-    {
-      key: "situacao",
-      header: "Situação",
-      width: "21%",
-      render: (run) =>
-        run.supersededByRunId !== null ? (
-          <CellChip tone="default">Versão substituída</CellChip>
-        ) : isAwaitingCorrection(run) ? (
-          <CellChip tone="warning">Aguardando o guincheiro</CellChip>
-        ) : (
-          <CellChip tone={getChecklistRunStatusTone(run.status)}>{getChecklistRunStatusLabel(run.status)}</CellChip>
-        ),
-    },
-    { key: "inicio", header: "Iniciado", tabular: true, render: (run) => formatDateTime(run.startedAt) },
-    { key: "fim", header: "Concluído", tabular: true, render: (run) => (run.completedAt ? formatDateTime(run.completedAt) : "—") },
-  ];
-
-  const renderDetail = (run: ChecklistRunSummaryItem) => {
-    const previous = byId(run.reopenedFromRunId);
-    const vigente = run.supersededByRunId !== null ? byId(run.currentRunId) : null;
-    return (
-      <div className="pat-ab-detail-content">
-        <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
-          <div className="pat-ab-detail-col">
-            <Prop label="Formulário">{`v${run.templateVersion} · versão ${runChainVersion(run, runs)}`}</Prop>
-            <Prop label="Iniciado em">{formatDateTime(run.startedAt)}</Prop>
-            <Prop label="Concluído em">{run.completedAt ? formatDateTime(run.completedAt) : "ainda não concluído"}</Prop>
-          </div>
-          <div className="pat-ab-detail-col">
-            {run.supersededByRunId !== null ? (
-              <>
-                <Prop label="Situação na época">{getChecklistRunStatusLabel(run.status)}</Prop>
-                <Prop label="Substituída por">{vigente ? `v${runChainVersion(vigente, runs)}, iniciada em ${formatDateTime(vigente.startedAt)}` : "versão não vinculada a este dossiê"}</Prop>
-              </>
-            ) : (
-              <Prop label="Situação">{isAwaitingCorrection(run) ? "Aguardando o guincheiro" : getChecklistRunStatusLabel(run.status)}</Prop>
-            )}
-            {run.reopenedFromRunId ? (
-              <>
-                <Prop label="Reaberta em">{formatDateTime(run.startedAt)}</Prop>
-                <Prop label="Quem preenche">Guincheiro (aplicativo)</Prop>
-              </>
-            ) : null}
-          </div>
-        </div>
-        <div className="pat-ab-detail-actions">
-          {previous ? (
-            <Button type="button" size="sm" variant="secondary" onClick={() => setExpanded(previous.id)}>
-              <History size={14} aria-hidden /> {`Ver versão anterior (v${runChainVersion(previous, runs)})`}
-            </Button>
-          ) : null}
-          {vigente ? (
-            <Button type="button" size="sm" variant="secondary" onClick={() => setExpanded(vigente.id)}>
-              <ClipboardList size={14} aria-hidden /> {`Ver versão vigente (v${runChainVersion(vigente, runs)})`}
-            </Button>
-          ) : null}
-          {canReopen && isReopenableRun(run, legacyRunIds) ? (
-            <Button type="button" size="sm" onClick={() => onReopen(run.id)} disabled={locked} title={locked ? LOCK_TITLE : undefined}>
-              <RefreshCw size={14} aria-hidden /> Reabrir para correção
-            </Button>
-          ) : null}
-        </div>
-      </div>
-    );
-  };
-
-  // Dossiê só com vistoria antiga: não há gesto a oferecer.
-  const headerAction = canReopen && !runs.every((run) => run.historical || legacyRunIds.has(run.id)) ? (
-    <Button
-      type="button"
-      size="sm"
-      onClick={() => onReopen(null)}
-      disabled={locked || reopenable.length === 0}
-      title={locked ? LOCK_TITLE : reopenable.length === 0 ? "Nenhum checklist concluído para reabrir: os que existem já estão em correção." : undefined}
-    >
-      <RefreshCw size={14} aria-hidden /> Reabrir para correção
-    </Button>
-  ) : undefined;
-
-  return (
-    <div style={panelStack} data-painel="checklist-correcao">
-      {error ? <StaleDataBanner lastUpdatedAt={loadedAt} onRetry={onRetry} /> : null}
-      {!canReopen ? (
-        <Alert title="Só consulta">Você pode consultar os checklists e as versões anteriores. Reabrir um checklist concluído é da gestão do pátio.</Alert>
-      ) : null}
-      {firstAwaiting ? (
-        <Alert title={`Correção pedida em ${formatDateTime(firstAwaiting.startedAt)}.`} tone="warning">
-          O guincheiro recebeu a tarefa no aplicativo e ainda não concluiu.{" "}
-          {firstAwaiting.reopenedFromRunId && byId(firstAwaiting.reopenedFromRunId) ? (
-            <button type="button" className="pat-link" onClick={() => setExpanded(firstAwaiting.reopenedFromRunId)}>
-              Ver versão anterior
-            </button>
-          ) : null}
-        </Alert>
-      ) : null}
-      <div className="pat-kpi-row" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))", marginBottom: 0 }} role="group" aria-label="Filtrar a lista de checklists">
-        {indicators.map((item) => (
-          <KpiStatCard
-            key={item.key}
-            icon={item.icon}
-            iconColor={item.color}
-            iconBg={item.bg}
-            value={item.value}
-            label={item.label}
-            hint={item.hint}
-            pressed={(filter ?? "todas") === item.key}
-            ariaLabel={`${item.label}: ${item.value} — filtrar a lista`}
-            onClick={() => setFilter(item.key === "todas" || filter === item.key ? null : item.key)}
-          />
-        ))}
-      </div>
-      <ActionCard title="Checklist do guincho" action={headerAction}>
-        <p style={{ ...smallLegend, margin: "0 0 10px" }}>
-          Preenchido em campo pelo guincheiro (aplicativo). A gestão do pátio pode reabrir um checklist concluído: a versão atual fica preservada como substituída, e
-          o guincheiro recebe a tarefa de corrigir no aplicativo. Clique numa linha para ver as propriedades e as versões.
-        </p>
-        <div style={tableFrame}>
-          <FilterChip filter={filter === "aguardando" ? "aguardando" : filter === "anteriores" ? "anteriores" : null} onClear={() => setFilter(null)} />
-          {listed.length === 0 ? (
-            <StatePanel tone="empty" embedded title="Nenhum checklist neste filtro" detail="Tire o filtro para ver todas as versões." />
-          ) : (
-            <DenseTable
-              columns={columns}
-              rows={listed}
-              keyForRow={(run) => run.id}
-              sort={null}
-              onSort={() => undefined}
-              expandedKey={expanded}
-              onRowClick={(run) => setExpanded((open) => (open === run.id ? null : run.id))}
-              renderDetail={renderDetail}
-              cellTitle={(run, key) => (key === "nome" ? runDisplayName(run) : undefined)}
-              detailColumnWidth={32}
-            />
-          )}
-        </div>
-      </ActionCard>
-    </div>
-  );
-}
-
-// ─────────────── Diálogo "Reabrir checklist para correção" (as 3 aparências) ───────────────
+// ─────────────── Diálogo "Reabrir checklist para correção" ───────────────
 
 function newClientActionId(): string {
   const cryptoApi = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
@@ -804,10 +605,9 @@ export function ChecklistReopenDialog({
   );
 }
 
-// ─────────────── Opções B e C — aba "Vistorias e correções" ───────────────
+// ─────────────── Aba "Vistorias e correções" ───────────────
 
 export type VistoriasCorrecoesPanelProps = {
-  readonly appearance: "B" | "C";
   readonly chain: readonly InspectionVersionItem[];
   readonly runs: readonly ChecklistRunSummaryItem[];
   readonly loading: boolean;
@@ -858,7 +658,7 @@ function rowActions(
   );
 }
 
-/** Opção B: a comparação embaixo da linha — campo a campo na recepção; dados da versão no checklist. */
+/** A comparação embaixo da linha — campo a campo na recepção; dados da versão no checklist. */
 function ComparisonDetail({ row, chain, rows, actions }: { readonly row: VistoriaRow; readonly chain: readonly InspectionVersionItem[]; readonly rows: readonly VistoriaRow[]; readonly actions: ReactNode }) {
   const [all, setAll] = useState(false);
   let body: ReactNode = null;
@@ -898,6 +698,12 @@ function ComparisonDetail({ row, chain, rows, actions }: { readonly row: Vistori
     } else {
       body = <InspectionLaudoGrid version={row.inspection} previous={null} />;
     }
+    body = (
+      <>
+        <p style={{ ...smallLegend, margin: 0 }}>{signatureSentence(row.inspection.laudo.signatureStatus)}</p>
+        {body}
+      </>
+    );
   } else if (row.run) {
     const run = row.run;
     const previous = row.previousKey ? (rows.find((item) => item.key === row.previousKey) ?? null) : null;
@@ -906,11 +712,13 @@ function ComparisonDetail({ row, chain, rows, actions }: { readonly row: Vistori
         <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
           <div className="pat-ab-detail-col">
             <Prop label="Formulário">{`v${run.templateVersion}`}</Prop>
-            <Prop label={row.correction ? "Reaberta em" : "Concluída em"}>{formatDateTime(row.correction ? run.startedAt : run.completedAt)}</Prop>
+            <Prop label={row.correction ? "Reaberta em" : "Iniciada em"}>{formatDateTime(run.startedAt)}</Prop>
+            <Prop label="Concluída em">{run.completedAt ? formatDateTime(run.completedAt) : "ainda não concluída"}</Prop>
           </div>
           <div className="pat-ab-detail-col">
-            <Prop label={row.correction ? "Quem preenche" : "Preenchida por"}>Guincheiro (aplicativo)</Prop>
+            <Prop label={row.correction ? "Quem preenche" : "Preenchida por"}>{filledBy(run)}</Prop>
             <Prop label="Situação">{row.statusLabel}</Prop>
+            {run?.collectionJustification ? <WebCollectionSeal justification={run.collectionJustification} /> : null}
           </div>
         </div>
         {previous?.run ? (
@@ -938,68 +746,10 @@ function ComparisonDetail({ row, chain, rows, actions }: { readonly row: Vistori
   );
 }
 
-/** Opção C: as propriedades e as ações da versão, embaixo da linha. */
-function PropertiesDetail({ row, chain, rows, actions }: { readonly row: VistoriaRow; readonly chain: readonly InspectionVersionItem[]; readonly rows: readonly VistoriaRow[]; readonly actions: ReactNode }) {
-  let left: ReactNode = null;
-  let right: ReactNode = null;
-  if (row.inspection) {
-    const version = row.inspection;
-    const previous = previousInspectionVersion(chain, version);
-    const changed = changedLaudoFields(version, previous);
-    left = (
-      <>
-        <Prop label="Versão">{`${version.version} · ${version.stateLabel}`}</Prop>
-        <Prop label={version.version > 1 ? "Corrigida em" : "Concluída em"}>{formatDateTime(version.createdAt)}</Prop>
-        {version.reason ? <Prop label="Motivo">{version.reason}</Prop> : null}
-      </>
-    );
-    right =
-      previous && changed.length > 0 ? (
-        INSPECTION_LAUDO_FIELDS.filter((field) => changed.includes(field.key)).map((field) => (
-          <Prop key={field.key} label={field.label}>
-            <s style={{ color: "var(--color-status-warning)" }}>{laudoText(previous.laudo, field.key)}</s> → <b style={{ color: "var(--color-status-success)" }}>{laudoText(version.laudo, field.key)}</b>
-          </Prop>
-        ))
-      ) : (
-        <>
-          <Prop label="Hodômetro (km)">{laudoText(version.laudo, "odometerKm")}</Prop>
-          <Prop label="Lataria">{laudoText(version.laudo, "bodyworkState")}</Prop>
-        </>
-      );
-  } else if (row.run) {
-    const run = row.run;
-    const previous = row.previousKey ? (rows.find((item) => item.key === row.previousKey) ?? null) : null;
-    const vigente = row.currentKey ? (rows.find((item) => item.key === row.currentKey) ?? null) : null;
-    left = (
-      <>
-        <Prop label="Formulário">{`v${run.templateVersion} · versão ${row.version}`}</Prop>
-        <Prop label={row.correction ? "Reaberta em" : "Concluída em"}>{formatDateTime(row.correction ? run.startedAt : run.completedAt)}</Prop>
-        {row.correction ? <Prop label="Quem preenche">Guincheiro (aplicativo)</Prop> : <Prop label="Preenchida por">Guincheiro (aplicativo)</Prop>}
-      </>
-    );
-    right = (
-      <>
-        <Prop label="Situação">{run.supersededByRunId === null ? row.statusLabel : `Substituída · na época: ${getChecklistRunStatusLabel(run.status)}`}</Prop>
-        {previous?.run ? <Prop label="Versão anterior">{`v${previous.version}, concluída em ${formatDateTime(previous.run.completedAt)}`}</Prop> : null}
-        {vigente?.run ? <Prop label="Substituída por">{`v${vigente.version} em ${formatDateTime(vigente.run.startedAt)}`}</Prop> : null}
-      </>
-    );
-  }
-  return (
-    <div className="pat-ab-detail-content" data-detalhe={row.key}>
-      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
-        <div className="pat-ab-detail-col">{left}</div>
-        <div className="pat-ab-detail-col">{right}</div>
-      </div>
-      {actions}
-    </div>
-  );
-}
-
 const LANE_X0 = 190;
 const LANE_X1 = 1080;
 
-/** Opção B: a linha das versões — uma raia por vistoria, um ponto por versão (clicável), "hoje" tracejado. */
+/** A linha das versões — uma raia por vistoria, um ponto por versão (clicável), "hoje" tracejado. */
 export function VersionLanes({ rows, selectedKey, onSelect, now }: { readonly rows: readonly VistoriaRow[]; readonly selectedKey: string | null; readonly onSelect: (key: string) => void; readonly now: Date }) {
   const lanes: { key: string; label: string; rows: VistoriaRow[] }[] = [];
   for (const row of [...rows].sort((a, b) => a.when.localeCompare(b.when))) {
@@ -1112,7 +862,7 @@ export function VersionLanes({ rows, selectedKey, onSelect, now }: { readonly ro
   );
 }
 
-/** Opção C: a correção em andamento como passos (TimelineRow), do status e das datas que o servidor já entrega. */
+/** A correção em andamento como passos (TimelineRow), do status e das datas que o servidor já entrega. */
 function CorrectionSteps({ row, now }: { readonly row: VistoriaRow; readonly now: Date }) {
   const steps: { color: string; done: boolean; title: string; detail: string }[] = [
     { color: "var(--color-status-success)", done: true, title: "Reaberta para correção pela gestão", detail: formatDateTime(row.when) },
@@ -1142,7 +892,6 @@ function CorrectionSteps({ row, now }: { readonly row: VistoriaRow; readonly now
 }
 
 export function VistoriasCorrecoesPanel({
-  appearance,
   chain,
   runs,
   loading,
@@ -1161,7 +910,7 @@ export function VistoriasCorrecoesPanel({
 }: VistoriasCorrecoesPanelProps) {
   const rows = buildVistoriaRows(chain, runs);
   const [filter, setFilter] = useState<VistoriaFilter | null>(null);
-  const [expanded, setExpanded] = useState<string | null>(focusKey ?? (appearance === "B" ? (rows[0]?.key ?? null) : null));
+  const [expanded, setExpanded] = useState<string | null>(focusKey ?? rows[0]?.key ?? null);
 
   useEffect(() => {
     if (focusKey) {
@@ -1183,16 +932,13 @@ export function VistoriasCorrecoesPanel({
   const actionsFor = (row: VistoriaRow) => rowActions(row, { canReopen, legacyRunIds, canCorrect, locked, onReopen, onCorrect, onOpen: open }, rows);
   const toggleFilter = (key: VistoriaFilter) => setFilter((current) => (current === key ? null : key));
 
-  const wide = appearance === "B";
-  const baseColumns: DenseColumn<VistoriaRow>[] = [
-    { key: "nome", header: "Vistoria", width: wide ? "28%" : "18%", render: (row) => <b>{row.name}</b> },
-    { key: "versao", header: "Versão", width: wide ? "13%" : "11%", render: (row) => versionChip(row) },
-    { key: "situacao", header: "Situação", width: wide ? "22%" : "23%", render: (row) => <CellChip tone={row.statusTone}>{row.statusLabel}</CellChip> },
-    { key: "quando", header: "Quando", tabular: true, width: wide ? "13%" : "11%", render: (row) => shortDateTime(row.when) },
-    { key: "ato", header: "O que foi feito", width: wide ? undefined : "16%", render: (row) => row.act },
+  const columns: DenseColumn<VistoriaRow>[] = [
+    { key: "nome", header: "Vistoria", width: "28%", render: (row) => <b>{row.name}</b> },
+    { key: "versao", header: "Versão", width: "13%", render: (row) => versionChip(row) },
+    { key: "situacao", header: "Situação", width: "22%", render: (row) => <CellChip tone={row.statusTone}>{row.statusLabel}</CellChip> },
+    { key: "quando", header: "Quando", tabular: true, width: "13%", render: (row) => shortDateTime(row.when) },
+    { key: "ato", header: "O que foi feito", render: (row) => row.act },
   ];
-  const columns: DenseColumn<VistoriaRow>[] =
-    appearance === "C" ? [...baseColumns, { key: "motivo", header: "Motivo", render: (row) => row.reason ?? "—" }] : baseColumns;
 
   const table = (
     <div style={tableFrame}>
@@ -1208,15 +954,9 @@ export function VistoriasCorrecoesPanel({
           onSort={() => undefined}
           expandedKey={expanded}
           onRowClick={(row) => setExpanded((current) => (current === row.key ? null : row.key))}
-          renderDetail={(row) =>
-            appearance === "B" ? (
-              <ComparisonDetail row={row} chain={chain} rows={rows} actions={actionsFor(row)} />
-            ) : (
-              <PropertiesDetail row={row} chain={chain} rows={rows} actions={actionsFor(row)} />
-            )
-          }
+          renderDetail={(row) => <ComparisonDetail row={row} chain={chain} rows={rows} actions={actionsFor(row)} />}
           cellTitle={(row, key) =>
-            key === "nome" ? row.name : key === "motivo" ? (row.reason ?? undefined) : key === "ato" ? row.act : key === "quando" ? formatDateTime(row.when) : undefined
+            key === "nome" ? row.name : key === "ato" ? (row.reason ? `${row.act} · Motivo: ${row.reason}` : row.act) : key === "quando" ? formatDateTime(row.when) : undefined
           }
           detailColumnWidth={32}
         />
@@ -1225,57 +965,30 @@ export function VistoriasCorrecoesPanel({
   );
 
   return (
-    <div style={panelStack} data-painel="vistorias-correcoes" data-opcao={appearance}>
+    <div style={panelStack} data-painel="vistorias-correcoes">
       {error ? <StaleDataBanner lastUpdatedAt={loadedAt} onRetry={onRetry} /> : null}
       {!canReopen && !canCorrect ? (
         <Alert title="Só consulta">Você pode consultar as vistorias e as versões anteriores. Reabrir um checklist do guincho é da gestão do pátio, e corrigir a vistoria de recepção é de quem faz a vistoria no pátio.</Alert>
       ) : null}
-      {appearance === "B" ? (
-        <div className="pat-kpi-row pat-kpi-row--4" style={{ marginBottom: 0 }} role="group" aria-label="Filtrar a lista de versões">
-          {indicators.map((item) => (
-            <KpiStatCard
-              key={item.key}
-              icon={item.icon}
-              iconColor={item.color}
-              iconBg={item.bg}
-              value={item.value}
-              label={item.label}
-              hint={item.hint}
-              pressed={filter === item.key}
-              ariaLabel={`${item.label}: ${item.value} — filtrar a lista`}
-              onClick={() => toggleFilter(item.key)}
-            />
-          ))}
-        </div>
-      ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 10 }} role="group" aria-label="Filtrar a lista de versões">
-          {indicators.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                className="pat-kpi pat-kpi--clickable"
-                style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 10, padding: "10px 12px", textAlign: "left" }}
-                aria-pressed={filter === item.key}
-                aria-label={`${item.label}: ${item.value} — filtrar a lista`}
-                onClick={() => toggleFilter(item.key)}
-              >
-                <span className="pat-kpi__tile" style={{ background: item.bg, color: item.color }} aria-hidden="true">
-                  <Icon size={16} />
-                </span>
-                <span style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-                  <b style={{ fontSize: 20, fontWeight: 800, color: "var(--text-strong)", lineHeight: 1.1 }}>{item.value}</b>
-                  <span style={{ fontSize: 12, color: "var(--text-primary)", fontWeight: 600 }}>{item.label}</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-      {appearance === "B" ? <VersionLanes rows={rows} selectedKey={expanded} onSelect={open} now={now} /> : null}
-      {appearance === "C" && awaiting ? (
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 300px", gap: 14, alignItems: "start" }}>
+      <div className="pat-kpi-row pat-kpi-row--4" style={{ marginBottom: 0 }} role="group" aria-label="Filtrar a lista de versões">
+        {indicators.map((item) => (
+          <KpiStatCard
+            key={item.key}
+            icon={item.icon}
+            iconColor={item.color}
+            iconBg={item.bg}
+            value={item.value}
+            label={item.label}
+            hint={item.hint}
+            pressed={filter === item.key}
+            ariaLabel={`${item.label}: ${item.value} — filtrar a lista`}
+            onClick={() => toggleFilter(item.key)}
+          />
+        ))}
+      </div>
+      <VersionLanes rows={rows} selectedKey={expanded} onSelect={open} now={now} />
+      {awaiting ? (
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 260px", gap: 14, alignItems: "start" }}>
           {table}
           <aside>
             <CorrectionSteps row={awaiting} now={now} />

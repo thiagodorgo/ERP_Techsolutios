@@ -52,6 +52,16 @@ export function createInsurancePolicyRouter(
   );
 
   router.get(
+    "/insurance-policies/payable-review",
+    requirePermission(INSURANCE_POLICY_PERMISSIONS.read),
+    requirePermission(INSURANCE_SCREEN_PERMISSION),
+    requirePermission("financial_titles:create"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listPayableReview(request));
+    }),
+  );
+
+  router.get(
     "/insurance-policies/:insurancePolicyId",
     requirePermission(INSURANCE_POLICY_PERMISSIONS.read),
     requirePermission(INSURANCE_SCREEN_PERMISSION),

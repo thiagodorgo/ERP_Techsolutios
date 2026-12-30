@@ -28,8 +28,10 @@ function fixture(scope?: typeof NO_FINANCIAL_REACH) {
     if (key === "findByIdForUpdate") return (...args: Parameters<typeof titles.findByIdForUpdate>) => { events.push("lock"); return target.findByIdForUpdate(...args); };
     return typeof value === "function" ? value.bind(target) : value;
   } });
+  const fleetCostCenterId = randomUUID();
   const flags = { abatement: false, cheque: false, closed: "", activeStockExit: false, baseYardId: undefined as string | undefined };
   const finance = {
+    findActiveCostCenterIdByName: async (name: string) => name === "Frota" ? fleetCostCenterId : undefined,
     titles: observedTitles, titleChanges: changes, lockActorYardScope: async () => scope,
     abatements: { findActiveByTitle: async () => flags.abatement ? { id: "abatement" } : undefined },
     cheques: { findPendingByTitle: async () => flags.cheque ? [{ id: "cheque" }] : [] },
@@ -47,7 +49,7 @@ function fixture(scope?: typeof NO_FINANCIAL_REACH) {
     resolveSupplier: async () => ({ id: supplier, name: "Fornecedor de teste" }),
     hasActiveStockExit: async () => flags.activeStockExit,
   });
-  return { service, fuelLogs, titles, changes, periods, flags, events };
+  return { service, fuelLogs, titles, changes, periods, flags, events, fleetCostCenterId };
 }
 
 test("[FI-01] posto externo cria conta pelo gasto e replay não duplica", async () => {
@@ -69,6 +71,24 @@ test("[FI-01] posto externo cria conta pelo gasto e replay não duplica", async 
   assert.equal(replay.fuelLog.id, first.fuelLog.id);
   assert.equal((await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable"))?.id, title.id);
   assert.deepEqual(periods, ["2026-07"]);
+});
+
+test("T-F6-CENTRO cria o título no centro Frota configurado e preserva a reclassificação", async () => {
+  const { service, titles, fleetCostCenterId } = fixture();
+  const { fuelLog } = await service.create(actor, {
+    vehicle_id: vehicle, operator_id: actor.userId, fueled_at: "2026-07-10T12:00:00Z",
+    liters: 30, total_value: 123.45, odometer: 1000,
+  });
+  const title = await titles.findActiveBySource(actor.tenantId, "fuel_log", fuelLog.id, "payable");
+  assert.ok(title);
+  assert.equal(title.costCenterId, fleetCostCenterId);
+
+  const otherCenterId = randomUUID();
+  await titles.update({ tenantId: actor.tenantId, financialTitleId: title.id, costCenterId: otherCenterId });
+  await service.update(actor, fuelLog.id, { total_value: 130 });
+  const after = await titles.findById(actor.tenantId, title.id);
+  assert.equal(after?.amount, 130);
+  assert.equal(after?.costCenterId, otherCenterId);
 });
 
 test("[F3-PATIO] título conserva o pátio do dia após troca da base da viatura", async (t) => {
@@ -249,6 +269,31 @@ test("[FI-06] forma reservada de gasto do RDV não pode ser alterada pela Frota"
   assert.equal((await service.get(actor, created.fuelLog.id)).fuelLog.totalValue, 123.45);
 });
 
+test("T-F7-CARTAO inclui o legado de cartão na revisão sem alterar o vencimento confirmado", async () => {
+  const { service, fuelLogs, titles } = fixture();
+  const fuel = {
+    tenantId: actor.tenantId, vehicleId: vehicle, operatorId: actor.userId, supplierId: supplier,
+    fueledAt: new Date("2026-07-10T12:00:00Z"), fuelType: "diesel", liters: 30,
+    totalValue: 123.45, odometer: 1000, stationType: "external", paymentMode: "fleet_card",
+  } as const;
+  const dated = await fuelLogs.create({ ...fuel, paymentDueDate: "2026-08-10" });
+  const undated = await fuelLogs.create({ ...fuel, odometer: 1010 });
+  const review = await service.listPayableReview(actor, {});
+  assert.deepEqual(review.items.map(({ id }) => id), [dated.id]);
+  assert.deepEqual(review.needsDueDate.map(({ id }) => id), [undated.id]);
+  assert.equal(await titles.findActiveBySource(actor.tenantId, "fuel_log", dated.id, "payable"), undefined);
+
+  const result = await service.confirmPayableReview(actor, { items: review.items });
+  assert.deepEqual(await service.confirmPayableReview(actor, { items: review.items }), result);
+  const title = await titles.findActiveBySource(actor.tenantId, "fuel_log", dated.id, "payable");
+  assert.ok(title);
+  assert.deepEqual(result, [{ id: dated.id, titleId: title.id }]);
+  assert.equal(title.amount, 123.45);
+  assert.equal(title.dueDate.toISOString().slice(0, 10), "2026-08-10");
+  assert.equal(await titles.findActiveBySource(actor.tenantId, "fuel_log", undated.id, "payable"), undefined);
+  assert.deepEqual((await service.listPayableReview(actor, {})).items, []);
+});
+
 test("[FI-03-LEGADO] corrigir valor preserva vencimento, competência e favorecido da conta antiga", async () => {
   const { service, fuelLogs, titles } = fixture();
   const log = await fuelLogs.create({
@@ -316,6 +361,30 @@ test("[FI-06] observação não cria retroativamente conta ausente", async () =>
   });
   await service.update(actor, first.fuelLog.id, { notes: "observação corrigida" });
   assert.equal(await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable"), undefined);
+});
+
+test("[F5-ABASTECIMENTO] gasto a prazo tardio mantém a data real e reaproveita a competência no reenvio e na correção", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-08-13T12:00:00Z") });
+  const { service, titles, flags } = fixture();
+  flags.closed = "2026-07";
+  const input = {
+    vehicle_id: vehicle, operator_id: actor.userId, fueled_at: "2026-07-10T12:00:00Z",
+    liters: 30, total_value: 123.45, odometer: 1000, client_action_id: randomUUID(),
+  };
+  const first = await service.createOrReplay(actor, input);
+  const replay = await service.createOrReplay(actor, input);
+  assert.equal(first.replayed, false);
+  assert.equal(first.entry.fuelLog.fueledAt.toISOString(), new Date(input.fueled_at).toISOString());
+  const posting = { incurredPeriod: "2026-07", postedPeriod: "2026-08" };
+  assert.deepEqual(first.entry.accountingPosting, posting);
+  assert.deepEqual(replay.entry.accountingPosting, posting);
+  assert.equal(replay.replayed, true);
+  const source = () => titles.findActiveBySource(actor.tenantId, "fuel_log", first.entry.fuelLog.id, "payable");
+  const original = await source();
+  assert.equal(original?.competencia, "2026-08");
+  assert.equal(original?.dueDate.toISOString().slice(0, 10), "2026-07-10");
+  await service.update(actor, first.entry.fuelLog.id, { total_value: 135 });
+  assert.deepEqual([(await source())?.id, (await source())?.amount, (await source())?.competencia], [original?.id, 135, "2026-08"]);
 });
 
 test("[FI-07] data só muda se as duas competências estão abertas; observação passa", async () => {

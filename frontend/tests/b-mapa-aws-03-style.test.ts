@@ -4,10 +4,11 @@ import test from "node:test";
 import type { StyleSpecification } from "maplibre-gl";
 
 import {
-  OPERATIONAL_MAP_STYLE,
+  AWS_MAP_ATTRIBUTION_CONTROL,
   OPERATIONAL_MAP_TOKENS as t,
   awsStyleDescriptorUrl,
   buildPatioSulAwsStyle,
+  hasAwsMapKey,
   loadOperationalMapStyle,
 } from "../src/modules/operations/map/map/mapStyle";
 
@@ -48,21 +49,30 @@ test("T-W02 endereço com região e esquema claro", () => {
   );
 });
 
-test("T-W03 sem chave usa o mapa de reserva; falha não leva a chave no erro", async (context) => {
+test("T-W03 sem chave não carrega estilo (esquemático no canvas); a chave nunca vai ao erro", async (context) => {
   const original = process.env.VITE_AWS_LOCATION_MAP_KEY;
   context.after(() => {
     if (original === undefined) delete process.env.VITE_AWS_LOCATION_MAP_KEY;
     else process.env.VITE_AWS_LOCATION_MAP_KEY = original;
   });
   delete process.env.VITE_AWS_LOCATION_MAP_KEY;
+
+  // Sem chave configurada o mapa NÃO tem tiles: o canvas usa a visão esquemática (A-W3).
+  assert.equal(hasAwsMapKey(), false);
   let called = 0;
   const offline = (async () => { called += 1; throw new Error("https://x?key=chave-teste"); }) as typeof fetch;
-  assert.equal(await loadOperationalMapStyle(offline), OPERATIONAL_MAP_STYLE);
+  // Recusa NA HORA, sem fetch, sem exceção para a tela (o canvas trata o fallback).
+  await assert.rejects(loadOperationalMapStyle(offline), (error: Error) => error.message === "map_style_unavailable");
   assert.equal(called, 0);
 
   process.env.VITE_AWS_LOCATION_MAP_KEY = "chave-teste";
-  await assert.rejects(loadOperationalMapStyle(offline), (error: Error) => error.message === "map_style_unavailable");
+  assert.equal(hasAwsMapKey(), true);
+  await assert.rejects(loadOperationalMapStyle(offline), (error: Error) => !error.message.includes("chave-teste"), "erro não vaza o valor da chave");
   const ok = (async () => new Response(JSON.stringify(synthetic), { status: 200 })) as typeof fetch;
   const styled = await loadOperationalMapStyle(ok);
   assert.deepEqual(styled, buildPatioSulAwsStyle(synthetic), "depois da falha, tenta de novo");
+});
+
+test("T-W01/M17 atribuição da AWS fica sempre ligada (AWS_MAP_ATTRIBUTION_CONTROL)", () => {
+  assert.deepEqual(AWS_MAP_ATTRIBUTION_CONTROL, { compact: true });
 });

@@ -14,6 +14,8 @@ import type { FinancialAccount, FinancialAccountBalance } from "../../accounts/f
 import { cashScope } from "../../dashboard/cash-scope";
 import type { FinancialSummary } from "../../dashboard/financial-summary.types";
 import { EntryDetail, reconciliationPill } from "../../entries/components/EntryDetail";
+import type { ReportLink } from "../financeiro.report-link";
+import { FinanceiroReportButton } from "./FinanceiroReportButton";
 import { TitleDetail } from "../../entries/components/TitleDetail";
 import type { EntriesAggregate, FinancialEntry, ReconciliationPolicy } from "../../entries/financial-entries.types";
 import { paymentMethodLabel, titleOpenBalance } from "../../entries/useFinanceActions";
@@ -100,6 +102,8 @@ export type FinanceiroViewModel = {
   readonly onNewAccount: () => void;
   readonly onNewEntry: () => void;
   readonly onExpenses?: () => void;
+  /** B-LEG-M13-01 (01c) — presente nas abas de títulos para quem lê o relatório; a busca é da própria visão. */
+  readonly report?: { readonly link: (search: string, recorte?: "rotina") => ReportLink; readonly open: (href: string) => void };
   readonly onPay: (title: FinancialTitle, initialAccountId?: string) => void;
   /** Formulário de baixa inline da aparência B; a A ignora e conserva seu modal. */
   readonly payPanel?: { readonly titleId: string; readonly node: ReactNode } | null;
@@ -246,6 +250,7 @@ export function FinanceiroViewA({
       actions={
         <>
           {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
+          {model.report ? <FinanceiroReportButton link={model.report.link(titleSearch)} onOpen={model.report.open} /> : null}
           <YardStampsEntryLink />
           {access.createEntry ? (
             <button type="button" className="pat-btn pat-btn--primary" onClick={model.onNewEntry}>

@@ -4,7 +4,8 @@ import { Link } from "react-router-dom";
 
 import { DenseTable } from "../../../../components/dense-list";
 import type { DenseColumn } from "../../../../components/dense-list/types";
-import { KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../../components/patterns";
+import { DetailProp, KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../../components/patterns";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { PeriodFields } from "../../yard-stamps/YardStampsFilters";
@@ -369,15 +370,6 @@ export function FilterChipBar({ model }: { readonly model: FiscalDocumentsViewMo
   );
 }
 
-function Prop({ label, children }: { readonly label: string; readonly children: ReactNode }) {
-  return (
-    <div className="pat-ab-detail-field">
-      <span className="pat-ab-detail-label">{label}</span>
-      <span className="pat-ab-detail-val">{children}</span>
-    </div>
-  );
-}
-
 /** O detalhe de uma nota: as propriedades e o caminho para a ficha do processo (onde a nota é emitida). */
 export function FiscalDetail({ model, document, withProgress }: { readonly model: FiscalDocumentsViewModel; readonly document: FiscalDocument; readonly withProgress: boolean }) {
   const state = model.details[document.id];
@@ -405,24 +397,24 @@ export function FiscalDetail({ model, document, withProgress }: { readonly model
     <div className="pat-ab-detail-content" data-detalhe-de={document.id}>
       <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
         <div className="pat-ab-detail-col">
-          <Prop label="Número">{document.number ? `nº ${document.number}` : "ainda sem número"}</Prop>
-          <Prop label="Valor">{formatBrl(document.totalAmount)}</Prop>
-          <Prop label="Placa">{document.plate ?? "—"}</Prop>
-          <Prop label="Nome">{document.partyName ?? "—"}</Prop>
-          <Prop label="Emitida para">{document.recipientRole ? RECIPIENT_LABEL[document.recipientRole] : "—"}</Prop>
-          <Prop label="Pátio">{yardNameOf(model, origin?.yardId ?? document.yardId)}</Prop>
-          <Prop label="Origem">{origin?.serviceDescription ?? "Origem indisponível"}</Prop>
+          <DetailProp label="Número">{document.number ? `nº ${document.number}` : "ainda sem número"}</DetailProp>
+          <DetailProp label="Valor">{formatBrl(document.totalAmount)}</DetailProp>
+          <DetailProp label="Placa">{document.plate ?? "—"}</DetailProp>
+          <DetailProp label="Nome">{document.partyName ?? "—"}</DetailProp>
+          <DetailProp label="Emitida para">{document.recipientRole ? RECIPIENT_LABEL[document.recipientRole] : "—"}</DetailProp>
+          <DetailProp label="Pátio">{yardNameOf(model, origin?.yardId ?? document.yardId)}</DetailProp>
+          <DetailProp label="Origem">{origin?.serviceDescription ?? "Origem indisponível"}</DetailProp>
         </div>
         <div className="pat-ab-detail-col">
-          <Prop label="Situação">
+          <DetailProp label="Situação">
             <SituationPill situation={situation} />
-          </Prop>
-          <Prop label="Emissão">{formatDateTime(document.issuedAt)}</Prop>
-          {withProgress || document.status === "CONFIRMED" ? <Prop label="Confirmada em">{detail ? formatDateTime(detail.confirmedAt) : pending}</Prop> : null}
-          {document.status === "CANCELLED" ? <Prop label="Cancelada em">{detail ? formatDateTime(detail.cancelledAt) : pending}</Prop> : null}
-          {document.status === "REJECTED" ? <Prop label="Motivo da recusa">{detail ? (detail.rejectionMessage ?? "a prefeitura não informou") : pending}</Prop> : null}
-          {(shownStatus === "CANCELLED" || shownStatus === "CANCELLING") && detail?.cancelReason ? <Prop label="Motivo do cancelamento">{detail.cancelReason}</Prop> : null}
-          {detail?.archivedAt ? <Prop label="Arquivada em">{formatDateTime(detail.archivedAt)}</Prop> : null}
+          </DetailProp>
+          <DetailProp label="Emissão">{formatDateTime(document.issuedAt)}</DetailProp>
+          {withProgress || document.status === "CONFIRMED" ? <DetailProp label="Confirmada em">{detail ? formatDateTime(detail.confirmedAt) : pending}</DetailProp> : null}
+          {document.status === "CANCELLED" ? <DetailProp label="Cancelada em">{detail ? formatDateTime(detail.cancelledAt) : pending}</DetailProp> : null}
+          {document.status === "REJECTED" ? <DetailProp label="Motivo da recusa">{detail ? (detail.rejectionMessage ?? "a prefeitura não informou") : pending}</DetailProp> : null}
+          {(shownStatus === "CANCELLED" || shownStatus === "CANCELLING") && detail?.cancelReason ? <DetailProp label="Motivo do cancelamento">{detail.cancelReason}</DetailProp> : null}
+          {detail?.archivedAt ? <DetailProp label="Arquivada em">{formatDateTime(detail.archivedAt)}</DetailProp> : null}
         </div>
       </div>
       {situation === "STUCK" ? (
@@ -463,6 +455,8 @@ const SORT_FIELD: Readonly<Record<string, string>> = { number: "number", issued:
 /** A lista de uma linha por nota; clicar (ou Enter/Espaço) abre o detalhe logo abaixo, um por vez. */
 export function FiscalTable({ model, withProgress = false }: { readonly model: FiscalDocumentsViewModel; readonly withProgress?: boolean }) {
   const [openKey, setOpenKey] = useState<string | null>(null);
+  // Janela estreita: só o que identifica a nota; o resto está no detalhe.
+  const narrow = useNarrowScreen("(max-width: 900px)");
   const rows = model.list.data?.items ?? [];
   const toggle = (document: FiscalDocument) => {
     setOpenKey((current) => (current === document.id ? null : document.id));
@@ -483,12 +477,13 @@ export function FiscalTable({ model, withProgress = false }: { readonly model: F
     { key: "amount", header: "VALOR", width: "13%", align: "right", tabular: true, sortable: true, render: (d) => <b>{formatBrl(d.totalAmount)}</b> },
     { key: "status", header: "SITUAÇÃO", width: "18%", sortable: true, render: (d) => <SituationPill situation={situationOf(d)} /> },
   ];
+  const visibleColumns = narrow ? columns.filter((column) => ["number", "name", "amount", "status"].includes(column.key)).map((column) => ({ ...column, width: "25%" })) : columns;
   const [field, dir] = model.filter.sort.split(":") as [string, "asc" | "desc"];
   const sortKey = Object.keys(SORT_FIELD).find((key) => SORT_FIELD[key] === field)!;
   const onSort = (key: string) => model.onFilter({ ...model.filter, sort: `${SORT_FIELD[key]}:${key === sortKey && dir === "desc" ? "asc" : "desc"}` as FiscalSort });
   return (
     <DenseTable
-      columns={columns}
+      columns={visibleColumns}
       rows={rows}
       keyForRow={(d) => d.id}
       sort={{ key: sortKey, dir }}

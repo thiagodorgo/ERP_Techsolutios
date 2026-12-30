@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { deriveCompetencia } from "../../config/business-time.js";
 
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { assertFleetSourceTitleAccess, reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
@@ -198,9 +199,11 @@ export class FineService {
 
     return this.runCostUnit(actor, id, async (unit) => {
       const created = await unit.fines.create(input);
-      if (unit.finance && created.prazoPagamento) await reconcileFineCost(unit.finance, actor, created, "create");
+      const accountingPosting = unit.finance && created.prazoPagamento
+        ? await reconcileFineCost(unit.finance, actor, created)
+        : undefined;
       await this.applyResponsibleStatementEffect(actor, created, responsibleInstallmentTotal, unit.statementEffects);
-      return created;
+      return accountingPosting ? { ...created, accountingPosting } : created;
     });
   }
 
@@ -311,11 +314,12 @@ export class FineService {
       throw new FineError(404, "FINE_NOT_FOUND", "not_found", "Fine was not found.");
     }
 
+    let accountingPosting: Fine["accountingPosting"];
     if (unit.finance && updated.prazoPagamento &&
         (input.valor !== undefined || input.orgao !== undefined || input.dataInfracao !== undefined ||
          input.prazoPagamento !== undefined || input.status === "cancelada" || input.status === "deferida" ||
          input.isActive !== undefined)) {
-      await reconcileFineCost(unit.finance, actor, updated, "update", unit.scope);
+      accountingPosting = await reconcileFineCost(unit.finance, actor, updated, current, unit.scope);
     }
     if (isSetOrChange) {
       await this.applyResponsibleStatementEffect(actor, updated, responsibleInstallmentTotal, unit.statementEffects);
@@ -325,7 +329,7 @@ export class FineService {
       await this.applyResponsibleStatementEffect(actor, updated, restatedInstallmentTotal, unit.statementEffects);
     }
 
-    return updated;
+    return accountingPosting ? { ...updated, accountingPosting } : updated;
   }
 
   private runCostUnit<T>(actor: FineActorContext, fineId: string, work: (unit: FineCostContext) => Promise<T>): Promise<T> {
@@ -498,13 +502,24 @@ async function reconcileFineCost(
   finance: FinancialUowContext,
   actor: FineActorContext,
   fine: Fine,
-  operation: "create" | "update",
+  previous?: Fine,
   scope?: EffectiveUserAccessScope,
-): Promise<void> {
-  const cost = fineCost(fine, operation === "update");
-  if (cost) {
-    await reconcileFleetCostInUnit(finance, actor, cost, (title) => assertFleetSourceTitleAccess(title, scope, actor.userId, fine.createdBy));
+): Promise<Fine["accountingPosting"]> {
+  const cost = fineCost(fine, previous !== undefined);
+  if (!cost) return undefined;
+  const incurredPeriod = deriveCompetencia(cost.incurredAt);
+  const current = previous?.dataInfracao.getTime() === fine.dataInfracao.getTime()
+    ? await finance.titles.findActiveBySource(actor.tenantId, "fine", fine.id, "payable")
+    : undefined;
+  const outcome = await reconcileFleetCostInUnit(finance, actor, {
+    ...cost,
+    incurredAt: current && current.competencia !== incurredPeriod ? current.issueDate : cost.incurredAt,
+    postLateAt: previous ? undefined : new Date(),
+  }, (title) => assertFleetSourceTitleAccess(title, scope, actor.userId, fine.createdBy));
+  if ("title" in outcome && outcome.kind !== "removed" && outcome.title.competencia !== incurredPeriod) {
+    return { incurredPeriod, postedPeriod: outcome.title.competencia };
   }
+  return undefined;
 }
 
 function fineCost(fine: Fine, legacy: boolean): FleetCost | undefined {

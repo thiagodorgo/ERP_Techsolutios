@@ -25,6 +25,11 @@ class BootstrapSessionCodec {
     'expensePolicy': _expensePolicyToJson(s.expensePolicy),
     'ownerKey': s.ownerKey,
     'mobileAppAllowed': s.mobileAppAllowed,
+    'access': {
+      'towAllowed': s.screenAccess.towAllowed,
+      'home': s.screenAccess.home?.id,
+      'screens': s.screenAccess.screens.map((screen) => screen.id).toList(),
+    },
   };
 
   static Map<String, Object?> _tenantToJson(TenantContext t) => {
@@ -93,6 +98,19 @@ class BootstrapSessionCodec {
     ),
     ownerKey: j['ownerKey'] as String?,
     mobileAppAllowed: j['mobileAppAllowed'] as bool?,
+    screenAccess: switch (j['access']) {
+      {
+        'towAllowed': final bool allowed,
+        'home': final home,
+        'screens': final screens,
+      } =>
+        MobileScreenAccess.fromFields(
+          towAllowed: allowed,
+          home: home,
+          screens: screens,
+        ),
+      _ => const MobileScreenAccess.closed(),
+    },
   );
 
   static TenantContext _tenantFromJson(Map<String, dynamic> j) => TenantContext(

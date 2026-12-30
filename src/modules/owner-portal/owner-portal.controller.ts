@@ -1,5 +1,6 @@
 import type { Request } from "express";
 
+import { CepError } from "../registry/geo/cep.types.js";
 import { OwnerPortalBadRequestError, parseLookupRequest, parsePayerRequest, parseReleaseRequestNote } from "./owner-portal.validators.js";
 import type { OwnerPortalService } from "./owner-portal.service.js";
 
@@ -102,6 +103,25 @@ export class OwnerPortalController {
             error: { code: "CHALLENGE_FAILED", message: "Verificação de segurança inválida. Recarregue e tente novamente." },
           },
         };
+    }
+  }
+
+  async payerCep(request: Request): Promise<ControllerResult> {
+    const service = await this.resolveService();
+    try {
+      const result = await service.payerCep({
+        authorization: authorization(request),
+        ip: clientIp(request),
+        cep: typeof request.params.cep === "string" ? request.params.cep : "",
+      });
+      if (result === "session_invalid") return { status: 401, body: SESSION_INVALID_BODY };
+      if (result === "rate_limited") return { status: 429, body: RATE_LIMITED_BODY };
+      if (result === "unavailable") return { status: 503, body: PORTAL_ERROR_BODY };
+      const { cep, logradouro, complemento, bairro, cidade, uf } = result;
+      return { status: 200, body: { data: { cep, logradouro, complemento, bairro, cidade, uf } } };
+    } catch (error) {
+      if (!(error instanceof CepError)) throw error;
+      return { status: error.statusCode, body: { error: { code: error.code, message: error.message } } };
     }
   }
 

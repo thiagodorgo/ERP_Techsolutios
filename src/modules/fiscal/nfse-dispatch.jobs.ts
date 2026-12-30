@@ -2,6 +2,7 @@
 // reserva, com lease, chave estável e consulta ao provedor ANTES de qualquer reenvio. Timeout/erro ambíguo
 // depois do intento gravado ⇒ UNKNOWN (nunca erro definitivo com despacho já enviado — perda de dado grave).
 // Emissor padrão FECHADO em produção: nada sai do servidor até regra/credencial aprovadas (P3: despacho parado).
+import { runCutoverWork, type CutoverAdmission } from "../legacy-import/cutover-work.js";
 import type { FiscalDocumentRepository } from "./fiscal-document.repository.js";
 import {
   ClosedNfseIssuer,
@@ -19,6 +20,7 @@ import { isValidAccessKey } from "./providers/national/national-nfse.contract.js
 export const NFSE_DISPATCH_LEASE_MS = 30_000;
 
 export type NfseDispatchDependencies = {
+  readonly admission?: CutoverAdmission;
   readonly repository: FiscalDocumentRepository;
   readonly issuer: NfseIssuerPort;
   readonly buildRequest: (document: FiscalDocument) => Promise<NfseIssueRequest>;
@@ -47,7 +49,16 @@ export type NfseDispatchRunResult = {
   readonly outcome: NfseDispatchOutcome;
 };
 
-export async function dispatchNextPendingNfse(
+export function dispatchNextPendingNfse(
+  tenantId: string,
+  dependencies: NfseDispatchDependencies,
+  options: NfseDispatchOptions = {},
+): Promise<NfseDispatchRunResult> {
+  return runCutoverWork(tenantId, "dispatch", () => dispatchNextPendingNfseAdmitted(tenantId, dependencies, options),
+    ({ outcome }) => outcome !== "unknown" && outcome !== "already_resolved", dependencies.admission);
+}
+
+async function dispatchNextPendingNfseAdmitted(
   tenantId: string,
   dependencies: NfseDispatchDependencies,
   options: NfseDispatchOptions = {},
@@ -62,7 +73,16 @@ export async function dispatchNextPendingNfse(
 
 // Resolução de despacho parado (SENT com lease expirado, ou UNKNOWN): consulta pela DPS no emissor nacional.
 // Os demais emissores consultam pela chave estável antes de um possível reenvio.
-export async function resolveStalledNfseDispatch(
+export function resolveStalledNfseDispatch(
+  tenantId: string,
+  dependencies: NfseDispatchDependencies,
+  options: NfseDispatchOptions = {},
+): Promise<NfseDispatchRunResult> {
+  return runCutoverWork(tenantId, "dispatch", () => resolveStalledNfseDispatchAdmitted(tenantId, dependencies, options),
+    ({ outcome }) => outcome !== "unknown" && outcome !== "already_resolved", dependencies.admission);
+}
+
+async function resolveStalledNfseDispatchAdmitted(
   tenantId: string,
   dependencies: NfseDispatchDependencies,
   options: NfseDispatchOptions = {},

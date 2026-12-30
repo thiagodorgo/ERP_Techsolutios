@@ -244,3 +244,45 @@ ALTER TABLE "user_deactivation_requests" DROP CONSTRAINT "user_deactivation_requ
 
 -- DropForeignKey
 ALTER TABLE "user_deactivation_requests" DROP CONSTRAINT "user_deactivation_requests_tenant_id_fkey";
+
+-- DropForeignKey
+ALTER TABLE "branch_receita_lookups" DROP CONSTRAINT "branch_receita_lookups_tenant_id_fkey";
+
+-- DropForeignKey
+ALTER TABLE "branch_receita_lookups" DROP CONSTRAINT "branch_receita_lookups_tenant_id_performed_by_fkey";
+
+-- DropForeignKey
+ALTER TABLE "branches" DROP CONSTRAINT "branches_receita_lookup_fk";
+
+-- DropForeignKey
+ALTER TABLE "legacy_cutover_admissions" DROP CONSTRAINT "legacy_cutover_admissions_tenant_id_fkey";
+
+-- DropForeignKey
+ALTER TABLE "legacy_cutover_notices" DROP CONSTRAINT "legacy_cutover_notices_tenant_id_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_margin_ledger_entries" DROP CONSTRAINT "vehicle_margin_ledger_entries_adjustment_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_margin_ledger_entries" DROP CONSTRAINT "vehicle_margin_ledger_entries_rate_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_margin_ledger_entries" DROP CONSTRAINT "vehicle_margin_ledger_entries_tenant_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_margin_ledger_entries" DROP CONSTRAINT "vehicle_margin_ledger_entries_yard_fkey";
+
+-- DropTable
+DROP TABLE "branch_receita_lookups";
+
+-- DropTable
+DROP TABLE "branch_receita_monthly_usage";
+
+-- DropTable
+DROP TABLE "legacy_cutover_admissions";
+
+-- DropTable
+DROP TABLE "legacy_cutover_notices";
+
+-- DropTable
+DROP TABLE "vehicle_margin_ledger_entries";

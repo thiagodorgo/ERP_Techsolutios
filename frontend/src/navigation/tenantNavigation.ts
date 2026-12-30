@@ -684,6 +684,16 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    id: "tenant-integrations",
+    label: "Integrações",
+    path: "/administrator/settings/integrations",
+    scope: "tenant",
+    mode: "tenant_admin",
+    requiredPermissions: ["provider_connections:read"],
+    icon: "settings",
+    status: "implemented",
+  },
+  {
     id: "tenant-checklists",
     label: "Checklists",
     path: "/administrator/checklists",

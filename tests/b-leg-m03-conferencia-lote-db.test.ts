@@ -1,0 +1,208 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test, { after, before } from "node:test";
+
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { RlsPrismaChargeRepository } from "../src/modules/charging/charge-prisma.repository.js";
+import { ChargeService } from "../src/modules/charging/charge.service.js";
+import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
+import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
+import { RlsPrismaImpoundRepository } from "../src/modules/impound/impound-prisma.repository.js";
+import { ImpoundService } from "../src/modules/impound/impound.service.js";
+import { RlsPrismaLegacyCheckRepository } from "../src/modules/release/legacy-billed-period-check-prisma.repository.js";
+import { LegacyBilledPeriodCheckService, type LegacyCheckPorts } from "../src/modules/release/legacy-billed-period-check.service.js";
+import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+
+// B-LEG-M03-CONFERENCIA-PERIODO (F4) — lote no Postgres, em banco só migrado (sem seed de permissão). Tudo é
+// semeado aqui, em organizações novas. Reconferir o hash item a item: o que mudou não grava e o resto grava.
+const url = process.env.DATABASE_URL;
+const ENTRY = new Date("2026-06-10T17:30:00.000Z");
+const NOW = new Date("2026-06-20T18:00:00.000Z");
+const HASH = "a".repeat(64);
+
+if (!url) {
+  test("B-LEG-M03-CONFERENCIA lote db requer DATABASE_URL", { skip: "backend-postgres fornece banco migrado" });
+} else {
+  const admin = createPrismaClient(url);
+  type Org = { tenantId: string; userId: string; yardId: string; profileId: string; batchId: string; actor: ChargeActorContext };
+
+  let role: EphemeralRole;
+  let own: Org;
+  let charges: ChargeService;
+  let service: LegacyBilledPeriodCheckService;
+
+  const actorOf = (tenantId: string, userId: string): ChargeActorContext => ({
+    tenantId, userId, roles: ["manager"], permissions: ["charging:settle", "charging:create", "release:process", "legacy_archive:read_financial"],
+  });
+
+  async function createOrg(): Promise<Org> {
+    const tenantId = randomUUID();
+    await admin.tenant.create({ data: { id: tenantId, name: "Conferência lote", slug: `conf-lote-${tenantId.slice(0, 8)}` } });
+    const userId = randomUUID();
+    await admin.user.create({ data: { id: userId, tenant_id: tenantId, name: "Quem confere", email: `lote-${userId.slice(0, 8)}@example.com` } });
+    await admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: userId, created_by: userId, updated_by: userId, scope_type: "ORGANIZATION" } });
+    const catalog = await admin.serviceCatalog.create({ data: { tenant_id: tenantId, name: "Diária" } });
+    const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT", release_requirements: [], daily_service_catalog_id: catalog.id } });
+    const branchId = await insertFilialSql(admin, tenantId);
+    const yardId = (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "Pátio", address: "Endereço" } })).id;
+    const batchId = (await admin.legacyImportBatch.create({ data: {
+      tenant_id: tenantId, source_snapshot: "lote", extractor_version: "1", transformer_version: "1", dictionary_version: "1", scope: "archive",
+    } })).id;
+    return { tenantId, userId, yardId, profileId: profile.id, batchId, actor: actorOf(tenantId, userId) };
+  }
+
+  async function seedWithEvidence(evidence: Record<string, unknown>, paidOn: string | null = null): Promise<string> {
+    const process = await admin.impoundProcess.create({ data: {
+      tenant_id: own.tenantId, profile_id: own.profileId, yard_id: own.yardId, origin_authority: "Autoridade",
+      vehicle_plate: randomUUID().slice(0, 7).toUpperCase(), vehicle_brand: "Marca", vehicle_model: "Modelo", status: "ACTIVE_CUSTODY", entered_at: ENTRY,
+      regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10, regime_notice_edict_day: 30, regime_auction_eligible_day: 60,
+      regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
+    } });
+    const key = randomUUID();
+    await admin.historicalRecord.create({ data: {
+      tenant_id: own.tenantId, source_system: "patio_legacy", source_table: "veiculos", source_key: key, record_class: "work", period_state: "historical",
+      payload: { ve_data_pagto: paidOn, ve_valor_pago: "98765.43" }, payload_schema_version: "veiculos@1", import_batch_id: own.batchId,
+    } });
+    await admin.legacyRecordMap.create({ data: {
+      tenant_id: own.tenantId, source_system: "patio_legacy", source_table: "veiculos", source_key: key, source_key_normalized: key,
+      target_model: "ImpoundProcess", target_id: process.id, relation_type: "1:1", import_batch_id: own.batchId,
+    } });
+    await admin.historicalRecord.create({ data: {
+      tenant_id: own.tenantId, source_system: "patio_legacy", source_table: "conferencia_evidencia", source_key: key,
+      record_class: "historical", period_state: "open", payload_schema_version: "conferencia_evidencia@1", import_batch_id: own.batchId,
+      integrity_sha256: HASH, payload: evidence,
+    } });
+    return process.id;
+  }
+
+  function buildService(overrides: Partial<LegacyCheckPorts> = {}): LegacyBilledPeriodCheckService {
+    const accessScopes = new RlsUserAccessScopeRepository(role.client);
+    const impound = new ImpoundService(new RlsPrismaImpoundRepository(role.client), undefined, accessScopes);
+    return new LegacyBilledPeriodCheckService({
+      repository: new RlsPrismaLegacyCheckRepository(role.client),
+      getProcess: (actor, id) => impound.get(actor, id),
+      accessScopes,
+      accrueProcess: (...args) => charges.accrueProcess(...args),
+      resolveTariff: async () => ({ id: randomUUID(), unitPrice: 45, currency: "BRL" }) as never,
+      clock: () => NOW,
+      ...overrides,
+    });
+  }
+
+  before(async () => {
+    own = await createOrg();
+    role = await createEphemeralRole(admin, url, (roleUrl) => createPrismaClient(`${roleUrl}${roleUrl.includes("?") ? "&" : "?"}application_name=conferencia-lote`));
+    charges = new ChargeService(new RlsPrismaChargeRepository(role.client), async () => ({ id: randomUUID(), unitPrice: 45, currency: "BRL" }) as never);
+    service = buildService();
+  });
+
+  after(async () => {
+    try { await role?.drop(); } finally { await admin.$disconnect(); }
+  });
+
+  const checks = (processId: string) => admin.legacyBilledPeriodCheck.findMany({ where: { impound_process_id: processId }, orderBy: { seq: "asc" } });
+  const chargesOf = (processId: string) => admin.processCharge.findMany({ where: { process_id: processId }, orderBy: { created_at: "asc" } });
+
+  test("lote db: reconfere o hash item a item; um recusado nao derruba os outros", async () => {
+    const clean = { signals: [], frozenUnpaid: false, openCharge: false, items: [] };
+    const good = await seedWithEvidence(clean);
+    const stale = await seedWithEvidence(clean);
+    const result = await service.batch(own.actor, {
+      items: [{ process_id: good, evidence_hash: HASH }, { process_id: stale, evidence_hash: "b".repeat(64) }],
+      acknowledged_count: 2,
+    });
+    const byProcess = Object.fromEntries(result.results.map((row) => [row.processId, row]));
+    assert.equal(byProcess[good]!.accepted, true);
+    assert.equal(byProcess[good]!.verdict, "nothing_billed");
+    assert.equal(byProcess[stale]!.accepted, false);
+    assert.equal(byProcess[stale]!.reason, "legacy_billed_period_evidence_changed");
+    assert.equal((await checks(good)).length, 1, "o item com hash válido gravou");
+    assert.equal((await checks(stale)).length, 0, "o item com hash velho NÃO gravou");
+  });
+
+  test("lote db: cobrado e recebido sem diaria nem titulo conciliado NAO confirma e nao usa a data de pagamento", async () => {
+    const processId = await seedWithEvidence({ signals: ["paid_date"], frozenUnpaid: false, openCharge: false, items: [] }, "2026-06-15");
+    const result = await service.batch(own.actor, {
+      items: [{ process_id: processId, evidence_hash: HASH }], acknowledged_count: 1,
+    });
+    assert.equal(result.results[0]!.accepted, false);
+    assert.equal(result.results[0]!.reason, "legacy_billed_period_partial_receipt");
+    assert.equal("legacyBilledThrough" in result.results[0]!, false, "não há último dia cobrado");
+    assert.equal((await checks(processId)).length, 0, "o item sem prova NÃO gravou conferência");
+    assert.equal((await chargesOf(processId)).length, 0, "não gravou cobrança");
+  });
+
+  test("lote db: nada cobrado com reboque em aberto lanca a cobranca (nenhum dia perdido)", async () => {
+    const processId = await seedWithEvidence({
+      signals: [], frozenUnpaid: false, openCharge: false,
+      items: [{ kind: null, description: "Reboque", quantity: "1", unitAmount: "164.00", amount: "164.00" }],
+    });
+    const result = await service.batch(own.actor, { items: [{ process_id: processId, evidence_hash: HASH }], acknowledged_count: 1 });
+    assert.equal(result.results[0]!.accepted, true);
+    assert.equal(result.results[0]!.verdict, "nothing_billed");
+    const [check] = await checks(processId);
+    assert.equal(check!.status, "confirmed");
+    assert.equal(check!.other_charges, "posted");
+    const removals = (await chargesOf(processId)).filter((line) => line.kind === "REMOVAL");
+    assert.equal(removals.length, 1, "reboque lançado uma vez");
+    assert.equal(removals[0]!.total_amount.toString(), "164");
+  });
+
+  test("lote db: sem charging:create o item que lancaria cobranca digitada NAO grava nada", async () => {
+    const processId = await seedWithEvidence({
+      signals: [], frozenUnpaid: false, openCharge: false,
+      items: [{ kind: null, description: "Reboque", quantity: "1", unitAmount: "164.00", amount: "164.00" }],
+    });
+    // Mesma pessoa e mesmo recorte (organização inteira), mas sem a permissão de lançar cobrança nova.
+    const noCreate = { ...own.actor, permissions: own.actor.permissions.filter((permission) => permission !== "charging:create") };
+    const result = await service.batch(noCreate, { items: [{ process_id: processId, evidence_hash: HASH }], acknowledged_count: 1 });
+    assert.equal(result.results[0]!.accepted, false);
+    assert.equal(result.results[0]!.reason, "charge_permission_required");
+    assert.equal((await checks(processId)).length, 0, "sem a permissão não gravou conferência");
+    assert.equal((await chargesOf(processId)).length, 0, "sem a permissão não gravou cobrança");
+  });
+
+  test("lote db: número do lote fica na auditoria de cada item", async () => {
+    const first = await seedWithEvidence({ signals: [], frozenUnpaid: false, openCharge: false, items: [] });
+    const second = await seedWithEvidence({ signals: [], frozenUnpaid: false, openCharge: false, items: [] });
+    const result = await service.batch(own.actor, {
+      items: [{ process_id: first, evidence_hash: HASH }, { process_id: second, evidence_hash: HASH }], acknowledged_count: 2,
+    });
+    assert.equal(result.results.every((row) => row.accepted), true);
+    const auditOf = (processId: string) => admin.auditLog.findMany({
+      where: { action: "release.legacy_billed_period.registered", metadata: { path: ["processId"], equals: processId } },
+    });
+    const [auditFirst] = await auditOf(first);
+    const [auditSecond] = await auditOf(second);
+    const metaFirst = auditFirst!.metadata as Record<string, unknown>;
+    const metaSecond = auditSecond!.metadata as Record<string, unknown>;
+    assert.equal(typeof metaFirst.batchId, "string", "auditoria do primeiro item tem o número do lote");
+    assert.equal(metaFirst.batchId, metaSecond.batchId, "os dois itens do mesmo lote levam o mesmo número");
+  });
+
+  test("lote db: idempotente — reprocessar o mesmo processo nao duplica", async () => {
+    const processId = await seedWithEvidence({ signals: [], frozenUnpaid: false, openCharge: false, items: [] });
+    const body = { items: [{ process_id: processId, evidence_hash: HASH }], acknowledged_count: 1 };
+    const first = await service.batch(own.actor, body);
+    assert.equal(first.results[0]!.accepted, true);
+    const second = await service.batch(own.actor, body);
+    assert.equal(second.results[0]!.accepted, false, "já conferido não regrava por cima");
+    assert.equal(second.results[0]!.reason, "legacy_billed_period_changed");
+    assert.equal((await checks(processId)).length, 1);
+  });
+
+  test("lote db: corpo inválido devolve 422 antes de tocar o banco", async () => {
+    const item = () => ({ process_id: randomUUID(), evidence_hash: HASH });
+    await assert.rejects(
+      service.batch(own.actor, { items: Array.from({ length: 101 }, item), acknowledged_count: 101 }),
+      (error: { statusCode?: number; reason?: string }) => error.statusCode === 422 && error.reason === "invalid_items",
+    );
+    await assert.rejects(
+      service.batch(own.actor, { items: [item()], acknowledged_count: 2 }),
+      (error: { statusCode?: number; reason?: string }) => error.statusCode === 422 && error.reason === "invalid_acknowledged_count",
+    );
+  });
+}

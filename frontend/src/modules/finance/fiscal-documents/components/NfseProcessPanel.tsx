@@ -3,7 +3,7 @@ import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { DenseTable } from "../../../../components/dense-list";
 import type { DenseColumn } from "../../../../components/dense-list/types";
-import { KpiStatCard, StaleDataBanner, StatusPill } from "../../../../components/patterns";
+import { DetailProp, KpiStatCard, StaleDataBanner, StatusPill } from "../../../../components/patterns";
 import { Modal } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -28,7 +28,8 @@ import {
   issueUnknownOutcome,
   newClientActionId,
 } from "../fiscal-documents.labels";
-import { issueNfse, previewNfse } from "../fiscal-documents.service";
+import { getNfseProcessTotals, issueNfse, previewNfse } from "../fiscal-documents.service";
+import { useServerRead } from "../../useServerRead";
 import type { FiscalDocumentsPage, FiscalDocumentStatus, FiscalRecipientRole } from "../fiscal-documents.types";
 import { buildNfseRows, countRows, type NfseChargeLine, type NfseRow } from "../nfse-process-rows";
 import { useFiscalDocuments } from "../useFiscalDocuments";
@@ -50,15 +51,6 @@ import { NfsePrintAction } from "./NfsePrintAction";
 export type NfseAppearance = "A" | "B" | "C";
 
 export const NFSE_PANEL_ANCHOR = "notas-fiscais";
-
-function Prop({ label, children }: { readonly label: string; readonly children: ReactNode }) {
-  return (
-    <div className="pat-ab-detail-field">
-      <span className="pat-ab-detail-label">{label}</span>
-      <span className="pat-ab-detail-val">{children}</span>
-    </div>
-  );
-}
 
 function Pill({ row, pending = null }: { readonly row: NfseRow; readonly pending?: PendingFiscalService | null }) {
   if (pending) return <StatusPill sm label="Falta serviço fiscal" bg="color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))" fg="var(--color-status-warning)" />;
@@ -106,6 +98,12 @@ export function NfseProcessPanel({
   const rows = useMemo(() => (released || documents.length > 0 ? buildNfseRows(lines, documents, released) : []), [lines, documents, released]);
   const counts = countRows(rows);
   const issuable = rows.filter((row) => row.issuable);
+  // B-LEG-M07-02 (02c) — "N serviços com nota · R$ X de R$ Y quitados": somado no SERVIDOR; relê quando as notas mudam.
+  const totals = useServerRead(
+    JSON.stringify([list.context.tenantId ?? null, processId, documents.map((document) => `${document.id}:${document.status}`)]),
+    () => getNfseProcessTotals(list.context, processId),
+    canRead && released && list.data !== null,
+  ).data;
 
   const [openKey, setOpenKey] = useState<string | null>(null);
   // `reissue`: a janela de "Emitir de novo" de UMA nota cancelada (EM-NFSE-F5-REEMISSAO). Nota cancelada nunca entra no
@@ -295,7 +293,9 @@ export function NfseProcessPanel({
         Notas fiscais de serviço
       </h2>
       <span className="pat-cell-muted" style={{ fontSize: 12 }}>
-        uma nota por serviço da guia quitada
+        {totals && totals.withNote > 0
+          ? `${totals.withNote} ${totals.withNote === 1 ? "serviço" : "serviços"} com nota · ${formatBrl(totals.withNoteTotal)}${totals.settledTotal ? ` de ${formatBrl(totals.settledTotal)} quitados` : ""}`
+          : "uma nota por serviço da guia quitada"}
       </span>
       {canIssue && issuable.length > 0 && appearance === "B" ? (
         <button type="button" className="pat-btn pat-btn--primary" style={{ marginLeft: "auto" }} onClick={() => openIssue(issuable.map((row) => row.chargeId))}>
@@ -396,15 +396,15 @@ export function NfseProcessPanel({
           <div className="pat-ab-detail-content">
             <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
               <div className="pat-ab-detail-col">
-                <Prop label="Valor">{formatBrl(row.amount)}</Prop>
-                <Prop label="Número">{row.document?.number ? `nº ${row.document.number}` : "—"}</Prop>
+                <DetailProp label="Valor">{formatBrl(row.amount)}</DetailProp>
+                <DetailProp label="Número">{row.document?.number ? `nº ${row.document.number}` : "—"}</DetailProp>
               </div>
               <div className="pat-ab-detail-col">
-                <Prop label="Situação">
+                <DetailProp label="Situação">
                   <Pill row={row} pending={pendingOf(row)} />
-                </Prop>
-                <Prop label="Enviada à prefeitura">{formatDateTime(row.document?.issuedAt)}</Prop>
-                {row.note ? <Prop label="Por quê">{row.note}</Prop> : null}
+                </DetailProp>
+                <DetailProp label="Enviada à prefeitura">{formatDateTime(row.document?.issuedAt)}</DetailProp>
+                {row.note ? <DetailProp label="Por quê">{row.note}</DetailProp> : null}
               </div>
             </div>
             {pendingOf(row) ? <FiscalServiceNotice pending={pendingOf(row)!} yardId={yardId} checking={previewOf(row).checking} onRecheck={() => void previewOf(row).refresh()} /> : null}

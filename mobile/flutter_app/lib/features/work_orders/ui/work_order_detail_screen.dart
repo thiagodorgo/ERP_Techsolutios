@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/bootstrap/app_entry_provider.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/bootstrap/bootstrap_session.dart';
 import '../../../core/network/connectivity_repository.dart';
@@ -172,6 +173,9 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
     final permissions = session.permissions;
     const resolver = PermissionResolver();
     final canStatus = resolver.has(permissions, 'work_orders:status');
+    final access = ref.watch(mobileScreenAccessProvider);
+    final canExecute = access.allows(MobileScreen.towExecution);
+    final canInspect = access.allows(MobileScreen.towInspection);
     final canApproval = resolver.has(permissions, 'work_orders:update');
     final canAssign = resolver.has(permissions, 'work_orders:assign');
     final offline = ref.watch(networkStatusProvider) == NetworkStatus.offline;
@@ -212,7 +216,7 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
 
           _historico ??= repo.loadTimeline(wo.localId);
           final checklistId = wo.checklistId;
-          if (checklistId != null && _vistoriaDe != checklistId) {
+          if (canInspect && checklistId != null && _vistoriaDe != checklistId) {
             _vistoriaDe = checklistId;
             _vistoria = _loadVistoria(checklistId, wo.localId);
           }
@@ -227,6 +231,8 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
                   repo: repo,
                   offline: offline,
                   canStatus: canStatus,
+                  canExecute: canExecute,
+                  canInspect: canInspect,
                   canApproval: canApproval,
                   canAssign: canAssign,
                   historico: hist.connectionState == ConnectionState.done
@@ -267,6 +273,8 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
     required WorkOrderRepository repo,
     required bool offline,
     required bool canStatus,
+    required bool canExecute,
+    required bool canInspect,
     required bool canApproval,
     required bool canAssign,
     required List<WorkOrderTimelineEvent>? historico,
@@ -276,7 +284,7 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
     final isFinal = status.isFinal;
     final acao = isFinal
         ? DetalheOsAcao.verHistorico
-        : !canStatus
+        : !canStatus || !canExecute
         ? DetalheOsAcao.nenhuma
         // No local, o atendimento ainda não começou: "Iniciar atendimento" também (abre a execução no passo "Coleta").
         : (status == WorkOrderStatus.scheduled ||
@@ -310,7 +318,8 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
           (repo.lastPullError != null || repo.lastPullIncomplete),
       onRefresh: () => repo.refresh(),
       towIntakeRevision:
-          wo.serviceType == WorkOrderServiceType.tow &&
+          canExecute &&
+              wo.serviceType == WorkOrderServiceType.tow &&
               MobileGates.towIntake.permite(session)
           ? FutureBuilder<bool>(
               future: hasRetainedTowIntakeRevision(
@@ -363,44 +372,48 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
         DetalheOsAcao.continuar => () => context.go(execute),
         _ => null,
       },
-      onUnableToStart: canStatus && status == WorkOrderStatus.enRoute
+      onUnableToStart:
+          canExecute && canStatus && status == WorkOrderStatus.enRoute
           ? () => _unableToStart(wo)
           : null,
-      onServiceDoor: !isFinal && canStatus && showsProviderServiceDoor(wo)
+      onServiceDoor:
+          canExecute && !isFinal && canStatus && showsProviderServiceDoor(wo)
           ? () => context.go('/work-orders/${wo.localId}/service')
           : null,
       onApprovalRequest: !isFinal && canApproval
           ? () => context.go('/work-orders/${wo.localId}/approval-request')
           : null,
-      vistoria: DetalheOsVistoria(
-        title: checklistId == null
-            ? 'Abrir as vistorias da OS'
-            : (vistoria?.title ?? 'Vistoria da OS'),
-        statusLabel: checklistId == null
-            ? null
-            : vistoria == null
-            ? 'Carregando'
-            : vistoria.complete
-            ? 'Concluída'
-            : vistoria.started
-            ? 'Em andamento'
-            : 'Não iniciada',
-        tone: vistoria?.complete == true
-            ? PillTone.done
-            : vistoria?.started == true
-            ? PillTone.warning
-            : PillTone.info,
-        // B-SAN3-14 (P4) — a coleta, explícita, pelo helper; sem vistoria vinculada, a lista de vistorias da OS.
-        onOpen: () => context.push(
-          checklistId == null
-              ? '/work-orders/${wo.localId}/checklists'
-              : checklistRunLocation(
-                  checklistId: checklistId,
-                  workOrderId: wo.localId,
-                  kind: MobileChecklistRunKind.collection,
-                ),
-        ),
-      ),
+      vistoria: !canInspect
+          ? null
+          : DetalheOsVistoria(
+              title: checklistId == null
+                  ? 'Abrir as vistorias da OS'
+                  : (vistoria?.title ?? 'Vistoria da OS'),
+              statusLabel: checklistId == null
+                  ? null
+                  : vistoria == null
+                  ? 'Carregando'
+                  : vistoria.complete
+                  ? 'Concluída'
+                  : vistoria.started
+                  ? 'Em andamento'
+                  : 'Não iniciada',
+              tone: vistoria?.complete == true
+                  ? PillTone.done
+                  : vistoria?.started == true
+                  ? PillTone.warning
+                  : PillTone.info,
+              // B-SAN3-14 (P4) — a coleta, explícita, pelo helper; sem vistoria vinculada, a lista de vistorias da OS.
+              onOpen: () => context.push(
+                checklistId == null
+                    ? '/work-orders/${wo.localId}/checklists'
+                    : checklistRunLocation(
+                        checklistId: checklistId,
+                        workOrderId: wo.localId,
+                        kind: MobileChecklistRunKind.collection,
+                      ),
+              ),
+            ),
       gpsEntrega: abrirGpsDaEntrega(
         wo,
         coletaConcluida: vistoria?.coletaConcluida ?? false,

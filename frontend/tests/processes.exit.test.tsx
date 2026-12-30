@@ -7,7 +7,7 @@ import { elements, installMiniDom, propsOf, text, type MiniDomElement, type Mini
 // dublada que fala o contrato do servidor (`queue=other_destinations|judicial`, `exit`, `termIssued`, `pagination.total`,
 // `GET /impound-processes/exit-aggregates`). Prova: a fila vai ao servidor; o indicador clicado manda o filtro e vira chip
 // que sai com um clique; a linha abre o detalhe embaixo (clique e teclado); o total é o do servidor; os estados §7
-// (carregando, vazio, erro, acesso não permitido, desatualizado); as 3 aparências; e a tela não mostra nada que o servidor
+// (carregando, vazio, erro, acesso não permitido, desatualizado); o desenho único; e a tela não mostra nada que o servidor
 // não mandou (destino protegido do furto, outra organização). Plano `plano-B-LEG-M01-01.md`, fatia 01c.
 process.env.VITE_USE_MOCKS = "false";
 
@@ -24,7 +24,6 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
 const { OtherDestinationsPage } = await import("../src/modules/patios/processes/pages/OtherDestinationsPage");
 const { JudicialRemovalsPage } = await import("../src/modules/patios/processes/pages/JudicialRemovalsPage");
-const { AppearanceChoices } = await import("../src/modules/appearance");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -198,11 +197,10 @@ function seed(permissions: readonly string[] = PERMISSIONS, userId: string = moc
 }
 
 type Queue = "other" | "judicial";
-const SCREEN_KEY: Record<Queue, string> = { other: "outros-destinos", judicial: "ordens-judiciais" };
 
 async function mount(
   queue: Queue,
-  options: { readonly appearance?: "A" | "B" | "C"; readonly permissions?: readonly string[]; readonly userId?: string; readonly keepStorage?: boolean } = {},
+  options: { readonly permissions?: readonly string[]; readonly userId?: string; readonly keepStorage?: boolean } = {},
 ) {
   seed(options.permissions, options.userId, options.keepStorage);
   installFetch();
@@ -215,11 +213,10 @@ async function mount(
       h(MemoryRouter, { initialEntries: [queue === "other" ? "/patios/outros-destinos" : "/patios/ordens-judiciais"] },
         h(AuthProvider, null,
           h(TenantProvider, null,
-            h(PermissionProvider, null, h("div", { "data-menu": "" }, h(AppearanceChoices, { onChosen: () => undefined })), h(Page))))),
+            h(PermissionProvider, null, h(Page))))),
     );
   });
   await settle();
-  if (options.appearance && options.appearance !== "A") await choose(container, queue, options.appearance);
   return {
     container,
     unmount: async () => {
@@ -229,7 +226,6 @@ async function mount(
   };
 }
 
-const LABELS = { A: "A · Lista padrão com indicadores", B: "B · Lista com painel analítico", C: "C · Fila do que falta depois da saída" } as const;
 const pageRoot = (container: MiniDomNode) => elements(container, (el) => el.hasAttribute("data-aparencia"))[0];
 const tableRow = (container: MiniDomNode, id: string) => elements(container, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === id)[0];
 const kpi = (container: MiniDomNode, label: string) => elements(container, (el) => el.localName === "button" && el.getAttribute("aria-label") === label)[0];
@@ -237,14 +233,6 @@ const kpiValue = (el: MiniDomElement | undefined) => (el ? text(elements(el, (no
 const params = (call: Call) => new URL(`http://x${call.url}`).searchParams;
 const listCalls = () => calls.filter((call) => call.url.startsWith("/impound-processes?") && params(call).get("limit") !== "1").map(params);
 const countCalls = () => calls.filter((call) => call.url.startsWith("/impound-processes?") && params(call).get("limit") === "1").map(params);
-
-async function choose(container: MiniDomNode, queue: Queue, letter: "A" | "B" | "C") {
-  const item = elements(container, (el) => el.getAttribute("role") === "group" && el.getAttribute("aria-labelledby") === `aparencia-${SCREEN_KEY[queue]}`)
-    .flatMap((group) => elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(LABELS[letter])))[0];
-  assert.ok(item, `opção ${LABELS[letter]} no menu de aparência de ${SCREEN_KEY[queue]}`);
-  await press(item);
-  assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), letter);
-}
 
 async function press(el: MiniDomElement | undefined) {
   assert.ok(el, "elemento a acionar não encontrado");
@@ -260,7 +248,7 @@ test("T-14a Outros destinos: a fila vai ao servidor, o total é o do servidor e 
   mode = "ok";
   const { container, unmount } = await mount("other");
   try {
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A");
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
     // Toda consulta da tela leva a fila; nenhuma consulta sem ela.
     const lists = listCalls();
     assert.ok(lists.length >= 1, "a lista foi pedida");
@@ -405,23 +393,39 @@ test("T-14d Estados §7: vazio, erro com números neutros, acesso não permitido
   }
 });
 
-test("T-14e As 3 aparências: mesmos dados, a B e a C pedem os agregados do servidor na mesma fila", async () => {
+test("T-14e Desenho único: as duas filas pedem os agregados do servidor na mesma fila e a linha abre o detalhe", async () => {
   mode = "ok";
-  for (const letter of ["B", "C"] as const) {
-    for (const queue of ["other", "judicial"] as const) {
-      const { container, unmount } = await mount(queue, { appearance: letter });
-      try {
-        assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), letter);
-        const aggregate = calls.filter((call) => call.url.startsWith("/impound-processes/exit-aggregates")).map(params).at(-1);
-        assert.ok(aggregate, `a aparência ${letter} pede os agregados`);
-        assert.equal(aggregate!.get("queue"), queue === "other" ? "other_destinations" : "judicial");
-        const id = queue === "other" ? "saida-orgao" : "saida-judicial";
-        assert.ok(tableRow(container, id), `a mesma linha aparece na ${letter}`);
-        await press(tableRow(container, id));
-        assert.ok(elements(container, (el) => el.getAttribute("data-detalhe-de") === id)[0], `a linha abre o detalhe na ${letter}`);
-      } finally {
-        await unmount();
-      }
+  for (const queue of ["other", "judicial"] as const) {
+    const { container, unmount } = await mount(queue);
+    try {
+      assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
+      const aggregate = calls.filter((call) => call.url.startsWith("/impound-processes/exit-aggregates")).map(params).at(-1);
+      assert.ok(aggregate, "pede os agregados");
+      assert.equal(aggregate!.get("queue"), queue === "other" ? "other_destinations" : "judicial");
+      const id = queue === "other" ? "saida-orgao" : "saida-judicial";
+      await press(tableRow(container, id));
+      assert.ok(elements(container, (el) => el.getAttribute("data-detalhe-de") === id)[0], "a linha abre o detalhe");
+    } finally {
+      await unmount();
+    }
+  }
+});
+
+test("T-14j Funções vindas das outras aparências: de onde saíram, atalho de período e termo a imprimir", async () => {
+  mode = "ok";
+  for (const queue of ["other", "judicial"] as const) {
+    const { container, unmount } = await mount(queue);
+    try {
+      const card = elements(container, (el) => el.getAttribute("aria-label") === "De onde saíram")[0];
+      assert.equal(Boolean(card), queue === "other", `"De onde saíram" só em Outros destinos (${queue})`);
+      const label = queue === "other" ? "Últimos 7 dias" : "Últimos 90 dias";
+      const shortcut = elements(container, (el) => el.localName === "button" && text(el).trim() === label)[0];
+      assert.ok(shortcut, `atalho ${label}`);
+      calls.length = 0;
+      await press(shortcut);
+      assert.ok(listCalls().at(-1)?.get("period_start"), "o atalho manda o período ao servidor");
+    } finally {
+      await unmount();
     }
   }
 });
@@ -539,14 +543,13 @@ test("T-14g Filas de saída: a escolha de colunas é por usuário e por fila", a
   }
 });
 
-test("T-14h Filas de saída: as 3 aparências mostram o seletor e Placa/Veículo nunca somem", async () => {
+test("T-14h Filas de saída: o seletor de colunas aparece e Placa/Veículo nunca somem", async () => {
   mode = "ok";
-  for (const letter of ["A", "B", "C"] as const) {
+  for (const letter of ["B"] as const) {
     for (const queue of ["other", "judicial"] as const) {
-      const { container, unmount } = await mount(queue, { appearance: letter, userId: `usr-col-h-${letter}-${queue}` });
+      const { container, unmount } = await mount(queue, { userId: `usr-col-h-${queue}` });
       try {
-        assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), letter);
-        assert.ok(columnsButton(container), `seletor na aparência ${letter} (${queue})`);
+        assert.ok(columnsButton(container), `seletor (${queue})`);
         await openColumns(container);
         const panel = text(columnsPanel(container)!);
         assert.doesNotMatch(panel, /Placa/, "Placa não se desliga");
@@ -556,8 +559,7 @@ test("T-14h Filas de saída: as 3 aparências mostram o seletor e Placa/Veículo
         await press(presetButton(container, "Visão alternativa"));
         const alternate = gridHeaders(container);
         for (const header of ["Placa", "Veículo", "N. Chassi", "Documento de remoção"]) assert.ok(alternate.includes(header), `${header} na alternativa (${letter}, ${queue})`);
-        // A C continua escondendo o que já escondia.
-        if (letter === "C") assert.ok(!alternate.includes("Saiu de"), "a C segue sem a coluna Saiu de");
+        if (queue === "other") assert.ok(alternate.includes("Saiu de"), "a coluna Saiu de continua");
 
         await press(presetButton(container, "Visão principal"));
         const principal = gridHeaders(container);
@@ -572,9 +574,8 @@ test("T-14h Filas de saída: as 3 aparências mostram o seletor e Placa/Veículo
 });
 
 // Revisão do #1052 (P1): com as larguras da visão principal, a alternativa somava 1050/1110 px, mais que o cartão da
-// aparência C em 1440 px (792 px, medido no navegador): "Motivo" ficava com largura 0 e "Saída"/"Dias"/"Termo" iam para
-// baixo da lateral. A tabela é de layout fixo: caber = toda coluna com largura própria e a soma dentro do cartão.
-const NARROWEST_CARD_1440: Record<"A" | "B" | "C", number> = { A: 1086, B: 1086, C: 792 };
+// cartão em 1440 px. A tabela é de layout fixo: caber = toda coluna com largura própria e a soma dentro do cartão.
+const NARROWEST_CARD_1440 = 1086;
 
 function gridWidths(container: MiniDomNode): unknown[] {
   const table = elements(container, (el) => el.localName === "table" && elements(el, (node) => node.hasAttribute("data-row-key")).length > 0)[0];
@@ -584,9 +585,9 @@ function gridWidths(container: MiniDomNode): unknown[] {
 
 test("T-14i Filas de saída: a visão alternativa cabe no cartão em 1440 px, com toda coluna visível, e a principal não muda", async () => {
   mode = "ok";
-  for (const letter of ["A", "B", "C"] as const) {
+  for (const letter of ["B"] as const) {
     for (const queue of ["other", "judicial"] as const) {
-      const { container, unmount } = await mount(queue, { appearance: letter, userId: `usr-col-i-${letter}-${queue}` });
+      const { container, unmount } = await mount(queue, { userId: `usr-col-i-${queue}` });
       try {
         const before = gridWidths(container);
         await openColumns(container);
@@ -595,26 +596,12 @@ test("T-14i Filas de saída: a visão alternativa cabe no cartão em 1440 px, co
         assert.equal(widths.length, gridHeaders(container).length + 1, "uma largura por coluna, mais a da seta");
         for (const width of widths) assert.ok(typeof width === "number" && width > 0, `coluna sem largura própria some (${letter}, ${queue}): ${widths.join(", ")}`);
         const total = (widths as number[]).reduce((sum, width) => sum + width, 0);
-        assert.ok(total <= NARROWEST_CARD_1440[letter], `a grade (${total} px) cabe no cartão da ${letter} (${NARROWEST_CARD_1440[letter]} px), ${queue}`);
+        assert.ok(total <= NARROWEST_CARD_1440, `a grade (${total} px) cabe no cartão (${NARROWEST_CARD_1440} px), ${letter}, ${queue}`);
         await press(presetButton(container, "Visão principal"));
         assert.deepEqual(gridWidths(container), before, "a principal volta às larguras de antes");
       } finally {
         await unmount();
       }
-    }
-  }
-});
-
-test("T-14j Outros destinos na aparência C: o seletor não oferece Saiu de, que a C não desenha", async () => {
-  mode = "ok";
-  for (const letter of ["A", "B", "C"] as const) {
-    const { container, unmount } = await mount("other", { appearance: letter, userId: `usr-col-j-${letter}` });
-    try {
-      await openColumns(container);
-      assert.equal(/Saiu de/.test(text(columnsPanel(container)!)), letter !== "C", `opção Saiu de na ${letter}`);
-      assert.equal(gridHeaders(container).includes("Saiu de"), letter !== "C", `coluna Saiu de na ${letter}`);
-    } finally {
-      await unmount();
     }
   }
 });

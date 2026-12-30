@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
@@ -36,6 +37,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 // ignore: depend_on_referenced_packages
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
+import '../capturas/captura_helper.dart';
 
 void main() {
   group('B-105 field location models', () {
@@ -438,6 +440,60 @@ void main() {
       expect(find.text('Mapa operacional'), findsOneWidget);
       expect(find.textContaining('Mapa operacional simples'), findsOneWidget);
       expect(find.text('OS'), findsWidgets);
+    });
+
+    testWidgets('21b. rótulos do esquema do mapa não são cortados a 360 dp', (
+      tester,
+    ) async {
+      for (final letra in [1.0, 1.3]) {
+        tester.view.physicalSize = const Size(360, 780);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = letra;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final store = InMemoryFieldLocationStore();
+        await store.save(_event(syncStatus: SyncStatus.synced));
+        await tester.runAsync(() async {
+          await loadRoboto();
+          await loadMaterialIcons();
+        });
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: capturaKey,
+            child: _wrapRouter(
+              initialLocation: '/field-map?workOrderId=wo-local-105',
+              store: store,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final finder = find.byWidgetPredicate(
+          (w) =>
+              w is CustomPaint &&
+              '${w.painter.runtimeType}' == '_OperationalMapPainter',
+        );
+        final size = tester.getSize(finder);
+        final canvas = TestRecordingCanvas();
+        tester.widget<CustomPaint>(finder).painter!.paint(canvas, size);
+        final textos = canvas.invocations
+            .map((i) => i.invocation)
+            .where((i) => i.memberName == #drawParagraph)
+            .toList();
+        expect(textos, hasLength(2));
+        for (final texto in textos) {
+          final p = texto.positionalArguments[0] as ui.Paragraph;
+          final em = texto.positionalArguments[1] as Offset;
+          expect(em.dx + p.longestLine, lessThanOrEqualTo(size.width));
+          expect(em.dy + p.height, lessThanOrEqualTo(size.height));
+          expect(em.dy, greaterThanOrEqualTo(0));
+        }
+        expect(tester.takeException(), isNull);
+        await tester.scrollUntilVisible(finder, 120);
+        await tester.pumpAndSettle();
+        await capturar(tester, 'mapa-esquema-360-${(letra * 100).round()}');
+        await tester.pumpWidget(const SizedBox());
+      }
     });
 
     testWidgets('21. botao Mapa sumiu do detalhe da OS (emenda EM-SEM-MAPA)', (

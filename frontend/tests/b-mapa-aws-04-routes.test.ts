@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { installMiniDom, text } from "./helpers/mini-dom";
-import { buildAllocationCandidates, formatAllocationRoute } from "../src/modules/operations/map/allocation";
+import { buildAllocationCandidates, formatAllocationRoute, formatToll } from "../src/modules/operations/map/allocation";
 import { buildWorkOrderRouteFeatureCollection } from "../src/modules/operations/map/map/routeLines";
 import { activeRoutePairs, allocationRoutePairs, postOperationsMapRoutes } from "../src/modules/operations/map/operations-map-routes.service";
 import type {
@@ -20,6 +20,12 @@ const road: OperationsRouteResult = {
   workOrderId: pin.id, mode: "road", geometry: [[-46.1, -23.1], [-46.3, -23.3], [-46.2, -23.2]],
   distanceMeters: 12000, durationSeconds: 540, computedAt: "2026-12-20T12:00:00Z",
 };
+
+test("P-MAPA-PEDAGIO-BRL — pedágio formatado como moeda R$ 12,40, nunca \"12,4 BRL\"", () => {
+  assert.equal(formatToll(12.4, "BRL"), "R$ 12,40");
+  assert.equal(formatToll(15, "BRL"), "R$ 15,00");
+  assert.equal(formatToll(0.5, "BRL"), "R$ 0,50");
+});
 
 test('T-W04 road com N pontos → camada com N pontos e rótulo de carro com trânsito; straight-line → "linha reta"', () => {
   const route = (result: OperationsRouteResult) => buildWorkOrderRouteFeatureCollection(

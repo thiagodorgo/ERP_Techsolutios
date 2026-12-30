@@ -61,7 +61,7 @@ if (!databaseUrl) {
         create: { tenant_id: org, key, name: key, scope: "tenant" },
         update: {},
       });
-      for (const permissionKey of canConfirm ? ["impound:read", "impound:transition"] : ["impound:read"]) {
+      for (const permissionKey of canConfirm ? ["impound:read", "impound:transition", "impound:receive"] : ["impound:read"]) {
         const permission = await admin.permission.upsert({ where: { key: permissionKey }, create: { key: permissionKey, description: permissionKey }, update: {} });
         await admin.rolePermission.upsert({
           where: { role_id_permission_id: { role_id: profile.id, permission_id: permission.id } },

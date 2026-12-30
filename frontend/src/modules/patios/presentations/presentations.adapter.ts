@@ -66,8 +66,23 @@ export function adaptPresentationsResponse(response: unknown): PresentationList 
     const version = typeof raw?.version === "number" && Number.isInteger(raw.version) && raw.version >= 1 ? raw.version : null;
     items.push({ id, processId, releaseId: text(raw?.releaseId), dueAt, version, presentedAt: text(raw?.presentedAt), voidedAt: text(raw?.voidedAt), voidReason: text(raw?.voidReason), state, overdue: typeof raw?.overdue === "boolean" ? raw.overdue : state === "OVERDUE", vehicle: vehicleOf(raw?.vehicle), notification: notificationOf(raw?.notification) });
   }
-  return { items, total };
+  const monthly = monthlyOf(asRecord(record?.summary)?.monthly);
+  return monthly ? { items, total, monthly } : { items, total };
 }
+
+// A série vem pronta do servidor. Qualquer ponto ilegível derruba a série inteira: mês a menos seria número inventado.
+function monthlyOf(value: unknown): PresentationList["monthly"] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const count = (entry: unknown): entry is number => typeof entry === "number" && Number.isInteger(entry) && entry >= 0;
+  const points = value.map((entry) => {
+    const raw = asRecord(entry);
+    return raw && typeof raw.month === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(raw.month) && count(raw.onTime) && count(raw.late) ? { month: raw.month, onTime: raw.onTime, late: raw.late } : null;
+  });
+  return points.every((point) => point !== null) ? points as NonNullable<PresentationList["monthly"]> : undefined;
+}
+
+const MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+export const monthLabel = (month: string): string => `${MONTHS[Number(month.slice(5, 7)) - 1]}/${month.slice(2, 4)}`;
 
 export function readTarget(value: string | null): PresentationTarget | null {
   return value && (TARGETS as readonly string[]).includes(value) ? value as PresentationTarget : null;
@@ -144,7 +159,8 @@ export function adaptPresentationHistory(response: unknown): readonly Presentati
   }
   for (const row of records(data.acts)) {
     const kind = oneOf(row.kind, ACT_KINDS);
-    if (kind) events.push({ kind, at: text(row.occurredAt), reason: text(row.reason), dueAt: null, version: null, proofId: text(row.proofId) });
+    const originLabel = text(row.originLabel);
+    if (kind) events.push({ kind, at: text(row.occurredAt), reason: text(row.reason), dueAt: null, version: null, proofId: text(row.proofId), ...(originLabel ? { originLabel } : {}) });
   }
   return events.sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
 }

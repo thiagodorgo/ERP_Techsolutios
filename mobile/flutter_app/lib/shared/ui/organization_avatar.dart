@@ -47,11 +47,11 @@ class OrganizationAvatar extends StatelessWidget {
         alignment: Alignment.center,
         child: Text(
           _initials,
-          style: TextStyle(
-            color: fg,
-            fontWeight: FontWeight.w800,
-            fontSize: size > 32 ? 13 : PsLetra.legenda,
-          ),
+          style:
+              (size > 32
+                      ? const TextStyle(fontSize: PsLetra.rotulo)
+                      : const TextStyle(fontSize: PsLetra.legenda))
+                  .copyWith(color: fg, fontWeight: FontWeight.w800),
         ),
       ),
     );

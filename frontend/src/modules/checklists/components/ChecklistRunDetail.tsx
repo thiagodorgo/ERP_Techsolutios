@@ -4,6 +4,7 @@ import { DetailProp } from "../../../components/patterns";
 import { PhotoStrip, type PhotoStripItem } from "../../../components/photo-strip";
 import { Button, Skeleton } from "../../../components/ui";
 import { downloadChecklistAttachment } from "../checklist-attachments.service";
+import { isCollectionTemplateType } from "../checklist-collection";
 import type { OverviewItem, OverviewPhoto, RunOverview } from "../checklist-overview";
 import type { ChecklistApiContext } from "../types";
 import { useEvidenceSources } from "./ChecklistEvidencePhotos";
@@ -44,6 +45,7 @@ export function ChecklistRunDetail({
   state,
   canRun,
   canSeeWorkOrder,
+  canRunCollection = false,
   onRetry,
 }: {
   readonly context: ChecklistApiContext;
@@ -52,6 +54,8 @@ export function ChecklistRunDetail({
   /** Quem pode abrir a execução (a rota exige a mesma permissão de iniciar). */
   readonly canRun: boolean;
   readonly canSeeWorkOrder: boolean;
+  /** Gestor de unidade para cima: abre a coleta/entrega mesmo sem a permissão de iniciar as outras vistorias. */
+  readonly canRunCollection?: boolean;
   readonly onRetry: () => void;
 }) {
   const navigate = useNavigate();
@@ -104,7 +108,7 @@ export function ChecklistRunDetail({
         </div>
       </div>
       <div className="pat-ab-detail-actions">
-        {data.canOpen && canRun ? (
+        {(data.canOpen && canRun) || (canRunCollection && isCollectionTemplateType(item.type)) ? (
           <button type="button" className="pat-btn pat-btn--primary" onClick={() => navigate(checklistRunViewPath(data.runId))}>
             Abrir
           </button>

@@ -41,7 +41,7 @@ export interface PayoutCreditStore {
     account: IntentAccount;
     allocations: readonly FrozenPayoutPart[];
   } | undefined>;
-  hasRecordedCredit(tenantId: string, allocationId: string, credit: ConfirmedPayoutCredit): Promise<boolean>;
+  hasRecordedCredit(tenantId: string, allocationId: string | null, credit: ConfirmedPayoutCredit): Promise<boolean>;
   insertCredit(binding: PayoutCreditBinding, allocationId: string, credit: ConfirmedPayoutCredit): Promise<void>;
 }
 
@@ -102,6 +102,7 @@ export async function settleConfirmedPayoutCredits(
       if (part.status === "SETTLED") {
         if (!(await context.credits.hasRecordedCredit(binding.tenantId, part.id, credit))) return review;
       } else if (part.status === "SENT") {
+        if (await context.credits.hasRecordedCredit(binding.tenantId, null, credit)) return review;
         writes.set(part.id, credit);
       } else {
         return review;
@@ -184,7 +185,8 @@ export async function decidePayoutObligationReceipt(
       existing.yardId !== yardId ||
       existing.expectedCents !== expectedCents ||
       (payment.channel === "NEW" &&
-        (payment.currency !== existing.currency ||
+        (!isVerifiedPaid(payment, expectedCents) ||
+          payment.currency !== existing.currency ||
           payment.accumulatedCents !== existing.accumulatedCents ||
           payment.state !== existing.state ||
           Date.parse(payment.confirmedAt) !== Date.parse(existing.confirmedAt)))

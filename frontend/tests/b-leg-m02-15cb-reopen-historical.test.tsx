@@ -61,7 +61,7 @@ async function mount() {
     await act(async () => void (propsOf(el).onClick as (event: unknown) => void)({ preventDefault() {}, stopPropagation() {} }));
     await settle();
   };
-  await press(buttons(/^Checklist do Guincho/)[0]);
+  await press(buttons(/^Vistorias e correções/)[0]);
   return {
     all,
     buttons,

@@ -62,6 +62,9 @@ const INVOICE_PILHA: Record<string, { sem_resposta?: string; fonte?: string; def
   attachAuthenticatedActor: { fonte: "src/modules/auth/middleware/authenticated-actor.middleware.ts", definicao: "export function attachAuthenticatedActor(" },
   createModuleGate: { fonte: "src/modules/navigation/module-gate.middleware.ts", definicao: "export function createModuleGate(" },
   createYardAreaGate: { fonte: "src/modules/navigation/yard-area-gate.middleware.ts", definicao: "export function createYardAreaGate(" },
+  // A janela da virada: recusa (409 cutover_in_progress) leituras/escritas do ator enquanto a carga está em andamento; a resposta
+  // é genérica de HTTP e nem ela nem os middlewares de dentro da admissão montam motivo do faturamento.
+  createCutoverHttpGuard: { fonte: "src/modules/legacy-import/cutover-work.ts", definicao: "export function createCutoverHttpGuard(" },
   createWorkOrderFinancialRouter: { alvo: "o faturamento; os middlewares dele já são fontes do v2" },
 };
 
@@ -112,6 +115,8 @@ const INVOICE_IMPORTS_SEM_MOTIVO: Record<string, string> = {
   "src/modules/financial-entries/financial-entry.service.ts": "Lançamentos de caixa (baixa de título); o faturamento não os chama.",
   "src/modules/financial-entries/financial-entry.types.ts": "Tipos de lançamento de caixa da unidade financeira.",
   "src/modules/registry/financial-classifications/index.ts": "Resolvedor de lista fechada (centro de custo/categoria) usado na criação/edição de título à mão; não monta resposta nem motivo do faturamento.",
+  "src/modules/registry/financial-classifications/financial-classifications-prisma.repository.ts": "Porta Prisma do resolvedor de centro de custo/categoria; o faturamento só resolve o par para gravar o título, sem montar resposta nem motivo.",
+  "src/modules/registry/financial-classifications/financial-classifications.service.ts": "Serviço do resolvedor de centro de custo/categoria (findMemoryCostCenterByName e afins); a unidade de trabalho o usa para gravar o título, sem montar resposta nem motivo.",
   "src/modules/service-quotes/service-quote.service.ts": "Resolvedor de tarifa do lançamento de item por tabela; o faturamento não resolve tarifa.",
   "src/modules/work-orders/work-order.service.ts": "get() da OS: o 404 é traduzido para 404 work_order_not_found (work-order-financial.service.ts:502-503); o 400 de id só nasce com id inválido na URL, e a tela usa o id da OS carregada.",
   "src/modules/work-orders/work-order.types.ts": "A classe WorkOrderError, usada só para reconhecer o 404 do get(); as fábricas de lá são do cancelamento e do app de campo.",
@@ -205,6 +210,10 @@ const INVOICE_SITIOS_NAO_LITERAIS: ReadonlyArray<{ readonly sitio: string; reado
   {
     sitio: "P1 src/modules/financial-titles/title-edit-in-unit.ts | throw new FinancialTitleError(409, \"FINANCIAL_TITLE_CONFLICT\", sourceRemoval ? \"fleet_cost_linked\" : \"title_owned_by_fleet\", \"Desative ou corrija o abastecimento na Frota.\");",
     produz: "título de abastecimento da Frota: fleet_cost_linked na retirada pela origem, title_owned_by_fleet ao alterar, cancelar ou excluir o título; nasce nas rotas do título, nunca no faturamento da OS, que só cria título de OS.",
+  },
+  {
+    sitio: "P5 src/modules/legacy-import/cutover-work.ts | response.status(409).json({ error: { code: \"CONFLICT\", reason: error.reason, message: \"Virada em andamento.\" } });",
+    produz: "a janela da virada (createCutoverHttpGuard): 409 cutover_in_progress enquanto a carga está em andamento; recusa genérica de HTTP, fora da lista de motivos do faturamento.",
   }
 ];
 

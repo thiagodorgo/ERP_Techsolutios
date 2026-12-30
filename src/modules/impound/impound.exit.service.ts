@@ -7,6 +7,7 @@
 // o consume padrão de release. A transação única (ato+status+evento+vaga+freeze+termo) é do repositório.
 import { centsToMoney } from "../charging/charge.validators.js";
 import type { AccrueProcessResult, ReleaseChargeState } from "../charging/charge.types.js";
+import { isLegacyPaidInFull } from "../release/release-legacy-billed-period.js";
 import { judicialDebtSnapshot } from "./impound-exit-authorization.js";
 import type { ImpoundRepository } from "./impound.repository.js";
 import {
@@ -29,6 +30,9 @@ export type JudicialExitOpenDebtPort = (tenantId: string, processId: string) => 
 // diárias vencidas antes de ler o estado (idempotente, fail-closed). Sem tarifa/serviço de diária, `errors>0` e a
 // saída recusa (409 charges_missing); a dívida existente continua registrada.
 export type JudicialExitAccruePort = (tenantId: string, processId: string, now: Date, actorId?: string) => Promise<AccrueProcessResult>;
+// G3 P-JUDICIAL-PAGO-NO-ANTIGO — read-only: quem pagou TUDO no sistema antigo (conferido + billedThrough + sem
+// outras cobranças + sem diária esperada) sai por ordem judicial SEM cobrar de novo (0.00), como a liberação já faz.
+export type JudicialExitLegacyPaidInFullPort = (tenantId: string, processId: string, expectedDailyCount: number) => Promise<boolean>;
 
 const EXIT_FORWARD_SKEW_MS = 5 * 60_000;
 
@@ -38,6 +42,7 @@ export class ImpoundExitService {
     private readonly chargeState: JudicialExitChargeStatePort,
     private readonly openDebt: JudicialExitOpenDebtPort,
     private readonly accrue: JudicialExitAccruePort,
+    private readonly legacyPaidInFull: JudicialExitLegacyPaidInFullPort = () => Promise.resolve(false),
   ) {}
 
   // O processo já veio resolvido sob o escopo do ator (getWithScope no ImpoundService: 404 cross-tenant/fora do
@@ -66,7 +71,11 @@ export class ImpoundExitService {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "charges_missing", "Débito não apurado: as diárias precisam estar calculadas antes da saída judicial.");
     }
     const { totalDueCents } = await this.openDebt(actor.tenantId, process.id);
-    const debtCalculated = totalDueCents > 0;
+    // G3 — pago no antigo: o estado apurado tem zero cobrança (exigibleCount 0) e débito 0 porque o sistema antigo
+    // já recebeu tudo. É o ÚNICO caso que sai por ordem judicial sem cobrança lançada e sem débito maior que zero
+    // (espelha a liberação: isLegacyPaidInFull migra o no_charges_posted e o debt_not_calculated).
+    const legacyPaidInFull = await this.legacyPaidInFull(actor.tenantId, process.id, state.nAccrueAtFreeze);
+    const debtCalculated = totalDueCents > 0 || legacyPaidInFull;
 
     // EM-3b — das 7 guardas da liberação padrão sobrevivem chargesMissing/noChargesPosted; authorityMissing/
     // recipientMissing são o parse da ordem/oficial (400). debtsUnsettled é COMPUTADO mas NÃO imposto (a dispensa
@@ -74,7 +83,7 @@ export class ImpoundExitService {
     const gate = {
       reconciliationPending: !state.reconciliationConsistent,
       chargesMissing: state.dailyShortfall > 0,
-      noChargesPosted: state.exigibleCount === 0,
+      noChargesPosted: state.exigibleCount === 0 && !legacyPaidInFull,
       debtsUnsettled: !state.debtsSettled,
       requirementUnmet: false,
     };
@@ -114,11 +123,20 @@ export class ImpoundExitService {
 // (memória) / promise cacheada (prisma) — read-only, sem alterar o consume padrão de release nem o charging.
 export async function createDefaultImpoundExitService(repository: Pick<ImpoundRepository, "performJudicialExit">): Promise<ImpoundExitService> {
   const { createDefaultChargeService } = await import("../charging/charge.service.js");
+  const { env } = await import("../../config/env.js");
   const chargeService = await createDefaultChargeService();
+  const legacyPaidInFull: JudicialExitLegacyPaidInFullPort = async (tenantId, processId, expectedDailyCount) => {
+    if (env.CORE_SAAS_PERSISTENCE !== "prisma") return false; // memória não tem processo do antigo
+    const { createPrismaLegacyBilledPeriodReader } = await import("../release/release-legacy-billed-period.js");
+    const { prisma } = await import("../../database/prisma.js");
+    const result = await createPrismaLegacyBilledPeriodReader(prisma)(tenantId, processId);
+    return isLegacyPaidInFull(result, expectedDailyCount);
+  };
   return new ImpoundExitService(
     repository,
     (tenantId, processId, now) => chargeService.getReleaseChargeState(tenantId, processId, now),
     (tenantId, processId) => chargeService.getPublicSummary(tenantId, processId),
     (tenantId, processId, now, actorId) => chargeService.accrueProcess(tenantId, processId, now, actorId),
+    legacyPaidInFull,
   );
 }

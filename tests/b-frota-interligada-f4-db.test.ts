@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
+import pg from "pg";
 
 import type { PrismaClient } from "@prisma/client";
+import { deriveCompetencia } from "../src/config/business-time.js";
 import type { Permission } from "../src/modules/core-saas/permissions/catalog.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
@@ -149,6 +152,10 @@ if (!databaseUrl) {
       data: { tenant_id: tenantId, period: "2026-11", status: "closed", closed_at: new Date(), closed_by: author.userId },
     });
     const completion = { status: "concluida", completed_at: "2026-11-08T13:00:00Z", cost: 900 };
+    const currentPeriod = deriveCompetencia(new Date());
+    const currentClose = currentPeriod === period.period ? period : await admin.financialPeriodClose.create({
+      data: { tenant_id: tenantId, period: currentPeriod, status: "closed", closed_at: new Date(), closed_by: author.userId },
+    });
     const rejected = await json(422, call(author, path, "PATCH", completion));
     assert.equal(rejected.error.reason, "period_closed");
     assert.equal((await admin.maintenanceOrder.findUniqueOrThrow({ where: { id: order.id } })).status, "em_execucao");
@@ -156,6 +163,9 @@ if (!databaseUrl) {
     assert.equal(await admin.financialTitleChange.count({ where: { tenant_id: tenantId } }), 0);
 
     await admin.financialPeriodClose.update({ where: { id: period.id }, data: { status: "reopened" } });
+    if (currentClose.id !== period.id) {
+      await admin.financialPeriodClose.update({ where: { id: currentClose.id }, data: { status: "reopened" } });
+    }
     const { data: completed } = await json(200, call(author, path, "PATCH", completion));
     assert.equal(completed.totals.total, 141);
     const title = await admin.financialTitle.findFirstOrThrow({ where: source });
@@ -171,6 +181,95 @@ if (!databaseUrl) {
     assert.equal(preserved.paid_amount.toFixed(2), "1.00");
     assert.equal(preserved.deleted_at, null);
     assert.equal(await admin.financialTitleChange.count({ where: { tenant_id: tenantId, title_id: title.id } }), 1);
+  });
+
+  test("T-F5-DANO-db: uma manutenção vinculada preserva o mês fechado e contabiliza uma vez", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-29T14:00:00Z") });
+    const { tenantId, vehicle, seedActor } = await seedTenant();
+    const actor = await seedActor("Oficina e danos", [...FROTA, "damages:read", "screen:fleet.damages"]);
+    await concederOrganizacao(admin, tenantId, actor.userId);
+    const damage = await admin.damage.create({
+      data: {
+        tenant_id: tenantId, vehicle_id: vehicle.id, data: new Date("2026-11-23T15:00:00Z"),
+        gravidade: "leve", descricao: "Avaria de teste", discount_status: "no_driver",
+      },
+    });
+    const snapshot = { latest: { cost: 123 }, history: [] };
+    const period = await admin.financialPeriodClose.create({
+      data: { tenant_id: tenantId, period: "2026-11", status: "closed", closed_at: new Date(), closed_by: actor.userId, snapshot },
+    });
+    const body = { vehicle_id: vehicle.id, damage_id: damage.id, type: "corretiva", supplier: "Oficina de teste", description: "Conserto" };
+    const { data: created } = await json(201, call(actor, "/maintenance-orders", "POST", body));
+    assert.equal(created.damageId, damage.id);
+    const path = `/maintenance-orders/${created.id}`;
+    assert.equal((await json(200, call(actor, path))).data.damageId, damage.id);
+    const start = await json(200, call(actor, path, "PATCH", { status: "em_execucao" }));
+    assert.equal(start.data.status, "em_execucao");
+    const completion = { status: "concluida", completed_at: "2026-11-25T13:00:00Z", cost: 98.75 };
+    for (const _ of [0, 1]) {
+      const { data } = await json(200, call(actor, path, "PATCH", completion));
+      assert.equal(data.completedAt, "2026-11-25T13:00:00.000Z");
+      assert.deepEqual(data.accountingPosting, { incurredPeriod: "2026-11", postedPeriod: "2026-12" });
+    }
+    const titles = await admin.financialTitle.findMany({ where: { tenant_id: tenantId, source_type: "maintenance_order", source_id: created.id } });
+    assert.deepEqual(titles.map((title) => [title.competencia, Number(title.amount)]), [["2026-12", 98.75]]);
+    assert.deepEqual((await admin.financialPeriodClose.findUniqueOrThrow({ where: { id: period.id } })).snapshot, snapshot);
+  });
+
+  test("T-F5-MULTA-TARDIA-db: título e recuperação ficam ligados sem alterar o mês fechado", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-29T14:00:00Z") });
+    const { tenantId, vehicle, author, profile } = await seedTenant();
+    const snapshot = { latest: { amount: 100 }, history: [] };
+    const close = await admin.financialPeriodClose.create({
+      data: { tenant_id: tenantId, period: "2026-11", status: "closed", closed_at: new Date(), closed_by: author.userId, snapshot },
+    });
+    const { data } = await json(201, call(author, "/fines", "POST", {
+      vehicle_id: vehicle.id, responsible_operator_profile_id: profile.id, numero_auto: "F5-TARDIA-DB",
+      orgao: "Órgão de teste", data_infracao: "2026-11-09T13:00:00.000Z",
+      prazo_pagamento: "2026-11-30T13:00:00.000Z", valor: 120.50,
+    }));
+    assert.equal(data.dataInfracao, "2026-11-09T13:00:00.000Z");
+    assert.deepEqual(data.accountingPosting, { incurredPeriod: "2026-11", postedPeriod: "2026-12" });
+    const titles = await admin.financialTitle.findMany({ where: { tenant_id: tenantId, source_type: "fine", source_id: data.id } });
+    assert.deepEqual(titles.map((row) => [row.competencia, row.due_date.toISOString(), Number(row.amount)]), [
+      ["2026-12", "2026-11-30T13:00:00.000Z", 120.5],
+    ]);
+    const recoveries = await admin.professionalStatementEntry.findMany({
+      where: { tenant_id: tenantId, source_type: "fine", source_id: data.id, deleted_at: null },
+    });
+    assert.equal(recoveries.length, 1);
+    assert.equal(Number(recoveries[0]?.amount), 120.5);
+    assert.deepEqual((await admin.financialPeriodClose.findUniqueOrThrow({ where: { id: close.id } })).snapshot, snapshot);
+  });
+
+  test("T-F5-MIGRACAO-db: prefixos revertem e a migração preserva manutenção antiga", async () => {
+    const sql = await readFile(new URL("../prisma/migrations/20270110150004_fleet_maintenance_damage/migration.sql", import.meta.url), "utf8");
+    const statements = sql.split(";").map((statement) => statement.trim()).filter(Boolean);
+    const changes = statements.slice(1, -1);
+    const db = new pg.Client({ connectionString: databaseUrl });
+    await db.connect();
+    try {
+      await db.query("CREATE TEMP TABLE damages (tenant_id uuid, id uuid, vehicle_id uuid)");
+      await db.query("CREATE TEMP TABLE maintenance_orders (tenant_id uuid, id uuid, vehicle_id uuid)");
+      const row = { tenant_id: randomUUID(), id: randomUUID(), vehicle_id: randomUUID() };
+      await db.query("INSERT INTO pg_temp.maintenance_orders VALUES ($1, $2, $3)", Object.values(row));
+      for (let prefix = 0; prefix <= changes.length; prefix++) {
+        await assert.rejects(db.query(["BEGIN", ...changes.slice(0, prefix), "SELECT 1 / 0", "COMMIT"].join(";")), { code: "22012" });
+        await db.query("ROLLBACK");
+        assert.deepEqual((await db.query("SELECT * FROM pg_temp.maintenance_orders")).rows, [row]);
+        assert.deepEqual((await db.query("SELECT conname FROM pg_constraint WHERE conrelid = 'pg_temp.damages'::regclass")).rows, []);
+      }
+      await db.query(sql);
+      assert.deepEqual((await db.query("SELECT * FROM pg_temp.maintenance_orders")).rows, [{ ...row, damage_id: null }]);
+      const constraint = await db.query(
+        "SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid = 'pg_temp.maintenance_orders'::regclass AND conname = 'maintenance_orders_damage_fkey'",
+      );
+      assert.deepEqual(constraint.rows.map(({ definition }) => definition.replace(/pg_temp(?:_\d+)?\./g, "")), [
+        "FOREIGN KEY (tenant_id, damage_id, vehicle_id) REFERENCES damages(tenant_id, id, vehicle_id) ON UPDATE CASCADE ON DELETE RESTRICT",
+      ]);
+    } finally {
+      await db.end();
+    }
   });
 
   test("J1-LEGADO-db — edição de multa e reativação de manutenção continuam sem obrigação", async () => {

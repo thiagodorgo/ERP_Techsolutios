@@ -4,7 +4,7 @@ import { Alert, Button, Modal } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { closeLegalRestriction, ImpoundActionError } from "../processes.service";
 import type { ProcessDetail, ProcessesApiContext } from "../processes.types";
-import { activeRestrictions } from "./aparencias/ProcessoDossieViewA";
+import { activeRestrictions } from "./aparencias/processoDossie.shared";
 
 // P-RENAJUD-BAIXA-SEM-TELA — encerrar uma restrição legal da ficha (PATCH, `impound:update`), com data e motivo. O
 // servidor decide se pode; a tela só esconde o botão de quem não tem a permissão.

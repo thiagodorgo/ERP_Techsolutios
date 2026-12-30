@@ -51,6 +51,7 @@ import '../../capturas/captura_helper.dart'
         fixarTela,
         loadMaterialIcons,
         loadRoboto;
+import '../../support/mobile_access_test_support.dart';
 
 const _tenant = 'tenant-fid1';
 const _user = 'user-fid1';
@@ -252,6 +253,7 @@ class _Mundo {
     );
     return ProviderScope(
       overrides: [
+        towMobileScreenOverride,
         bootstrapSessionProvider.overrideWith(
           (_) => sessionLoading
               ? Completer<BootstrapSession>().future

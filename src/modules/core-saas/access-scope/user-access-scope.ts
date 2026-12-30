@@ -4,6 +4,7 @@ export const USER_ACCESS_SCOPE_TYPES = [
   "YARD",
   "TEAM",
   "AUTHORITY",
+  "YARD_GROUP",
 ] as const;
 
 export type UserAccessScopeType = (typeof USER_ACCESS_SCOPE_TYPES)[number];
@@ -20,6 +21,7 @@ export function toPersistedScopeRow(entry: UserAccessScopeEntry): {
   readonly yard_id: string | null;
   readonly team_id: string | null;
   readonly jurisdiction_profile_id: string | null;
+  readonly yard_group_id: string | null;
 } {
   return {
     scope_type: entry.scopeType,
@@ -27,6 +29,7 @@ export function toPersistedScopeRow(entry: UserAccessScopeEntry): {
     yard_id: entry.scopeType === "YARD" ? entry.resourceId : null,
     team_id: entry.scopeType === "TEAM" ? entry.resourceId : null,
     jurisdiction_profile_id: entry.scopeType === "AUTHORITY" ? entry.resourceId : null,
+    yard_group_id: entry.scopeType === "YARD_GROUP" ? entry.resourceId : null,
   };
 }
 
@@ -56,6 +59,7 @@ export type PersistedUserAccessScope = {
   readonly yard_id?: string | null;
   readonly team_id?: string | null;
   readonly jurisdiction_profile_id?: string | null;
+  readonly yard_group_id?: string | null;
 };
 
 export interface UserAccessScopeReader {
@@ -83,6 +87,12 @@ export function scopeFromPersistedRows(rows: readonly PersistedUserAccessScope[]
       if (row.scope_type === "TEAM") return { type: "TEAM", resourceId: row.team_id ?? null };
       if (row.scope_type === "AUTHORITY") {
         return { type: "AUTHORITY", resourceId: row.jurisdiction_profile_id ?? null };
+      }
+      if (row.scope_type === "YARD_GROUP") {
+        // A linha do grupo não vira pátio: quem dá os pátios são as linhas derivadas do leitor canônico
+        // (resolveCanonicalUserAccessScopes). Aqui ela entra para `resolveUserAccessScope` não GRAVAR nada,
+        // logo abaixo — o grupo cresce com pátios futuros e o recorte preciso é o da derivação.
+        return { type: "YARD_GROUP", resourceId: row.yard_group_id ?? null };
       }
       throw new Error("unsupported_user_access_scope_type");
     }),
@@ -229,6 +239,9 @@ export function canGrantUserAccessScopes(
     if (entry.scopeType === "YARD") return actorScope.yardIds.has(entry.resourceId);
     if (entry.scopeType === "TEAM") return actorScope.teamIds.has(entry.resourceId);
     if (entry.scopeType === "AUTHORITY") return actorScope.authorityIds.has(entry.resourceId);
+    // F8 — grupo: só quem vê a empresa inteira concede (o early return acima já aprovou); o restrito nunca
+    // alcança o grupo inteiro, porque o grupo cresce com pátios futuros que ele ainda não alcança.
+    if (entry.scopeType === "YARD_GROUP") return false;
     return false;
   });
 }

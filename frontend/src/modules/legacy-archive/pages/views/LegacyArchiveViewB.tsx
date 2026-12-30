@@ -1,17 +1,28 @@
-import { TrendingDown, TrendingUp } from "lucide-react";
+import { AlertTriangle, Archive, ArrowRight, Scale, Send, TrendingDown, TrendingUp, type LucideIcon } from "lucide-react";
 
 import { CategoryDonut, ColumnBars } from "../../../../components/charts";
 import { AnalyticCard } from "../../../work-orders/pages/views/work-orders.shared";
 import { legacyMonthShort, legacyUserSituationLabel } from "../../legacy-archive.labels";
 import type { LegacyUserSituation } from "../../legacy-archive.types";
-import { ArchiveBody, PeopleKpis, PeopleListCard, toggleFilter, visibleUserColumns } from "./legacy-archive.shared";
-import type { LegacyArchiveViewModel } from "./legacy-archive.view-model";
+import {
+  ArchiveBody,
+  DESTINATION_COLUMN,
+  destinationGroups,
+  MigrationSafetyNote,
+  PeopleKpis,
+  PeopleListCard,
+  toggleFilter,
+  visibleUserColumns,
+} from "./legacy-archive.shared";
+import type { DestinationGroupKey, LegacyArchiveViewModel } from "./legacy-archive.view-model";
 
-// B-LEG-M11-08b — APARÊNCIA B "Lista com painel analítico" (referência aprovada
-// `screen-refs/acervo-legado-3opcoes.reference.html`, `opB`): a A com as etiquetas de tendência nos indicadores e a faixa
-// de três cartões — usuários por perfil antigo (5 maiores + "Outros N perfis"), acesso ao sistema velho por mês (só para
-// quem lê os acessos antigos, Q-08B-2 = A) e situação no sistema velho. Todo gráfico é botão que filtra a lista; todo
-// número vem do resumo do servidor (D-007). VIEW PURA.
+// B-LEG-M11-08b — "Acervo do sistema velho", aparência única (B, "Lista com painel analítico", referência aprovada
+// `screen-refs/acervo-legado-3opcoes.reference.html`): nota de segurança da migração no topo, indicadores, blocos de
+// destino no ERP (só quando o servidor manda `people.destination`, nunca desenhados a partir das permissões), três
+// cartões — usuários por perfil antigo (8 maiores + "Outros N perfis" + ver todos), acesso ao sistema velho por mês (só
+// para quem lê os acessos antigos) e situação — e a lista com a coluna e os grupos de destino. Todo gráfico é botão que
+// filtra; todo número vem do resumo do servidor (D-007). VIEW PURA. (B-CONFIGURACOES-USUARIO D1: blocos, destino, nota
+// e 8 perfis vieram da aparência C.)
 
 const SITUATIONS: readonly LegacyUserSituation[] = ["ativo", "inativo", "apagado", "oculto"];
 const SITUATION_COLOR: Readonly<Record<LegacyUserSituation, string>> = {
@@ -21,6 +32,45 @@ const SITUATION_COLOR: Readonly<Record<LegacyUserSituation, string>> = {
   oculto: "var(--color-status-warning)",
 };
 const PROFILE_COLOR = "var(--color-status-pending)";
+
+const BLOCK_LOOK: Readonly<Record<DestinationGroupKey, { readonly icon: LucideIcon; readonly color: string; readonly bg: string }>> = {
+  convite: { icon: Send, color: "var(--color-status-info)", bg: "color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))" },
+  revisao: { icon: AlertTriangle, color: "var(--color-status-warning)", bg: "color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))" },
+  autoridade: { icon: Scale, color: "var(--color-status-pending)", bg: "color-mix(in srgb, var(--color-status-pending) 12%, var(--surface-panel))" },
+  acervo: { icon: Archive, color: "var(--color-status-draft)", bg: "color-mix(in srgb, var(--color-status-draft) 12%, var(--surface-panel))" },
+};
+
+function DestinationBlocks({ model }: { readonly model: LegacyArchiveViewModel }) {
+  const blocks = model.people.destinationBlocks;
+  if (!blocks) return null;
+  return (
+    <div className="aparos-blocos-c acervo-blocos" aria-live="polite">
+      {blocks.map((block) => {
+        const look = BLOCK_LOOK[block.key];
+        const Icon = look.icon;
+        return (
+          <button
+            key={block.key}
+            type="button"
+            className="aparos-bloco-c acervo-bloco"
+            aria-pressed={block.pressed}
+            aria-label={`${block.label}: ${block.value} — filtrar a lista`}
+            onClick={() => toggleFilter(model, { destination: block.key })}
+          >
+            <span className="pat-kpi__tile" style={{ background: look.bg, color: look.color }} aria-hidden="true">
+              <Icon size={16} />
+            </span>
+            <span className="acervo-bloco__t">
+              <b style={{ color: look.color }}>{block.value}</b>
+              <span>{block.label}</span>
+              <small>{block.hint}</small>
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 function AnalyticStrip({ model }: { readonly model: LegacyArchiveViewModel }) {
   const { people, filter } = model;
@@ -70,6 +120,12 @@ function AnalyticStrip({ model }: { readonly model: LegacyArchiveViewModel }) {
             <span className="aparos-barra__n">{people.otherProfiles.users}</span>
           </div>
         ) : null}
+        {people.totalProfiles !== null ? (
+          <button type="button" className="pat-link acervo-ver-perfis" onClick={() => model.onTab("perfil")}>
+            {`Ver os ${people.totalProfiles} perfis`}
+            <ArrowRight size={13} aria-hidden="true" />
+          </button>
+        ) : null}
       </AnalyticCard>
 
       {months ? (
@@ -118,14 +174,22 @@ function AnalyticStrip({ model }: { readonly model: LegacyArchiveViewModel }) {
 }
 
 export function LegacyArchiveViewB(model: LegacyArchiveViewModel) {
+  const withDestination = model.people.destinationBlocks !== null;
+  const columns = visibleUserColumns(model);
   return (
     <div data-aparencia="B" className="aparos acervo acervo--b">
       <ArchiveBody model={model} withAnalytics>
         {() => (
           <>
+            <MigrationSafetyNote />
             <PeopleKpis model={model} withTags />
+            <DestinationBlocks model={model} />
             <AnalyticStrip model={model} />
-            <PeopleListCard model={model} userColumns={visibleUserColumns(model)} />
+            <PeopleListCard
+              model={model}
+              userColumns={withDestination ? [...columns, DESTINATION_COLUMN] : columns}
+              groups={withDestination ? destinationGroups(model.people.records) : undefined}
+            />
           </>
         )}
       </ArchiveBody>

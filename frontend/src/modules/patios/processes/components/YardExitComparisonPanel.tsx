@@ -1,0 +1,199 @@
+import { useEffect, useState } from "react";
+
+import { DenseTable } from "../../../../components/dense-list";
+import type { DenseColumn } from "../../../../components/dense-list";
+import { DetailProp } from "../../../../components/patterns";
+import { KpiStatCard } from "../../../../components/patterns/KpiStatCard";
+import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
+import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
+import { PhotoStrip, type PhotoStripItem } from "../../../../components/photo-strip";
+import { Alert, Button, Card, Skeleton } from "../../../../components/ui";
+import { downloadChecklistAttachment } from "../../../checklists/checklist-attachments.service";
+import { getRunOverview, type OverviewPhoto } from "../../../checklists/checklist-overview";
+import { useEvidenceSources } from "../../../checklists/components/ChecklistEvidencePhotos";
+import type { ChecklistApiContext } from "../../../checklists/types";
+import { getChecklistRunStatusLabel } from "../processes.adapter";
+import type { ChecklistRunSummaryItem, ProcessesApiContext } from "../processes.types";
+import { useYardExitComparison } from "../useYardExitComparison";
+import { COMPARISON_NOTES, PROOF_LABELS, type YardDifference, type YardExitComparison } from "../yard-exit-comparison";
+
+// B-LEG-M02-04 04c — vistoria de saída × entrada: indicadores que filtram, lista de uma linha que abre o detalhe e as
+// fotos das duas vistorias numa única faixa deslizante. Somente leitura: o preenchimento é no aplicativo.
+// Componente solto: quem monta passa o processo e o contexto. Só aparece para quem tem as duas permissões do servidor.
+// Na Ficha, `exitRequired` diz se a liberação pede a vistoria de saída: sem o pedido e sem vistoria, o quadro não existe.
+
+type Side = "entry" | "exit";
+type Filter = "all" | "entry-photos" | "exit-photos" | "proof";
+type RunPhoto = OverviewPhoto & { readonly runId: string; readonly side: Side };
+
+const SIDE_LABEL: Record<Side, string> = { entry: "Entrada", exit: "Saída" };
+const ACKNOWLEDGEMENT_LABEL: Record<YardExitComparison["acknowledgement"], string> = {
+  not_required: "Sem diferença a confirmar",
+  pending: "Falta confirmar as diferenças",
+  acknowledged: "Diferenças confirmadas",
+};
+
+const toChecklistContext = (context: ProcessesApiContext): ChecklistApiContext => ({ ...context, tenantId: context.tenantId ?? "", role: context.role ?? "", permissions: context.permissions ?? [] });
+
+const COLUMNS: readonly DenseColumn<YardDifference>[] = [
+  { key: "label", header: "Item", render: (row) => <strong>{row.label}</strong> },
+  { key: "entry", header: "Na entrada", render: (row) => row.entry },
+  { key: "exit", header: "Na saída", render: (row) => row.exit },
+];
+
+type ComparisonPanelProps = {
+  readonly processId: string;
+  readonly context: ProcessesApiContext;
+  readonly exitRequired?: boolean;
+  /** A mesma lista da aba Vistorias: é dela que vêm a situação de cada lado e a substituição de versão. */
+  readonly runs?: readonly ChecklistRunSummaryItem[];
+};
+
+export function YardExitComparisonPanel({ processId, context, exitRequired, runs }: ComparisonPanelProps) {
+  const allowed = ["impound:read", "checklist_runs:read"].every((permission) => context.permissions?.includes(permission));
+  const { data, loaded, denied, failed, loadedAt, reload } = useYardExitComparison(context, processId, allowed);
+  const nothingToCompare = !data || (!data.entryRunId && !data.exitRunId);
+  // Quadro que ninguém pediu não pisca na tela: só entra depois de saber que há vistoria (ou se a leitura falhar).
+  if (exitRequired === false && (!allowed || (!denied && !failed && (!loaded || nothingToCompare)))) return null;
+
+  return (
+    <Card title="Vistoria de saída comparada com a entrada">
+      {!allowed || denied ? (
+        <StatePanel tone="forbidden" embedded title="Acesso não permitido" detail="Seu perfil não pode consultar as vistorias deste processo." />
+      ) : !loaded ? (
+        <div role="status" aria-label="Carregando a comparação das vistorias"><Skeleton lines={4} /></div>
+      ) : failed && !data ? (
+        <StatePanel tone="error" embedded title="Não foi possível carregar a comparação" detail="Nada foi alterado." actions={<StatePanelAction label="Tentar novamente" onClick={() => void reload()} />} />
+      ) : !data || nothingToCompare ? (
+        <StatePanel tone="empty" embedded title="Ainda sem vistoria de entrada ou de saída" detail="As vistorias são preenchidas no aplicativo e aparecem aqui." />
+      ) : (
+        <>
+          {failed ? <StaleDataBanner lastUpdatedAt={loadedAt} onRetry={() => void reload()} /> : null}
+          <Comparison key={`${data.entryRunId}/${data.exitRunId}`} data={data} context={context} runs={runs} />
+        </>
+      )}
+    </Card>
+  );
+}
+
+function Comparison({ data, context, runs }: { readonly data: YardExitComparison; readonly context: ProcessesApiContext; readonly runs?: readonly ChecklistRunSummaryItem[] }) {
+  const entryRun = runs?.find((run) => run.id === data.entryRunId);
+  const exitRun = runs?.find((run) => run.id === data.exitRunId);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const { photos, loading, failed, retry } = useRunPhotos(context, data.entryRunId, data.exitRunId);
+  const sources = useEvidenceSources(
+    photos.filter((photo) => photo.status === "available"),
+    (photo) => downloadChecklistAttachment(toChecklistContext(context), photo.runId, photo.id),
+  );
+
+  const toggle = (next: Filter) => setFilter((current) => (current === next ? "all" : next));
+  const count = (side: Side) => (loading || failed ? "—" : photos.filter((photo) => photo.side === side && photo.status === "available").length);
+  const side: Side | null = filter === "entry-photos" ? "entry" : filter === "exit-photos" ? "exit" : null;
+  const shown = side ? photos.filter((photo) => photo.side === side) : photos;
+  const items: PhotoStripItem[] = shown.map((photo) => ({
+    id: `${photo.runId}/${photo.id}`,
+    caption: `${SIDE_LABEL[photo.side]}: ${photo.label}`,
+    group: SIDE_LABEL[photo.side],
+    src: photo.status === "missing" ? null : sources[photo.id],
+    emptyStatus: photo.status === "available" ? "Foto não disponível" : undefined,
+  }));
+  const comparable = data.state === "comparable";
+
+  return (
+    <div className="page-stack comparacao-saida">
+      <div className="comparacao-saida__indicadores">
+        <div className="pat-kpi-row pat-kpi-row--auto">
+          <KpiStatCard value={comparable ? data.differences.length : "—"} label="Itens diferentes" hint={comparable ? "Toque para ver a lista" : "Sem comparação"} onClick={() => { setFilter("all"); setExpanded(data.differences[0]?.key ?? null); }} />
+          <KpiStatCard value={count("entry")} label="Fotos da entrada" hint={!entryRun ? (data.entryRunId ? "Vistoria registrada" : "Sem vistoria") : entryRun.supersededByRunId ? "Versão substituída" : getChecklistRunStatusLabel(entryRun.status)} pressed={filter === "entry-photos"} onClick={() => toggle("entry-photos")} />
+          <KpiStatCard value={count("exit")} label="Fotos da saída" hint={!exitRun ? (data.exitRunId ? "Vistoria registrada" : "Sem vistoria") : exitRun.supersededByRunId ? "Versão substituída" : getChecklistRunStatusLabel(exitRun.status)} pressed={filter === "exit-photos"} onClick={() => toggle("exit-photos")} />
+          <KpiStatCard value={data.proof === "satisfied" ? "Completa" : "Pendente"} label="Prova de retirada" hint={PROOF_LABELS[data.proof]} pressed={filter === "proof"} onClick={() => toggle("proof")} />
+        </div>
+      </div>
+
+      {side || filter === "proof" ? (
+        <div className="pat-filtro-chip-bar">
+          <span className="pat-filtro-chip">
+            {side ? `Só as fotos da ${SIDE_LABEL[side].toLowerCase()}` : "Prova de retirada aberta"}
+            <button type="button" aria-label="Limpar filtro" onClick={() => setFilter("all")}>×</button>
+          </span>
+        </div>
+      ) : null}
+
+      {filter === "proof" ? (
+        <div className="pat-ab-detail-content">
+          <div className="pat-ab-detail-grid">
+            <div className="pat-ab-detail-col">
+              <DetailProp label="Situação">{PROOF_LABELS[data.proof]}</DetailProp>
+              <DetailProp label="Quem retira">{data.recipientName ?? (data.hasRelease ? "Ainda não informado" : "Sem liberação aberta")}</DetailProp>
+              <DetailProp label="Diferenças">{ACKNOWLEDGEMENT_LABEL[data.acknowledgement]}</DetailProp>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {!comparable ? (
+        <p className="pat-ab-detail-note">{COMPARISON_NOTES[data.state]}</p>
+      ) : data.differences.length === 0 ? (
+        <p className="pat-ab-detail-note">Nenhum item mudou entre a entrada e a saída.</p>
+      ) : (
+        <div className="comparacao-saida__tabela">
+          <DenseTable
+            columns={COLUMNS}
+            rows={data.differences}
+            keyForRow={(row) => row.key}
+            sort={null}
+            onSort={() => {}}
+            onRowClick={(row) => setExpanded((current) => (current === row.key ? null : row.key))}
+            expandedKey={expanded}
+            renderDetail={(row) => (
+              <div className="pat-ab-detail-content">
+                <div className="pat-ab-detail-grid">
+                  <div className="pat-ab-detail-col">
+                    <DetailProp label="Item">{row.label}</DetailProp>
+                    <DetailProp label="Na entrada">{row.entry}</DetailProp>
+                    <DetailProp label="Na saída">{row.exit}</DetailProp>
+                  </div>
+                </div>
+              </div>
+            )}
+            cellTitle={(row, column) => (column === "label" ? row.label : column === "entry" ? row.entry : row.exit)}
+          />
+        </div>
+      )}
+
+      {loading ? (
+        <div role="status" aria-label="Carregando as fotos das vistorias"><Skeleton lines={3} /></div>
+      ) : failed ? (
+        <Alert title="Não foi possível carregar as fotos das vistorias" tone="warning">
+          <Button type="button" size="sm" variant="secondary" onClick={retry}>Tentar de novo</Button>
+        </Alert>
+      ) : items.length === 0 ? (
+        <p className="pat-ab-detail-note">{side ? `A vistoria de ${SIDE_LABEL[side].toLowerCase()} não tem fotos.` : "Nenhuma foto nas vistorias."}</p>
+      ) : (
+        <PhotoStrip title="Fotos" items={items} label="Fotos da entrada e da saída" />
+      )}
+    </div>
+  );
+}
+
+/** As fotos das duas vistorias, pelo mesmo detalhe da aba Vistorias (o servidor decide o alcance). */
+function useRunPhotos(context: ProcessesApiContext, entryRunId: string | null, exitRunId: string | null) {
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<{ readonly photos: readonly RunPhoto[]; readonly loading: boolean; readonly failed: boolean }>({ photos: [], loading: true, failed: false });
+
+  useEffect(() => {
+    let active = true;
+    const read = async (runId: string | null, side: Side): Promise<RunPhoto[]> =>
+      runId ? (await getRunOverview(toChecklistContext(context), runId)).photos.map((photo) => ({ ...photo, runId, side })) : [];
+    setState((before) => ({ ...before, loading: true, failed: false }));
+    void Promise.all([read(entryRunId, "entry"), read(exitRunId, "exit")]).then(
+      ([entry, exit]) => { if (active) setState({ photos: [...entry, ...exit], loading: false, failed: false }); },
+      () => { if (active) setState({ photos: [], loading: false, failed: true }); },
+    );
+    return () => { active = false; };
+    // O contexto muda de identidade a cada renderização de quem monta; a leitura vale por vistoria e organização.
+  }, [entryRunId, exitRunId, context.tenantId, attempt]);
+
+  return { ...state, retry: () => setAttempt((value) => value + 1) };
+}

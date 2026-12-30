@@ -3,6 +3,8 @@
 
 export { PageHeader } from "./PageHeader";
 export type { PageHeaderProps } from "./PageHeader";
+export { kpiRowClass } from "./kpiRow";
+export type { KpiRowColumns } from "./kpiRow";
 export { KpiStatCard } from "./KpiStatCard";
 export type { KpiStatCardProps, KpiStatTag } from "./KpiStatCard";
 export { TablePager } from "./TablePager";
