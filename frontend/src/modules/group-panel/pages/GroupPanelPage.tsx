@@ -376,19 +376,18 @@ function Indicators({
     }
   };
 
-  const nodes = INDICATOR_STYLE.map((spec, index) => {
+  const items = INDICATOR_STYLE.map((spec) => {
         const label = spec.key === "recebido" && competencia ? `Recebido em ${mes}` : spec.key === "pago" && competencia ? `Pago em ${mes}` : labelOf(spec.key);
         const value = indicatorValue(summary, selection, spec.key);
         // Lote item 7: sem total publicado, o grupo diz "incompleto" em vez de mostrar um número errado.
         const shown = value === null ? (selected ? "—" : "Incompleto") : formatIndicator(spec.key, value);
         const shownNode = value === null ? <span style={{ color: "var(--tela-texto-4)", fontSize: 20 }}>{shown}</span> : shown;
         const hint = hintFor(spec.key);
-        if (index >= 4) return (
-          <button key={spec.key} type="button" className="pat-btn ondas-grupo-recorte" aria-pressed={sortKey === spec.key} onClick={() => onToggle(spec.key)} aria-label={`${label}: ${value === null ? "sem número" : shown} — ordenar a lista de pátios por este indicador`}>
-            <span>{label}: {shownNode}</span><small>{hint}</small>
-          </button>
-        );
-        return (
+        return { spec, label, value, shown, shownNode, hint };
+      });
+  return <>
+    <div className="pat-kpi-row pat-kpi-row--4" data-scope={selected ? "patio" : "grupo"}>
+      {items.slice(0, 4).map(({ spec, label, value, shown, shownNode, hint }) => (
           <KpiStatCard
             key={spec.key}
             icon={spec.icon}
@@ -402,11 +401,15 @@ function Indicators({
             onClick={() => onToggle(spec.key)}
             ariaLabel={`${label}: ${value === null ? "sem número" : shown} — ordenar a lista de pátios por este indicador`}
           />
-        );
-      });
-  return <>
-    <div className="pat-kpi-row pat-kpi-row--4" data-scope={selected ? "patio" : "grupo"}>{nodes.slice(0, 4)}</div>
-    <div className="pat-ab-detail-actions">{nodes.slice(4)}</div>
+      ))}
+    </div>
+    <div className="pat-ab-detail-actions">
+      {items.slice(4).map(({ spec, label, value, shown, shownNode, hint }) => (
+          <button key={spec.key} type="button" className="pat-btn ondas-grupo-recorte" aria-pressed={sortKey === spec.key} onClick={() => onToggle(spec.key)} aria-label={`${label}: ${value === null ? "sem número" : shown} — ordenar a lista de pátios por este indicador`}>
+            <span>{label}: {shownNode}</span><small>{hint}</small>
+          </button>
+      ))}
+    </div>
   </>;
 }
 
