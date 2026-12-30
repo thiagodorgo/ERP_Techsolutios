@@ -3567,3 +3567,21 @@ publicada na data do recebimento, inclusive uma taxa já arquivada vigente naque
 Quando falta taxa para algum recebimento de um grupo, sua estimativa vem como `null`. Todas as
 linhas trazem `charged: false`. Quando disponível, `yardName` acompanha a identificação do pátio.
 A leitura não cria cobrança nem dívida.
+
+Nos mesmos endpoints, `data.directRows` é a lista de cobranças diretas Stripe vinculadas a um
+recibo aplicado, sujeita ao mesmo recorte por organização e pátio. Na rota `/me`, sem
+`reports:money:read`, o campo é omitido. As linhas de `directRows` não entram nos totais do relatório
+de recebimentos por fora.
+
+| Campo | Tipo e significado |
+|---|---|
+| `receiptRef` | string. Referência canônica do recibo. |
+| `month` | string `YYYY-MM`. Competência do primeiro lançamento do recibo. |
+| `yardId`, `yardName` | strings. Identificação e nome do pátio. |
+| `serviceCents` | inteiro. Serviço aplicado, em centavos. |
+| `processingFeeCents` | inteiro ou `null`. Tarifa congelada da guia, disponível quando o serviço está integralmente aplicado. |
+| `ratePercent` | string decimal. Percentual congelado na emissão. |
+| `originalMarginCents` | inteiro. Margem original lançada, em centavos. |
+| `adjustmentCents` | inteiro com sinal. Soma dos ajustes, em centavos. |
+| `receivedMarginCents` | inteiro. Margem conciliada com o provedor, em centavos. Zero enquanto em conciliação ou em disputa. |
+| `state` | `reconciling` (em conciliação), `received` (recebida) ou `disputed` (em contestação). |
