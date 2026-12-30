@@ -15,6 +15,7 @@ import type {
   InspectionView,
   ProcessesApiContext,
 } from "../processes.types";
+import { FUEL_OPTIONS, PLATE_OPTIONS } from "./EvaluationSheet";
 import { formatOdometer, photoPositionLabel, signatureSentence } from "../recepcao.logic";
 import { useInspectionPhoto } from "../useInspectionPhoto";
 import { CORRECTION_REASON_MAX, CORRECTION_REASON_MIN, CorrectionReasonField } from "./CorrectionReasonField";
@@ -177,6 +178,19 @@ export const INSPECTION_LAUDO_FIELDS: readonly { readonly key: keyof InspectionL
   { key: "observations", label: "Observações" },
 ];
 
+const ASSESSMENT_LAUDO_FIELDS = [
+  { key: "doorCount", label: "Quantidade de portas" },
+  { key: "manufactureYear", label: "Ano de fabricação" },
+  { key: "plateCondition", label: "Placa" },
+  { key: "fuelType", label: "Combustível" },
+  { key: "fuelQuantity", label: "Quantidade de combustível" },
+  { key: "hasKey", label: "Tem chave" },
+] as const;
+
+export function inspectionLaudoFields(showAssessment: boolean) {
+  return showAssessment ? [...INSPECTION_LAUDO_FIELDS, ...ASSESSMENT_LAUDO_FIELDS] : INSPECTION_LAUDO_FIELDS;
+}
+
 /** Os campos que a gestão corrige pela web (placa, lacre e assinatura não se corrigem aqui). */
 export const INSPECTION_CORRECTION_FIELDS: readonly { readonly key: InspectionCorrectionField; readonly label: string; readonly wide?: boolean }[] = [
   { key: "agentName", label: "Agente da vistoria" },
@@ -194,12 +208,29 @@ export function laudoText(laudo: InspectionLaudo, key: keyof InspectionLaudo): s
     const value = laudo[key];
     return value ? formatDateTime(value) : "—";
   }
+  if (key === "doorCount" || key === "manufactureYear") return laudo[key] == null ? "Não informado" : String(laudo[key]);
+  if (key === "plateCondition") {
+    const plate = laudo.plateCondition;
+    return plate ? PLATE_OPTIONS.find(({ value }) => value === plate)?.label ?? `Valor anterior: ${plate}` : "Não informado";
+  }
+  if (key === "fuelType") {
+    const fuel = laudo.fuelType;
+    return !fuel ? "Não informado" : FUEL_OPTIONS.some((option) => option === fuel) ? fuel : `Valor anterior: ${fuel}`;
+  }
+  if (key === "fuelQuantity") return laudo.fuelQuantity == null ? "Não informado" : `${laudo.fuelQuantity.replace(".", ",")} litros`;
+  if (key === "hasKey") return laudo.hasKey == null ? "Não informado" : laudo.hasKey ? "Sim" : "Não";
   const value = key === "odometerKm" ? formatOdometer(laudo.odometerKm) : laudo[key];
   return typeof value === "string" && value.trim() ? value.trim() : "—";
 }
 
 export function laudoFromInspection(inspection: InspectionData): InspectionLaudo {
   return {
+    doorCount: inspection.doorCount,
+    manufactureYear: inspection.manufactureYear,
+    plateCondition: inspection.plateCondition,
+    fuelType: inspection.fuelType,
+    fuelQuantity: inspection.fuelQuantity,
+    hasKey: inspection.hasKey,
     inspectedAt: inspection.inspectedAt,
     agentName: inspection.agentName,
     bodyworkState: inspection.bodyworkState,
@@ -244,9 +275,9 @@ export function visibleInspectionVersions(chain: readonly InspectionVersionItem[
 }
 
 /** Os campos que mudaram da versão anterior para esta (o "antes" que a tela mostra). */
-export function changedLaudoFields(version: InspectionVersionItem, previous: InspectionVersionItem | null): readonly (keyof InspectionLaudo)[] {
+export function changedLaudoFields(version: InspectionVersionItem, previous: InspectionVersionItem | null, showAssessment = false): readonly (keyof InspectionLaudo)[] {
   if (!previous) return [];
-  return INSPECTION_LAUDO_FIELDS.filter((field) => laudoText(version.laudo, field.key) !== laudoText(previous.laudo, field.key)).map((field) => field.key);
+  return inspectionLaudoFields(showAssessment).filter((field) => laudoText(version.laudo, field.key) !== laudoText(previous.laudo, field.key)).map((field) => field.key);
 }
 
 export function previousInspectionVersion(chain: readonly InspectionVersionItem[], version: InspectionVersionItem): InspectionVersionItem | null {
@@ -266,11 +297,15 @@ const changedField: CSSProperties = { ...fieldStyle, background: "color-mix(in s
 const legendStyle: CSSProperties = { fontSize: 12, color: "var(--color-status-draft)" };
 
 /** O laudo de uma versão; com a anterior, marca o campo corrigido e mostra o "antes". */
-export function InspectionLaudoGrid({ version, previous }: { readonly version: InspectionVersionItem; readonly previous: InspectionVersionItem | null }) {
-  const changed = new Set(changedLaudoFields(version, previous));
+export function InspectionLaudoGrid({ version, previous, showAssessment = false }: {
+  readonly version: InspectionVersionItem;
+  readonly previous: InspectionVersionItem | null;
+  readonly showAssessment?: boolean;
+}) {
+  const changed = new Set(changedLaudoFields(version, previous, showAssessment));
   return (
     <div style={gridStyle} data-laudo-versao={version.version}>
-      {INSPECTION_LAUDO_FIELDS.map((field) => {
+      {inspectionLaudoFields(showAssessment).map((field) => {
         const isChanged = changed.has(field.key);
         const value = laudoText(version.laudo, field.key);
         return (

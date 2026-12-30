@@ -109,6 +109,11 @@ function adaptRecord(value: unknown): ExitDocumentPrintRecord | null {
   const row = readRecord(value);
   const documentType = readType(row?.documentType);
   if (!row || !documentType || typeof row.id !== "string" || !row.id) return null;
+  const term = readRecord(row.term);
+  const documentId = term?.documentId;
+  const version = term?.version;
+  if (row.term !== undefined && (typeof documentId !== "string" || !documentId ||
+      typeof version !== "number" || !Number.isInteger(version) || version < 1)) return null;
   return {
     id: row.id,
     processId: text(row, "processId"),
@@ -117,6 +122,7 @@ function adaptRecord(value: unknown): ExitDocumentPrintRecord | null {
     withPersonalData: row.withPersonalData === true,
     printedBy: text(row, "printedBy"),
     printedAt: text(row, "printedAt"),
+    ...(typeof documentId === "string" && typeof version === "number" ? { term: { documentId, version } } : {}),
   };
 }
 
@@ -128,7 +134,10 @@ export function adaptPrintRecord(response: unknown): ExitDocumentPrintRecord | n
 export function adaptPrintList(response: unknown): ExitDocumentPrintList | null {
   const root = readRecord(response);
   if (!root || !Array.isArray(root.data)) return null;
-  const items = root.data.map(adaptRecord).filter((item): item is ExitDocumentPrintRecord => item !== null);
+  const exitRows = root.data.filter((value) => readType(readRecord(value)?.documentType) !== null);
+  const adapted = exitRows.map(adaptRecord);
+  if (adapted.some((item) => item === null)) return null;
+  const items = adapted.filter((item): item is ExitDocumentPrintRecord => item !== null);
   const meta = readRecord(root.meta);
   const nextBefore = typeof meta?.nextBefore === "string" && meta.nextBefore ? meta.nextBefore : null;
   return { items, nextBefore };
@@ -142,7 +151,9 @@ export function isVersionedExitDocument(type: ExitDocumentType): type is Version
 function readIssueMetadata<T extends TermHistoryItem["documentType"]>(row: Record<string, unknown>, documentType: T) {
   const { documentId, issuedAt } = row;
   if (typeof documentId !== "string" || !documentId || typeof issuedAt !== "string" || !issuedAt) return null;
-  return { documentId, documentType, issuedAt };
+  const version = typeof row.version === "number" && Number.isInteger(row.version) && row.version > 0 ? row.version : undefined;
+  if (row.version !== undefined && version === undefined) return null;
+  return { documentId, documentType, issuedAt, ...(version !== undefined ? { version } : {}) };
 }
 
 /** A folha sai do retrato guardado (`payload.documentFields`). */
@@ -155,7 +166,7 @@ function adaptIssue(row: Record<string, unknown>, documentType: VersionedExitDoc
 
 /**
  * GET …/documents → os termos já emitidos deste tipo, do mais recente ao mais antigo. Emissão ilegível → null: a tela
- * mostra o erro; nunca a esconde nem a troca pelos dados de hoje. Cada `documentId` aparece uma vez, na última versão.
+ * mostra o erro; nunca a esconde nem a troca pelos dados de hoje. Cada par documento/versão aparece uma vez.
  */
 export function adaptIssuedDocuments(response: unknown, documentType: VersionedExitDocumentType): readonly ExitDocumentIssue[] | null {
   const items = readRecord(response)?.items;
@@ -167,16 +178,39 @@ export function adaptIssuedDocuments(response: unknown, documentType: VersionedE
     return metadata ? { ...metadata, payload: null } : null;
   });
   if (issues.some((issue) => issue === null)) return null;
-  const sorted = (issues as ExitDocumentIssue[]).sort((a, b) => Date.parse(b.issuedAt) - Date.parse(a.issuedAt));
-  return sorted.filter((issue, index) => sorted.findIndex((item) => item.documentId === issue.documentId) === index);
+  const byVersion = new Map((issues as ExitDocumentIssue[]).map((issue) => [exitDocumentIssueKey(issue), issue]));
+  return [...byVersion.values()].sort(compareExitsByIssueDate);
+}
+
+export function exitDocumentIssueKey(issue: Pick<ExitDocumentIssue, "documentId" | "version">): string {
+  return issue.version === undefined ? issue.documentId : `${issue.documentId}:${issue.version}`;
+}
+
+type ExitIssueMetadata = Omit<TermHistoryItem, "withPersonalData">;
+
+function compareExitsByIssueDate(a: ExitIssueMetadata, b: ExitIssueMetadata): number {
+  return Date.parse(b.issuedAt) - Date.parse(a.issuedAt)
+    || (b.version ?? 0) - (a.version ?? 0)
+    || a.documentId.localeCompare(b.documentId);
+}
+
+/** Lista resumida: uma linha por documento, na maior versão. */
+export function latestExitDocuments<T extends ExitIssueMetadata>(items: readonly T[]): readonly T[] {
+  const byDocument = new Map<string, T>();
+  for (const item of items) {
+    const known = byDocument.get(item.documentId);
+    if (!known || (item.version ?? 0) > (known.version ?? 0)) byDocument.set(item.documentId, item);
+  }
+  return [...byDocument.values()].sort(compareExitsByIssueDate);
 }
 
 /** Lê o retrato da emissão escolhida. */
 export function adaptIssuedDocumentDetail(
-  response: unknown, documentType: VersionedExitDocumentType, documentId: string,
+  response: unknown, documentType: VersionedExitDocumentType, documentId: string, version?: number,
 ): IssuedExitDocument["issue"] | null {
   const row = readRecord(readRecord(response)?.data);
-  return row?.documentType === documentType && row.documentId === documentId ? adaptIssue(row, documentType) : null;
+  if (row?.documentType !== documentType || row.documentId !== documentId || (version !== undefined && row.version !== version)) return null;
+  return adaptIssue(row, documentType);
 }
 
 /** O POST devolve o retrato guardado e o registro da impressão. */
@@ -185,7 +219,11 @@ export function adaptIssuedPrint(response: unknown, documentType: VersionedExitD
   const row = readRecord(data?.document);
   const issue = row?.documentType === documentType ? adaptIssue(row, documentType) : null;
   const record = adaptRecord(data?.print);
-  return issue && record ? { issue, record } : null;
+  if (!issue || !record) return null;
+  const qrCode = documentType === "TRANSPORT_AUTHORIZATION" && typeof data?.qrCode === "string" && data.qrCode
+    ? data.qrCode
+    : undefined;
+  return { issue: qrCode === undefined ? issue : { ...issue, qrCode }, record };
 }
 
 const SERVER_ERROR_MESSAGES: Record<string, string> = {
@@ -212,27 +250,23 @@ export function exitDocumentErrorMessage(reason: string | null, status: number):
   return "Não foi possível registrar a impressão. Tente de novo.";
 }
 
-export type TermHistoryItem = {
-  readonly documentId: string;
+export type TermHistoryItem = Pick<ExitDocumentIssue, "documentId" | "version" | "issuedAt"> & {
   readonly documentType: VersionedExitDocumentType | "EXIT_INSPECTION_TERM";
-  readonly version: number | null;
-  readonly issuedAt: string;
+  readonly withPersonalData: boolean | null;
 };
 
-/** GET …/documents → os termos de saída já emitidos, um por documento (na última versão), do mais recente ao mais antigo. */
+/** GET …/documents → histórico dos termos de saída, na última versão de cada documento. */
 export function adaptTermHistory(response: unknown): readonly TermHistoryItem[] | null {
   const items = readRecord(response)?.items;
   if (!Array.isArray(items)) return null;
-  const byDocument = new Map<string, TermHistoryItem>();
+  const terms: TermHistoryItem[] = [];
   for (const row of items.map(readRecord)) {
     const documentType = row?.documentType === "EXIT_INSPECTION_TERM"
       ? row.documentType : EXIT_DOCUMENT_TYPES.find((type) => type === row?.documentType);
     if (!row || !documentType) continue;
     const metadata = readIssueMetadata(row, documentType);
     if (!metadata) return null;
-    const version = typeof row.version === "number" && Number.isInteger(row.version) && row.version > 0 ? row.version : null;
-    const known = byDocument.get(metadata.documentId);
-    if (!known || (version ?? 0) > (known.version ?? 0)) byDocument.set(metadata.documentId, { ...metadata, version });
+    terms.push({ ...metadata, withPersonalData: typeof row.withPersonalData === "boolean" ? row.withPersonalData : null });
   }
-  return [...byDocument.values()].sort((a, b) => Date.parse(b.issuedAt) - Date.parse(a.issuedAt));
+  return latestExitDocuments(terms);
 }

@@ -225,21 +225,22 @@ function installFetch(server: Server) {
     }
     if (method === "GET" && path === DOCUMENTS) return json(200, toImpoundDocumentListDto(server.issued ?? []));
     if (method === "GET" && path.startsWith(DOCUMENTS + "/")) {
-      const documentId = decodeURIComponent(path.slice(DOCUMENTS.length + 1));
+      const [id, , version] = path.slice(DOCUMENTS.length + 1).split("/");
+      const documentId = decodeURIComponent(id);
       const document = (server.issued ?? [])
-        .filter((item) => item.documentId === documentId)
+        .filter((item) => item.documentId === documentId && (version === undefined || item.version === Number(version)))
         .sort((a, b) => b.version - a.version)[0];
       if (!document) return apiError(404, "document_not_found");
       return json(200, { data: toImpoundDocumentDto(document) });
     }
     const issueMatch = /\/documents\/([A-Z_]+)\/issue-and-print$/.exec(path);
     if (method === "POST" && issueMatch) {
-      const body = JSON.parse(String(init?.body ?? "{}")) as { documentId?: string };
+      const body = JSON.parse(String(init?.body ?? "{}")) as { documentId?: string; version?: number };
       issueBodies.push(body);
       const reply = next((server.issue ?? [201]) as Reply[]) as Reply | "network-saved";
       if (reply === "network") throw new TypeError("rede caiu");
       if (typeof reply === "number" && reply !== 201) return apiError(reply, reply === 409 ? "status_released" : "permission_required");
-      let document = (body.documentId ? server.reprint : undefined) ?? (server.issued ?? []).find((item) => item.documentId === body.documentId);
+      let document = (body.documentId ? server.reprint : undefined) ?? (server.issued ?? []).find((item) => item.documentId === body.documentId && (body.version === undefined || item.version === body.version));
       if (!document) {
         if (issueMatch[1] === "TRANSPORT_AUTHORIZATION" && server.transportRejection) {
           transportRejections.push(`422 ${server.transportRejection}`);
@@ -247,6 +248,10 @@ function installFetch(server: Server) {
         }
         issueSeq += 1;
         document = issuedDocument(issueMatch[1] as ImpoundDocumentType, `doc-novo-${issueSeq}`, "NOV1A00", "2026-12-20T15:00:00.000Z");
+        if (issueMatch[1] === "TRANSPORT_AUTHORIZATION") {
+          document.payload.documentFields.personalData = false;
+          document.payload.documentFields.party = { id: "transporte-da-fixture" };
+        }
         server.issued = [...(server.issued ?? []), document];
       }
       if (reply === "network-saved") throw new TypeError("rede caiu");
@@ -445,14 +450,16 @@ test("T-F5 estados da tela e retry", async () => {
 
 // ================================================ T-F6 ================================================
 
+const driverPrint = { ...record("driver-term", "print-2"), documentTypeLabel: "Termo do condutor", printedBy: "user-2", printedAt: "2026-12-11T15:00:00.000Z" };
 const ITEMS = [
-  { ...record("transport-authorization", "print-1"), documentTypeLabel: "Autorização de transporte", printedAt: "2026-12-12T15:00:00.000Z" },
-  { ...record("driver-term", "print-2"), documentTypeLabel: "Termo do condutor", printedBy: "user-2", printedAt: "2026-12-11T15:00:00.000Z" },
+  { ...record("transport-authorization", "print-1"), documentTypeLabel: "Autorização de transporte", printedAt: "2026-12-12T15:00:00.000Z",
+    term: { documentId: "doc-transporte", version: 1 } },
+  { ...driverPrint, term: { documentId: "doc-antes-da-saida", version: 1 } },
   { ...record("repair-shop-term", "print-3"), documentTypeLabel: "Termo da oficina", printedAt: "2026-12-10T15:00:00.000Z" },
 ];
 
 test("T-F6 linha da lista abre um detalhe", async () => {
-  seed(["impound:read", "release:process"]);
+  seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]);
   installFetch({ document: [200], print: [201], list: [200], listItems: ITEMS });
   const view = await mount(panelView());
   await settle();
@@ -614,18 +621,18 @@ test("T-F8 painel no dossiê respeita permissão", async () => {
   assert.equal(byAria(released.container, "Emitir de novo termo do condutor"), undefined, "emissão nova não");
   assert.doesNotMatch(text(released.container), /emita de novo/);
   await press(byAria(released.container, "Imprimir termo do condutor"), "Imprimir termo do condutor");
-  assert.deepEqual(issueBodies, [{ documentId: "doc-antes-da-saida" }], "repete a emissão que existe");
+  assert.deepEqual(issueBodies, [{ documentId: guardado.documentId, version: guardado.version }], "repete a emissão que existe");
   assert.equal(printedSheets.length, 1, "o papel saiu");
   await released.unmount();
 
   // Nada emitido antes da saída: nem com a prévia na tela dá para emitir.
-  installFetch({ document: [200], print: [201], list: [200], listItems: ITEMS });
+  installFetch({ document: [200], print: [201], list: [200], listItems: [driverPrint] });
   const semEmissao = await mount(panelView("RELEASED"));
   await settle();
   await openPanel(semEmissao);
-  await press(all(semEmissao.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row")[1], "linha do termo do condutor");
-  await press(buttonByText(semEmissao.container, "Imprimir de novo"), "Imprimir de novo, sem emissão guardada");
-  assert.ok(isDisabled(byAria(semEmissao.container, "Preparando… termo do condutor") ?? byAria(semEmissao.container, "Emitir e imprimir termo do condutor")), "sem emissão guardada, não emite");
+  await press(all(semEmissao.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row")[0], "linha do termo do condutor");
+  assert.equal(buttonByText(semEmissao.container, "Imprimir de novo"), undefined, "sem emissão guardada, não há ação de reimpressão");
+  assert.match(text(semEmissao.container), /Esta via não guarda uma cópia para reimprimir/);
   assert.deepEqual(issueBodies, []);
   await semEmissao.unmount();
 });
@@ -675,9 +682,9 @@ test("T-12T-02 termo já emitido abre e reimprime o retrato, mesmo com o cadastr
       }
       assert.equal(folhaTexto(view.container).includes(VIVA), false, `${type}: nada do cadastro de hoje`);
       assert.equal(timeline.includes(`GET ${BASE}/${slug}`), false, `${type}: nem pede os dados de hoje`);
-      assert.equal(timeline.includes(`GET ${DOCUMENTS}/doc-1`), type !== "TRANSPORT_AUTHORIZATION", `${type}: só os termos buscam o retrato individual`);
+      assert.equal(timeline.includes(`GET ${DOCUMENTS}/doc-1/versions/1`), type !== "TRANSPORT_AUTHORIZATION", `${type}: só os termos buscam o retrato individual`);
       await press(byAria(view.container, `Imprimir ${label}`), "Imprimir");
-      assert.deepEqual(issueBodies, [{ documentId: "doc-1" }], `${type}: reimprime a emissão existente`);
+      assert.deepEqual(issueBodies, [{ documentId: "doc-1", version: 1 }], `${type}: reimprime a emissão existente`);
       assert.ok(printedSheets.length === 1 && printedSheets[0].includes("ANT1G00"), `${type}: o papel repete o retrato`);
     } finally {
       await view.unmount();
@@ -695,12 +702,12 @@ test("T-12T-03 emitir de novo guarda outro retrato e o anterior continua dispon�
   assert.ok(printedSheets[0].includes("NOV1A00"), "imprime a nova");
   const [select] = all(view.container, (el) => el.localName === "select");
   assert.equal(all(select, (el) => el.localName === "option").length, 2, "as duas emissões na escolha");
-  await act(async () => (propsOf(select).onChange as (event: unknown) => void)({ target: { value: "doc-1" } }));
+  await act(async () => (propsOf(select).onChange as (event: unknown) => void)({ target: { value: "doc-1:1" } }));
   await settle();
   assert.ok(folhaTexto(view.container).includes("ANT1G00"), "a anterior volta à folha");
-  assert.equal(timeline.filter((entry) => entry === `GET ${DOCUMENTS}/doc-1`).length, 2, "o retrato anterior é lido ao voltar à emissão");
+  assert.equal(timeline.filter((entry) => entry === `GET ${DOCUMENTS}/doc-1/versions/1`).length, 2, "o retrato anterior é lido ao voltar à emissão");
   await press(byAria(view.container, "Imprimir termo do condutor"), "Imprimir a anterior");
-  assert.deepEqual(issueBodies[1], { documentId: "doc-1" });
+  assert.deepEqual(issueBodies[1], { documentId: "doc-1", version: 1 });
   assert.ok(printedSheets[1].includes("ANT1G00"));
   await view.unmount();
 });
@@ -731,16 +738,16 @@ test("T-12T-09 reimprimir usa o retrato que o servidor devolve, e cada termo apa
   decodeGate = null;
   const first = issuedDocument("DRIVER_TERM", "doc-1", "VEL1A00", "2026-12-18T15:00:00.000Z");
   const second = { ...issuedDocument("DRIVER_TERM", "doc-1", "VEL2A00", "2026-12-19T15:00:00.000Z"), id: "linha-2", version: 2 };
-  const third = { ...issuedDocument("DRIVER_TERM", "doc-1", "VEL3A00", "2026-12-20T15:00:00.000Z"), id: "linha-3", version: 3 };
-  installFetch({ document: [200], print: [201], list: [200], issued: [first, second], reprint: third });
+  const returned = { ...issuedDocument("DRIVER_TERM", "doc-1", "RET2A00", "2026-12-19T15:00:00.000Z"), id: "linha-2", version: 2 };
+  installFetch({ document: [200], print: [201], list: [200], issued: [first, second], reprint: returned });
   const view = await mount(printView("DRIVER_TERM"));
   await settle();
   assert.match(text(sheets(view.container)[0]), /VEL2A00/, "abre com a última versão do termo");
   assert.equal(all(view.container, (el) => el.localName === "option").length <= 1, true, "um termo só, sem repetir a versão anterior");
   await press(byAria(view.container, "Imprimir termo do condutor"), "Imprimir");
-  assert.deepEqual(issueBodies, [{ documentId: "doc-1" }]);
+  assert.deepEqual(issueBodies, [{ documentId: "doc-1", version: 2 }]);
   assert.equal(printedSheets.length, 1);
-  assert.match(printedSheets[0], /VEL3A00/, "o papel traz o retrato devolvido na reimpressão");
+  assert.match(printedSheets[0], /RET2A00/, "o papel traz o retrato devolvido na reimpressão");
   await view.unmount();
 });
 
@@ -777,7 +784,7 @@ test("T-JUNTA-02: reabrir e reimprimir os termos usa o anexo guardado após duas
       assert.ok(timeline.includes(latestLogo), type);
       const [select] = all(view.container, (el) => el.localName === "select");
       for (const [id, logo] of [["doc-1", "logo-segundo"], ["doc-0", "logo-antigo"]]) {
-        await act(async () => (propsOf(select).onChange as (event: unknown) => void)({ target: { value: id } }));
+        await act(async () => (propsOf(select).onChange as (event: unknown) => void)({ target: { value: `${id}:1` } }));
         await settle();
         const logoGet = `GET /branches/${BRANCH}/logo?attachmentId=${logo}`;
         if (transport) {
@@ -789,11 +796,11 @@ test("T-JUNTA-02: reabrir e reimprimir os termos usa o anexo guardado após duas
         assert.match(image?.getAttribute("href") ?? "", /^blob:logo-/, type);
       }
       if (transport) {
-        assert.deepEqual(issueBodies, [{ documentId: "doc-2" }, { documentId: "doc-1" }, { documentId: "doc-0" }]);
+        assert.deepEqual(issueBodies, [{ documentId: "doc-2", version: 1 }, { documentId: "doc-1", version: 1 }, { documentId: "doc-0", version: 1 }]);
         assert.equal(printedSheets.length, 3);
       } else {
         await press(byAria(view.container, `Imprimir ${label}`), "Imprimir");
-        assert.deepEqual(issueBodies, [{ documentId: "doc-0" }]);
+        assert.deepEqual(issueBodies, [{ documentId: "doc-0", version: 1 }]);
         assert.equal(printedSheets.length, 1);
       }
       assert.equal(timeline.includes(`GET /branches/${BRANCH}/logo`), false);
@@ -860,10 +867,10 @@ test("T-12D-02 transporte seleciona emissão e imprime a versão retornada", asy
   const view = await mount(printView());
   await settle();
   const [select] = all(view.container, (el) => el.localName === "select");
-  await act(async () => (propsOf(select).onChange as (event: unknown) => void)({ target: { value: "doc-antigo" } }));
+  await act(async () => (propsOf(select).onChange as (event: unknown) => void)({ target: { value: "doc-antigo:1" } }));
   await settle();
   await press(byAria(view.container, "Imprimir autorização de transporte"), "Imprimir");
-  assert.deepEqual(issueBodies, [{ documentId: "doc-antigo" }]);
+  assert.deepEqual(issueBodies, [{ documentId: "doc-antigo", version: 1 }]);
   assert.match(printedSheets[0], /RET1D00/);
   assert.equal(timeline.includes(`POST ${BASE}/transport-authorization/prints`), false);
   await view.unmount();
@@ -877,7 +884,7 @@ test("T-12D-03 transporte recusa resposta ilegível ou identificador divergente"
     const view = await mount(printView());
     await settle();
     await press(byAria(view.container, "Imprimir autorização de transporte"), "Imprimir");
-    assert.deepEqual(issueBodies, [{ documentId: "doc-1" }]);
+    assert.deepEqual(issueBodies, [{ documentId: "doc-1", version: 1 }]);
     assert.equal(printedSheets.length, 0);
     assert.equal(timeline.includes(`POST ${BASE}/transport-authorization/prints`), false);
     await view.unmount();
@@ -947,7 +954,7 @@ test("CA-2812-M02-12D/b · T-12D-01 e T-12D-03 emite com a sessão mínima e rei
     assert.deepEqual(toImpoundDocumentListDto([saved]).items, [{
       documentId: saved.documentId, processId: PID, documentType: "TRANSPORT_AUTHORIZATION",
       documentTypeLabel: "Autorização de Transporte", title: "Autorização de Transporte", version: 1,
-      issuedAt: saved.issuedAt.toISOString(), payload: null,
+      issuedAt: saved.issuedAt.toISOString(), withPersonalData: false, payload: null,
     }]);
 
     await press(byAria(view.container, "Fechar documento"), "Fechar após emitir");
@@ -965,7 +972,7 @@ test("CA-2812-M02-12D/b · T-12D-01 e T-12D-03 emite com a sessão mínima e rei
     assert.equal(printedSheets.length, 2);
     assert.match(printedSheets[1], /NOV1A00/);
     assert.doesNotMatch(printedSheets[1], /ATU1A00/);
-    assert.deepEqual(issueBodies, [{}, { documentId: saved.documentId }]);
+    assert.deepEqual(issueBodies, [{}, { documentId: saved.documentId, version: saved.version }]);
     assert.equal(timeline.some((entry) => entry.startsWith("GET /parties/")), false);
     assert.deepEqual(timeline.filter((entry) => entry.includes("/transport-authorization") || entry.includes(DOCUMENTS)), [
       `GET ${DOCUMENTS}`,
@@ -1005,7 +1012,7 @@ test("T-12D-01 mostra a recusa do serviço e mantém a reimpressão por ID", asy
       server.issued = [existing];
       await press(byAria(view.container, "Emitir autorização de transporte"), "Abrir com emissão anterior");
       await press(byAria(view.container, "Imprimir autorização de transporte"), "Reimprimir");
-      assert.deepEqual(issueBodies, [{}, { documentId: existing.documentId }]);
+      assert.deepEqual(issueBodies, [{}, { documentId: existing.documentId, version: existing.version }]);
       assert.equal(printedSheets.length, 1);
       assert.match(printedSheets[0], /ANT1G00/);
       assert.equal(timeline.some((entry) => entry.startsWith("GET /parties/")), false);
@@ -1071,7 +1078,7 @@ test("histórico: termos emitidos só são lidos a pedido e a reimpressão manda
     await press(rows[0], "abrir a emissão antiga");
     await press(button(/Reimprimir/), "Reimprimir");
     await press(byAria(view.container, "Imprimir termo do condutor"), "Imprimir");
-    assert.deepEqual(issueBodies, [{ documentId: "doc-antigo" }]);
+    assert.deepEqual(issueBodies, [{ documentId: "doc-antigo", version: 1 }]);
   } finally {
     await view.unmount();
   }
@@ -1098,3 +1105,97 @@ test("D-HISTORICO-POR-PROCESSO só abre o histórico do novo processo após nova
     await view.unmount();
   }
 });
+
+test("T-12D-HIST-01 a impressão antiga abre a versão vinculada, mesmo com outra vigente", async () => {
+  seed(["impound:read", "release:process"]);
+  decodeGate = null;
+  const first = issuedDocument("DRIVER_TERM", "doc-historico", "ANT1G00", "2026-12-10T15:00:00.000Z");
+  const latest = { ...issuedDocument("DRIVER_TERM", first.documentId, "NOV2A00", "2026-12-20T15:00:00.000Z"), version: 2 };
+  const linked = { ...ITEMS[1], term: { documentId: first.documentId, version: 1 } };
+  installFetch({ document: [200], print: [201], list: [200], listItems: [linked], issued: [latest, first] });
+  const view = await mount(panelView());
+  try {
+    await openPanel(view);
+    const [row] = all(view.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row");
+    assert.match(text(row), /Termo do condutor.*Versão 1/);
+    await press(row, "abrir registro de impressão");
+    await press(buttonByText(view.container, "Imprimir de novo"), "reimprimir");
+    await press(byAria(view.container, "Imprimir termo do condutor"), "confirmar impressão");
+    assert.deepEqual(issueBodies, [{ documentId: first.documentId, version: 1 }]);
+    assert.match(printedSheets[0], /ANT1G00/);
+  } finally {
+    await view.unmount();
+  }
+});
+
+
+test("T-12D-G1 via sem vínculo explica a falta da cópia e nunca imprime outro termo", async () => {
+  seed(["impound:read", "release:process"]);
+  const current = { ...issuedDocument("DRIVER_TERM", "doc-atual", "NOV2A00", "2026-12-20T15:00:00.000Z"), version: 2 };
+  installFetch({ document: [200], print: [201], list: [200], listItems: [driverPrint], issued: [current] });
+  const view = await mount(panelView());
+  try {
+    await openPanel(view);
+    const [row] = all(view.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row");
+    await press(row, "via sem vínculo");
+    const reprint = buttonByText(view.container, "Imprimir de novo");
+    if (reprint) {
+      await press(reprint, "ação indevida da via sem vínculo");
+      await press(byAria(view.container, "Imprimir termo do condutor"), "confirmar a via escolhida pela ação");
+    }
+    assert.deepEqual(issueBodies, []);
+    assert.deepEqual(printedSheets, []);
+    assert.equal(Boolean(reprint), false);
+    assert.match(text(view.container), /Esta via não guarda uma cópia para reimprimir/);
+  } finally {
+    await view.unmount();
+  }
+});
+
+for (const [personalData, canReadPersonal, expected] of [
+  [true, false, false], [true, true, true], [false, false, true],
+] as const) {
+  test(`T-12D-TERMOS-PII dados pessoais=${personalData}, permissão=${canReadPersonal}`, async () => {
+    seed(["impound:read", "release:process", "screen:patios:termos:imprimir",
+      ...(canReadPersonal ? ["parties:read_personal"] : [])]);
+    const document = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-transporte", "TRA1A00", "2026-12-20T15:00:00.000Z");
+    document.payload.documentFields.personalData = personalData;
+    document.payload.documentFields.party = { id: "parte", name: "Pessoa de exemplo" };
+    installFetch({ document: [200], print: [201], list: [200], issued: [document] });
+    const view = await mount(panelView());
+    try {
+      await openPanel(view);
+      await press(buttonByText(view.container, "Termos emitidos"), "Termos emitidos");
+      const [row] = all(view.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row");
+      await press(row, "autorização emitida");
+      assert.equal(Boolean(buttonByText(view.container, "Reimprimir")), expected);
+      assert.equal(timeline.some((entry) => entry.startsWith("GET " + DOCUMENTS + "/")), false);
+    } finally {
+      await view.unmount();
+    }
+  });
+}
+
+const transportPrintAccessCases = [
+  { name: "T-12D-HIST-04 sem a chave de termos", screen: [], withPersonalData: false },
+  { name: "T-12D-HIST-05 sem acesso aos dados pessoais guardados na via", screen: ["screen:patios:termos:imprimir"], withPersonalData: true },
+];
+for (const item of transportPrintAccessCases) {
+  test(item.name + " oculta a reimpressão da autorização vinculada", async () => {
+    seed(["impound:read", "release:process", ...item.screen]);
+    const linked = {
+      ...ITEMS[0], withPersonalData: item.withPersonalData, term: { documentId: "transporte-autorizado", version: 2 },
+    };
+    installFetch({ document: [200], print: [201], list: [200], listItems: [linked] });
+    const view = await mount(panelView());
+    try {
+      await openPanel(view);
+      const [row] = all(view.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row");
+      await press(row, "abrir via de transporte vinculada");
+      assert.equal(buttonByText(view.container, "Imprimir de novo"), undefined);
+      assert.equal(timeline.some((entry) => entry.startsWith("GET " + DOCUMENTS)), false);
+    } finally {
+      await view.unmount();
+    }
+  });
+}

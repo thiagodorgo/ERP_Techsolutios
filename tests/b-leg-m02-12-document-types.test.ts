@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import type { ChecklistRun } from "../src/modules/checklists/checklist.types.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -668,7 +669,7 @@ for (const [scenario, count, endSecond, reason] of [
     assert.deepEqual(items, [{
       documentId: document.documentId, processId: f.id, documentType: "TRANSPORT_AUTHORIZATION",
       documentTypeLabel: "Autorização de Transporte", title: document.title, version: 1,
-      issuedAt: document.issuedAt.toISOString(), payload: null,
+      issuedAt: document.issuedAt.toISOString(), withPersonalData: false, payload: null,
     }]);
 
     getMemoryImpoundRepositoryForTests().seedProcessForTests({ ...f.source, vehiclePlate: "SYN1B02" });
@@ -716,6 +717,13 @@ test("T-12B-10: transporte reimprime retrato original e audita cada leitura pess
   assert.equal(portrait.contacts[0]?.phone, "11912345678");
   assert.equal(JSON.stringify(document.payload).includes("Nota fora da allowlist"), false);
 
+  const { toImpoundDocumentListDto } = await import("../src/modules/impound/impound.document.dto.js");
+  assert.deepEqual(toImpoundDocumentListDto(await f.service.listDocuments(f.actor, f.id)).items, [{
+    documentId: document.documentId, processId: f.id, documentType: type,
+    documentTypeLabel: "Autorização de Transporte", title: document.title, version: document.version,
+    issuedAt: document.issuedAt.toISOString(), withPersonalData: true, payload: null,
+  }]);
+
   const selectors = { documentId: document.documentId };
   await assert.rejects(f.service.issueAndRegisterDocumentPrint(f.actor, f.id, type, selectors), { statusCode: 403 });
   await assert.rejects(f.service.getDocument(f.actor, f.id, document.documentId), { statusCode: 403 });
@@ -761,5 +769,248 @@ test("T-04W-4b congela e imprime 1, 2 e 6 fotos da mesma posição em ordem", as
       position: 1, page: 1, x: 30, y: 430, width: 230, height: 150, label: "Frente", attachmentId: "foto-1",
     });
     assert.equal(snapshot.photos.filter(({ attachmentId, page }) => attachmentId && page === undefined).length, count - 1);
+  }
+});
+
+test("T-12D-HIST-03: histórico em memória reúne via versionada e registro sem vínculo", async () => {
+  const f = await fixture();
+  const { InMemoryProcessDocumentPrintRepository } = await import("../src/modules/parties/process-document.repository.js");
+  const history = new InMemoryProcessDocumentPrintRepository(undefined, async (tenantId, processId) =>
+    f.repo.listExitTermPrints(tenantId, processId),
+  );
+  const term = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "DRIVER_TERM", {});
+  const legacy = await history.create({
+    tenantId: f.tenantId, processId: f.id, documentType: "TRANSPORT_AUTHORIZATION", partyId: null,
+    partyRole: null, partyRoleId: null, withPersonalData: false, printedBy: f.actor.userId,
+  });
+  const { rows } = await history.listByProcess({ tenantId: f.tenantId, processId: f.id, limit: 10 });
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.find((row) => row.id === term.print.id)?.term, { documentId: term.document.documentId, version: term.document.version });
+  assert.equal(rows.find((row) => row.id === legacy.id)?.term, undefined);
+});
+
+test("T-12D-ENTRADA: retrato projeta os 62 campos fixos pela chave histórica, sem confundir rótulos", async () => {
+  const { buildEntryInspectionPrint } = await import("../src/modules/impound/impound.document-entry-print.js");
+  const f = await fixture();
+  f.actor.permissions = ["impound:read", "impound:inspect", "screen:patios:termos:imprimir"];
+  const { buildInspectionVersionSnapshot } = await import("../src/modules/impound/impound.repository.js");
+  const impound = await completeEntry(f);
+  const intake = await impound.getInspection(f.actor, f.id);
+  assert.ok(intake);
+  const snapshot = buildInspectionVersionSnapshot(intake.inspection, []);
+  const configured = [
+    { id: "left", componentKey: "vistoria1.vi_pneus_dianteiros", label: "Pneus da frente", type: "single_choice", orderIndex: 2 },
+    { id: "custom", componentKey: "custom.pneus", label: "Pneus Dianteiros", type: "single_choice", orderIndex: 1 },
+    { id: "fuel", componentKey: "vistoria1.vi_quantcombustivel", label: "Nível de combustível", type: "observation", orderIndex: 3 },
+  ];
+  const readers = {
+    yards: { findYardById: async () => undefined },
+    branches: { findById: async () => undefined },
+    checklistLinks: { listChecklistRunsForProcess: async () => [{ id: "run-1", role: "custody_yard" }] },
+    checklists: {
+      getRun: async () => ({
+        run: { completedAt: new Date("2026-12-20T12:00:00Z"), templateId: "modelo", templateVersion: 1 },
+        answers: [{ componentId: "left", value: "A" }, { componentId: "custom", value: "S" }, { componentId: "fuel", value: "12,5" }],
+      }),
+      getTemplateForRun: async () => ({ version: 1, components: configured }),
+    },
+    attachments: { listAttachments: async () => [], findById: async () => undefined },
+    retainImages: async () => true,
+  } as unknown as Parameters<typeof buildEntryInspectionPrint>[2];
+  const print = await buildEntryInspectionPrint(f.source, snapshot, readers);
+  const projected = print.inspection.legacyItems;
+  assert.equal(projected?.length, 62);
+  assert.deepEqual(print.vehicle.fields.map(({ label, x, valueX, y }) => [label + ":", x, valueX, y]), [
+    ["Origem:", 30, 75, 150],
+    ["Motorista:", 160, 200, 150],
+    ["Data:", 310, 350, 150],
+    ["Hora:", 440, 470, 150],
+    ["Plataforma:", 30, 75, 160],
+    ["Condutor:", 160, 200, 160],
+    ["Tipo:", 310, 350, 160],
+    ["Contato:", 30, 75, 170],
+    ["Ano:", 160, 200, 170],
+    ["Cor:", 310, 350, 170],
+    ["Marca:", 440, 470, 170],
+    ["Modelo:", 30, 75, 180],
+    ["Chassi:", 310, 350, 180],
+    ["Km:", 440, 470, 180],
+    ["DRV:", 30, 75, 190],
+    ["Placa:", 160, 200, 190],
+    ["Renavam:", 310, 350, 190],
+    ["Destino:", 440, 470, 190],
+    ["Motivo:", 30, 75, 200],
+  ]);
+  assert.deepEqual(projected.map(({ label, x, valueX, y }) => [label, x, valueX, y]), [
+    ["Pneus Dianteiros:", 30, 110, 260],
+    ["Pneus Traseiros:", 130, 220, 260],
+    ["Retrovisor Elétrico:", 250, 350, 260],
+    ["Retrovisor Comum:", 370, 455, 260],
+    ["Frisos Laterais:", 475, 555, 260],
+    ["Farol de Milha:", 30, 110, 270],
+    ["Farol de Neblina:", 130, 220, 270],
+    ["Rodas de Liga:", 250, 350, 270],
+    ["Rodas de Aço:", 370, 455, 270],
+    ["Calotas:", 475, 555, 270],
+    ["Chaves de Ignição:", 30, 110, 280],
+    ["Chave Codificada:", 130, 220, 280],
+    ["Bateria:", 250, 350, 280],
+    ["Rádio:", 370, 455, 280],
+    ["Rádio CD Player:", 475, 555, 280],
+    ["Rádio Transmissor:", 30, 110, 290],
+    ["Caixa Selada:", 130, 220, 290],
+    ["Painel Digital:", 250, 350, 290],
+    ["Painel Analógico:", 370, 455, 290],
+    ["Geladeira:", 475, 555, 290],
+    ["Cozinha:", 30, 110, 300],
+    ["Acendedor de Cigarro:", 130, 220, 300],
+    ["Alto-Falantes:", 250, 350, 300],
+    ["Amplificador:", 370, 455, 300],
+    ["Antena Elétrica:", 475, 555, 300],
+    ["Antena Comum:", 30, 110, 310],
+    ["Antena Interna:", 130, 220, 310],
+    ["Console:", 250, 350, 310],
+    ["Tapetes:", 370, 455, 310],
+    ["Tampão Traseiro:", 475, 555, 310],
+    ["Buzina Ar/Elétrica:", 30, 110, 320],
+    ["Banco Dianteiro Direito:", 130, 220, 320],
+    ["Banco Dianteiro Esquerdo:", 250, 350, 320],
+    ["Banco Traseiro:", 370, 455, 320],
+    ["Alarme:", 475, 555, 320],
+    ["Extintor:", 30, 110, 330],
+    ["Estepe:", 130, 220, 330],
+    ["Triângulo:", 250, 350, 330],
+    ["Macaco:", 370, 455, 330],
+    ["Protetor de Cárter:", 475, 555, 330],
+    ["Suspensão:", 30, 110, 340],
+    ["Interclima:", 130, 220, 340],
+    ["Ar Condicionado:", 250, 350, 340],
+    ["Tacógrafo:", 370, 455, 340],
+    ["Rodoar:", 475, 555, 340],
+    ["Localizador/GPS:", 30, 110, 350],
+    ["Documentos:", 130, 220, 350],
+    ["Compartimento do Motor:", 250, 350, 350],
+    ["Etiqueta Batente Porta:", 370, 455, 350],
+    ["Etiqueta Assoalho:", 475, 555, 350],
+    ["Gravação Vidro D.:", 30, 110, 360],
+    ["Gravação Vidro T.:", 130, 220, 360],
+    ["Gravação Vidro D. D.:", 250, 350, 360],
+    ["Gravação Vidro D. E.:", 370, 455, 360],
+    ["Gravação Vidro T. D.:", 475, 555, 360],
+    ["Gravação Vidro T. E.:", 30, 110, 370],
+    ["Lacre Placa:", 130, 220, 370],
+    ["Motor:", 250, 350, 370],
+    ["Cambio:", 370, 455, 370],
+    ["Chave de Roda:", 475, 555, 370],
+    ["Quant. Combustível:", 30, 110, 380],
+    ["Numero do Motor:", 250, 350, 380],
+  ]);
+  assert.deepEqual(projected.slice(0, 2), [
+    { label: "Pneus Dianteiros:", value: "A", x: 30, valueX: 110, y: 260 },
+    { label: "Pneus Traseiros:", value: null, x: 130, valueX: 220, y: 260 },
+  ]);
+  assert.deepEqual(projected.slice(-2), [
+    { label: "Quant. Combustível:", value: "12,5", x: 30, valueX: 110, y: 380 },
+    { label: "Numero do Motor:", value: null, x: 250, valueX: 350, y: 380 },
+  ]);
+  assert.equal(print.inspection.items.length, 3);
+});
+
+test("T-12D-MIDIA: consulta a imagem no retrato de entrada da versão exata", async (t) => {
+  const f = await fixture();
+  const { ImpoundDocumentController } = await import("../src/modules/impound/impound.document.controller.js");
+  f.actor.permissions = ["impound:read", "impound:inspect", "screen:patios:termos:imprimir"];
+  await completeEntry(f);
+  const issued = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "ENTRY_INSPECTION_TERM", {});
+  const controller = new ImpoundDocumentController(async () => f.service);
+  const original = f.repo.runInTransaction.bind(f.repo);
+  const reads: { id: string; version: number; slot: unknown }[] = [];
+  t.mock.method(f.repo, "runInTransaction", (tenantId: string, work: Parameters<typeof original>[1]) => original(tenantId, (tx) => work({
+    ...tx,
+    async readEntryDocumentImage(document: typeof issued.document, slot: unknown) {
+      reads.push({ id: document.documentId, version: document.version, slot });
+      return { body: Buffer.from("foto da emissão"), mimeType: "image/jpeg", fileName: "frente.jpg" };
+    },
+  })));
+  const params = { processId: f.id, documentId: issued.document.documentId, version: "1" };
+  const request = { tenantContext: f.actor, params, query: { imagem_entrada: "foto-0" } } as unknown as import("express").Request;
+  const result: { file?: { mimeType: string }; headers?: Record<string, string> } = await controller.getDocumentVersion(request);
+  assert.equal(result.file?.mimeType, "image/jpeg");
+  assert.equal(result.headers?.["Cache-Control"], "no-store");
+  assert.deepEqual(reads, [{ id: issued.document.documentId, version: 1, slot: "foto-0" }]);
+  await assert.rejects(controller.getDocumentVersion({ ...request, params: { ...params, version: "2" } } as typeof request),
+    { statusCode: 404, reason: "document_image_not_found" });
+  await assert.rejects(controller.getDocumentVersion({
+    ...request, tenantContext: { ...f.actor, permissions: ["impound:read", "impound:inspect"] },
+  } as typeof request), { statusCode: 403, reason: "permission_required" });
+  assert.equal(reads.length, 1);
+  assert.equal(f.repo.countPrintsForTests(), 1);
+});
+
+test("T-12D-ENTRADA-MIDIA-ANTIGA: reimpressão busca a assinatura congelada da vistoria intermediária", async (t) => {
+  const { readEntryDocumentImage } = await import("../src/modules/impound/impound.document-entry-image.js");
+  const { LocalChecklistStorageProvider } = await import("../src/modules/checklists/storage/local-checklist-storage.provider.js");
+  const tenantId = randomUUID();
+  const processId = randomUUID();
+  const date = new Date("2026-12-20T14:00:00Z");
+  const signature = Buffer.from("assinatura da emissão intermediária");
+  const storageKey = `${tenantId}/custody_yard/assinatura-v2.png`;
+  t.mock.method(LocalChecklistStorageProvider.prototype, "getObject", async ({ storageKey: key }) => {
+    assert.equal(key, storageKey);
+    return { body: signature };
+  });
+
+  const baseRun = { tenantId, templateId: "modelo", templateVersion: 1,
+    role: "custody_yard", status: "completed", startedAt: date, completedAt: date, createdAt: date, updatedAt: date } as const;
+  const findRun = new Map<string, ChecklistRun>([
+    ["v1", { ...baseRun, id: "v1" }],
+    ["v2", { ...baseRun, id: "v2", reopenedFromRunId: "v1" }],
+    ["v3", { ...baseRun, id: "v3", reopenedFromRunId: "v2" }],
+  ]);
+  const attachment = { id: "assinatura-v2", tenantId, runId: "v2", componentId: "assinatura",
+    fileName: "assinatura-v2.png", mimeType: "image/png", fileUrl: "local://fixture",
+    metadata: { storageDriver: "local", storageKey }, createdAt: date };
+  const file = await readEntryDocumentImage({
+    id: "linha", documentId: "termo-antigo", documentType: "ENTRY_INSPECTION_TERM", version: 1,
+    title: "Termo de vistoria de entrada", tenantId, processId, issuedAt: date,
+    payload: { documentFields: { print: { inspection: { items: [] },
+      signatures: [{}, { attachmentId: attachment.id }] } } },
+  }, "assinatura-1", {
+    attachments: { findById: async () => undefined },
+    inspectionPhotos: { getInspectionPhotoAttachment: async () => undefined },
+    links: { listChecklistRunsForProcess: async () => [{ ...baseRun, id: "v1", currentRunId: "v3" }] },
+    checklists: { getRun: async (tenant, id) => {
+      assert.equal(tenant, tenantId);
+      const run = findRun.get(id);
+      return run ? { run, answers: [], attachments: id === "v2" ? [attachment] : [], markers: [], acknowledgements: [] } : null;
+    } },
+  });
+  assert.deepEqual(file?.body, signature);
+  assert.equal(file?.mimeType, "image/png");
+});
+
+test("T-12D-RETEM: assinatura e carteira no retrato sobrevivem à tentativa de excluir os anexos", async () => {
+  const f = await fixture();
+  const { getMemoryAttachmentRepositoryForTests } = await import("../src/modules/attachments/attachment.service.js");
+  const { USER_TERM_IDENTITY_ENTITY_TYPE } = await import("../src/modules/attachments/attachment.types.js");
+  f.actor.permissions = ["impound:read", "impound:inspect", "screen:patios:termos:imprimir"];
+  await completeEntry(f);
+  const attached = getMemoryAttachmentRepositoryForTests();
+  const images = await Promise.all(["signature", "functional_card"].map((documentType) => attached.createAttachment({
+    tenantId: f.tenantId, entityType: USER_TERM_IDENTITY_ENTITY_TYPE, entityId: f.actor.userId,
+    fileUrl: "local://fixture", status: "stored", metadata: { documentType },
+  })));
+  const [signature, card] = images;
+  assert.ok(signature && card);
+  const printed = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "ENTRY_INSPECTION_TERM", {});
+  const payload = printed.document.payload as { documentFields: { print: { signatures: {
+    attachmentId: string | null; functionalCardAttachmentId?: string | null;
+  }[] } } };
+  assert.equal(payload.documentFields.print.signatures[0]?.attachmentId, signature.id);
+  assert.equal(payload.documentFields.print.signatures[0]?.functionalCardAttachmentId, card.id);
+  for (const image of [signature, card]) {
+    await assert.rejects(attached.requestPurge(f.tenantId, image.id),
+      { statusCode: 409, reason: "attachment_retained_by_entry_inspection" });
+    assert.ok(await attached.findById(f.tenantId, image.id));
   }
 });

@@ -868,7 +868,11 @@ export type CustodyHistoryItem = {
 export type InspectionVersionState = "ORIGINAL" | "CORRECTION";
 
 /** O laudo congelado numa versão (os campos que se comparam entre versões). */
-export type InspectionLaudo = {
+export type InspectionAssessmentFields = Pick<InspectionData,
+  "doorCount" | "manufactureYear" | "plateCondition" | "fuelType" | "fuelQuantity" | "hasKey"
+>;
+
+export type InspectionLaudo = InspectionAssessmentFields & {
   readonly inspectedAt: string;
   readonly agentName: string | null;
   readonly bodyworkState: string | null;

@@ -7,7 +7,8 @@ import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/p
 import { requireAnyPermission, requirePermission, requireRole } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
-import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
+import { sendVerifiedFile, sendVerifiedLogoFile } from "../evidence/serve-verified-file.js";
+import { LOGO_MAX_BYTES } from "../branches/branch.service.js";
 import { CHARGING_PERMISSIONS } from "../charging/charge.routes.js";
 import {
   ImpoundController,
@@ -864,7 +865,13 @@ export function createImpoundRouter(
     "/impound-processes/:processId/documents/:documentId/versions/:version",
     requirePermission(IMPOUND_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
-      sendResult(response, await documentController.getDocumentVersion(request));
+      const result = await documentController.getDocumentVersion(request);
+      if (request.query.imagem_entrada === "timbre" && result.file) {
+        response.set(result.headers);
+        void sendVerifiedLogoFile(response, result.file, LOGO_MAX_BYTES);
+        return;
+      }
+      sendResult(response, result);
     }),
   );
   router.post(

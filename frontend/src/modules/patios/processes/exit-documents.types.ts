@@ -74,12 +74,15 @@ export type ExitDocumentPrintRecord = {
   readonly withPersonalData: boolean;
   readonly printedBy: string;
   readonly printedAt: string;
+  readonly term?: { readonly documentId: string; readonly version: number };
 };
 
 /** Uma emissão no histórico. O transporte é listado só com metadados. */
 export type ExitDocumentIssue = {
   readonly documentId: string;
   readonly documentType: VersionedExitDocumentType;
+  readonly version?: number;
+  readonly qrCode?: string;
   readonly issuedAt: string;
   readonly payload: ExitDocumentPayload | null;
 };

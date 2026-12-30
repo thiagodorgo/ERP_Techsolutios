@@ -142,6 +142,7 @@ export type ProcessDocumentPrint = {
   readonly withPersonalData: boolean;
   readonly printedBy: string;
   readonly printedAt: Date;
+  readonly term?: { readonly documentId: string; readonly version: number };
 };
 
 export type RegisterProcessDocumentPrintInput = {

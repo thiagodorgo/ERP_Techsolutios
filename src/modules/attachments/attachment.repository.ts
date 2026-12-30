@@ -10,6 +10,7 @@ import {
   OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE,
   OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE,
   USER_PROFILE_PHOTO_ENTITY_TYPE,
+  USER_TERM_IDENTITY_ENTITY_TYPE,
   isCustodyDocumentType,
 } from "./attachment.types.js";
 import { selectStoredCustodyDocuments, type StoredCustodyDocument } from "../release/custody-document-proof.js";
@@ -21,6 +22,12 @@ export const EXIT_DOCUMENT_LOGO_RETENTION = {
   REPAIR_SHOP_TERM: "retainedForRepairShopTerm",
   EXIT_INSPECTION_TERM: "retainedForExitInspectionDocument",
 } as const;
+
+export type EntryInspectionAttachment = {
+  readonly id: string;
+  readonly entityId: string;
+  readonly entityType: "branch" | typeof USER_TERM_IDENTITY_ENTITY_TYPE;
+};
 
 export type BranchDocumentLogoRetention =
   | typeof ENTRY_INSPECTION_LOGO_RETENTION
@@ -276,6 +283,20 @@ export class InMemoryAttachmentRepository implements AttachmentRepository, Attac
     if (!current || current.tenantId !== tenantId || current.deletedAt || current.purgeRequestedAt || current.status !== "stored"
       || current.entityType !== "branch" || current.entityId !== branchId) return false;
     this.attachments.set(current.id, { ...current, metadata: { ...current.metadata, [key]: true } });
+    return true;
+  }
+
+  markRetainedForEntryInspection(tenantId: string, references: readonly EntryInspectionAttachment[]): boolean {
+    const attachments: Attachment[] = [];
+    for (const { id, entityId, entityType } of references) {
+      const current = this.attachments.get(id);
+      if (!current || current.tenantId !== tenantId || current.deletedAt || current.purgeRequestedAt || current.status !== "stored"
+          || current.entityType !== entityType || current.entityId !== entityId) return false;
+      attachments.push(current);
+    }
+    for (const current of attachments) {
+      this.attachments.set(current.id, { ...current, metadata: { ...current.metadata, [ENTRY_INSPECTION_LOGO_RETENTION]: true } });
+    }
     return true;
   }
 

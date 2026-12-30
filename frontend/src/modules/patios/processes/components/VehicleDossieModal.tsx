@@ -1,3 +1,4 @@
+import { EntryInspectionPrintAction } from "./documents/EntryInspectionPrintAction";
 import { Printer } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -53,7 +54,7 @@ import { ChecklistReopenDialog, isAwaitingCorrection, VistoriasCorrecoesPanel } 
 import { ChecklistRunsPanel } from "./ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "./CustodyHistoryPanel";
 import { DossiePrintDocument } from "./DossiePrintDocument";
-import { EvaluationSheet } from "./EvaluationSheet";
+import { EVALUATION_PERMISSION, EvaluationSheet } from "./EvaluationSheet";
 import { buildInspectionVersionChain, InspectionCorrectionDialog, InspectionSection, type CorrectionSubmitResult } from "./InspectionSection";
 import { InspectionPhotosPanel } from "./InspectionPhotosPanel";
 import { YardExitComparisonPanel } from "./YardExitComparisonPanel";
@@ -481,6 +482,7 @@ function DossieContent({
             ) : null}
             <VistoriasCorrecoesPanel
               chain={chain}
+              showAssessment={context.permissions?.includes(EVALUATION_PERMISSION)}
               runs={canReadChecklist ? checklistRuns : []}
               loading={checklistLoading || correction.versionsLoading}
               error={correction.versionsError ?? (canReadChecklist ? checklistError : null)}
@@ -497,6 +499,10 @@ function DossieContent({
               now={correction.now}
             />
           </div>
+        ) : null}
+
+        {(effectiveTab === "inspection" || effectiveTab === "vistorias") && !unreadable && process.status !== "RECEPTION" ? (
+          <EntryInspectionPrintAction processId={process.id} context={context} completed={Boolean(inspection?.inspection.completedAt)} />
         ) : null}
 
         {(effectiveTab === "inspection" || effectiveTab === "vistorias") && !unreadable ? (

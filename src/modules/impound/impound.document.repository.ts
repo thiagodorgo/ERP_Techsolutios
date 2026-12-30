@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
+import type { ProcessDocumentPrint } from "../parties/process-document.types.js";
+import { isExitDocumentType } from "../parties/process-document.validators.js";
 import type { ChecklistRepository, RepositoryRunDetails } from "../checklists/checklist.repository.js";
 import { parseChecklistSignatureAnswer } from "../checklists/checklist.signature.js";
 import { evaluateYardExitProof, latestAcknowledgementOf, proofInputFromRunDetails, type YardExitProofRelease } from "../checklists/yard-exit-proof.js";
 import { AUCTION_RELEASE_TERM_TITLE, ImpoundDocumentError, assertSafeDocumentPayload, type ExitInspectionSnapshot } from "./impound.document.types.js";
 
 import {
-  ENTRY_INSPECTION_LOGO_RETENTION,
   EXIT_DOCUMENT_LOGO_RETENTION,
   type BranchDocumentLogoRetention,
 } from "../attachments/attachment.repository.js";
@@ -311,6 +312,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     const actLogs: CreateDocumentActAuditInput[] = [];
     let commitInspection: (() => void) | undefined;
     let commitLogo: (() => boolean) | undefined;
+    let commitEntryMedia: (() => boolean) | undefined;
     const stageLogo = async (tenantId: string, branchId: string, attachmentId: string, key: BranchDocumentLogoRetention) => {
       const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
       const attachments = getMemoryAttachmentRepositoryForTests();
@@ -333,6 +335,21 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     };
     const result = await work({
       assertEntryScope,
+      readEntryDocumentImage: async (document, slot) => {
+        const [
+          { readEntryDocumentImage }, { getMemoryImpoundRepositoryForTests },
+          { getMemoryAttachmentRepositoryForTests }, { getMemoryChecklistRepositoryForTests },
+          { getMemoryImpoundChecklistLinkRepositoryForTests },
+        ] = await Promise.all([
+          import("./impound.document-entry-image.js"), import("./impound.service.js"),
+          import("../attachments/attachment.service.js"), import("../checklists/checklist.service.js"),
+          import("./impound.checklist-link.service.js"),
+        ]);
+        return readEntryDocumentImage(document, slot, {
+          attachments: getMemoryAttachmentRepositoryForTests(), inspectionPhotos: getMemoryImpoundRepositoryForTests(),
+          checklists: getMemoryChecklistRepositoryForTests(), links: getMemoryImpoundChecklistLinkRepositoryForTests(),
+        });
+      },
       findLatestByDocumentId: (tenantId, processId, documentId) => this.findLatestByDocumentId(tenantId, processId, documentId),
       findByDocumentIdAndVersion: (tenantId, processId, documentId, version) => this.findByDocumentIdAndVersion(tenantId, processId, documentId, version),
       findRepairPresentationSubject: (tenantId, processId, presentationId) => this.findRepairPresentationSubject(tenantId, processId, presentationId),
@@ -398,8 +415,10 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
           yards: getMemoryYardRepositoryForTests(), branches: getMemoryBranchRepositoryForTests(),
           checklistLinks: getMemoryImpoundChecklistLinkRepositoryForTests(),
           checklists: getMemoryChecklistRepositoryForTests(), attachments,
-          retainLogo: (tenantId, branchId, attachmentId) =>
-            stageLogo(tenantId, branchId, attachmentId, ENTRY_INSPECTION_LOGO_RETENTION),
+          retainImages: async (tenantId, references) => {
+            commitEntryMedia = () => attachments.markRetainedForEntryInspection(tenantId, references);
+            return true;
+          },
         });
         commitInspection = prepared.commit;
         return { version: prepared.version, issuerDisplayLabel, print };
@@ -442,8 +461,11 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     });
     if (commitLogo && !commitLogo()) {
       const { ImpoundDocumentError } = await import("./impound.document.types.js");
-      const reason = commitInspection ? "inspection_logo_changed" : "exit_document_logo_changed";
-      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", reason, "O logo da filial mudou durante a emissão.");
+      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "exit_document_logo_changed", "O logo da filial mudou durante a emissão.");
+    }
+    if (commitEntryMedia && !commitEntryMedia()) {
+      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "entry_term_media_changed",
+        "Uma imagem da vistoria mudou durante a emissão. Releia os dados e tente de novo.");
     }
     commitInspection?.();
     this.rows.push(...documents);
@@ -451,6 +473,31 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     this.dataAccessLogs.push(...logs);
     this.actAuditLogs.push(...actLogs);
     return result;
+  }
+
+  listExitTermPrints(tenantId: string, processId: string): readonly ProcessDocumentPrint[] {
+    const versions = new Map(this.rows
+      .filter((row) => row.tenantId === tenantId && row.processId === processId)
+      .map((row) => [row.id, row]));
+    return this.prints.flatMap((print) => {
+      const { documentType } = print;
+      if (print.tenantId !== tenantId || print.processId !== processId || !isExitDocumentType(documentType)) return [];
+      const version = versions.get(print.versionedDocumentId);
+      if (!version || version.documentType !== documentType) return [];
+      return [{
+        id: print.id,
+        tenantId,
+        processId,
+        documentType,
+        partyId: print.partyId,
+        partyRole: null,
+        partyRoleId: null,
+        withPersonalData: print.withPersonalData,
+        printedBy: print.printedBy,
+        printedAt: print.printedAt,
+        term: { documentId: version.documentId, version: version.version },
+      }];
+    });
   }
 
   countDocumentVersionsForTests(): number {

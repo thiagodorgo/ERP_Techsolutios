@@ -199,7 +199,7 @@ test("T-12B-09: emissão aponta versão persistida exata, materializada na mesma
     };
     assert.deepEqual(snapshot, version.snapshot);
     assert.equal(print.title, "CHECKLIST DE ENTRADA DO VEÍCULO");
-    assert.deepEqual(print.vehicle.fields.find(({ label }) => label === "Placa"), { label: "Placa", value: "SYN0A01" });
+    assert.deepEqual(print.vehicle.fields.find(({ label }) => label === "Placa"), { label: "Placa", value: "SYN0A01", x: 160, valueX: 200, y: 190 });
     assert.equal(issued.document.payload.issuerDisplayLabel, "Operador sintético");
     assert.equal(issued.print.versionedDocumentId, issued.document.id);
     const reprint = await service.issueAndRegisterDocumentPrint(actor, f.processId, "ENTRY_INSPECTION_TERM", { documentId: issued.document.documentId });
@@ -370,6 +370,18 @@ for (const documentType of logoDocumentTypes) test(`G-02: ${documentType} reaber
     const reprint = await service.issueAndRegisterDocumentPrint(actor, f.processId, documentType, {
       documentId: first.document.documentId,
     });
+    if (documentType === "ENTRY_INSPECTION_TERM") {
+      const printedLogo = await service.getEntryDocumentImage(printer, f.processId, first.document.documentId, "1", "timbre");
+      assert.deepEqual(Buffer.isBuffer(printedLogo.body) ? printedLogo.body : await buffer(printedLogo.body), PNG_BYTES);
+      await assert.rejects(
+        service.getEntryDocumentImage({ ...printer, permissions: ["impound:read", "impound:inspect"] }, f.processId, first.document.documentId, "1", "timbre"),
+        { statusCode: 403, reason: "permission_required" },
+      );
+      await assert.rejects(
+        service.getEntryDocumentImage(printer, f.processId, first.document.documentId, "2", "timbre"),
+        { statusCode: 404, reason: "document_image_not_found" },
+      );
+    }
     const retained = await attachments.getBranchLogoDownload(f.tenantId, branch.id, logoId(reprint.document.payload));
     assert.deepEqual(Buffer.isBuffer(retained.body) ? retained.body : await buffer(retained.body), PNG_BYTES);
     if (documentType !== "ENTRY_INSPECTION_TERM") {
@@ -658,6 +670,44 @@ test("T-12B-05/08/10: rota de transporte valida fonte e ato e grava a versão qu
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
+  } finally {
+    await cleanup(f.tenantId);
+  }
+});
+
+test("T-12D-HIST-02: histórico de impressões preserva o vínculo da via com a versão impressa", async () => {
+  const { RlsPrismaProcessDocumentPrintRepository } = await import("../src/modules/parties/process-document-prisma.repository.js");
+  const { toPrintListDto } = await import("../src/modules/parties/process-document.dto.js");
+  const f = await fixture();
+  try {
+    const documentId = randomUUID();
+    const document = {
+      tenant_id: f.tenantId, process_id: f.processId, document_type: "DRIVER_TERM",
+      document_id: documentId, title: "Termo do condutor", payload: {}, issued_by: f.actor.userId,
+    };
+    const older = await prisma.impoundProcessDocument.create({ data: { ...document, version: 1, issued_at: new Date("2026-12-21T13:00:00Z") } });
+    const newer = await prisma.impoundProcessDocument.create({
+      data: { ...document, version: 2, reason: "Correção sintética", issued_at: new Date("2026-12-21T16:00:00Z") },
+    });
+    const printBase = { tenant_id: f.tenantId, process_id: f.processId, printed_by: f.actor.userId };
+    const legacy = await prisma.processDocumentPrint.create({ data: {
+      ...printBase, document_type: "TRANSPORT_AUTHORIZATION", printed_at: new Date("2026-12-21T14:00:00Z"),
+    } });
+    const print = await prisma.processDocumentPrint.create({ data: {
+      ...printBase, document_type: document.document_type, versioned_document_id: older.id,
+      printed_at: new Date("2026-12-21T15:00:00Z"),
+    } });
+    const list = new RlsPrismaProcessDocumentPrintRepository(runtime.client);
+    const context = { tenantId: f.tenantId, processId: f.processId, limit: 1 };
+    const page = await list.listByProcess(context);
+    const [record] = toPrintListDto(page, 1).data;
+    assert.equal(record?.id, print.id);
+    assert.deepEqual(record?.term, { documentId, version: 1 });
+    assert.notEqual(record?.term?.version, newer.version);
+    assert.ok(page.nextBefore);
+    const next = toPrintListDto(await list.listByProcess({ ...context, before: page.nextBefore }), 1).data[0];
+    assert.equal(next?.id, legacy.id);
+    assert.equal(next?.term, undefined);
   } finally {
     await cleanup(f.tenantId);
   }
