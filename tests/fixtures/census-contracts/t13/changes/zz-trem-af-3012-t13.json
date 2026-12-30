@@ -43,6 +43,11 @@
       "kind": "add",
       "key": "L1\tsrc/modules/release/legacy-receipt-proof.ts\t-.readLegacyReceiptProofsTx\ttx\tRAW-SQL($queryRaw)\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
       "reason": "Prova do recibo antigo: lida pela organização e pelo processo na mesma transação da conferência."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/fiscal/cte-transport-route.repository.ts\tnew PrismaCteTransportRouteRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "O repositório do trajeto do CT-e agora nasce dentro da transação da própria organização; a chave antiga deixa de existir."
     }
   ]
 }

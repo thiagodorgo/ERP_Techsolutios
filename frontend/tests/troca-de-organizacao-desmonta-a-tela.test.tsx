@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { toChequeListDto } from "../../src/modules/cheques/cheque.dto";
 import type { Cheque as ServerCheque } from "../../src/modules/cheques/cheque.types";
-import { elements, installMiniDom, type MiniDomElement } from "./helpers/mini-dom";
+import { installMiniDom } from "./helpers/mini-dom";
 
 // Outra aba troca a organização (evento `storage`): o conteúdo da rota é desmontado pela <RecordBoundary>, a moldura que
 // os dois layouts põem em volta do <Outlet /> (a guarda b-grv-troca-registro-rotas prova isso). Nada da organização
