@@ -2,15 +2,18 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { PrismaClient } from "@prisma/client";
-import { createPgAdapter } from "../src/database/pg-connection.js";
+import { createPgAdapter, createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { recordConfirmedImpoundPayoutCredits } from "../src/modules/impound-payments/impound-payment.provider-event.js";
 import type { TrustedImpoundPayment } from "../src/modules/impound-payments/impound-payment.types.js";
+import { RlsPrismaPayoutReconciliationWriter } from "../src/modules/payouts/payout-reconciliation-prisma.repository.js";
 import { PrismaPayoutSettlementRepository } from "../src/modules/payouts/payout-settlement-prisma.repository.js";
 import { PrismaPayoutObligationRepository } from "../src/modules/payouts/payout-obligation-prisma.repository.js";
 import { persistPayoutObligationReceipt } from "../src/modules/payouts/payout-settlement.service.js";
 import type { LegacyObligationConfirmationPort } from "../src/modules/payouts/payout-legacy-confirmation.port.js";
 import type { PayoutObligationPaymentConfirmation } from "../src/modules/payouts/payout-obligation.types.js";
+import { parseReconciliationWriteBody } from "../src/modules/payouts/payout.validators.js";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -339,5 +342,85 @@ test("T-07/T-27 confirma processos distintos no mesmo pátio em ambas as ordens,
     }
   } finally {
     await db.$disconnect();
+  }
+});
+
+// T-24 (B-LEG-M05-03 CA-04/CA-11) — RLS FORCE + papel NOSUPERUSER NOBYPASSRLS em 3 organizações:
+// sem vazamento de leitura nem de escrita entre tenants. `tenant_id` no corpo da confirmação é
+// recusado pela allowlist, e um ator com tenant forjado nunca alcança a cobrança de outro tenant.
+// Mutação de controle: M-RLS (retirar FORCE ou trocar o GUC para tenant errado na
+// `payout_charges_tenant_isolation`) deixa este teste vermelho.
+test("T-24 · 3 tenants sob NOSUPERUSER NOBYPASSRLS não leem nem escrevem cruzado; corpo tenant_id é recusado", {
+  skip: !databaseUrl && "DATABASE_URL ausente",
+}, async () => {
+  const connectionString = databaseUrl!;
+  const admin = createPrismaClient(connectionString);
+  const role = await createEphemeralRole(admin, connectionString, createPrismaClient);
+  const at = new Date("2026-12-28T12:00:00Z");
+
+  type SeededCharge = { tenantId: string; processId: string; chargeId: string; intentId: string; yardId: string };
+  const seed = async (plate: string): Promise<SeededCharge> => {
+    const tenantId = randomUUID();
+    await admin.tenant.create({ data: { id: tenantId, name: `T-24 ${plate}`, slug: `t24-${plate.toLowerCase()}-${tenantId.slice(0, 8)}` } });
+    const branchId = await insertFilialSql(admin, tenantId);
+    const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "Pátio T-24", address: "Rua 1", active: true } });
+    const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
+    const process = await admin.impoundProcess.create({ data: {
+      tenant_id: tenantId, yard_id: yard.id, profile_id: profile.id, origin_authority: "Autoridade",
+      vehicle_plate: plate, status: "ACTIVE_CUSTODY", entered_at: at,
+      regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10,
+      regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15,
+      regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
+    } });
+    const intent = await admin.impoundPaymentIntent.create({ data: {
+      tenant_id: tenantId, process_id: process.id, amount: 100, methods: ["pix"], created_at: at,
+      payer_name: "Pagador sintético", payer_document: "00000000000", provider: "stripe",
+      expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [],
+    } });
+    const charge = await admin.payoutCharge.create({ data: {
+      tenant_id: tenantId, yard_id: yard.id, process_id: process.id, intent_id: intent.id, rule_business_at: at,
+      gross_amount: 100, service_due_amount: 100, platform_margin_amount: 0, gateway_fee_amount: 0,
+      tax_invoice_amount: 5, tax_municipal_amount: 2, distributable_base_amount: 93, yard_active: true,
+    } });
+    return { tenantId, processId: process.id, chargeId: charge.id, intentId: intent.id, yardId: yard.id };
+  };
+
+  const orgA = await seed("T24A101");
+  const orgB = await seed("T24B202");
+  const orgC = await seed("T24C303");
+
+  try {
+    // LEITURA — sem o GUC de tenant, a policy casa com NULL e o papel enxerga zero linhas; com o
+    // GUC da organização, enxerga apenas as linhas dela.
+    assert.equal(await role.client.payoutCharge.count(), 0, "sem contexto de tenant, NOSUPERUSER NOBYPASSRLS não enxerga cobrança alguma");
+    for (const org of [orgA, orgB, orgC]) {
+      const rows = await withTenantRls(role.client, org.tenantId, (tx) => tx.payoutCharge.findMany());
+      assert.deepEqual(rows.map((row) => [row.tenant_id, row.id]), [[org.tenantId, org.chargeId]], "a organização vê somente a própria cobrança");
+    }
+    assert.equal(await withTenantRls(role.client, orgA.tenantId, (tx) => tx.payoutCharge.count({ where: { id: orgB.chargeId } })), 0, "A não enxerga a cobrança de B");
+    assert.equal(await withTenantRls(role.client, orgA.tenantId, (tx) => tx.payoutCharge.count({ where: { id: orgC.chargeId } })), 0, "A não enxerga a cobrança de C");
+
+    // Porta de leitura da conferência: um ator com tenant forjado (B) nunca alcança a intenção de A.
+    const writer = new RlsPrismaPayoutReconciliationWriter(role.client);
+    assert.equal(await writer.findCharge({ tenantId: orgA.tenantId }, orgB.intentId), null, "GUC de A não devolve a intenção de B");
+    assert.equal(await writer.findCharge({ tenantId: orgB.tenantId }, orgA.intentId), null, "GUC de B não devolve a intenção de A");
+
+    // ESCRITA — a policy WITH CHECK recusa inserir uma cobrança de outro tenant sob o GUC de A.
+    await assert.rejects(withTenantRls(role.client, orgA.tenantId, (tx) => tx.payoutCharge.create({ data: {
+      tenant_id: orgB.tenantId, yard_id: orgB.yardId, process_id: orgB.processId, intent_id: orgB.intentId, rule_business_at: at,
+      gross_amount: 100, service_due_amount: 100, platform_margin_amount: 0, gateway_fee_amount: 0,
+      tax_invoice_amount: 5, tax_municipal_amount: 2, distributable_base_amount: 93, yard_active: true,
+    } })), /row-level security|row level security/i, "o NOSUPERUSER NOBYPASSRLS não escreve cobrança de outro tenant");
+    assert.equal(await admin.payoutCharge.count({ where: { tenant_id: orgB.tenantId } }), 1, "a tentativa cruzada não gravou nada");
+
+    // tenant_id no corpo da confirmação — a allowlist recusa a chave antes de qualquer leitura/escrita.
+    assert.throws(() => parseReconciliationWriteBody({
+      paymentRef: "ch_ref", currency: "BRL", accumulatedCents: 10_000, confirmedAt: "2026-12-28T12:00:00Z",
+      evidenceRef: "evt_1", obligationKey: `${orgA.tenantId}:titulo:1`, expectedCents: 10_000, recipientCredits: [], state: "PAID",
+      tenant_id: orgB.tenantId,
+    }), /invalid_request|Invalid payout request/);
+  } finally {
+    await role.drop();
+    await admin.$disconnect();
   }
 });
