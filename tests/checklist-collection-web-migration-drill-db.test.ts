@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { Client } from "pg";
 
@@ -75,6 +76,74 @@ test("T-07: CHECK, trigger, função e grants globais da justificativa", { skip:
     assert.deepEqual(grants.map(({ key }) => key), ["legacy_unit_manager", "manager", "super_admin", "tenant_admin"]);
   } finally {
     await db.query("ROLLBACK");
+    await db.end();
+  }
+});
+
+test("T-07 · CA-07: só retira a nova chave dos papéis locais e a segunda execução é neutra", { skip: !connection }, async () => {
+  const original = await readFile(new URL(
+    "../prisma/migrations/20270111040000_checklist_collection_web/migration.sql", import.meta.url,
+  ), "utf8");
+  const repair = await readFile(new URL(
+    "../prisma/migrations/20270114060000_globalize_collection_exception_grant/migration.sql", import.meta.url,
+  ), "utf8");
+  const seed = original.indexOf("INSERT INTO permissions (key, description)");
+  assert.ok(seed >= 0, "a semeadura publicada precisa estar no drill");
+
+  const db = new Client({ connectionString: connection });
+  await db.connect();
+  try {
+    // Usa as colunas e índices do esquema migrado, com dados descartáveis da sessão.
+    await db.query(`
+      CREATE TEMP TABLE roles (LIKE public.roles INCLUDING ALL);
+      CREATE TEMP TABLE permissions (LIKE public.permissions INCLUDING ALL);
+      CREATE TEMP TABLE role_permissions (LIKE public.role_permissions INCLUDING ALL);
+      CREATE TEMP TABLE user_permission_grants (LIKE public.user_permission_grants INCLUDING ALL);
+
+      INSERT INTO roles (key, name, scope, tenant_id) VALUES
+        ('manager', 'Gestor global', 'system', NULL),
+        ('manager', 'Papel local homônimo', 'tenant', gen_random_uuid());
+      INSERT INTO permissions (key, description) VALUES ('checklist_runs:read', 'Consultar');
+      INSERT INTO role_permissions (role_id, permission_id)
+        SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
+        WHERE r.tenant_id IS NOT NULL AND p.key = 'checklist_runs:read';
+    `);
+    await db.query(`BEGIN; ${original.slice(seed)}`);
+    await db.query(`
+      INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, reason, created_by, updated_by)
+      SELECT r.tenant_id, actor.id, p.id, 'allow', 'Concessão individual do teste', actor.id, actor.id
+      FROM roles r CROSS JOIN permissions p CROSS JOIN (SELECT gen_random_uuid() AS id) actor
+      WHERE r.tenant_id IS NOT NULL AND p.key = 'checklist_runs:execute_collection_exception';
+    `);
+
+    const grants = async () => (await db.query(`
+      SELECT r.tenant_id IS NULL AS global, p.key FROM role_permissions rp
+      JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
+      ORDER BY global DESC, p.key
+    `)).rows;
+    const snapshot = async (table: "roles" | "permissions" | "user_permission_grants") =>
+      (await db.query(`SELECT * FROM pg_temp.${table} ORDER BY id`)).rows;
+    const before = await grants();
+    assert.deepEqual(before, [
+      { global: true, key: "checklist_runs:execute_collection_exception" },
+      { global: false, key: "checklist_runs:execute_collection_exception" },
+      { global: false, key: "checklist_runs:read" },
+    ]);
+    const individual = await snapshot("user_permission_grants");
+    assert.equal(individual.length, 1);
+    const roles = await snapshot("roles");
+    const permissions = await snapshot("permissions");
+    const expected = [before[0], before[2]];
+
+    for (const removed of [1, 0]) {
+      const [, deletion] = await db.query(repair) as unknown as import("pg").QueryResult[];
+      assert.equal(deletion?.rowCount, removed);
+      assert.deepEqual(await grants(), expected);
+      assert.deepEqual(await snapshot("user_permission_grants"), individual);
+      assert.deepEqual(await snapshot("roles"), roles);
+      assert.deepEqual(await snapshot("permissions"), permissions);
+    }
+  } finally {
     await db.end();
   }
 });
