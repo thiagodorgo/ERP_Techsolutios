@@ -32,8 +32,8 @@ test("Acervo fora de Pessoas: o termo aceito pela rota chega somente ao filtro d
     const filters = parseLegacyArchiveListInput({ screen, source_table, q: "  segunda página  " });
     assert.equal(filters.q, "segunda página");
     assert.equal(filters.peopleFilter, undefined);
-    assert.throws(() => parseLegacyArchiveListInput({ screen, source_table, q: "x" }), /q_invalid/);
-    assert.throws(() => parseLegacyArchiveListInput({ screen, source_table, q: "x".repeat(81) }), /q_invalid/);
+    assert.throws(() => parseLegacyArchiveListInput({ screen, source_table, q: "x" }), { reason: "q_invalid" });
+    assert.throws(() => parseLegacyArchiveListInput({ screen, source_table, q: "x".repeat(81) }), { reason: "q_invalid" });
   }
   const people = parseLegacyArchiveListInput({ screen: "people", source_table: "usuarios", q: "segunda página" });
   assert.equal(people.peopleFilter?.q, "segunda página");
