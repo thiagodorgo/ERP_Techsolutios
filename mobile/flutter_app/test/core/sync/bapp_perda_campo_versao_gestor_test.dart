@@ -42,6 +42,8 @@ const _tiposSemProtecaoDeCriacao = <String>{
   InventorySyncActionTypes.materialAdd,
   InventorySyncActionTypes.materialRemove,
   FieldDispatchSyncActionTypes.decision,
+  // Retirar não cria nada: recusada, o gasto continua no relatório do servidor.
+  ExpenseSyncActionTypes.itemWithdraw,
 };
 
 Set<String> _tiposNoContrato() {
@@ -218,7 +220,9 @@ void main() {
     });
 
     test('despesa: referência não prova o relatório nem o item', () {
-      for (final type in ExpenseSyncActionTypes.supported) {
+      final creations = {...ExpenseSyncActionTypes.supported}
+        ..remove(ExpenseSyncActionTypes.itemWithdraw);
+      for (final type in creations) {
         final action = _conflict(type, payload: {'result_ref': 'srv-rel-1'});
         expect(isCreationWithoutServerVersion(action), isTrue, reason: type);
         expect(
@@ -229,6 +233,18 @@ void main() {
       }
     });
   });
+
+  test(
+    'retirada recusada: a versão do gestor mantém o gasto e libera a fila',
+    () {
+      final action = _conflict(ExpenseSyncActionTypes.itemWithdraw);
+      expect(isCreationWithoutServerVersion(action), isFalse);
+      expect(
+        resolveConflictAction(action, ConflictChoice.useServer).status,
+        SyncStatus.synced,
+      );
+    },
+  );
 
   group('ação sem conflito', () {
     test('fora de conflict, o predicado é falso mesmo para criação', () {

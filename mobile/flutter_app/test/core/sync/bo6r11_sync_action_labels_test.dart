@@ -36,8 +36,8 @@ String _humanize(String type) => type
     .join(' ');
 
 void main() {
-  test('l1 os 29 tipos têm rótulo próprio sem verbos técnicos em inglês', () {
-    expect(_allTypes, hasLength(29));
+  test('l1 os 30 tipos têm rótulo próprio sem verbos técnicos em inglês', () {
+    expect(_allTypes, hasLength(30));
     for (final type in _allTypes) {
       final label = syncActionLabel(type);
       expect(label, isNot(_humanize(type)), reason: type);
@@ -48,6 +48,7 @@ void main() {
         'Upsert',
         'Attach',
         'Submit',
+        'Withdraw',
         'Add',
         'Complete',
       ]) {
