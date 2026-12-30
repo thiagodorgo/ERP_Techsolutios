@@ -61,10 +61,13 @@ test("T-23 F2 · migração aditiva cria as 5 tabelas com RLS FORCE, UNIQUEs nom
       ORDER BY indexname
     `, [schema]);
     const normalize = (definition: string) => definition.replaceAll(`${schema}.`, "").replace(/\s+/g, " ").trim();
-    const uniques = indexes.rows.filter((row) => row.indexname.includes("_unique")).map((row) => [row.indexname, normalize(row.indexdef)]);
-    for (const name of ["payout_hold_release_unique", "payout_refund_head_unique", "payout_outbox_events_tenant_idempotency_key"]) {
-      assert.ok(uniques.some(([indexname]) => indexname === name), `UNIQUE ${name} presente`);
-    }
+    const definitions = new Map(indexes.map((row) => [row.indexname, normalize(row.indexdef)]));
+    assert.equal(definitions.get("payout_hold_release_unique"),
+      "CREATE UNIQUE INDEX payout_hold_release_unique ON payout_hold_releases USING btree (tenant_id, hold_id)");
+    assert.equal(definitions.get("payout_refund_head_unique"),
+      "CREATE UNIQUE INDEX payout_refund_head_unique ON payout_refunds USING btree (tenant_id, charge_id, refund_ref)");
+    assert.equal(definitions.get("payout_outbox_events_tenant_idempotency_key"),
+      "CREATE UNIQUE INDEX payout_outbox_events_tenant_idempotency_key ON payout_outbox_events USING btree (tenant_id, idempotency_key)");
 
     const { rows: triggers } = await client.query(`
       SELECT tgname, tgdeferrable, tginitdeferred FROM pg_trigger
@@ -72,7 +75,7 @@ test("T-23 F2 · migração aditiva cria as 5 tabelas com RLS FORCE, UNIQUEs nom
         AND NOT tgisinternal ORDER BY tgname
     `);
     assert.deepEqual(
-      triggers.rows.filter((row) => row.tgname.includes("completeness") || row.tgname.includes("teto") || row.tgname.includes("cap")).map((row) => [row.tgname, row.tgdeferrable, row.tginitdeferred]),
+      triggers.filter((row) => row.tgname.includes("completeness") || row.tgname.includes("teto") || row.tgname.includes("cap")).map((row) => [row.tgname, row.tgdeferrable, row.tginitdeferred]),
       [
         ["payout_hold_draw_cap_trigger", true, true],
         ["payout_refund_completeness_trigger", true, true],
@@ -112,11 +115,11 @@ test("T-23 F2 · nada de DELETE físico na caixa de saída (trigger block)", {
         PRIMARY KEY (tenant_id, id));
       CREATE FUNCTION payout_preserve_ledger_history() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN RETURN NEW; END; $$;
-      INSERT INTO tenants VALUES ($1);
-    `, [tenant]);
+    `);
+    await client.query('INSERT INTO tenants VALUES ($1)', [tenant]);
     const sql = await readFile(migration, "utf8");
-    const body = splitStatements(sql).slice(1, -1).filter((statement) => !statement.text.startsWith("ALTER TABLE payout_holds"));
-    for (const statement of body) await client.query(statement.text);
+    await client.query(sql);
+    await client.query("SELECT set_config('app.current_tenant_id', $1, false)", [tenant]);
     await client.query(`INSERT INTO payout_charges VALUES ($1, $2, $3, $4)`, [charge, tenant, randomUUID(), randomUUID()]);
     await client.query(`
       INSERT INTO payout_outbox_events (tenant_id, aggregate_type, aggregate_id, event_type, payload, target, occurred_at, idempotency_key)
@@ -124,7 +127,7 @@ test("T-23 F2 · nada de DELETE físico na caixa de saída (trigger block)", {
     `, [tenant, charge]);
     await assert.rejects(
       client.query(`DELETE FROM payout_outbox_events WHERE tenant_id = $1`, [tenant]),
-      { code: "restrict_violation" },
+      { code: "23001" },
     );
   } finally {
     try {

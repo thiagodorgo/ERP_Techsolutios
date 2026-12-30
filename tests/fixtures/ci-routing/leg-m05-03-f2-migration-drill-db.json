@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m05-03-f2-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere índices, gatilhos e imutabilidade da caixa de saída no catálogo e no executor PostgreSQL."
+}

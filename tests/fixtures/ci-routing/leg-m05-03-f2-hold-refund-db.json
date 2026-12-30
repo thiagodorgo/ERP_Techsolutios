@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m05-03-f2-hold-refund-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita o saldo do repasse após o COMMIT e os gatilhos diferidos com PostgreSQL."
+}

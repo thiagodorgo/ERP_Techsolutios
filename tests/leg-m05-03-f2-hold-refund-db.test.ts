@@ -239,18 +239,36 @@ test("G3 · trigger de completude recusa cabeça de estorno sem partes (soma exa
   }, { code: "23514", constraint: "payout_refund_incomplete" });
 });
 
-test("G3 · repositório mantém o retido consistente (lock + reduce) sob leitura única", async () => {
+test("G1 db · estorno parcial confirma a parte e o saldo reduzido após o COMMIT", async () => {
   const org = await seedOrganization();
-  const yardId = await org.yard("Pátio Norte");
-  const { hold } = await seedCharge(org, yardId, "ZYX8W77");
+  const { charge, hold } = await seedCharge(org, await org.yard("Pátio Norte"), "ZYX8W77");
+  const refund = await withTenantRls(role.client, org.tenantId, (tx) => createPayoutRefundTx(tx, {
+    tenantId: org.tenantId, chargeId: charge.id, intentId: charge.intent_id, processId: charge.process_id,
+    refundRef: "estorno-parcial", reason: "Estorno parcial", target: "asaas", occurredAt: start,
+    parts: [{ kind: "hold", holdId: hold.id, cents: 4_000n }],
+  }));
+  assert.equal(refund.status, "CREATED");
   await withTenantRls(role.client, org.tenantId, async (tx) => {
-    const repo = new PrismaPayoutHoldRepository(tx);
-    const locked = await repo.lockHold(org.tenantId, hold.id);
-    assert.equal(locked?.remainingCents, 9_300n);
-    const remaining = await repo.reduceHoldForRefund(org.tenantId, hold.id, 4_000n);
-    assert.equal(remaining, 5_300n);
+    const updated = await tx.payoutHold.findUniqueOrThrow({ where: { id: hold.id, tenant_id: org.tenantId } });
+    const part = await tx.payoutHoldRefundPart.findFirstOrThrow({
+      where: { tenant_id: org.tenantId, refund_id: refund.refundId, hold_id: hold.id },
+    });
+    assert.deepEqual([updated.status, updated.remaining_amount.toFixed(2), part.amount.toFixed(2)], ["DUE", "53.00", "40.00"]);
   });
 });
+
+test("G1 db · redução sem parte de estorno é revertida no COMMIT", async () => {
+  const org = await seedOrganization();
+  const { hold } = await seedCharge(org, await org.yard("Pátio Norte"), "ZYX8W78");
+  await assert.rejects(withTenantRls(role.client, org.tenantId, async (tx) => {
+    const repo = new PrismaPayoutHoldRepository(tx);
+    assert.equal(await repo.reduceHoldForRefund(org.tenantId, hold.id, 4_000n), 5_300n);
+  }), /payout_charge_unbalanced/);
+  const unchanged = await withTenantRls(role.client, org.tenantId, (tx) =>
+    tx.payoutHold.findUniqueOrThrow({ where: { id: hold.id, tenant_id: org.tenantId } }));
+  assert.deepEqual([unchanged.status, unchanged.remaining_amount.toFixed(2)], ["DUE", "93.00"]);
+});
+
 test("T-16 db · estorno integral cancela acerto pendente e conserva o histórico do pedido", async () => {
   const org = await seedOrganization();
   const { hold } = await releasableHold(org, await org.yard("Pátio Norte"), "CNL1A16");
