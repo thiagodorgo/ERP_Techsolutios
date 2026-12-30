@@ -7,7 +7,7 @@ import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn, DenseListStatusFilter } from "../../../../components/dense-list";
 import { DenseListPagination, useDenseList } from "../../../../components/dense-list";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Card, Checkbox, SearchBar, Skeleton, Tabs } from "../../../../components/ui";
+import { Alert, Card, Checkbox, Skeleton, Tabs } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useWholeCompanyAccess } from "../../../../hooks/useWholeCompanyAccess";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -20,6 +20,8 @@ import type { ImpoundStatus, ProcessListItem } from "../../processes/processes.t
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
 import { filterReleasableProcesses } from "../release.adapter";
+import { ReleaseQueueOutputActions } from "../ReleaseQueueOutputActions";
+import type { ReleaseQueueOutputFilters } from "../release-queue-output.service";
 import { buildReleaseQueueColumns, ReleaseQueueRows } from "../release-queue.columns";
 import type { QueueStatusTotals } from "../release-queue-totals";
 import { useReleaseQueue, useReleaseQueueSlice, type ReleaseQueueSlice } from "../useReleaseQueue";
@@ -99,7 +101,7 @@ export function LiberacoesPage() {
   const { canRead: canSeeHeld } = useHeldPaymentsAccess();
   const showHeld = canSeeHeld && searchParams.get("aba") === "pagamentos";
   const otherTab = showLegacy || showHeld;
-  const { can } = usePermissions();
+  const { can, permissions } = usePermissions();
   const [includeEligible, setIncludeEligible] = useState(false);
   const { items, totals, serverTotals, context: queueContext, loading, error, denied, stale, lastUpdatedAt, refresh } = useReleaseQueue(includeEligible);
   // 401/403 numa recarga tira a fila, os números e o detalhe da tela, como quem nunca teve a permissão.
@@ -203,7 +205,16 @@ export function LiberacoesPage() {
     return kpiCards.find((card) => card.kind === filter.kind)!.label;
   }
 
-  const narrowed = Boolean(queueFilter || dense.search.trim());
+  const narrowed = Boolean(queueFilter || searching);
+  const mayOutput = canRead && Boolean(activeContext?.enabledModules?.includes("patios")) && ["impound:read", "reports:read", "reports:export"].every((permission) => permissions.includes(permission));
+  const outputFilters: ReleaseQueueOutputFilters = {
+    includeEligible,
+    status: statusFilter,
+    yardId: queueFilter?.kind === "yard" ? (queueFilter.key === NO_YARD ? "none" : queueFilter.key) : undefined,
+    authority: queueFilter?.kind === "authority" ? (queueFilter.key === NO_AUTHORITY ? "" : queueFilter.key) : undefined,
+    restrictionType: queueFilter?.kind === "restriction" ? "ANY" : undefined,
+    search: dense.search,
+  };
 
   return (
     <section className="page-stack work-orders-page">
@@ -211,7 +222,6 @@ export function LiberacoesPage() {
         kicker="Pátios"
         title="Liberações"
         subtitle="Restituições e saídas para reparo em andamento — abra o dossiê para conduzir a liberação (quem retira, quitação, autorização e comprovante)."
-        actions={otherTab || !canRead ? undefined : <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por placa ou autoridade…" />}
       />
 
       {canCheckLegacy || canSeeHeld ? (
@@ -241,6 +251,14 @@ export function LiberacoesPage() {
 
       <div style={filterRowStyle}>
         <Checkbox label="Incluir processos elegíveis (custódia ativa)" checked={includeEligible} onChange={(event) => setIncludeEligible(event.target.checked)} />
+        {mayOutput ? (
+          <ReleaseQueueOutputActions
+            key={JSON.stringify([session?.user.id, session?.sessionId, context.tenantId, context.branchId, outputFilters])}
+            filters={outputFilters}
+            context={context}
+            busyReading={loading || stale || sliceLoading || missingRows || Boolean(error)}
+          />
+        ) : null}
       </div>
 
       <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
@@ -295,6 +313,7 @@ export function LiberacoesPage() {
       ) : null}
 
       <FilterChip label={queueFilter ? filterText(queueFilter) : null} onClear={() => applyFilter(null)} />
+      <FilterChip label={searching ? `Busca: ${dense.search}` : null} onClear={() => dense.setSearch("")} />
 
       <Card
         title="Liberações"
@@ -334,7 +353,7 @@ export function LiberacoesPage() {
             title={narrowed ? "Nenhum processo neste filtro" : "Nenhuma liberação em andamento"}
             detail={
               narrowed
-                ? "Ajuste a busca ou tire o filtro para ver os outros processos da fila."
+                ? "Retire o filtro para ver os outros processos da fila."
                 : includeEligible
                   ? "Não há liberações em andamento nem processos elegíveis. Uma liberação começa no dossiê do processo, em custódia ativa."
                   : "Não há restituições nem saídas para reparo em andamento. Marque 'incluir elegíveis' para ver processos em custódia ativa."
