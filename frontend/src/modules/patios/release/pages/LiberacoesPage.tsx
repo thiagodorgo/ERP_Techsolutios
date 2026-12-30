@@ -30,7 +30,6 @@ import { useReleaseQueue, useReleaseQueueSlice, type ReleaseQueueSlice } from ".
 // RELEASE_IN_PROGRESS + RELEASED_FOR_REPAIR, e ACTIVE_CUSTODY quando "incluir elegíveis"), com o total dele. SEM
 // endpoint novo (GET /impound-processes?status=). Governado por impound:read (esconde-fino no registry);
 // o detalhe de cada linha leva ao dossiê, onde vive o painel de liberação. White-label; D-007: mock → vazio honesto.
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 
 // Filtro ligado por um cartão ou por uma barra de gráfico: um de cada vez, com o mesmo chip.
@@ -158,13 +157,15 @@ export function LiberacoesPage() {
 
   // Cartões e gráficos contam a fila que a busca deixou: não mudam com o filtro deles.
   const base = useMemo(() => filterReleaseQueueRows(releasable, dense.search), [releasable, dense.search]);
-  const noData = Boolean(error) || (loading && items.length === 0);
+  const noData = Boolean(error) || (!lastUpdatedAt && Boolean(activeContext) && items.length === 0);
   // Só a situação com mais linhas do que a tela lê fica cortada; aí os números dela vêm do servidor, e não da contagem.
   const truncated = cutStatuses.length > 0;
   const queueTotal = items.length + cutStatuses.reduce((missing, status) => missing + totals[status]!.total - totals[status]!.read, 0);
   // Com busca, só as linhas lidas sabem responder; sem ela, vale o servidor, se ele contou todas as situações cortadas.
   const searching = Boolean(dense.search.trim());
-  const counted = truncated && !searching && cutStatuses.every((status) => serverTotals[status]) ? cutStatuses.map((status) => serverTotals[status]!) : null;
+  const counted = truncated && !searching && cutStatuses.every((status) => serverTotals[status]?.total === totals[status]?.total)
+    ? cutStatuses.map((status) => serverTotals[status]!)
+    : null;
   const countedRows = counted ? base.filter((process) => !cutStatuses.includes(process.status)) : base;
   const serverGroups = (pick: "byYard" | "byAuthority", empty: string) => (counted ?? []).flatMap((entry: QueueStatusTotals) => entry[pick].map((group) => ({ key: group.key ?? empty, count: group.count })));
   const yardGroups = countBy(countedRows, yardKey, serverGroups("byYard", NO_YARD));
@@ -181,10 +182,7 @@ export function LiberacoesPage() {
   // Filtro com processos que não estão entre os lidos: a lista espera ou diz que faltou, nunca "nenhum processo".
   const awaitingRows = !error && dense.total === 0 && !searching && sliceLoading;
   const missingRows = !loading && !error && dense.total === 0 && !awaitingRows && listTotal !== null && listTotal > 0;
-  // O servidor conta só os pátios liberados para a pessoa: dito por ele (`/me`) ou visto na conta que não fecha.
   const wholeCompany = useWholeCompanyAccess(canRead && !otherTab && Boolean(activeContext), queueContext);
-  const yardsOnly = Boolean(counted?.some((entry, index) => entry.total < totals[cutStatuses[index]!]!.total));
-  const narrowedByAccess = wholeCompany === false || yardsOnly;
   const labelOf = (kind: "yard" | "authority", key: string) =>
     kind === "yard" ? (key === NO_YARD ? "Sem pátio" : yardNameById.get(key) ?? "Pátio") : key === NO_AUTHORITY ? "Sem autoridade" : key;
 
@@ -221,7 +219,20 @@ export function LiberacoesPage() {
       <PageHeader
         kicker="Pátios"
         title="Liberações"
-        subtitle="Restituições e saídas para reparo em andamento — abra o dossiê para conduzir a liberação (quem retira, quitação, autorização e comprovante)."
+        subtitle="Restituições e saídas para reparo em andamento. Abra o dossiê para conduzir a liberação."
+        actions={!otherTab && canRead ? (
+          <>
+            <Checkbox label="Incluir processos elegíveis (custódia ativa)" checked={includeEligible} onChange={(event) => setIncludeEligible(event.target.checked)} />
+            {mayOutput ? (
+              <ReleaseQueueOutputActions
+                key={JSON.stringify([session?.user.id, session?.sessionId, context.tenantId, context.branchId, outputFilters])}
+                filters={outputFilters}
+                context={context}
+                busyReading={!lastUpdatedAt || loading || stale || sliceLoading || missingRows || Boolean(error)}
+              />
+            ) : null}
+          </>
+        ) : undefined}
       />
 
       {canCheckLegacy || canSeeHeld ? (
@@ -248,18 +259,6 @@ export function LiberacoesPage() {
       ) : (
         <>
       {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
-
-      <div style={filterRowStyle}>
-        <Checkbox label="Incluir processos elegíveis (custódia ativa)" checked={includeEligible} onChange={(event) => setIncludeEligible(event.target.checked)} />
-        {mayOutput ? (
-          <ReleaseQueueOutputActions
-            key={JSON.stringify([session?.user.id, session?.sessionId, context.tenantId, context.branchId, outputFilters])}
-            filters={outputFilters}
-            context={context}
-            busyReading={loading || stale || sliceLoading || missingRows || Boolean(error)}
-          />
-        ) : null}
-      </div>
 
       <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
         {kpiCards.map((card) => {
@@ -291,8 +290,8 @@ export function LiberacoesPage() {
         })}
       </div>
 
-      {narrowedByAccess && !noData ? (
-        <Alert title="Números do seu acesso">Os números desta tela contam só o que o seu acesso alcança, e não a organização inteira.{yardsOnly ? " Os gráficos e as restrições contam só os pátios liberados para você." : ""}</Alert>
+      {wholeCompany === false && !noData ? (
+        <Alert title="Números do seu acesso">A lista e os indicadores mostram os processos disponíveis para o seu perfil.</Alert>
       ) : null}
 
       {base.length > 0 ? (
@@ -319,7 +318,7 @@ export function LiberacoesPage() {
         title="Liberações"
         action={
           <span style={countStyle}>
-            {dense.total} registro(s)
+            {`${dense.total.toLocaleString("pt-BR")} ${dense.total === 1 ? "registro" : "registros"}`}
             {!truncated ? "" : listTotal !== null ? (dense.total < listTotal ? ` · os primeiros ${dense.total} de ${listTotal}` : "") : ` · nos primeiros ${items.length} de ${queueTotal}`}
           </span>
         }

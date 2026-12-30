@@ -2,7 +2,7 @@ import { apiRequest } from "../../../services/api/client";
 import type { ImpoundStatus, ProcessesApiContext } from "../processes/processes.types";
 
 // B-LEG-M10-05 (05d) — os totais da fila de Liberações contados no servidor (`queue_totals=true`): por pátio, por
-// autoridade e com restrição. O servidor conta só os pátios liberados para quem pede.
+// autoridade e com restrição. O servidor usa o mesmo alcance da lista.
 export type QueueStatusTotals = {
   readonly total: number;
   readonly withRestriction: number;
@@ -29,7 +29,7 @@ export function adaptQueueTotals(response: unknown, status: ImpoundStatus): Queu
   const root = record(response);
   const list = root?.queueTotals ?? record(root?.data)?.queueTotals;
   if (!Array.isArray(list)) return null;
-  // Situação sem linha na resposta = nenhum processo dela nos pátios de quem pede.
+  // Situação sem linha na resposta = nenhum processo dela no alcance de quem pede.
   const row = record(list.find((item) => record(item)?.status === status));
   if (!row) return { total: 0, withRestriction: 0, byYard: [], byAuthority: [] };
   const total = count(row.total);

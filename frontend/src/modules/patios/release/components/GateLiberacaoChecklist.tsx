@@ -29,7 +29,7 @@ const HIDDEN_AMOUNTS_TEXT = "O seu perfil não vê os valores. Quem tem esse ace
 const PENDING_PILL: CSSProperties = { background: "var(--ps-aviso-fundo)", color: "var(--ps-aviso)" };
 
 // §11 — as pré-condições em linhas de uma altura que abrem o motivo e o caminho até a seção (uma aberta por vez).
-// Espelho de guardReleaseGate; o botão "Consumar liberação" fica FORA das linhas e só habilita com TODAS atendidas —
+// Espelho de guardReleaseGate; o botão "Concluir liberação" fica FORA das linhas e só habilita com TODAS atendidas —
 // filtrar a lista não muda o que ela exige. A UI é hint, o backend RE-VERIFICA sob lock.
 export function GateLiberacaoChecklist({
   preconditions,
@@ -63,7 +63,7 @@ export function GateLiberacaoChecklist({
     <Card title="Pré-condições da liberação">
       {error ? (
         <div role="alert" style={{ marginBottom: "var(--space-12)" }}>
-          <Alert title="Não foi possível consumar a liberação" tone="danger">
+          <Alert title="Não foi possível concluir a liberação" tone="danger">
             {error}
           </Alert>
         </div>
@@ -142,21 +142,21 @@ export function GateLiberacaoChecklist({
           {enabled && error
             ? "O servidor recusou a conclusão. Veja o motivo no alto deste cartão."
             : enabled
-              ? "Todas as pré-condições estão satisfeitas. A liberação pode ser consumada."
+              ? "Todas as pré-condições estão satisfeitas. A liberação pode ser concluída."
               : pending === 0
                 ? HIDDEN_AMOUNTS_TEXT
-                : `${pending} ${pending === 1 ? "pré-condição pendente" : "pré-condições pendentes"} — resolva os itens acima para habilitar a consumação.`}
+                : `${pending} ${pending === 1 ? "pré-condição pendente" : "pré-condições pendentes"} na lista. Resolva esses itens para concluir a liberação.`}
         </p>
         {canConsume ? (
-          <Button type="button" onClick={onConsume} disabled={!enabled || busy} aria-label="Consumar liberação">
-            <ShieldCheck size={15} aria-hidden /> {consuming ? "Consumando…" : "Consumar liberação"}
+          <Button type="button" onClick={onConsume} disabled={!enabled || busy} aria-label="Concluir liberação">
+            <ShieldCheck size={15} aria-hidden /> {consuming ? "Concluindo…" : "Concluir liberação"}
           </Button>
         ) : null}
       </div>
       {canConsume ? null : (
         <EmptyState
           title="Somente leitura"
-          detail="Você não tem permissão para consumar a liberação. As pré-condições acima são exibidas apenas para acompanhamento."
+          detail="Você não tem permissão para concluir a liberação. As pré-condições acima são exibidas apenas para acompanhamento."
         />
       )}
     </Card>

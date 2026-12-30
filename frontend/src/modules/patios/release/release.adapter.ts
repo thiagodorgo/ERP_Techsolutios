@@ -204,21 +204,21 @@ export function releaseActionErrorMessage(reason: string | null | undefined, sta
       return "Veículo com Renajud ativo não pode ser liberado. Encerre a restrição em Restrições legais, na ficha do veículo, ou peça a quem tem essa permissão.";
     // Gate de consumação (salto B) — 5 reasons DISTINTOS (ordem de guardReleaseGate)
     case "release_reconciliation_pending":
-      return "Reconcilie as diárias acumuladas além do congelamento antes de consumar a liberação.";
+      return "Reconcilie as diárias acumuladas além do congelamento antes de concluir a liberação.";
     case "release_daily_charges_missing":
       return "Há diárias devidas ainda não lançadas. Atualize o dossiê e tente novamente.";
     case "release_no_charges_posted":
       return "Não há nenhuma cobrança lançada para este veículo. Lance a remoção ou peça ao gestor para registrar a isenção.";
     case "release_debts_unsettled":
-      return "Registre a quitação de todos os débitos exigíveis antes de consumar a liberação.";
+      return "Registre a quitação de todos os débitos exigíveis antes de concluir a liberação.";
     case "release_requirement_unmet":
       return "Conclua todos os requisitos obrigatórios do checklist de liberação.";
     case "requirement_automatic":
       return "Este requisito é atualizado automaticamente pelos documentos da custódia. O dossiê foi recarregado.";
     case "release_authority_missing":
-      return "Registre a autorização da saída antes de consumar a liberação.";
+      return "Registre a autorização da saída antes de concluir a liberação.";
     case "release_recipient_missing":
-      return "Identifique quem retira o veículo antes de consumar a liberação.";
+      return "Identifique quem retira o veículo antes de concluir a liberação.";
     case "release_daily_charges_unpostable":
       return dailyUnpostableMessage(null);
     // B-LEG-M01-06b — transporte e contato de quem retira
@@ -479,7 +479,7 @@ function carrierGateDetail(state: CarrierState): string {
   return "A situação do reboque ainda não foi conferida.";
 }
 
-// Predicado PURO de habilitação do "Consumar liberação" — só habilita com todas as pré-condições satisfeitas
+// Predicado PURO de habilitação do "Concluir liberação" — só habilita com todas as pré-condições satisfeitas
 // (defense-in-depth: o backend re-checa sob lock e devolve 409 IMPOUND_GUARD_FAILED com o reason real).
 export function isConsumeEnabled(preconditions: readonly ReleaseGatePrecondition[]): boolean {
   return preconditions.length > 0 && preconditions.every((precondition) => precondition.satisfied);

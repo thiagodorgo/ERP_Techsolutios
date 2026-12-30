@@ -628,7 +628,7 @@ function ProcessReleasePanel({
         ) : null}
 
         {stage === "standard" ? (
-          <p style={subtitle}>Monte o dossiê (quem retira e requisitos), registre a quitação e a autorização da saída; então consuma a liberação.</p>
+          <p style={subtitle}>Confira quem retira, os requisitos, a quitação e a autorização da saída antes de concluir.</p>
         ) : null}
 
         {stage === "completed" ? (

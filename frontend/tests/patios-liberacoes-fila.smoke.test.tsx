@@ -228,6 +228,18 @@ test("T-05F-LIB-UI-01 · planilha e impressão exigem as mesmas três permissõe
   assert.match(html, /Imprimir fila/);
 });
 
+test("T-05F-LIB-UI-03 · ações da fila ficam no cabeçalho e o total tem plural correto", async () => {
+  const html = await renderLiberacoes(["impound:read", "reports:read", "reports:export"]);
+  const header = /<header class="pat-page-header">.*?<\/header>/.exec(html)?.[0] ?? "";
+  assert.match(header, /Incluir processos elegíveis/);
+  assert.match(header, /Baixar planilha/);
+  assert.match(header, /Imprimir fila/);
+  assert.match(header, /Restituições e saídas para reparo em andamento\./);
+  assert.doesNotMatch(header, /—/);
+  assert.match(html, /0 registros/);
+  assert.doesNotMatch(html, /registro\(s\)/);
+});
+
 test("T-05F-LIB-UI-02 · as duas saídas enviam o filtro inteiro ao servidor, sem a página da lista", async () => {
   const { downloadReleaseQueue } = await import("../src/modules/patios/release/release-queue-output.service");
   const requests: URL[] = [];
