@@ -87,7 +87,7 @@ test("[CA-05] duas entregas somam sem exceder; excesso é 422 sem escrita parcia
   // exceder o restante → 422 e nada gravado.
   await assert.rejects(
     () => doReceive(orders, tenantId, order.id, randomUUID(), [{ orderItemId: itemB.id, quantity: "0.001" }]),
-    (e: unknown) => e instanceof PurchaseOrderError && (e.reason === "receipt_quantity_exceeded" || e.reason === "over_receipt"),
+    (e: unknown) => e instanceof PurchaseOrderError && e.statusCode === 422 && e.code === "PURCHASE_ORDER_INVALID" && e.reason === "receipt_quantity_exceeded",
   );
   // item que não pertence ao pedido → 422 receipt_item_not_in_order.
   await assert.rejects(
