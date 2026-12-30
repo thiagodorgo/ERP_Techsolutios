@@ -118,7 +118,10 @@ function parseLegacyDate(value: unknown): ParsedDate {
   if (ISO_DATE_ONLY.test(text) || ISO_DATE_TIME.test(text)) {
     const built = new Date(text.length === 10 ? `${text}T00:00:00.000Z` : text);
     if (Number.isNaN(built.getTime())) return "invalid";
-    if (!ISO_DATE_TIME.test(text) && built.toISOString().slice(0, 10) !== text) return "invalid";
+    // Valida o dia civil antes de aplicar o fuso: Date normaliza 30/02 com horário para março.
+    const civilDay = text.slice(0, 10);
+    const calendar = new Date(`${civilDay}T00:00:00.000Z`);
+    if (Number.isNaN(calendar.getTime()) || calendar.toISOString().slice(0, 10) !== civilDay) return "invalid";
     return built;
   }
   return "invalid";
