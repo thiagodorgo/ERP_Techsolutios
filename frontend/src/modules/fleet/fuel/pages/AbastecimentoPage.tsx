@@ -4,14 +4,16 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, Input, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Input, Modal, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { useServerRead } from "../../../finance/useServerRead";
 import { useVehicles } from "../../../registry/vehicles/useVehicles";
 import type { Vehicle, VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
 import { ReviewOldExpenses } from "../../shared/ReviewOldExpenses";
@@ -30,7 +32,7 @@ import {
   getFuelTypeLabel,
   getStationTypeLabel,
 } from "../fuel-logs.adapter";
-import { updateFuelLog } from "../fuel-logs.service";
+import { getFuelLog, updateFuelLog } from "../fuel-logs.service";
 import type { FuelLog, FuelLogsFilters, FuelLogsStatusFilter } from "../fuel-logs.types";
 import { useFuelLogs } from "../useFuelLogs";
 import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
@@ -47,7 +49,7 @@ const STATUS_TABS: readonly { value: FuelLogsStatusFilter; label: string }[] = [
 ];
 
 // Filtro ligado por um cartão ou por uma barra de gráfico: um de cada vez, com o mesmo chip. Só filtra o que já veio.
-type ListFilter = { readonly kind: "liters" | "value" | "efficiency" } | { readonly kind: "vehicle" | "fuel"; readonly key: string };
+type ListFilter = { readonly kind: "liters" | "value" | "efficiency" } | { readonly kind: "vehicle" | "fuel" | "record"; readonly key: string };
 
 const UNKNOWN_VEHICLE = "nao-identificada";
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
@@ -78,6 +80,8 @@ export function AbastecimentoPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [editing, setEditing] = useState<FuelLog | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [modalScope, setModalScope] = useState("");
+  const [editRevision, setEditRevision] = useState(0);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
@@ -87,7 +91,8 @@ export function AbastecimentoPage() {
 
   // Se uma atualização falha, a tela mantém a última leitura boa DESTA organização (a falha devolve lista vazia).
   const failed = source === "fallback";
-  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
+  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}|${session?.user.id ?? ""}`;
+  const showModal = modalOpen && modalScope === scope;
   const initial = useRef(fetched); // o vazio de antes da primeira resposta não é uma leitura
   const seen = useRef<readonly FuelLog[]>(fetched);
   const lastGood = useRef<{ scope: string; items: readonly FuelLog[]; total: number; at: string } | null>(null);
@@ -152,6 +157,11 @@ export function AbastecimentoPage() {
     }),
     [activeContext, session?.accessToken],
   );
+  const editRead = useServerRead(`${scope}|${editing?.id ?? ""}|${editRevision}`, async () => {
+    const detail = editing ? await getFuelLog(context, editing.id) : null;
+    if (!detail) throw new Error("Abastecimento indisponível");
+    return detail;
+  }, showModal && editing !== null);
 
   const vehicleById = useMemo(() => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])), [vehicles]);
   const resolveVehicleName = useCallback(
@@ -165,12 +175,15 @@ export function AbastecimentoPage() {
   function openCreate() {
     setSavedNotice(null);
     setEditing(null);
+    setModalScope(scope);
     setModalOpen(true);
   }
 
   function openEdit(log: FuelLog) {
     setSavedNotice(null);
     setEditing(log);
+    setModalScope(scope);
+    setEditRevision((revision) => revision + 1);
     setModalOpen(true);
   }
 
@@ -277,6 +290,7 @@ export function AbastecimentoPage() {
     () =>
       items.filter((log) => {
         if (!listFilter) return true;
+        if (listFilter.kind === "record") return log.id === listFilter.key;
         if (listFilter.kind === "liters") return log.liters > 0;
         if (listFilter.kind === "value") return log.totalValue > 0;
         if (listFilter.kind === "efficiency") return hasEfficiency(log);
@@ -289,6 +303,14 @@ export function AbastecimentoPage() {
   // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
   const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<FuelLog>({ items: listItems, columns, filter: denseFilter, defaultSort: { key: "fueledAt", dir: "desc" } });
+  const searchStatus = dense.status;
+  const setSearch = dense.setSearch;
+  const paletteSource = useCallback((search: string) => denseFilter(items, { search, isActive: searchStatus }).slice(0, 8).map((log) => ({
+    id: log.id,
+    label: `${resolveVehicleName(log.vehicleId) ?? "Viatura"} · ${formatFuelDate(log.fueledAt)}`,
+    open: () => { setSearch(""); setListFilter({ kind: "record", key: log.id }); setExpandedId(log.id); },
+  })), [denseFilter, items, resolveVehicleName, searchStatus, setSearch]);
+  usePaletteSource(source === "api" && can("fuel_logs:read") && can("screen:fleet.fuel") ? paletteSource : null);
 
   // Totais da janela filtrada (viatura/período/busca/situação): os cartões e os gráficos não mudam com o filtro deles.
   const totalsBase = useMemo(
@@ -327,6 +349,7 @@ export function AbastecimentoPage() {
   }
 
   function filterText(filter: ListFilter): string {
+    if (filter.kind === "record") return "Abastecimento selecionado";
     if (filter.kind === "vehicle") return vehicleLabel(filter.key);
     if (filter.kind === "fuel") return getFuelTypeLabel(filter.key);
     return { liters: "Com litros na soma", value: "Com valor na soma", efficiency: "Com consumo calculado" }[filter.kind];
@@ -355,7 +378,6 @@ export function AbastecimentoPage() {
       actions={
         canRead ? (
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por viatura, posto ou observação…" />
             {can("financial_titles:create") ? (
               <ReviewOldExpenses
                 source="fuel-logs"
@@ -578,13 +600,25 @@ export function AbastecimentoPage() {
         ) : null}
       </Card>
 
-      {modalOpen ? (
+      {showModal && editing && !editRead.data ? (
+        <Modal title="Editar abastecimento" open onClose={closeModal}>
+          {editRead.status === "loading" ? <Skeleton lines={4} /> : editRead.status === "forbidden" ? (
+            <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar este abastecimento." />
+          ) : (
+            <StatePanel tone="error" title="Não foi possível consultar o abastecimento"
+              actions={<StatePanelAction label="Tentar novamente" onClick={() => void editRead.refresh()} />} />
+          )}
+        </Modal>
+      ) : showModal ? (
         <FuelLogFormModal
           key={`${scope}|${editing?.id ?? "new"}`}
-          log={editing}
+          log={editing ? editRead.data : null}
           vehicles={vehicles}
           context={context}
           canReadUsers={permissions.includes("users.read")}
+          canReadInventory={can("inventory_items:read")}
+          canSettleNow={Boolean(activeContext?.enabledModules?.includes("finance") && can("financial_entries:create"))}
+          canReadFinancialAccounts={can("financial_accounts:read")}
           currentUser={session?.user}
           canReadPayable={can("financial_titles:read")}
           onClose={closeModal}

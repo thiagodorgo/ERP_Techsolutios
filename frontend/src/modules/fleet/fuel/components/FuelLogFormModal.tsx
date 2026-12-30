@@ -2,7 +2,10 @@ import type { CSSProperties, FormEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
+import { listFinancialAccounts } from "../../../finance/accounts/financial-accounts.service";
+import type { FinancialAccountsData } from "../../../finance/accounts/financial-accounts.types";
 import { getPayableForSource } from "../../../finance/payable-source/payable-source.service";
+import type { BaixaPaymentMethod } from "../../../finance/titles/financial-titles.types";
 import { useSuppliers } from "../../../registry/suppliers/useSuppliers";
 import type { SuppliersFilters } from "../../../registry/suppliers/suppliers.types";
 import type { Vehicle } from "../../../registry/vehicles/vehicles.types";
@@ -18,8 +21,8 @@ import {
   parsePtBrNumber,
   validateFuelLog,
 } from "../fuel-logs.adapter";
-import { createFuelLog, updateFuelLog } from "../fuel-logs.service";
-import type { FuelLog, FuelLogCreatePayload, FuelLogDraft, FuelLogField, FuelLogsApiContext, FuelPaymentMode, StationType } from "../fuel-logs.types";
+import { createFuelLog, getFuelLog, listFuelStockOptions, updateFuelLog, type FuelStockOptions } from "../fuel-logs.service";
+import type { FuelLog, FuelLogCreatePayload, FuelLogDraft, FuelLogField, FuelLogUpdatePayload, FuelLogsApiContext, FuelPaymentMode, StationType } from "../fuel-logs.types";
 
 const FIELD_ID: Record<string, string> = {
   vehicleId: "fuel-field-vehicle",
@@ -43,12 +46,17 @@ const PAYMENT_OPTIONS: readonly { readonly value: FuelPaymentMode; readonly labe
   { value: "fleet_card", label: "Cartão da frota" },
 ];
 
+const SETTLEMENT_OPTIONS: Readonly<Record<BaixaPaymentMethod, string>> = {
+  pix: "Pix", transfer: "Transferência", boleto: "Boleto", cash: "Dinheiro", card: "Cartão",
+};
+
 // Aviso de conta gerada. Só com o título que o servidor devolveu: sem leitura, não se anuncia conta.
 async function payableNotice(context: FuelLogsApiContext, saved: FuelLog): Promise<string | undefined> {
   const { title } = await getPayableForSource(context, "fuel-logs", saved.id);
   const [, month, day] = title?.dueDate.slice(0, 10).split("-") ?? [];
   if (!title || !month || !day) return undefined;
   const amount = title.amount.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  if (title.status === "paid") return `Abastecimento salvo. Pagamento de ${amount} registrado.`;
   return `Abastecimento salvo. Conta de ${amount} vence em ${day}/${month}.`;
 }
 
@@ -100,6 +108,9 @@ export function FuelLogFormModal({
   vehicles,
   context,
   canReadUsers = false,
+  canReadInventory = false,
+  canSettleNow = false,
+  canReadFinancialAccounts = false,
   currentUser,
   canReadPayable = false,
   onClose,
@@ -109,6 +120,9 @@ export function FuelLogFormModal({
   readonly vehicles: readonly Vehicle[];
   readonly context: FuelLogsApiContext;
   readonly canReadUsers?: boolean;
+  readonly canReadInventory?: boolean;
+  readonly canSettleNow?: boolean;
+  readonly canReadFinancialAccounts?: boolean;
   readonly currentUser?: { readonly id: string; readonly name: string };
   readonly canReadPayable?: boolean;
   readonly onClose: () => void;
@@ -133,10 +147,17 @@ export function FuelLogFormModal({
   const [station, setStation] = useState(log?.station ?? "");
   // Ω4C PR-05 — Posto (interno/externo) + fornecedor condicional + "desconsiderar último KM".
   const [stationType, setStationType] = useState<StationType>(log?.stationType ?? "external");
+  const [stockItemId, setStockItemId] = useState("");
+  const [fuelStock, setFuelStock] = useState<FuelStockOptions | null>(null);
+  const [stockAttempt, setStockAttempt] = useState(0);
   const [supplierId, setSupplierId] = useState(log?.supplierId ?? "");
   const [ignorePreviousOdometer, setIgnorePreviousOdometer] = useState(false);
   const loggedMode = log?.paymentMode ?? "on_account";
   const [paymentMode, setPaymentMode] = useState<FuelPaymentMode>(loggedMode === "internal" ? "on_account" : loggedMode);
+  const [accountId, setAccountId] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<BaixaPaymentMethod | "">("");
+  const [accounts, setAccounts] = useState<FinancialAccountsData | null>(null);
+  const [accountAttempt, setAccountAttempt] = useState(0);
   const loggedDue = log?.paymentDueDate?.slice(0, 10) ?? "";
   const [paymentDueDate, setPaymentDueDate] = useState(loggedDue);
   const [notes, setNotes] = useState(log?.notes ?? "");
@@ -167,12 +188,35 @@ export function FuelLogFormModal({
   }, [suppliers, log?.supplierId, log?.supplierName]);
 
   const isExternal = stationType === "external";
+  const canChooseStock = !isEdit && !isExternal && canReadInventory;
+
+  useEffect(() => {
+    if (!canChooseStock) return;
+    let current = true;
+    void listFuelStockOptions(context, () => current).then((result) => {
+      if (current) setFuelStock(result);
+    });
+    return () => { current = false; };
+  }, [canChooseStock, context, stockAttempt]);
+
   const needsDueDate = DUE_DATE_MODES.includes(paymentMode);
   const fromExpenseReport = log?.paymentMode === "expense_report";
   const unitValue = formatUnitValue(parsePtBrNumber(totalValue), parsePtBrNumber(liters));
+  const settling = !isEdit && isExternal && paymentMode === "paid_now" && canSettleNow;
+  const eligibleAccounts = accounts?.items.filter((account) => account.active && account.currency === "BRL") ?? [];
+
+  useEffect(() => {
+    if (!settling || !canReadFinancialAccounts) return;
+    let current = true;
+    setAccounts(null);
+    void listFinancialAccounts(context).then((result) => { if (current) setAccounts(result); });
+    return () => { current = false; };
+  }, [accountAttempt, canReadFinancialAccounts, context, settling]);
 
   function handleStationTypeChange(next: StationType) {
     setStationType(next);
+    setStockItemId("");
+    setFuelStock(null);
     // INTERNO nunca leva fornecedor — limpa o campo e o erro ao alternar (espelho do backend 422).
     if (next === "internal") {
       setSupplierId("");
@@ -211,6 +255,11 @@ export function FuelLogFormModal({
       return;
     }
     setFieldErrors({});
+    const needsSettlement = settling && (draft.totalValue ?? 0) > 0;
+    if (needsSettlement && (!canReadFinancialAccounts || !eligibleAccounts.some((account) => account.id === accountId) || !paymentMethod)) {
+      setServerError("Escolha a conta e o meio de pagamento para registrar a baixa.");
+      return;
+    }
 
     // Números já validados como definidos acima.
     const payload: FuelLogCreatePayload = {
@@ -239,11 +288,32 @@ export function FuelLogFormModal({
     setSaving(true);
     try {
       let saved: FuelLog | null;
+      let lookupFailed = false;
       if (log) {
-        saved = await updateFuelLog(context, log.id, payload);
+        const patch: FuelLogUpdatePayload = {
+          ...(fueledAt !== toDateTimeLocalValue(log.fueledAt) ? { fueledAt: payload.fueledAt } : {}),
+          ...(payload.fuelType !== log.fuelType ? { fuelType: payload.fuelType } : {}),
+          ...(payload.liters !== log.liters ? { liters: payload.liters } : {}),
+          ...(payload.totalValue !== log.totalValue ? { totalValue: payload.totalValue } : {}),
+          ...(payload.odometer !== log.odometer ? { odometer: payload.odometer } : {}),
+          ...(payload.stationType !== log.stationType ? { stationType: payload.stationType } : {}),
+          ...(isExternal && payload.supplierId !== log.supplierId ? { supplierId: payload.supplierId } : {}),
+          ...(payload.station && payload.station !== log.station ? { station: payload.station } : {}),
+          ...(payload.notes && payload.notes !== log.notes ? { notes: payload.notes } : {}),
+          ...(payload.paymentMode ? { paymentMode: payload.paymentMode } : {}),
+          ...(payload.paymentDueDate ? { paymentDueDate: payload.paymentDueDate } : {}),
+        };
+        const updated = Object.keys(patch).length ? await updateFuelLog(context, log.id, patch) : log;
+        const reread = await getFuelLog(context, log.id).catch(() => null);
+        lookupFailed = reread === null;
+        saved = reread ?? updated;
       } else {
         const createPayload: FuelLogCreatePayload = {
           ...payload,
+          ...(canChooseStock && fuelStock?.status === "ready" && fuelStock.options.some((option) => option.id === stockItemId)
+            ? { stockItemId }
+            : {}),
+          ...(needsSettlement && paymentMethod ? { financialAccountId: accountId, paymentMethod } : {}),
           operatorId: operatorId.trim(),
           clientActionId: actionIdRef.current,
         };
@@ -252,7 +322,7 @@ export function FuelLogFormModal({
         actionKeys.release();
       }
       const notice = saved && canReadPayable && saved.stationType === "external" ? await payableNotice(context, saved) : undefined;
-      onSaved(saved ?? undefined, notice);
+      onSaved(saved ?? undefined, lookupFailed ? "Abastecimento salvo. Não foi possível conferir o registro agora." : notice);
     } catch (error) {
       const feedback = interpretFuelLogSubmitError(error);
       if (feedback.field) {
@@ -289,6 +359,7 @@ export function FuelLogFormModal({
               id={FIELD_ID.vehicleId}
               label="Viatura *"
               value={vehicleId}
+              disabled={isEdit}
               aria-required
               aria-invalid={fieldErrors.vehicleId ? true : undefined}
               aria-describedby={fieldErrors.vehicleId ? `${FIELD_ID.vehicleId}-error` : undefined}
@@ -477,11 +548,25 @@ export function FuelLogFormModal({
                 <small style={mutedNoteStyle}>Ao salvar, a conta a pagar do fornecedor é criada e acompanha o abastecimento.</small>
               )}
             </div>
-          ) : (
-            <p style={{ ...mutedNoteStyle, alignSelf: "center" }}>
-              Posto próprio da base. A baixa de combustível do estoque entra na etapa de custódia de estoque.
-            </p>
-          )}
+          ) : canChooseStock ? (
+            <div style={halfWidth}>
+              {fuelStock === null ? <p role="status" style={mutedNoteStyle}>Consultando o estoque de combustível…</p> : null}
+              {fuelStock?.status === "forbidden" ? <p role="status" style={mutedNoteStyle}>Seu perfil não pode consultar o estoque.</p> : null}
+              {fuelStock?.status === "error" ? (
+                <Alert title="Não foi possível consultar o estoque" tone="danger">
+                  <Button type="button" variant="secondary" size="sm" onClick={() => { setFuelStock(null); setStockAttempt((attempt) => attempt + 1); }}>Tentar novamente</Button>
+                </Alert>
+              ) : null}
+              {fuelStock?.status === "ready" && (fuelStock.options.length === 0 ? (
+                <p role="status" style={mutedNoteStyle}>Nenhum combustível ativo no estoque.</p>
+              ) : (
+                <Select id="fuel-field-stock-item" label="Combustível do estoque" value={stockItemId} onChange={(event) => setStockItemId(event.target.value)}>
+                  <option value="">Selecione o combustível, se for dar baixa no estoque…</option>
+                  {fuelStock.options.map((option) => <option key={option.id} value={option.id}>{option.name} ({option.sku})</option>)}
+                </Select>
+              ))}
+            </div>
+          ) : null}
 
           {isExternal && fromExpenseReport ? (
             <Input label="Forma de pagamento" value="Prestação de contas" readOnly />
@@ -508,6 +593,26 @@ export function FuelLogFormModal({
                   onChange={(event) => setPaymentDueDate(event.target.value)}
                   helper="Em branco, vence no dia do abastecimento."
                 />
+              ) : null}
+              {settling && !canReadFinancialAccounts ? <p style={mutedNoteStyle}>Seu perfil precisa de acesso às contas para registrar a baixa.</p> : null}
+              {settling && canReadFinancialAccounts ? (
+                <>
+                  {accounts === null ? <p style={mutedNoteStyle} role="status">Consultando as contas…</p> : null}
+                  {accounts?.source === "fallback" ? <Alert title="Não foi possível consultar as contas" tone="danger">
+                    <Button type="button" variant="secondary" size="sm" onClick={() => setAccountAttempt((attempt) => attempt + 1)}>Tentar novamente</Button>
+                  </Alert> : null}
+                  {accounts && accounts.source !== "fallback" && eligibleAccounts.length === 0 ? <p style={mutedNoteStyle} role="status">Nenhuma conta ativa em reais está disponível.</p> : null}
+                  {eligibleAccounts.length ? <>
+                    <Select id="fuel-field-payment-account" label="Conta do pagamento" value={accountId} onChange={(event) => setAccountId(event.target.value)}>
+                      <option value="">Selecione a conta…</option>
+                      {eligibleAccounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+                    </Select>
+                    <Select id="fuel-field-payment-method" label="Meio de pagamento" value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value as BaixaPaymentMethod | "")}>
+                      <option value="">Selecione o meio…</option>
+                      {Object.entries(SETTLEMENT_OPTIONS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </Select>
+                  </> : null}
+                </>
               ) : null}
             </>
           ) : null}

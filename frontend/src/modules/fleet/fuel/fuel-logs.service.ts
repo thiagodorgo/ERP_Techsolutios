@@ -1,5 +1,6 @@
 import { isMockMode } from "../../../config/env";
 import { apiRequest } from "../../../services/api/client";
+import { listInventoryItemsFromApi } from "../../inventory/inventory.service";
 import { adaptFuelLogResponse, adaptFuelLogsResponse } from "./fuel-logs.adapter";
 import type {
   FuelLog,
@@ -34,6 +35,27 @@ export async function listFuelLogsFromApi(context: FuelLogsApiContext, params: P
 export async function getFuelLog(context: FuelLogsApiContext, id: string): Promise<FuelLog | null> {
   const response = await apiRequest<unknown>(`/fuel-logs/${id}`, context);
   return adaptFuelLogResponse(response);
+}
+
+export type FuelStockOptions =
+  | { readonly status: "ready"; readonly options: readonly { id: string; name: string; sku: string }[] }
+  | { readonly status: "forbidden" | "error" };
+
+export async function listFuelStockOptions(context: FuelLogsApiContext, isCurrent: () => boolean): Promise<FuelStockOptions> {
+  const options: { id: string; name: string; sku: string }[] = [];
+  let offset = 0;
+  while (isCurrent()) {
+    const page = await listInventoryItemsFromApi(context, { isActive: "active", limit: 100, offset });
+    if (page.refused) return { status: "forbidden" };
+    if (page.source === "fallback") return { status: "error" };
+    for (const { id, name, sku, isFuel, isActive } of page.items) {
+      if (isFuel && isActive) options.push({ id, name, sku });
+    }
+    offset += page.items.length;
+    if (offset >= page.pagination.total) return { status: "ready", options };
+    if (page.items.length === 0) return { status: "error" };
+  }
+  return { status: "error" };
 }
 
 export async function createFuelLog(context: FuelLogsApiContext, payload: FuelLogCreatePayload): Promise<FuelLog | null> {

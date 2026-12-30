@@ -41,6 +41,7 @@ async function montar(cenario: Cenario = {}) {
       return json({ data: { ...logs[0], ...(JSON.parse(String(init?.body)) as object) } });
     }
     if (url.startsWith("/api/v1/vehicles")) return json({ items: vehicles, pagination: { total: vehicles.length } });
+    if (url === "/api/v1/fuel-logs/fl-1") return json({ data: logs[0] });
     if (url.startsWith("/api/v1/fuel-logs")) {
       if (cenario.hang) return new Promise<Response>(() => {});
       if (estado.fail) return json({ error: { message: "falhou" } }, 500);
@@ -222,6 +223,9 @@ test("abastecimento: a janela trava os campos desde o envio", async () => {
   await tela.clicar(tela.botao("Editar")!);
   const um = (nome: string) => tela.all((el) => el.localName === nome)[0]!;
   assert.equal(propsOf(um("fieldset")).disabled, false);
+  await act(async () => {
+    (propsOf(um("textarea")).onChange as (event: unknown) => void)({ target: { value: "Observação revisada" } });
+  });
   await act(async () => { void (propsOf(um("form")).onSubmit as (e: unknown) => unknown)({ preventDefault() {} }); });
   assert.equal(tela.escritas.length, 1);
   assert.equal(propsOf(um("fieldset")).disabled, true);
