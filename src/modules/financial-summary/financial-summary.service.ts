@@ -1,5 +1,7 @@
 import { env } from "../../config/env.js";
 import { InMemoryFinancialSummaryRepository, type FinancialSummaryRepository } from "./financial-summary.repository.js";
+import { resolveActorReach } from "../core-saas/access-scope/user-target-reach.js";
+import { financialYardSlice } from "../financial-entries/financial-yard-scope.js";
 import type { FinancialSummary, FinancialSummaryActorContext } from "./financial-summary.types.js";
 
 export class FinancialSummaryService {
@@ -20,7 +22,13 @@ export function createMemoryFinancialSummaryService(): FinancialSummaryService {
 
 export async function createDefaultFinancialSummaryService(): Promise<FinancialSummaryService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
-    return createMemoryFinancialSummaryService();
+    return new FinancialSummaryService({
+      async getSummary(input) {
+        if (input.userId === undefined) return memoryRepository.getSummary(input);
+        const scope = await resolveActorReach({ tenantId: input.tenantId, actorUserId: input.userId });
+        return memoryRepository.getSummary({ ...input, ...financialYardSlice(scope) });
+      },
+    });
   }
   defaultServicePromise ??= createPrismaFinancialSummaryService();
   return defaultServicePromise;

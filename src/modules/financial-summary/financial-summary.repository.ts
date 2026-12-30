@@ -2,6 +2,8 @@ import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accoun
 import { getMemoryFinancialEntryRepositoryForTests } from "../financial-entries/financial-entry.service.js";
 import { getMemoryFinancialTitleRepositoryForTests } from "../financial-titles/financial-title.service.js";
 import { getMemoryChequeRepositoryForTests } from "../cheques/cheque.service.js";
+import { accountReachFromYards } from "../financial-entries/financial-yard-scope.js";
+import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import { computeFinancialSummary, type AccountBalanceRow } from "./financial-summary.compute.js";
 import type { FinancialSummary, FinancialSummaryInput } from "./financial-summary.types.js";
 
@@ -31,11 +33,24 @@ export class InMemoryFinancialSummaryRepository implements FinancialSummaryRepos
     ]);
 
     // B-SEG-FINANCEIRO-PATIO (§4.4-2) — o caixa soma só contas vistas por inteiro (paridade com o Prisma).
-    const reach = input.reach ?? { organizationWide: true, reachable: new Set<string>(), consolidated: new Set(accountsResult.items.map((a) => a.id)) };
-    const visibleAccountItems = accountsResult.items.filter((account) => reach.consolidated.has(account.id)); // caixa inteiro
+    let reach = input.reach;
+    if (reach === undefined && yardIds !== undefined) {
+      const [links, registered] = await Promise.all([
+        accountRepository.linkedYardsByAccount(tenantId, accountsResult.items.map((account) => account.id)),
+        getMemoryYardRepositoryForTests().listYards({ tenantId, limit: FULL_SCAN_LIMIT, offset: 0 }),
+      ]);
+      const linked = [
+        ...Array.from(links).flatMap(([accountId, ids]) => ids.map((yardId) => ({ account_id: accountId, yard_id: yardId }))),
+        ...registered.items.flatMap((yard) => yard.financialAccountId ? [{ account_id: yard.financialAccountId, yard_id: yard.id }] : []),
+      ];
+      const stamped = entriesResult.items.map((entry) => ({ account_id: entry.accountId, yard_id: entry.yardId ?? null }));
+      reach = accountReachFromYards(linked, stamped, new Set(yardIds));
+    }
+    const consolidatedIds = reach?.consolidated ?? new Set(accountsResult.items.map((account) => account.id));
+    const visibleAccountItems = accountsResult.items.filter((account) => consolidatedIds.has(account.id)); // caixa inteiro
     const cashConsolidated = visibleAccountItems.length === accountsResult.items.length;
 
-    const inScope = (yardId: string | undefined): boolean => yardId === undefined || yardIds === undefined || yardIds.includes(yardId);
+    const inScope = (yardId: string | undefined): boolean => yardIds === undefined || (yardId !== undefined && yardIds.includes(yardId));
 
     // Saldo por conta ATIVA (abertura + Σin − Σout) — reusa sumByAccount do lançamento.
     const accounts: AccountBalanceRow[] = await Promise.all(
