@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import test from "node:test";
 
 import { elements, installMiniDom, text, type MiniDomElement } from "./helpers/mini-dom";
@@ -24,6 +25,8 @@ globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
   const method = init.method ?? "GET";
   const body = typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null;
   calls.push({ method, path, body });
+  const menu = fixtureMenuResponse(input, method);
+  if (menu) return menu;
   if (path === "/me/account") {
     if (accountStatus !== 200) return reply(accountStatus, { error: { code: "X", message: "x" } });
     return reply(200, {

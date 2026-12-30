@@ -101,3 +101,29 @@ test("T-AC-DESTINOS · menu, busca e rota direta usam a mesma autorização efet
   assert.equal(navigationScreenAllows(allowed, path), true);
   assert.equal(canOpenDestination(path, { can, session: { permissions, menu: allowed } }), true);
 });
+
+test("T-AC-G1 · menu vazio ou sem metadados fecha rota direta, barra lateral e busca", async () => {
+  const { navigationScreenAllows } = await import("../src/modules/navigation/navigation-screen.access");
+  const { buildSidebarNav } = await import("../src/layouts/appSidebarNav");
+  const { buildCommandDestinations, openableNav } = await import("../src/components/command-palette/logic");
+  const roles = ["Gestor Operacional"];
+  const permissions = ["dashboard:read", "work_orders:read"];
+  const can = (permission: string) => permissions.includes(permission);
+  const dashboard = { path: "/dashboard", status: "implemented" };
+  const empty = { items: [], governedPaths: [], enabledModules: [], allowedScreenIds: [], screenRoutes: [] };
+  const menus = [
+    empty,
+    { ...empty, governedPaths: [dashboard.path], allowedScreenIds: ["dashboard"],
+      screenRoutes: [{ id: "dashboard", paths: [dashboard.path] }] },
+    { ...empty, items: [dashboard] },
+  ];
+  for (const menu of menus) {
+    const session = { permissions, menu };
+    assert.deepEqual({
+      route: navigationScreenAllows(menu, dashboard.path),
+      sidebar: openableNav(buildSidebarNav(roles, new Set(), null, [], session), can, session),
+      search: buildCommandDestinations(roles, can, session),
+    }, { route: false, sidebar: [], search: [] });
+  }
+  assert.equal(navigationScreenAllows({ ...empty, items: [dashboard], governedPaths: [dashboard.path] }, dashboard.path), true);
+});

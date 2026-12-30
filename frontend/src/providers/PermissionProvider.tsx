@@ -30,7 +30,7 @@ export function PermissionProvider({ children }: { children: ReactNode }) {
 }
 
 type PermissionNavigation = Pick<NavigationMenuState, "allowedScreenPermissions" | "loading" | "error" | "refetch">
-  & Partial<Pick<NavigationMenuState, "items" | "governedPaths" | "enabledModules" | "allowedScreenIds" | "screenRoutes">>;
+  & Partial<Pick<NavigationMenuState, "items" | "governedPaths" | "enabledModules" | "allowedScreenIds" | "screenRoutes" | "hasMetadata">>;
 
 export function PermissionSnapshotProvider({ children, navigation }: { children: ReactNode; navigation: PermissionNavigation }) {
   const { session } = useAuth();

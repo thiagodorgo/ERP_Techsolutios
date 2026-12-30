@@ -47,6 +47,7 @@ export type NavigationMenuState = {
   loading: boolean;
   error: Error | null;
   isFallback: boolean;
+  hasMetadata: boolean;
   // Ω-ACESSO — conjunto governado pelo backend; vazio no fallback (nada é escondido por provisionamento).
   governedPaths: string[];
   enabledModules: string[];

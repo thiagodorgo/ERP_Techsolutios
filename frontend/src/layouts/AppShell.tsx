@@ -9,7 +9,7 @@ import { ACCOUNT_PATH, TextSizeFrame, useAccountShell } from "../modules/account
 import type { ReportNavigationOutletContext } from "../modules/navigation/report-navigation.access";
 import { useGroupPanelMenuScope } from "../modules/group-panel/useGroupPanelMenuScope";
 import { PermissionGuard } from "../guards/PermissionGuard";
-import { navigationScreenAllows } from "../modules/navigation/navigation-screen.access";
+import { hasOrganizationNavigation, navigationScreenAllows } from "../modules/navigation/navigation-screen.access";
 import { getUnreadNotificationCount } from "../modules/notifications/notification.service";
 import { listAllPendingApprovals } from "../modules/work-orders/approval.service";
 import { useAuth } from "../providers/AuthProvider";
@@ -55,8 +55,10 @@ export function AppShell() {
       enabledModules: menu.enabledModules ?? [],
       allowedScreenIds: menu.allowedScreenIds,
       screenRoutes: menu.screenRoutes,
+      hasMetadata: menu.hasMetadata,
     },
   }), [session?.user.backendRoles, permissions, menu]);
+  const noOrganizationNavigation = !menu.loading && !menu.error && !hasOrganizationNavigation(reportSession.menu);
   const nav = useMemo(() => {
     // A lista por papel só entra depois de ler o menu da sessão atual.
     if (menu.loading || menu.error) return [];
@@ -116,7 +118,7 @@ export function AppShell() {
           counts={counts}
           userName={nickname ?? session?.user?.name}
           photoUrl={photoUrl}
-          settingsHref={ACCOUNT_PATH}
+          settingsHref={noOrganizationNavigation ? undefined : ACCOUNT_PATH}
           roleLabel={roleSubtitleFor(session?.user?.roles ?? [])}
           collapsed={collapsed}
           onToggleCollapsed={() => setCollapsed((value) => !value)}
@@ -134,7 +136,7 @@ export function AppShell() {
         <div className="ps-conteudo">
           <div className="scrl ps-conteudo__rolagem">
             <ScreenRefusalBanner page={location.pathname} />
-            <PermissionGuard navigationAllowed={location.pathname === ACCOUNT_PATH
+            <PermissionGuard navigationAllowed={!noOrganizationNavigation && location.pathname === ACCOUNT_PATH
               ? undefined
               : navigationScreenAllows(reportSession.menu, location.pathname + location.search)}>
               <RecordBoundary><Outlet context={{ reportSession, navigationLoading: menu.loading, identity: `${activeContext?.tenantId}|${session?.user.id}` } satisfies ReportNavigationOutletContext} /></RecordBoundary>

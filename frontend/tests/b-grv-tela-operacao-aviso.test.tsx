@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import test from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
@@ -35,6 +36,8 @@ type Reply = { status: number; body: unknown };
 const refusal: Reply = { status: 403, body: { error: { code: "FORBIDDEN", reason: "screen_permission_required", message: "A classified screen permission is required for this operation." } } };
 let answer: (method: string, path: string) => Reply = () => ({ status: 200, body: { data: [], items: [], total: 0 } });
 globalThis.fetch = (async (input: unknown, init?: { method?: string }) => {
+  const menu = fixtureMenuResponse(input, init?.method);
+  if (menu) return menu;
   const { status, body } = answer(init?.method ?? "GET", String(input).replace(/^.*\/api\/v1/, ""));
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }) as typeof fetch;

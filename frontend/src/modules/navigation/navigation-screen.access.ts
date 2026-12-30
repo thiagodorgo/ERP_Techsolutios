@@ -2,11 +2,16 @@ import { matchPath } from "react-router-dom";
 
 import type { ReportNavigationMenu } from "./report-navigation.access";
 
+/** A lista efetiva precisa oferecer ao menos um destino da organização. */
+export function hasOrganizationNavigation(menu: ReportNavigationMenu): boolean {
+  const hasMetadata = menu.hasMetadata ?? (menu.governedPaths.length > 0 || !!menu.screenRoutes?.length);
+  return hasMetadata && menu.items.some(({ status }) => status !== "planned");
+}
+
 /** A rota ou aba mais específica decide. Rotas com parâmetros não substituem um caminho literal. */
-export function navigationScreenAllows(
-  menu: Pick<ReportNavigationMenu, "allowedScreenIds" | "screenRoutes">,
-  path: string,
-): boolean {
+export function navigationScreenAllows(menu: ReportNavigationMenu, path: string): boolean {
+  if (!hasOrganizationNavigation(menu)) return false;
+
   const [pathname = "/", search] = path.split("?", 2);
   const query = new URLSearchParams(search);
   let best = -1;

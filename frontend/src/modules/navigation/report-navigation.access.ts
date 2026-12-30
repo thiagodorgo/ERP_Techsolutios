@@ -41,6 +41,7 @@ export type ReportNavigationMenu = {
   readonly enabledModules: readonly string[];
   readonly allowedScreenIds?: readonly string[];
   readonly screenRoutes?: readonly NavigationScreenRoute[];
+  readonly hasMetadata?: boolean;
 };
 
 export function canAccessGovernedMenuPath(
