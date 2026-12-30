@@ -271,11 +271,8 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
             AND NOT (
               r.process_id = a.entity_id AND r.status IN ('IN_PROGRESS', 'AUTHORIZED')
               AND c.code = ${projection.requirementCode}
-              AND CASE WHEN ${projection.mode} = 'satisfies'
-                THEN c.note IS NULL AND c.satisfied AND c.checked_by IS NOT DISTINCT FROM a.uploaded_by
-                  AND date_trunc('milliseconds', c.checked_at) IS NOT DISTINCT FROM date_trunc('milliseconds', a.uploaded_at)
-                ELSE NOT c.satisfied AND c.owner_id_attachment_automatic IS TRUE
-              END
+              AND c.attachment_automatic IS TRUE
+              AND (${projection.mode} = 'satisfies' OR NOT c.satisfied)
             )
         ) AS retained
       `;

@@ -467,9 +467,8 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       data: {
         satisfied: input.satisfied,
         note: input.note ?? null,
-        ...(input.attachmentId === undefined ? {} : { attachment_id: input.attachmentId }),
-        ...(input.code === "OWNER_ID" && input.attachmentId !== undefined
-          ? { owner_id_attachment_automatic: false }
+        ...(input.attachmentId !== undefined
+          ? { attachment_id: input.attachmentId, attachment_automatic: false }
           : {}),
         checked_by: input.actorId ?? null,
         checked_at: input.satisfied ? input.occurredAt : null,
@@ -1650,6 +1649,7 @@ type CheckRecord = {
   readonly satisfied: boolean;
   readonly note: string | null;
   readonly attachment_id: string | null;
+  readonly attachment_automatic: boolean | null;
   readonly checked_by: string | null;
   readonly checked_at: Date | null;
   readonly created_at: Date;
@@ -1667,6 +1667,7 @@ function mapCheck(record: CheckRecord): ReleaseRequirementCheck {
     satisfied: record.satisfied,
     note: record.note ?? undefined,
     attachmentId: record.attachment_id ?? undefined,
+    attachmentAutomatic: record.attachment_automatic ?? undefined,
     checkedBy: record.checked_by ?? undefined,
     checkedAt: record.checked_at ?? undefined,
     createdAt: record.created_at,

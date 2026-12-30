@@ -43,44 +43,35 @@ export async function syncCustodyDocumentReleaseRequirements(
       select: { id: true, uploaded_by: true, uploaded_at: true },
     });
 
+    // Atualiza apenas projeções anteriores ou requisitos que ainda não têm anexo.
+    const where = {
+      tenant_id: input.tenantId,
+      release_id: releaseId,
+      code: rule.requirementCode,
+      OR: [{ attachment_id: null }, { attachment_automatic: true }],
+    };
+    const link = {
+      attachment_id: activeDocument?.id ?? null,
+      attachment_automatic: activeDocument ? true : null,
+    };
+
     if (rule.mode === "satisfies") {
       await client.releaseRequirementCheck.updateMany({
-        where: {
-          tenant_id: input.tenantId,
-          release_id: releaseId,
-          code: rule.requirementCode,
+        where,
+        data: {
+          ...link,
+          satisfied: activeDocument !== null,
+          checked_by: activeDocument?.uploaded_by ?? null,
+          checked_at: activeDocument?.uploaded_at ?? null,
         },
-        data: activeDocument
-          ? {
-              satisfied: true,
-              attachment_id: activeDocument.id,
-              checked_by: activeDocument.uploaded_by,
-              checked_at: activeDocument.uploaded_at,
-            }
-          : {
-              satisfied: false,
-              attachment_id: null,
-              checked_by: null,
-              checked_at: null,
-            },
       });
       continue;
     }
 
     // Procuração complementa a identificação de quem retira, mas nunca satisfaz OWNER_ID sozinha.
-    // Só substitui evidência que este sincronizador vinculou ou preenche um requisito sem documento.
     await client.releaseRequirementCheck.updateMany({
-      where: {
-        tenant_id: input.tenantId,
-        release_id: releaseId,
-        code: rule.requirementCode,
-        satisfied: false,
-        OR: [{ attachment_id: null }, { owner_id_attachment_automatic: true }],
-      },
-      data: {
-        attachment_id: activeDocument?.id ?? null,
-        owner_id_attachment_automatic: activeDocument ? true : null,
-      },
+      where: { ...where, satisfied: false },
+      data: link,
     });
   }
 }

@@ -26,8 +26,10 @@ type Harness = {
 
 function harness(): Harness {
   let releases!: InMemoryReleaseRepository;
-  const attachments = new InMemoryAttachmentRepository((mutation) =>
-    releases.syncCustodyDocumentRequirementForTests(mutation),
+  const attachments = new InMemoryAttachmentRepository(
+    (mutation) => releases.syncCustodyDocumentRequirementForTests(mutation),
+    undefined,
+    async () => releases,
   );
   releases = new InMemoryReleaseRepository(
     {
@@ -224,6 +226,36 @@ test("anexo posterior satisfaz e só o último documento correspondente removido
   const pending = (await h.view(tenantId, processId)).checks.find(({ code }) => code === "AUTHORITY_RELEASE");
   assert.equal(pending?.satisfied, false);
   assert.equal(pending?.attachmentId, undefined);
+  assert.equal(pending?.attachmentAutomatic, undefined);
+});
+
+test("T-ANX-MEM-ORIGEM a projeção não substitui um vínculo explícito do checklist", async () => {
+  const h = harness();
+  const tenantId = randomUUID();
+  const processId = randomUUID();
+  await h.start(tenantId, processId, requirements);
+  const { release } = await h.view(tenantId, processId);
+
+  const file = await h.add(tenantId, processId, "crlv");
+  const automatic = (await h.view(tenantId, processId)).checks.find(({ code }) => code === "OWNERSHIP_PROOF");
+  assert.equal(automatic?.attachmentAutomatic, true);
+  await h.releases.setRequirementCheck({
+    tenantId,
+    releaseId: release.id,
+    code: "OWNERSHIP_PROOF",
+    satisfied: true,
+    attachmentId: file.id,
+    occurredAt: new Date(),
+  });
+  const linked = (await h.view(tenantId, processId)).checks.find(({ code }) => code === "OWNERSHIP_PROOF");
+  assert.equal(linked?.attachmentAutomatic, false);
+  await h.add(tenantId, processId, "crlv");
+
+  const after = (await h.view(tenantId, processId)).checks.find(({ code }) => code === "OWNERSHIP_PROOF");
+  assert.equal(after?.attachmentId, file.id);
+  assert.deepEqual(after, linked);
+  await assert.rejects(h.attachments.requestPurge(tenantId, file.id), { statusCode: 409 });
+  assert.deepEqual(await h.attachments.findById(tenantId, file.id), file);
 });
 
 test("isolamento por organização: documento de outra organização nunca satisfaz o checklist", async () => {

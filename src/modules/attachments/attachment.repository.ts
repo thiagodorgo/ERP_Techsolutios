@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { Attachment, CreateAttachmentInput, CustodyDocumentType } from "./attachment.types.js";
 import type { InMemoryFiscalManualDocumentRepository } from "../fiscal/fiscal-manual-document.repository.js";
+import type { InMemoryReleaseRepository } from "../release/release.repository.js";
 import {
   AttachmentError,
   CUSTODY_DOCUMENT_ENTITY_TYPE,
@@ -137,6 +138,10 @@ export class InMemoryAttachmentRepository implements AttachmentRepository, Attac
     private readonly resolveManualDocuments = async (): Promise<InMemoryFiscalManualDocumentRepository> => {
       const { getMemoryFiscalManualDocumentRepository } = await import("../fiscal/fiscal-manual-document.service.js");
       return getMemoryFiscalManualDocumentRepository();
+    },
+    private readonly resolveReleases = async (): Promise<InMemoryReleaseRepository> => {
+      const { getMemoryReleaseRepositoryForTests } = await import("../release/release.service.js");
+      return getMemoryReleaseRepositoryForTests();
     },
   ) {}
 
@@ -277,12 +282,15 @@ export class InMemoryAttachmentRepository implements AttachmentRepository, Attac
     if (!current || current.tenantId !== tenantId || current.deletedAt || current.purgeRequestedAt ||
         current.entityType === FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE) return undefined;
     assertAttachmentNotRetained(current);
-    assertNoAttachmentReference(await this.findLiveReference(current));
+    assertNoAttachmentReference(await this.findLiveReference(current, this.onCustodyDocumentMutation !== undefined));
     if (this.attachments.get(attachmentId) !== current) return undefined;
     const marked = { ...current, purgeRequestedAt: new Date() };
     this.attachments.set(marked.id, marked);
     try {
       await this.syncCustodyDocumentMutation(marked);
+      if (marked.entityType === CUSTODY_DOCUMENT_ENTITY_TYPE) {
+        assertNoAttachmentReference(await this.findLiveReference(marked));
+      }
     } catch (error) {
       this.attachments.set(current.id, current);
       throw error;
@@ -334,7 +342,8 @@ export class InMemoryAttachmentRepository implements AttachmentRepository, Attac
     this.startedPurges.clear();
   }
 
-  private async findLiveReference({ id, tenantId, entityId, entityType }: Attachment): Promise<string | null> {
+  private async findLiveReference(attachment: Attachment, recalculate = false): Promise<string | null> {
+    const { id, tenantId, entityId, entityType, metadata } = attachment;
     const retained = "attachment_retained_by_reference";
     if (entityType === "impound_presentation" || entityType === "process_notification") {
       const { getMemoryNotificationRepositoryForTests } = await import("../impound/impound.notifications.service.js");
@@ -362,8 +371,13 @@ export class InMemoryAttachmentRepository implements AttachmentRepository, Attac
       return record?.attachmentId === id ? retained : null;
     }
     if (entityType === CUSTODY_DOCUMENT_ENTITY_TYPE) {
-      const { getMemoryReleaseRepositoryForTests } = await import("../release/release.service.js");
-      if (getMemoryReleaseRepositoryForTests().documentsInUse(tenantId).has(id)) return "attachment_supports_release";
+      const releases = await this.resolveReleases();
+      if (releases.documentsInUse(tenantId).has(id)) return "attachment_supports_release";
+      const { documentType } = metadata;
+      const recalculateType = recalculate && typeof documentType === "string" && isCustodyDocumentType(documentType)
+        ? documentType
+        : undefined;
+      if (releases.hasRetainedRequirementAttachment(attachment, recalculateType)) return retained;
       const { getMemoryImpoundRepositoryForTests } = await import("../impound/impound.service.js");
       if (getMemoryImpoundRepositoryForTests().exitDocumentsInUse(tenantId).has(id)) return "attachment_supports_release";
     }

@@ -23,6 +23,7 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
   let role: EphemeralRole | undefined;
   let server: Server | undefined;
   let testTenant: { id: string; roleId: string } | undefined;
+  let otherTenant: { id: string; roleId?: string } | undefined;
   let installedTrigger = false;
   const attachments = new Map<string, Buffer>();
 
@@ -33,6 +34,8 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
     const [
       { AttachmentService },
       { PrismaAttachmentRepository, RlsPrismaAttachmentRepository },
+      { RlsPrismaReleaseRepository },
+      { syncCustodyDocumentReleaseRequirements },
       { createDefaultAttachmentEntityResolver },
       { createAttachmentsRouter },
       { attachAuthenticatedActor, signAccessToken },
@@ -45,6 +48,8 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
     ] = await Promise.all([
       import("../src/modules/attachments/attachment.service.js"),
       import("../src/modules/attachments/attachment-prisma.repository.js"),
+      import("../src/modules/release/release-prisma.repository.js"),
+      import("../src/modules/release/release-document-requirements.prisma.js"),
       import("../src/modules/attachments/attachment-entity-resolver.js"),
       import("../src/modules/attachments/attachment.routes.js"),
       import("../src/modules/auth/index.js"),
@@ -92,9 +97,9 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
     installFinalErrorHandler(app, { error() {} });
     server = app.listen(0, "127.0.0.1");
     const base = await getBaseUrl(server);
-    function call(method: string, path: string) {
+    function call(method: string, path: string, accessToken = token) {
       return fetch(`${base}/api/v1/attachments${path}`, {
-        method, headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000),
+        method, headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(15_000),
       });
     }
 
@@ -141,6 +146,23 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
           regime_release_requirements: [],
         },
       });
+
+    async function seedCustodyRelease() {
+      const branch = await admin.branch.create({ data: { tenant_id: tenant.id, name: "Filial", code: randomUUID() } });
+      const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branch.id, name: "Pátio", address: "Rua" } });
+      const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Convênio", scope: "PUBLIC_AGREEMENT" } });
+      const process = await seedCustodyProcess(profile, yard.id, new Date());
+      const release = await admin.impoundRelease.create({ data: { tenant_id: tenant.id, process_id: process.id } });
+      return { process, release };
+    }
+
+    async function assertCustodyFileIntact(file: Awaited<ReturnType<typeof seedAttachment>>) {
+      assert.deepEqual(await row(file.id), file);
+      assert.deepEqual(attachments.get(file.storage_key!), PNG_BYTES);
+      const download = await call("GET", `/${file.id}/download`);
+      assert.equal(download.status, 200);
+      assert.deepEqual(Buffer.from(await download.arrayBuffer()), PNG_BYTES);
+    }
 
     await t.test("T-ANX-DB-02 falha do armazenamento depois do DELETE deixa pendência com 204 e o varredor apaga e finaliza", async () => {
       const file = await seedAttachment("maintenance_order");
@@ -212,11 +234,7 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
     });
 
     await t.test("T-ANX-DB-04 custódia: documento marcado deixa de cumprir a exigência na mesma transação", async () => {
-      const branch = await admin.branch.create({ data: { tenant_id: tenant.id, name: "Filial", code: suffix } });
-      const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branch.id, name: "Pátio", address: "Rua" } });
-      const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Convênio", scope: "PUBLIC_AGREEMENT" } });
-      const process = await seedCustodyProcess(profile, yard.id, new Date());
-      const release = await admin.impoundRelease.create({ data: { tenant_id: tenant.id, process_id: process.id } });
+      const { process, release } = await seedCustodyRelease();
       const file = await seedAttachment("custody_document", process.id, {
         documentType: "crlv", expurgo_fixture: "falha_commit",
       });
@@ -227,7 +245,6 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       const requirement = await admin.releaseRequirementCheck.create({
         data: { tenant_id: tenant.id, release_id: release.id, code: "OWNERSHIP_PROOF", label: "Propriedade" },
       });
-      const { syncCustodyDocumentReleaseRequirements } = await import("../src/modules/release/release-document-requirements.prisma.js");
       await withTenantRls(runtime, tenant.id, (tx) => syncCustodyDocumentReleaseRequirements(tx, {
         tenantId: tenant.id, processId: process.id, documentTypes: ["crlv"],
       }));
@@ -244,7 +261,6 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       assert.equal((await call("DELETE", `/${file.id}`)).status, 400);
       assert.equal((await row(file.id)).purge_requested_at, null);
       assert.deepEqual(await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: check.id } }), check);
-      const { RlsPrismaReleaseRepository } = await import("../src/modules/release/release-prisma.repository.js");
       const releases = new RlsPrismaReleaseRepository(runtime);
       const approval = { tenantId: tenant.id, processId: process.id, userId: user.id, documentType: "crlv" } as const;
       assert.deepEqual((await releases.readApproval(approval)).documents.map((document) => document.id), [file.id]);
@@ -252,12 +268,14 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       assert.deepEqual(usable.map((document) => document.id), [file.id]);
       await admin.attachment.update({ where: { id: file.id }, data: { metadata: { documentType: "crlv" } } });
       assert.equal((await call("DELETE", `/${file.id}`)).status, 204);
+      assert.equal(check.attachment_automatic, true);
       const marked = await row(file.id);
       assert.ok(marked.purge_requested_at);
       assert.equal(marked.deleted_at, null);
       const after = await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: check.id } });
       assert.equal(after.satisfied, false);
       assert.equal(after.attachment_id, null);
+      assert.equal(after.attachment_automatic, null);
       assert.equal(after.checked_by, null);
       assert.equal(after.checked_at, null);
       assert.deepEqual(await repository.listStoredCustodyDocuments(tenant.id, process.id, ["crlv"]), []);
@@ -266,17 +284,112 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       await sweepPendingAttachmentPurges(tenant.id, repository);
     });
 
+    await t.test("T-ANX-DB-04-LEGADO CRLV com nota, autor e horário iguais aos da projeção retorna 409", async () => {
+      const { process, release } = await seedCustodyRelease();
+      const seeded = await seedAttachment("custody_document", process.id, { documentType: "crlv" });
+      const file = await admin.attachment.update({
+        where: { id: seeded.id }, data: { uploaded_at: new Date("2026-12-30T08:00:00.123Z") },
+      });
+      const check = await admin.releaseRequirementCheck.create({
+        data: {
+          tenant_id: tenant.id, release_id: release.id, code: "OWNERSHIP_PROOF", label: "Propriedade",
+          attachment_id: file.id, note: null, satisfied: true, checked_at: file.uploaded_at, checked_by: user.id,
+        },
+      });
+      assert.equal((await call("DELETE", `/${file.id}`)).status, 409);
+      const replacement = await seedAttachment("custody_document", process.id, { documentType: "crlv" });
+      await admin.attachment.update({
+        where: { id: replacement.id }, data: { created_at: new Date(file.created_at.getTime() + 1000) },
+      });
+      await withTenantRls(runtime, tenant.id, (tx) => syncCustodyDocumentReleaseRequirements(tx, {
+        tenantId: tenant.id, processId: process.id, documentTypes: ["crlv"],
+      }));
+      assert.deepEqual(await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: check.id } }), check);
+      assert.equal(check.attachment_automatic, null);
+      await assertCustodyFileIntact(file);
+    });
+
+    await t.test("T-ANX-DB-04-MANUAL cada tipo de documento vinculado explicitamente retorna 409", async (matrix) => {
+      const { process, release } = await seedCustodyRelease();
+      const releases = new RlsPrismaReleaseRepository(runtime);
+      const cases = [
+        { documentType: "crlv", code: "OWNERSHIP_PROOF", satisfied: true },
+        { documentType: "oficio", code: "AUTHORITY_RELEASE", satisfied: true },
+        { documentType: "mandado", code: "JUDICIAL_RELEASE", satisfied: true },
+        { documentType: "procuracao", code: "OWNER_ID", satisfied: false },
+        { documentType: "trv", code: "OWNER_ID", satisfied: false },
+      ] as const;
+      for (const { documentType, code, satisfied } of cases) {
+        await matrix.test(documentType, async () => {
+          const fixture = { tenant_id: tenant.id, release_id: release.id, code };
+          const check = await admin.releaseRequirementCheck.upsert({
+            where: { tenant_id_release_id_code: fixture },
+            create: { ...fixture, label: code },
+            update: {},
+          });
+          const file = await seedAttachment("custody_document", process.id, { documentType });
+          await releases.setRequirementCheck({
+            tenantId: tenant.id, releaseId: release.id, code, satisfied,
+            attachmentId: file.id, actorId: user.id, occurredAt: file.uploaded_at,
+          });
+          const linked = await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: check.id } });
+          assert.equal((await call("DELETE", `/${file.id}`)).status, 409);
+          assert.equal(linked.attachment_automatic, false);
+          const newer = await seedAttachment("custody_document", process.id, { documentType });
+          await admin.attachment.update({
+            where: { id: newer.id }, data: { created_at: new Date(file.created_at.getTime() + 1000) },
+          });
+          await withTenantRls(runtime, tenant.id, (tx) => syncCustodyDocumentReleaseRequirements(tx, {
+            tenantId: tenant.id, processId: process.id, documentTypes: [documentType],
+          }));
+          assert.deepEqual(await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: check.id } }), linked);
+          await assertCustodyFileIntact(file);
+        });
+      }
+    });
+
+    await t.test("T-ANX-DB-04-OUTRA-ORG DELETE fora da organização retorna 404 sem alterar o CRLV", async () => {
+      const other = await admin.tenant.create({ data: { name: "Outra organização", slug: `anexo-outro-${suffix}`, modules: ["patios"] } });
+      otherTenant = { id: other.id };
+      const staff = await admin.role.create({ data: { tenant_id: other.id, key: "tenant_admin", name: "Admin", scope: "tenant" } });
+      otherTenant.roleId = staff.id;
+      const actor = await admin.user.create({ data: { tenant_id: other.id, name: "Outro ator", email: `outro-${suffix}@example.invalid` } });
+      await admin.userRoleAssignment.create({ data: { tenant_id: other.id, user_id: actor.id, role_id: staff.id } });
+      const otherToken = await signAccessToken({ user_id: actor.id, tenant_id: other.id, email: actor.email, roles: ["tenant_admin"] });
+      const { process, release } = await seedCustodyRelease();
+      const file = await seedAttachment("custody_document", process.id, { documentType: "crlv" });
+      const check = await admin.releaseRequirementCheck.create({
+        data: { tenant_id: tenant.id, release_id: release.id, code: "OWNERSHIP_PROOF", label: "Propriedade", attachment_id: file.id },
+      });
+      assert.equal((await call("DELETE", `/${file.id}`, otherToken)).status, 404);
+      assert.deepEqual(await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: check.id } }), check);
+      await assertCustodyFileIntact(file);
+    });
+
+    await t.test("T-ANX-DB-04-CHECK aceita legado e exige anexo para a origem automática", async () => {
+      const { release } = await seedCustodyRelease();
+      const check = await admin.releaseRequirementCheck.create({
+        data: { tenant_id: tenant.id, release_id: release.id, code: "OWNERSHIP_PROOF", label: "Propriedade" },
+      });
+      assert.equal(check.attachment_automatic, null);
+      await assert.rejects(admin.$executeRaw`
+        UPDATE release_requirement_checks SET attachment_automatic = true WHERE id = ${check.id}::uuid
+      `, /release_requirement_checks_automatic_attachment_check/);
+      const [constraint] = await admin.$queryRaw<Array<{ definition: string }>>`
+        SELECT pg_get_constraintdef(oid) AS definition
+        FROM pg_constraint
+        WHERE conrelid = 'release_requirement_checks'::regclass
+          AND conname = 'release_requirement_checks_automatic_attachment_check'
+      `;
+      assert.equal(constraint?.definition, "CHECK (((attachment_automatic IS NOT TRUE) OR (attachment_id IS NOT NULL)))");
+      assert.deepEqual(await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: check.id } }), check);
+    });
+
     await t.test("T-ANX-DB-04-ORIGEM custódia: procuração automática é recalculada e a manual mantém 409", async () => {
-      const branch = await admin.branch.create({ data: { tenant_id: tenant.id, name: "Filial", code: randomUUID() } });
-      const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branch.id, name: "Pátio", address: "Rua" } });
-      const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Convênio", scope: "PUBLIC_AGREEMENT" } });
-      const process = await seedCustodyProcess(profile, yard.id, new Date());
-      const release = await admin.impoundRelease.create({ data: { tenant_id: tenant.id, process_id: process.id } });
+      const { process, release } = await seedCustodyRelease();
       const requirement = await admin.releaseRequirementCheck.create({
         data: { tenant_id: tenant.id, release_id: release.id, code: "OWNER_ID", label: "Identificação" },
       });
-      const { RlsPrismaReleaseRepository } = await import("../src/modules/release/release-prisma.repository.js");
-      const { syncCustodyDocumentReleaseRequirements } = await import("../src/modules/release/release-document-requirements.prisma.js");
       const releases = new RlsPrismaReleaseRepository(runtime);
       const mark = {
         tenantId: tenant.id, releaseId: release.id, code: "OWNER_ID" as const, actorId: user.id,
@@ -292,13 +405,13 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       assert.equal(projected.attachment_id, file.id);
       assert.equal(projected.checked_by, user.id);
       assert.equal(projected.checked_at, null);
-      assert.equal(projected.owner_id_attachment_automatic, true);
+      assert.equal(projected.attachment_automatic, true);
 
       assert.equal((await call("DELETE", `/${file.id}`)).status, 204);
       const recalculated = await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: requirement.id } });
       assert.equal(recalculated.checked_by, user.id);
       assert.equal(recalculated.attachment_id, null);
-      assert.equal(recalculated.owner_id_attachment_automatic, null);
+      assert.equal(recalculated.attachment_automatic, null);
       assert.ok((await row(file.id)).purge_requested_at);
 
       const manualFile = await seedAttachment("custody_document", process.id, { documentType: "procuracao" });
@@ -307,7 +420,7 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       const linkFields = ({ attachment_id, checked_by, checked_at, satisfied, note }: typeof linked) =>
         ({ attachment_id, checked_by, checked_at, satisfied, note });
       assert.deepEqual(linkFields(linked), { ...linkFields(projected), attachment_id: manualFile.id });
-      assert.equal(linked.owner_id_attachment_automatic, false);
+      assert.equal(linked.attachment_automatic, false);
       const newer = await seedAttachment("custody_document", process.id, { documentType: "procuracao" });
       await admin.attachment.update({
         where: { id: newer.id }, data: { created_at: new Date(manualFile.created_at.getTime() + 1000) },
@@ -325,7 +438,7 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
 
       // Sem procedência persistida, os campos antigos não permitem liberar a evidência.
       await admin.releaseRequirementCheck.update({
-        where: { id: requirement.id }, data: { owner_id_attachment_automatic: null },
+        where: { id: requirement.id }, data: { attachment_automatic: null },
       });
       assert.equal((await call("DELETE", `/${manualFile.id}`)).status, 409);
       assert.equal((await row(manualFile.id)).purge_requested_at, null);
@@ -634,11 +747,12 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       await admin.$executeRaw`DROP TRIGGER IF EXISTS eanexob_test_refuse_purge_commit ON attachments`;
       await admin.$executeRaw`DROP FUNCTION eanexob_test_refuse_purge_commit()`;
     }
-    if (testTenant) {
-      const { id, roleId } = testTenant;
+    for (const fixture of [testTenant, otherTenant]) {
+      if (!fixture) continue;
+      const { id, roleId } = fixture;
       await admin.$transaction(async (tx) => {
         await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
-        await sweepTenant(tx, id, [roleId]);
+        await sweepTenant(tx, id, roleId ? [roleId] : []);
       }, { timeout: 60_000 });
     }
     delete (globalThis as { prisma?: unknown }).prisma;
