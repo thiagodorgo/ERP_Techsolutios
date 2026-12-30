@@ -654,6 +654,10 @@ async function buildBatchEvidence(
   if (!record || record.payload_schema_version !== "conferencia_evidencia@1") return empty;
   const projected = projectReviewEvidence(record.integrity_sha256, record.payload);
   if (!projected) return empty;
+  const payload = record.payload as Record<string, unknown>;
+  if (projected.signals.length === 0 && payload.batchNothingBilled !== true) {
+    return { ...empty, hash: record.integrity_sha256 };
+  }
   const hasReceiptSignals = projected.signals.includes("paid_date") && projected.signals.includes("title_settled");
   const billedThrough = hasReceiptSignals ? verifiedBatchThrough(record.payload, context, now) : null;
   return {

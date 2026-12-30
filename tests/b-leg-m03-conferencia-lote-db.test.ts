@@ -111,7 +111,7 @@ if (!url) {
   const chargesOf = (processId: string) => admin.processCharge.findMany({ where: { process_id: processId }, orderBy: { created_at: "asc" } });
 
   test("lote db: reconfere o hash item a item; um recusado nao derruba os outros", async () => {
-    const clean = { signals: [], frozenUnpaid: false, openCharge: false, items: [] };
+    const clean = { signals: [], frozenUnpaid: false, openCharge: false, batchNothingBilled: true, items: [] };
     const good = await seedWithEvidence(clean);
     const stale = await seedWithEvidence(clean);
     const result = await service.batch(own.actor, {
@@ -139,9 +139,21 @@ if (!url) {
     assert.equal((await chargesOf(processId)).length, 0, "não gravou cobrança");
   });
 
+  test("CA-13 db: resumo anterior sem prova de ausência de cobrança vai para conferência individual", async () => {
+    const processId = await seedWithEvidence({ signals: [], items: [], openCharge: false, frozenUnpaid: false });
+    const result = await service.batch(own.actor, {
+      items: [{ process_id: processId, evidence_hash: HASH }],
+      acknowledged_count: 1,
+    });
+    assert.equal(result.results[0]!.accepted, false);
+    assert.equal(result.results[0]!.reason, "legacy_billed_period_load_incomplete");
+    assert.equal((await checks(processId)).length, 0);
+    assert.equal((await chargesOf(processId)).length, 0);
+  });
+
   test("lote db: nada cobrado com reboque em aberto lanca a cobranca (nenhum dia perdido)", async () => {
     const processId = await seedWithEvidence({
-      signals: [], frozenUnpaid: false, openCharge: false,
+      signals: [], frozenUnpaid: false, openCharge: false, batchNothingBilled: true,
       items: [
         { kind: "REMOVAL", description: "Acionamento de guincho", quantity: "1", unitAmount: "164.00", amount: "164.00" },
         { kind: "ADDITIONAL", description: "Taxa isenta", quantity: "1", unitAmount: "0.00", amount: "0.00" },
@@ -200,7 +212,7 @@ if (!url) {
 
   test("lote db: sem charging:create o item que lancaria cobranca digitada NAO grava nada", async () => {
     const processId = await seedWithEvidence({
-      signals: [], frozenUnpaid: false, openCharge: false,
+      signals: [], frozenUnpaid: false, openCharge: false, batchNothingBilled: true,
       items: [{ kind: "REMOVAL", description: "Reboque", quantity: "1", unitAmount: "164.00", amount: "164.00" }],
     });
     // Mesma pessoa e mesmo recorte (organização inteira), mas sem a permissão de lançar cobrança nova.
@@ -214,7 +226,7 @@ if (!url) {
 
   test("CA-13 db: lote encaminha tipo sem prova à conferência individual sem gravar", async () => {
     const processId = await seedWithEvidence({
-      signals: [], frozenUnpaid: false, openCharge: false,
+      signals: [], frozenUnpaid: false, openCharge: false, batchNothingBilled: true,
       items: [{ kind: null, description: "Reboque", quantity: "1", unitAmount: "164.00", amount: "164.00" }],
     });
     const result = await service.batch(own.actor, {
@@ -228,8 +240,8 @@ if (!url) {
   });
 
   test("lote db: número do lote fica na auditoria de cada item", async () => {
-    const first = await seedWithEvidence({ signals: [], frozenUnpaid: false, openCharge: false, items: [] });
-    const second = await seedWithEvidence({ signals: [], frozenUnpaid: false, openCharge: false, items: [] });
+    const first = await seedWithEvidence({ signals: [], frozenUnpaid: false, openCharge: false, batchNothingBilled: true, items: [] });
+    const second = await seedWithEvidence({ signals: [], frozenUnpaid: false, openCharge: false, batchNothingBilled: true, items: [] });
     const result = await service.batch(own.actor, {
       items: [{ process_id: first, evidence_hash: HASH }, { process_id: second, evidence_hash: HASH }], acknowledged_count: 2,
     });
@@ -246,7 +258,7 @@ if (!url) {
   });
 
   test("lote db: idempotente — reprocessar o mesmo processo nao duplica", async () => {
-    const processId = await seedWithEvidence({ signals: [], frozenUnpaid: false, openCharge: false, items: [] });
+    const processId = await seedWithEvidence({ signals: [], frozenUnpaid: false, openCharge: false, batchNothingBilled: true, items: [] });
     const body = { items: [{ process_id: processId, evidence_hash: HASH }], acknowledged_count: 1 };
     const first = await service.batch(own.actor, body);
     assert.equal(first.results[0]!.accepted, true);

@@ -2436,8 +2436,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             update: {},
           });
           if (saved.source_system === input.sourceSystem && saved.integrity_sha256 === integrity) return;
-          const { batchReceipt, ...priorPayload } = payload;
-          if (batchReceipt && saved.source_system === input.sourceSystem) {
+          const { batchReceipt, batchNothingBilled, ...priorPayload } = payload;
+          if ((batchReceipt || batchNothingBilled) && saved.source_system === input.sourceSystem) {
             const priorHash = createHash("sha256").update(JSON.stringify(priorPayload), "utf8").digest("hex");
             if (saved.integrity_sha256 === priorHash) {
               // Uma recarga pode acrescentar a prova de quitação a um resumo que já tinha os mesmos fatos.

@@ -66,6 +66,27 @@ test("CA-13: carga preserva a quitação conciliada sem confundir pagamento com 
   ]) assert.equal(Reflect.get(read([daily], [row])!, "batchReceipt"), undefined);
 });
 
+test("CA-13: nada cobrado exige prova de que os itens não foram fechados no sistema antigo", () => {
+  const base = fixture();
+  const openItem = {
+    vei_id_veic: "1", vei_empresa: "1", vei_apagado: "N", vei_selecionado: "S", vei_travado: "N",
+    vei_tipo_cobranca: "Por Valor", vei_descricao: "Taxa", vei_valunit: "23.00",
+    vei_quant_cobrada: null, vei_valtotal: null, vei_final: null,
+  };
+  function prove(item: Record<string, unknown>) {
+    const sources = base.sources.map((source) => source.source === "veiculos_itens"
+      ? { ...source, rows: [item], completeness: { ...source.completeness!, declaredRows: 1 } } : source);
+    return Reflect.get(buildConferenceEvidence({ ...base, sources })[0]!, "batchNothingBilled");
+  }
+  assert.equal(prove(openItem), true);
+  for (const item of [
+    { ...openItem, vei_quant_cobrada: "1" },
+    { ...openItem, vei_valtotal: "23.00" },
+    { ...openItem, vei_final: "2026-06-15" },
+    { ...openItem, vei_quant_cobrada: undefined },
+  ]) assert.equal(prove(item), undefined);
+});
+
 test("evidencia: Por Valor usa valor digitado e conserva sinais", () => {
   const base = fixture();
   const rows = {

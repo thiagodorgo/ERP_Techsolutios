@@ -45,6 +45,7 @@ type BatchReceipt = {
 
 export type ConferenceEvidence = {
   readonly batchReceipt?: BatchReceipt;
+  readonly batchNothingBilled?: true;
   readonly sourceKey: string;
   readonly signals: readonly ("paid_date" | "title_settled" | "gateway_paid" | "invoice")[];
   readonly frozenUnpaid: boolean;
@@ -255,6 +256,15 @@ function isSettledItemMode(mode: string | null): boolean {
   return mode === "Diária" || mode === "Unitária" || mode === "Por KM Rodado" || mode === "Por Hora" || mode === "Por Valor";
 }
 
+function notCharged(value: unknown): boolean {
+  return value === null || value === 0 || typeof value === "string" && /^(?:0{1,12}(?:[.,]0{1,2})?)?$/.test(value.trim());
+}
+
+function hasNoBilledItems(items: readonly Row[]): boolean {
+  return items.every((item) => item.vei_travado === "N" && isUnsetDate(item.vei_final) &&
+    notCharged(item.vei_quant_cobrada) && notCharged(item.vei_valtotal)); // EXACT_NO_BILLING_MARKS
+}
+
 export function buildConferenceEvidence(input: ConferenceEvidenceSources): ConferenceEvidence[] {
   if (conferenceEvidenceError(input)) return []; // EVIDENCE_COMPLETE
   const byName = new Map(input.sources.map((source) => [source.source, source.rows]));
@@ -298,7 +308,10 @@ export function buildConferenceEvidence(input: ConferenceEvidenceSources): Confe
     if (ownInvoices.some((row) => row.df_status === "Confirmada")) signals.push("invoice");
     const openCharge = ambiguousItems || ambiguousTitles || ownTitles.some((row) => row.ct_quitado !== "S") || ownPayments.some((row) => row.cc_pago !== "S" && (row.cc_status_nome === "Pendente" || row.cc_status_nome === "Pagamento Pendente"));
     const batchReceipt = openCharge ? undefined : proveBatchReceipt(vehicle, ownItems, ownTitles);
-    result.push({ sourceKey, signals, openCharge, ...(batchReceipt ? { batchReceipt } : {}), frozenUnpaid: ownItems.some((row) => row.vei_travado === "S") && signals.length === 0,
+    const batchNothingBilled = signals.length === 0 && !openCharge && ownTitles.length === 0 &&
+      ownInvoices.length === 0 && hasNoBilledItems(ownItems);
+    result.push({ sourceKey, signals, openCharge, ...(batchReceipt ? { batchReceipt } : {}),
+      ...(batchNothingBilled ? { batchNothingBilled: true as const } : {}), frozenUnpaid: ownItems.some((row) => row.vei_travado === "S") && signals.length === 0,
       // Sem a tabela de preços e a franquia comprovadas, nunca inventar valor nem transformar ausência em zero.
       items: ownItems.map((row) => valueBasedItem(row, prices, catalog)) });
   }
