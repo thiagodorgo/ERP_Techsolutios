@@ -255,6 +255,7 @@ export const tenantNavigation: NavigationItem[] = [
     scope: "registry",
     mode: "operation",
     requiredPermissions: ["authority_credentials:manage"],
+    requiredAllPermissions: ["screen:registry.authorityCredentials"],
     icon: "KeyRound",
     status: "implemented",
   },

@@ -674,6 +674,12 @@ export function computeHiddenNavPaths(
   if (permissions && !canAccessPayouts(permissions)) {
     hidden.add(REPASSE.path);
   }
+  if (permissions && !(permissions.includes("authority_credentials:manage") && permissions.includes("screen:registry.authorityCredentials"))) {
+    hidden.add(CREDENCIAIS_AUTORIDADE.path);
+  }
+  if (permissions && !(permissions.includes("provider_vehicles:read") && permissions.includes("screen:registry.providerVehicles"))) {
+    hidden.add(REBOQUES.path);
+  }
   if (permissions && !canAccessAuthorityUnits(permissions)) {
     hidden.add(ORGAOS_UNIDADES.path);
   }

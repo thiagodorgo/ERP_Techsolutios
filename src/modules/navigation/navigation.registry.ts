@@ -1198,6 +1198,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 509,
     status: "implemented",
     requiredPermissions: ["authority_credentials:manage"],
+    requiredScreenPermissions: ["screen:registry.authorityCredentials"],
     requiredModules: ["patios"],
     tenantOnly: true,
     relatedEndpoints: [
