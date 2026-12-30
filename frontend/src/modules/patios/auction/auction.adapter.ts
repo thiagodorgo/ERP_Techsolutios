@@ -753,6 +753,8 @@ export function adaptAuctionLotRow(input: unknown): AuctionLotRow | null {
     restrictionAlerts,
     withdrawnAt: readString(item, ["withdrawn_at", "withdrawnAt"]) ?? null,
     withdrawReason: readString(item, ["withdraw_reason", "withdrawReason"]) ?? null,
+    closeReason: readString(item, ["close_reason", "closeReason"]) ?? null,
+    closedAt: readString(item, ["closed_at", "closedAt"]) ?? null,
   };
 }
 

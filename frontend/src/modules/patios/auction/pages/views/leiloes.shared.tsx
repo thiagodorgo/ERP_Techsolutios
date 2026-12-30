@@ -1,6 +1,6 @@
 import { AlertTriangle, Car, ChevronRight, Clock, FileText, Gavel, History, Info, Lock, PencilLine, Plus, Warehouse, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -330,7 +330,7 @@ export function EventDetail({ model, item }: { readonly model: LeiloesViewModel;
   const alerts = eventAlerts(item, model.today, lotAlreadySent(model, item));
   // Os retirados não entram no lote; antes do detalhe chegar vale a contagem da lista.
   // Com o lote lido só em parte, contar as linhas daria menos: vale a contagem da lista.
-  const vehicleCount = detail && !detail.loading && detail.lots.length > 0 && detail.lots.length >= detail.lotsTotal ? detail.lots.filter((lot) => !lot.withdrawnAt).length : item.lotCount;
+  const vehicleCount = detail && !detail.loading && detail.lots.length > 0 && detail.lots.length >= detail.lotsTotal ? detail.lots.filter(isActiveEventLot).length : item.lotCount;
   return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid">
@@ -392,6 +392,30 @@ function EventHistory({ detail }: { readonly detail: LeiloesViewModel["detail"] 
 
 type EventLotTableProps = { readonly detail: LeiloesViewModel["detail"]; readonly lotCount: number | null; readonly onMore: () => void };
 
+function isActiveEventLot(lot: AuctionLotRow): boolean {
+  return lot.status === "PLANNED" && !lot.withdrawnAt;
+}
+
+function eventLotWithdrawalLabel(lot: AuctionLotRow): string | undefined {
+  if (!lot.withdrawnAt) return undefined;
+  const reason = lot.withdrawReason === "owner_settled_before_auction" ? ": débitos quitados" : "";
+  return `Retirado do leilão${reason} em ${formatDateBr(lot.withdrawnAt)}`;
+}
+
+const eventLotColumns: readonly DenseColumn<AuctionLotRow>[] = [
+  { key: "placa", header: "Placa", width: 90, render: (lot) => lot.plate ?? "—" },
+  { key: "veiculo", header: "Veículo", render: (lot) => lot.vehicleLabel ?? "—" },
+  { key: "classe", header: "Classe", render: (lot) => lot.classificationLabel ?? "—" },
+  { key: "situacao", header: "Situação", render: (lot) => {
+    if (lot.processRestricted) return <span><Lock size={12} aria-hidden="true" /> Veículo de outro pátio</span>;
+    if (lot.closeReason === "DESERTED") return <Chip tone="warning">Sem lance</Chip>;
+    const withdrawal = eventLotWithdrawalLabel(lot);
+    if (withdrawal) return <span>{withdrawal}</span>;
+    if (!isActiveEventLot(lot)) return <Chip tone="default">Cancelado</Chip>;
+    return <Chip tone={lot.restrictionAlerts.length > 0 ? "warning" : "info"}>{lot.restrictionAlerts.length > 0 ? "Com alerta" : "No lote"}</Chip>;
+  } },
+];
+
 function EventLotTable({ eventId, access, detail, lotCount, onMore }: EventLotTableProps & { readonly eventId: string; readonly access?: EventLotAccess }) {
   const [openLotId, setOpenLotId] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -412,7 +436,8 @@ function EventLotTable({ eventId, access, detail, lotCount, onMore }: EventLotTa
       </div>
     );
   }
-  const activeCount = detail.lots.filter((lot) => !lot.withdrawnAt).length;
+  const activeCount = detail.lots.filter(isActiveEventLot).length;
+  const desertedCount = detail.lots.filter((lot) => lot.closeReason === "DESERTED").length;
   const withdrawnCount = detail.lots.filter((lot) => Boolean(lot.withdrawnAt)).length;
   const partial = detail.lots.length < detail.lotsTotal;
   return (
@@ -422,42 +447,43 @@ function EventLotTable({ eventId, access, detail, lotCount, onMore }: EventLotTa
         {partial ? (
           <span>{lotCount === null ? "" : `${lotCount} no lote · `}{detail.lots.length} de {detail.lotsTotal} na lista</span>
         ) : (
-          <span>{activeCount} no lote{withdrawnCount > 0 ? ` · ${withdrawnCount} retirado${withdrawnCount === 1 ? "" : "s"}` : ""}</span>
+          <span>{activeCount} no lote{desertedCount > 0 ? ` · ${desertedCount} sem lance` : ""}{withdrawnCount > 0 ? ` · ${withdrawnCount} retirado${withdrawnCount === 1 ? "" : "s"}` : ""}</span>
         )}
       </div>
       {done ? <div role="status"><Alert title="Feito">{done}</Alert></div> : null}
-      {canAct ? <p className="rnota">Clique num veículo para registrar o resultado ou retirar do leilão.</p> : null}
-      <table className="leiloes-lote__table">
-        <thead>
-          <tr>
-            <th>PLACA</th>
-            <th>VEÍCULO</th>
-            <th>TIPO</th>
-            <th>ENTRADA</th>
-            <th>CLASSE NO LOTE</th>
-            <th>ALERTA</th>
-          </tr>
-        </thead>
-        <tbody>
-          {detail.lots.map((lot) => {
-            const openable = canAct && !lot.withdrawnAt && !lot.processRestricted;
-            const open = openable && openLotId === lot.id;
-            const toggle = () => { setDone(null); setOpenLotId(open ? null : lot.id); };
-            return (
-              <Fragment key={lot.id}>
-                <LotRow lot={lot} expanded={openable ? open : undefined} onToggle={openable ? toggle : undefined} />
-                {open && access ? (
-                  <tr>
-                    <td colSpan={6}>
-                      <EventLotActions eventId={eventId} lot={lot} access={access} onDone={(message) => { setOpenLotId(null); setDone(message); }} />
-                    </td>
-                  </tr>
-                ) : null}
-              </Fragment>
-            );
-          })}
-        </tbody>
-      </table>
+      <DenseTable
+        rows={detail.lots}
+        keyForRow={(lot) => lot.id}
+        columns={eventLotColumns}
+        sort={null}
+        onSort={() => undefined}
+        isRowExpandable={(lot) => !lot.processRestricted}
+        expandedKey={openLotId}
+        onRowClick={(lot) => { setDone(null); setOpenLotId(openLotId === lot.id ? null : lot.id); }}
+        cellTitle={(lot, key) => {
+          if (key === "veiculo") return lot.vehicleLabel ?? undefined;
+          if (key === "situacao") return eventLotWithdrawalLabel(lot);
+        }}
+        renderDetail={(lot) => (
+          <div className="pat-ab-detail-content">
+            <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+              <div className="pat-ab-detail-col">
+                <Field label="Tipo">{lot.vehicleTypeName ?? "—"}</Field>
+                <Field label="Entrada no pátio">{formatDateBr(lot.enteredAt)}</Field>
+              </div>
+              <div className="pat-ab-detail-col">
+                {lot.closedAt ? <Field label="Resultado em">{formatDateBr(lot.closedAt)}</Field> : null}
+                {lot.withdrawnAt ? <Field label="Retirado em">{formatDateBr(lot.withdrawnAt)}</Field> : null}
+                {lot.withdrawReason === "owner_settled_before_auction" ? <Field label="Motivo">Débitos quitados</Field> : null}
+                <Field label="Alertas">{lot.restrictionAlerts.join(" · ") || "Nada registrado"}</Field>
+              </div>
+            </div>
+            {canAct && access && isActiveEventLot(lot) ? (
+              <EventLotActions eventId={eventId} lot={lot} access={access} onDone={(message) => { setOpenLotId(null); setDone(message); }} />
+            ) : null}
+          </div>
+        )}
+      />
       {partial ? (
         <div className="pat-ab-detail-actions">
           <button type="button" className="pat-btn" disabled={detail.loadingMore} onClick={onMore}>
@@ -467,41 +493,6 @@ function EventLotTable({ eventId, access, detail, lotCount, onMore }: EventLotTa
         </div>
       ) : null}
     </div>
-  );
-}
-
-function LotRow({ lot, expanded, onToggle }: { readonly lot: AuctionLotRow; readonly expanded?: boolean; readonly onToggle?: () => void }) {
-  if (lot.processRestricted) {
-    return (
-      <tr>
-        <td colSpan={6}>
-          <span style={{ color: NEUTRAL_FG }}>
-            <Lock size={12} aria-hidden="true" /> Veículo de outro pátio
-          </span>
-        </td>
-      </tr>
-    );
-  }
-  const withdrawnNote = lot.withdrawnAt
-    ? (lot.withdrawReason === "owner_settled_before_auction" ? `Retirado do leilão: débitos quitados em ${formatDateBr(lot.withdrawnAt)}` : `Retirado do leilão em ${formatDateBr(lot.withdrawnAt)}`)
-    : null;
-  return (
-    <tr
-      tabIndex={onToggle ? 0 : undefined}
-      aria-expanded={expanded}
-      onClick={onToggle}
-      onKeyDown={onToggle ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onToggle(); } } : undefined}
-      style={onToggle ? { cursor: "pointer" } : undefined}
-    >
-      <td>
-        <strong className="pat-mono">{lot.plate ?? "—"}</strong>
-      </td>
-      <td title={lot.vehicleLabel ?? undefined}>{lot.vehicleLabel ?? "—"}</td>
-      <td>{lot.vehicleTypeName ?? "—"}</td>
-      <td className="pat-mono">{formatDateBr(lot.enteredAt)}</td>
-      <td>{lot.classificationLabel ?? <span style={{ color: NEUTRAL_FG }}>A definir</span>}</td>
-      <td>{withdrawnNote ? <span style={{ color: NEUTRAL_FG }}>{withdrawnNote}</span> : lot.restrictionAlerts.length > 0 ? <span style={{ color: TOKEN.escalated }} title={lot.restrictionAlerts.join(" · ")}>{lot.restrictionAlerts.join(" · ")}</span> : <span style={{ color: NEUTRAL_FG }}>Nada registrado</span>}</td>
-    </tr>
   );
 }
 
