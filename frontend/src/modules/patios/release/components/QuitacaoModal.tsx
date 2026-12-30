@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Banknote, CheckCircle2, CreditCard, FileText, Printer, QrCode, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, Banknote, CheckCircle2, CreditCard, FileText, Printer, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -23,8 +23,7 @@ import { ReciboQuitacao } from "./ReciboQuitacao";
 // datas vêm da prévia do servidor; o fluxo de envio, reenvio e conferência mora em `useSettlement`.
 
 const METHODS: readonly { readonly value: SettlementPaymentMethod; readonly label: string; readonly inButton: string; readonly Icon: LucideIcon }[] = [
-  { value: "pix", label: "Pix já recebido na conta", inButton: "em Pix", Icon: QrCode },
-  { value: "card", label: "Cartão na maquininha", inButton: "no cartão", Icon: CreditCard },
+  { value: "counter_received", label: "Recebido no balcão", inButton: "no balcão", Icon: CreditCard },
   { value: "transfer", label: "Transferência", inButton: "por transferência", Icon: ArrowLeftRight },
   { value: "boleto", label: "Boleto", inButton: "em boleto", Icon: FileText },
   { value: "cash", label: "Dinheiro", inButton: "em dinheiro", Icon: Banknote },

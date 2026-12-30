@@ -38,7 +38,7 @@ export function classificationKind(classification: FinanceState["classification"
 
 const TABS: readonly FinanceTab[] = ["rec", "pag", "ext", "conc"];
 // B-LEG-M13-08 (08a, P-R1850-1) — `meio:<token>` filtra o extrato, incluindo "other" para meios legados.
-const TARGET = /^(venc|hoje|sem7|parcial|titulo:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|dir:(in|out)|mes:\d{4}-(0[1-9]|1[0-2])(:(in|out))?|dia:\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])|idade:(0-2|3-7|8-15|16\+)|conc:(pendente|conciliado|valor|data)|meio:(cash|pix|boleto|card|transfer|check|other))$/;
+const TARGET = /^(venc|hoje|sem7|parcial|titulo:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|dir:(in|out)|mes:\d{4}-(0[1-9]|1[0-2])(:(in|out))?|dia:\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])|idade:(0-2|3-7|8-15|16\+)|conc:(pendente|conciliado|valor|data)|meio:(cash|pix|boleto|card|transfer|check|counter_received|other))$/;
 // B-LEG-M04-10 — `titulo:<UUID>` foca UM título (o recebimento que a quitação do pátio criou). Só vale nas abas de títulos
 // (`rec`/`pag`); no extrato e na conciliação é ignorado (errata E4). O id nunca vira filtro do servidor: a página lê o título
 // pela rota de detalhe (que exige `financial_titles:read` e resolve a organização pelo ator) e a lista mostra só ele.

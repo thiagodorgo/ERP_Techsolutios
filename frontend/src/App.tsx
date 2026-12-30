@@ -172,6 +172,9 @@ const PlatformCloudBillingPage = lazy(() =>
 );
 
 // B-ASS-10c-OPERACAO — a tela de operação da cobrança das organizações (`/platform/billing`).
+const TenantVehicleCollectionPage = lazy(() =>
+  import("./modules/platform/billing-operations/pages/VehicleCollectionPage").then((module) => ({ default: module.TenantVehicleCollectionPage })),
+);
 const PlatformBillingOpsPage = lazy(() =>
   import("./modules/platform/billing-operations/pages/PlatformBillingOpsPage").then((m) => ({
     default: m.PlatformBillingOpsPage,
@@ -433,6 +436,7 @@ export function App() {
           <Route element={<AppShell />}>
             {/* B-CONFIGURACOES-USUARIO — a conta da própria pessoa: todo usuário autenticado, sem permissão. */}
             <Route path="/minhas-configuracoes" element={<AccountSettingsPage />} />
+            <Route path="/relatorios/margem-veiculos" element={<TenantVehicleCollectionPage />} />
             <Route
               path="/dashboard"
               element={

@@ -236,7 +236,7 @@ function isBlank(value: unknown): boolean {
 // tem fluxo próprio (422 cheque_required, mesma razão do financeiro).
 
 // Allowlist do ato = FINANCIAL_ENTRY_PAYMENT_METHODS menos "check" (espelhado no CHECK da migration).
-export const SETTLEMENT_PAYMENT_METHODS = ["cash", "pix", "boleto", "card", "transfer"] as const;
+export const SETTLEMENT_PAYMENT_METHODS = ["cash", "pix", "boleto", "card", "transfer", "counter_received"] as const;
 export type SettlementPaymentMethod = (typeof SETTLEMENT_PAYMENT_METHODS)[number];
 
 type SettlementBodyCommon = {

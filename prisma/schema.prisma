@@ -8,12 +8,16 @@ datasource db {
 
 model Tenant {
   provider_change_confirmers ProviderChangeConfirmer[]
+  vehicle_direct_charge_attempts VehicleDirectChargeAttempt[]
+  vehicle_direct_charge_outbox VehicleDirectChargeOutbox[]
   fiscal_cte_sequences FiscalSequence[]
   payout_obligation_receipts PayoutObligationReceipt[]
   reception_document_confirmations ReceptionDocumentConfirmation[]
   financial_title_classification_actions FinancialTitleClassificationAction[]
   legacy_inspection_confirmations LegacyInspectionConfirmation[]
   provider_connections ProviderConnection[]
+  vehicle_connect_accounts VehicleConnectAccount[]
+  vehicle_connect_binding_versions VehicleConnectBindingVersion[]
   yard_provider_assignments YardProviderAssignment[]
   provider_change_requests ProviderChangeRequest[]
   auction_same_person_exceptions AuctionSamePersonException[]
@@ -5129,6 +5133,7 @@ model MobileEvidence {
 // `capacity_hint` é advisory — a capacidade REAL é COUNT(spots). Enums validados na APP (sem CHECK de enum
 // no banco). tenant_id 1º em todo índice; RLS ENABLE+FORCE+policy na migração.
 model Yard {
+  vehicle_direct_charge_attempts VehicleDirectChargeAttempt[]
   fiscal_cte_documents FiscalCteDocument[]
   payout_obligation_receipts PayoutObligationReceipt[]
   provider_assignments YardProviderAssignment[]
@@ -5558,6 +5563,7 @@ model PayoutPlatformMarginRule {
 
 // B-LEG-M05-01 F2 — fatia comercial versionada por organização.
 model PlatformPayoutShareRate {
+  vehicle_direct_charge_attempts VehicleDirectChargeAttempt[]
   id                   String                             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id            String                             @db.Uuid
   rate_percent         Decimal                            @db.Decimal(9, 6)
@@ -7611,6 +7617,7 @@ model ImpoundSettlementReversal {
 // UNIQUE parcial impound_payment_intents_live_link_key (raw-only). tenant_id 1º; RLS ENABLE + FORCE. As FKs das colunas de
 // conexão ficam condicionadas ao fechamento do vínculo de pagamento (emenda §3.0).
 model ImpoundPaymentIntent {
+  vehicle_direct_charge_attempts VehicleDirectChargeAttempt[]
   id                          String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                   String         @db.Uuid
   process_id                  String         @db.Uuid
@@ -10485,4 +10492,86 @@ model ProviderChangeConfirmer {
   @@unique([tenant_id, id], map: "provider_change_confirmers_tenant_id_key")
   @@index([tenant_id, revoked_at], map: "provider_change_confirmers_tenant_revoked_idx")
   @@map("provider_change_confirmers")
+}
+
+
+model VehicleConnectAccount {
+  tenant_id   String   @db.Uuid
+  environment String
+  account_id  String
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  tenant      Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  versions    VehicleConnectBindingVersion[]
+
+  @@id([tenant_id, environment, account_id])
+  @@unique([environment, account_id], map: "vehicle_connect_accounts_owner_key")
+  @@map("vehicle_connect_accounts")
+}
+
+model VehicleConnectBindingVersion {
+  vehicle_direct_charge_attempts VehicleDirectChargeAttempt[]
+  tenant_id          String   @db.Uuid
+  environment        String
+  version            Int
+  account_id         String
+  status             String
+  credential_version String
+  capable_methods    String[] @default([])
+  enabled_methods    String[] @default([])
+  enabled            Boolean  @default(false)
+  recorded_by        String?  @db.Uuid
+  recorded_at        DateTime @default(now()) @db.Timestamptz(6)
+  tenant             Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  account            VehicleConnectAccount @relation(fields: [tenant_id, environment, account_id], references: [tenant_id, environment, account_id], onDelete: Restrict, onUpdate: NoAction, map: "vehicle_connect_binding_versions_account_fkey")
+
+  @@id([tenant_id, environment, version])
+  @@map("vehicle_connect_binding_versions")
+}
+
+
+model VehicleDirectChargeAttempt {
+  id              String   @id @db.Uuid
+  tenant_id       String   @db.Uuid
+  environment     String
+  intent_id       String   @db.Uuid
+  yard_id         String   @db.Uuid
+  version         Int
+  operation       String   @default("create")
+  binding_version Int
+  rate_id         String   @db.Uuid
+  rate_version    Int
+  rate_percent    Decimal  @db.Decimal(9, 6)
+  method          String
+  issued_at       DateTime @db.Timestamptz(6)
+  expires_at      DateTime @db.Timestamptz(6)
+  quote_id        String
+  service_cents   BigInt
+  margin_cents    BigInt
+  fee_cents       BigInt
+  amount_cents    BigInt
+  tenant     Tenant                       @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  intent     ImpoundPaymentIntent          @relation(fields: [tenant_id, intent_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "vehicle_direct_charge_attempts_intent_fkey")
+  yard       Yard                          @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "vehicle_direct_charge_attempts_yard_fkey")
+  binding    VehicleConnectBindingVersion  @relation(fields: [tenant_id, environment, binding_version], references: [tenant_id, environment, version], onDelete: Restrict, onUpdate: NoAction, map: "vehicle_direct_charge_attempts_binding_fkey")
+  rate       PlatformPayoutShareRate         @relation(fields: [tenant_id, rate_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "vehicle_direct_charge_attempts_rate_fkey")
+  outbox     VehicleDirectChargeOutbox?
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, intent_id, version, operation], map: "vehicle_direct_charge_attempts_create_version_key")
+  @@map("vehicle_direct_charge_attempts")
+}
+
+model VehicleDirectChargeOutbox {
+  tenant_id          String   @db.Uuid
+  attempt_id         String   @db.Uuid
+  state              String   @default("ready")
+  provider_intent_id String?
+  refusal_code       String?
+  updated_at         DateTime @default(now()) @db.Timestamptz(6)
+  tenant  Tenant                     @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  attempt VehicleDirectChargeAttempt @relation(fields: [tenant_id, attempt_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "vehicle_direct_charge_outbox_attempt_fkey")
+
+  @@id([tenant_id, attempt_id])
+  @@unique([tenant_id, provider_intent_id])
+  @@map("vehicle_direct_charge_outbox")
 }
