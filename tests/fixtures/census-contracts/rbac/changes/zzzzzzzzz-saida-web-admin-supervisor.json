@@ -4,6 +4,7 @@
   "reason": "O Supervisor de pátio mantém a saída que fazia no sistema antigo e o administrador da organização cobre o papel ausente.",
   "decisionRef": "D-DONO-1812-PERMISSOES-LEGADO",
   "operations": [
+    { "kind": "catalog-only", "key": "impound:yard_exit_checklist_execute", "after": "impound:yard_checklist_create" },
     { "kind": "grant", "role": "tenant_admin", "permission": "impound:yard_exit_checklist_execute", "after": "impound:yard_checklist_create" },
     { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "impound:yard_exit_checklist_execute", "after": "release:process" }
   ]

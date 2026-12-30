@@ -328,7 +328,7 @@ test("G3 · diagnóstico, menu e autorização da rota web nas telas da organiza
     app.split(/<Route\b/).flatMap((declaration) => {
       const path = declaration.match(/^\s+path="([^"]+)"/)?.[1];
       if (!path) return [];
-      const guards = [...declaration.matchAll(/<PermissionGuard\s+permissions\s*=\s*\{\s*\[([^\]]*)\]\s*\}\s*>/g)]
+      const guards = [...declaration.matchAll(/<PermissionGuard\s+permissions\s*=\s*\{\s*\[([^\]]*)\]\s*\}(?:\s+requireExplicitPermission)?\s*>/g)]
         .map(([, values]) => permissionKeys(values!));
       assert.equal(
         guards.length,
