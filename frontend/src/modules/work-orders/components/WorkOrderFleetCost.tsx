@@ -27,7 +27,7 @@ function sourceLink(line: CostLine, permissions: readonly string[]): string | un
     return `/fleet/fuel?record=${record}`;
   }
   if (line.sourceType === "maintenance_order" && permissions.includes("maintenance_orders:read") && permissions.includes("screen:fleet.maintenance")) {
-    return `/fleet/maintenance?record=${record}`;
+    return `/fleet/maintenance?tab=historico&record=${record}`;
   }
   if (line.sourceType === "expense_report_item" && line.reportId &&
       (permissions.includes("expense_report:read") || permissions.includes("expense_report:read_own")) &&
