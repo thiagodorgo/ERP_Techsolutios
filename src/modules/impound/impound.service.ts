@@ -1724,6 +1724,19 @@ export class ImpoundService {
     return { key, list: (query: RawRecord) => this.listInScope(actor, query, scope) };
   }
 
+  /** A planilha usa a seleção da lista, incluindo todos os filtros e o alcance congelado para a geração. */
+  async processSheetExportView(actor: ImpoundActorContext) {
+    const view = await this.releaseQueueExportView(actor);
+    return {
+      key: JSON.stringify([view.key, actor.permissions.includes("fiscal_documents:read")]),
+      list: async (query: RawRecord) => {
+        const result = await view.list(query);
+        const facts = await this.repository.listInspectionReviewFacts(actor.tenantId, result.items);
+        return { ...result, facts };
+      },
+    };
+  }
+
   private async resolveScope(actor: ImpoundActorContext): Promise<EffectiveUserAccessScope> {
     if (!this.accessScopes) {
       return {
