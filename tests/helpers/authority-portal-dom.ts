@@ -49,7 +49,7 @@ const JS = ["api", "main"].map((name) => ts.transpileModule(portal(`src/${name}.
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText);
 
-export type Reply = { readonly status?: number; readonly data?: unknown; readonly error?: unknown };
+export type Reply = { readonly status?: number; readonly data?: unknown; readonly error?: unknown; readonly uploadAvailability?: "allowed" | "closed" | "forbidden" };
 export type Server = (path: string, query: URLSearchParams, method: string) => Reply | Promise<Reply>;
 export const settle = async () => { for (let i = 0; i < 12; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
 
@@ -77,7 +77,7 @@ export async function abrir(reply: Server) {
       const { pathname, searchParams } = new URL(url, "http://portal.test");
       calls.push({ path: pathname + (searchParams.size ? `?${searchParams}` : ""), auth: init?.headers?.authorization, method: init?.method ?? "GET", body: init?.body });
       const answer = await reply(pathname, searchParams, init?.method ?? "GET");
-      return new Response(JSON.stringify({ data: answer.data, error: answer.error }), { status: answer.status ?? 200 });
+      return new Response(JSON.stringify({ data: answer.data, error: answer.error, uploadAvailability: answer.uploadAvailability }), { status: answer.status ?? 200 });
     },
   };
   const run = (code: string, load: (name: string) => unknown) => {

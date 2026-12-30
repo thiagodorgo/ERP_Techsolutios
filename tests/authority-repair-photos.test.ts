@@ -123,18 +123,23 @@ test("T-RAP-PORTAL-01: GET mostra o motivo após invalidar a foto aceita; a gale
     const { port } = server.address() as AddressInfo;
     const url = `http://127.0.0.1:${port}/portal/v1/authority/presentations/${process.id}/${presentation.id}/repair-photos`;
     const headers = { Authorization: `Bearer ${session}` };
-    const upload = () => {
+    const upload = (clientActionId = randomUUID()) => {
       const body = new FormData();
       body.set("position", "PHOTO_01");
+      body.set("clientActionId", clientActionId);
       body.set("file", new Blob([new Uint8Array(JPEG_BYTES)], { type: "image/jpeg" }), "reparo.jpg");
       return fetch(url, { method: "POST", headers, body });
     };
-    const accepted = await upload();
+    const action = randomUUID();
+    const accepted = await upload(action);
     assert.equal(accepted.status, 201);
     const acceptedItem = (await accepted.json()).data;
+    const retried = await upload(action);
+    assert.equal(retried.status, 201);
+    assert.deepEqual((await retried.json()).data, acceptedItem, "T-RAP-PORTAL-03: reenvio do mesmo arquivo mantém a referência");
     const listedBefore = await fetch(url, { headers });
     assert.equal(listedBefore.status, 200);
-    assert.deepEqual(await listedBefore.json(), { data: [acceptedItem], invalidatedPhotos: [] });
+    assert.deepEqual(await listedBefore.json(), { data: [acceptedItem], invalidatedPhotos: [], uploadAvailability: "allowed" });
 
     const actor = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:inspect"] } as const;
     const [photo] = await impound.listRepairPhotos(actor, process.id, presentation.id);
@@ -147,6 +152,7 @@ test("T-RAP-PORTAL-01: GET mostra o motivo após invalidar a foto aceita; a gale
     assert.equal(listedAfter.status, 200);
     assert.deepEqual(await listedAfter.json(), {
       data: [{ ...acceptedItem, status: "invalidated", rejectionReason: reason }, (await replacement.json()).data],
+      uploadAvailability: "allowed",
       invalidatedPhotos: [{
         ...acceptedItem,
         status: "invalidated",
@@ -270,6 +276,11 @@ test("A-02: envio para reapresentação encerrada responde conflito e grava CONF
   assert.equal(result.kind, "conflict");
   const rows = accessLog.readForTests().filter((row) => row.action === "REPAIR_PHOTO_UPLOADED");
   assert.deepEqual(rows.map((row) => [row.outcome, row.processId]), [["CONFLICT", undefined]]);
+  const listed = await service.list({
+    processId: process.id, presentationId: presentation.id, ip: "192.0.2.11", authorization: `Bearer ${session}`,
+  });
+  assert.equal(listed.kind, "ok");
+  if (listed.kind === "ok") assert.equal(listed.uploadAvailability, "closed");
 });
 
 // A-01 da conferência conf-pr722-seg-7-14: a rota pública NÃO pode ler o multipart antes de a sessão, o limitador

@@ -87,6 +87,7 @@ export type AuthorityRepairPhotoResult =
       readonly kind: "ok";
       readonly photos: readonly AuthorityRepairPhotoItem[];
       readonly invalidatedPhotos: readonly InvalidatedRepairPhotoItem[];
+      readonly uploadAvailability: "allowed" | "forbidden" | "closed";
     }
   | { readonly kind: "created"; readonly photo: AuthorityRepairPhotoItem }
   | { readonly kind: "download"; readonly file: Awaited<ReturnType<ImpoundService["getInspectionPhotoDownload"]>> }
@@ -132,7 +133,10 @@ export class AuthorityRepairPhotoService {
       }
     }
     await this.log("REPAIR_PHOTO_LISTED", "AUTHORIZED", ctx.processId, access);
-    return this.settle(startMs, { kind: "ok", photos, invalidatedPhotos });
+    const uploadAvailability = !access.canUploadPhotos ? "forbidden"
+      : linked.presentedAt || linked.voidedAt ? "closed"
+      : "allowed";
+    return this.settle(startMs, { kind: "ok", photos, invalidatedPhotos, uploadAvailability });
   }
 
   async upload(

@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { toPortalDashboardDto } from "../src/modules/authority/authority-portal.dto.js";
 import { PORTAL_QUEUE_METADATA } from "../src/modules/authority/authority-portal-queue.service.js";
-import { abrir as abrirPortal, portal, SESSION, settle, type El, type Server } from "./helpers/authority-portal-dom.js";
+import { abrir as abrirPortal, portal, SESSION, settle, type El, type Reply, type Server } from "./helpers/authority-portal-dom.js";
 
 // B-LEG-M10-05 (05e) — o portal REAL (main.ts + api.ts), executado num DOM mínimo com a rede dublada. As filas são as do
 // servidor (PORTAL_QUEUE_METADATA), nunca uma lista escrita aqui.
@@ -160,4 +160,110 @@ test("T-13-05 prestação mensal no portal: totais do servidor, bloco filtra pel
   released.click();
   await settle();
   assert.match(tela.calls.at(-1)!.path, /dateMode=exit/);
+});
+
+test("T-RAP-PORTAL-01 · reenvia somente a posição com falha com o mesmo arquivo e identificador", async () => {
+  const photos = new Map<string, { opaqueRef: string; position: string; capturedAt: string; status: string }>();
+  const tela = await abrir((path, query, method) => {
+    if (path.endsWith("/presentations")) {
+      return { data: { items: [{ processId: "reparo-1", presentationId: "ap-1", vehiclePlate: "TST1A23", dueAt: "2099-01-01T12:00:00Z", state: "OPEN" }], total: 1, limit: 20, offset: 0, canUploadRepairPhotos: true } };
+    }
+    if (path.endsWith("/repair-photos") && method === "POST") {
+      const form = tela.calls.at(-1)!.body as FormData;
+      const key = String(form.get("clientActionId"));
+      const photo = { opaqueRef: key, position: String(form.get("position")), capturedAt: "2026-12-30T12:00:00Z", status: "stored" };
+      if (photos.has(key)) return { status: 201, data: photo };
+      photos.set(key, photo);
+      return { status: 503 };
+    }
+    if (path.endsWith("/repair-photos")) return { data: [...photos.values()], uploadAvailability: "allowed" };
+    return server(path, query, method);
+  });
+  await tela.press("Veículos a Apresentar");
+  tela.rows()[0]!.click();
+  await tela.press("Fotos do reparo");
+  assert.equal(tela.rows().length, 18);
+  await tela.press(/Sem foto: 18 posições/);
+  tela.rows()[17]!.click();
+  tela.root.querySelector("#foto-PHOTO_18")!.files = [new File(["imagem"], "reparo-18.png", { type: "image/png" })];
+  await tela.press("Enviar foto");
+  assert.match(tela.root.visible, /checagem de segurança está indisponível/);
+  await tela.press(/Tirar o filtro/);
+  await tela.press(/Sem foto: 18 posições/);
+  tela.rows()[17]!.click();
+  await tela.press("Reenviar foto");
+
+  const uploads = tela.calls.filter((call) => call.method === "POST" && call.path.endsWith("/repair-photos"));
+  assert.equal(uploads.length, 2);
+  assert.deepEqual(uploads.map((call) => (call.body as FormData).get("position")), ["PHOTO_18", "PHOTO_18"]);
+  const files = uploads.map((call) => (call.body as FormData).get("file") as File);
+  assert.deepEqual(await Promise.all(files.map((file) => file.text())), ["imagem", "imagem"]);
+  assert.equal(photos.size, 1);
+  assert.equal(tela.rows().length, 17);
+  assert.match(tela.root.visible, /Foto de Reparo 18 enviada/);
+});
+
+test("T-RAP-PORTAL-02 · recusa, versão corrigida e ações ocultas sem a concessão", async () => {
+  let allowed = false;
+  let denyUpload = false;
+  const rejected = { opaqueRef: "recusada", position: "PHOTO_01", capturedAt: "2026-12-29T12:00:00Z", status: "invalidated", rejectionReason: "Placa ilegível" };
+  const corrected = { opaqueRef: "corrigida", position: "PHOTO_01", capturedAt: "2026-12-30T12:00:00Z", status: "stored" };
+  const photos = [rejected];
+  const tela = await abrir((path, query, method) => {
+    if (path.endsWith("/presentations")) {
+      return { data: { items: [{ processId: "reparo-1", presentationId: "ap-1", vehiclePlate: "TST1A23", dueAt: "2099-01-01T12:00:00Z", state: "OPEN" }], total: 1, limit: 20, offset: 0, canUploadRepairPhotos: allowed } };
+    }
+    if (path.endsWith("/repair-photos") && method === "POST") {
+      if (denyUpload) return { status: 403, error: { code: "FORBIDDEN" } };
+      photos.push(corrected);
+      return { status: 201, data: corrected };
+    }
+    if (path.endsWith("/repair-photos")) return { data: photos, uploadAvailability: "allowed" };
+    return server(path, query, method);
+  });
+  await tela.press("Veículos a Apresentar");
+  tela.rows()[0]!.click();
+  assert.equal(tela.button("Fotos do reparo"), undefined);
+  allowed = true;
+  await tela.press("Veículos a Apresentar");
+  tela.rows()[0]!.click();
+  await tela.press("Fotos do reparo");
+  tela.rows()[0]!.click();
+  assert.match(tela.root.visible, /Recusada.*Placa ilegível/);
+  assert.equal(tela.calls.some((call) => call.path.endsWith("/recusada")), false);
+  const photo = new File(["corrigida"], "reparo-01.png", { type: "image/png" });
+  tela.root.querySelector("#foto-PHOTO_01")!.files = [photo];
+  await tela.press("Enviar foto");
+  assert.match(tela.root.visible, /Com foto 1 posição/);
+  assert.match(tela.root.visible, /Foto de Reparo 1 enviada/);
+  assert.equal(tela.root.querySelector(".repair-photo-strip")!.querySelectorAll("figure").length, 2);
+  assert.ok(tela.calls.some((call) => call.path.endsWith("/corrigida")));
+  denyUpload = true;
+  tela.root.querySelector("#foto-PHOTO_01")!.files = [new File(["nova"], "nova.png", { type: "image/png" })];
+  await tela.press("Enviar foto");
+  assert.match(tela.root.visible, /Sua credencial não permite enviar fotos/);
+  assert.equal(tela.button("Enviar foto"), undefined);
+});
+
+test("T-RAP-PORTAL-04 · a leitura do reparo atualiza a possibilidade de envio antes de oferecer a ação", async () => {
+  for (const [uploadAvailability, message] of [
+    ["forbidden", /Sua credencial não permite enviar fotos/],
+    ["closed", /Esta reapresentação já foi encerrada/],
+    [undefined, /Sua credencial não permite enviar fotos/],
+  ] as const) {
+    const tela = await abrir((path, query, method) => {
+      if (path.endsWith("/presentations")) {
+        return { data: { items: [{ processId: "reparo-1", presentationId: "ap-1", vehiclePlate: "TST1A23", dueAt: "2099-01-01T12:00:00Z", state: "OPEN" }], total: 1, limit: 20, offset: 0, canUploadRepairPhotos: true } };
+      }
+      if (path.endsWith("/repair-photos")) return { data: [], uploadAvailability };
+      return server(path, query, method);
+    });
+    await tela.press("Veículos a Apresentar");
+    tela.rows()[0]!.click();
+    await tela.press("Fotos do reparo");
+    tela.rows()[0]!.click();
+    assert.match(tela.root.visible, message);
+    assert.equal(tela.root.querySelector("#foto-PHOTO_01"), null);
+    assert.equal(tela.button("Enviar foto"), undefined);
+  }
 });

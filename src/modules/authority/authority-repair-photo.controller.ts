@@ -84,7 +84,7 @@ export class AuthorityRepairPhotoController {
 
   private map(result: AuthorityRepairPhotoResult): AuthorityRepairPhotoControllerResult {
     switch (result.kind) {
-      case "ok": return { status: 200, body: { data: result.photos, invalidatedPhotos: result.invalidatedPhotos } };
+      case "ok": return { status: 200, body: { data: result.photos, invalidatedPhotos: result.invalidatedPhotos, uploadAvailability: result.uploadAvailability } };
       case "created": return { status: 201, body: { data: result.photo } };
       case "download": return { status: 200, file: result.file };
       case "session_invalid": return { status: 401, body: SESSION_INVALID };
