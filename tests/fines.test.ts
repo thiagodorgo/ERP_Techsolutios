@@ -443,3 +443,14 @@ test("T-MULTA-BUSCA consulta placa e condutor no servidor antes da janela e usa 
   assert.ok(clauses.some((part) => JSON.stringify(part) === JSON.stringify({ vehicle: { is: { tenant_id: TENANT, plate: { contains: "Condutor", mode: "insensitive" } } } })));
   assert.ok(clauses.some((part) => JSON.stringify(part) === JSON.stringify({ responsible_operator: { is: { tenant_id: TENANT, full_name: { contains: "Condutor", mode: "insensitive" } } } })));
 });
+
+
+test("T-MULTA-TOTAIS-REPO resumo usa registros anteriores à paginação e decimal exato", async () => {
+ const { PrismaFineRepository } = await import("../src/modules/fines/fine-prisma.repository.js");
+ const rows = [{valor: "90071992547409.93", status: "recebida", orgao: "Órgão", prazo_recurso: new Date("2000-01-01"), prazo_pagamento: null}];
+ const client = {fine: {findMany: async (q: {select?: unknown}) => q.select ? rows : [], count: async () => 101}};
+ const result = await new PrismaFineRepository(client as unknown as import("@prisma/client").PrismaClient).list({tenantId: TENANT, limit: 1, offset: 100});
+ assert.equal(result.summary?.totalValor, "90071992547409.93");
+ assert.equal(result.summary?.dueSoonCount, 1);
+ assert.deepEqual(result.items, []);
+});

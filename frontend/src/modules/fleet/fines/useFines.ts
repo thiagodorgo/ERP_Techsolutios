@@ -53,6 +53,7 @@ export function useFines(filters: FinesFilters) {
 
   return {
     items: data.items,
+    summary: data.summary,
     pagination: data.pagination,
     source: data.source,
     refused: data.refused === true,

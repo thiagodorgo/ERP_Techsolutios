@@ -1,3 +1,4 @@
+import { summarizeFines } from "./fine.summary.js";
 import { randomUUID } from "node:crypto";
 
 import type {
@@ -64,6 +65,7 @@ export class InMemoryFineRepository implements FineRepository {
 
     return {
       items: filtered.slice(input.offset, input.offset + input.limit),
+      summary: summarizeFines(filtered.map(f => ({...f, prazo_recurso: f.prazoRecurso, prazo_pagamento: f.prazoPagamento}))),
       total: filtered.length,
       limit: input.limit,
       offset: input.offset,

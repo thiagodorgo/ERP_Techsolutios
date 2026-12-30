@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { summarizeFines } from "./fine.summary.js";
 import { withTenantRls } from "../../database/rls.js";
 import type {
   CreateFineInput,
@@ -61,7 +62,7 @@ export class PrismaFineRepository implements FineRepository {
       select: { id: true },
     }) : [];
     const where = buildWhere(input, drivers.map((driver) => driver.id));
-    const [items, total] = await Promise.all([
+    const [items, total, summaryRows] = await Promise.all([
       this.client.fine.findMany({
         where,
         orderBy: [{ created_at: "desc" }],
@@ -69,10 +70,12 @@ export class PrismaFineRepository implements FineRepository {
         skip: input.offset,
       }),
       this.client.fine.count({ where }),
+      this.client.fine.findMany({ where, select: {valor: true, status: true, orgao: true, prazo_recurso: true, prazo_pagamento: true} }),
     ]);
 
     return {
       items: items.map(mapFineRecord),
+      summary: summarizeFines(summaryRows),
       total,
       limit: input.limit,
       offset: input.offset,
@@ -154,7 +157,7 @@ export class RlsPrismaFineRepository implements FineRepository {
   }
 
   list(input: ListFinesInput): Promise<ListFinesResult> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFineRepository(tx).list(input));
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFineRepository(tx).list(input), { isolationLevel: "RepeatableRead" });
   }
 
   findById(tenantId: string, fineId: string): Promise<Fine | undefined> {

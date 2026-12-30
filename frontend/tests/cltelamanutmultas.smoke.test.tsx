@@ -10,6 +10,7 @@ process.env.VITE_API_BASE_URL = "/api/v1";
 
 const { doc, intervals } = installMiniDom();
 const { act } = await import("react");
+const { summarizeFines } = await import("../../src/modules/fines/fine.summary");
 
 // Com mensagem própria: sem ela o assert relê o arquivo inteiro para montar o texto do erro, e a falha leva minutos.
 function confere(value: unknown, message = "a condição do teste vale"): asserts value {
@@ -46,7 +47,7 @@ const FINES: Row[] = [
 
 type Mode = "ok" | "fail" | "hang" | "refused";
 type Screen = "maintenance" | "fines";
-type Cenario = { permissions?: readonly string[]; mode?: Mode; items?: readonly Row[]; total?: number; url?: string; admin?: boolean };
+type Cenario = { permissions?: readonly string[]; mode?: Mode; items?: readonly Row[]; total?: number; url?: string; admin?: boolean; summary?: unknown };
 
 const SCREENS = {
   maintenance: { url: "/fleet/maintenance", api: "maintenance-orders", key: "maintenance_orders", items: ORDERS, create: "Nova manutenção" },
@@ -74,10 +75,11 @@ async function montar(screen: Screen, cenario: Cenario = {}) {
       if (server.mode === "refused") return json({ error: { message: "sem acesso" } }, server.refusal);
       if (server.mode === "fail") return json({ error: { message: "falhou" } }, 500);
       const search = new URL(url, "http://example.invalid").searchParams.get("search")?.toLowerCase();
-      const selected = screen === "fines" && search ? server.items.filter((item) =>
+      const candidates = screen === "fines" ? server.items.filter(item => (!new URL(url, "http://example.invalid").searchParams.get("vehicle_id") || item.vehicleId === new URL(url,"http://example.invalid").searchParams.get("vehicle_id")) && (!new URL(url,"http://example.invalid").searchParams.has("is_active") || item.isActive === (new URL(url,"http://example.invalid").searchParams.get("is_active") === "true"))) : server.items;
+      const selected = screen === "fines" && search ? candidates.filter((item) =>
         Object.values(item).some((value) => String(value).toLowerCase().includes(search)) || (search === "zzz9" && item.id === "fi-101"),
-      ) : server.items;
-      return json({ items: selected, pagination: { limit: 100, offset: 0, total: search && screen === "fines" ? selected.length : cenario.total ?? server.items.length } });
+      ) : candidates;
+      return json({ summary: screen === "fines" ? cenario.summary ?? summarizeFines(selected.map(f => ({valor: f.valor, status: String(f.status), orgao: String(f.orgao), prazo_recurso: f.prazoRecurso ? new Date(String(f.prazoRecurso)) : null, prazo_pagamento: f.prazoPagamento ? new Date(String(f.prazoPagamento)) : null}))) : undefined, items: selected, pagination: { limit: 100, offset: 0, total: search && screen === "fines" ? selected.length : cenario.total ?? server.items.length } });
     }
     return json({ items: [] });
   }) as unknown as typeof fetch;
@@ -224,7 +226,8 @@ for (const caso of CASOS) {
 
     const cortada = await montar(screen, { total: 240 });
     const n = SCREENS[screen].items.length;
-    confere(cortada.byClass("pat-kpi__hint").every((el) => el.textContent === `nos primeiros ${n}`));
+    if (screen === "maintenance") confere(cortada.byClass("pat-kpi__hint").every((el) => el.textContent === `nos primeiros ${n}`));
+    else assert.deepEqual(cortada.byClass("pat-kpi__hint").map(el=>el.textContent), ["todas as situações", "soma das multas listadas", "recurso ou pagamento, já vencidos incluídos"]);
     assert.equal(cortada.html().split(`nos primeiros ${n} de 240`).length - 1, 3);
     await cortada.fechar();
   });
@@ -523,4 +526,14 @@ test("T-MULTA-WEB-BUSCA a busca lateral encontra fora das primeiras 100 e abre o
     assert.deepEqual(tela.rowKeys(), ["fi-101"], "a placa ou o condutor não precisam estar nos seletores locais");
     assert.match(tela.html(), /ZZZ9/);
   } finally { await tela.fechar(); }
+});
+
+
+test("T-MULTA-TOTAIS-SERVIDOR o cartão não soma a janela nem arredonda o decimal do servidor", async () => {
+ const tela = await montar("fines", { total: 101, summary: { count: 101, totalValor: "90071992547409.93", dueSoonCount: 85, byStatus: [{status: "recebida", count: 101}], byAgency: [{key: "orgao um", label: "Órgão Um", amount: "90071992547409.93"}] } });
+ try {
+  assert.equal(tela.cardValue("Total de multas"), "101");
+  assert.match(tela.cardValue("Valor total"), /90\.071\.992\.547\.409,93/);
+  assert.equal(tela.cardValue(DUE), "85");
+ } finally { await tela.fechar(); }
 });

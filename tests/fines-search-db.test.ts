@@ -24,6 +24,8 @@ test("T-MULTA-BUSCA-DB placa e condutores são filtrados antes de página e cont
   const repo = new RlsPrismaFineRepository(client);
   const first = await repo.list({ tenantId, limit: 100, offset: 0 });
   assert.equal(first.total, 106);
+  assert.equal(first.summary!.count, 106);
+  assert.equal(first.summary!.totalValor, "10600.00");
   assert.ok(!first.items.some((fine) => fine.id === chosen.id));
   for (const search of ["zzz9", "zzz-9", "Condutor Distante", "Profissional Distante"]) {
     const page = await repo.list({ tenantId, search, limit: 1, offset: 0 });
