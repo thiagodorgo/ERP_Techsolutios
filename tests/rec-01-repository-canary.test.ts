@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { TenantRowsLeakError } from "../src/database/rls.js";
-import { PrismaImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment-prisma.repository.js";
+import { PrismaImpoundPaymentRepository, RlsPrismaImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment-prisma.repository.js";
 import type { NewIntentInput } from "../src/modules/impound-payments/impound-payment.types.js";
 
 // B-PATIO-REC-01 — K2 (emenda 1 §12; achado C2-1 da junta do #488). Ambiente [SB]. O CANÁRIO de organização em TODO método de
@@ -40,6 +40,39 @@ test("F4a traduz somente a FK da conexão para provider_changed nas duas gravaç
   await assert.rejects(repositoryWith(intentFk).insertIntent(input), expected);
   await assert.rejects(repositoryWith(refFk).insertRef(ref), expected);
   await assert.rejects(repositoryWith(otherFk).insertRef(ref), (error) => error === otherFk);
+});
+
+// CA-03: a falha do banco (gatilho, rede) ao gravar a intenção ou a referência é do sistema, não de quem pediu.
+test("CA-03 falha inesperada ao gravar a intenção ou a referência sobe como 500 genérico; a recusa tipada segue 409", async () => {
+  const processId = randomUUID();
+  let failure: unknown;
+  const create = async () => { throw failure; };
+  const tx = {
+    $executeRaw: async () => 1,
+    $queryRaw: async () => [{ status: "RELEASE_IN_PROGRESS", yard_id: randomUUID(), tenant_id: TENANT_A }],
+    impoundPaymentIntent: { create }, impoundPaymentRef: { create },
+  };
+  const client = { $transaction: (work: (scope: unknown) => Promise<unknown>) => work(tx) };
+  const repository = new RlsPrismaImpoundPaymentRepository(client as never);
+  const account = { scope: "organization" as const, connectionId: randomUUID() };
+  const intentId = randomUUID();
+  const writes = {
+    intent: () => repository.withProcessLock(TENANT_A, processId, (scope) => scope.insertIntent({
+      id: intentId, tenantId: TENANT_A, processId, amountCents: 35000, currency: "BRL", methods: ["pix"],
+      payerName: "Pagador", payerDocument: "00000000000", provider: "stripe", account,
+      occurredAt: new Date(), expiresAt: new Date(Date.now() + 60000),
+    })),
+    ref: () => repository.withProcessLock(TENANT_A, processId, (scope) =>
+      scope.insertRef({ intentId, tenantId: TENANT_A, provider: "stripe", account, watch: "open" })),
+  };
+  for (const [name, write] of Object.entries(writes)) {
+    failure = Object.assign(new Error("texto do banco"), { code: "P2010", meta: { code: "P0001" } });
+    await assert.rejects(write(), { statusCode: 500, code: "INTERNAL_SERVER_ERROR", reason: "unknown_error", message: "Unexpected error." }, name);
+    failure = Object.assign(new Error("foreign key"), {
+      code: "P2003", meta: { field_name: `impound_payment_${name}s_connection_fkey (index)` },
+    });
+    await assert.rejects(write(), { statusCode: 409, reason: "provider_changed" }, name);
+  }
 });
 
 const money = (value: string) => ({ toFixed: () => value });

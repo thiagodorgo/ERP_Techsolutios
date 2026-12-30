@@ -61,7 +61,8 @@ test("T-15/T-16/T-17 · coletor captura inclusivamente em T0, classifica efeito 
     } });
     await tx.impoundPaymentReceipt.create({ data: {
       tenant_id: tenantId, intent_id: intent.id, provider: "stripe", external_charge_id: "ch_synthetic",
-      provider_payment_intent_id: "pi_synthetic", gross_cents: 10_000n, service_cents: 0n, provider_paid_at: new Date(T0),
+      provider_payment_intent_id: "pi_synthetic", gross_cents: 10_000n,
+      service_cents: 10_000n, applied_service_cents: 10_000n, provider_paid_at: new Date(T0),
     } });
 
     // Fiscal confirmado (total 200.00 → 20000 centavos) na borda T0.

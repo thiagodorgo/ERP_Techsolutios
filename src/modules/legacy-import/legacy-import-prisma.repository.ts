@@ -512,7 +512,7 @@ const HELD_MEMBER_REASONS = {
 import { OPEN_PROCESS_STATUSES, type ImpoundStatus } from "../impound/impound.types.js";
 import { conferenceCompletenessError } from "./importers/m03-conference-evidence.js";
 import { projectConferenceEvidence, type M03ConferenceProjectionInput } from "./importers/m03-conference-evidence.import.js";
-import { readConferenceEvidenceAmount } from "../release/legacy-billed-period-evidence.js";
+import { readConferenceEvidenceAmount } from "../release/legacy-settled-amount.js";
 import { PrismaLegacyUserReconciliationRepository } from "./legacy-user-reconciliation-prisma.repository.js";
 
 /**

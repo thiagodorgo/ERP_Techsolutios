@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { assertRowsBelongToTenant, withTenantRls } from "../../database/rls.js";
+import { createLogger } from "../../infra/logging/logger.js";
 import { PrismaChargeRepository } from "../charging/charge-prisma.repository.js";
 import { ChargeService } from "../charging/charge.service.js";
 import { centsToMoney, moneyToCents } from "../charging/charge.validators.js";
@@ -31,6 +32,7 @@ import {
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
+const logger = createLogger();
 const INTENTS_TABLE = "impound_payment_intents";
 const PROCESSES_TABLE = "impound_processes";
 const owner = (row: { readonly tenant_id: string }) => ({ tenantId: row.tenant_id });
@@ -306,8 +308,8 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
         settleableDue: (projection) => charges.getSettleableDueCents(tenantId, processId, projection?.now, projection?.asOf),
         listByProcess: () => repository.listByProcess(tenantId, processId),
         findByClientAction: (_scopeTenantId, actorId, clientActionId) => repository.findByClientAction(tenantId, actorId, clientActionId),
-        insertIntent: (input) => repository.insertIntent(input),
-        insertRef: (ref) => repository.insertRef(ref),
+        insertIntent: (input) => repository.insertIntent(input).catch(refuseUnexpectedWrite),
+        insertRef: (ref) => repository.insertRef(ref).catch(refuseUnexpectedWrite),
         expiry: prismaExpiryScope(tx, tenantId, processId),
         releasePayoutReservation: async (intentId, actorId, now) => {
           try {
@@ -469,6 +471,14 @@ async function findYardAccount(
     FOR SHARE
   `;
   return account;
+}
+
+// CA-03 (B-GRV-PAGAMENTOS-PLATAFORMA) — falha inesperada ao gravar a intenção ou a referência é do sistema: 500 genérico,
+// como no livro e na fila. Crua, a rota responderia 400, como se o pedido estivesse errado. A recusa tipada passa igual.
+function refuseUnexpectedWrite(error: unknown): never {
+  if (error instanceof ImpoundPaymentError) throw error;
+  logger.error({ err: error }, "impound payment intent write failed");
+  throw new ImpoundPaymentError(500, "INTERNAL_SERVER_ERROR", "unknown_error", "Unexpected error.");
 }
 
 // B-LEG-M03-05 (05b-1-R2) — falha ao gravar o livro: a recusa tipada do livro mantém o código; o resto (gatilho, rede, banco)
