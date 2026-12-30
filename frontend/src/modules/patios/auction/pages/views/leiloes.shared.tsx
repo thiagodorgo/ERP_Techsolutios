@@ -304,11 +304,11 @@ export function eventColumns(model: LeiloesViewModel): DenseColumn<AuctionEventL
         );
       },
     },
-    { key: "nome", header: "NOME", sortable: true, sortValue: (item) => item.name, render: (item) => <strong title={item.name}>{item.name}</strong> },
+    { key: "nome", header: "Nome", sortable: true, sortValue: (item) => item.name, render: (item) => item.name },
     {
       key: "auctionOn",
-      header: "DATA DO LEILÃO",
-      width: 164,
+      header: "Data do leilão",
+      width: 136,
       sortable: true,
       tabular: true,
       sortValue: (item) => item.auctionOn,
@@ -316,16 +316,16 @@ export function eventColumns(model: LeiloesViewModel): DenseColumn<AuctionEventL
         const rel = relativeDate(item, today);
         return (
           <span>
-            <span className="pat-mono">{formatDateBr(item.auctionOn)}</span>
-            {rel ? <span style={{ marginLeft: 6, color: NEUTRAL_FG, fontSize: "var(--text-xs)" }}>{rel}</span> : null}
+            <span>{formatDateBr(item.auctionOn)}</span>
+            {rel ? <span className="leiloes-data-relativa">{rel}</span> : null}
           </span>
         );
       },
     },
-    { key: "classificacao", header: "CLASSIFICAÇÃO", width: 160, render: (item) => <ClassificationChip item={item} /> },
-    { key: "situacao", header: "SITUAÇÃO", width: 148, render: (item) => <SituationChip item={item} today={today} /> },
-    { key: "filial", header: "FILIAL", width: 108, render: (item) => item.branchName ?? <span style={{ color: NEUTRAL_FG }}>—</span> },
-    { key: "veiculos", header: "VEÍCULOS", width: 92, align: "right", tabular: true, render: (item) => <strong>{formatCountDash(item.lotCount)}</strong> },
+    { key: "classificacao", header: "Classificação", width: 124, render: (item) => <ClassificationChip item={item} /> },
+    { key: "situacao", header: "Situação", width: 152, render: (item) => <SituationChip item={item} today={today} /> },
+    { key: "filial", header: "Filial", width: 108, render: (item) => item.branchName ?? <span style={{ color: NEUTRAL_FG }}>—</span> },
+    { key: "veiculos", header: "Veículos", width: 72, align: "right", tabular: true, render: (item) => formatCountDash(item.lotCount) },
   ];
 }
 
@@ -567,17 +567,19 @@ function EventActions({ model, item, situation }: { readonly model: LeiloesViewM
 
 export function EventsTable({ model, rows }: { readonly model: LeiloesViewModel; readonly rows: readonly AuctionEventListItem[] }) {
   return (
-    <DenseTable
-      rows={rows}
-      keyForRow={(item) => item.id}
-      columns={eventColumns(model)}
-      sort={null}
-      onSort={() => undefined}
-      onRowClick={(item) => model.onToggleRow(item.id)}
-      expandedKey={model.openId}
-      renderDetail={(item) => <EventDetail model={model} item={item} />}
-      cellTitle={(item, key) => (key === "nome" ? item.name : undefined)}
-    />
+    <div className="leiloes-event-table">
+      <DenseTable
+        rows={rows}
+        keyForRow={(item) => item.id}
+        columns={eventColumns(model)}
+        sort={null}
+        onSort={() => undefined}
+        onRowClick={(item) => model.onToggleRow(item.id)}
+        expandedKey={model.openId}
+        renderDetail={(item) => <EventDetail model={model} item={item} />}
+        cellTitle={(item, key) => (key === "nome" ? item.name : undefined)}
+      />
+    </div>
   );
 }
 
