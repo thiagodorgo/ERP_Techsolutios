@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:erp_techsolutions_mobile/features/campo/ui/evidencia_assinatura_telas.dart';
 import 'package:erp_techsolutions_mobile/features/campo/ui/revisar_leitura_recibo_tela.dart';
 import 'package:erp_techsolutions_mobile/features/campo/ui/prestador_telas.dart';
@@ -9,6 +11,7 @@ import 'captura_helper.dart';
 
 void main() {
   final skip = capturasDir == null;
+  const fotoRecibo = String.fromEnvironment('ERP_CAPTURA_FOTO_RECIBO');
   setUpAll(() async {
     if (skip) return;
     await loadRoboto();
@@ -49,6 +52,8 @@ void main() {
             onAnexar: () {},
             onReenviar: (_) {},
             onSalvarDescricao: (_, _) async {},
+            onCarregarDescricao: (_) async =>
+                'Etiqueta da unidade fotografada.',
           ),
         ),
         (
@@ -63,10 +68,37 @@ void main() {
                 codigo: 'ELE-0102',
                 disponivel: 6,
               ),
+              PecaEstoque(
+                nome: 'Fusível de proteção',
+                saldo: '12 un',
+                codigo: 'ELE-0214',
+                disponivel: 12,
+              ),
+              PecaEstoque(
+                nome: 'Conector de pressão',
+                saldo: '8 un',
+                codigo: 'ELE-0330',
+                disponivel: 8,
+              ),
+              PecaEstoque(
+                nome: 'Relé auxiliar',
+                saldo: '3 un',
+                codigo: 'ELE-0452',
+                disponivel: 3,
+              ),
             ],
           ),
         ),
-        ('assinatura', AssinaturaPaisagemTela(onConfirmar: (_) {})),
+        (
+          'assinatura',
+          AssinaturaPaisagemTela(
+            tracosIniciais:
+                '230,100 240,84 251,70 260,79 255,98 248,108;'
+                '253,101 270,92 282,80 286,84 279,96 289,100 311,87 327,90;'
+                '230,120 271,111 314,106 348,103',
+            onConfirmar: (_) {},
+          ),
+        ),
         (
           'recibo',
           RevisarLeituraReciboTela(
@@ -75,7 +107,8 @@ void main() {
             subtitulo: 'Comprovante da despesa',
             valor: const CampoLido(valor: '84,90'),
             data: const CampoLido(valor: '29/12/2026'),
-            estabelecimento: const CampoLido(valor: 'Posto Central'),
+            estabelecimento: const CampoLido(valor: '99 Cents Only Stores'),
+            foto: fotoRecibo.isEmpty ? null : FileImage(File(fotoRecibo)),
             onConcluir: (_, _, _) {},
           ),
         ),
@@ -100,6 +133,14 @@ void main() {
               ),
             ),
           );
+          if (nome == 'recibo' && fotoRecibo.isNotEmpty) {
+            final context = tester.element(
+              find.byType(RevisarLeituraReciboTela),
+            );
+            await tester.runAsync(
+              () => precacheImage(FileImage(File(fotoRecibo)), context),
+            );
+          }
           await tester.pumpAndSettle();
           if (nome == 'assinatura') {
             expect(
@@ -115,7 +156,12 @@ void main() {
           if (nome == 'recibo' || nome == 'estoque') {
             expect(find.textContaining('Atualizado há'), findsNothing);
           }
-          if (nome == 'estoque') {
+          if (nome == 'estoque' && size.width == 390) {
+            for (final peca in (tela as EstoqueTecnicoTela).pecas) {
+              expect(find.text(peca.nome), findsOneWidget);
+            }
+          }
+          if (nome == 'estoque' && size.width != 390) {
             await tester.tap(find.text('Disjuntor tripolar'));
             await tester.pumpAndSettle();
             final codigo = find.text('ELE-0102').last;
@@ -130,6 +176,20 @@ void main() {
             pixelRatio: 1,
           );
           expect(tester.takeException(), isNull);
+          if (nome == 'evidencia' && size.width == 390) {
+            await tester.tap(find.text('Foto da etiqueta'));
+            await tester.pumpAndSettle();
+            expect(
+              find.text('Etiqueta da unidade fotografada.'),
+              findsOneWidget,
+            );
+            await capturar(
+              tester,
+              'eapadrao-2812-evidencia-descricao-${modo.name}-390',
+              pixelRatio: 1,
+            );
+            expect(tester.takeException(), isNull);
+          }
         });
       }
     }

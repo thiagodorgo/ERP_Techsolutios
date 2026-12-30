@@ -721,12 +721,17 @@ void main() {
             ),
           );
           final partes = ['veiculo', 'avarias', 'fotos', 'assinatura'];
+          const soAssinatura = bool.fromEnvironment(
+            'ERP_CAPTURA_COLETA_ASSINATURA',
+          );
           for (var i = 0; i < partes.length; i++) {
-            await capturar(
-              tester,
-              'eapadrao-2812-coleta-${partes[i]}-${tema.name}-${size.width.toInt()}',
-              pixelRatio: 1,
-            );
+            if (!soAssinatura || partes[i] == 'assinatura') {
+              await capturar(
+                tester,
+                'eapadrao-2812-coleta-${partes[i]}-${tema.name}-${size.width.toInt()}',
+                pixelRatio: 1,
+              );
+            }
             expect(tester.takeException(), isNull);
             if (i < partes.length - 1) await _avancar(tester);
           }
