@@ -35,7 +35,9 @@ export async function requestCteCancellation(context: FiscalApiContext, document
     `/fiscal/documents/${encodeURIComponent(documentId)}/cancel`,
     { ...context, method: "POST", body: { reason, client_action_id: clientActionId } },
   );
-  return result.status === "CANCELLED" ? "cancelled" : "pending";
+  if (result.status === "CANCELLED") return "cancelled";
+  if (result.cancelPending === true) return "pending";
+  throw new Error("Resposta de cancelamento inválida.");
 }
 
 export function cteCancellationUncertain(error: unknown): boolean {
