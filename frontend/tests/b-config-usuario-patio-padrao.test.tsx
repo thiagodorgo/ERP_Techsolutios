@@ -111,7 +111,7 @@ async function mount(element: unknown, path = "/lista") {
   lists = [];
   reviews = [];
   patches = [];
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "pessoa-1", roles: ["Super Admin"], permissions: [...PERMISSIONS] } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant!, id: "org-1" }, user: { ...mockSession.user, id: "pessoa-1", roles: ["Super Admin"], permissions: [...PERMISSIONS] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Organização Exemplo", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Operação", permissions: PERMISSIONS, enabledModules: ["dashboard", "patios"], scope: "tenant" }));
   const container = dom.doc.body.appendChild(dom.doc.createElement("div")) as MiniDomElement;
   const root = createRoot(container as unknown as Element);

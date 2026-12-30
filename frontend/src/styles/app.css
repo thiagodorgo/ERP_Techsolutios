@@ -7468,12 +7468,12 @@ button.opmap-os--atd {
   height: 20px;
   border: none;
   border-radius: 50%;
-  background: var(--border-subtle);
+  background: var(--surface-panel-muted);
   color: var(--text-secondary);
   cursor: pointer;
 }
 
-.opmap-context-banner button:hover { background: var(--border-subtle); color: var(--text-primary); }
+.opmap-context-banner button:hover { background: var(--surface-panel-muted); color: var(--text-primary); }
 
 
 /* Junta pixel + render real: a legenda é UMA linha de 27px como no protótipo. Os 8 itens têm
