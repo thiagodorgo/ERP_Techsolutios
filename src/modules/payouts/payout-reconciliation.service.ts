@@ -5,7 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { formatCents } from "../reports/billing/billing.money.js";
 import type { PayoutLedgerReach } from "./payout-ledger.types.js";
-import { payoutProofHash } from "./payout-outbox.types.js";
+import { PAYOUT_DISPATCH_NEEDS_REVIEW, payoutProofHash } from "./payout-outbox.types.js";
 import { appendPayoutOutboxEventTx } from "./payout-outbox-prisma.repository.js";
 import type { NewObligationPaymentConfirmation, PayoutObligationReceiptDecision } from "./payout-obligation.types.js";
 import type { PayoutReconciliationTarget } from "./payout-reconciliation-prisma.repository.js";
@@ -39,10 +39,13 @@ export type PayoutReconciliationFacts = {
   /** Partes a creditar fora da plataforma; a margem interna não entra. */
   readonly parts: { readonly total: number; readonly settled: number; readonly amountCents: bigint; readonly creditedCents: bigint };
   readonly retainedCents: bigint;
+  readonly dispatchNeedsReview?: boolean;
   readonly receipts: readonly PayoutReceiptFact[];
 };
 
-export const PAYOUT_DIVERGENCES = ["duplicate_payment", "paid_above_expected", "receipt_without_settled_payment"] as const;
+export const PAYOUT_DIVERGENCES = [
+  "duplicate_payment", "paid_above_expected", "receipt_without_settled_payment", PAYOUT_DISPATCH_NEEDS_REVIEW,
+] as const;
 export type PayoutDivergence = (typeof PAYOUT_DIVERGENCES)[number];
 export type PayoutReconciliationState = "not_settled" | "awaiting_confirmation" | "awaiting_credits" | "reconciled" | "needs_review";
 
@@ -58,7 +61,8 @@ export class EmptyPayoutReconciliationReader implements PayoutReconciliationRead
 }
 
 export function payoutDivergences(
-  { settled, receipts, grossCents, hasBook }: Pick<PayoutReconciliationFacts, "settled" | "receipts" | "grossCents" | "hasBook">,
+  { settled, receipts, grossCents, hasBook, dispatchNeedsReview }: Pick<PayoutReconciliationFacts,
+    "settled" | "receipts" | "grossCents" | "hasBook" | "dispatchNeedsReview">,
 ): PayoutDivergence[] {
   const own = receipts.filter((receipt) => receipt.ownPayment);
   // Esperado da conciliação: o total do livro da cobrança (grossCents) quando há livro. Sem livro
@@ -68,6 +72,7 @@ export function payoutDivergences(
     duplicate_payment: receipts.some((receipt) => receipt.kind === "DUPLICATE_HELD"),
     paid_above_expected: own.some((receipt) => receipt.accumulatedCents > expectedOf(receipt)),
     receipt_without_settled_payment: !settled && own.length > 0,
+    [PAYOUT_DISPATCH_NEEDS_REVIEW]: dispatchNeedsReview === true,
   };
   return PAYOUT_DIVERGENCES.filter((code) => present[code]);
 }

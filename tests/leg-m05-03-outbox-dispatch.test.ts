@@ -5,6 +5,8 @@ import {
   PayoutOutboxDispatcher, type PayoutDispatchCommand, type PayoutDispatchLease, type PayoutDispatchResult, type PayoutDispatchStore,
 } from "../src/modules/payouts/payout-outbox.dispatcher.js";
 import type { RecoveryPart, SplitPart, SplitPaymentProviderPort } from "../src/modules/subscription-billing/providers/payment/split-payment-provider.port.js";
+import { PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN } from "../src/modules/payouts/payout-outbox.types.js";
+import { OUTBOX_MAX_ATTEMPTS } from "../src/modules/subscription-billing/outbox/outbox.types.js";
 
 const release: Extract<PayoutDispatchCommand, { kind: "release" }> = {
   kind: "release", chargeRef: "ch-fixture", releaseId: "release-1", holdId: "hold-1", chargeId: "charge-1",
@@ -21,11 +23,12 @@ const credit: SplitPart = {
 };
 const start = new Date("2027-01-13T01:00:00Z");
 
-function fixture(command: PayoutDispatchCommand, enabled?: boolean) {
+function fixture(command: PayoutDispatchCommand, enabled?: boolean, priorAttempts = 0) {
   let lease: PayoutDispatchLease = {
     tenantId: "org", id: "event", aggregateId: "aggregate", eventType: command.kind === "release" ? "hold_release" : "refund",
-    target: "stripe", token: "token", attempt: 0, operationFingerprint: null,
+    target: "stripe", token: "token", attempt: priorAttempts, sendWindowOpen: false, operationFingerprint: null,
   };
+  let fingerprint: string | null = priorAttempts > 0 ? PAYOUT_SEND_NOT_STARTED : null;
   let now = start;
   let open = false;
   let terminal = false;
@@ -38,7 +41,10 @@ function fixture(command: PayoutDispatchCommand, enabled?: boolean) {
       assert.equal(at, now);
       if (!terminal) {
         open = true;
-        lease = { ...lease, attempt: lease.attempt + 1 };
+        lease = {
+          ...lease, attempt: Math.min(lease.attempt + 1, OUTBOX_MAX_ATTEMPTS),
+          sendWindowOpen: lease.attempt < OUTBOX_MAX_ATTEMPTS, operationFingerprint: fingerprint,
+        };
         return lease;
       }
     },
@@ -48,6 +54,13 @@ function fixture(command: PayoutDispatchCommand, enabled?: boolean) {
       open = false;
       return command;
     },
+    async beginSend(current) {
+      assert.equal(open, false);
+      assert.equal(current, lease);
+      if (fingerprint !== null && fingerprint !== PAYOUT_SEND_NOT_STARTED) return false;
+      fingerprint = PAYOUT_SEND_OUTCOME_UNKNOWN;
+      return true;
+    },
     async checkRefundCounters() {},
     async finish(current, input, result) {
       assert.equal(open, false);
@@ -56,7 +69,7 @@ function fixture(command: PayoutDispatchCommand, enabled?: boolean) {
       results.push(result);
       terminal = result.status !== "PENDING";
       if (result.status === "PENDING") {
-        lease = { ...lease, operationFingerprint: result.operationFingerprint ?? lease.operationFingerprint };
+        fingerprint = result.operationFingerprint ?? fingerprint ?? PAYOUT_SEND_NOT_STARTED;
         now = result.retryAt;
       }
       return true;
@@ -122,9 +135,12 @@ test("T-11 · perder a resposta obriga a reconsultar o crédito antes de transfe
 });
 
 test("M45 · um split físico diferente impede saída de dinheiro", async () => {
-  const { dispatcher, results } = fixture({ ...release, holdSplitRef: "unrelated" }, true);
-  assert.equal(await dispatcher.dispatchOne("org"), "FAILED");
-  assert.deepEqual(results, [{ status: "FAILED", reason: "hold_funding_unconfirmed" }]);
+  const { dispatcher, port, results } = fixture({ ...release, holdSplitRef: "unrelated" }, true);
+  let sends = 0;
+  port.transferBetweenRecipients = async () => { sends++; return { status: "PENDING", transferRef: "unexpected" }; };
+  assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
+  assert.equal(sends, 0);
+  assert.equal(results[0]?.status === "PENDING" && results[0].reason, "hold_funding_unconfirmed");
 });
 
 const refund: Extract<PayoutDispatchCommand, { kind: "refund" }> = {
@@ -139,7 +155,7 @@ const recovered: readonly RecoveryPart[] = refund.debits.map((part) => ({
   recoveredCents: part.amountCents, recoveryRef: `recovery-${part.role}`, holdReductionCents: part.heldCents,
 }));
 
-test("T-18/T-19 · sucesso global ou débito do pátio na conta da gestora falham", async () => {
+test("T-18/T-19 · sucesso global ou débito do pátio na conta da gestora não comprovam estorno", async () => {
   for (const [response, reason] of [
     [[recovered[1]!], "recipient_recovery_missing"],
     [[{ ...recovered[0]!, recipientRef: "manager-account" }, recovered[1]!], "recipient_recovery_mismatch"],
@@ -150,8 +166,8 @@ test("T-18/T-19 · sucesso global ou débito do pátio na conta da gestora falha
       assert.deepEqual(input, { tenantId: "org", chargeId: "ch-fixture", refundCents: 90, idempotencyKey: "payout-refund:refund-1" });
       return response;
     };
-    assert.equal(await dispatcher.dispatchOne("org"), "FAILED");
-    assert.deepEqual(results, [{ status: "FAILED", reason }]);
+    assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
+    assert.equal(results[0]?.status === "PENDING" && results[0].reason, reason);
   }
 });
 
@@ -168,7 +184,7 @@ test("T-11/T-25 · reconsulta de estorno completa o evento pelos comprovantes se
   ] }]);
 });
 
-test("T-12 · retomada usa 1, 5, 15 e 60 minutos e termina na oitava falha", async () => {
+test("T-12 · retomada usa 1, 5, 15 e 60 minutos e pede conferência no limite sem habilitar envio", async () => {
   const { dispatcher, port, results } = fixture(release, true);
   port.getSplitStatus = async () => { throw new Error("segredo sintético indisponível"); };
   const minute = 60_000;
@@ -178,9 +194,15 @@ test("T-12 · retomada usa 1, 5, 15 e 60 minutos e termina na oitava falha", asy
     now += delay * minute;
     assert.deepEqual(results.at(-1), { status: "PENDING", reason: "provider_response_unavailable", operationFingerprint: undefined, retryAt: new Date(now) });
   }
-  assert.equal(await dispatcher.dispatchOne("org"), "FAILED");
-  assert.deepEqual(results.at(-1), { status: "FAILED", reason: "provider_response_unavailable" });
-  assert.equal(await dispatcher.dispatchOne("org"), "EMPTY");
+  assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
+  assert.deepEqual(results.at(-1), {
+    status: "PENDING", reason: "payout_dispatch_needs_review", operationFingerprint: undefined, retryAt: new Date(now + 60 * minute),
+  });
+  port.getSplitStatus = async (id) => ({ chargeId: id, status: "paid", parts: [funding] });
+  let sends = 0;
+  port.transferBetweenRecipients = async () => { sends++; return { status: "PENDING", transferRef: "unexpected" }; };
+  assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
+  assert.equal(sends, 0);
 });
 
 test("T-11-R2 · 429 mantém a dívida pendente até a janela informada pelo provedor", async () => {
@@ -201,4 +223,104 @@ test("T-20 · competência fechada impede a chamada de estorno ao provedor", asy
   assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
   assert.equal(sends, 0);
   assert.equal(results[0]?.status === "PENDING" && results[0].reason, "refund_counter_not_ready");
+});
+
+for (const attempt of [1, 7, 8]) {
+  test(`G1 · devolução sem resposta na tentativa ${attempt} reconsulta sem reenviar e contabiliza uma vez`, async () => {
+    const { dispatcher, port, store, results } = fixture(refund, true, attempt - 1);
+    let sends = 0;
+    let postedCents = 0;
+    let visible = false;
+    port.getRefundStatus = async () => visible ? recovered : [];
+    port.getSplitStatus = async (id) => ({ chargeId: id, status: "paid", parts: [funding, credit] });
+    port.refundSplit = async () => {
+      sends++;
+      throw new Error("resposta perdida depois da devolução");
+    };
+    const finish = store.finish;
+    store.finish = async (lease, command, result, now) => {
+      if (result.status === "SENT") postedCents += result.evidence.reduce((sum, part) => sum + part.amountCents, 0);
+      return finish(lease, command, result, now);
+    };
+    assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
+    assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
+    assert.deepEqual([sends, postedCents], [1, 0]);
+    if (attempt >= 7) {
+      const result = results.at(-1);
+      assert.equal(result?.status === "PENDING" && result.reason, "payout_dispatch_needs_review");
+    }
+    visible = true;
+    assert.equal(await dispatcher.dispatchOne("org"), "SENT");
+    assert.equal(await dispatcher.dispatchOne("org"), "EMPTY");
+    assert.deepEqual([sends, postedCents], [1, 90]);
+  });
+}
+
+test("G1 · processo cai depois da resposta e a próxima execução reconsulta antes de contabilizar", async () => {
+  const { dispatcher, port, store, results } = fixture(refund, true, 7);
+  let sends = 0;
+  let visible = false;
+  port.getRefundStatus = async () => visible ? recovered : [];
+  port.getSplitStatus = async (id) => ({ chargeId: id, status: "paid", parts: [funding, credit] });
+  port.refundSplit = async () => { sends++; return recovered; };
+  const finish = store.finish;
+  store.finish = async () => { throw new Error("processo interrompido antes do COMMIT"); };
+  await assert.rejects(dispatcher.dispatchOne("org"), /antes do COMMIT/);
+  store.finish = finish;
+  assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
+  assert.equal(sends, 1);
+  visible = true;
+  assert.equal(await dispatcher.dispatchOne("org"), "SENT");
+  assert.equal(await dispatcher.dispatchOne("org"), "EMPTY");
+  assert.deepEqual(results.map((result) => result.status), ["PENDING", "SENT"]);
+});
+
+for (const attempt of [1, 8]) {
+  test(`G1 · repasse sem resposta na tentativa ${attempt} aguarda crédito individual sem segunda transferência`, async () => {
+    const { dispatcher, port } = fixture(release, true, attempt - 1);
+    let sends = 0;
+    let visible = false;
+    port.getSplitStatus = async (id) => ({
+      chargeId: id, status: "paid", parts: visible ? [funding, credit] : [funding],
+    });
+    port.transferBetweenRecipients = async () => {
+      sends++;
+      throw new Error("resposta perdida depois da transferência");
+    };
+    assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
+    assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
+    assert.equal(sends, 1);
+    visible = true;
+    assert.equal(await dispatcher.dispatchOne("org"), "SENT");
+    assert.equal(await dispatcher.dispatchOne("org"), "EMPTY");
+  });
+}
+
+test("G1 · recusa de toda a devolução pelo provedor continua terminal", async () => {
+  const { dispatcher, port, results } = fixture(refund, true, 7);
+  port.getRefundStatus = async () => recovered.map(({ role, recipientRef, amountCents, holdReductionCents }) => ({
+    role, recipientRef, amountCents, holdReductionCents, status: "FAILED",
+  }));
+  assert.equal(await dispatcher.dispatchOne("org"), "FAILED");
+  assert.equal(await dispatcher.dispatchOne("org"), "EMPTY");
+  assert.equal(results[0]?.status, "FAILED");
+});
+
+test("G1 · recusa de uma parte e débito confirmado de outra exigem conferência", async () => {
+  const { dispatcher, port } = fixture(refund, true, 7);
+  const [yard, manager] = recovered;
+  port.getRefundStatus = async () => [
+    yard!,
+    { ...manager!, status: "FAILED", recoveredCents: undefined, recoveryRef: undefined },
+  ];
+  assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
+  port.getRefundStatus = async () => recovered;
+  assert.equal(await dispatcher.dispatchOne("org"), "SENT");
+});
+
+test("G1 · transferência explicitamente recusada continua terminal", async () => {
+  const { dispatcher, port } = fixture(release, true, 7);
+  port.transferBetweenRecipients = async () => ({ status: "FAILED", transferRef: "transfer-refused" });
+  assert.equal(await dispatcher.dispatchOne("org"), "FAILED");
+  assert.equal(await dispatcher.dispatchOne("org"), "EMPTY");
 });

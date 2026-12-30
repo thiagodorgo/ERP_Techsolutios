@@ -9,6 +9,11 @@ export type PayoutOutboxAggregateType = (typeof PAYOUT_OUTBOX_AGGREGATE_TYPES)[n
 export const PAYOUT_OUTBOX_STATUSES = ["PENDING", "CANCELLED", "SENT", "FAILED"] as const;
 export type PayoutOutboxStatus = (typeof PAYOUT_OUTBOX_STATUSES)[number];
 
+// O campo operation_fingerprint guarda estes marcadores ou um SHA-256 da referência externa.
+export const PAYOUT_SEND_NOT_STARTED = "not_started";
+export const PAYOUT_SEND_OUTCOME_UNKNOWN = "outcome_unknown";
+export const PAYOUT_DISPATCH_NEEDS_REVIEW = "payout_dispatch_needs_review";
+
 export type PayoutOutboxEventInput = {
   readonly tenantId: string;
   readonly aggregateType: PayoutOutboxAggregateType;

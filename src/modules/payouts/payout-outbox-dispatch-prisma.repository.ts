@@ -5,7 +5,8 @@ import { OUTBOX_MAX_ATTEMPTS, OUTBOX_ORPHAN_MS } from "../subscription-billing/o
 import type { ReadLegacyPayoutPosition } from "./payout-legacy-confirmation.port.js";
 import { lockCanonicalObligation } from "./payout-obligation-lock.js";
 import { newPayoutDisposition } from "./payout-settlement.service.js";
-import { PayoutOutboxDispatcher } from "./payout-outbox.dispatcher.js";
+import { PayoutOutboxDispatcher, payoutSendMayHaveStarted } from "./payout-outbox.dispatcher.js";
+import { PAYOUT_DISPATCH_NEEDS_REVIEW, PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN } from "./payout-outbox.types.js";
 import type {
   PayoutDebit, PayoutDispatchDeps, PayoutDispatchCommand, PayoutDispatchLease, PayoutDispatchResult, PayoutDispatchStore,
 } from "./payout-outbox.dispatcher.js";
@@ -24,10 +25,11 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
   claim(tenantId: string, targets: readonly string[], now: Date): Promise<PayoutDispatchLease | undefined> {
     const token = randomUUID();
     const expires = new Date(now.getTime() + OUTBOX_ORPHAN_MS);
+    // Tentativa anterior sem marcador pode ser uma execução antiga ou uma queda antes do fecho.
     return withTenantRls(this.client, tenantId, async (tx) => {
       const [row] = await tx.$queryRaw<Array<Omit<PayoutDispatchLease, "tenantId" | "token">>>`
         WITH candidate AS (
-          SELECT id FROM payout_outbox_events
+          SELECT id, attempts FROM payout_outbox_events
           WHERE tenant_id = ${tenantId}::uuid AND status = 'PENDING'
             AND (event_type = 'hold_release' OR (${this.resolveRefundCounters !== undefined} AND event_type = 'refund'))
             AND target = ANY(${[...targets]}::text[])
@@ -38,11 +40,16 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
         )
         UPDATE payout_outbox_events e SET
           claim_token = ${token}::uuid, lease_until = ${expires},
-          attempts = LEAST(e.attempts + 1, ${OUTBOX_MAX_ATTEMPTS}::integer)
+          attempts = LEAST(e.attempts + 1, ${OUTBOX_MAX_ATTEMPTS}::integer),
+          operation_fingerprint = COALESCE(e.operation_fingerprint,
+            CASE WHEN e.attempts > 0 THEN ${PAYOUT_SEND_OUTCOME_UNKNOWN}::text ELSE ${PAYOUT_SEND_NOT_STARTED}::text END),
+          last_error = CASE WHEN e.attempts >= ${OUTBOX_MAX_ATTEMPTS}::integer
+            THEN ${PAYOUT_DISPATCH_NEEDS_REVIEW}::text ELSE e.last_error END
         FROM candidate
         WHERE e.tenant_id = ${tenantId}::uuid AND e.id = candidate.id
         RETURNING e.id, e.aggregate_id AS "aggregateId", e.event_type AS "eventType", e.target,
-          e.attempts AS attempt, e.operation_fingerprint AS "operationFingerprint"
+          e.attempts AS attempt, e.operation_fingerprint AS "operationFingerprint",
+          candidate.attempts < ${OUTBOX_MAX_ATTEMPTS}::integer AS "sendWindowOpen"
       `;
       return row && { ...row, tenantId, token };
     });
@@ -52,7 +59,20 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
     return lease.eventType === "hold_release" ? this.readRelease(lease) : this.readRefund(lease);
   }
 
-  private readRelease({ tenantId, id, aggregateId, target }: PayoutDispatchLease) {
+  beginSend(lease: PayoutDispatchLease, now: Date): Promise<boolean> {
+    return withTenantRls(this.client, lease.tenantId, async (tx) => {
+      const updated = await tx.$executeRaw`
+        UPDATE payout_outbox_events
+        SET operation_fingerprint = ${PAYOUT_SEND_OUTCOME_UNKNOWN}, last_error = NULL
+        WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.id}::uuid AND status = 'PENDING'
+          AND claim_token = ${lease.token}::uuid AND lease_until > ${now}
+          AND (operation_fingerprint IS NULL OR operation_fingerprint = ${PAYOUT_SEND_NOT_STARTED})
+      `;
+      return updated === 1;
+    });
+  }
+
+  private readRelease({ tenantId, id, aggregateId, target, operationFingerprint }: PayoutDispatchLease) {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const rows = await tx.$queryRaw<Array<Omit<Extract<PayoutDispatchCommand, { kind: "release" }>, "kind" | "heldCents" | "yardCents"> & {
         heldCents: bigint; yardCents: bigint; obligation_key: string; yard_id: string;
@@ -80,11 +100,13 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
       if (rows.length !== 1 || !row || !row.chargeRef?.trim() || !row.holdSplitRef?.trim() ||
           !row.fromRecipientRef?.trim() || !row.toRecipientRef?.trim() || row.fromRecipientRef === row.toRecipientRef ||
           row.heldCents <= 0n || row.yardCents < 0n || row.yardCents > row.heldCents) return;
-      if (!this.readLegacyPosition) return;
       const { obligation_key: obligationKey, yard_id: yardId, ...binding } = row;
-      await lockCanonicalObligation(tx, tenantId, obligationKey);
-      const position = await this.readLegacyPosition(tx, { tenantId, yardId, obligationKey });
-      if (newPayoutDisposition(obligationKey, position) !== "RELEASABLE") return;
+      if (row.yardCents === 0n || !payoutSendMayHaveStarted(operationFingerprint)) {
+        if (!this.readLegacyPosition) return;
+        await lockCanonicalObligation(tx, tenantId, obligationKey);
+        const position = await this.readLegacyPosition(tx, { tenantId, yardId, obligationKey });
+        if (newPayoutDisposition(obligationKey, position) !== "RELEASABLE") return;
+      }
       return { kind: "release", ...binding, heldCents: Number(row.heldCents), yardCents: Number(row.yardCents) } as const;
     });
   }
@@ -167,7 +189,11 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
         UPDATE payout_outbox_events SET status = ${result.status},
           last_error = ${result.status === "SENT" ? null : result.reason},
           claim_token = NULL, lease_until = NULL,
-          operation_fingerprint = COALESCE(${result.status === "PENDING" ? result.operationFingerprint ?? null : null}, operation_fingerprint),
+          operation_fingerprint = COALESCE(
+            ${result.status === "PENDING" ? result.operationFingerprint ?? null : null},
+            operation_fingerprint,
+            ${result.status === "PENDING" ? PAYOUT_SEND_NOT_STARTED : null}
+          ),
           next_attempt_at = ${result.status === "PENDING" ? result.retryAt : null},
           provider_evidence = ${evidence}::jsonb
         WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.id}::uuid AND status = 'PENDING'

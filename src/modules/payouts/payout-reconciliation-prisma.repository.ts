@@ -8,6 +8,7 @@ import { PrismaPayoutObligationRepository } from "./payout-obligation-prisma.rep
 import type { NewObligationPaymentConfirmation, PayoutObligationReceiptDecision } from "./payout-obligation.types.js";
 import { persistPayoutObligationReceipt } from "./payout-settlement.service.js";
 import { PayoutError } from "./payout.types.js";
+import { PAYOUT_DISPATCH_NEEDS_REVIEW } from "./payout-outbox.types.js";
 import type { PayoutLedgerReach } from "./payout-ledger.types.js";
 import type { PayoutReceiptFact, PayoutReconciliationFacts, PayoutReconciliationReader, PayoutReconciliationWriteBody } from "./payout-reconciliation.service.js";
 
@@ -22,6 +23,7 @@ export type PayoutReconciliationTarget = {
 type ChargeRecord = {
   id: string; process_id: string; settled: boolean; settled_at: Date | null; gross_cents: bigint; has_book: boolean;
   parts: number; settled_parts: number; amount_cents: bigint; credited_cents: bigint; retained_cents: bigint;
+  dispatch_needs_review: boolean;
 };
 type ReceiptRecord = {
   own_payment: boolean; channel: PayoutReceiptFact["channel"]; kind: PayoutReceiptFact["kind"];
@@ -41,7 +43,19 @@ export class RlsPrismaPayoutReconciliationReader implements PayoutReconciliation
         SELECT c."id", c."process_id", i."status" = 'settled' AND i."settled_at" IS NOT NULL AS "settled", i."settled_at",
                COALESCE(ledger."amount_cents", ${cents(Prisma.sql`c."gross_amount"`)}) AS "gross_cents",
                ledger."amount_cents" IS NOT NULL AS "has_book",
-               part."parts", part."settled_parts", part."amount_cents", part."credited_cents", held."retained_cents"
+               part."parts", part."settled_parts", part."amount_cents", part."credited_cents", held."retained_cents",
+               EXISTS (
+                 SELECT 1 FROM payout_outbox_events e
+                 JOIN payout_refunds f ON f.tenant_id = e.tenant_id AND f.id = e.aggregate_id
+                 WHERE e.tenant_id = c.tenant_id AND f.charge_id = c.id AND e.event_type = 'refund'
+                   AND e.status = 'PENDING' AND e.last_error = ${PAYOUT_DISPATCH_NEEDS_REVIEW}
+                 UNION ALL
+                 SELECT 1 FROM payout_outbox_events e
+                 JOIN payout_hold_releases r ON r.tenant_id = e.tenant_id AND r.outbox_event_id = e.id
+                 JOIN payout_holds h ON h.tenant_id = r.tenant_id AND h.id = r.hold_id
+                 WHERE e.tenant_id = c.tenant_id AND h.charge_id = c.id AND e.event_type = 'hold_release'
+                   AND e.status = 'PENDING' AND e.last_error = ${PAYOUT_DISPATCH_NEEDS_REVIEW}
+               ) AS dispatch_needs_review
         FROM "payout_charges" c
         JOIN "impound_payment_intents" i ON i."tenant_id" = c."tenant_id" AND i."id" = c."intent_id"
         LEFT JOIN LATERAL (
@@ -84,6 +98,7 @@ export class RlsPrismaPayoutReconciliationReader implements PayoutReconciliation
         hasBook: charge.has_book,
         parts: { total: charge.parts, settled: charge.settled_parts, amountCents: charge.amount_cents, creditedCents: charge.credited_cents },
         retainedCents: charge.retained_cents,
+        dispatchNeedsReview: charge.dispatch_needs_review,
         receipts: receipts.map((row) => ({
           ownPayment: row.own_payment, channel: row.channel, kind: row.kind, expectedCents: row.expected_cents,
           accumulatedCents: row.accumulated_cents, confirmedAt: row.confirmed_at, refundCase: row.refund_case,
