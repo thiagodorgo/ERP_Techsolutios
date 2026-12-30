@@ -104,20 +104,25 @@ export function PlatformCloudBillingScreen({ data, loading, month, model, access
             avisos do custo do mês que o vazio não diz (rateio em processamento, rateio vazio, moeda desconhecida) */}
         <CloudBillingHeader model={model} access={access} onMonth={handlers.onMonth} onAction={handlers.onAction} />
         <CloudBillingBanners model={model} access={access} onAction={handlers.onAction} emptyState />
-        {pending ? null : imported ? (
-          <StatePanel tone="empty" title={`Nenhum custo nem assinatura em ${monthLabel(month)}`} detail={`O arquivo de custo de ${monthLabel(month)} já foi importado; o custo aparece quando o rateio do mês concluir.`} actions={<> {access.runAllocation ? (
-              <button type="button" className="pat-btn pat-btn--primary" onClick={() => handlers.onAction({ kind: "run" })}>
-                <Play size={13} aria-hidden="true" />
-                Rodar rateio do mês
-              </button>
-            ) : null} </>} />
-        ) : (
-          <StatePanel tone="empty" title={`Nenhum custo nem assinatura em ${monthLabel(month)}`} detail="Escolha outro mês no seletor acima ou importe o arquivo de custo deste mês." actions={<> {access.importCosts ? (
-              <button type="button" className="pat-btn pat-btn--primary" onClick={() => handlers.onAction({ kind: "import" })}>
-                <Upload size={14} aria-hidden="true" />
-                Importar arquivo de custo
-              </button>
-            ) : null} </>} />
+        {/* o vazio chega depois do carregamento: o leitor de tela precisa do anúncio */}
+        {pending ? null : (
+          <div role="status">
+            {imported ? (
+              <StatePanel tone="empty" title={`Nenhum custo nem assinatura em ${monthLabel(month)}`} detail={`O arquivo de custo de ${monthLabel(month)} já foi importado; o custo aparece quando o rateio do mês concluir.`} actions={<> {access.runAllocation ? (
+                  <button type="button" className="pat-btn pat-btn--primary" onClick={() => handlers.onAction({ kind: "run" })}>
+                    <Play size={13} aria-hidden="true" />
+                    Rodar rateio do mês
+                  </button>
+                ) : null} </>} />
+            ) : (
+              <StatePanel tone="empty" title={`Nenhum custo nem assinatura em ${monthLabel(month)}`} detail="Escolha outro mês no seletor acima ou importe o arquivo de custo deste mês." actions={<> {access.importCosts ? (
+                  <button type="button" className="pat-btn pat-btn--primary" onClick={() => handlers.onAction({ kind: "import" })}>
+                    <Upload size={14} aria-hidden="true" />
+                    Importar arquivo de custo
+                  </button>
+                ) : null} </>} />
+            )}
+          </div>
         )}
       </div>
     );

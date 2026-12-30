@@ -40,7 +40,10 @@ function clientWith(scopes: ReadonlyArray<Record<string, unknown>>) {
     fine: table, damage: table, maintenanceOrder: table,
     damageAttachment: { findMany: touch("list", []), findFirst: touch("find", null), create: touch("create", {}), deleteMany: touch("delete", {}) },
     userAccessScope: { findMany: async () => scopes },
-    user: { findFirst: async () => null },
+    user: { findFirst: async () => null, findMany: async ({ where }: { where: { tenant_id: string } }) => {
+      assert.equal(where.tenant_id, tenantId, "a busca de condutor fica na organização");
+      return [];
+    } },
     userRoleAssignment: { count: async () => 0 },
   };
   return { client: client as never, wheres, attachments };
@@ -56,13 +59,14 @@ const reach = { OR: [
   { created_by: userId },
 ] };
 
-for (const [name, Repository] of [["multa", PrismaFineRepository], ["avaria", PrismaDamageRepository]] as const) {
+// A lista de multas lê itens, contagem e totais do servidor; a de avarias, itens e contagem. Todas no mesmo recorte.
+for (const [name, Repository, listReads] of [["multa", PrismaFineRepository, 3], ["avaria", PrismaDamageRepository, 2]] as const) {
   test(`${name}: lista, total e detalhe saem recortados pelo pátio de base da viatura`, async () => {
     const { client, wheres } = ofYard();
     const repository = new Repository(client);
     await repository.list({ ...page, search: "freio", visibleTo: userId });
     await repository.findById(tenantId, randomUUID(), userId);
-    assert.equal(wheres.length, 3);
+    assert.equal(wheres.length, listReads + 1);
     for (const where of wheres) {
       assert.equal(where.AND[0].tenant_id, tenantId);
       assert.deepEqual(where.AND[1], reach);
@@ -72,7 +76,7 @@ for (const [name, Repository] of [["multa", PrismaFineRepository], ["avaria", Pr
   test(`${name}: empresa inteira e contas internas leem sem recorte; sem alcance, só as sem base`, async () => {
     const wide = clientWith([scope({ scope_type: "ORGANIZATION" })]);
     await new Repository(wide.client).list({ ...page, visibleTo: userId });
-    assert.deepEqual(wide.wheres, [{ tenant_id: tenantId }, { tenant_id: tenantId }]);
+    assert.deepEqual(wide.wheres, Array.from({ length: listReads }, () => ({ tenant_id: tenantId })));
 
     const internal = clientWith([]);
     await new Repository(internal.client).list(page);
@@ -90,7 +94,7 @@ for (const [name, Repository] of [["multa", PrismaFineRepository], ["avaria", Pr
 test("a busca da multa por texto e prazo não perde o filtro próprio dela", async () => {
   const { client, wheres } = ofYard();
   await new PrismaFineRepository(client).list({ ...page, search: "freio", prazoFrom: new Date(), visibleTo: userId });
-  assert.equal(wheres[0].AND[0].OR.length, 3);
+  assert.equal(wheres[0].AND[0].OR.length, 8);
   assert.equal(wheres[0].AND[0].AND.length, 1);
 });
 

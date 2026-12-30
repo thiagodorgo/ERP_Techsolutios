@@ -45,7 +45,7 @@ const NAO_TROCAM: readonly (readonly [RegExp, string])[] = [
   [/^--color-neutral-0$/, "papel"],
   [/^--ps-previa-/, "a prévia de cada esquema mostra o próprio esquema"],
   [/^--color-chart-/, "séries de gráfico: legíveis sobre o painel escuro"],
-  [/^--surface-glass-navy-rgb$/, "vidro escuro sobre o mapa"],
+  [/^--surface-glass-navy(-rgb)?$/, "vidro escuro sobre o mapa"],
   [/^--text-inverse$/, "letra clara sobre fundo escuro nos seis esquemas"],
   [/^--ps-(filete|amarelo|amarelo-hover|sobre-amarelo|painel-texto)$/, "marca"],
   [/^--ps-sb-(texto-forte|contador|sobre-contador|realce|realce-hover|btn-hover|campo-fundo|borda-botao|borda-botao-icone|borda-botao-sombra)$/, "o Grafite já é escuro na sidebar"],

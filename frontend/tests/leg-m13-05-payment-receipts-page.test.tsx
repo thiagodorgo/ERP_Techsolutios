@@ -9,7 +9,7 @@ import { elements, installMiniDom, propsOf, text, type MiniDomElement, type Mini
 // sai do montador REAL do servidor (`buildPaymentReceiptReport`): nome de campo que mude lá quebra aqui. Dados fictícios.
 process.env.VITE_USE_MOCKS = "false";
 process.env.DATABASE_URL ??= "postgresql://ficticio:ficticio@127.0.0.1:1/ficticio";
-const { buildPaymentReceiptReport } = await import("../../src/modules/reports/payment-receipts.service");
+const { buildPaymentReceiptReport } = await import("../../src/modules/reports/payment-receipts.report");
 const dom = installMiniDom();
 const tab = new Map<string, string>();
 (dom.win as unknown as { sessionStorage: unknown }).sessionStorage = { getItem: (key: string) => tab.get(key) ?? null, setItem: (key: string, value: string) => void tab.set(key, value), removeItem: (key: string) => void tab.delete(key) };
