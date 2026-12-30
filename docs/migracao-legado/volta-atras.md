@@ -87,8 +87,9 @@ com `clientActionId`, `reasonCode` e `reasonNote` por ato.
    as células por grupo e campo, em centavos. Um fato sem `cells` deixa o extrato inteiro sem releitura.
    **Pagamentos e estornos:** `buildM03ReconciliationSnapshot` (`importers/m03.reconciliation.ts`) monta os seis valores
    dos dois lados. Moeda, obrigação, liquidação e estado vêm de quem leu a origem, com a prova; o que faltar fica em
-   espera e bloqueia. Extrato e conta só conferem o valor: não contam de novo. Ainda não há comando que leia o acervo
-   para ele.
+   espera e bloqueia. Extrato e conta só conferem o valor: não contam de novo. `m03-archive-snapshot.ts`
+   lê o lado do acervo, só leitura, e guarda o retrato com `--record`. O legado conhecido não tem as tabelas
+   `m10_pagamentos` e `m10_estornos`: ali o dinheiro está em `contas` e `conta_corrente`, que sem ligação ficam em espera.
    **Quem preenche:** `financial-evidence.ts compose` preenche `cells` antes da conciliação, `reconcile-snapshot.ts`
    concilia esse retrato (seco por padrão; grava só com `--record`, em linha nova) e `financial-evidence.ts assemble`
    copia o resumo e o selo do relatório gravado. Preencher `cells` depois de conciliar muda o selo e o portão não abre.

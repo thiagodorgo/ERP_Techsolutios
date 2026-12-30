@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "zz-clcorte-3012-t13",
   "reason": "Releitura do acervo do lote pela conciliação da volta depois de abrir e leituras do portão financeiro da abertura.",
-  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO; T13-autorizacoes.md, 30/12 16:20 (SP), clcorte 5ba4f0866, e 30/12 16:46 (SP), clcorte a9c54a8e1, e 30/12 17:39 (SP), clcorte d40754d6f",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO; T13-autorizacoes.md, 30/12 16:20 (SP), clcorte 5ba4f0866, e 30/12 16:46 (SP), clcorte a9c54a8e1, e 30/12 17:39 (SP), clcorte d40754d6f, e 30/12 18:50 (SP), leitura do acervo para o retrato do M03",
   "operations": [
     {
       "kind": "add",
@@ -53,6 +53,11 @@
       "kind": "add",
       "key": "L1\tsrc/modules/legacy-import/rollback-fact-sources.ts\t-.readAbatementChanges\ttx.financialTitleAbatement\tfinancialTitleAbatement.findMany\tfinancial_title_abatements\tPARAMETRO(tx)\t×1",
       "reason": "Lê os abatimentos dos títulos do lote filtrando organização e título; só leitura."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/m03-archive-reader.ts\t-.read\ttx.historicalRecord\thistoricalRecord.findMany\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Lê as linhas de dinheiro do M03 guardadas no lote filtrando organização, lote e tabela, em páginas; só leitura."
     }
   ]
 }
