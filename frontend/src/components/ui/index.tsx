@@ -173,20 +173,26 @@ export function Modal({
   onClose,
   children,
   size = "md",
+  footer,
 }: {
   title: string;
   open: boolean;
   /** Sem `onClose` a janela não tem botão de fechar (passo obrigatório). */
   onClose?: () => void;
   children: ReactNode;
-  size?: "md" | "lg";
+  size?: "md" | "lg" | "landscape";
+  /** Rodapé fixo (ações sempre visíveis), usado nas variantes `lg`/`landscape`. */
+  footer?: ReactNode;
 }) {
   if (!open) return null;
-  const isLarge = size === "lg";
+  const boxed = size !== "md";
+  const className = size === "landscape"
+    ? "ui-modal ui-modal--lg ui-modal--landscape"
+    : size === "lg" ? "ui-modal ui-modal--lg" : "ui-modal";
   return (
     <div className="ui-overlay ui-overlay--center" role="presentation">
       <section
-        className={isLarge ? "ui-modal ui-modal--lg" : "ui-modal"}
+        className={className}
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -199,7 +205,8 @@ export function Modal({
             </button>
           ) : null}
         </header>
-        {isLarge ? <div className="ui-modal__body">{children}</div> : children}
+        {boxed ? <div className="ui-modal__body">{children}</div> : children}
+        {boxed && footer ? <div className="ui-modal__footer">{footer}</div> : null}
       </section>
     </div>
   );
