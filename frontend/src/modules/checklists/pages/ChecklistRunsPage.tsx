@@ -338,7 +338,7 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
         {header}
         <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso à lista de vistorias. Peça ao administrador da organização." />
         {!refused && canStartRun ? (
-          <StartChecklistModal context={context} open={starting} onClose={() => setStarting(false)} collectionOnly={!canCreateRun} />
+          <StartChecklistModal context={context} open={starting} onClose={() => setStarting(false)} canCreate={canCreateRun} canExecuteCollection={canRunCollection} />
         ) : null}
       </div>
     );
