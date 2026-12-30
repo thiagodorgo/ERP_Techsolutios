@@ -12,7 +12,7 @@ import { usePermissions } from "../../../../providers/PermissionProvider";
 import { formatMoney } from "../../../patios/charges/charges.adapter";
 import { formatPayoutPercentage } from "../../../patios/yards/payout-rules.service";
 import { ActiveFilterChips, FiltersButton, ProcessReportStyles } from "../../../process-reports/pages/ProcessMovementsPage";
-import { FilterSelect, shortMoney } from "../../../stock-custody/pages/StockCustodyPage";
+import { FilterSelect } from "../../../stock-custody/pages/StockCustodyPage";
 import { PayoutRowDetail } from "../components/PayoutRowDetail";
 import { HOLD_LABEL, methodLabel, MONTH_PARTS, monthLabel, paidDay, recipientLabel, STATUS_LABEL, STATUS_TONE, VIEW_LABEL } from "../payouts.labels";
 import { filtersFromSearch, searchFromFilters } from "../payouts.service";
@@ -76,17 +76,15 @@ export function PayoutsContent(props: PayoutsContentProps) {
     <section className="page-stack process-reports-page" data-screen="payouts">
       <ProcessReportStyles />
       <PageHeader kicker="FINANCEIRO" title="Repasse" subtitle="Quanto cada pátio tem a receber de cada pagamento, o que já foi repassado e o que está retido." actions={forbidden || archive?.active ? undefined : actions} />
-      {archive ? <Tabs tabs={[{ id: "atual", label: "Repasses" }, { id: "antigo", label: "Sistema antigo" }]} active={archive.active ? "antigo" : "atual"} onChange={archive.onSelect} /> : null}
-      {archive?.active ? archive.panel : forbidden ? (
+      {archive?.active ? <>{payoutTabs(archive)}{archive.panel}</> : forbidden ? (
         <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar os repasses." />
       ) : (
         <>
-          {props.filtersOpen ? <PayoutFilterCard {...props} /> : null}
           {props.stale ? <StaleDataBanner lastUpdatedAt={props.updatedAt} onRetry={props.onRetry} /> : <UpdatedLine at={props.list ? props.updatedAt : null} onRefresh={props.onRetry} />}
           <Indicators {...props} />
           <RetainedBanner {...props} />
           {props.summary && props.summary.months.length > 0 ? <Months {...props} summary={props.summary} /> : null}
-          <ActiveFilterChips chips={activeChips(props)} />
+          {props.filtersOpen ? <PayoutFilterCard {...props} /> : null}
           <PayoutsList {...props} />
         </>
       )}
@@ -105,17 +103,16 @@ function UpdatedLine({ at, onRefresh }: { readonly at: string | null; readonly o
   );
 }
 
-const INDICATORS: readonly { readonly view: PayoutView; readonly total: "toPay" | "settled" | "retained" | "monthFees" | "monthTaxes"; readonly icon: typeof Lock; readonly color: string; readonly unit: readonly [string, string] }[] = [
+const INDICATORS: readonly { readonly view: PayoutView; readonly total: "toPay" | "settled" | "retained" | "monthFees"; readonly icon: typeof Lock; readonly color: string; readonly unit: readonly [string, string] }[] = [
   { view: "to_pay", total: "toPay", icon: HandCoins, color: "var(--color-core-primary)", unit: ["parte", "partes"] },
   { view: "settled", total: "settled", icon: CheckCircle2, color: "var(--color-status-success)", unit: ["parte", "partes"] },
   { view: "retained", total: "retained", icon: Lock, color: "var(--color-status-danger)", unit: ["valor parado", "valores parados"] },
   { view: "month_fees", total: "monthFees", icon: ReceiptText, color: "var(--color-status-warning)", unit: ["pagamento", "pagamentos"] },
-  { view: "month_taxes", total: "monthTaxes", icon: Landmark, color: "var(--color-status-warning)", unit: ["pagamento", "pagamentos"] },
 ];
 
 function Indicators({ filters, summary, onFilters }: PayoutsContentProps) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: "var(--space-12)" }}>
+    <div className="pat-kpi-row pat-kpi-row--4">
       {INDICATORS.map(({ view, total, icon, color, unit }) => {
         const value = summary?.[total];
         const pressed = filters.view === view;
@@ -157,7 +154,7 @@ function Months({ filters, summary, onFilters }: PayoutsContentProps & { readonl
         ariaLabel="Filtrar por mês" height={150} barHeight={92} pressedKey={filters.month ?? null} onSelect={(month) => onFilters({ month: month === filters.month ? undefined : month })}
         items={summary.months.map((month) => ({
           key: month.month,
-          label: `${monthLabel(month.month, "short")} ${shortMoney(month.gross, "BRL")}`,
+          label: `${monthLabel(month.month, "short")}\n${formatMoney(month.gross)}`,
           ariaLabel: `${monthLabel(month.month, "long")}: ${formatMoney(month.gross)} cobrados; ${MONTH_PARTS.map(({ key, label }) => `${label} ${formatMoney(month[key])}`).join("; ")}. Filtrar por este mês`,
           // O número só dá a altura da barra; o valor escrito é o do servidor.
           bars: MONTH_PARTS.map(({ key, tone }) => ({ tone, value: Number(month[key]) || null })),
@@ -189,12 +186,27 @@ function activeChips({ filters, summary, onFilters }: PayoutsContentProps) {
   ];
 }
 
+function payoutTabs(archive: NonNullable<PayoutsContentProps["archive"]>) {
+  return <Tabs tabs={[{ id: "atual", label: "Repasses" }, { id: "antigo", label: "Sistema antigo" }]} active={archive.active ? "antigo" : "atual"} onChange={archive.onSelect} />;
+}
+
 function PayoutsList(props: PayoutsContentProps) {
   const { filters, list, status } = props;
   const filtered = Boolean(filters.view || filters.yardId || filters.plate || filters.month);
   const first = list ? (list.page - 1) * list.pageSize : 0;
   return (
-    <section className="ui-card" aria-label="Repasses">
+    <section className="pat-table" aria-label="Repasses">
+      <div className="pat-table__topbar">
+        {props.archive ? payoutTabs(props.archive) : <div className="pat-table__title">Repasses</div>}
+        {props.summary ? (
+          <button type="button" className="pat-btn" aria-pressed={filters.view === "month_taxes"}
+            aria-label={`Impostos do mês: ${formatMoney(props.summary.monthTaxes.amount)}. Filtrar a lista`}
+            onClick={() => props.onFilters({ view: filters.view === "month_taxes" ? undefined : "month_taxes" })}>
+            <Landmark size={14} aria-hidden="true" /> Impostos do mês: {formatMoney(props.summary.monthTaxes.amount)}
+          </button>
+        ) : null}
+      </div>
+      <ActiveFilterChips chips={activeChips(props)} />
       {status === "loading" ? <div className="pat-skel" data-state="loading"><Skeleton lines={8} /></div> : null}
       {status === "error" ? <StatePanel embedded tone="error" title="Não foi possível carregar os repasses" detail="Tente novamente para consultar os dados do servidor." actions={<StatePanelAction label="Tentar novamente" onClick={props.onRetry} />} /> : null}
       {status === "empty" ? (
@@ -221,7 +233,7 @@ function PayoutsList(props: PayoutsContentProps) {
 const cell = (key: string) => (row: PayoutRow) => cellText(row, key);
 const COLUMNS: readonly DenseColumn<PayoutRow>[] = [
   { key: "date", header: "Data", width: "88px", tabular: true, render: cell("date") },
-  { key: "plate", header: "Placa", width: "82px", render: (row) => <span className="pat-mono">{cellText(row, "plate")}</span> },
+  { key: "plate", header: "Placa", width: "82px", render: cell("plate") },
   { key: "process", header: "Processo", width: "8%", render: cell("process") },
   { key: "yard", header: "Pátio", render: cell("yard") },
   { key: "recipient", header: "Recebedor", render: cell("recipient") },
@@ -230,7 +242,7 @@ const COLUMNS: readonly DenseColumn<PayoutRow>[] = [
   { key: "fee", header: "Tarifa", width: "76px", align: "right", tabular: true, render: cell("fee") },
   { key: "taxes", header: "Impostos", width: "82px", align: "right", tabular: true, render: cell("taxes") },
   { key: "percentage", header: "%", width: "62px", align: "right", tabular: true, render: cell("percentage") },
-  { key: "amount", header: "Parte", width: "98px", align: "right", tabular: true, render: (row) => <b>{cellText(row, "amount")}</b> },
+  { key: "amount", header: "Parte", width: "98px", align: "right", tabular: true, render: cell("amount") },
   { key: "status", header: "Situação", width: "118px", render: (row) => <Chip tone={STATUS_TONE[row.status]}>{STATUS_LABEL[row.status]}</Chip> },
 ];
 

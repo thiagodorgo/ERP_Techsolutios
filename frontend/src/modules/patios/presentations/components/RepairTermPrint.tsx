@@ -2,6 +2,7 @@ import { FilePlus2, Printer, X } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useState } from "react";
 
+import { DetailProp } from "../../../../components/patterns";
 import { Alert, Button, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { formatBranchAddress } from "../../../registry/branches/branches.adapter";
@@ -13,11 +14,12 @@ import type { PresentationItem, PresentationsApiContext, RepairTerm } from "../p
 // Termo de reapresentação (REPAIR_PRESENTATION_TERM): o mesmo caminho dos outros documentos do processo
 // (casca de `ExitDocumentPrint`). O papel só sai DEPOIS de o servidor guardar ou registrar a impressão, com o que ele
 // devolveu. Prazo e apresentação vêm do termo guardado; o veículo, da obrigação.
-const overlay: CSSProperties = { position: "fixed", inset: 0, background: "rgba(15,23,42,.5)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: 24, overflow: "auto", zIndex: 60 };
-const sheet: CSSProperties = { background: "var(--surface-panel)", borderRadius: 12, width: "min(760px, 100%)" };
+const overlay: CSSProperties = { position: "fixed", inset: 0, background: "var(--tela-veu-leve)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: 24, overflow: "auto", zIndex: 60 };
+const sheet: CSSProperties = { background: "var(--surface-panel)", borderRadius: 12, width: "min(1080px, 100%)" };
 const header: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", padding: "16px 20px", borderBottom: "1px solid var(--border-subtle)" };
 const body: CSSProperties = { padding: "20px 24px", display: "flex", flexDirection: "column", gap: 14 };
 const paper: CSSProperties = { border: "1px solid var(--border-subtle)", padding: 32, display: "flex", flexDirection: "column", gap: 16, fontSize: 13, color: "var(--text-strong)" };
+const termColumns: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: "var(--space-16)" };
 const signature: CSSProperties = { borderTop: "1px solid currentColor", paddingTop: 4, marginTop: 48, textAlign: "center" };
 
 const PRINT_STYLE = `@page { size: A4; margin: 0; }
@@ -154,7 +156,7 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
           </div>
         </header>
         <div style={body}>
-          <div className="repair-term-noprint">
+          <div className="repair-term-noprint" style={termColumns}>
             {load.status === "loading" ? <div role="status" aria-label="Carregando o documento"><Skeleton lines={6} /></div> : null}
             {load.status === "forbidden" ? <Alert title="Acesso não permitido" tone="warning">O seu perfil não pode ver os documentos deste processo.</Alert> : null}
             {load.status === "error" ? (
@@ -170,7 +172,18 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
             ) : null}
             {letterhead.status === "unavailable" ? <Alert title="Cabeçalho da empresa indisponível" tone="warning">O termo sai sem o cabeçalho.</Alert> : null}
           </div>
-          {load.status === "ready" ? <RepairTermSheet item={item} term={term} letterhead={letterhead} originLabel={load.originLabel} /> : null}
+          {load.status === "ready" ? (
+            <div style={termColumns}>
+              <div className="pat-ab-detail-col repair-term-noprint">
+                <h3 style={{ fontSize: 14, margin: "0 0 8px" }}>Dados do termo</h3>
+                <DetailProp label="Placa">{item.vehicle.plate ?? "sem placa"}</DetailProp>
+                <DetailProp label="Veículo">{presentationVehicleLabel(item.vehicle)}</DetailProp>
+                <DetailProp label="Prazo de apresentação">{formatInstantDate(term ? term.dueAt : item.dueAt)}</DetailProp>
+                {load.originLabel ? <DetailProp label="Origem">{load.originLabel}</DetailProp> : null}
+              </div>
+              <RepairTermSheet item={item} term={term} letterhead={letterhead} originLabel={load.originLabel} />
+            </div>
+          ) : null}
         </div>
       </section>
     </div>

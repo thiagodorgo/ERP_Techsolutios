@@ -51,9 +51,11 @@ function Events({ item, context, onRefused }: Props) {
       {load.status === "ready" && load.value.length === 0 ? <p className="pat-ab-detail-note">Nenhum registro no histórico.</p> : null}
       {load.status === "ready" ? load.value.map((event, index) => (
         <div key={`${event.kind}:${index}`}>
-          <div className="pat-ab-detail-val">{`${EVENT_LABELS[event.kind]} · ${formatInstantDateTime(event.at)}`}</div>
+          <div className="pat-ab-detail-note">
+            {EVENT_LABELS[event.kind]} · {event.at ? formatInstantDateTime(event.at) : "data não informada"}
+          </div>
           {event.originLabel ? <div className="pat-ab-detail-note">{`Origem: ${event.originLabel}`}</div> : null}
-          {event.authorName || event.originLabel ? <div className="pat-ab-detail-note">{`Autor: ${event.authorName ?? "não informado"}`}</div> : null}
+          <div className="pat-ab-detail-note">Autor: {event.authorName ?? "não informado"}</div>
           {event.proofId ? <div className="pat-ab-detail-note">Com comprovante anexado</div> : null}
           {event.dueAt || event.reason ? (
             <div className="pat-ab-detail-note">{[event.dueAt ? `Prazo ${formatInstantDate(event.dueAt)}` : null, event.reason].filter(Boolean).join(" · ")}</div>

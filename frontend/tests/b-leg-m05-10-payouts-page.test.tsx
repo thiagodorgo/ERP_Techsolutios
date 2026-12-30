@@ -54,8 +54,9 @@ async function mount(change: Partial<Props> = {}) {
   return { container, calls, shown, button, click, close: async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(container); } };
 }
 
-test("T-F1-02: os cinco indicadores mostram a soma do servidor e filtram a lista", async () => {
+test("T-F1-02: quatro indicadores e a barra da lista mostram as somas do servidor e filtram", async () => {
   const h = await mount();
+  assert.equal(elements(h.container, (el) => (el.getAttribute("class") ?? "").split(" ").includes("pat-kpi")).length, 4);
   for (const value of ["R$ 8.765,43", "R$ 0,00", "R$ 4.321,09", "R$ 55,55", "R$ 77,77"]) assert.ok(h.shown().includes(value), value);
   assert.ok(!h.shown().includes("139,58"), "a tela não soma as linhas");
   for (const [label, view] of [[/^A repassar:/, "to_pay"], [/^Repassado:/, "settled"], [/^Retido:/, "retained"], [/^Tarifas do mês:/, "month_fees"], [/^Impostos do mês:/, "month_taxes"]] as const) {

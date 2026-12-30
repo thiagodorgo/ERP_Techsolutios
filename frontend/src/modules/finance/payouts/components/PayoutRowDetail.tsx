@@ -34,6 +34,9 @@ export function PayoutRowDetail({ row, state, permissions, onRetry }: {
         <div className="pat-ab-detail-col">
           <DetailProp label="Pago em">{paidDay(row.paidAt, row.timezone)}</DetailProp>
           <DetailProp label="Meio de pagamento">{methodLabel(row.paymentMethod)}</DetailProp>
+          <DetailProp label="Tarifa">{formatMoney(row.gatewayFee)}</DetailProp>
+          <DetailProp label="Impostos">{formatMoney(row.taxes)}</DetailProp>
+          <DetailProp label="Percentual da parte">{row.percentage === null ? "—" : formatPayoutPercentage(row.percentage)}</DetailProp>
         </div>
       </div>
       {state?.status === "ready" ? <Memory detail={state.detail} currentId={row.id} /> : null}

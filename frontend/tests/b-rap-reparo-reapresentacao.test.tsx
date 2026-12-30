@@ -408,6 +408,7 @@ test("CA-06: o histórico exibe autoria legível sem mostrar identificadores", a
     await openRow(mounted.container);
     assert.match(text(mounted.container), /Autor: Operadora de teste/);
     assert.match(text(mounted.container), /Autor: não informado/);
+    assert.match(text(mounted.container), /Notificação emitida · data não informada/);
     assert.doesNotMatch(text(mounted.container), /id-operador/);
   } finally { reply = () => json(200, { data: {} }); await mounted.unmount(); }
 });

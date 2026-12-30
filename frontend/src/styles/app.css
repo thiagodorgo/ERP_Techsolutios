@@ -10242,7 +10242,12 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 /* Repasse: situação na altura do texto (a linha densa usa line-height 40px), as quatro barras do mês com a mesma largura e as 12 colunas legíveis. */
 [data-screen="payouts"] .ui-chip { line-height: 1.2; }
 [data-screen="payouts"] .ui-column-bars__bar { width: 18%; max-width: 20px; }
-[data-screen="payouts"] .process-report-table > .pat-ab-table { min-width: 1060px; }
+[data-screen="payouts"] .ui-column-bars__label { overflow-wrap: anywhere; }
+@media (max-width: 1200px) {
+  [data-screen="payouts"] .process-report-table:not([data-repasse-antigo] *) > .pat-ab-table :is(col, th, td:not([colspan])):is(:nth-child(3), :nth-child(6), :nth-child(8), :nth-child(9), :nth-child(10)) {
+    display: none;
+  }
+}
 
 /* B-MAPA-AWS F7 — sugestões de endereço (components/patterns/AddressSuggestInput). */
 .address-suggest { display: grid; gap: var(--space-4); }

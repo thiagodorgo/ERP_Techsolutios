@@ -153,6 +153,20 @@ test("M05-08a T-A02/T-A04: o aviso histórico conta e a baixa não reabre custó
         { kind: "NOTIFIED", occurredAt: null, actorId: null, reason: null, proofId: null, originLabel: "importado do sistema antigo" },
         { kind: "PRESENTED", occurredAt: closedAt.toISOString(), actorId, authorName: "Operador de teste", reason: "Baixa comprovada no ERP", proofId: proof.id },
       ]);
+      const correctedAt = new Date("2026-12-03T15:00:00.000Z");
+      const revisedDueAt = "2026-12-11T23:59:59.999-03:00";
+      await repo.correct({
+        tenantId, processId: flag.processId, presentationId: flag.id, expectedVersion: 1,
+        actorId, occurredAt: correctedAt, reason: "Prazo confirmado no termo", patch: { dueAt: revisedDueAt },
+      });
+      const corrected = await repo.historyWithAuthors(tenantId, flag.processId, flag.id);
+      assert.ok(corrected);
+      const versions = toPresentationHistoryDto(corrected).versions;
+      assert.deepEqual(versions.map(({ version, kind, authorName }) => ({ version, kind, authorName })), [
+        { version: 1, kind: "LEGACY_IMPORT", authorName: undefined },
+        { version: 2, kind: "CORRECTION", authorName: "Operador de teste" },
+      ]);
+      assert.equal(versions[1]?.snapshot.dueAt, revisedDueAt);
       throw rollback;
     }, { timeout: 15000 }), error => error === rollback);
   } finally {

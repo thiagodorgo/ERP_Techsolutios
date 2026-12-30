@@ -103,19 +103,19 @@ function CompleteConfirm({ item, context, onCancel, onDone, onBusy }: { readonly
     <Modal title="Marcar como apresentado" open onClose={busy ? undefined : onCancel} size="lg">
       <div className="pat-ab-detail-content" onKeyDown={(event) => { if (event.key === "Escape" && !busy) onCancel(); }}>
         <p className="pat-ab-detail-note">Confirmar que o veículo foi apresentado? A obrigação fica encerrada e não volta.</p>
-        <label className="ui-field">
-          <span>Motivo</span>
-          <textarea className="ui-input" rows={2} maxLength={REASON_MAX} value={reason} onChange={event => setReason(event.target.value)} required autoFocus />
-        </label>
-        <PresentationProofField context={context} entityType="impound_presentation" entityId={item.id}
-          disabled={busy || !context.token} onProof={setProofId} />
-        <div className="pat-ab-detail-actions">
+        <div className="nt-form">
+          <label className="ui-field">
+            <span>Motivo</span>
+            <textarea className="ui-input" rows={2} maxLength={REASON_MAX} value={reason} onChange={event => setReason(event.target.value)} required autoFocus />
+          </label>
+          <PresentationProofField context={context} entityType="impound_presentation" entityId={item.id}
+            disabled={busy || !context.token} onProof={setProofId} />
+        </div>
+        <div className="pat-ab-detail-actions" style={{ justifyContent: "flex-end" }}>
+          <button type="button" className="pat-btn" disabled={busy} onClick={onCancel}>Cancelar</button>
           <button type="button" className="pat-btn pat-btn--primary" disabled={!canSubmit} aria-busy={busy || undefined} onClick={() => void confirm()}>
             <Check size={14} aria-hidden="true" />
             Confirmar
-          </button>
-          <button type="button" className="pat-btn" disabled={busy} onClick={onCancel}>
-            Cancelar
           </button>
         </div>
         <ErrorNotice message={error} />
@@ -184,25 +184,25 @@ function CorrectionForm({ item, context, onCancel, onDone, onBusy }: { readonly 
         {readError ? <div role="alert">{readError} <Button type="button" onClick={() => { setReadError(null); setAttempt((current) => current + 1); }}>Tentar novamente</Button></div> : null}
         {closed ? <p role="alert">Esta apresentação já foi encerrada.</p> : null}
         <div className="nt-form">
+          <Input label="Novo prazo" type="date" value={day} onChange={(event) => setDay(event.target.value)} required />
           <label className="ui-field">
             <span>Motivo</span>
             <textarea className="ui-input" rows={2} maxLength={REASON_MAX} placeholder="ex.: termo retificado" value={reason} onChange={(event) => setReason(event.target.value)} required autoFocus />
-            <small>{`${trimmed.length}/${REASON_MAX} caracteres · mínimo ${REASON_MIN}`}</small>
+            <small style={{ fontWeight: "normal" }}>{`${trimmed.length}/${REASON_MAX} caracteres · mínimo ${REASON_MIN}`}</small>
           </label>
-          <Input label="Novo prazo" type="date" value={day} onChange={(event) => setDay(event.target.value)} required />
           <div className="ui-field">
             <span>Prazo atual</span>
             <strong>{detail ? formatInstantDate(detail.dueAt) : "—"}</strong>
-            <small>O novo prazo vale até o fim do dia escolhido.</small>
+            <small style={{ fontWeight: "normal" }}>O novo prazo vale até o fim do dia escolhido.</small>
           </div>
         </div>
-        <div className="pat-ab-detail-actions">
+        <div className="pat-ab-detail-actions" style={{ justifyContent: "flex-end" }}>
+          <button type="button" className="pat-btn" disabled={busy} onClick={onCancel}>
+            Cancelar
+          </button>
           <button type="button" className="pat-btn pat-btn--primary" disabled={!canSubmit} aria-busy={busy || undefined} onClick={() => void submit()}>
             <Check size={14} aria-hidden="true" />
             Salvar o novo prazo
-          </button>
-          <button type="button" className="pat-btn" disabled={busy} onClick={onCancel}>
-            Cancelar
           </button>
         </div>
         <ErrorNotice message={error} />
@@ -243,13 +243,15 @@ function VoidDialog({ item, context, onCancel, onDone, onBusy }: { readonly item
     <Modal title="Anular reapresentação" open onClose={close} size="lg">
       <form noValidate data-anular-reapresentacao="" className="pat-ab-detail-content" onSubmit={(event) => void submit(event)} onKeyDown={(event) => (event.key === "Escape" ? close() : undefined)}>
         <p className="pat-ab-detail-note">{`A obrigação de ${item.vehicle.plate ?? "sem placa"} (${presentationVehicleLabel(item.vehicle)}) deixa de valer e não volta. O motivo e o comprovante ficam no histórico.`}</p>
-        <label className="ui-field">
-          <span>Por que a reapresentação está sendo anulada? *</span>
-          <textarea className="ui-input" rows={3} maxLength={REASON_MAX} value={reason} onChange={(event) => setReason(event.target.value)} required autoFocus />
-        </label>
-        <PresentationProofField context={context} entityType="impound_presentation" entityId={item.id} disabled={busy || !context.token} onProof={setProofId} />
+        <div className="nt-form">
+          <label className="ui-field">
+            <span>Por que a reapresentação está sendo anulada? *</span>
+            <textarea className="ui-input" rows={2} maxLength={REASON_MAX} value={reason} onChange={(event) => setReason(event.target.value)} required autoFocus />
+          </label>
+          <PresentationProofField context={context} entityType="impound_presentation" entityId={item.id} disabled={busy || !context.token} onProof={setProofId} />
+        </div>
         <ErrorNotice message={error} />
-        <div className="pat-ab-detail-actions">
+        <div className="pat-ab-detail-actions" style={{ justifyContent: "flex-end" }}>
           <Button type="button" variant="ghost" onClick={close} disabled={busy} style={{ minHeight: 44 }}>Voltar</Button>
           <Button type="submit" variant="danger" disabled={!canSubmit} style={{ minHeight: 44 }}>{busy ? "Anulando…" : "Confirmar e anular"}</Button>
         </div>

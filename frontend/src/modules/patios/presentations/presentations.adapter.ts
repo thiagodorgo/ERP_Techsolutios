@@ -133,7 +133,13 @@ export function presentationDueLabel(item: PresentationItem, serverNow: Date | s
 export function presentationNotificationLabel(notification: PresentationNotification | null): string { return notification ? notification.status === "ISSUED" ? `Emitida ${formatInstantDate(notification.issuedAt)}` : "Devida" : "—"; }
 export function presentationVehicleLabel(vehicle: PresentationVehicle): string { return [vehicle.brand, vehicle.model, vehicle.color].filter(Boolean).join(" · ") || "Veículo sem identificação"; }
 const CHANNEL_LABELS: Record<PresentationChannel, string> = { POSTAL: "Postal", SNE: "SNE", EDICT: "Edital", IN_PERSON: "Presencial" };
-export function presentationNotificationDetail(notification: PresentationNotification | null): string { if (!notification) return "sem notificação aberta"; if (notification.status !== "ISSUED") return "devida, ainda não emitida"; return `emitida em ${formatInstantDate(notification.issuedAt)} · ${notification.channel ? CHANNEL_LABELS[notification.channel] : "—"}`; }
+export function presentationNotificationDetail(notification: PresentationNotification | null): string {
+  if (!notification) return "sem notificação aberta";
+  if (notification.status !== "ISSUED") return "devida, ainda não emitida";
+  const date = formatInstantDate(notification.issuedAt);
+  const issued = date === "—" ? "emitida, data não informada" : `emitida em ${date}`;
+  return notification.channel ? `${issued} · ${CHANNEL_LABELS[notification.channel]}` : issued;
+}
 
 export const REPAIR_TERM_TYPE = "REPAIR_PRESENTATION_TERM";
 export const EVENT_LABELS: Record<PresentationEventKind, string> = {
