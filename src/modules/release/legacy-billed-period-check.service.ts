@@ -114,6 +114,7 @@ export class LegacyBilledPeriodCheckService {
         refusedCount += 1;
         results.push({
           processId: item.processId, accepted: false, reason: item.reason, message: item.message,
+          ...(item.statusCode === undefined ? {} : { statusCode: item.statusCode }),
           ...(item.currentSettledAmount === undefined ? {} : { currentSettledAmount: item.currentSettledAmount }),
         });
         continue;

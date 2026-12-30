@@ -93,7 +93,7 @@ export type LegacyBatchRegisterInput = {
 
 export type LegacyBatchItemResult =
   | { readonly processId: string; readonly accepted: true; readonly verdict: "nothing_billed" | "billed_and_received"; readonly checkId: string; readonly status: string; readonly legacyBilledThrough: string | null }
-  | { readonly processId: string; readonly accepted: false; readonly reason: string; readonly message: string; readonly currentSettledAmount?: string };
+  | { readonly processId: string; readonly accepted: false; readonly reason: string; readonly message: string; readonly statusCode?: 409; readonly currentSettledAmount?: string };
 
 export type LegacyBatchResult = { readonly results: readonly LegacyBatchItemResult[] };
 
@@ -762,7 +762,7 @@ async function registerBatchItemInTx(
 
 function refuseFromError(error: unknown, processId: string): LegacyBatchItemResult {
   if (error instanceof LegacyEvidenceChangedError) {
-    return { processId, accepted: false, reason: error.reason, message: error.message, currentSettledAmount: error.currentSettledAmount };
+    return { processId, accepted: false, reason: error.reason, message: error.message, statusCode: 409, currentSettledAmount: error.currentSettledAmount };
   }
   if (error instanceof ReleaseError) return { processId, accepted: false, reason: error.reason, message: error.message };
   if (error instanceof ChargeError) return { processId, accepted: false, reason: error.reason, message: error.message };

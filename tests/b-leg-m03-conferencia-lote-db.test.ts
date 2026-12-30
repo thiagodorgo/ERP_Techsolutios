@@ -141,6 +141,7 @@ if (!url) {
     assert.equal(byProcess[good]!.verdict, "nothing_billed");
     assert.equal(byProcess[stale]!.accepted, false);
     assert.equal(byProcess[stale]!.reason, "legacy_billed_period_evidence_changed");
+    assert.equal(byProcess[stale]!.statusCode, 409);
     assert.equal((await checks(good)).length, 1, "o item com hash válido gravou");
     assert.equal((await checks(stale)).length, 0, "o item com hash velho NÃO gravou");
   });
@@ -209,6 +210,7 @@ if (!url) {
     const staleItem = { process_id: openId, evidence_hash: open.evidence!.hash };
     const staleBatch = await controller.batch(request(openId, { items: [staleItem], acknowledged_count: 1 }));
     assert.equal(staleBatch.status, 409);
+    assert.equal(staleBatch.body.data.results[0]?.statusCode, 409);
     assert.equal(staleBatch.body.data.results[0]?.currentSettledAmount, "61.80");
     const staleIndividual = await controller.register(request(openId, body(open.evidence!.hash)));
     assert.equal(staleIndividual.status, 409);
