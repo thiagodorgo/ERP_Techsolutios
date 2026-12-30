@@ -52,10 +52,11 @@ export function createNavigationRouter(
       const tenantId = resolvedTenantId === "platform" ? undefined : resolvedTenantId;
       const enabledModules = await resolveEnabledModules(service, tenantId);
       const roles = tenantContext?.roles ?? actor.roles;
+      const deniedPermissions = readDeniedPermissions(tenantContext);
       const permissions = composeEffectiveScreenPermissions(
         tenantContext?.permissions ?? [],
         enabledModules,
-        readDeniedPermissions(tenantContext),
+        deniedPermissions,
       );
       const userId = actor.userId;
       const organizationWide = tenantId && userId && permissions.includes("authority_units:read")
@@ -69,6 +70,7 @@ export function createNavigationRouter(
         tenantId,
         roles,
         permissions,
+        deniedPermissions,
         enabledModules,
         ...(scope ? { scope } : {}),
       });
@@ -83,7 +85,7 @@ export function createNavigationRouter(
           governedPaths: getGovernedNavigationPaths(),
           enabledModules: normalizeModuleKeys(enabledModules),
           allowedScreenIds: getAllowedScreenIds(permissions, enabledModules ?? []),
-          screenRoutes: getNavigationScreenRoutes(),
+          screenRoutes: getNavigationScreenRoutes(deniedPermissions),
           // B-TELAS-PERMISSAO-POR-USUARIO-b — as CHAVES de tela efetivas (`screen:*`), já com deny aplicado e a
           // derivação por módulo+ação. É o que a web usa para decidir `can("screen:X")`: os ids de
           // `allowedScreenIds` não são bijeção com as chaves que as guardas antigas usam (ex.: `screen:billing_catalog`

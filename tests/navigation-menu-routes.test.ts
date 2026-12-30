@@ -407,3 +407,29 @@ test("T-AC-ESCOPOS · a chave exclusiva de Remoções exige Pátios; a leitura c
     }), patios ? ["patios"] : []);
   }
 });
+
+test("T-AC-NUCLEO · negar a tela do Painel oculta o menu e classifica sua rota como negada", async () => {
+  let deniedUser: string;
+  await withNavigationApi(async ({ baseUrl, seed }) => {
+    deniedUser = seed.viewerA.id;
+    for (const user of [seed.adminA, seed.viewerA]) {
+      const token = await signAccessToken({
+        user_id: user.id, tenant_id: seed.tenantA.id, email: user.email, roles: ["manager"],
+      });
+      const response = await requestJson(baseUrl, "/api/v1/navigation/menu", {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      assert.equal(response.status, 200);
+      const denied = user.id === deniedUser;
+      assert.equal(response.body.data.some(({ id }: { id: string }) => id === "tenant.dashboard"), !denied);
+      const gate = response.body.metadata.screenRoutes.find(({ id }: { id: string }) => id === "tenant.dashboard");
+      assert.deepEqual(gate?.paths, denied ? ["/dashboard"] : undefined);
+      if (denied) assert.equal(response.body.metadata.allowedScreenIds.includes("tenant.dashboard"), false);
+    }
+  }, async ({ userId }) => ({
+    source: "persistent_rbac",
+    roles: ["manager"],
+    permissions: ["dashboard:read"],
+    deniedPermissions: userId === deniedUser ? ["screen:tenant.dashboard"] : [],
+  }));
+});

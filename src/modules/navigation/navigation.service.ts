@@ -14,6 +14,7 @@ export function getMenuForCurrentUser(context: NavigationMenuContext): Navigatio
         filterNavigationByActorBoundary(NAVIGATION_REGISTRY, context),
         context.permissions,
         context.roles,
+        context.deniedPermissions,
       ),
       context.enabledModules,
     ),
@@ -25,14 +26,16 @@ export function filterNavigationByPermissions(
   items: readonly NavigationItem[],
   permissions: readonly string[],
   roles: readonly string[] = [],
+  deniedPermissions: readonly string[] = [],
 ): NavigationItem[] {
   const permissionSet = new Set(permissions);
+  const denied = new Set(deniedPermissions);
   const roleSet = new Set(roles.map((role) => role.trim().toLowerCase()));
 
   return sortItems(items)
-    .map((item) => filterItemChildren(item, (child) => hasPermission(child, permissionSet, roleSet, roles)))
+    .map((item) => filterItemChildren(item, (child) => hasPermission(child, permissionSet, roleSet, roles, denied)))
     .filter((item): item is NavigationItem => item !== null)
-    .filter((item) => hasPermission(item, permissionSet, roleSet, roles) || Boolean(item.children?.length))
+    .filter((item) => hasPermission(item, permissionSet, roleSet, roles, denied) || Boolean(item.children?.length))
     .map(sanitizeNavigationItem);
 }
 
@@ -110,7 +113,9 @@ function hasPermission(
   permissions: ReadonlySet<string>,
   roles: ReadonlySet<string>,
   actorRoles: readonly string[],
+  denied: ReadonlySet<string>,
 ): boolean {
+  if (!item.platformOnly && !item.requiredScreenPermissions?.length && denied.has(`screen:${item.id}`)) return false;
   if (item.id === "reports.billing" && !canReadBillingReport(actorRoles)) return false;
   if (item.id === "tenant.legacyArchive") {
     if ([...roles].some((role) => platformRoles.has(role))) return false;

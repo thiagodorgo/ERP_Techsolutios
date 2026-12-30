@@ -385,10 +385,12 @@ export const SCREEN_ROUTE_ALIASES: Readonly<Record<string, readonly string[]>> =
   "tenant.checklistEditor": ["/administrator/checklists/:checklistId"],
 };
 
-// O núcleo e o console da plataforma têm portões de ação próprios.
-export function getNavigationScreenRoutes() {
+// No núcleo, a ação é o acesso padrão e só uma negação explícita acrescenta o portão de tela.
+export function getNavigationScreenRoutes(deniedPermissions: readonly string[] = []) {
+  const denied = new Set(deniedPermissions);
   return SCREEN_ACCESS_CATALOG
-    .filter(({ id, modules }) => modules.length > 0 && !id.startsWith("platform."))
+    .filter(({ id, modules, gatePermissions }) => !id.startsWith("platform.")
+      && (modules.length > 0 || gatePermissions.some((gate) => denied.has(gate))))
     .map(({ id, path }) => ({
       id,
       paths: id === "tenant.checklists"
