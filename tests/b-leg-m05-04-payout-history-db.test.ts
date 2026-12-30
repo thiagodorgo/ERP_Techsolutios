@@ -176,9 +176,10 @@ test("T-15: rota de erro nao muda banco — 400, 403 e 404 pela rota, com audito
     permissions = ["screen:finance.payouts", "legacy_archive:read", "legacy_archive:read_yard"];
     for (const path of ["", `/${inA}`]) assert.equal((await call(path)).status, 403, path);
     assert.deepEqual(await snapshot(), before);
-    // A única linha nova é a trilha da própria recusa: uma por 403, na organização de quem pediu.
+    // A única linha nova é a trilha da própria recusa: uma por 403, na organização de quem pediu. A trilha só vai ao banco
+    // com CORE_SAAS_PERSISTENCE=prisma; no job em memória o banco não muda em nada.
     const denied = await admin.auditLog.findMany({ where: { tenant_id: { in: [a.tenantId, b.tenantId] }, action: "permission.denied" } });
-    assert.deepEqual(denied.map((row) => [row.tenant_id, row.actor_user_id, row.entity]), Array(2).fill([a.tenantId, a.userId, "http_route"]));
+    assert.deepEqual(denied.map((row) => [row.tenant_id, row.actor_user_id, row.entity]), Array(process.env.CORE_SAAS_PERSISTENCE === "prisma" ? 2 : 0).fill([a.tenantId, a.userId, "http_route"]));
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
