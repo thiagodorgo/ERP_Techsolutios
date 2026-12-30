@@ -1,14 +1,10 @@
 import type { CSSProperties, FormEvent } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Alert, Button, Input, Modal } from "../../../components/ui";
 import { formatDocumentBr, normalizeDigits } from "../../../lib/mascaras-br";
-import { listProfilesFromApi } from "../../patios/profiles/profiles.service";
-import { listBranchesFromApi } from "../../registry/branches/branches.service";
-import { isAdministrativeTeam } from "../../registry/teams/teams.adapter";
-import { listTeamsFromApi } from "../../registry/teams/teams.service";
 import { GRANT_ACCESS_ACTION_LABEL, interpretAccessGrantError } from "../users.adapter";
-import { canPersistUserAccessScope, grantUserAccess } from "../users.service";
+import { canPersistUserAccessScope, grantUserAccess, initialUserAccessScopes, listUserAccessScopeOptions } from "../users.service";
 import { useUserYardOptions } from "../useUserYardOptions";
 import type { User, UserAccessScopeEntry, UserAccessScopeOptionList, UserAccessScopeType, UsersApiContext } from "../users.types";
 import { UserAccessScopeField } from "./UserAccessScopeField";
@@ -23,20 +19,11 @@ import { UserAccessScopeField } from "./UserAccessScopeField";
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 const hintStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 const NAME_MAX = 160;
+const formGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "var(--space-12)" };
 
 // B-USUARIOS-POR-PATIO F2 — máscara do CPF no "dar acesso" (a rota também exige CPF).
 function cpfInput(value: string): string {
   return formatDocumentBr(normalizeDigits(value).slice(0, 11));
-}
-
-function toScopeOptionList(
-  data: { readonly items: readonly { id: string; name: string }[]; readonly source: "api" | "mock" | "fallback"; readonly fallbackReason?: string },
-): UserAccessScopeOptionList {
-  return {
-    source: data.source,
-    items: data.items.map((item) => ({ id: item.id, name: item.name })),
-    fallbackReason: data.fallbackReason,
-  };
 }
 
 export function AccessGrantDialog({
@@ -66,41 +53,22 @@ export function AccessGrantDialog({
   const [accessScopeLoadState, setAccessScopeLoadState] = useState<"loading" | "loaded" | "error">("loading");
   const [accessScopeEntries, setAccessScopeEntries] = useState<readonly UserAccessScopeEntry[]>([]);
   const [scopeOptionLists, setScopeOptionLists] = useState<Partial<Record<UserAccessScopeType, UserAccessScopeOptionList>>>({});
-  const scopeRequested = useRef(false);
+  const [scopeError, setScopeError] = useState<string>();
+  const [scopeAttempt, setScopeAttempt] = useState(0);
   const yardOptions = useUserYardOptions(context);
 
   useEffect(() => {
-    if (scopeRequested.current) return;
-    scopeRequested.current = true;
-    let cancelled = false;
-    let settled = false;
+    const controller = new AbortController();
     setAccessScopeLoadState("loading");
-    void (async () => {
-      try {
-        const [branches, teams, profiles] = await Promise.all([
-          listBranchesFromApi(context),
-          listTeamsFromApi(context),
-          listProfilesFromApi(context),
-        ]);
-        if (cancelled) return;
-        setScopeOptionLists({
-          BRANCH: toScopeOptionList(branches),
-          TEAM: toScopeOptionList({ ...teams, items: teams.items.filter((team) => !isAdministrativeTeam(team)) }),
-          AUTHORITY: toScopeOptionList(profiles),
-        });
-        settled = true;
-        setAccessScopeLoadState("loaded");
-      } catch {
-        settled = true;
-        if (!cancelled) setAccessScopeLoadState("error");
-      }
-    })();
-    return () => {
-      cancelled = true;
-      // Carga interrompida (efeito remontado ou contexto novo) volta a poder ser pedida; senão o campo fica carregando.
-      if (!settled) scopeRequested.current = false;
-    };
-  }, [context]);
+    void listUserAccessScopeOptions(context, { signal: controller.signal }).then((lists) => {
+      if (controller.signal.aborted) return;
+      setScopeOptionLists(lists);
+      setAccessScopeLoadState("loaded");
+    }, () => {
+      if (!controller.signal.aborted) setAccessScopeLoadState("error");
+    });
+    return () => controller.abort();
+  }, [context, scopeAttempt]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -124,14 +92,17 @@ export function AccessGrantDialog({
       setCpfError("CPF inválido. Use os 11 dígitos.");
       return;
     }
-    if (accessScopeLoadState !== "loaded" || !canPersistUserAccessScope(accessScopeLoadState)) return;
+    if (!canPersistUserAccessScope(accessScopeLoadState) || yardOptions.loading) return;
+    const creationScopes = initialUserAccessScopes(accessScopeEntries, wholeCompany);
+    if (creationScopes.length === 0) {
+      setScopeError(wholeCompany === false ? "Selecione pelo menos um pátio." : "Marque onde a pessoa trabalha.");
+      return;
+    }
+    setScopeError(undefined);
     setNameError(null);
     setCpfError(null);
     setSaving(true);
     try {
-      const creationScopes = accessScopeEntries.filter(
-        (entry) => entry.scopeType === "ORGANIZATION" || entry.scopeType === "BRANCH" || entry.scopeType === "YARD",
-      );
       const user = await grantUserAccess(context, { email, name: trimmed, cpf: cpfDigits, scopes: creationScopes });
       onGranted(user);
     } catch (error) {
@@ -157,6 +128,7 @@ export function AccessGrantDialog({
           mesma senha que já usa.
         </p>
 
+        <div style={formGrid}>
         <Input id="access-grant-email" label="E-mail" type="email" value={email} readOnly disabled />
         <div>
           <Input
@@ -199,6 +171,8 @@ export function AccessGrantDialog({
           ) : null}
         </div>
 
+        </div>
+
         <UserAccessScopeField
           id="access-grant-scope"
           loadState={accessScopeLoadState}
@@ -209,13 +183,17 @@ export function AccessGrantDialog({
           }}
           onChange={(entries) => setAccessScopeEntries(entries)}
           wholeCompany={wholeCompany}
+          initialAccess
+          yardsLoading={yardOptions.loading}
+          error={scopeError}
+          onRetry={() => { yardOptions.retry(); setScopeAttempt((attempt) => attempt + 1); }}
         />
 
         <footer style={footerStyle}>
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
-          <Button type="submit" disabled={saving}>
+          <Button type="submit" disabled={saving || yardOptions.loading || !canPersistUserAccessScope(accessScopeLoadState)}>
             {saving ? "Dando acesso…" : "Dar acesso"}
           </Button>
         </footer>

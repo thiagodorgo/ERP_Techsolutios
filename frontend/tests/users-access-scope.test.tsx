@@ -330,3 +330,120 @@ test("T-06 CA-01′ carga preguiçosa do escopo: 0 chamadas ao abrir, 1 GET ao a
   assert.equal(propsOf(button(broken.container, /Salvar alterações/)).disabled, true, "CA-01′(d): erro → salvar bloqueado");
   await broken.unmount();
 });
+test("T-07 · marcar e desmarcar filiais preserva os demais vínculos do usuário", async () => {
+  const original = [
+    { scopeType: "BRANCH", resourceId: "branch-a" },
+    { scopeType: "BRANCH", resourceId: "branch-b" },
+    { scopeType: "AUTHORITY", resourceId: "authority-a" },
+  ] as const;
+  let changed: readonly import("../src/modules/users/users.types").UserAccessScopeEntry[] = original;
+  const mounted = await mount(React.createElement(UserAccessScopeField, {
+    id: "test-scope",
+    loadState: "loaded",
+    value: original,
+    optionLists: {
+      BRANCH: { source: "api", items: [
+        { id: "branch-a", name: "Filial Norte" },
+        { id: "branch-b", name: "Filial Sul" },
+        { id: "branch-c", name: "Filial Central" },
+      ] },
+    },
+    onChange: (scopes) => { changed = scopes; },
+  }));
+  try {
+    await click(button(mounted.container, /Mais opções/));
+    const inputs = elements(mounted.container, (el) => el.localName === "input");
+    const first = inputs.find((el) => el.getAttribute("id") === "test-scope-branch-branch-a");
+    const second = inputs.find((el) => el.getAttribute("id") === "test-scope-branch-branch-b");
+    const third = inputs.find((el) => el.getAttribute("id") === "test-scope-branch-branch-c");
+    assert.ok(first && second && third, "cada filial deve ter sua própria marcação");
+    assert.equal(propsOf(first).checked, true);
+    assert.equal(propsOf(second).checked, true);
+    assert.equal(propsOf(third).checked, false);
+    await act(async () => (propsOf(third).onChange as () => void)());
+    assert.deepEqual(changed, [...original, { scopeType: "BRANCH", resourceId: "branch-c" }]);
+    await act(async () => (propsOf(first).onChange as () => void)());
+    assert.deepEqual(changed, original.slice(1));
+  } finally {
+    await mounted.unmount();
+  }
+});
+
+test("T-08 · salvar o alcance apenas consultado não grava cadastro nem concessões", async () => {
+  serve(
+    on("GET", "/access-scope", { body: { data: { scopes: [] } } }),
+    on("GET", "/branches", { body: LIST_BODY }),
+    on("GET", "/yards", { body: LIST_BODY }),
+    on("GET", "/teams", { body: LIST_BODY }),
+    on("GET", "/jurisdiction-profiles", { body: LIST_BODY }),
+    on("PATCH", "/users/", { body: { data: TECH } }),
+    on("PUT", "/access-scope", { body: { data: { scopes: [] } } }),
+  );
+  const mounted = await mount(React.createElement(UserFormModal, {
+    user: TECH, context: CONTEXT, onClose: () => {}, onSaved: () => {},
+  }));
+  try {
+    await click(button(mounted.container, /Ajustar escopo de acesso/));
+    const [form] = elements(mounted.container, (el) => el.localName === "form");
+    assert.ok(form);
+    await act(async () => (propsOf(form).onSubmit as (event: { preventDefault(): void }) => Promise<void>)({
+      preventDefault() {},
+    }));
+    assert.deepEqual(writes(), []);
+  } finally {
+    await mounted.unmount();
+  }
+});
+
+test("T-08b · a edição de alcance envia só o PUT do conjunto e relê o alvo", async () => {
+  const original = [{ scopeType: "YARD", resourceId: "yard-1" }];
+  let written = false;
+  serve(
+    (call) => call.method === "GET" && call.url.endsWith("/access-scope")
+      ? { body: { data: { scopes: written ? [] : original } } } : undefined,
+    on("GET", "/branches", { body: LIST_BODY }),
+    on("GET", "/yards", { body: { data: { items: [{ id: "yard-1", name: "Pátio A", isActive: true }], pagination: { limit: 20, offset: 0, total: 1 } } } }),
+    on("GET", "/teams", { body: LIST_BODY }),
+    on("GET", "/jurisdiction-profiles", { body: LIST_BODY }),
+    (call) => {
+      if (call.method !== "PUT" || !call.url.endsWith("/access-scope")) return undefined;
+      written = true;
+      return { body: { data: { scopes: [] } } };
+    },
+    on("PATCH", "/users/", { body: { data: TECH } }),
+  );
+  const mounted = await mount(React.createElement(UserFormModal, {
+    user: TECH, context: CONTEXT, onClose: () => {}, onSaved: () => {},
+  }));
+  try {
+    await click(button(mounted.container, /Ajustar escopo de acesso/));
+    const [yard] = elements(mounted.container, (el) => el.getAttribute("id") === "user-field-scope-yard-yard-1");
+    assert.ok(yard);
+    assert.equal(propsOf(yard).checked, true);
+    await act(async () => (propsOf(yard).onChange as () => void)());
+    const [form] = elements(mounted.container, (el) => el.localName === "form");
+    assert.ok(form);
+    await act(async () => (propsOf(form).onSubmit as (event: { preventDefault(): void }) => Promise<void>)({
+      preventDefault() {},
+    }));
+    assert.deepEqual(writes().map(({ method, url, rawBody }) => [method, url.endsWith("/access-scope"), JSON.parse(rawBody ?? "")]), [
+      ["PUT", true, { scopes: [] }],
+    ]);
+    assert.equal(countGets("/access-scope"), 2);
+  } finally {
+    await mounted.unmount();
+  }
+});
+
+test("T-09 · a edição de alcance que a tela não pode oferecer fica oculta", async () => {
+  serve();
+  const mounted = await mount(React.createElement(UserFormModal, {
+    user: TECH, context: CONTEXT, onClose: () => {}, onSaved: () => {}, canAdjustScope: false,
+  }));
+  try {
+    assert.doesNotMatch(text(mounted.container), /Ajustar escopo de acesso/);
+    assert.equal(calls.length, 0);
+  } finally {
+    await mounted.unmount();
+  }
+});
