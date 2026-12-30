@@ -6,7 +6,7 @@ import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { RlsPrismaPayoutReconciliationReader, RlsPrismaPayoutReconciliationWriter } from "../src/modules/payouts/payout-reconciliation-prisma.repository.js";
-import { toPayoutReconciliation } from "../src/modules/payouts/payout-reconciliation.service.js";
+import { toPayoutReconciliation, type PayoutReconciliationWriteBody } from "../src/modules/payouts/payout-reconciliation.service.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { seedLedgerCharge } from "./helpers/payout-ledger-seed.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
@@ -268,7 +268,12 @@ test("T-29 · sessão e permissões persistidas nas quatro portas de conferênci
     scopes.readEffectiveReachForTenant(actorUserId, tenantId);
   const reader = new RlsPrismaPayoutReconciliationReader(role.client);
   const writer = new RlsPrismaPayoutReconciliationWriter(role.client);
-  const service = new PayoutReconciliationService(reader, reach, writer, role.client);
+  let observed: PayoutReconciliationWriteBody | null = null;
+  const service = new PayoutReconciliationService(reader, reach, {
+    findCharge: writer.findCharge.bind(writer),
+    record: writer.record.bind(writer),
+    readOfficial: (...args) => observed ? Promise.resolve(observed) : writer.readOfficial(...args),
+  }, role.client);
   const app = express();
   app.use(express.json());
   app.use("/api/v1", attachAuthenticatedActor(), createPayoutRouter(
@@ -300,7 +305,7 @@ test("T-29 · sessão e permissões persistidas nas quatro portas de conferênci
     const refundBody = { reason: "Solicitação de estorno", refundRef: "refund-fixture", amountCents: 5000 };
     const ref = `ch_${randomUUID()}`;
     const obligationKey = `${org.tenantId}:titulo:1`;
-    const ownReceipt = await saveReceipt(org, own, { channel: "NEW", paymentRef: ref, obligationKey });
+    const ownReceipt = await saveReceipt(org, own, { channel: "NEW", paymentRef: ref, obligationKey, provider: "asaas" });
     const duplicateReceipt = await saveReceipt(org, own, {
       channel: "LEGACY", duplicate: true, paymentRef: `old-${ref}`, obligationKey,
     });
@@ -332,6 +337,17 @@ test("T-29 · sessão e permissões persistidas nas quatro portas de conferênci
     }
 
     await own.settle(paidAt);
+    const providerFixture: PayoutReconciliationWriteBody = {
+      ...assertion, provider: "asaas", state: "PAID", paymentRef: ref, obligationKey, evidenceRef: "evidencia-fixture",
+    };
+    observed = providerFixture;
+    for (const key of ["tenant_admin", "finance"] as const) {
+      assert.deepEqual(await call(key, reconcile(own.intentId), providerFixture), {
+        status: 200, body: { intentId: own.intentId, recorded: true, state: "replayed", receipt: { kind: "PRIMARY" } },
+      });
+    }
+    const inconsistent = await call("finance", reconcile(own.intentId), { ...providerFixture, expectedCents: 9900 });
+    assert.equal(inconsistent.status, 422);
     await withTenantRls(role.client, org.tenantId, async (tx) => {
       const allocation = await tx.payoutAllocation.findFirstOrThrow({ where: { tenant_id: org.tenantId, charge_id: own.chargeId } });
       await tx.payoutAllocation.update({ where: { id: allocation.id, tenant_id: org.tenantId }, data: { status: "SENT" } });
