@@ -13,10 +13,12 @@ ALTER TABLE "expense_items"
   DROP CONSTRAINT "expense_items_fleet_effect_pair_check",
   ADD CONSTRAINT "expense_items_fleet_effect_pair_check" CHECK (
     ("fleet_effect_kind" IS NULL AND "fleet_effect_id" IS NULL)
-    OR ("fleet_effect_kind" IN ('fuel_log', 'damage', 'maintenance_order') AND "fleet_effect_id" IS NOT NULL)
+    OR ("fleet_effect_kind" IS NOT NULL
+      AND "fleet_effect_kind" IN ('fuel_log', 'damage', 'maintenance_order')
+      AND "fleet_effect_id" IS NOT NULL)
   ),
   ADD CONSTRAINT "expense_items_maintenance_effect_category_check" CHECK (
-    "fleet_effect_kind" IS DISTINCT FROM 'maintenance_order' OR "category_key" = 'maintenance'
+    "fleet_effect_kind" IS NULL OR ("fleet_effect_kind" = 'maintenance_order') = ("category_key" = 'maintenance')
   );
 
 COMMIT;

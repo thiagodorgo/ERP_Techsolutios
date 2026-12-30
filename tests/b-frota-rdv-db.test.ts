@@ -331,6 +331,9 @@ if (!connectionString) {
     assert.equal(order?.odometer, 900);
     assert.equal(order?.cost?.toNumber(), 125.25);
     assert.equal(order?.completed_at?.toISOString(), item.spent_at.toISOString());
+    await assert.rejects(() => h.admin.expenseItem.update({
+      where: { id: item.id }, data: { fleet_effect_kind: null },
+    }), /expense_items_fleet_effect_pair_check/);
 
     const [changed] = await h.sync(t.tech, [{ ...action, payload: { ...action.payload, maintenanceDescription: "Troca de pneu" } }]);
     assert.equal(changed?.errorCode, "payload_mismatch");
