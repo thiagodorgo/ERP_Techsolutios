@@ -337,3 +337,18 @@ test("02c · A emitir filtra a ficha sem emitir e o segundo clique limpa", async
     await unmount();
   }
 });
+
+test("02c · filtro sem serviços explica como voltar à lista completa", async () => {
+  override = call => call.url.startsWith("/fiscal/documents?")
+    ? json(200, { ...PAGE, data: { ...PAGE.data, items: DOCS.filter(item => item.id !== "doc-stuck") } })
+    : null;
+  const { container, unmount } = await mount(h(NfseProcessPanel, { processId: "proc-1", released: true, lines: LINES, appearance: "C" }), READ);
+  try {
+    await press(buttonsWith(container, /Em andamento/)[0]);
+    assert.match(text(container), /Nenhum serviço nesta situação/);
+    await press(buttonsWith(container, /Mostrar todos os serviços/)[0]);
+    assert.match(text(container), /Remoção/);
+  } finally {
+    await unmount();
+  }
+});
