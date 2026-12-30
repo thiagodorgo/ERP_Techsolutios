@@ -382,6 +382,42 @@ test("G1 · recusa de uma parte e débito confirmado de outra exigem conferênci
   assert.equal(await dispatcher.dispatchOne("org"), "SENT");
 });
 
+test("DIN-01 · débito já confirmado de uma parte impede encerrar o estorno como recusado", async () => {
+  const refused: readonly RecoveryPart[] = recovered.map((part) => ({
+    ...part, status: "FAILED", recoveredCents: 0, recoveryRef: undefined,
+  }));
+  const partial = [recovered[0]!, refused[1]!];
+
+  // Visto na reconsulta.
+  const seen = fixture(refund, true, 7);
+  for (const response of [partial, refused, [], refused, refused]) {
+    seen.port.getRefundStatus = async () => response;
+    assert.equal(await seen.dispatcher.dispatchOne("org"), "PENDING");
+  }
+  seen.port.getRefundStatus = async () => recovered;
+  assert.equal(await seen.dispatcher.dispatchOne("org"), "SENT");
+
+  // Visto na resposta do próprio envio.
+  const sent = fixture(refund, true);
+  sent.port.getSplitStatus = async (id) => ({ chargeId: id, status: "paid", parts: [funding, credit] });
+  sent.port.refundSplit = async () => partial;
+  assert.equal(await sent.dispatcher.dispatchOne("org"), "PENDING");
+  sent.port.getRefundStatus = async () => refused;
+  for (let round = 0; round < 3; round++) assert.equal(await sent.dispatcher.dispatchOne("org"), "PENDING");
+
+  // Devolução inteira vista, mas o fechamento local falhou.
+  const unsaved = fixture(refund, true, 7);
+  const finish = unsaved.store.finish;
+  unsaved.store.finish = async (lease, command, result, now) => {
+    if (result.status === "SENT") throw new Error("competência indisponível no fechamento");
+    return finish(lease, command, result, now);
+  };
+  unsaved.port.getRefundStatus = async () => recovered;
+  assert.equal(await unsaved.dispatcher.dispatchOne("org"), "PENDING");
+  unsaved.port.getRefundStatus = async () => refused;
+  for (let round = 0; round < 3; round++) assert.equal(await unsaved.dispatcher.dispatchOne("org"), "PENDING");
+});
+
 test("G1 · transferência explicitamente recusada continua terminal", async () => {
   const { dispatcher, port } = fixture(release, true, 7);
   port.transferBetweenRecipients = async () => ({ status: "FAILED", transferRef: "transfer-refused" });

@@ -1,4 +1,4 @@
-import { PAYOUT_DISPATCH_NEEDS_REVIEW, PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN, payoutProofHash } from "./payout-outbox.types.js";
+import { PAYOUT_DISPATCH_NEEDS_REVIEW, PAYOUT_REFUND_RECOVERY_SEEN, PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN, payoutProofHash } from "./payout-outbox.types.js";
 import type { PayoutCounterEntryBinding } from "./payout-refund-counters.js";
 import type {
   RecoveryPart, SplitPaymentProviderPort, SplitRole,
@@ -128,7 +128,7 @@ export class PayoutOutboxDispatcher {
       const retry: PayoutDispatchResult = {
         status: "PENDING",
         reason: lease.attempt >= OUTBOX_MAX_ATTEMPTS ? PAYOUT_DISPATCH_NEEDS_REVIEW : "dispatch_completion_unavailable",
-        operationFingerprint: payoutSendMayHaveStarted(lease.operationFingerprint) ? undefined : PAYOUT_SEND_OUTCOME_UNKNOWN,
+        operationFingerprint: command?.kind === "refund" ? PAYOUT_REFUND_RECOVERY_SEEN : payoutSendMayHaveStarted(lease.operationFingerprint) ? undefined : PAYOUT_SEND_OUTCOME_UNKNOWN,
         retryAt: new Date(failedAt.getTime() + backoffMsForAttempt(lease.attempt)),
       };
       return await this.deps.store.finish(lease, command, retry, failedAt) ? "PENDING" : "LEASE_LOST";
@@ -202,6 +202,12 @@ export class PayoutOutboxDispatcher {
     const recorded = await port.getRefundStatus(command.chargeRef, idempotencyKey);
     if (recorded.length) {
       const observation = verifiedRecovery(command.debits, recorded);
+      // Dinheiro já devolvido por uma parte não some se o provedor responder "recusado" depois.
+      // Sem esta memória, duas recusas posteriores recomporiam uma retenção já debitada.
+      if (observation.status === "PENDING" &&
+          (lease.operationFingerprint === PAYOUT_REFUND_RECOVERY_SEEN || recorded.some(showsRecovery))) {
+        return { ...observation, operationFingerprint: PAYOUT_REFUND_RECOVERY_SEEN };
+      }
       if (observation.status === "PENDING" && observation.reason === "recipient_recovery_refused") {
         // FAILED não tem garantia de finalidade. Só duas consultas em concessões distintas contam.
         // Uma consulta abandonada pode ter visto uma recuperação antes de perder a concessão.
@@ -235,8 +241,15 @@ export class PayoutOutboxDispatcher {
     }
     if (!await beginSend()) return { status: "LEASE_LOST" };
     const result = await port.refundSplit({ tenantId: lease.tenantId, chargeId: command.chargeRef, refundCents, idempotencyKey });
-    return verifiedRecovery(command.debits, result);
+    const observation = verifiedRecovery(command.debits, result);
+    return observation.status === "PENDING" && result.some(showsRecovery)
+      ? { ...observation, operationFingerprint: PAYOUT_REFUND_RECOVERY_SEEN }
+      : observation;
   }
+}
+
+function showsRecovery(part: RecoveryPart): boolean {
+  return part.status === "RECOVERED" || (part.recoveredCents ?? 0) > 0 || Boolean(part.recoveryRef);
 }
 
 function verifiedRecovery(expected: readonly PayoutDebit[], parts: readonly RecoveryPart[]): Observation {
