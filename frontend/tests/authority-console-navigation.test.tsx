@@ -83,3 +83,14 @@ test("T-02B-05 / M-02B-01 — Credenciais da autoridade alinha menu, registro, a
   assert.equal(computeHiddenNavPaths(menu, [credPath], [screen]).has(credPath), true);
   assert.equal(computeHiddenNavPaths(menu, [credPath], [manage, screen]).has(credPath), false);
 });
+
+test("G0 — as escritas de credenciais exigem o ato e a chave da tela na rota do servidor", () => {
+  const router = readFileSync(new URL("../../src/modules/authority/authority-credential.routes.ts", import.meta.url), "utf8");
+  const operations = [...router.matchAll(/router\.post\(\s*"([^"]+)",([\s\S]*?)handleAsyncRoute/g)];
+  assert.equal(operations.length, 7);
+  for (const [, path, guards] of operations) {
+    assert.match(guards, /requirePermission\(AUTHORITY_CREDENTIAL_PERMISSIONS\.manage\)/, path);
+    assert.match(guards, /requireScreen\(AUTHORITY_CREDENTIAL_SCREEN\)/, path);
+  }
+  assert.match(router, /AUTHORITY_CREDENTIAL_SCREEN\s*=\s*"screen:registry\.authorityCredentials"/);
+});
