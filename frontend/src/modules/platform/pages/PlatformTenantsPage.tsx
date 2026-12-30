@@ -77,6 +77,7 @@ export type PlatformTenantsViewProps = {
   readonly stale?: boolean;
   readonly density?: OrganizationsTableDensity;
   readonly sectionRef?: Ref<HTMLElement>;
+  readonly onClearQuery?: () => void;
   readonly query?: string;
   readonly groupId?: string;
   readonly statusFilter?: OrganizationStatusFilter;
@@ -98,6 +99,7 @@ export function PlatformTenantsView({
   stale = false,
   density = "full",
   sectionRef,
+  onClearQuery,
   query = "",
   groupId = "",
   statusFilter = "all",
@@ -171,6 +173,7 @@ export function PlatformTenantsView({
         <div className="platform-organizations__filters">
           <label><span className="sr-only">Grupo</span><select aria-label="Filtrar por grupo" value={groupId} onChange={(event) => onGroupChange(event.target.value)}><option value="">Todos os grupos</option>{groupOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}<option value="__sem">Sem grupo</option></select></label>
         </div>
+        {query && onClearQuery ? <span className="pat-filtro-chip">Busca: {query}<button type="button" aria-label="Limpar busca" onClick={onClearQuery}>Limpar busca</button></span> : null}
         {statusFilter !== "all" ? <span className="pat-filtro-chip">Filtro: {statusFilter === "active" ? "Ativas" : statusFilter === "suspended" ? "Suspensas" : "Cadastro incompleto"}<button type="button" aria-label={`Tirar o filtro ${statusFilter === "active" ? "Ativas" : statusFilter === "suspended" ? "Suspensas" : "Cadastro incompleto"}`} onClick={() => onStatusFilterChange("all")}>×</button></span> : null}
         {order === "usuarios" ? <span className="pat-filtro-chip">Ordenado por: usuários<button type="button" aria-label="Tirar a ordem por usuários" onClick={() => onOrderChange(null)}>×</button></span> : null}
         {visible.length === 0 ? <StatePanel tone="empty" title="Nenhuma organização encontrada" detail="Ajuste a busca ou os filtros para consultar outras organizações." /> : null}
@@ -230,7 +233,7 @@ export function PlatformTenantsPage() {
   const returnSearch = params.toString() ? `?${params.toString()}` : "";
 
   return <>
-    <PlatformTenantsView rows={organizations.rows} status={organizations.status} stale={organizations.stale} density={table.density} sectionRef={table.sectionRef} query={query} groupId={groupId} statusFilter={statusFilter} order={order} expandedId={expandedId} canCreate={has("platform:tenants:create")} onCreate={() => setCreateOpen(true)} onGroupChange={(value) => write("grupo", value)} onStatusFilterChange={(value) => write("situacao", value === "all" ? "" : value)} onOrderChange={(value) => write("ordem", value ?? "")} onExpandedIdChange={changeExpanded} onRetry={() => void organizations.refresh(false)} renderDetail={(row) => <OrganizationDetailPanel organization={row} returnSearch={returnSearch} permissions={actionPermissions} onRefreshList={() => void organizations.refresh(false)} />} />
+    <PlatformTenantsView rows={organizations.rows} status={organizations.status} stale={organizations.stale} density={table.density} sectionRef={table.sectionRef} query={query} onClearQuery={() => write("q", "")} groupId={groupId} statusFilter={statusFilter} order={order} expandedId={expandedId} canCreate={has("platform:tenants:create")} onCreate={() => setCreateOpen(true)} onGroupChange={(value) => write("grupo", value)} onStatusFilterChange={(value) => write("situacao", value === "all" ? "" : value)} onOrderChange={(value) => write("ordem", value ?? "")} onExpandedIdChange={changeExpanded} onRetry={() => void organizations.refresh(false)} renderDetail={(row) => <OrganizationDetailPanel organization={row} returnSearch={returnSearch} permissions={actionPermissions} onRefreshList={() => void organizations.refresh(false)} />} />
     {createOpen ? <NewOrganizationDialog onClose={() => setCreateOpen(false)} onCreated={() => void organizations.refresh(false)} permissions={actionPermissions} /> : null}
   </>;
 }

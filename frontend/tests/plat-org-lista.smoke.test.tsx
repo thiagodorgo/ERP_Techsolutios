@@ -62,6 +62,7 @@ function Harness() {
       order,
       onQueryChange: (value: string) => write("q", value),
       onGroupChange: (value: string) => write("grupo", value),
+      onClearQuery: () => write("q", ""),
       onStatusFilterChange: (value: string) => write("situacao", value === "all" ? "" : value),
       onOrderChange: (value: string | null) => write("ordem", value ?? ""),
     }),
@@ -368,5 +369,13 @@ test("A paleta encontra organizações e abre a linha escolhida", async () => {
   await act(async () => hits[0]!.open());
   await settle();
   assert.equal(elements(page.container, (element) => hasClass(element, "pat-ab-detail-row")).length, 1);
+  await page.unmount();
+});
+
+test("O recorte recebido pela URL pode ser removido pela lista", async () => {
+  const page = await mount("/platform/tenants?q=Organização%20A");
+  await act(async () => buttonByText(page.container, "Limpar busca").click());
+  await settle();
+  assert.match(text(page.container), /Organização B/);
   await page.unmount();
 });
