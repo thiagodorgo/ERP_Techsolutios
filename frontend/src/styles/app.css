@@ -2821,7 +2821,7 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   max-height: min(24rem, 50vh);
   overflow: auto;
   background: var(--surface-panel);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-overlay);
 }
 
 .exit-queue-toolbar {
