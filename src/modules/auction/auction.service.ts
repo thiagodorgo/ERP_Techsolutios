@@ -1398,11 +1398,30 @@ export class AuctionService {
 }
 
 // ── runtime (env-gate memory×prisma), espelha release.service.ts / impound.notifications.service.ts ─────────────
+const memoryAuctionScopes: UserAccessScopeReader = {
+  async listByUserForTenant(userId, tenantId) {
+    const grants = await getMemoryUserAccessScopeStoreForTests().listByUserForTenant(userId, tenantId);
+    if (grants.some((grant) => grant.scope_type === "ORGANIZATION")) return grants;
+    const branchIds = grants.flatMap((grant) => grant.scope_type === "BRANCH" && grant.branch_id ? [grant.branch_id] : []);
+    // F8 — a segunda origem de pátios: o grupo, a par da filial (a MESMA derivação do leitor canônico).
+    const yardGroupIds = grants.flatMap((grant) => grant.scope_type === "YARD_GROUP" && grant.yard_group_id ? [grant.yard_group_id] : []);
+    if (!branchIds.length && !yardGroupIds.length) return grants;
+    const { items } = await getMemoryYardRepositoryForTests().listYards({
+      tenantId, allowedBranchIds: undefined, allowedYardIds: undefined, offset: 0, limit: Number.MAX_SAFE_INTEGER,
+    });
+    const derivedYards = items.filter((yard) =>
+      (yard.branchId !== undefined && branchIds.includes(yard.branchId)) ||
+      (yard.yardGroupId !== undefined && yardGroupIds.includes(yard.yardGroupId)),
+    );
+    return [...grants, ...derivedYards.map((yard) => ({ scope_type: "YARD", yard_id: yard.id }))];
+  },
+};
+
 const memoryAuctionRepository = new InMemoryAuctionRepository(
   getMemoryImpoundRepositoryForTests(),
   (tenantId, processId) => getMemoryReleaseRepositoryForTests().hasActiveRelease(tenantId, processId),
   (tenantId, processId, now) => memoryChargeService.getReleaseChargeState(tenantId, processId, now),
-  getMemoryUserAccessScopeStoreForTests(),
+  memoryAuctionScopes,
   {
     repository: getMemoryChargeRepositoryForTests(),
     accrue: (tenantId, processId, cutoff, actorId, excluded) =>
@@ -1442,7 +1461,7 @@ export function createMemoryAuctionService(): AuctionService {
       return statement.lines.some((line) => line.kind === "REMOVAL");
     },
     undefined,
-    getMemoryUserAccessScopeStoreForTests(),
+    memoryAuctionScopes,
     (tenantId, processId) => createMemoryNotificationService().dispatchService!.getOwnerArSummary(tenantId, processId),
     notifySettledLotsAfterCommit,
     memoryEventYardBranches,
@@ -2343,22 +2362,7 @@ const memoryEventScopes: UserAccessScopeReader = {
     // A guarda de área em memória deixa o catálogo seguir quando o teste não grava alcance.
     return scopeFromPersistedRows(grants.length === 0 ? [{ scope_type: "ORGANIZATION" }] : grants);
   },
-  async listByUserForTenant(userId, tenantId) {
-    const grants = await getMemoryUserAccessScopeStoreForTests().listByUserForTenant(userId, tenantId);
-    if (grants.some((grant) => grant.scope_type === "ORGANIZATION")) return grants;
-    const branchIds = grants.flatMap((grant) => grant.scope_type === "BRANCH" && grant.branch_id ? [grant.branch_id] : []);
-    // F8 — a segunda origem de pátios: o grupo, a par da filial (a MESMA derivação do leitor canônico).
-    const yardGroupIds = grants.flatMap((grant) => grant.scope_type === "YARD_GROUP" && grant.yard_group_id ? [grant.yard_group_id] : []);
-    if (!branchIds.length && !yardGroupIds.length) return grants;
-    const { items } = await getMemoryYardRepositoryForTests().listYards({
-      tenantId, allowedBranchIds: undefined, allowedYardIds: undefined, offset: 0, limit: Number.MAX_SAFE_INTEGER,
-    });
-    const derivedYards = items.filter((yard) =>
-      (yard.branchId !== undefined && branchIds.includes(yard.branchId)) ||
-      (yard.yardGroupId !== undefined && yardGroupIds.includes(yard.yardGroupId)),
-    );
-    return [...grants, ...derivedYards.map((yard) => ({ scope_type: "YARD", yard_id: yard.id }))];
-  },
+  listByUserForTenant: memoryAuctionScopes.listByUserForTenant,
 };
 
 const memoryEventYardBranches: YardBranchReader = {
