@@ -3838,3 +3838,15 @@ de recebimentos por fora.
 | `adjustmentCents` | inteiro com sinal. Soma dos ajustes, em centavos. |
 | `receivedMarginCents` | inteiro. Margem conciliada com o provedor, em centavos. Zero enquanto em conciliação ou em disputa. |
 | `state` | `reconciling` (em conciliação), `received` (recebida) ou `disputed` (em contestação). |
+
+### B-LEG-M06-04 — histórico das importações de resultados
+
+| Método | Rota | Permissões | Contrato |
+|---|---|---|---|
+| GET | `/auction-events/:eventId/result-imports` | `screen:patios.auctions` + `auction:record_result` + `impound:transition` | Histórico paginado do evento, sem conteúdo privado do arquivo. |
+
+`GET /api/v1/auction-events/:eventId/result-imports?limit=20&offset=0` exige `screen:patios.auctions`, `auction:record_result` e `impound:transition`, as mesmas chaves do envio do arquivo. Sem nova concessão. A leitura exige o alcance do evento e filtra organização e evento.
+
+Resposta `200`: `{ data: { items: [{ id, row_count, applied_count, replayed_count, rejected_count, status, created_at }], has_more, limit, offset } }`. Ordem: `created_at DESC, id DESC`. Limite de 1 a 200 (padrão 20), deslocamento inteiro não negativo; parâmetro inválido dá `422 invalid_pagination`. Evento inexistente ou fora do alcance dá o mesmo `404 event_not_found`. Sem nome de arquivo, conteúdo CSV, hash, identidade do arrematante ou identificador da organização na resposta.
+
+A prévia do arquivo não grava. A confirmação envia os bytes originais para o `POST /result-import` existente e mostra os recibos por linha do servidor. O reenvio mantém o contrato idempotente existente. Arquivo com resultado que depende do retorno à custódia não é enviado enquanto essa operação estiver pausada.

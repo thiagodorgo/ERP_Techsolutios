@@ -176,6 +176,10 @@ export function createAuctionRouter(
   router.post("/auction-events/:eventId/results",
     eventScreen, requirePermission(AUCTION_PERMISSIONS.recordResult), requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => sendResult(response, await eventController.recordResults(request))));
+  // Histórico do mesmo ato: mesma autoridade, sem conceder permissão nova.
+  router.get("/auction-events/:eventId/result-imports",
+    eventScreen, requirePermission(AUCTION_PERMISSIONS.recordResult), requirePermission(AUCTION_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => sendResult(response, await eventController.listResultImports(request))));
   // B-LEG-M06-04 — importação de arquivo (tela + record_result + transition)
   router.post("/auction-events/:eventId/result-import",
     eventScreen, requirePermission(AUCTION_PERMISSIONS.recordResult), requirePermission(AUCTION_PERMISSIONS.transition),

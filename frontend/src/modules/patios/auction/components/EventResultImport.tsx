@@ -4,6 +4,7 @@ import { AUCTION_RETURN_PAUSED } from "../auction-return-paused";
 import { resultOutcomeLabel } from "../auction-result-import";
 import { useEventResultImport } from "../useEventResultImport";
 import type { EventLotAccess } from "./EventLotActions";
+import { ResultImportHistory } from "./ResultImportHistory";
 
 const PAGE_SIZE = 20;
 
@@ -77,6 +78,7 @@ function ImportForm({ eventId, access }: { readonly eventId: string; readonly ac
           )}
         </div>
       ) : null}
+      <ResultImportHistory context={access.context} eventId={eventId} refreshKey={receipt} />
     </section>
   );
 }

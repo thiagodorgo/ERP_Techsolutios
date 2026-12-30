@@ -5,7 +5,7 @@ import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-c
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { toAuctionPickupProjectionDto, toAuthorizePickupDto, toRecordPickupDto, toReplacePickupDto } from "./auction.dto.js";
-import { toAuctionViewDto, toRecordAttemptDto, toRecordSaleDto, toRegisterEdictDto, toSetAppraisalDto, toRecordResultsDto, toImportResultsDto, toWithdrawLotDto } from "./auction.dto.js";
+import { toAuctionViewDto, toRecordAttemptDto, toRecordSaleDto, toRegisterEdictDto, toSetAppraisalDto, toRecordResultsDto, toImportResultsDto, toWithdrawLotDto, toResultImportHistoryDto } from "./auction.dto.js";
 import { toAuctionEventChangeDto, toAuctionEventDto, toAuctionLotDto, toAuctionLotMassItemDto, toAuctionLotWithProcessDto } from "./auction.dto.js";
 import { createDefaultAuctionEventService, type AuctionEventService } from "./auction.service.js";
 import type { AuctionService } from "./auction.service.js";
@@ -150,6 +150,13 @@ export class AuctionEventController {
       resourceId: readRouteParam(request.params.eventId), outcome: "success", severity: "info",
       metadata: { eventId: readRouteParam(request.params.eventId), count: result.appliedCount + result.failedCount, appliedCount: result.appliedCount, differs_count: countDiffers(result.rows) } });
     return { status: 207, body: toRecordResultsDto(result, (actor.permissions ?? []).includes("auction:appraise")) };
+  }
+
+  async listResultImports(request: Request) {
+    const actor = requireTenantContext(request);
+    if (!this.resolveAuctionService) throw new Error("AuctionService resolver not configured");
+    const result = await (await this.resolveAuctionService()).listResultImportHistory(actor, readRouteParam(request.params.eventId), request.query);
+    return { body: toResultImportHistoryDto(result) };
   }
 
   // B-LEG-M06-04 — importação de arquivo (tela + record_result + transition). §2.8: só import_id/contagens.

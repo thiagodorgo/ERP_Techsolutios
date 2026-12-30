@@ -111,3 +111,23 @@ export async function importResultFile(context: AuctionApiContext, eventId: stri
     throw error;
   }
 }
+
+export type ResultImportHistoryPage = {
+  readonly items: readonly { readonly id: string; readonly createdAt: string; readonly label: string; readonly total: number; readonly applied: number; readonly replayed: number; readonly rejected: number }[];
+  readonly hasMore: boolean;
+};
+
+export async function listResultImportHistory(context: AuctionApiContext, eventId: string, page: number, signal: AbortSignal): Promise<ResultImportHistoryPage> {
+  const response = await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/result-imports?limit=20&offset=${page * 20}`, { ...context, signal });
+  const data = record(record(response).data);
+  const statuses: Readonly<Record<string, string>> = { COMPLETE: "Concluída", PARTIAL: "Com linhas recusadas", PROCESSING: "Em processamento", INTERRUPTED: "Interrompida; conferir os resultados" };
+  if (!Array.isArray(data.items) || typeof data.has_more !== "boolean") throw new Error("history_invalid");
+  const items = data.items.map((value) => {
+    const row = record(value);
+    const counts = [row.row_count, row.applied_count, row.replayed_count, row.rejected_count];
+    if (typeof row.id !== "string" || typeof row.created_at !== "string" || !Number.isFinite(Date.parse(row.created_at)) || typeof row.status !== "string" || !statuses[row.status] || !counts.every((n) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0)) throw new Error("history_invalid");
+    return { id: row.id, createdAt: row.created_at, label: statuses[row.status]!, total: row.row_count as number,
+      applied: row.applied_count as number, replayed: row.replayed_count as number, rejected: row.rejected_count as number };
+  });
+  return { items, hasMore: data.has_more };
+}

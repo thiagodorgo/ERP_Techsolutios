@@ -152,3 +152,47 @@ test("T-04B-IMPORT-07: recibo incompleto ou com contagens impossíveis não vira
   const reread = adaptResultImportReceipt({ data: { ...receipt, created: false } });
   assert.equal(reread.repeatedFile, true);
 });
+
+test("T-04B-HIST-UI-01: o detalhe autorizado oferece a consulta ao histórico persistido", () => {
+  assert.match(detail(true), /Histórico de importações/);
+  assert.doesNotMatch(detail(false), /Histórico de importações/);
+});
+
+test("T-04B-HIST-UI-02: consulta sob demanda usa páginas do servidor e não expõe o arquivo privado", async (t) => {
+  const paths: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    const path = String(input); paths.push(path);
+    return answer({ items: [{ id: "importacao-ficticia", row_count: 3, applied_count: 1, replayed_count: 1, rejected_count: 1, status: "PARTIAL", created_at: "2026-12-20T12:00:00Z", file_name: "private-path.csv" }], has_more: !path.includes("offset=20") }, 200);
+  });
+  const view = await mount(t);
+  assert.equal(paths.length, 0);
+  await view.click("Histórico de importações");
+  assert.match(paths[0]!, /result-imports\?limit=20&offset=0$/);
+  assert.match(text(view.container), /Com linhas recusadas/);
+  assert.doesNotMatch(text(view.container), /private-path|PARTIAL/);
+  await view.click("Mais antigas");
+  assert.match(paths[1]!, /result-imports\?limit=20&offset=20$/);
+  assert.equal(propsOf(view.button("Mais antigas")!).disabled, true);
+});
+
+test("T-04B-HIST-UI-03: leitura antiga é descartada e 403 do histórico vira acesso não permitido", async (t) => {
+  let finish!: (response: Response) => void;
+  t.mock.method(globalThis, "fetch", () => new Promise<Response>((resolve) => { finish = resolve; }));
+  const view = await mount(t); await view.click("Histórico de importações");
+  await view.render("outra-org");
+  await act(async () => finish(answer({ items: [], has_more: false }, 200)));
+  assert.doesNotMatch(text(view.container), /Nenhuma importação/);
+  t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({ error: { code: "FORBIDDEN" } }), { status: 403, headers: { "content-type": "application/json" } }));
+  await view.click("Histórico de importações");
+  assert.match(text(view.container), /Acesso não permitido/);
+});
+
+test("T-04B-IMPORT-08: leitura atrasada de arquivo não substitui a escolha mais recente", async (t) => {
+  const view = await mount(t); await view.click("Importar resultados");
+  let finish!: (value: string) => void;
+  const pending = new Promise<string>((resolve) => { finish = resolve; });
+  await view.upload(csv, pending);
+  await view.upload(csv + "outro-lote,SOLD,2,140.00,outra-pessoa,outra-nota\r\n");
+  await act(async () => finish(csv));
+  assert.match(text(view.container), /Prévia: 2 linha/);
+});
