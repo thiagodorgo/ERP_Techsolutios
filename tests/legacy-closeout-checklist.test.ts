@@ -78,6 +78,27 @@ test("closeout rejects fewer than five business-day receipts", () => {
   blocked(validInput({ businessDayReceipts: validInput().businessDayReceipts.slice(0, 4) }), "followup_days");
 });
 
+test("A-01 · closeout refuses to count a fifth day that has not arrived", () => {
+  const evaluation = evaluateLegacyCloseout(validInput(), new Date("2027-01-11T23:59:59.999Z"));
+  assert.equal(evaluation.closed, false);
+  assert.ok(evaluation.blockedBy.includes("followup_days"));
+});
+
+test("A-01 · closeout rejects an impossible calendar date even if both inputs agree", () => {
+  const input = validInput();
+  const businessDayUtc = "2027-02-30";
+  const approvedBusinessDaysUtc = [...input.approvedBusinessDaysUtc.slice(0, 4), businessDayUtc];
+  const businessDayReceipts = [
+    ...input.businessDayReceipts.slice(0, 4),
+    { ...input.businessDayReceipts[4]!, businessDayUtc },
+  ];
+  const evaluation = evaluateLegacyCloseout({
+    ...input, approvedBusinessDaysUtc, businessDayReceipts,
+  }, new Date("2027-03-02T00:00:00.000Z"));
+  assert.equal(evaluation.closed, false);
+  assert.ok(evaluation.blockedBy.includes("followup_days"));
+});
+
 test("closeout requires all five post-cutover domains every day", () => {
   const input = validInput();
   const withoutFiscal = input.businessDayReceipts.map((receipt, index) => index === 0
@@ -156,7 +177,7 @@ test("closeout requires platform role and platform legacy import permission", as
     closedAt: "2027-01-12T10:00:00.000Z", idempotentReplay: false, acceptedPendingCodes: [],
   };
   const recording = { async closeAtomically() { return receipt; } };
-  assert.deepEqual(await new LegacyCloseoutService(recording).close(actor(), input), receipt);
+  assert.deepEqual(await new LegacyCloseoutService(recording, () => now).close(actor(), input), receipt);
 });
 
 test("closeout adapter forbids direct execution and requires authenticated service", async () => {

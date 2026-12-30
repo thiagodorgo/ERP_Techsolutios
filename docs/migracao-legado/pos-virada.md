@@ -10,7 +10,7 @@ O fechamento é um registro `append-only` na auditoria existente (`action=legacy
 
 ## Evidências exigidas antes de fechar
 
-1. Cinco recibos diários úteis, distintos e ordenados, cada um cobrindo `receipts`, `transfers`, `fiscal`, `photos` e `queues`, todos no mesmo `approvedHead` e `cutoverReceiptSha256`.
+1. Cinco recibos diários úteis, distintos e ordenados, cada um cobrindo `receipts`, `transfers`, `fiscal`, `photos` e `queues`, todos no mesmo `approvedHead` e `cutoverReceiptSha256`. O serviço recusa datas inválidas ou futuras.
 2. Confirmações finais escritas e datadas de `group_admin`, `operations_lead` e `finance_lead`, ligadas ao mesmo digest.
 3. Provas `passed` de `backup`, `restore`, `rollback_pre_open` e `rollback_post_open`.
 4. Sonda de acesso real: histórico autorizado `passed` e acesso sem permissão `denied`.

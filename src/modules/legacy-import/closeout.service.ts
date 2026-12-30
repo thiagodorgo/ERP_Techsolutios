@@ -67,7 +67,12 @@ export class CloseoutValidationError extends Error {
   }
 }
 
-function verifyDailyReceipts(input: LegacyCloseoutChecklistInput, openedAtMs: number, blockers: CloseoutBlockCode[]) {
+function verifyDailyReceipts(
+  input: LegacyCloseoutChecklistInput,
+  openedAtMs: number,
+  nowMs: number,
+  blockers: CloseoutBlockCode[],
+) {
   const receipts = input.businessDayReceipts;
   if (receipts.length !== FOLLOWUP_REQUIRED_DAYS
     || !Array.isArray(input.approvedBusinessDaysUtc)
@@ -84,7 +89,9 @@ function verifyDailyReceipts(input: LegacyCloseoutChecklistInput, openedAtMs: nu
       return;
     }
     const dayMs = Date.parse(`${receipt.businessDayUtc}T00:00:00.000Z`);
-    if (!ISO_DATE.test(receipt.businessDayUtc) || !Number.isFinite(dayMs) || dayMs <= openedAtMs) {
+    if (!ISO_DATE.test(receipt.businessDayUtc) || !Number.isFinite(dayMs)
+      || new Date(dayMs).toISOString().slice(0, 10) !== receipt.businessDayUtc
+      || dayMs <= openedAtMs || dayMs > nowMs) {
       blockers.push("followup_days");
       return;
     }
@@ -189,7 +196,7 @@ export function evaluateLegacyCloseout(input: LegacyCloseoutChecklistInput, now:
   const openedAtMs = Date.parse(input.openedAt);
   const blockers: CloseoutBlockCode[] = [];
 
-  verifyDailyReceipts(input, openedAtMs, blockers);
+  verifyDailyReceipts(input, openedAtMs, now.getTime(), blockers);
   verifyConfirmations(input.finalConfirmations, blockers);
   verifyProofs(input.proofs, blockers);
   verifyAccessProbes(input.accessProbes, blockers);
@@ -257,14 +264,17 @@ function requirePermission(actor: AuthenticatedActor, permission: string): void 
 }
 
 export class LegacyCloseoutService {
-  constructor(private readonly repository: LegacyCloseoutRepository) {}
+  constructor(
+    private readonly repository: LegacyCloseoutRepository,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
 
   async close(actor: AuthenticatedActor, input: LegacyCloseoutChecklistInput): Promise<LegacyCloseoutReceipt> {
     requirePermission(actor, "platform:legacy-import:run");
     const isPlatform = actor.roles.some((role) => role === "platform_admin" || role === "super_admin");
     if (!isPlatform) throw new LegacyCloseoutHttpError(403, "platform_role_required");
 
-    const evaluation = evaluateLegacyCloseout(input, new Date());
+    const evaluation = evaluateLegacyCloseout(input, this.now());
     if (!evaluation.closed) {
       throw new LegacyCloseoutHttpError(422, evaluation.blockedBy[0] ?? "closeout_blocked");
     }
