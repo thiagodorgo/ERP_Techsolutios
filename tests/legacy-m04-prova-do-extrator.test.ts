@@ -112,7 +112,7 @@ test("a carga financeira da virada usa a prova do extrator e exige o cadastro de
   }
   await assert.rejects(load({ sourceSnapshot: "outro", rows: documentTypes }), { message: "legacy_m04_document_types_snapshot_mismatch" });
   await assert.rejects(load({ sourceSnapshot: "s", rows: documentTypes }, { ...input, m04Projection: undefined }), { message: "legacy_m04_projection_required" });
-  await assert.rejects(load({ sourceSnapshot: "s", rows: documentTypes }, input, { tenantId, roles: [], permissions: [] } as never), { code: "platform_permission_required" });
+  await assert.rejects(load({ sourceSnapshot: "s", rows: documentTypes }, { ...input, m04Projection: undefined }, { tenantId, roles: [], permissions: [] } as never), { code: "platform_permission_required" });
   // A prova está ligada: a tabela sem chave comprovada para antes de qualquer acesso ao banco (o cliente daqui não responde).
   await assert.rejects(load({ sourceSnapshot: "s", rows: documentTypes }), { message: "legacy_m04_source_unproven:conta_corrente" });
 });

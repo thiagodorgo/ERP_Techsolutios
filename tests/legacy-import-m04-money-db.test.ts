@@ -1035,7 +1035,7 @@ test("D-DONO-3012: cada conta tem um destino, a paga sem autor entra sem autor e
   const paid = { ct_quitado: "S" };
   const contas = [
     row("open", "R", false), changeRow("sem-autor", { ...paid, ct_baixado_por: null }, true),
-    changeRow("apagada", { ct_apagado: "S", ct_valor: "7,01" }), changeRow("apagada-sem-valor", { ct_apagado: "S", ct_valor: "x" }), changeRow("cancelada", { ...paid, ct_canc: "S", ct_banco: null }, true),
+    changeRow("apagada", { ct_apagado: "S", ct_valor: "7,01" }), changeRow("apagada-sem-valor", { ct_apagado: "S", ct_valor: null }), changeRow("cancelada", { ...paid, ct_canc: "S", ct_banco: null }, true),
     changeRow("sem-banco-paga", { ...paid, ct_banco: null }, true),
     changeRow("sem-banco-teste", { ct_banco: null, ct_status_nome: "Pagamento Pendente de teste" }),
     changeRow("sem-banco-aberta", { ct_banco: null, ct_valor: "3,33" }),
