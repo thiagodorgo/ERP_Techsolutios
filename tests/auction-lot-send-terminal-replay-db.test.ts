@@ -38,6 +38,42 @@ test("reentrega do trabalho de envio de lote", async (t) => {
   });
   fixtureTenantId = org.tenantId;
 
+  await t.test("T-4-INCONCLUSIVO · resposta sem recibo exige conferência e não repete o envio", async (scenario) => {
+    const job = await prepareJob(client, org);
+    const repository = new PrismaAuctionLotOutboxRepository(client);
+    const send = scenario.mock.fn(async () => ({ messageId: " " }));
+    const prepare = scenario.mock.fn(async () => undefined);
+    const scanAt = new Date(Date.now() + 1_000);
+    const consume = createAuctionLotOutboxConsumer({
+      repository,
+      prepare,
+      now: () => scanAt,
+      send: createAuctionLotDispatchSendJobHandler({
+        client, store: lotArtifactStore, mailer: { send },
+        reserveDelivery: repository.reserveDelivery.bind(repository),
+      }),
+    });
+
+    await consume(org.tenantId);
+    assert.equal(send.mock.callCount(), 1);
+    assert.equal(prepare.mock.callCount(), 0);
+    const persisted = await dispatchState(client, org.tenantId, job.payload.attempt_id);
+    assert.equal(persisted.attempt.status, "PENDING");
+    assert.equal(persisted.attempt.message_id, null);
+    assert.equal(persisted.attempt.error_code, "lot_send_requires_review");
+    assert.equal(persisted.dispatch.status, "SENDING");
+    assert.equal(persisted.tokens.length, 2);
+    assert.ok(persisted.tokens.every((token) => token.revoked_at === null));
+    assert.equal(persisted.outboxes.length, 1);
+    assert.equal(persisted.outboxes[0].row.status, "FAILED");
+    assert.equal(persisted.outboxes[0].row.last_error_code, "lot_send_requires_review");
+    assert.ok(persisted.outboxes[0].protected_links);
+
+    await consume(org.tenantId);
+    assert.equal(send.mock.callCount(), 1);
+    assert.deepEqual(await dispatchState(client, org.tenantId, job.payload.attempt_id), persisted);
+  });
+
   await t.test("SENT confirma o mesmo trabalho, com um único envio e estado intacto", async (scenario) => {
     const job = await prepareJob(client, org);
     const send = scenario.mock.fn(async () => ({ messageId: "accepted" }));
@@ -76,42 +112,6 @@ test("reentrega do trabalho de envio de lote", async (t) => {
     await deliver(job);
     assert.equal(send.mock.callCount(), 1);
     assert.deepEqual(await dispatchState(client, org.tenantId, job.payload.attempt_id), failed);
-  });
-
-  await t.test("T-4-INCONCLUSIVO · resposta sem recibo exige conferência e não repete o envio", async (scenario) => {
-    const job = await prepareJob(client, org);
-    const repository = new PrismaAuctionLotOutboxRepository(client);
-    const send = scenario.mock.fn(async () => ({ messageId: " " }));
-    const prepare = scenario.mock.fn(async () => undefined);
-    const scanAt = new Date(Date.now() + 1_000);
-    const consume = createAuctionLotOutboxConsumer({
-      repository,
-      prepare,
-      now: () => scanAt,
-      send: createAuctionLotDispatchSendJobHandler({
-        client, store: lotArtifactStore, mailer: { send },
-        reserveDelivery: repository.reserveDelivery.bind(repository),
-      }),
-    });
-
-    await consume(org.tenantId);
-    assert.equal(send.mock.callCount(), 1);
-    assert.equal(prepare.mock.callCount(), 0);
-    const persisted = await dispatchState(client, org.tenantId, job.payload.attempt_id);
-    assert.equal(persisted.attempt.status, "PENDING");
-    assert.equal(persisted.attempt.message_id, null);
-    assert.equal(persisted.attempt.error_code, "lot_send_requires_review");
-    assert.equal(persisted.dispatch.status, "SENDING");
-    assert.equal(persisted.tokens.length, 2);
-    assert.ok(persisted.tokens.every((token) => token.revoked_at === null));
-    assert.equal(persisted.outboxes.length, 1);
-    assert.equal(persisted.outboxes[0].row.status, "FAILED");
-    assert.equal(persisted.outboxes[0].row.last_error_code, "lot_send_requires_review");
-    assert.ok(persisted.outboxes[0].protected_links);
-
-    await consume(org.tenantId);
-    assert.equal(send.mock.callCount(), 1);
-    assert.deepEqual(await dispatchState(client, org.tenantId, job.payload.attempt_id), persisted);
   });
 
   await t.test("tentativa inexistente, pendente incompleta ou trabalho sem contexto é recusado", async (scenario) => {

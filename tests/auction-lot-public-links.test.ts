@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { Server } from "node:http";
+import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import test from "node:test";
@@ -73,6 +73,11 @@ test("T-5-COTA limita a origem antes de abrir o ZIP e repõe a cota pelo relógi
     assert.equal(blocked.headers.get("retry-after"), "10");
     assert.equal(fixture.lookupCount, 30);
     assert.equal(fixture.downloadCount, 0);
+    assert.equal((await fetch(`${path}/confirm`, { method: "POST" })).status, 429);
+    assert.equal(fixture.lookupCount, 30, "a confirmação compartilha a cota antes de ler o link");
+    assert.equal((await fetch(path, { headers: { "x-test-ip": "198.51.100.22" } })).status, 200);
+    assert.equal(fixture.lookupCount, 31, "a outra origem tem orçamento próprio");
+    assert.equal((await fetch(path)).status, 429);
     now += 10_000;
     const download = await fetch(`${path}/download`, { method: "POST" });
     assert.equal(download.status, 200);
@@ -186,7 +191,11 @@ async function createPublicFixture(kind: "DOWNLOAD" | "CONFIRM", rateClock?: () 
     get confirmedIp() { return state.confirmedIp; },
     async withServer(callback: (baseUrl: string) => Promise<void>) {
       const app = createPortalApp({ auctioneerRouter: router });
-      const server: Server = app.listen(0, "127.0.0.1");
+      const server = createServer((req, res) => {
+        const fakeIp = req.headers["x-test-ip"];
+        if (typeof fakeIp === "string") Object.defineProperty(req.socket, "remoteAddress", { value: fakeIp, configurable: true });
+        app(req, res);
+      }).listen(0, "127.0.0.1");
       await new Promise<void>((resolve) => server.once("listening", resolve));
       try { await callback(`http://127.0.0.1:${(server.address() as AddressInfo).port}`); }
       finally { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
@@ -196,7 +205,6 @@ async function createPublicFixture(kind: "DOWNLOAD" | "CONFIRM", rateClock?: () 
 
 
 test("F5: resumo de IP (IPv4 /24, IPv4-mapeado, IPv6 /56 e desconhecido) e uso único no HTTP", async () => {
-  const { createServer } = await import("node:http");
   const { createPortalApp } = await import("../src/portal-app.js");
   const { createAuctioneerLinkRouter } = await import("../src/modules/auction/auction-lot-public.routes.js");
   const { issueLotLink } = await import("../src/modules/auction/auction-lot-link.js");
