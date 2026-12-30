@@ -3,6 +3,7 @@ import type {
   BranchFieldError,
   BranchItem,
   BranchKind,
+  BranchReceitaLookup,
   BranchStatus,
   BranchesData,
   BranchesFilters,
@@ -252,6 +253,9 @@ function adaptBranch(input: unknown): BranchItem | null {
     parentBranchId: readNullableString(item, ["parentBranchId", "parent_branch_id"]),
     status,
     cnpj: readNullableString(item, ["cnpj"]),
+    receitaStatus: readNullableString(item, ["receitaStatus"]),
+    receitaStatusDate: readNullableString(item, ["receitaStatusDate"]),
+    receitaCheckedAt: readNullableString(item, ["receitaCheckedAt"]),
     tradeName: readNullableString(item, ["tradeName", "trade_name"]),
     stateRegistration: readNullableString(item, ["stateRegistration", "state_registration"]),
     phone: readNullableString(item, ["phone"]),
@@ -275,6 +279,58 @@ function adaptBranch(input: unknown): BranchItem | null {
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };
+}
+
+export function adaptBranchReceita(response: unknown, expectedCnpj: string): BranchReceitaLookup | null {
+  const data = readRecord(readRecord(response)?.data);
+  const result = readRecord(data?.result);
+  const situation = readRecord(result?.situation);
+  const lookupId = readString(data, ["lookupId"]);
+  const checkedAt = readString(data, ["checkedAt"]);
+  const status = readString(situation, ["status"]);
+  const statusDate = readString(situation, ["statusDate"]);
+  if (data?.status !== "FOUND" || data.cnpj !== expectedCnpj || !lookupId || !checkedAt ||
+      !Number.isFinite(Date.parse(checkedAt)) || !status || !statusDate) return null;
+
+  const address = readRecord(result?.address);
+  const cnae = readRecord(result?.primaryCnae);
+  return {
+    lookupId,
+    cnpj: expectedCnpj,
+    checkedAt,
+    nearLimit: readRecord(data.usage)?.nearLimit === true,
+    fields: {
+      name: readNullableString(result, ["legalName"]),
+      tradeName: readNullableString(result, ["tradeName"]),
+      street: readNullableString(address, ["street"]),
+      number: readNullableString(address, ["number"]),
+      complement: readNullableString(address, ["complement"]),
+      district: readNullableString(address, ["district"]),
+      city: readNullableString(address, ["city"]),
+      state: readNullableString(address, ["state"]),
+      postalCode: readNullableString(address, ["postalCode"]),
+      cityIbge: readNullableString(address, ["ibgeCode"]),
+    },
+    primaryCnae: { code: readNullableString(cnae, ["code"]), description: readNullableString(cnae, ["description"]) },
+    situation: { status, statusDate },
+  };
+}
+
+export function receitaStatusLabel(status: string): string {
+  return status.charAt(0).toLocaleUpperCase("pt-BR") + status.slice(1).toLocaleLowerCase("pt-BR");
+}
+
+export function formatReceitaDate(value: string): string {
+  // A data da situação vem sem horário. UTC impede que ela volte um dia no navegador.
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "data não informada";
+  return new Intl.DateTimeFormat("pt-BR", { timeZone: value.length === 10 ? "UTC" : "America/Sao_Paulo" }).format(date);
+}
+
+export function branchReceitaSummary(branch: BranchItem | null): string {
+  const { receitaStatus, receitaCheckedAt } = branch ?? {};
+  if (!receitaStatus || !receitaCheckedAt || !Number.isFinite(Date.parse(receitaCheckedAt))) return "Sem consulta à Receita";
+  return `${receitaStatusLabel(receitaStatus)} · consulta de ${formatReceitaDate(receitaCheckedAt)}`;
 }
 
 function adaptPagination(

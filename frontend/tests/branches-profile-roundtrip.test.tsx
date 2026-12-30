@@ -144,7 +144,7 @@ async function change(element: MiniDomElement, value: string) {
   await settle();
 }
 
-test("editar a filial preserva os 19 campos cadastrais vindos da lista", async () => {
+test("editar a filial preserva os campos cadastrais sem reenviá-los", async () => {
   const calls: { url: string; method: string; body: Record<string, unknown> }[] = [];
   const reads: string[] = [];
   const page = await mountEdit((async (input: RequestInfo | URL, init?: RequestInit) => {

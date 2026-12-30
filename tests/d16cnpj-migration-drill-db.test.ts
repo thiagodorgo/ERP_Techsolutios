@@ -72,7 +72,8 @@ test("T-R12/T-R23 banco: tabelas, RLS FORCE, política, FK tenant-first, índice
      WHERE schemaname = 'public' AND tablename = 'branch_receita_lookups' AND indexname = 'branch_receita_cache'
   `;
   assert.ok(idx, "índice branch_receita_cache por nome");
-  assert.match(idx!.indexdef.replace(/\s+/g, " "), /\(tenant_id, cnpj, created_at DESC\)/i);
+  assert.equal(idx!.indexdef.replace(/\s+/g, " "),
+    "CREATE INDEX branch_receita_cache ON public.branch_receita_lookups USING btree (tenant_id, cnpj, created_at DESC)");
 
   const columns = await prisma.$queryRaw<Array<{ column_name: string; is_nullable: string; data_type: string }>>`
     SELECT column_name, is_nullable, data_type FROM information_schema.columns
@@ -89,4 +90,59 @@ test("T-R12/T-R23 banco: tabelas, RLS FORCE, política, FK tenant-first, índice
     SELECT conname FROM pg_constraint WHERE conname = 'branches_receita_lookup_fk'
   `;
   assert.ok(branchFk, "FK composta branches_receita_lookup_fk deve existir");
+});
+test("T-R12/T-R23: cada prefixo das migrações volta inteiro quando uma sentença falha", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const { randomUUID } = await import("node:crypto");
+  const { Client } = await import("pg");
+  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  try {
+    await client.query("BEGIN");
+    const schema = `receita_drill_${randomUUID().replaceAll("-", "")}`;
+    await client.query(`CREATE SCHEMA "${schema}"`);
+    await client.query(`SET LOCAL search_path TO "${schema}"`);
+    await client.query("CREATE TABLE tenants (id uuid PRIMARY KEY)");
+    await client.query("CREATE TABLE users (tenant_id uuid NOT NULL, id uuid NOT NULL, PRIMARY KEY (tenant_id, id))");
+    await client.query("CREATE TABLE branches (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)");
+    const sentinel = { id: randomUUID(), tenant_id: randomUUID() };
+    await client.query("INSERT INTO branches (id, tenant_id) VALUES ($1, $2)", [sentinel.id, sentinel.tenant_id]);
+
+    const statements = (file: string) => migrationSql(file).split(";").map((part) => part.trim())
+      .filter((part) => part && part !== "BEGIN" && part !== "COMMIT");
+    const checkRollback = async (prefix: string[]) => {
+      await client.query("SAVEPOINT antes_da_migracao");
+      for (const statement of prefix) await client.query(statement);
+      await assert.rejects(client.query("SELECT 1 / 0"), { code: "22012" });
+      await client.query("ROLLBACK TO SAVEPOINT antes_da_migracao");
+      await client.query("RELEASE SAVEPOINT antes_da_migracao");
+      assert.deepEqual((await client.query("SELECT * FROM branches")).rows, [sentinel]);
+    };
+
+    const lookup = statements(F1);
+    for (let count = 1; count <= lookup.length; count += 1) {
+      await checkRollback(lookup.slice(0, count));
+      assert.deepEqual((await client.query(`
+        SELECT table_name FROM information_schema.tables
+        WHERE table_schema = current_schema() AND table_name LIKE 'branch_receita_%'
+      `)).rows, [], `F1 prefixo ${count}`);
+    }
+
+    for (const statement of lookup) await client.query(statement);
+    const status = statements(F2);
+    for (let count = 1; count <= status.length; count += 1) {
+      await checkRollback(status.slice(0, count));
+      assert.deepEqual((await client.query(`
+        SELECT column_name FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'branches' AND column_name LIKE 'receita_%'
+      `)).rows, [], `F2 prefixo ${count}`);
+    }
+  } finally {
+    try {
+      await client.query("ROLLBACK");
+    } finally {
+      await client.end();
+    }
+  }
 });
