@@ -294,10 +294,11 @@ test("[T-01c-L-02] rascunho e preparado não oferecem envio fingido nem chamam a
 test("[T-01c-L-03] lista usa Data do leilão e auction_on; edital regulatório permanece fora da lista", async () => {
   const { container, unmount } = await mount();
   try {
-    // Antes de abrir o detalhe: uma única coluna DATA DO LEILÃO ligada a auction_on.
+    // Antes de abrir o detalhe: uma única coluna Data do leilão ligada a auction_on.
     for (const option of ["Leilões"]) {
-      assert.match(serialize(container), /DATA DO LEILÃO/, `${option}: cabeçalho único da data do leilão`);
-      assert.doesNotMatch(serialize(container), /DATA DO EDITAL/, `${option}: sem coluna Data do edital na lista`);
+      const headers = elements(container, (el) => el.localName === "th").map((el) => text(el).trim());
+      assert.equal(headers.filter((label) => label === "Data do leilão").length, 1, `${option}: cabeçalho único da data do leilão`);
+      assert.ok(headers.every((label) => !/data do edital/i.test(label)), `${option}: sem coluna Data do edital na lista`);
       const pubRow = row(container, "evt-pub");
       assert.ok(pubRow, `${option}: linha do leilão de abril presente`);
       assert.match(text(pubRow), /10\/04\/2026/, `${option}: célula ligada a auction_on (10/04/2026)`);
