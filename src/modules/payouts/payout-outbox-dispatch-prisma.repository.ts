@@ -29,7 +29,7 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const [row] = await tx.$queryRaw<Array<Omit<PayoutDispatchLease, "tenantId" | "token">>>`
         WITH candidate AS (
-          SELECT id, attempts FROM payout_outbox_events
+          SELECT id, attempts, claim_token IS NOT NULL AS reclaimed FROM payout_outbox_events
           WHERE tenant_id = ${tenantId}::uuid AND status = 'PENDING'
             AND (event_type = 'hold_release' OR (${this.resolveRefundCounters !== undefined} AND event_type = 'refund'))
             AND target = ANY(${[...targets]}::text[])
@@ -47,7 +47,7 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
             THEN ${PAYOUT_DISPATCH_NEEDS_REVIEW}::text ELSE e.last_error END
         FROM candidate
         WHERE e.tenant_id = ${tenantId}::uuid AND e.id = candidate.id
-        RETURNING e.id, e.aggregate_id AS "aggregateId", e.event_type AS "eventType", e.target,
+        RETURNING e.id, candidate.reclaimed, e.aggregate_id AS "aggregateId", e.event_type AS "eventType", e.target,
           e.attempts AS attempt, e.operation_fingerprint AS "operationFingerprint",
           candidate.attempts < ${OUTBOX_MAX_ATTEMPTS}::integer AS "sendWindowOpen"
       `;

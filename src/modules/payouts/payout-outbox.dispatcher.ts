@@ -17,6 +17,8 @@ export type PayoutDispatchLease = {
   token: string;
   attempt: number;
   sendWindowOpen: boolean;
+  /** A concessão anterior expirou sem persistir a resposta da consulta. */
+  reclaimed?: boolean;
   operationFingerprint: string | null;
 };
 
@@ -202,7 +204,9 @@ export class PayoutOutboxDispatcher {
       const observation = verifiedRecovery(command.debits, recorded);
       if (observation.status === "PENDING" && observation.reason === "recipient_recovery_refused") {
         // FAILED não tem garantia de finalidade. Só duas consultas em concessões distintas contam.
-        return lease.operationFingerprint === "refund_refused_once"
+        // Uma consulta abandonada pode ter visto uma recuperação antes de perder a concessão.
+        // A primeira leitura após essa interrupção abre uma nova sequência.
+        return !lease.reclaimed && lease.operationFingerprint === "refund_refused_once"
           ? { status: "FAILED", reason: observation.reason }
           : { ...observation, operationFingerprint: "refund_refused_once" };
       }

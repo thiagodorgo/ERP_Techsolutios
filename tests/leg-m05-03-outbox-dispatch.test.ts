@@ -302,6 +302,19 @@ test("G1 · recusa de toda a devolução encerra após duas consultas, sem reenv
     role, recipientRef, amountCents, holdReductionCents, status: "FAILED",
   }));
   port.getRefundStatus = async () => refused;
+  const orphan = fixture(refund, true, 7);
+  orphan.port.getRefundStatus = async () => refused;
+  assert.equal(await orphan.dispatcher.dispatchOne("org"), "PENDING");
+  const claim = orphan.store.claim;
+  let reclaimed = true;
+  orphan.store.claim = async (...args) => {
+    const current = await claim(...args);
+    if (current) current.reclaimed = reclaimed;
+    return current;
+  };
+  assert.equal(await orphan.dispatcher.dispatchOne("org"), "PENDING");
+  reclaimed = false;
+  assert.equal(await orphan.dispatcher.dispatchOne("org"), "FAILED");
   const interrupted = fixture(refund, true, 7);
   for (const response of [refused, [], refused, [refused[0]!], refused, recovered]) {
     interrupted.port.getRefundStatus = async () => response;
