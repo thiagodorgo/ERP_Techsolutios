@@ -258,6 +258,14 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
     });
 
     await t.test("T-ANX-DB-R4 nota manual fica retida na rota, no banco e na varredura", async () => {
+      const file = await seedAttachment("fiscal_manual_document");
+      const response = await call("DELETE", `/${file.id}`);
+      assert.equal(response.status, 409);
+      assert.equal((await response.json()).error.reason, "attachment_retained_by_manual_document");
+      await assert.rejects(admin.$executeRaw`
+        UPDATE attachments SET purge_requested_at = now()
+        WHERE tenant_id = ${tenant.id}::uuid AND id = ${file.id}::uuid`,
+        /attachments_pending_purge_non_fiscal_check/);
       const constraints = await admin.$queryRaw<Array<{ definition: string }>>`
         SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
         WHERE conrelid = 'attachments'::regclass AND conname = 'attachments_pending_purge_non_fiscal_check'`;
@@ -273,13 +281,6 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
         definition: "CREATE INDEX attachments_pending_purge_by_tenant_idx ON public.attachments USING btree (tenant_id, id)" +
           " WHERE ((purge_requested_at IS NOT NULL) AND (deleted_at IS NULL))",
       }]);
-      const file = await seedAttachment("fiscal_manual_document");
-      const response = await call("DELETE", `/${file.id}`);
-      assert.equal(response.status, 409);
-      assert.equal((await response.json()).error.reason, "attachment_retained_by_manual_document");
-      await assert.rejects(admin.$executeRaw`
-        UPDATE attachments SET purge_requested_at = now() WHERE id = ${file.id}::uuid`,
-        /attachments_pending_purge_non_fiscal_check/);
       const before = removal.mock.callCount();
       await sweepPendingAttachmentPurges(tenant.id, repository);
       assert.equal(removal.mock.callCount(), before);
