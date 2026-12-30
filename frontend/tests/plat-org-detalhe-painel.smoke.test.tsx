@@ -321,3 +321,34 @@ test("C2-04 densidade estreita reserva largura útil para a situação", () => {
   assert.match(html, /Ativa/);
   assert.match(html, /incompleto/);
 });
+
+test("P-PLATAFORMA-RECUSA-COM-QUEDA: recusa do detalhe prevalece sobre erro da organização", async () => {
+  let refresh = false;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith(`/platform/tenants/${ORGANIZATION_A.id}/detail`)) {
+      return refresh
+        ? new Response("", { status: 403 })
+        : new Response(JSON.stringify({ data: DETAIL_A }), { headers: { "content-type": "application/json" } });
+    }
+    return refresh
+      ? new Response("", { status: 500 })
+      : new Response(JSON.stringify({ data: ORGANIZATION_A }), { headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  const page = await mountClient(
+    <Routes><Route path="/platform/tenants/:tenantId" element={<PlatformTenantDetailPage />} /></Routes>,
+    `/platform/tenants/${ORGANIZATION_A.id}`,
+  );
+  try {
+    assert.match(text(page.container), /Plano Regional Teste/);
+    const interval = [...dom.intervals].reverse().find((item) => item.fn !== null);
+    assert.equal(typeof interval?.fn, "function");
+    refresh = true;
+    await act(async () => interval?.fn?.());
+    await settle();
+    assert.match(text(page.container), /Acesso não permitido/);
+    assert.doesNotMatch(text(page.container), /Plano Regional Teste|Dados desatualizados/);
+  } finally {
+    await page.unmount();
+  }
+});
