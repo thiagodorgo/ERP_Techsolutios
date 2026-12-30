@@ -103,7 +103,7 @@ async function scenario(fee?: number) {
   const service = new ProviderReconciliationService(new InMemoryProviderReconciliationRepository());
   const port = composePatioSettlement({
     runner: w.runner, resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
-    findIntent: w.intents.findById.bind(w.intents), now: () => queued,
+    findIntent: w.intents.findById.bind(w.intents), now: () => queued, payoutAllocation: "outside_provider",
     async projectConfirmedStripe05bFee(value) {
       projections.push(value);
       await service.projectFee(value);
@@ -362,7 +362,7 @@ for (const { label, refundCents, laterCaptureCents, outcomes, unlinked } of [
     const resolveReference = w.intents.resolveImpoundPaymentReference.bind(w.intents);
     let failProjection = true;
     const impoundPayments = composePatioSettlement({
-      runner: w.runner, resolveReference, findIntent: w.intents.findById.bind(w.intents), now: () => queued,
+      runner: w.runner, resolveReference, findIntent: w.intents.findById.bind(w.intents), now: () => queued, payoutAllocation: "outside_provider",
       async projectConfirmedStripe05bFee(value) {
         if (failProjection) throw new Error("projeção indisponível após commit");
         await service.projectFee(value);

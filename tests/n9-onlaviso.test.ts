@@ -195,7 +195,7 @@ async function notice(w: Awaited<ReturnType<typeof world>>, options: {
   const projections: ConfirmedStripePatioSettlement[] = [];
   const projection = { unavailable: false };
   const impoundPayments = composePatioSettlement({
-    runner, resolveReference, findIntent: w.intents.findById.bind(w.intents), now: () => queued,
+    runner, resolveReference, findIntent: w.intents.findById.bind(w.intents), now: () => queued, payoutAllocation: "outside_provider",
     async projectConfirmedStripe05bFee(confirmed) {
       if (projection.unavailable) throw new Error("projeção indisponível");
       projections.push(confirmed);
