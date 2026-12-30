@@ -14,6 +14,8 @@ import 'package:erp_techsolutions_mobile/features/authority/ui/authority_profile
 import 'package:erp_techsolutions_mobile/features/authority/ui/authority_request_removal_screen.dart';
 import 'package:erp_techsolutions_mobile/features/authority/ui/authority_requests_list.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/erp_components.dart'
+    show PsFocusRingPainter;
 import 'package:erp_techsolutions_mobile/shared/ui/ps_componentes.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -132,6 +134,18 @@ void main() {
     // Pelo teclado: o foco chega ao botão e Enter envia.
     await tester.tap(find.byKey(const Key('authority-reason')));
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    final primary = find.byType(PsPrimaryButton);
+    expect(
+      find.ancestor(
+        of: primary,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is CustomPaint &&
+              widget.foregroundPainter is PsFocusRingPainter,
+        ),
+      ),
+      findsOneWidget,
+    );
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await page.settle();
     expect(page.tab.posts, hasLength(posts + 1));
@@ -142,21 +156,35 @@ void main() {
     await page.close();
   });
 
-  testWidgets('em tela larga a web põe as entradas ao lado', (tester) async {
-    final page = AuthorityWebPage(tester);
-    await page.open(size: const Size(1280, 800));
-    await page.enter();
-    expect(find.byType(NavigationBar), findsNothing);
-    await tester.tap(find.text('Perfil'));
-    await page.settle();
-    expect(page.path, '/authority/profile');
-    expect(tester.getSize(find.text('Sair')).height, greaterThan(0));
-    expect(
-      tester.getSize(find.byType(PsSecondaryButton)).width,
-      lessThanOrEqualTo(720),
-    );
-    await page.close();
-  });
+  for (final size in const [Size(390, 812), Size(768, 1024), Size(1440, 900)]) {
+    testWidgets('coluna central, navegação inferior e texto a 200% em $size', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final page = AuthorityWebPage(tester);
+      await page.open(size: size);
+      await page.enter();
+      for (final mode in AppThemeMode.values) {
+        await page.tab.container.read(themeModeProvider.notifier).setMode(mode);
+        for (final path in _paths) {
+          await page.address(path);
+          expect(page.path, path);
+          final navigation = find.byType(NavigationBar);
+          final nav = tester.getRect(navigation);
+          expect(nav.center.dx, closeTo(size.width / 2, 1));
+          expect(nav.width, lessThanOrEqualTo(440));
+          expect(nav.bottom, closeTo(size.height, 1));
+          expect(MediaQuery.textScalerOf(tester.element(navigation)).scale(10), 20);
+          expect(tester.takeException(), isNull, reason: '$mode $path');
+        }
+      }
+      final button = find.widgetWithText(PsSecondaryButton, 'Sair');
+      await tester.scrollUntilVisible(button, 120);
+      expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
+      await page.close();
+    });
+  }
 
   testWidgets('no app os textos não mudam', (tester) async {
     const session = AuthoritySession(

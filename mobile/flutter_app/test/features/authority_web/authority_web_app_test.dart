@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/authority_web/authority_web_app.dart';
 import 'package:erp_techsolutions_mobile/authority_web/authority_web_login_screen.dart';
@@ -259,6 +261,37 @@ void main() {
     await page.close();
   });
 
+  testWidgets('Meus pedidos mostra carregamento, erro recuperável e vazio', (
+    tester,
+  ) async {
+    final page = AuthorityWebPage(tester);
+    final loading = Completer<void>();
+    var reads = 0;
+    page.answer = (request) async {
+      if (request.path != kAuthorityRemovalsPath || request.method != 'GET') {
+        return null;
+      }
+      if (++reads == 1) {
+        await loading.future;
+        throw refusal(request, 500);
+      }
+      return {'items': []};
+    };
+    await page.open();
+    await page.enter();
+    await page.address('/authority/my-requests');
+    expect(find.byType(PsSkeleton), findsOneWidget);
+    loading.complete();
+    await page.settle();
+    expect(find.text('Não foi possível atualizar os seus pedidos'), findsOneWidget);
+    expect(find.text('Você ainda não pediu remoção'), findsNothing);
+    await tester.tap(find.text('Tentar de novo'));
+    await page.settle();
+    expect(reads, 2);
+    expect(find.text('Você ainda não pediu remoção'), findsOneWidget);
+    await page.close();
+  });
+
   testWidgets('entrar: vazio, conferindo, recusado e sem conexão', (
     tester,
   ) async {
@@ -283,13 +316,20 @@ void main() {
     await page.settle();
     expect(find.text('Conferindo o acesso'), findsNothing);
     expect(find.text(kAuthorityLoginRefusedMessage), findsOneWidget);
+    expect(
+      find.text('Guincheiros entram pelo aplicativo no celular.'),
+      findsOneWidget,
+    );
     expect(page.path, '/entrar');
 
     page.tab.network.emit(NetworkStatus.offline);
     await page.settle();
     expect(find.text(kAuthorityWebOffline), findsOneWidget);
     final calls = page.tab.calls.length;
-    await tester.tap(find.byKey(const Key('entrar-botao')));
+    final enter = find.byKey(const Key('entrar-botao'));
+    await tester.ensureVisible(enter);
+    await tester.pump();
+    await tester.tap(enter);
     await tester.showKeyboard(find.byKey(const Key('entrar-senha')));
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await page.settle();
