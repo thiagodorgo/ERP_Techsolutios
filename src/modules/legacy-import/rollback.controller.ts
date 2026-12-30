@@ -1,5 +1,6 @@
 import type { Request } from "express";
 
+import { UUID_PATTERN } from "../auth/services/session-liveness.service.js";
 import { foldRollbackState, type LegacyRollbackState } from "./rollback.service.js";
 import type { RollbackExecuteContext } from "./rollback.repository.js";
 
@@ -27,8 +28,9 @@ export function foldLegacyRollbackState(
 export function readRollbackParams(request: Request): { readonly batchId: string; readonly rollbackId: string } {
   const batchId = request.params.batchId;
   const rollbackId = request.params.rollbackId;
-  if (typeof batchId !== "string" || typeof rollbackId !== "string" || !batchId || !rollbackId) {
+  if (typeof batchId !== "string" || typeof rollbackId !== "string" ||
+      !UUID_PATTERN.test(batchId) || !UUID_PATTERN.test(rollbackId)) {
     throw new TypeError("legacy_rollback_missing_target");
   }
-  return { batchId, rollbackId };
+  return { batchId: batchId.toLowerCase(), rollbackId: rollbackId.toLowerCase() };
 }

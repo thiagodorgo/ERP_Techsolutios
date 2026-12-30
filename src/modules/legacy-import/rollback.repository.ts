@@ -20,13 +20,6 @@ export type RollbackEventLedger = {
   append(eventType: CutoverEventType, metadata: Record<string, unknown>): Promise<void>;
 };
 
-/** Desativa o corte e fecha o lote, na mesma unidade do ledger. */
-export type CutoverRollbackWriter = {
-  readCurrentMode(tenantId: string, lock: "exclusive"): Promise<string | undefined>;
-  markBatchRolledBack(tenantId: string, batchId: string): Promise<void>;
-  deactivateCutover(tenantId: string): Promise<void>;
-};
-
 export function stableRollbackEvent(input: unknown): string {
   return JSON.stringify(input, (key, value) => {
     if (value instanceof Date) return value.toISOString();

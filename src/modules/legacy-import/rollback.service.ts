@@ -140,38 +140,44 @@ export function foldRollbackState(
 
 export type RollbackExecuteScope = RollbackScope;
 
+export class LegacyRollbackConflict extends Error {
+  readonly code = "CONFLICT";
+  readonly statusCode = 409;
+
+  constructor(readonly reason: "cutover_not_frozen" | "legacy_rollback_batch_conflict" | "legacy_rollback_not_approved") {
+    super(reason);
+  }
+}
+
 /** Portas de efeito da volta. O chamador mantém uma única unidade transacional,
  * com a trava exclusiva da virada, para a atomicidade (CA-2812-2). */
 export type RollbackExecutePorts = {
   readEvents(): Promise<readonly RollbackLedgerEvent[]>;
   append(eventType: CutoverEventType, metadata: Record<string, unknown>): Promise<void>;
-  readCurrentMode(tenantId: string, lock: "exclusive"): Promise<string | undefined>;
+  readCurrentCutover(): Promise<{ readonly mode: string; readonly phase: string; readonly batchId: string } | undefined>;
+  revalidateApprovals(): Promise<boolean>;
   markBatchRolledBack(tenantId: string, batchId: string): Promise<void>;
   deactivateCutover(tenantId: string): Promise<void>;
 };
 
-const BEFORE_OPEN_TERMINAL = [
-  "PREOPEN_EXECUTED", "LEGACY_REOPEN_AUTHORIZED", "LEGACY_REOPEN_CONFIRMED", "FINALIZED",
-] as const;
-
-/**
- * F1 · volta antes da abertura. Suspende a carga antes de qualquer desfazimento,
- * exige o ledger aprovado (PREOPEN_READY), finaliza a fase anterior à abertura,
- * marca o lote `rolled_back` e desativa o corte da organização — tudo na unidade
- * do chamador. Ação irreversível: quem pode e o motivo vivem no ledger/trail.
- */
+/** A execução lógica e os atos de reabertura são etapas distintas do ledger. */
 export async function executeBeforeOpenRollback(
   ports: RollbackExecutePorts,
   scope: RollbackExecuteScope,
 ): Promise<{ readonly status: "executed"; readonly phase: "BEFORE_OPEN" }> {
-  const mode = await ports.readCurrentMode(scope.tenantId, "exclusive");
-  if (mode !== "FROZEN_FOR_LOAD") throw new Error("cutover_not_frozen");
+  const cutover = await ports.readCurrentCutover();
+  if (cutover?.mode !== "FROZEN_FOR_LOAD" || cutover.phase !== "BEFORE_OPEN") {
+    throw new LegacyRollbackConflict("cutover_not_frozen");
+  }
+  if (cutover.batchId !== scope.importBatchId) {
+    throw new LegacyRollbackConflict("legacy_rollback_batch_conflict");
+  }
   const events = await ports.readEvents();
   const folded = foldRollbackState("BEFORE_OPEN", events);
-  if (folded.status !== "PREOPEN_READY") throw new Error("legacy_rollback_not_approved");
-  for (const eventType of BEFORE_OPEN_TERMINAL) {
-    await ports.append(eventType, {});
+  if (folded.status !== "PREOPEN_READY" || !await ports.revalidateApprovals()) {
+    throw new LegacyRollbackConflict("legacy_rollback_not_approved");
   }
+  await ports.append("PREOPEN_EXECUTED", {});
   await ports.markBatchRolledBack(scope.tenantId, scope.importBatchId);
   await ports.deactivateCutover(scope.tenantId);
   return { status: "executed", phase: "BEFORE_OPEN" };
