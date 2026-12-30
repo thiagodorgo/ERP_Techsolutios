@@ -468,6 +468,9 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         satisfied: input.satisfied,
         note: input.note ?? null,
         ...(input.attachmentId === undefined ? {} : { attachment_id: input.attachmentId }),
+        ...(input.code === "OWNER_ID" && input.attachmentId !== undefined
+          ? { owner_id_attachment_automatic: false }
+          : {}),
         checked_by: input.actorId ?? null,
         checked_at: input.satisfied ? input.occurredAt : null,
       },

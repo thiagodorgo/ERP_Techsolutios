@@ -68,15 +68,19 @@ export async function syncCustodyDocumentReleaseRequirements(
     }
 
     // Procuração complementa a identificação de quem retira, mas nunca satisfaz OWNER_ID sozinha.
-    // Um check já satisfeito manualmente não perde nem troca sua evidência por esta projeção auxiliar.
+    // Só substitui evidência que este sincronizador vinculou ou preenche um requisito sem documento.
     await client.releaseRequirementCheck.updateMany({
       where: {
         tenant_id: input.tenantId,
         release_id: releaseId,
         code: rule.requirementCode,
         satisfied: false,
+        OR: [{ attachment_id: null }, { owner_id_attachment_automatic: true }],
       },
-      data: { attachment_id: activeDocument?.id ?? null },
+      data: {
+        attachment_id: activeDocument?.id ?? null,
+        owner_id_attachment_automatic: activeDocument ? true : null,
+      },
     });
   }
 }

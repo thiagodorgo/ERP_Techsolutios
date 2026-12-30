@@ -8214,6 +8214,7 @@ model ReleaseRequirementCheck {
   satisfied     Boolean        @default(false)
   note          String?
   attachment_id String?        @db.Uuid // evidência via Attachment soft-link (entity_type=impound_release_requirement)
+  owner_id_attachment_automatic Boolean? // true: projeção de procuração; false: vínculo explícito; null: sem origem registrada
   checked_by    String?        @db.Uuid
   checked_at    DateTime?      @db.Timestamptz(6)
   created_at    DateTime       @default(now()) @db.Timestamptz(6)

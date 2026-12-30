@@ -266,7 +266,7 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       await sweepPendingAttachmentPurges(tenant.id, repository);
     });
 
-    await t.test("T-ANX-DB-04-MANUAL custódia: procuração vinculada manualmente mantém 409", async () => {
+    await t.test("T-ANX-DB-04-ORIGEM custódia: procuração automática é recalculada e a manual mantém 409", async () => {
       const branch = await admin.branch.create({ data: { tenant_id: tenant.id, name: "Filial", code: randomUUID() } });
       const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branch.id, name: "Pátio", address: "Rua" } });
       const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Convênio", scope: "PUBLIC_AGREEMENT" } });
@@ -292,18 +292,43 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       assert.equal(projected.attachment_id, file.id);
       assert.equal(projected.checked_by, user.id);
       assert.equal(projected.checked_at, null);
+      assert.equal(projected.owner_id_attachment_automatic, true);
 
-      await releases.setRequirementCheck({ ...mark, attachmentId: file.id });
+      assert.equal((await call("DELETE", `/${file.id}`)).status, 204);
+      const recalculated = await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: requirement.id } });
+      assert.equal(recalculated.checked_by, user.id);
+      assert.equal(recalculated.attachment_id, null);
+      assert.equal(recalculated.owner_id_attachment_automatic, null);
+      assert.ok((await row(file.id)).purge_requested_at);
+
+      const manualFile = await seedAttachment("custody_document", process.id, { documentType: "procuracao" });
+      await releases.setRequirementCheck({ ...mark, attachmentId: manualFile.id });
       const linked = await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: requirement.id } });
       const linkFields = ({ attachment_id, checked_by, checked_at, satisfied, note }: typeof linked) =>
         ({ attachment_id, checked_by, checked_at, satisfied, note });
-      assert.deepEqual(linkFields(linked), linkFields(projected));
-      assert.equal((await call("DELETE", `/${file.id}`)).status, 409);
-      assert.equal((await row(file.id)).purge_requested_at, null);
+      assert.deepEqual(linkFields(linked), { ...linkFields(projected), attachment_id: manualFile.id });
+      assert.equal(linked.owner_id_attachment_automatic, false);
+      const newer = await seedAttachment("custody_document", process.id, { documentType: "procuracao" });
+      await admin.attachment.update({
+        where: { id: newer.id }, data: { created_at: new Date(manualFile.created_at.getTime() + 1000) },
+      });
+      await withTenantRls(runtime, tenant.id, (tx) => syncCustodyDocumentReleaseRequirements(tx, {
+        tenantId: tenant.id, processId: process.id, documentTypes: ["procuracao"],
+      }));
       assert.deepEqual(await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: requirement.id } }), linked);
-      const download = await call("GET", `/${file.id}/download`);
+      assert.equal((await call("DELETE", `/${manualFile.id}`)).status, 409);
+      assert.equal((await row(manualFile.id)).purge_requested_at, null);
+      assert.deepEqual(await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: requirement.id } }), linked);
+      const download = await call("GET", `/${manualFile.id}/download`);
       assert.equal(download.status, 200);
       assert.deepEqual(Buffer.from(await download.arrayBuffer()), PNG_BYTES);
+
+      // Sem procedência persistida, os campos antigos não permitem liberar a evidência.
+      await admin.releaseRequirementCheck.update({
+        where: { id: requirement.id }, data: { owner_id_attachment_automatic: null },
+      });
+      assert.equal((await call("DELETE", `/${manualFile.id}`)).status, 409);
+      assert.equal((await row(manualFile.id)).purge_requested_at, null);
     });
 
     await t.test("T-ANX-DB-RETENCAO: cada referência protege o arquivo antes da marca e na varredura", async (matrix) => {
