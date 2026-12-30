@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
+import { startOfSaoPauloDay } from "../impound/impound.presentation.repository.js";
 import { getMemoryPresentationRepositoryForTests } from "../impound/impound.presentation.service.js";
 import type { PresentationState } from "../impound/impound.presentation.types.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
@@ -87,7 +88,7 @@ export interface AuthorityPortalQueueRepository {
 function publicPresentationState(
   row: { dueAt: Date; presentedAt?: Date | null; voidedAt?: Date | null }, now: Date, issued: boolean,
 ): { state: PresentationState; overdue: boolean } {
-  const overdue = !row.presentedAt && !row.voidedAt && row.dueAt < now;
+  const overdue = !row.presentedAt && !row.voidedAt && row.dueAt < startOfSaoPauloDay(now);
   const state = row.voidedAt ? "VOIDED" : row.presentedAt ? "PRESENTED" : issued ? "NOTIFIED" : overdue ? "OVERDUE" : "OPEN";
   return { state, overdue };
 }
@@ -114,7 +115,7 @@ function buildPresentationHistory(facts: PresentationHistoryFacts): PortalPresen
   for (const { occurredAt, dueAt } of facts.corrections) {
     const alreadyNotified = (facts.legacyNotified && (!facts.legacyNotifiedAt || facts.legacyNotifiedAt <= occurredAt))
       || (facts.issuedAt !== null && facts.issuedAt <= occurredAt);
-    history.push({ type: "CORRECTED", occurredAt, state: alreadyNotified ? "NOTIFIED" : dueAt < occurredAt ? "OVERDUE" : "OPEN" });
+    history.push({ type: "CORRECTED", occurredAt, state: alreadyNotified ? "NOTIFIED" : dueAt < startOfSaoPauloDay(occurredAt) ? "OVERDUE" : "OPEN" });
   }
   if (facts.issued) history.push({ type: "NOTIFIED", occurredAt: facts.issuedAt, state: "NOTIFIED" });
   else if (facts.legacyNotified) history.push({ type: "LEGACY_NOTIFIED", occurredAt: facts.legacyNotifiedAt, state: "NOTIFIED" });
@@ -370,7 +371,7 @@ export class PrismaAuthorityPortalQueueRepository implements AuthorityPortalQueu
       const unitIds = [...input.unitIds];
       const result = await tx.$queryRaw<Array<({ presentation_id: null } | PrismaPresentationRow) & { total: bigint }>>`
         WITH params AS (
-          SELECT ${input.tenantId}::uuid AS tenant_id, ${input.now}::timestamptz AS now_at,
+          SELECT ${input.tenantId}::uuid AS tenant_id, ${startOfSaoPauloDay(input.now)}::timestamptz AS today_start,
             ${input.state ?? null}::text AS requested_state, ${subject?.processId ?? null}::uuid AS process_id,
             ${subject?.presentationId ?? null}::uuid AS presentation_id
         ),
@@ -378,7 +379,7 @@ export class PrismaAuthorityPortalQueueRepository implements AuthorityPortalQueu
           SELECT pr.id, pr.process_id, p.vehicle_plate, pr.due_at, wo.authority_unit_id,
             CASE WHEN pr.origin = 'MANUAL' THEN pr.created_at END AS created_at,
             pr.presented_at, pr.voided_at, n.issued_at, n.id IS NOT NULL AS issued,
-            pr.presented_at IS NULL AND pr.voided_at IS NULL AND pr.due_at < params.now_at AS overdue,
+            pr.presented_at IS NULL AND pr.voided_at IS NULL AND pr.due_at < params.today_start AS overdue,
             notice_version.id IS NOT NULL AS legacy_notified,
             notice_version.snapshot->>'notifiedAt' AS legacy_notified_at,
             closure_version.snapshot->>'closure' AS legacy_closure,
