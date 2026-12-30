@@ -61,10 +61,10 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
   const inRouter = useInRouterContext();
   const [accountsOpen, setAccountsOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
-  const [completion, setCompletion] = useState<{ readonly issues: readonly LegacyImportIssue[]; readonly batch: boolean; readonly tenantId?: string } | null>(null);
   const [activeIssueCode, setActiveIssueCode] = useState<string | null>(null);
   const holdsFilter = useMemo<LegacyHoldsFilter>(() => ({ batchId: completionBatchId, issueCode: activeIssueCode ?? undefined }), [activeIssueCode, completionBatchId]);
   const { data, loading, refresh, context } = useLegacyHolds(holdsFilter);
+  const [completion, setCompletion] = useState<{ readonly issues: readonly LegacyImportIssue[]; readonly batch: boolean; readonly owner: typeof context } | null>(null);
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [action, setAction] = useState<{ readonly issue: LegacyImportIssue; readonly decision: LegacyHoldDecision } | null>(null);
@@ -76,10 +76,10 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
 
   // §7 — a releitura falhou depois de uma leitura boa da mesma organização: a lista continua, com o aviso de atraso.
   // Acesso negado (403) nunca reaproveita o que havia na tela.
-  const lastGood = useRef<{ readonly tenantId?: string; readonly issueCode: string | null; readonly batchId?: string; readonly issues: readonly LegacyImportIssue[]; readonly summary: LegacyImportIssueSummary | null; readonly at: string } | null>(null);
-  if (data.source === "api" && lastGood.current?.issues !== data.issues) lastGood.current = { tenantId: context.tenantId, issueCode: activeIssueCode, batchId: completionBatchId, issues: data.issues, summary: data.summary ?? null, at: new Date().toISOString() };
+  const lastGood = useRef<{ readonly owner: typeof context; readonly issueCode: string | null; readonly batchId?: string; readonly issues: readonly LegacyImportIssue[]; readonly summary: LegacyImportIssueSummary | null; readonly at: string } | null>(null);
+  if (data.source === "api" && lastGood.current?.issues !== data.issues) lastGood.current = { owner: context, issueCode: activeIssueCode, batchId: completionBatchId, issues: data.issues, summary: data.summary ?? null, at: new Date().toISOString() };
   const good = lastGood.current;
-  const kept = data.source === "fallback" && good !== null && good.tenantId === context.tenantId && good.issueCode === activeIssueCode && good.batchId === completionBatchId ? good : null;
+  const kept = data.source === "fallback" && good !== null && good.owner === context && good.issueCode === activeIssueCode && good.batchId === completionBatchId ? good : null;
   const stale = kept !== null && kept.issues.length > 0;
   const issues = stale ? kept.issues : data.issues;
   const summary: LegacyImportIssueSummary | null = stale ? kept.summary : data.summary;
@@ -147,8 +147,8 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
     if (!first) return;
     automaticWindow.current = completionBatchId;
     const batch = groupCompletableLegacyHolds(pending).some((group) => group.length > 1);
-    setCompletion({ issues: batch ? pending : [first], batch, tenantId: context.tenantId });
-  }, [completable, completionBatchId, context.tenantId]);
+    setCompletion({ issues: batch ? pending : [first], batch, owner: context });
+  }, [completable, completionBatchId, context]);
 
   return (
     <section className="page-stack" data-aparencia="A">
@@ -162,7 +162,7 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
             ) : null}
             {canSeeAccounts ? <button type="button" className="pat-btn" onClick={() => setAccountsOpen(true)}>Contas antigas</button> : null}
             {canCompleteBatch ? (
-              <button type="button" className="pat-btn pat-btn--primary" onClick={() => setCompletion({ issues: completable, batch: true, tenantId: context.tenantId })}>
+              <button type="button" className="pat-btn pat-btn--primary" onClick={() => setCompletion({ issues: completable, batch: true, owner: context })}>
                 Completar em lote
               </button>
             ) : null}
@@ -251,7 +251,7 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
               expandedId={expandedId}
               onToggle={(issue) => setExpandedId((current) => (current === issue.id ? null : issue.id))}
               canResolve={canResolve}
-              onComplete={completable.length ? (issue) => setCompletion({ issues: [issue], batch: false, tenantId: context.tenantId }) : undefined}
+              onComplete={completable.length ? (issue) => setCompletion({ issues: [issue], batch: false, owner: context }) : undefined}
               onDecide={onDecide}
               onOpenArchive={(issue) => void openArchive(issue)}
               canOpenArchive={canOpenArchive}
@@ -263,7 +263,7 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
         </>
       ) : null}
 
-      {completion && completion.tenantId === context.tenantId && canCompleteHolds && !forbidden ? (
+      {completion && completion.owner === context && canCompleteHolds && !forbidden ? (
         <LegacyCriteriaWindowModal
           context={context}
           issues={completion.issues}
