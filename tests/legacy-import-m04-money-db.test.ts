@@ -373,9 +373,21 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     ] };
     const published = await service.run(actor(operator.id), {
       ...input, sourceSnapshot: "contrato-quatro-vistas",
-      m04Projection: { ...input.m04Projection, rows: reportRows, manifest: { ...input.m04Projection.manifest, contas: 5 } },
+      m04Projection: {
+        ...input.m04Projection, reconciliation: true, rows: reportRows,
+        manifest: { ...input.m04Projection.manifest, contas: 5 },
+      },
     });
     assert.equal(published.state, "done");
+    const reconciliation = await new PrismaLegacyReconciliationRepository(role.client).list(tenantId, published.id);
+    const money = reconciliation.find(({ dimension }) => dimension === "money");
+    assert.equal(money?.status, "blocked");
+    const data = (money?.result as { data: { targetEffects: number; totals: { targetCents: string }[] } }).data;
+    assert.equal(data.targetEffects, 6, "T-65: a leitura independente vê quatro títulos e duas baixas reais");
+    assert.equal(data.totals.reduce((total, row) => total + BigInt(row.targetCents), 0n), 365212n);
+    const parity = reconciliation.find(({ dimension }) => dimension === "parity");
+    assert.deepEqual((parity?.result as { data?: { retentions?: unknown } })?.data?.retentions,
+      [{ reason: "valor_invalido", count: 1 }]);
     const publishedMaps = await admin.legacyRecordMap.findMany({
       where: { ...where, import_batch_id: published.id, target_model: "FinancialTitle" },
       select: { source_key: true, target_id: true },

@@ -114,6 +114,68 @@ test("M04 destinos apontam a modelos existentes no esquema Prisma", () => {
   }
 });
 
+test("T-03: todos os campos do inventário têm uma estratégia de execução compatível com a disposição", () => {
+  const plan = compileLegacyM04ColumnPlan(rows);
+  const expected = new Map([
+    ["correspondencia → LegacyRecordMap", "record_map"],
+    ["contas.ct_valor", "money_transport"],
+  ]);
+  for (const field of plan) {
+    const disposition = field.usage === "sempre_vazia" ? "structure_only"
+      : expected.get(field.itemId) ?? expected.get(field.description) ?? "historical_record";
+    assert.equal(field.destination, disposition, field.itemId);
+  }
+  assert.deepEqual([...new Set(plan.map(({ destination }) => destination))].sort(),
+    ["historical_record", "money_transport", "record_map", "structure_only"]);
+});
+
+test("T-05/T-31/T-32: split fica no acervo e dados de gateway não entram na projeção financeira", async () => {
+  const { prepareM04Archive } = await import("../src/modules/legacy-import/importers/m04.import.js");
+  const fixture = {
+    patio_split: [{ sourceKey: "split-ficticio", row: { ps_nome_pessoa: null } }],
+    contas: [{ sourceKey: "conta-ficticia", row: { ct_valor: "1,25", ct_json: "marcador-de-credencial-ficticia" } }],
+  };
+  const plan = prepareM04Archive("00000000-0000-4000-8000-000000000001", "legado-ficticio", {
+    sourceSnapshot: "1", extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1", scope: "finance",
+  }, {
+    inventory: rows, rows: fixture, manifest: { patio_split: 1, contas: 1 }, financialMoney: true,
+  }, () => ({}));
+  const entries = plan.units.flat();
+  const split = entries.find(({ origin }) => origin.table === "patio_split");
+  const account = entries.find(({ origin }) => origin.table === "contas");
+  assert.equal(split?.record.sourceTable, "m04fin__patio_split");
+  assert.equal(split?.money, undefined);
+  assert.equal(account?.money?.kind, "hold");
+  assert.equal(Object.hasOwn(account?.record.payload ?? {}, "ct_json"), false);
+  assert.doesNotMatch(JSON.stringify(entries), /marcador-de-credencial-ficticia/);
+});
+
+test("T-66: a entrada técnica M04 recusa operador ou chave ausente antes de chamar o executor", async () => {
+  const { LegacyImportService } = await import("../src/modules/legacy-import/legacy-import.service.js");
+  const { LegacyImportBatchRunner } = await import("../src/modules/legacy-import/import-batch.runner.js");
+  const tenantId = "00000000-0000-4000-8000-000000000001";
+  let invoked = 0;
+  class RecordingRunner extends LegacyImportBatchRunner {
+    override runM04WithRetention(...args: Parameters<LegacyImportBatchRunner["runM04WithRetention"]>) {
+      invoked++;
+      return super.runM04WithRetention(...args);
+    }
+  }
+  const executor = new RecordingRunner({} as ConstructorParameters<typeof LegacyImportBatchRunner>[0]);
+  const service = new LegacyImportService(executor);
+  const actor = { tenantId, userId: "00000000-0000-4000-8000-000000000002", explicitPermissions: true } as const;
+  const input = {
+    tenantId, sourceSystem: "legado-ficticio", sourceSnapshot: "1", extractorVersion: "1", transformerVersion: "1",
+    dictionaryVersion: "1", scope: "finance", columns: [], tables: [], manifest: {},
+    m04Projection: { financialMoney: true, inventory: rows, rows: {}, manifest: {} },
+  } satisfies Parameters<typeof service.run>[1];
+  assert.throws(() => service.run({ ...actor, roles: ["platform_admin"], permissions: [] }, input),
+    { statusCode: 403, code: "platform_permission_required" });
+  assert.throws(() => service.run({ ...actor, roles: ["finance"], permissions: ["platform:legacy-import:run"] }, input),
+    { statusCode: 403, code: "platform_permission_required" });
+  assert.equal(invoked, 0);
+});
+
 test("M04 soma por tabela em centavos sem arredondamento e exclui linhas de teste", async () => {
   const { sumLegacyM04ByTable } = await import("../src/modules/legacy-import/importers/m04.js");
   assert.deepEqual(sumLegacyM04ByTable([
