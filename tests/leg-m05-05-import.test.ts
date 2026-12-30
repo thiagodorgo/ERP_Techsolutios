@@ -410,7 +410,7 @@ test("B-LEG-M05-05 T-09 / T-REP-RESUMO-REPLAY: resumo íntegro fecha, uma linha 
   const batchId = randomUUID();
   const summary = { version: 1, rowsRead: 8, rowsArchived: 8, draftsCreated: 3,
     issuesByCode: { M05_E01: 0, M05_E02: 2, M05_E03: 0, M05_E04: 1, M05_E05: 0, M05_E06: 0 } };
-  let projectedSummary = summary;
+  let projectedSummary: unknown = summary;
   let finishes = 0;
   let batch: { id: string; source_organization_map_version: null; checkpoint: Record<string, unknown>;
     rows_read: bigint; rows_written: bigint; rows_held: bigint; rows_skipped_structure_only: bigint } = {
@@ -443,6 +443,12 @@ test("B-LEG-M05-05 T-09 / T-REP-RESUMO-REPLAY: resumo íntegro fecha, uma linha 
   assert.equal(finishes, 2);
 
   projectedSummary = { ...summary, rowsArchived: 7 };
+  batch = { ...batch, checkpoint: { nextTableIndex: 27, marker: 42 } };
+  await assert.rejects(runner.run(input), /legacy_m05_archive_count_mismatch/);
+  assert.equal(finishes, 2);
+  assert.deepEqual(batch.checkpoint, { nextTableIndex: 27, marker: 42, m05PayoutSummary: projectedSummary });
+
+  projectedSummary = { ...summary, rowsArchived: "8" };
   batch = { ...batch, checkpoint: { nextTableIndex: 27, marker: 42 } };
   await assert.rejects(runner.run(input), /legacy_m05_archive_count_mismatch/);
   assert.equal(finishes, 2);

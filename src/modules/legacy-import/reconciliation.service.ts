@@ -113,7 +113,7 @@ export class LegacyReconciliationService {
 
 export function inspectM05PayoutSummary(value: unknown) {
   const summary = projectPayoutSummary(value);
-  return { summary, blocked: summary !== undefined && summary.rowsRead !== summary.rowsArchived };
+  return { summary, blocked: value !== undefined && (!summary || summary.rowsRead !== summary.rowsArchived) };
 }
 
 function projectPayoutSummary(value: unknown) {
