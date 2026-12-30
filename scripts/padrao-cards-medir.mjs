@@ -14,11 +14,18 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(path.join(RAIZ, "package.json"));
 export const JANELAS = [[1440, 900], [1280, 800], [924, 540], [760, 900]];
+// O Vite carrega módulos sob demanda antes de a tela poder ser medida.
+const PRAZO_CARREGAMENTO_MS = 60_000;
 const AT = "2026-06-01T12:00:00.000Z";
 const PLAT = { plataforma: true };
 
 // fatia, nome, rota; `lista: false` = tela sem lista com detalhe; `cartoes: false` = tela sem linha de cartões.
 export const ROTAS = [
+  ["2B", "equipes", "/cadastros/equipes"],
+  ["2B", "filiais", "/cadastros/filiais"],
+  ["1B", "tipos", "/cadastros/tipos-veiculo"],
+  ["1B", "tabelas", "/cadastros/tabelas-valores"],
+  ["1B", "tarifas", "/cadastros/tarifas"],
   ["0B", "financeiras", "/cadastros/financeiras"],
   ["1A", "clientes", "/cadastros/clientes"],
   ["1A", "fornecedores", "/cadastros/fornecedores"],
@@ -42,7 +49,7 @@ export const ROTAS = [
   ["3A", "dispositivos", "/telemetria/dispositivos"],
   ["3A", "rastreamento", "/telemetria/rastreamento", { profissional: true }],
   ["3B", "checklists", "/operations/checklists"],
-  ["3B", "execucao", "/operations/checklists/a0/run", { lista: false, cartoes: false }],
+  ["3B", "execucao", "/operations/checklists/a1/run", { lista: false, cartoes: false, pronto: 'h1:text-is("Coleta leve")', menuPath: "/operations/checklists/:checklistId/run" }],
   ["3B", "modelos", "/operations/checklists?aba=montagem"],
   ["3B", "editor", "/operations/checklists/montagem/m1", { lista: false, cartoes: false }],
   ["3C", "aprovacoes", "/approvals"],
@@ -116,6 +123,7 @@ function montarApi() {
   const desp = dubles("cltelaconsoledesp.smoke.test.tsx");
   const an = dubles("cltelaacessosnotif.smoke.test.tsx");
   const plat = dubles("cltelaplataforma.smoke.test.tsx");
+  const valores = dubles("cltelacadvalor.smoke.test.tsx");
   const cad = dubles("cltelacadequipes.smoke.test.tsx");
   const pf = dubles("cltelapatiofin.smoke.test.tsx");
   const nf = dubles("b-nfse-tela.test.tsx");
@@ -153,6 +161,11 @@ function montarApi() {
   return (nome, caminho) => {
     const [, recurso, id] = caminho.split("/");
     switch (recurso) {
+      case "teams": return lista(cad.teams);
+      case "branches": return lista(cad.branches);
+      case "vehicle-types": return lista(cad.vehicleTypes);
+      case "price-tables": return lista(valores.TABLES);
+      case "tariffs": return lista(valores.TARIFFS);
       case "financial-institutions": return lista(cad.financeiras);
       case "impound-processes": return { data: pf.PROCESSES, pagination: lista(pf.PROCESSES).pagination };
       case "jurisdiction-profiles": return { data: pf.PROFILES, pagination: lista(pf.PROFILES).pagination };
@@ -188,10 +201,20 @@ function montarApi() {
       };
       case "telemetry":
         return data({ km: tel.km, devices: tel.aparelhos, track: tel.trajeto, access: t.acessos, refusals: t.recusas }[id] ?? []);
+      case "checklist-runs":
+        if (id !== "overview") return data({ ...chk.DETAIL, runId: id });
+        return data({
+          counters: { inProgress: 1, pending: 0, completedToday: 1, withDivergence: 0 },
+          completedLast7Days: [{ date: chk.HOJE, total: 1 }],
+          byType: [{ type: "towing_collection", label: "Guincho: coleta", total: 1 }, { type: "technical_evidence", label: "Evidência técnica", total: 1 }],
+          items: chk.VISTORIAS,
+          nextCursor: null,
+          generatedAt: AT,
+        });
       case "mobile":
         if (caminho.endsWith("/checklists/available")) return data(chk.AVAILABLE);
-        if (caminho.includes("/render")) return data({ ...chk.AVAILABLE[0], schema: {}, components: modelos[0].components ?? [] });
-        return data({ id: "r1", checklistId: "a0", status: "in_progress", answers: [], attachments: [], markers: [] });
+        if (caminho.includes("/render")) return data({ id: "a1", name: "Coleta leve", type: "technical_evidence", version: 3, schema: {}, components: modelos[0].components ?? [] });
+        return data({ id: "r1", checklistId: "a1", status: "in_progress", answers: [], attachments: [], markers: [] });
       case "tenant":
         if (caminho.startsWith("/tenant/checklist-components") || caminho.includes("applicab")) return data([]);
         return data(caminho.split("/")[3] ? { ...um(modelos, caminho.split("/")[3]), activeRuns: 0 } : modelos);
@@ -236,7 +259,7 @@ function permissoes() {
       const alvo = path.join(pasta, item.name);
       if (item.isDirectory()) varrer(alvo);
       else if (/\.tsx?$/.test(item.name)) {
-        for (const achado of fs.readFileSync(alvo, "utf8").matchAll(/["']([a-z][a-z_-]*(?:[:.][a-z_]+)+)["']/g)) chaves.add(achado[1]);
+        for (const achado of fs.readFileSync(alvo, "utf8").matchAll(/["']([a-z][a-z_-]*(?:[:.][a-zA-Z_]+)+)["']/g)) chaves.add(achado[1]);
       }
     }
   };
@@ -326,6 +349,7 @@ async function main(filtros) {
   const vite = spawn(process.execPath, [path.join(front, "node_modules/vite/bin/vite.js"), "--port", String(p), "--strictPort", "--host", "127.0.0.1"], {
     cwd: front, env: { ...process.env, VITE_USE_MOCKS: "false", VITE_API_BASE_URL: "/api/v1" }, stdio: "ignore",
   });
+  console.log(`Vite PID: ${vite.pid}`);
   let falhas = 0;
   let browser;
   try {
@@ -337,8 +361,12 @@ async function main(filtros) {
     if (!no) throw new Error("o vite não subiu");
     browser = await chromium.launch();
     for (const [fatia, nome, rota, opcoes = {}] of escolhidas) {
-      const { lista = true, cartoes = true, plataforma = false, pronto, profissional = false, navega = false, fechar, linha: seletor = ".pat-ab-row, .pat-table__row" } = opcoes;
-      const contexto = await browser.newContext({ viewport: { width: JANELAS[0][0], height: JANELAS[0][1] } });
+      const { lista = true, cartoes = true, plataforma = false, pronto, profissional = false, navega = false, fechar, menuPath = rota, linha: seletor = ".pat-ab-row, .pat-table__row" } = opcoes;
+      const contexto = await browser.newContext({
+        viewport: { width: JANELAS[0][0], height: JANELAS[0][1] },
+        serviceWorkers: "block",
+      });
+      await contexto.route((url) => url.origin !== base, (route) => route.abort());
       const page = await contexto.newPage();
       const erros = [];
       const achados = [];
@@ -352,7 +380,19 @@ async function main(filtros) {
         const caminho = new URL(route.request().url()).pathname.replace(/^.*\/api\/v1/, "");
         let corpo;
         try {
-          corpo = api(nome, caminho);
+          if (caminho === "/navigation/menu" && !plataforma) {
+            corpo = {
+              data: [{ id: nome, path: menuPath, label: "Cadastro", icon: "List", group: "tenant", status: "active", order: 1, requiredPermissions: [] }],
+              metadata: {
+                governedPaths: [menuPath],
+                allowedScreenIds: [nome],
+                screenRoutes: [{ id: nome, paths: [menuPath] }],
+                allowedScreenPermissions: chaves.filter((key) => key.startsWith("screen:")),
+              },
+            };
+          } else {
+            corpo = api(nome, caminho);
+          }
         } catch (e) {
           erros.push(e.message);
           return route.fulfill({ status: 500, contentType: "application/json", body: "{}" });
@@ -363,14 +403,15 @@ async function main(filtros) {
       try {
         await page.goto(base + rota, { timeout: 60000 });
         if (profissional) {
+          if (nome !== "rastreamento") await page.getByRole("button", { name: "Filtrar", exact: true }).first().click();
           const campo = page.locator("select").first();
-          await campo.locator("option").nth(1).waitFor({ state: "attached", timeout: 20000 });
+          await campo.locator("option").nth(1).waitFor({ state: "attached", timeout: PRAZO_CARREGAMENTO_MS });
           await campo.selectOption({ index: 1 });
         }
         // Tela que abre numa janela de escolha (Remunerações): fecha a janela para medir a tela.
         if (fechar) await page.getByRole("button", { name: fechar }).click();
         const linhas = page.locator(seletor);
-        await (lista ? linhas.first() : page.locator(pronto ?? "h1, .pat-page-header, .pat-kpi").first()).waitFor({ timeout: 20000 });
+        await (lista ? linhas.first() : page.locator(pronto ?? "h1, .pat-page-header, .pat-kpi").first()).waitFor({ timeout: PRAZO_CARREGAMENTO_MS });
         if (cartoes) await page.locator(".pat-kpi").first().waitFor({ timeout: 8000 }).catch(() => falha("todas", "sem linha de cartões"));
         await page.waitForTimeout(400);
         if (new URL(page.url()).pathname !== new URL(rota, base).pathname) falha("todas", `a tela desviou para ${new URL(page.url()).pathname}`);
@@ -379,12 +420,12 @@ async function main(filtros) {
           await linhas.first().click();
           if (!(await abriu())) falha("1440x900", "a linha não abre por clique");
           await page.goto(base + rota);
-          await linhas.first().waitFor({ timeout: 20000 });
+          await linhas.first().waitFor({ timeout: PRAZO_CARREGAMENTO_MS });
           await linhas.first().focus();
           await page.keyboard.press("Enter");
           if (!(await abriu())) falha("1440x900", "a linha não abre por teclado (Enter)");
           await page.goto(base + rota);
-          await linhas.first().waitFor({ timeout: 20000 });
+          await linhas.first().waitFor({ timeout: PRAZO_CARREGAMENTO_MS });
         } else if (lista) {
           // Clique abre; segundo clique fecha; Enter abre de novo. A medição segue com o detalhe aberto.
           const linha = linhas.first();
