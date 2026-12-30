@@ -345,6 +345,46 @@ if (!connectionString) {
     }
   });
 
+  test("T-FPARTESBB-RETRATO-DB: POST, reenvio e GET devolvem pessoa e retrato com máscara integral", async () => {
+    const org = await seedOrg("short-document");
+    const previousService = service;
+    const previousPermissions = currentPermissions;
+    const path = `/impound-processes/${org.process2}/parties`;
+    const headers = requestHeaders(org, org.userFull);
+    const body = {
+      role: "PAYER", display_name: "Pessoa de teste", document_type: "FOREIGN", document: "72",
+      documents: [{ type: "RG", value: "8", source: "operator" }],
+      contacts: [{ kind: "PHONE", phone: "239", source: "operator" }],
+      procuracao_reference: "27", client_action_id: randomUUID(),
+    };
+    const send = async () => {
+      const response = await fetch(base + path, { method: "POST", headers, body: JSON.stringify(body) });
+      return { status: response.status, body: await response.json() };
+    };
+    try {
+      currentPermissions = ["impound:read", "impound:update"];
+      service = await buildPrismaProcessPartyService(appRole().client);
+      const first = await send();
+      assert.equal(first.status, 201, JSON.stringify(first.body));
+      const { party, snapshot } = first.body.data;
+      for (const data of [party, snapshot]) {
+        assert.equal(data.document, "**");
+        assert.equal(data.documents[0]?.value, "*");
+        assert.equal(data.contacts[0]?.phone, "***");
+      }
+      assert.equal(snapshot.procuracaoReference, "**");
+      assert.deepEqual(await send(), first);
+      const listed = await getJson(path, headers);
+      assert.equal(listed.status, 200);
+      const entry = listed.body?.data?.find((row) => row.id === first.body.data.id);
+      assert.deepEqual(entry?.party, party);
+      assert.deepEqual(entry?.snapshot, snapshot);
+    } finally {
+      service = previousService;
+      currentPermissions = previousPermissions;
+    }
+  });
+
   test("insights: contagem escopada por tenant/pátio, histórico NULL e média real", async () => {
     const org = currentOrg();
     const actorFull = { tenantId: org.tenant, userId: org.userFull, roles: ["manager"] as const, permissions: ["impound:read", "parties:read_personal"] as const };

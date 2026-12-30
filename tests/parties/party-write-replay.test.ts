@@ -3,6 +3,12 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
 
+import { MemoryPartyWriteReceipts, type PartyWriteReplay } from "../../src/modules/parties/party-write-receipt.js";
+import { toPartyDto } from "../../src/modules/parties/party.dto.js";
+import { InMemoryPartyRepository } from "../../src/modules/parties/party.repository.js";
+import { PartyService } from "../../src/modules/parties/party.service.js";
+import type { PartyActor } from "../../src/modules/parties/party.types.js";
+
 async function fixture(t: TestContext) {
   process.env.CORE_SAAS_PERSISTENCE = "memory";
   process.env.LOG_LEVEL = "silent";
@@ -47,6 +53,60 @@ const person = {
   document_absence_reason: "Não apresentado",
   contacts: [{ kind: "PHONE", source: "operator", phone: "11999990000" }],
 };
+
+test("T-FPARTESBB-MASCARA: criação, edição e seus recibos ocultam todos os caracteres dos documentos curtos", async () => {
+  const repository = new InMemoryPartyRepository();
+  const receipts = new MemoryPartyWriteReceipts();
+  const saved: unknown[] = [];
+  const run: PartyWriteReplay = (receipt, write) => receipts.run(receipt, async () => {
+    const response = await write();
+    saved.push(structuredClone(response));
+    return response;
+  });
+  const service = new PartyService(repository, run);
+  const actor: PartyActor = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["parties:create", "parties:update"] };
+  for (const document of ["7", "72", "723"]) {
+    const masked = "*".repeat(document.length);
+    const body = { ...person, document_type: "FOREIGN", document, client_action_id: randomUUID() };
+    const create = () => service.writeResponse(actor, "party:create", body, async (scoped, payload) => {
+      const party = await scoped.create(actor, payload);
+      return (personal) => toPartyDto(party, personal);
+    });
+    const created = await create();
+    assert.equal(created.document, masked);
+    assert.deepEqual(await create(), created);
+    const patch = { documents: [{ type: "RG", value: document, source: "operator" }], client_action_id: randomUUID() };
+    const update = () => service.writeResponse(actor, "party:update:" + created.id, patch, async (scoped, payload) => {
+      const party = await scoped.update(actor, created.id, payload);
+      return (personal) => toPartyDto(party, personal);
+    });
+    const updated = await update();
+    assert.equal(updated.document, masked);
+    assert.equal(updated.documents[0]?.value, masked);
+    assert.deepEqual(await update(), updated);
+    assert.deepEqual(saved.slice(-2), [{ masked: created }, { masked: updated }]);
+    assert.equal(toPartyDto(await service.get(actor, created.id), true).document, document);
+  }
+});
+
+test("T-FPARTESBB-RECIBO-ANTERIOR: reenvio mascara todos os campos curtos de um retrato já guardado", async () => {
+  const repository = new InMemoryPartyRepository();
+  const actor: PartyActor = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["parties:create"] };
+  const party = await new PartyService(repository).create(actor, { ...person, document_type: "FOREIGN", document: "72" });
+  const dto = toPartyDto(party, true);
+  const legacy = {
+    ...dto, document: "72", documents: [{ value: "8" }], contacts: [{ phone: "239", postalCode: null }],
+  };
+  const snapshot = { ...legacy, procuracaoReference: "27", authorization: "1" };
+  const previous = { party: legacy, snapshot };
+  const receipts = new MemoryPartyWriteReceipts();
+  const body = { client_action_id: randomUUID() };
+  const operation = "process-party:register:" + randomUUID();
+  await new PartyService(repository, receipts.run).writeResponse(actor, operation, body, async () => () => previous);
+  const response = await new PartyService(repository, receipts.run).writeResponse(actor, operation, body, async () => () => previous);
+  assert.deepEqual(response.party, { ...legacy, document: "**", documents: [{ value: "*" }], contacts: [{ phone: "***", postalCode: null }] });
+  assert.deepEqual(response.snapshot, { ...response.party, procuracaoReference: "**", authorization: "*" });
+});
 
 test("T-FPARTESB-REPETICAO: POST e PATCH devolvem a resposta original e rejeitam divergência", async (t) => {
   const { send, parties, tenantId } = await fixture(t);

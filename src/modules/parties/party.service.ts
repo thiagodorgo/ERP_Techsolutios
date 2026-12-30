@@ -2,7 +2,7 @@ import { env } from "../../config/env.js";
 import { InMemoryPartyRepository, type PartyRepository, type ProcessFiltersPreference } from "./party.repository.js";
 import type { LegalPartyTarget, Party, PartyActor, PartyContact, PartyDocument, PartyRegistryFilter, PartyRegistryPreference } from "./party.types.js";
 import { PartyError } from "./party.types.js";
-import { MemoryPartyWriteReceipts, replayPartyResponse, type PartyWriteReplay } from "./party-write-receipt.js";
+import { MemoryPartyWriteReceipts, replayPartyResponse, type PartyWriteData, type PartyWriteReplay } from "./party-write-receipt.js";
 import { arrays, assertNewPersonComplete, bool, contacts, document, optional, partyKind, required, strings, uuid } from "./party.validators.js";
 type Raw=Record<string,unknown>;
 type RunPartyWrite = <T>(
@@ -17,7 +17,7 @@ export class PartyService {
     private readonly runWrite?: RunPartyWrite,
   ) {}
 
-  writeResponse<T>(
+  writeResponse<T extends PartyWriteData>(
     actor: PartyActor,
     operation: string,
     body: Raw,

@@ -204,6 +204,41 @@ if (!connectionString) {
     assert.deepEqual(logs, [{ purpose: "party_create" }, { purpose: "party_update" }]);
   });
 
+  test("T-FPARTESBB-MASCARA-DB: recibos guardam a versão totalmente mascarada e preservam a resposta autorizada", async () => {
+    const tenantId = await tenant();
+    assert.ok(role);
+    const userId = randomUUID();
+    await db.$executeRawUnsafe(
+      "INSERT INTO users(id, tenant_id, name, email, status) VALUES ($1::uuid,$2::uuid,$3,$4,'ACTIVE')",
+      userId, tenantId, "Pessoa responsável", userId + "@example.invalid",
+    );
+    const manager = { ...actor(tenantId), userId };
+    const maskedActor = { ...actor(tenantId, false), userId };
+    const service = buildPrismaPartyService(role.client);
+    const body = {
+      kind: "PERSON", display_name: "Pessoa com documento curto", document_type: "FOREIGN", document: "72",
+      documents: [{ type: "RG", value: "8", source: "operator" }],
+      contacts: [{ kind: "PHONE", phone: "239", source: "operator" }], client_action_id: randomUUID(),
+    };
+    const create = (who: PartyActor) => service.writeResponse(who, "party:create", body, async (scoped, payload) => {
+      const party = await scoped.create(who, payload, "party_create");
+      return (personal) => toPartyDto(party, personal);
+    });
+    const personal = await create(manager);
+    const masked = await create(maskedActor);
+    assert.equal(personal.document, "72");
+    assert.equal(masked.document, "**");
+    assert.equal(masked.documents[0]?.value, "*");
+    assert.equal(masked.contacts[0]?.phone, "***");
+    assert.deepEqual(await create(manager), personal);
+    assert.deepEqual(await create(maskedActor), masked);
+    const stored = await db.$queryRawUnsafe(
+      "SELECT response FROM party_write_receipts WHERE tenant_id = $1::uuid AND actor_user_id = $2::uuid AND client_action_id = $3",
+      tenantId, userId, body.client_action_id,
+    );
+    assert.deepEqual(stored, [{ response: { masked, personal } }]);
+  });
+
   test("T-AD3: leitura pessoal Prisma registra antes de devolver; leitura mascarável não registra", async () => {
     const tenantId = await tenant(); const manager = actor(tenantId); const seeded = await party(tenantId, manager, "Pessoa AD3");
     const service = await withPersonalReadLog(async () => new PartyService(repository))();

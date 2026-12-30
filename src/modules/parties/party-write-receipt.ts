@@ -1,8 +1,23 @@
 import type { Prisma } from "@prisma/client";
 import { buildLaunchFingerprint } from "../financial-titles/financial-title.installments.js";
+import { maskDocument } from "./party.dto.js";
 import { PartyError, type PartyActor } from "./party.types.js";
 
 type Body = Record<string, unknown>;
+type MaskablePartyData = {
+  readonly document: string | null;
+  readonly documents: readonly { readonly value: string | null }[];
+  readonly contacts: readonly { readonly phone: string | null; readonly postalCode: string | null }[];
+};
+
+export type PartyWriteData = MaskablePartyData | {
+  readonly party: MaskablePartyData;
+  readonly snapshot: MaskablePartyData & {
+    readonly procuracaoReference: string | null;
+    readonly authorization: string | null;
+  };
+};
+
 type Receipt = {
   readonly tenantId: string;
   readonly actorId: string;
@@ -92,7 +107,33 @@ export class PrismaPartyWriteReceipts {
   };
 }
 
-export async function replayPartyResponse<T>(
+function maskPartyData<T extends MaskablePartyData>(data: T): T {
+  return {
+    ...data,
+    document: maskDocument(data.document),
+    documents: data.documents.map((document) => ({ ...document, value: maskDocument(document.value) })),
+    contacts: data.contacts.map((contact) => ({
+      ...contact,
+      phone: maskDocument(contact.phone),
+      postalCode: maskDocument(contact.postalCode),
+    })),
+  };
+}
+
+function maskStoredResponse<T extends PartyWriteData>(data: T): T {
+  if (!("party" in data)) return maskPartyData(data);
+  return {
+    ...data,
+    party: maskPartyData(data.party),
+    snapshot: {
+      ...maskPartyData(data.snapshot),
+      procuracaoReference: maskDocument(data.snapshot.procuracaoReference),
+      authorization: maskDocument(data.snapshot.authorization),
+    },
+  };
+}
+
+export async function replayPartyResponse<T extends PartyWriteData>(
   actor: PartyActor,
   operation: string,
   body: Body,
@@ -107,5 +148,6 @@ export async function replayPartyResponse<T>(
     const render = await write(payload);
     return { masked: render(false), ...(personal ? { personal: render(true) } : {}) };
   });
-  return personal && response.personal !== undefined ? response.personal : response.masked;
+  // Recibos antigos podem ter sido gravados antes de a máscara ocultar documentos curtos.
+  return personal && response.personal !== undefined ? response.personal : maskStoredResponse(response.masked);
 }
