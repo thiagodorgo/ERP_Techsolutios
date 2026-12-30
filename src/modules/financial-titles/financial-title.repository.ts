@@ -499,9 +499,6 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
         partyType: input.partyType,
         partyId: input.partyId,
         partyName: input.partyName,
-        document: input.document,
-        category: input.category,
-        description: input.description,
         costCenterId: input.costCenterId,
         financialCategoryId: input.financialCategoryId,
         amount: input.amount,
@@ -514,6 +511,9 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
         documentTypeId: input.documentTypeId,
         updatedBy: input.updatedBy,
       }),
+      document: input.document === undefined ? current.document : (input.document ?? undefined),
+      category: input.category === undefined ? current.category : (input.category ?? undefined),
+      description: input.description === undefined ? current.description : (input.description ?? undefined),
       ...(input.amount !== undefined && current.paidAmount > 0
         ? { status: current.paidAmount === input.amount ? "paid" : "partially_paid" }
         : {}),

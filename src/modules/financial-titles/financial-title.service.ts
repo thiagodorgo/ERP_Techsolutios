@@ -996,6 +996,8 @@ export class FinancialTitleService {
     const rawDueDate = body.due_date ?? body.dueDate;
     const rawAmount = body.amount;
     const accountId = parseOptionalUuid(body.account_id ?? body.accountId, "accountId");
+    // O título nasce com conta (M-33): `null` escrito não a apaga. O título antigo que não tem conta continua editável.
+    if ((body.account_id === null || body.accountId === null) && current.accountId !== undefined) assertTitleAccountRequired(accountId);
     if (accountId !== undefined && !(await this.accountResolver(actor.tenantId, accountId))) {
       throw invalidAccountReferenceError();
     }
@@ -1032,11 +1034,11 @@ export class FinancialTitleService {
       tenantId: actor.tenantId,
       financialTitleId: current.id,
       partyName: body.party_name === undefined && body.partyName === undefined ? undefined : parsePartyName(body.party_name ?? body.partyName),
-      document: parseOptionalDocument(body.document),
-      category: parseOptionalCategory(body.category),
+      document: body.document === null ? null : parseOptionalDocument(body.document),
+      category: body.category === null ? null : parseOptionalCategory(body.category),
       costCenterId,
       financialCategoryId,
-      description: parseOptionalDescription(body.description),
+      description: body.description === null ? null : parseOptionalDescription(body.description),
       amount,
       dueDate: rawDueDate === undefined ? undefined : parseDueDate(rawDueDate),
       accountId,

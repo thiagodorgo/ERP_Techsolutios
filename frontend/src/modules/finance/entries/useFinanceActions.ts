@@ -6,6 +6,7 @@ import { deleteFinancialTitle, getFinancialTitle, payFinancialTitle, updateFinan
 import type { BaixaPaymentMethod, FinancialTitle, PatchFinancialTitlePayload, PayFinancialTitlePayload } from "../titles/financial-titles.types";
 import { cancelCheque, createFinancialEntry, deleteFinancialEntry, getFinancialEntry, listPendingChequesForTitle, reconcileFinancialEntry, reverseFinancialEntry, unlinkChequeFromTitle } from "./financial-entries.service";
 import type { CreateFinancialEntryPayload, CreateFinancialEntryResult, DivergenceType, FinanceApiContext, FinancialEntry, ReconcilePayload, TitleCheque, UnlinkResult } from "./financial-entries.types";
+import { newActionId } from "../../../lib/action-id";
 
 // B-SAN3-12b (§6.3 do plano) — as AÇÕES de dinheiro do Financeiro, as mesmas nas 3 aparências: baixar, reler o título,
 // ler os cheques pendentes do título, trocar a vinculação do cheque, cancelar o cheque desvinculado (E2/R5),
@@ -37,8 +38,7 @@ export function paymentMethodLabel(method: string): string {
 
 /** Identificação da baixa: nasce UMA vez por formulário aberto e se repete em todo reenvio dele (F2). */
 export function newClientActionId(): string {
-  const random = globalThis.crypto?.randomUUID?.();
-  return random ?? `baixa-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  return newActionId();
 }
 
 /** "1.234,56", "1234,56", "1234.56" ou "R$ 1.234,56" → 1234.56; texto inválido → NaN. */

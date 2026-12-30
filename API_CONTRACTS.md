@@ -1617,6 +1617,7 @@ organização do alcance, o backend exige conta ativa, módulo ligado e a permis
 `coverage` (incluindo `withoutAccess[{id,name}]`), `consolidated` (nulo em teto, erro de leitura ou moedas diferentes) e `organizations`; `consolidated.operations.included` conta os pátios que entraram no bloco operacional, e `consolidated.finance.competencia` é sempre `YYYY-MM`. `receivedVariationPct` e `paidVariationPct` aparecem no financeiro por pátio e no consolidado. Cada
 organização contém `finance`, `operations` e `staff`, cada qual com `status` e resumo allowlisted. A resposta nunca leva
 identificador de grupo, identidade interna, e-mail, token, caminho ou valor de outra organização fora do alcance.
+- `PATCH /financial-titles/:id`: `document`, `category` e `description` com `null` apagam o valor gravado; campo ausente não muda. `account_id: null` em título que tem conta → `422 creation_requirement_missing` (`field: account_id`).
 - `POST`/`PATCH` `/financial-titles` com `due_date` ausente ou fora de data ISO → `400 FINANCIAL_TITLE_INVALID` `due_date_required` (`financial-title.validators.ts`, `parseDueDate`).
 
 **Web financeiro — baixa, conta com extrato e conciliação (`financeiro_baixa_conta_conciliacao@2026-10-24.b-san3-12`, B-SAN3-12a, plano v3 §4):**
