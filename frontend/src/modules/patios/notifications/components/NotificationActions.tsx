@@ -1,7 +1,7 @@
 import { Check, FileText, Printer } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { Alert, Input, Select } from "../../../../components/ui";
+import { Alert, Input, Modal, Select } from "../../../../components/ui";
 import { PresentationProofField } from "../../presentations/components/PresentationProofField";
 import { ApiError } from "../../../../services/api/client";
 import { CHANNEL_OPTIONS, issueTimestamp, todayBusinessDay } from "../notifications.adapter";
@@ -154,12 +154,22 @@ function NotificationActionsForm({ context, processId, notificationId, presentat
     }
   };
 
+  // A reapresentação vencida é uma das quatro janelas de "Veículos a apresentar": mesmo molde das outras três.
+  const presentationForm = mode === "issue" && presentation;
+  const errorNotice = error ? (
+    <div role="alert">
+      <Alert title="Não registrado" tone="danger">
+        {error}
+      </Alert>
+    </div>
+  ) : null;
+
   const issueLabel = presentation ? "Notificar" : "Registrar envio";
 
   return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-actions">
-        <button type="button" className={mode === "issue" ? "pat-btn pat-btn--engaged" : "pat-btn pat-btn--primary"} aria-expanded={mode === "issue"} onClick={() => toggle("issue")}>
+        <button type="button" className={mode === "issue" ? "pat-btn pat-btn--engaged" : "pat-btn pat-btn--primary"} {...(presentation ? { "aria-haspopup": "dialog" as const } : { "aria-expanded": mode === "issue" })} onClick={() => toggle("issue")}>
           <FileText size={14} aria-hidden="true" />
           {issueLabel}
         </button>
@@ -176,27 +186,6 @@ function NotificationActionsForm({ context, processId, notificationId, presentat
           </>
         )}
       </div>
-      {mode === "issue" && presentation ? (
-        <div className="nt-form nt-form--reap">
-          <Input label="Data" type="date" value={issuedOn} max={today} onChange={(event) => setIssuedOn(event.target.value)} required />
-          <Select label="Canal" value={channel} onChange={(event) => setChannel(event.target.value as NotificationChannel)}>
-            {CHANNEL_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </Select>
-          <label className="ui-field nt-form__largo">
-            <span>Motivo</span>
-            <textarea className="ui-input" rows={2} maxLength={REASON_MAX} placeholder="ex.: avisado no balcão" value={note} onChange={(event) => setNote(event.target.value)} required />
-          </label>
-          <PresentationProofField context={context} entityType={presentationId ? "impound_presentation" : "process_notification"}
-            entityId={presentationId ?? notificationId} disabled={busy || !context.token} onProof={setSelectedProofId} />
-          <p className="nt-dica nt-form__largo">
-            Depois de notificado, o veículo aparece como "Notificado" na lista de veículos a apresentar; ao ser apresentado, como "Notificado e apresentado".
-          </p>
-        </div>
-      ) : null}
       {mode === "issue" && !presentation ? (
         <div className="nt-form">
           <div className="ui-field nt-form__dest">
@@ -248,24 +237,52 @@ function NotificationActionsForm({ context, processId, notificationId, presentat
           <textarea className="ui-input" rows={3} maxLength={REASON_MAX} value={reason} onChange={(event) => setReason(event.target.value)} required />
         </label>
       ) : null}
-      {mode ? (
+      {mode && !presentationForm ? (
         <div className="pat-ab-detail-actions">
           <button type="button" className="pat-btn pat-btn--primary" disabled={!canSubmit} aria-busy={busy || undefined} onClick={() => void submit()}>
             <Check size={14} aria-hidden="true" />
-            {mode === "issue" ? (presentation ? "Confirmar notificação" : "Confirmar envio") : "Confirmar dispensa"}
+            {mode === "issue" ? "Confirmar envio" : "Confirmar dispensa"}
           </button>
           <button type="button" className="pat-btn" disabled={busy} onClick={() => setMode(null)}>
             Cancelar
           </button>
         </div>
       ) : null}
-      {error ? (
-        <div role="alert">
-          <Alert title="Não registrado" tone="danger">
-            {error}
-          </Alert>
-        </div>
-      ) : null}
+      {presentationForm ? (
+        <Modal title="Notificar a reapresentação vencida" open onClose={busy ? undefined : () => setMode(null)} size="lg">
+          <div className="pat-ab-detail-content" onKeyDown={(event) => { if (event.key === "Escape" && !busy) setMode(null); }}>
+            <div className="nt-form nt-form--reap">
+              <Input label="Data" type="date" value={issuedOn} max={today} onChange={(event) => setIssuedOn(event.target.value)} required />
+              <Select label="Canal" value={channel} onChange={(event) => setChannel(event.target.value as NotificationChannel)}>
+                {CHANNEL_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </Select>
+              <label className="ui-field nt-form__largo">
+                <span>Motivo</span>
+                <textarea className="ui-input" rows={2} maxLength={REASON_MAX} placeholder="ex.: avisado no balcão" value={note} onChange={(event) => setNote(event.target.value)} required />
+              </label>
+              <PresentationProofField context={context} entityType={presentationId ? "impound_presentation" : "process_notification"}
+                entityId={presentationId ?? notificationId} disabled={busy || !context.token} onProof={setSelectedProofId} />
+              <p className="nt-dica nt-form__largo">
+                Depois de notificado, o veículo aparece como "Notificado" na lista de veículos a apresentar; ao ser apresentado, como "Notificado e apresentado".
+              </p>
+            </div>
+            {errorNotice}
+            <div className="exit-process-footer">
+              <button type="button" className="pat-btn" disabled={busy} onClick={() => setMode(null)}>
+                Cancelar
+              </button>
+              <button type="button" className="pat-btn pat-btn--primary" disabled={!canSubmit} aria-busy={busy || undefined} onClick={() => void submit()}>
+                <Check size={14} aria-hidden="true" />
+                Confirmar notificação
+              </button>
+            </div>
+          </div>
+        </Modal>
+      ) : errorNotice}
       {printOpen ? (
         <NotificacaoProprietarioPrint context={context} processId={processId} recipientLabel={chosen?.label ?? recipient} onClose={() => setPrintOpen(false)} />
       ) : null}

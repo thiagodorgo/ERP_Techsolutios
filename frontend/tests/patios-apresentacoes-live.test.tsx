@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test, { after } from "node:test";
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
@@ -81,7 +82,7 @@ test("blocos e situações usam os cinco totais da rota de apresentações", asy
   }
 });
 
-test("bloco: clique filtra, marca aria-pressed, mostra o chip e o X limpa o filtro", async () => {
+test("M05-08d T-F02 · bloco: clique filtra, marca aria-pressed, mostra o chip e o X limpa o filtro", async () => {
   const mounted = await mount(); try { await click(button(mounted.container, "Vencidas sem notificação")); const selected = button(mounted.container, "Vencidas sem notificação"); assert.equal(selected?.getAttribute("aria-pressed"), "true"); assert.match(text(mounted.container), /Filtro: Vencidas sem notificação emitida/); assert.ok(calls.some((url) => url.searchParams.get("notified") === "false" && url.searchParams.get("page_size") === "25")); await click(elements(mounted.container, (el) => el.localName === "button" && text(el).trim() === "✕")[0]); assert.doesNotMatch(text(mounted.container), /Filtro: Vencidas sem notificação emitida/); } finally { await mounted.unmount(); }
 });
 
@@ -143,7 +144,10 @@ test("vencidas: trocar da página 2 geral reinicia na página 1 sem resposta vel
   } finally { reply = defaultReply; await mounted.unmount(); }
 });
 
-test("linha: clique, Enter e Espaço abrem o detalhe abaixo, Esc fecha e só um fica aberto", async () => {
+test("M05-08d T-F03 · linha: clique, Enter e Espaço abrem o detalhe abaixo, Esc fecha e só um fica aberto", async () => {
+  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
+  const height = Number(/\n\.pat-ab-row \{ height: (\d+)px;/.exec(css)?.[1]);
+  assert.ok(height > 0 && height <= 44, `linha de uma altura, até 44 px: ${height}`);
   const mounted = await mount(); try { const [first, second] = rowsIn(mounted.container); assert.ok(first && second); assert.equal(first.getAttribute("tabindex"), "0"); assert.equal(second.getAttribute("tabindex"), "0"); await click(first); assert.match(text(mounted.container), /Abrir o dossiê/); await click(second); const page = text(mounted.container); assert.ok(page.includes("BBB2B22")); assert.equal(elements(mounted.container, (el) => (el.getAttribute("class") ?? "").includes("pat-ab-detail-content")).length, 1); for (const [row, key] of [[second, "Enter"], [second, " "]] as const) { const handler = propsOf(row).onKeyDown as ((event: unknown) => void); await act(async () => handler({ key, preventDefault() {}, stopPropagation() {} })); await settle(); } const escapeHandler = propsOf(second).onKeyDown as ((event: unknown) => void); await act(async () => escapeHandler({ key: "Escape", preventDefault() {}, stopPropagation() {} })); await settle(); assert.equal(elements(mounted.container, (el) => (el.getAttribute("class") ?? "").includes("pat-ab-detail-content")).length, 0); } finally { await mounted.unmount(); }
 });
 
@@ -151,7 +155,7 @@ test("lista: ordem do servidor preservada, prazo com data e texto relativo, linh
   const mounted = await mount(); try { const page = text(mounted.container); assert.ok(page.indexOf("AAA1A11") < page.indexOf("BBB2B22")); assert.match(page, /14\/12\/2026 · vencida há/); for (const row of rowsIn(mounted.container)) assert.equal(elements(row, (el) => el.localName === "button").length, 0); } finally { await mounted.unmount(); }
 });
 
-test("estados: 403 vira acesso não permitido, 500 vira erro com Tentar de novo e falha em segundo plano vira desatualizado", async () => {
+test("M05-08d T-F04 · estados: 403 vira acesso não permitido, 500 vira erro com Tentar de novo e falha em segundo plano vira desatualizado", async () => {
   reply = () => json(403, { error: { code: "FORBIDDEN" } }); const forbidden = await mount(); try { assert.match(text(forbidden.container), /Acesso não permitido/); assert.doesNotMatch(text(forbidden.container), /Apresentação vencida/); assert.equal(elements(forbidden.container, (el) => el.getAttribute("data-state") === "forbidden").length, 1); } finally { await forbidden.unmount(); }
   reply = () => json(500, { error: { code: "ERROR" } }); const failed = await mount(); try { assert.match(text(failed.container), /Não foi possível carregar/); assert.ok(button(failed.container, "Tentar de novo")); assert.equal(elements(failed.container, (el) => el.getAttribute("data-state") === "error").length, 1); } finally { await failed.unmount(); }
   let healthy = true; reply = (url) => healthy ? (url.searchParams.get("page_size") === "1" ? json(200, { items: [], total: 1 }) : json(200, { items: rows, total: 2 })) : json(500, {}); const stale = await mount(); try { healthy = false; const timer = dom.intervals.find((entry) => entry.fn); assert.ok(timer?.fn); await act(async () => timer.fn!()); await settle(); assert.match(text(stale.container), /Dados desatualizados/); assert.match(text(stale.container), /AAA1A11/); } finally { await stale.unmount(); }

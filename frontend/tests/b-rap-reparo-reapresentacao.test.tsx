@@ -2,6 +2,7 @@
 // apresentar" — marcar como apresentado, corrigir o prazo (com a versão lida ao abrir o formulário) e notificar a
 // reapresentação vencida pelo formulário real de Notificações. Gate por inclusão estrita da permissão.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test, { after } from "node:test";
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
@@ -524,3 +525,129 @@ for (const action of ["complete", "void"] as const) {
     }
   });
 }
+
+// ─── B-LEG-M05-08d (plano §8) — as quatro ações de escrita da tela: recusa do servidor, janela em paisagem e releitura. ───
+const VOID_REASON = "Por que a reapresentação está sendo anulada? *";
+const ALL_ACTIONS = [...MANAGE, "presentation:void"];
+const ACTIONS = [
+  { key: "complete", opener: "Marcar como apresentado", dialog: "Marcar como apresentado", confirm: "Confirmar", reason: "Motivo",
+    denied: /O seu perfil não pode registrar esta ação\./, after: { state: "PRESENTED", version: 3 }, row: "Apresentado", event: "Baixada (veículo apresentado)" },
+  { key: "correct", opener: "Corrigir prazo", dialog: "Corrigir prazo", confirm: "Salvar o novo prazo", reason: "Motivo",
+    denied: /O seu perfil não pode registrar esta ação\./, after: { state: "OVERDUE", version: 4 }, row: "Vencida", event: "Corrigida" },
+  { key: "notify", opener: "Notificar", dialog: "Notificar a reapresentação vencida", confirm: "Confirmar notificação", reason: "Motivo",
+    denied: /O seu perfil não pode registrar notificações\./, after: { state: "NOTIFIED", version: 3, notification: "ISSUED" }, row: "Notificado", event: "Notificação emitida" },
+  { key: "void", opener: "Anular reapresentação", dialog: "Anular reapresentação", confirm: "Confirmar e anular", reason: VOID_REASON,
+    denied: /O seu perfil não pode registrar esta ação\./, after: { state: "VOIDED", version: 3 }, row: "Anulad", event: "Anulada" },
+] as const;
+type Action = (typeof ACTIONS)[number];
+const dialogNamed = (container: MiniDomNode, title: string) => elements(container, (el) => el.getAttribute("role") === "dialog" && el.getAttribute("aria-label") === title)[0];
+const historyText = (container: MiniDomNode) => elements(container, (el) => el.hasAttribute("data-historico")).map(text).join(" ");
+
+async function fillAndSend(container: MiniDomNode, action: Action) {
+  await click(buttonExact(container, action.opener));
+  if (action.key === "correct") await typeInto(fieldControl(container, "Novo prazo", "input"), "2026-12-30");
+  await typeInto(fieldControl(container, action.reason, "textarea"), "Motivo registrado");
+  if (action.key !== "correct") await chooseProof(container);
+  if (action.key !== "void") return click(buttonExact(container, action.confirm));
+  const form = elements(container, (el) => el.hasAttribute("data-anular-reapresentacao"))[0];
+  assert.ok(form);
+  await act(async () => (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
+  await settle();
+}
+
+for (const action of ACTIONS) {
+  test(`M05-08d T-F05 (${action.key}): sem a permissão a ação some; recusada pelo servidor, avisa e preserva o preenchido`, async () => {
+    listItems = [item({ version: 3 })];
+    reply = () => json(200, { data: { versions: [], acts: [] } });
+    const reader = await mount(["presentation:read", "impound:notify"]);
+    try {
+      await openRow(reader.container);
+      assert.equal(buttonExact(reader.container, action.opener), undefined, "sem a permissão, fora da tela");
+    } finally { await reader.unmount(); }
+
+    reply = (call) => call.url.pathname.endsWith("/attachments") ? proofResponse()
+      : call.method === "GET" ? json(200, { data: { versions: [], acts: [] } }) : failure(403, "permission_denied");
+    const mounted = await mount(ALL_ACTIONS);
+    try {
+      await openRow(mounted.container);
+      await fillAndSend(mounted.container, action);
+      assert.equal(writes().filter((call) => !call.url.pathname.endsWith("/attachments")).length, 1, "o pedido chegou ao servidor uma vez");
+      const dialog = dialogNamed(mounted.container, action.dialog);
+      assert.ok(dialog, "a janela continua aberta");
+      assert.match(alertText(dialog), action.denied);
+      assert.equal(propsOf(fieldControl(dialog, action.reason, "textarea")!).value, "Motivo registrado");
+      assert.match(text(rowsIn(mounted.container)[0]!), /Vencida/, "a situação não muda na recusa");
+    } finally { reply = () => json(200, { data: {} }); await mounted.unmount(); }
+  });
+
+  test(`M05-08d T-F07 (${action.key}): depois do ato, a lista, o detalhe e o histórico mostram a situação nova`, async () => {
+    listItems = [item({ version: 3 })];
+    let done = false;
+    const event = { occurredAt: "2026-12-18T12:00:00.000Z", authorName: "Operadora de teste", reason: "Motivo registrado", proofId: "prova-apr" };
+    reply = (call) => {
+      if (call.url.pathname.endsWith("/attachments")) return proofResponse();
+      if (call.url.pathname.endsWith("/history")) {
+        if (!done) return json(200, { data: { versions: [], acts: [] } });
+        return json(200, { data: action.key === "correct"
+          ? { versions: [{ kind: "CORRECTION", version: 4, recordedAt: event.occurredAt, authorName: event.authorName }], acts: [] }
+          : { versions: [], acts: [{ ...event, kind: action.after.state }] } });
+      }
+      if (call.method === "GET") return json(200, { data: {} });
+      done = true;
+      listItems = [{ ...item(action.after), ...(action.key === "correct" ? { dueAt: "2026-12-31T02:59:59.999Z" } : {}) }];
+      return json(200, { data: {} });
+    };
+    const mounted = await mount(ALL_ACTIONS);
+    try {
+      await openRow(mounted.container);
+      assert.doesNotMatch(historyText(mounted.container), new RegExp(action.event.replace(/[()]/g, "\\$&")));
+      const [lists, histories] = [listCalls().length, calls.filter((call) => call.url.pathname.endsWith("/history")).length];
+      await fillAndSend(mounted.container, action);
+      assert.equal(dialogNamed(mounted.container, action.dialog), undefined, "a janela fecha no sucesso");
+      assert.ok(listCalls().length > lists, "a lista foi lida de novo");
+      assert.ok(calls.filter((call) => call.url.pathname.endsWith("/history")).length > histories, "o histórico foi lido de novo");
+      assert.ok(text(rowsIn(mounted.container)[0]!).includes(action.row), text(rowsIn(mounted.container)[0]!));
+      assert.ok(historyText(mounted.container).includes(action.event), historyText(mounted.container));
+      if (action.key === "correct") assert.match(text(rowsIn(mounted.container)[0]!), /30\/12\/2026/);
+      else assert.equal(buttonExact(mounted.container, action.opener), undefined, "o ato feito não é oferecido de novo");
+    } finally { reply = () => json(200, { data: {} }); listItems = [item({ version: 3 })]; await mounted.unmount(); }
+  });
+}
+
+test("M05-08d T-F06: as quatro janelas abrem em paisagem, com o rodapé fixo e à vista em 924×540 e 1440×900", async () => {
+  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const rule = (selector: string) => {
+    const start = css.indexOf(`\n${selector} {`);
+    assert.ok(start >= 0, selector);
+    return css.slice(start, css.indexOf("}", start));
+  };
+  const large = rule(".ui-modal--lg");
+  const [, maxWidth, widthShare] = /width: min\((\d+)px, (\d+)vw\)/.exec(large) ?? [];
+  const [, heightShare] = /max-height: (\d+)vh/.exec(large) ?? [];
+  for (const [width, height] of [[924, 540], [1440, 900]] as const) {
+    const box = { width: Math.min(Number(maxWidth), width * Number(widthShare) / 100), height: height * Number(heightShare) / 100 };
+    assert.ok(box.width <= width && box.height <= height, `cabe em ${width}×${height}`);
+    assert.ok(box.width > box.height, `paisagem em ${width}×${height}`);
+  }
+  assert.match(rule(".exit-process-footer"), /position: sticky; bottom: 0;/);
+
+  listItems = [item({ version: 3 })];
+  reply = () => json(200, { data: { versions: [], acts: [] } });
+  const mounted = await mount(ALL_ACTIONS);
+  try {
+    await openRow(mounted.container);
+    for (const action of ACTIONS) {
+      const opener = buttonExact(mounted.container, action.opener);
+      assert.equal(opener?.getAttribute("aria-haspopup"), "dialog", action.opener);
+      await click(opener);
+      const dialog = dialogNamed(mounted.container, action.dialog);
+      assert.ok(dialog, `janela ${action.dialog}`);
+      assert.match(String(propsOf(dialog).className), /ui-modal--lg/, action.dialog);
+      const footers = elements(dialog, (el) => (el.getAttribute("class") ?? "").includes("exit-process-footer"));
+      assert.equal(footers.length, 1, `${action.dialog}: um rodapé`);
+      assert.ok(buttonExact(footers[0]!, action.confirm), `${action.dialog}: confirmar no rodapé`);
+      await click(elements(dialog, (el) => el.getAttribute("aria-label") === "Fechar")[0]);
+      assert.equal(dialogNamed(mounted.container, action.dialog), undefined);
+    }
+  } finally { reply = () => json(200, { data: {} }); await mounted.unmount(); }
+});
