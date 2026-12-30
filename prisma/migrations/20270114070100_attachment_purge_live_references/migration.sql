@@ -170,9 +170,13 @@ DECLARE
   rule record;
 BEGIN
   FOR rule IN SELECT * FROM attachment_reference_rules() LOOP
-    EXECUTE format('CREATE TRIGGER %I BEFORE INSERT OR UPDATE OF tenant_id, %I ON %s
+    -- Sem a cláusula "UPDATE OF tenant_id, <coluna>": ela grava no pg_depend uma dependência
+    -- gatilho→coluna que faz todo rodapé de rollback com DROP COLUMN morrer em 2BP01. Sem o OF,
+    -- o gatilho dispara em qualquer UPDATE e a função já compara OLD e NEW, travando só quando o
+    -- ponteiro muda de fato — o comportamento é o mesmo.
+    EXECUTE format('CREATE TRIGGER %I BEFORE INSERT OR UPDATE ON %s
       FOR EACH ROW EXECUTE FUNCTION attachment_guard_new_reference(%L)',
-      'attachment_guard_' || rule.source_column, rule.source_column, rule.source_table, rule.source_column);
+      'attachment_guard_' || rule.source_column, rule.source_table, rule.source_column);
   END LOOP;
 END
 $$;
