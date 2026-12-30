@@ -1,3 +1,5 @@
+import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/database_provider.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -287,6 +289,8 @@ void main() {
   testWidgets('MB-4h: comprovante abre revisão e mantém o mesmo arquivo e fila', (
     tester,
   ) async {
+    final db = AppDatabase.openInMemory();
+    addTearDown(db.close);
     final blobs = InMemoryEvidenceBlobStore();
     final fotoRef = await blobs.save(
       base64Decode(
@@ -366,6 +370,7 @@ void main() {
     Widget app({required bool podeRevisar}) => ProviderScope(
       key: ValueKey(podeRevisar),
       overrides: [
+        appDatabaseProvider.overrideWithValue(db),
         expenseRepositoryProvider.overrideWithValue(repo),
         evidenceBlobStoreProvider.overrideWithValue(blobs),
         bootstrapSessionProvider.overrideWith(
@@ -405,6 +410,19 @@ void main() {
       await tester.enterText(field, value);
     }
     await tester.pump();
+    Navigator.of(tester.element(tela)).pop();
+    await tester.pumpAndSettle();
+    expect(
+      repo.receiptsForItem('report-r1', 'item-i1').single.userReviewedFields,
+      isNull,
+    );
+    expect(await sync.load(), filaAntes);
+    await tester.tap(find.text('Revisar comprovante'));
+    await tester.pumpAndSettle();
+    expect(find.text('84,90'), findsOneWidget);
+    expect(find.text('29/12/2026'), findsOneWidget);
+    expect(find.text('Posto Central'), findsOneWidget);
+    await tester.ensureVisible(find.text('Concluir'));
     await tester.tap(find.text('Concluir'));
     await tester.pumpAndSettle();
 

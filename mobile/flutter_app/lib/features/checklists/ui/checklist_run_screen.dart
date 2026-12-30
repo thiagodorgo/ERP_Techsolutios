@@ -1,8 +1,4 @@
-import '../../../shared/theme/ps_cores.dart';
-import '../../../shared/theme/ps_letra.dart';
-import '../../../shared/theme/ps_medidas.dart';
-
-import 'dart:typed_data';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +6,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/evidence/evidence_picker.dart';
 import '../../../core/network/api_error.dart';
+import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
+import '../../../shared/theme/ps_medidas.dart';
 import '../../../shared/ui/campo_kit.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
@@ -214,12 +213,16 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     MobileChecklistAnswer answer,
     int version,
   ) {
+    _showAnswer(answer, version);
+    repo.saveAnswer(runId: runId, answer: answer);
+  }
+
+  void _showAnswer(MobileChecklistAnswer answer, int version) {
     if (mounted && version == _loadVersion) {
       setState(() {
         _answers = Map.from(_answers)..[answer.fieldId] = answer;
       });
     }
-    repo.saveAnswer(runId: runId, answer: answer);
   }
 
   bool _canComplete(MobileChecklistSchema schema) =>
@@ -283,21 +286,6 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
       bytes: result.bytes,
     );
   }
-
-  Future<MobileChecklistAttachmentMetadata> _attachSignature(
-    ChecklistRepository repo,
-    String runId,
-    String fieldId,
-    Uint8List bytes,
-  ) => repo.addAttachment(
-    runId: runId,
-    fieldId: fieldId,
-    fileName: 'assinatura.png',
-    mimeType: 'image/png',
-    sizeBytes: bytes.length,
-    captureSource: 'signature_pad',
-    bytes: bytes,
-  );
 
   TextEditingController _ctrl(String fieldId) =>
       _controllers.putIfAbsent(fieldId, () => TextEditingController());
@@ -443,8 +431,8 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
           onAnswer: (answer) => _onAnswer(repo, runId, answer, version),
           pickAndAttach: (fieldId, source) =>
               _doPickAndAttach(repo, runId, fieldId, source),
-          attachSignature: (fieldId, bytes) =>
-              _attachSignature(repo, runId, fieldId, bytes),
+          signatureRepository: repo,
+          onSignatureConfirmed: (answer) => _showAnswer(answer, version),
         );
 
         final faltando = [
@@ -851,7 +839,8 @@ class _FieldCard extends StatelessWidget {
     required this.listarAvarias,
     required this.onAnswer,
     required this.pickAndAttach,
-    required this.attachSignature,
+    required this.signatureRepository,
+    required this.onSignatureConfirmed,
     this.answer,
     this.vehicleType,
   });
@@ -870,11 +859,8 @@ class _FieldCard extends StatelessWidget {
     EvidenceCaptureSource source,
   )
   pickAndAttach;
-  final Future<MobileChecklistAttachmentMetadata> Function(
-    String fieldId,
-    Uint8List bytes,
-  )
-  attachSignature;
+  final ChecklistRepository signatureRepository;
+  final ValueChanged<MobileChecklistAnswer> onSignatureConfirmed;
 
   @override
   Widget build(BuildContext context) {
@@ -1037,7 +1023,9 @@ class _FieldCard extends StatelessWidget {
         field: field,
         answer: answer,
         onAnswer: onAnswer,
-        attachSignature: attachSignature,
+        repository: signatureRepository,
+        runId: runId,
+        onConfirmed: onSignatureConfirmed,
         deliveryMode: kind == MobileChecklistRunKind.delivery,
       ),
       _ => Container(
@@ -1481,11 +1469,13 @@ class _BeforeAfterFieldState extends State<_BeforeAfterField> {
 // signature — assinatura persistida (traços salvos no answer.textValue)
 // ---------------------------------------------------------------------------
 
-class _SignatureField extends StatelessWidget {
+class _SignatureField extends ConsumerStatefulWidget {
   const _SignatureField({
     required this.field,
     required this.onAnswer,
-    required this.attachSignature,
+    required this.repository,
+    required this.runId,
+    required this.onConfirmed,
     this.answer,
     this.deliveryMode = false,
   });
@@ -1493,25 +1483,35 @@ class _SignatureField extends StatelessWidget {
   final MobileChecklistField field;
   final MobileChecklistAnswer? answer;
   final void Function(MobileChecklistAnswer) onAnswer;
-  final Future<MobileChecklistAttachmentMetadata> Function(
-    String fieldId,
-    Uint8List bytes,
-  )
-  attachSignature;
+  final ChecklistRepository repository;
+  final String runId;
+  final ValueChanged<MobileChecklistAnswer> onConfirmed;
   final bool deliveryMode;
 
+  @override
+  ConsumerState<_SignatureField> createState() => _SignatureFieldState();
+}
+
+class _SignatureFieldState extends ConsumerState<_SignatureField> {
+  bool _opening = false;
+
   String get _title =>
-      deliveryMode ? 'Assinatura de quem recebeu' : field.label;
+      widget.deliveryMode ? 'Assinatura de quem recebeu' : widget.field.label;
 
   String get _role =>
-      field.metadata?['signatureRole'] ??
-      (deliveryMode ? 'responsible' : 'inspector');
+      widget.field.metadata?['signatureRole'] ??
+      (widget.deliveryMode ? 'responsible' : 'inspector');
 
   MobileChecklistSignatureAnswer? get _signature =>
-      MobileChecklistSignatureAnswer.tryDecode(answer?.textValue);
+      MobileChecklistSignatureAnswer.tryDecode(widget.answer?.textValue);
 
-  Future<String?> _askName(BuildContext context) async {
-    var name = _signature?.name ?? '';
+  Future<String?> _askName(
+    BuildContext context, {
+    required String initialName,
+    Future<void> Function(String)? onChanged,
+  }) async {
+    var name = initialName;
+    Future<void>? pending;
     return showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -1520,7 +1520,18 @@ class _SignatureField extends StatelessWidget {
           key: const Key('signature-name'),
           initialValue: name,
           autofocus: true,
-          onChanged: (value) => name = value,
+          onChanged: (value) {
+            name = value;
+            final save = onChanged;
+            if (save != null) {
+              final write = pending = save(value);
+              unawaited(
+                write.catchError((Object _) {
+                  if (dialogContext.mounted) _draftError(dialogContext);
+                }),
+              );
+            }
+          },
           decoration: const InputDecoration(
             labelText: 'Nome completo',
             border: OutlineInputBorder(),
@@ -1533,10 +1544,17 @@ class _SignatureField extends StatelessWidget {
           ),
           FilledButton(
             key: const Key('signature-name-confirm'),
-            onPressed: () {
+            onPressed: () async {
               final normalizedName = name.trim();
-              if (normalizedName.isNotEmpty) {
-                Navigator.of(dialogContext).pop(normalizedName);
+              if (normalizedName.isEmpty) return;
+              try {
+                await pending;
+                if (dialogContext.mounted &&
+                    ModalRoute.of(dialogContext)?.isCurrent == true) {
+                  Navigator.of(dialogContext).pop(name);
+                }
+              } catch (_) {
+                if (dialogContext.mounted) _draftError(dialogContext);
               }
             },
             child: const Text('Continuar'),
@@ -1546,46 +1564,82 @@ class _SignatureField extends StatelessWidget {
     );
   }
 
-  Future<void> _capture(BuildContext context) async {
-    final name = await _askName(context);
-    if (name == null || !context.mounted) return;
-    final encoded = await Navigator.of(context).push<String>(
-      MaterialPageRoute(
-        fullscreenDialog: true,
-        builder: (captureContext) => AssinaturaPaisagemTela(
-          titulo: _title,
-          onConfirmar: (strokes) => Navigator.of(captureContext).pop(strokes),
-        ),
-      ),
-    );
-    if (encoded == null) return;
-    final bytes = await SignatureImage.renderPng(encoded);
-    if (bytes.isEmpty) return;
-    final attachment = await attachSignature(field.id, bytes);
-    onAnswer(
-      MobileChecklistAnswer(
-        fieldId: field.id,
-        textValue: MobileChecklistSignatureAnswer(
-          status: 'signed',
-          role: _role,
-          name: name,
-          attachmentId: attachment.localId,
-        ).encode(),
-        answeredAt: DateTime.now(),
-      ),
+  void _draftError(BuildContext context) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Não foi possível guardar o rascunho.')),
     );
   }
 
+  Future<void> _capture(BuildContext context) async {
+    if (_opening) return;
+    _opening = true;
+    final repository = widget.repository;
+    final runId = widget.runId;
+    final fieldId = widget.field.id;
+    final onConfirmed = widget.onConfirmed;
+    final role = _role;
+    final title = _title;
+    final draft = repository.signatureDraft(runId, fieldId);
+    bool isCurrent() =>
+        mounted &&
+        widget.runId == runId &&
+        widget.field.id == fieldId &&
+        identical(repository, ref.read(checklistRepositoryProvider));
+    try {
+      final values = await draft?.load() ?? const <String, String>{};
+      if (!context.mounted || !isCurrent()) return;
+      final originalStrokes = values['strokes'] ?? '';
+      final name = await _askName(
+        context,
+        initialName: values['name'] ?? _signature?.name ?? '',
+        onChanged: draft == null
+            ? null
+            : (name) => draft.save({'name': name, 'strokes': originalStrokes}),
+      );
+      if (name == null || !context.mounted || !isCurrent()) return;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (captureContext) => AssinaturaPaisagemTela(
+            titulo: title,
+            tracosIniciais: originalStrokes,
+            onTracoTerminado: draft == null
+                ? null
+                : (strokes) => draft.save({'name': name, 'strokes': strokes}),
+            onLimpar: draft?.clear,
+            onConfirmar: (strokes) async {
+              final bytes = await SignatureImage.renderPng(strokes);
+              if (!isCurrent()) throw StateError('A vistoria mudou.');
+              final answer = await repository.confirmSignature(
+                runId: runId,
+                fieldId: fieldId,
+                role: role,
+                name: name.trim(),
+                bytes: bytes,
+              );
+              if (isCurrent()) onConfirmed(answer);
+              if (captureContext.mounted) Navigator.of(captureContext).pop();
+            },
+          ),
+        ),
+      );
+    } catch (_) {
+      if (context.mounted) _draftError(context);
+    } finally {
+      _opening = false;
+    }
+  }
+
   Future<void> _refuse(BuildContext context) async {
-    final name = await _askName(context);
-    if (name == null) return;
-    onAnswer(
+    final name = await _askName(context, initialName: _signature?.name ?? '');
+    if (name == null || !mounted) return;
+    widget.onAnswer(
       MobileChecklistAnswer(
-        fieldId: field.id,
+        fieldId: widget.field.id,
         textValue: MobileChecklistSignatureAnswer(
           status: 'refused',
           role: _role,
-          name: name,
+          name: name.trim(),
         ).encode(),
         answeredAt: DateTime.now(),
       ),
@@ -1600,7 +1654,7 @@ class _SignatureField extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (deliveryMode) ...[
+        if (widget.deliveryMode) ...[
           Text(
             'Assinatura de quem recebeu',
             style: Theme.of(

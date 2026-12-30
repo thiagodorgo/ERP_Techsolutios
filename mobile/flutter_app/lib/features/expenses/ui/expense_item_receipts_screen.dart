@@ -5,6 +5,8 @@ import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/bootstrap/bootstrap_session.dart';
 import '../../../core/evidence/evidence_blob_store.dart';
 import '../../../core/evidence/evidence_picker.dart';
+import '../../../core/local_db/database_provider.dart';
+import '../../../core/local_db/local_form_draft.dart';
 import '../../../core/network/api_error.dart';
 import '../../../core/permissions/permission_resolver.dart';
 import '../../campo/ui/revisar_leitura_recibo_tela.dart';
@@ -121,6 +123,17 @@ class _ExpenseItemReceiptsScreenState
           !_reviewStillAllowed(repository, reportId, itemId, receipt.localId)) {
         return;
       }
+      final session = ref.read(bootstrapSessionProvider).requireValue;
+      final rascunho = LocalFormDraft(
+        ref.read(appDatabaseProvider),
+        session,
+        form: 'expense_receipt_review',
+        recordId: reportId,
+        fieldId: receipt.localId,
+      );
+      final edicao = await rascunho.load();
+      if (!_reviewStillAllowed(repository, reportId, itemId, receipt.localId))
+        return;
       final fields = receipt.ocrExtractedFields ?? const <String, Object?>{};
       final reviewed = receipt.userReviewedFields ?? const <String, Object?>{};
       CampoLido? field(String key) {
@@ -150,6 +163,22 @@ class _ExpenseItemReceiptsScreenState
             data: date,
             estabelecimento: vendor,
             foto: photo,
+            rascunho: edicao,
+            onEditar: (value, date, vendor) async {
+              if (!_reviewStillAllowed(
+                repository,
+                reportId,
+                itemId,
+                receipt.localId,
+              )) {
+                throw StateError('A despesa mudou.');
+              }
+              await rascunho.save({
+                'amount': value,
+                'date': date,
+                'vendor_name': vendor,
+              });
+            },
             onConcluir: (value, date, vendor) async {
               if (!_reviewStillAllowed(
                 repository,
@@ -169,12 +198,19 @@ class _ExpenseItemReceiptsScreenState
                   'vendor_name': vendor,
                 },
               );
+              await rascunho.clear();
               if (reviewContext.mounted) Navigator.of(reviewContext).pop();
             },
           ),
         ),
       );
       if (mounted) setState(() {});
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Não foi possível abrir a revisão.')),
+        );
+      }
     } finally {
       _openingReview = false;
     }

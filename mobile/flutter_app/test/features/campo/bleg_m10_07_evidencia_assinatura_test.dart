@@ -8,6 +8,38 @@ import 'campo_test_support.dart';
 /// B-LEG-M10-07 — Registro de evidência e assinatura deitada (maquete
 /// 37d335d8 aprovada em 18/12).
 void main() {
+  testWidgets(
+    'erro na confirmação mantém o desenho aberto para tentar de novo',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AssinaturaPaisagemTela(
+            tracosIniciais: '10,10 30,25',
+            onConfirmar: (_) async => throw StateError('Falha ao gravar'),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Confirmar assinatura'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Não foi possível confirmar a assinatura.'),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel('Quadro com a assinatura do cliente'),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Confirmar assinatura'),
+            )
+            .onPressed,
+        isNotNull,
+      );
+    },
+  );
+
   const rascunho = ArquivoEvidencia(
     id: 'foto-1',
     titulo: 'Foto da etiqueta',

@@ -13,7 +13,9 @@ import '../../../core/bootstrap/bootstrap_session_match.dart';
 import '../../../core/config/app_config.dart';
 import '../../../core/evidence/evidence_blob_store.dart';
 import '../../../core/local_db/drift_work_order_local_store.dart';
+import '../../../core/local_db/app_database.dart';
 import '../../../core/local_db/database_provider.dart';
+import '../../../core/local_db/local_form_draft.dart';
 import '../../../core/network/api_contracts.dart';
 import '../../../core/permissions/permission_resolver.dart';
 import '../../../core/network/api_error.dart';
@@ -1287,6 +1289,21 @@ class WorkOrderRepository extends ChangeNotifier {
     return evidence;
   }
 
+  LocalFormDraft? evidenceDescriptionDraft(
+    String workOrderId,
+    String evidenceId,
+  ) {
+    final db = _creationDatabase;
+    if (db is! AppDatabase) return null;
+    return LocalFormDraft(
+      db,
+      _session,
+      form: 'work_order_evidence',
+      recordId: workOrderId,
+      fieldId: evidenceId,
+    );
+  }
+
   Future<void> submitEvidenceDraft({
     required String workOrderLocalId,
     required String evidenceId,
@@ -1300,6 +1317,7 @@ class WorkOrderRepository extends ChangeNotifier {
     );
     if (evidence.syncStatus != SyncStatus.local) return;
 
+    final draft = evidenceDescriptionDraft(workOrderLocalId, evidenceId);
     final described = evidence.copyWith(caption: description);
     final pending = described.copyWith(
       syncStatus: SyncStatus.pending,
@@ -1311,7 +1329,10 @@ class WorkOrderRepository extends ChangeNotifier {
     if (database != null &&
         queue is TransactionalSyncQueue &&
         queue.canCommitWith(database)) {
-      await _commitWithAction(action, () => _localStore.saveEvidence(pending));
+      await _commitWithAction(action, () async {
+        await _localStore.saveEvidence(pending);
+        await draft?.clear();
+      });
     } else {
       // Stores sem banco compartilhado preservam o rascunho até a fila
       // aceitar. A retomada reutiliza a descrição que já entrou na fila.
@@ -1326,6 +1347,7 @@ class WorkOrderRepository extends ChangeNotifier {
           syncStatus: queued?.status ?? SyncStatus.pending,
         ),
       );
+      await draft?.clear();
     }
     notifyListeners();
   });

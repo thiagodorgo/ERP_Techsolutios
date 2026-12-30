@@ -56,11 +56,21 @@ class RevisarLeituraReciboTela extends StatefulWidget {
     this.foto,
     this.onTirarOutraFoto,
     this.onConcluir,
+    this.onEditar,
+    this.rascunho = const {},
     this.onVerFila,
     this.onVoltar,
     this.onTentarDeNovo,
     super.key,
   });
+
+  final Map<String, String> rascunho;
+  final Future<void> Function(
+    String valor,
+    String data,
+    String estabelecimento,
+  )?
+  onEditar;
 
   final LeituraRecibo leitura;
   final String codigoOs;
@@ -104,12 +114,18 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
   @override
   void initState() {
     super.initState();
-    _valor = TextEditingController(text: _naoLeu ? '' : widget.valor?.valor);
-    _data = TextEditingController(text: _naoLeu ? '' : widget.data?.valor);
+    _valor = TextEditingController(
+      text: widget.rascunho['amount'] ?? (_naoLeu ? '' : widget.valor?.valor),
+    );
+    _data = TextEditingController(
+      text: widget.rascunho['date'] ?? (_naoLeu ? '' : widget.data?.valor),
+    );
     _estab = TextEditingController(
-      text: _naoLeu || widget.leitura == LeituraRecibo.semEstabelecimento
-          ? ''
-          : widget.estabelecimento?.valor,
+      text:
+          widget.rascunho['vendor_name'] ??
+          (_naoLeu || widget.leitura == LeituraRecibo.semEstabelecimento
+              ? ''
+              : widget.estabelecimento?.valor),
     );
     for (final c in [_valor, _data, _estab]) {
       c.addListener(() => setState(() {}));
@@ -129,11 +145,35 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
       _data.text.trim().isNotEmpty &&
       _estab.text.trim().isNotEmpty;
 
+  Future<void>? _gravacaoRascunho;
+
+  void _editar(String _) {
+    final editar = widget.onEditar;
+    if (editar == null) return;
+    final gravacao = _gravacaoRascunho = editar(
+      _valor.text,
+      _data.text,
+      _estab.text,
+    );
+    unawaited(
+      gravacao.catchError((Object _) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Não foi possível guardar o rascunho.'),
+            ),
+          );
+        }
+      }),
+    );
+  }
+
   Future<void> _concluir() async {
     final concluir = widget.onConcluir;
     if (concluir == null || _salvando || !_completo) return;
     setState(() => _salvando = true);
     try {
+      await _gravacaoRascunho;
       await concluir(_valor.text.trim(), _data.text.trim(), _estab.text.trim());
     } catch (_) {
       if (mounted) {
@@ -164,6 +204,8 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
       child: TextField(
         key: Key('recibo-$id'),
         controller: controller,
+        enabled: !_salvando,
+        onChanged: _editar,
         keyboardType: teclado,
         decoration: InputDecoration(
           labelText: rotulo,

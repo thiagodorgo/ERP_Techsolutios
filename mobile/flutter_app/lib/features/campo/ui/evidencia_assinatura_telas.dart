@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../shared/theme/ps_cores.dart';
@@ -41,6 +43,8 @@ class RegistroEvidenciaTela extends StatelessWidget {
     this.minutosDesdeAtualizacao,
     this.onAnexar,
     this.onSalvarDescricao,
+    this.onCarregarDescricao,
+    this.onEditarDescricao,
     this.onReenviar,
     this.onVoltar,
     this.onTentarDeNovo,
@@ -53,6 +57,8 @@ class RegistroEvidenciaTela extends StatelessWidget {
   final int? minutosDesdeAtualizacao;
   final VoidCallback? onAnexar;
   final Future<void> Function(String id, String descricao)? onSalvarDescricao;
+  final Future<String?> Function(String id)? onCarregarDescricao;
+  final Future<void> Function(String id, String descricao)? onEditarDescricao;
   final ValueChanged<ArquivoEvidencia>? onReenviar;
   final VoidCallback? onVoltar;
   final VoidCallback? onTentarDeNovo;
@@ -69,6 +75,8 @@ class RegistroEvidenciaTela extends StatelessWidget {
   Widget _arquivo(BuildContext context, ArquivoEvidencia arquivo) {
     final (rotulo, tom) = _selo(arquivo.envio);
     final salvar = onSalvarDescricao;
+    final carregar = onCarregarDescricao;
+    final editar = onEditarDescricao;
     final selo = CampoChip(rotulo, tom: tom);
     final fonteGrande =
         MediaQuery.textScalerOf(context).scale(PsLetra.legenda) >
@@ -83,6 +91,12 @@ class RegistroEvidenciaTela extends StatelessWidget {
                 builder: (context) => _DescricaoEvidencia(
                   arquivo: arquivo,
                   onSalvar: (descricao) => salvar(arquivo.id, descricao),
+                  onCarregar: carregar == null
+                      ? null
+                      : () => carregar(arquivo.id),
+                  onEditar: editar == null
+                      ? null
+                      : (texto) => editar(arquivo.id, texto),
                 ),
               )
             : null,
@@ -173,10 +187,17 @@ class RegistroEvidenciaTela extends StatelessWidget {
 }
 
 class _DescricaoEvidencia extends StatefulWidget {
-  const _DescricaoEvidencia({required this.arquivo, required this.onSalvar});
+  const _DescricaoEvidencia({
+    required this.arquivo,
+    required this.onSalvar,
+    this.onCarregar,
+    this.onEditar,
+  });
 
   final ArquivoEvidencia arquivo;
   final Future<void> Function(String descricao) onSalvar;
+  final Future<String?> Function()? onCarregar;
+  final Future<void> Function(String descricao)? onEditar;
 
   @override
   State<_DescricaoEvidencia> createState() => _DescricaoEvidenciaState();
@@ -187,6 +208,38 @@ class _DescricaoEvidenciaState extends State<_DescricaoEvidencia> {
   late final _descricao = TextEditingController(text: widget.arquivo.descricao);
   bool _salvando = false;
   bool _erro = false;
+  bool _erroLeitura = false;
+  late bool _carregando = widget.onCarregar != null;
+  Future<void>? _gravacaoRascunho;
+
+  @override
+  void initState() {
+    super.initState();
+    final carregar = widget.onCarregar;
+    if (carregar != null) unawaited(_carregar(carregar));
+  }
+
+  Future<void> _carregar(Future<String?> Function() carregar) async {
+    try {
+      final descricao = await carregar();
+      if (mounted && descricao != null) _descricao.text = descricao;
+    } catch (_) {
+      _erroLeitura = true;
+    } finally {
+      if (mounted) setState(() => _carregando = false);
+    }
+  }
+
+  void _editar(String texto) {
+    final editar = widget.onEditar;
+    if (editar == null) return;
+    final gravacao = _gravacaoRascunho = editar(texto);
+    unawaited(
+      gravacao.catchError((Object _) {
+        if (mounted) setState(() => _erro = true);
+      }),
+    );
+  }
 
   @override
   void dispose() {
@@ -201,6 +254,7 @@ class _DescricaoEvidenciaState extends State<_DescricaoEvidencia> {
       _erro = false;
     });
     try {
+      await _gravacaoRascunho;
       await widget.onSalvar(_descricao.text.trim());
       if (mounted) Navigator.of(context).pop();
     } catch (_) {
@@ -214,29 +268,38 @@ class _DescricaoEvidenciaState extends State<_DescricaoEvidencia> {
   Widget build(BuildContext context) => AlertDialog(
     title: const Text('Descrever evidência'),
     scrollable: true,
-    content: Form(
-      key: _form,
-      child: TextFormField(
-        controller: _descricao,
-        enabled: !_salvando,
-        minLines: 2,
-        maxLines: 5,
-        decoration: InputDecoration(
-          labelText: 'Descrição obrigatória',
-          errorText: _erro ? 'Não foi possível salvar. Tente novamente.' : null,
-        ),
-        validator: (valor) => (valor ?? '').trim().isEmpty
-            ? 'Informe a descrição da evidência.'
-            : null,
-      ),
-    ),
+    content: _carregando
+        ? const Text('Carregando a descrição…')
+        : _erroLeitura
+        ? const Text(
+            'Não foi possível abrir o rascunho. Volte e tente novamente.',
+          )
+        : Form(
+            key: _form,
+            child: TextFormField(
+              controller: _descricao,
+              enabled: !_salvando,
+              onChanged: _editar,
+              minLines: 2,
+              maxLines: 5,
+              decoration: InputDecoration(
+                labelText: 'Descrição obrigatória',
+                errorText: _erro
+                    ? 'Não foi possível salvar. Tente novamente.'
+                    : null,
+              ),
+              validator: (valor) => (valor ?? '').trim().isEmpty
+                  ? 'Informe a descrição da evidência.'
+                  : null,
+            ),
+          ),
     actions: [
       TextButton(
         onPressed: _salvando ? null : () => Navigator.of(context).pop(),
         child: const Text('Voltar'),
       ),
       FilledButton(
-        onPressed: _salvando ? null : _salvar,
+        onPressed: _salvando || _carregando || _erroLeitura ? null : _salvar,
         child: const Text('Salvar'),
       ),
     ],
@@ -256,6 +319,9 @@ class AssinaturaPaisagemTela extends StatefulWidget {
     this.clienteAusente = false,
     this.onClienteAusente,
     this.onConfirmar,
+    this.tracosIniciais,
+    this.onTracoTerminado,
+    this.onLimpar,
     this.onRegistrarAusencia,
     this.onFechar,
     super.key,
@@ -270,7 +336,10 @@ class AssinaturaPaisagemTela extends StatefulWidget {
   final ValueChanged<bool>? onClienteAusente;
 
   /// Traços no formato do `SignatureStrokes` do checklist.
-  final ValueChanged<String>? onConfirmar;
+  final FutureOr<void> Function(String)? onConfirmar;
+  final String? tracosIniciais;
+  final Future<void> Function(String)? onTracoTerminado;
+  final Future<void> Function()? onLimpar;
   final ValueChanged<String>? onRegistrarAusencia;
   final VoidCallback? onFechar;
 
@@ -279,7 +348,9 @@ class AssinaturaPaisagemTela extends StatefulWidget {
 }
 
 class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
-  final SignaturePadController _traco = SignaturePadController();
+  late final _traco = SignaturePadController(initial: widget.tracosIniciais);
+  bool _salvando = false;
+  Future<void>? _gravacaoRascunho;
   final TextEditingController _motivo = TextEditingController();
   late bool _ausente = widget.clienteAusente;
 
@@ -295,6 +366,54 @@ class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
     _traco.dispose();
     _motivo.dispose();
     super.dispose();
+  }
+
+  void _gravarRascunho(Future<void> Function() gravar) {
+    final gravacao = _gravacaoRascunho = gravar();
+    unawaited(
+      gravacao.catchError((Object _) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Não foi possível guardar o rascunho.'),
+            ),
+          );
+        }
+      }),
+    );
+  }
+
+  void _terminarTraco() {
+    if (_salvando) return;
+    final gravar = widget.onTracoTerminado;
+    if (gravar != null) _gravarRascunho(() => gravar(_traco.encode()));
+  }
+
+  void _limpar() {
+    _traco.clear();
+    final limpar = widget.onLimpar;
+    if (limpar != null) _gravarRascunho(limpar);
+  }
+
+  Future<void> _confirmar() async {
+    final confirmar = widget.onConfirmar;
+    if (_salvando || confirmar == null) return;
+    setState(() => _salvando = true);
+    try {
+      final gravacao = _gravacaoRascunho;
+      if (gravacao != null) await gravacao;
+      await confirmar(_traco.encode());
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Não foi possível confirmar a assinatura.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _salvando = false);
+    }
   }
 
   void _alternar() {
@@ -356,7 +475,12 @@ class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
         child: Stack(
           children: [
             Positioned.fill(
-              child: SignaturePad(controller: _traco, height: double.infinity),
+              child: SignaturePad(
+                controller: _traco,
+                height: double.infinity,
+                readOnly: _salvando,
+                onStrokeEnd: _terminarTraco,
+              ),
             ),
             if (_traco.isEmpty)
               IgnorePointer(
@@ -417,9 +541,10 @@ class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
                       minWidth: 48,
                       minHeight: 48,
                     ),
-                    onPressed:
-                        widget.onFechar ??
-                        () => Navigator.of(context).maybePop(),
+                    onPressed: _salvando
+                        ? null
+                        : (widget.onFechar ??
+                              () => Navigator.of(context).maybePop()),
                     icon: const Icon(Icons.close),
                   ),
                 ],
@@ -457,9 +582,13 @@ class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
                       icone: Icons.delete_outline,
                       secundario: true,
                       expandir: false,
-                      onPressed: _ausente
+                      onPressed: _salvando
+                          ? null
+                          : _ausente
                           ? (_motivo.text.isEmpty ? null : _motivo.clear)
-                          : (_traco.isEmpty ? null : _traco.clear),
+                          : (_traco.isEmpty && widget.onLimpar == null
+                                ? null
+                                : _limpar),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -469,15 +598,13 @@ class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
                             ? 'Registrar ausência'
                             : 'Confirmar assinatura',
                         icone: Icons.check,
-                        onPressed: !podeConfirmar
+                        onPressed: _salvando || !podeConfirmar
                             ? null
                             : (_ausente
                                   ? () => widget.onRegistrarAusencia?.call(
                                       _motivo.text.trim(),
                                     )
-                                  : () => widget.onConfirmar?.call(
-                                      _traco.encode(),
-                                    )),
+                                  : _confirmar),
                       ),
                     ),
                   ],
@@ -488,8 +615,11 @@ class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
         ),
       ),
     );
-    return MediaQuery.orientationOf(context) == Orientation.portrait
-        ? RotatedBox(quarterTurns: 1, child: tela)
-        : tela;
+    return PopScope(
+      canPop: !_salvando,
+      child: MediaQuery.orientationOf(context) == Orientation.portrait
+          ? RotatedBox(quarterTurns: 1, child: tela)
+          : tela,
+    );
   }
 }

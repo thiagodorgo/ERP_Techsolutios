@@ -8,9 +8,11 @@ import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/bootstrap/bootstrap_session.dart';
 import '../../../core/bootstrap/bootstrap_session_match.dart';
 import '../../../core/evidence/evidence_blob_store.dart';
+import '../../../core/local_db/app_database.dart';
 import '../../../core/local_db/database_provider.dart';
 import '../../../core/local_db/drift_checklist_local_store.dart';
 import '../../../core/local_db/drift_yard_entry_photo_store.dart';
+import '../../../core/local_db/local_form_draft.dart';
 import '../../../core/location/location_gate.dart';
 import '../../../core/network/api_contracts.dart';
 import '../../../core/network/api_error.dart';
@@ -1632,8 +1634,19 @@ class ChecklistRepository extends ChangeNotifier {
     await _localStore.saveRun(updated);
 
     final serverRunId = run.serverId?.trim();
-    final action = _actionFactory.create(
+    await _syncQueue.enqueue(_answerAction(runId, serverRunId, answer));
+    notifyListeners();
+  }
+
+  SyncAction _answerAction(
+    String runId,
+    String? serverRunId,
+    MobileChecklistAnswer answer, {
+    String? userId,
+  }) {
+    return _actionFactory.create(
       tenantId: _session.activeTenant.tenantId,
+      userId: userId,
       type: ChecklistSyncActionTypes.answerUpsert,
       payload: {
         'local_run_id': runId,
@@ -1655,8 +1668,6 @@ class ChecklistRepository extends ChangeNotifier {
           'observation_text': answer.observationText,
       },
     );
-    await _syncQueue.enqueue(action);
-    notifyListeners();
   }
 
   Future<void> completeRun({
@@ -1961,6 +1972,33 @@ class ChecklistRepository extends ChangeNotifier {
     String? captureSource,
     Uint8List? bytes,
   }) async {
+    final attachment = await _prepareAttachment(
+      runId: runId,
+      fieldId: fieldId,
+      fileName: fileName,
+      mimeType: mimeType,
+      sizeBytes: sizeBytes,
+      checksum: checksum,
+      captureSource: captureSource,
+      bytes: bytes,
+    );
+    await _localStore.saveAttachment(attachment);
+    final serverRunId = await _serverRunIdFor(runId);
+    await _syncQueue.enqueue(_attachmentAction(attachment, serverRunId));
+    notifyListeners();
+    return attachment;
+  }
+
+  Future<MobileChecklistAttachmentMetadata> _prepareAttachment({
+    required String runId,
+    required String fieldId,
+    required String fileName,
+    required String mimeType,
+    int sizeBytes = 0,
+    String? checksum,
+    String? captureSource,
+    Uint8List? bytes,
+  }) async {
     final normalizedChecksum = checksum?.trim();
     final normalizedCaptureSource = captureSource?.trim();
 
@@ -1973,7 +2011,7 @@ class ChecklistRepository extends ChangeNotifier {
       effectiveSize = bytes.length;
     }
 
-    final att = MobileChecklistAttachmentMetadata(
+    return MobileChecklistAttachmentMetadata(
       localId: 'clatt-local-${_uuid.v4()}',
       runId: runId,
       fieldId: fieldId,
@@ -1991,31 +2029,132 @@ class ChecklistRepository extends ChangeNotifier {
       localBlobRef: localBlobRef,
       uploadStatus: SyncStatus.pending,
     );
-    await _localStore.saveAttachment(att);
+  }
 
-    final serverRunId = await _serverRunIdFor(runId);
-    final action = _actionFactory.create(
-      tenantId: _session.activeTenant.tenantId,
-      type: ChecklistSyncActionTypes.attachmentAttach,
-      payload: {
-        'local_att_id': att.localId,
-        'local_run_id': runId,
-        if (serverRunId != null && serverRunId.isNotEmpty)
-          'server_run_id': serverRunId,
-        'field_id': fieldId,
-        'file_name': fileName,
-        'mime_type': mimeType,
-        'size_bytes': effectiveSize,
-        if (normalizedChecksum != null && normalizedChecksum.isNotEmpty)
-          'checksum': normalizedChecksum,
-        if (normalizedCaptureSource != null &&
-            normalizedCaptureSource.isNotEmpty)
-          'capture_source': normalizedCaptureSource,
-      },
+  SyncAction _attachmentAction(
+    MobileChecklistAttachmentMetadata attachment,
+    String? serverRunId, {
+    String? userId,
+  }) => _actionFactory.create(
+    tenantId: _session.activeTenant.tenantId,
+    userId: userId,
+    type: ChecklistSyncActionTypes.attachmentAttach,
+    payload: {
+      'local_att_id': attachment.localId,
+      'local_run_id': attachment.runId,
+      if (serverRunId != null && serverRunId.isNotEmpty)
+        'server_run_id': serverRunId,
+      'field_id': attachment.fieldId,
+      'file_name': attachment.fileName,
+      'mime_type': attachment.mimeType,
+      'size_bytes': attachment.sizeBytes,
+      if (attachment.checksum case final checksum?) 'checksum': checksum,
+      if (attachment.captureSource case final source?) 'capture_source': source,
+    },
+  );
+
+  LocalFormDraft? signatureDraft(String runId, String fieldId) {
+    final database = _completionDatabase;
+    if (database is! AppDatabase) return null;
+    return LocalFormDraft(
+      database,
+      _session,
+      form: 'checklist_signature',
+      recordId: runId,
+      fieldId: fieldId,
     );
-    await _syncQueue.enqueue(action);
+  }
+
+  Future<MobileChecklistAnswer> confirmSignature({
+    required String runId,
+    required String fieldId,
+    required String role,
+    required String name,
+    required Uint8List bytes,
+  }) async {
+    final run = await _localStore.loadRun(runId);
+    final userId = _session.user.userId;
+    if (run == null ||
+        run.tenantId != _session.activeTenant.tenantId ||
+        run.executedByUserId != userId) {
+      throw StateError('Vistoria indisponível.');
+    }
+    final database = _completionDatabase;
+    final queue = _syncQueue;
+    final draft = signatureDraft(runId, fieldId);
+    if (draft != null &&
+        (queue is! TransactionalSyncQueue || !queue.canCommitWith(database!))) {
+      throw StateError('O banco da vistoria e o da fila precisam ser o mesmo.');
+    }
+
+    if (bytes.isEmpty || _blobStore == null) {
+      throw StateError('Não foi possível guardar a imagem da assinatura.');
+    }
+    final attachment = await _prepareAttachment(
+      runId: runId,
+      fieldId: fieldId,
+      fileName: 'assinatura.png',
+      mimeType: 'image/png',
+      sizeBytes: bytes.length,
+      captureSource: 'signature_pad',
+      bytes: bytes,
+    );
+    final answer = MobileChecklistAnswer(
+      fieldId: fieldId,
+      textValue: MobileChecklistSignatureAnswer(
+        status: 'signed',
+        role: role,
+        name: name,
+        attachmentId: attachment.localId,
+      ).encode(),
+      answeredAt: DateTime.now(),
+    );
+    final serverRunId = run.serverId?.trim();
+    final attachmentAction = _attachmentAction(
+      attachment,
+      serverRunId,
+      userId: userId,
+    );
+    if (draft == null) {
+      await _localStore.saveAttachment(attachment);
+      await queue.enqueue(attachmentAction);
+      await saveAnswer(runId: runId, answer: answer);
+      return answer;
+    }
+
+    try {
+      await (queue as TransactionalSyncQueue).enqueueAllWithin(
+        [
+          attachmentAction,
+          _answerAction(runId, serverRunId, answer, userId: userId),
+        ],
+        () async {
+          final current = await _localStore.loadRun(runId);
+          if (current == null ||
+              current.tenantId != run.tenantId ||
+              current.executedByUserId != userId) {
+            throw StateError('Vistoria indisponível.');
+          }
+          await _localStore.saveAttachment(attachment);
+          await _localStore.saveRun(
+            current.copyWith(answers: {...current.answers, fieldId: answer}),
+          );
+          await draft.clear();
+        },
+      );
+    } catch (_) {
+      final reference = attachment.localBlobRef;
+      if (reference != null) {
+        try {
+          await _blobStore.delete(reference);
+        } catch (_) {
+          // O erro do banco é o que precisa chegar a quem está assinando.
+        }
+      }
+      rethrow;
+    }
     notifyListeners();
-    return att;
+    return answer;
   }
 }
 

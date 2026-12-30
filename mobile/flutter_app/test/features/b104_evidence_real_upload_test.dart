@@ -116,6 +116,9 @@ void main() {
         bytes: bytes,
         draft: true,
       );
+      await initial
+          .evidenceDescriptionDraft(order.localId, draft.localId)!
+          .save({'description': 'Foto em edição'});
       final before = await firstQueue.actionsForTenant(_tenantId);
       initial.dispose();
       await firstDb.close();
@@ -137,6 +140,11 @@ void main() {
       final saved = (await reopened.loadEvidence(order.localId)).single;
       expect(saved.localId, draft.localId);
       expect(saved.syncStatus, SyncStatus.local);
+      final descriptionDraft = reopened.evidenceDescriptionDraft(
+        order.localId,
+        saved.localId,
+      )!;
+      expect(await descriptionDraft.load(), {'description': 'Foto em edição'});
       expect(await openBlobs().load(saved.localBlobRef!), bytes);
       Future<void> confirm(String caption) => reopened.submitEvidenceDraft(
         workOrderLocalId: order.localId,
@@ -147,6 +155,7 @@ void main() {
       expect(await queue.actionsForTenant(_tenantId), isEmpty);
       await confirm('  Foto do painel  ');
       await confirm('Outra descrição');
+      expect(await descriptionDraft.load(), isEmpty);
       final pending = (await queue.pendingForTenant(_tenantId)).single;
       expect(pending.clientActionId, draft.localId);
       expect(pending.type, EvidenceSyncActionTypes.workOrderPhoto);
@@ -174,6 +183,8 @@ void main() {
   testWidgets('a tela da OS reabre o rascunho e conclui a mesma foto', (
     tester,
   ) async {
+    final database = AppDatabase.openInMemory();
+    addTearDown(database.close);
     final queue = InMemorySyncQueueRepository();
     final blobs = InMemoryEvidenceBlobStore();
     final order = _order(serverId: 'os-remota');
@@ -184,6 +195,7 @@ void main() {
       actionFactory: SyncActionFactory(),
       localStore: store,
       evidenceBlobStore: blobs,
+      creationDatabase: database,
     );
     addTearDown(repository.dispose);
     await repository.load();
@@ -216,6 +228,12 @@ void main() {
     await tester.tap(find.text('Rascunho'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), 'Painel fotografado');
+    await tester.tap(find.text('Voltar'));
+    await tester.pumpAndSettle();
+    expect(await queue.pendingForTenant(_tenantId), isEmpty);
+    await tester.tap(find.text('Rascunho'));
+    await tester.pumpAndSettle();
+    expect(find.text('Painel fotografado'), findsOneWidget);
     await tester.tap(find.text('Salvar'));
     await tester.pumpAndSettle();
     expect(find.text('Rascunho'), findsNothing);

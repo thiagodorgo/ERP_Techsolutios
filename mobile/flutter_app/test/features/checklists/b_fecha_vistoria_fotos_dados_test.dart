@@ -568,7 +568,7 @@ void main() {
       final novo = AppDatabase(NativeDatabase(arquivo));
       addTearDown(novo.close);
       final versao = await novo.customSelect('PRAGMA user_version').getSingle();
-      expect(versao.read<int>('user_version'), 29);
+      expect(versao.read<int>('user_version'), 30);
       expect(
         await novo.customSelect('SELECT * FROM expense_damage_draft').get(),
         isEmpty,
@@ -606,7 +606,7 @@ void main() {
         .get();
     expect(fila.single.read<String>('client_action_id'), 'c1');
     final versao = await novo.customSelect('PRAGMA user_version').getSingle();
-    expect(versao.read<int>('user_version'), 29);
+    expect(versao.read<int>('user_version'), 30);
     final receptionQueue = await novo
         .customSelect('SELECT id FROM yard_reception_drafts')
         .get();

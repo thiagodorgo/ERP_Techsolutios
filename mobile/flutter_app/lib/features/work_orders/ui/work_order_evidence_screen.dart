@@ -73,6 +73,11 @@ class _WorkOrderEvidenceScreenState
         );
   }
 
+  bool _canEditDescription(WorkOrderRepository repository) =>
+      mounted &&
+      _canAttach &&
+      identical(repository, ref.read(workOrderRepositoryProvider));
+
   void _reload(WorkOrderRepository repository) {
     if (!mounted ||
         !identical(repository, ref.read(workOrderRepositoryProvider))) {
@@ -223,14 +228,31 @@ class _WorkOrderEvidenceScreenState
         onVoltar: () => Navigator.of(context).maybePop(),
         onTentarDeNovo: () => _reload(repository),
         onAnexar: canAttach && !_busy ? () => _attach(repository) : null,
+        onCarregarDescricao: canAttach
+            ? (id) async {
+                if (!_canEditDescription(repository)) {
+                  throw StateError('Acesso não permitido.');
+                }
+                final draft = repository.evidenceDescriptionDraft(
+                  widget.workOrderId,
+                  id,
+                );
+                return (await draft?.load())?['description'];
+              }
+            : null,
+        onEditarDescricao: canAttach
+            ? (id, text) async {
+                if (!_canEditDescription(repository)) {
+                  throw StateError('Acesso não permitido.');
+                }
+                await repository
+                    .evidenceDescriptionDraft(widget.workOrderId, id)
+                    ?.save({'description': text});
+              }
+            : null,
         onSalvarDescricao: canAttach
             ? (id, caption) async {
-                if (!mounted ||
-                    !_canAttach ||
-                    !identical(
-                      repository,
-                      ref.read(workOrderRepositoryProvider),
-                    )) {
+                if (!_canEditDescription(repository)) {
                   throw StateError('Acesso não permitido.');
                 }
                 await repository.submitEvidenceDraft(
