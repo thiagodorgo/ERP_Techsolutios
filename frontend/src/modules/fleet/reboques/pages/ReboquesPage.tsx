@@ -193,7 +193,7 @@ export function ReboquesPage() {
   );
 
   const columns: DenseColumn<ReboqueItem>[] = [
-    { key: "plate", header: "Placa", width: "68px", sortable: true, sortValue: (item) => item.plate, render: (item) => <strong title={item.plate}>{item.plate}</strong> },
+    { key: "plate", header: "Placa", width: "68px", sortable: true, sortValue: (item) => item.plate, render: (item) => <strong className="pat-mono" title={item.plate}>{item.plate}</strong> },
     { key: "kind", header: "Tipo", width: "56px", sortable: true, sortValue: (item) => getProviderVehicleKindLabel(item.kind), render: (item) => <span title={getProviderVehicleKindLabel(item.kind)}>{getProviderVehicleKindLabel(item.kind)}</span> },
     { key: "isActive", header: "Situação", width: "80px", sortable: true, sortValue: (item) => (item.isActive ? 1 : 0), render: (item) => <Chip tone={getReboqueStatusTone(item.isActive)}>{getReboqueStatusLabel(item.isActive)}</Chip> },
     { key: "supplier", header: "Fornecedor", width: "96px", sortable: true, sortValue: (item) => supplierById.get(item.supplierId ?? "") ?? "", render: (item) => <span title={supplierById.get(item.supplierId ?? "")}>{supplierById.get(item.supplierId ?? "") ?? "—"}</span> },
