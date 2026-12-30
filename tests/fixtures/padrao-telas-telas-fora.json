@@ -408,7 +408,7 @@
     "/telemetria/recusas": 4,
     "/telemetria/dispositivos": 3,
     "/telemetria/rastreamento": 10,
-    "/dispatch/console": 9,
+    "/dispatch/console": 6,
     "/finance": 11,
     "/finance/cheques": 3,
     "/finance/fechamento": 1,
