@@ -48,8 +48,8 @@ test("T-32: pessoa confere a seleção antes de gravar e vê a recusa por veícu
         total: 2, offset: 0, counts: { pending: 2, divergent: 0, confirmed: 0, promoted: 0 }, pendingByYard: [],
         canReviewBatch: true,
         ...(String(url).includes("batch_candidates=1") ? { batchCandidates: [
-          { processId, evidenceHash, verdict: "nothing_billed" },
-          { processId: excludedId, evidenceHash, verdict: "billed_and_received" },
+          { processId, evidenceHash, verdict: "nothing_billed", paidThrough: null, settledAmount: "0.00" },
+          { processId: excludedId, evidenceHash, verdict: "billed_and_received", paidThrough: "2026-06-14", settledAmount: "61.75" },
         ] } : {}),
       },
     });
@@ -67,12 +67,21 @@ test("T-32: pessoa confere a seleção antes de gravar e vê a recusa por veícu
     assert.match(text(container), /TST1A11/, "a fila real carregou antes de procurar a ação");
     assert.equal(elements(container, (el) => el.localName === "input" && propsOf(el).placeholder === "Placa ou modelo…").length,
       0, "a busca fica só na barra lateral");
-    const open = button("Batem exatamente");
+    const open = button("Conferir em lote · 2");
     assert.ok(open, "a conferência oferece os candidatos do servidor");
     await act(async () => { (propsOf(open).onClick as () => void)(); });
     await act(task);
     const send = button("Confirmar 2 veículos");
     assert.ok(send);
+    const table = elements(container, (el) => el.localName === "table").at(-1)!;
+    const paidRow = elements(table, (el) => el.localName === "tr" && text(el).includes("TST2A22"))[0]!;
+    assert.match(text(paidRow), /14\/06\/2026/);
+    assert.match(text(paidRow), /R\$\s61,75/);
+    const all = elements(table, (el) => el.localName === "input" && propsOf(el).name === "batch_all")[0]!;
+    assert.ok(all, "a tabela oferece marcar todos");
+    await act(async () => { (propsOf(all).onChange as (event: unknown) => void)({ target: { checked: false } }); });
+    assert.equal(propsOf(button("Confirmar 0 veículos")!).disabled, true);
+    await act(async () => { (propsOf(all).onChange as (event: unknown) => void)({ target: { checked: true } }); });
     assert.equal(propsOf(send).disabled, true);
     assert.deepEqual(requests, []);
     const exclusions = elements(container, (el) => el.localName === "input" && propsOf(el).name === "batch_vehicle");

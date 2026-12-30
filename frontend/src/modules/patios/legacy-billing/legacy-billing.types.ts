@@ -25,6 +25,8 @@ export type LegacyBatchCandidate = {
   readonly processId: string;
   readonly evidenceHash: string;
   readonly verdict: "nothing_billed" | "billed_and_received";
+  readonly paidThrough: string | null;
+  readonly settledAmount: string;
 };
 
 export type LegacyBatchResult = {

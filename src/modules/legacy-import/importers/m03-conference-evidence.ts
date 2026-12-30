@@ -41,6 +41,7 @@ type BatchReceipt = {
   readonly entryDay: string;
   readonly billedThrough: string;
   readonly dailyCount: number;
+  readonly settledAmount: string;
 };
 
 export type ConferenceEvidence = {
@@ -249,7 +250,7 @@ function proveBatchReceipt(vehicle: Row, items: readonly Row[], titles: readonly
   if (received !== total) return;
   const dailyCount = Number(quantity);
   const billedThrough = new Date(Date.parse(entryDay) + (dailyCount - 1) * DAY_MS).toISOString().slice(0, 10);
-  return { entryDay, billedThrough, dailyCount };
+  return { entryDay, billedThrough, dailyCount, settledAmount: decimal(received) };
 }
 
 function isSettledItemMode(mode: string | null): boolean {

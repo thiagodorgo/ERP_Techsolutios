@@ -1,24 +1,27 @@
-import { useMemo, useRef, useState } from "react";
-import { Alert, Button, Checkbox, Modal, Skeleton } from "../../../components/ui";
+import { useRef, useState } from "react";
+import { DenseTable, type DenseColumn } from "../../../components/dense-list";
+import { Alert, Badge, Button, Checkbox, Modal, Skeleton } from "../../../components/ui";
+import { formatMoney } from "../../../lib/format-money";
+import { formatDay } from "./ConferenciaPeriodoModal";
 import { confirmLegacyBatch, LegacyBillingError } from "./legacy-billing.service";
-import type { LegacyBatchCandidate, LegacyBatchResult, LegacyQueueQuery, LegacyQueueRow } from "./legacy-billing.types";
-import { useLegacyQueue } from "./useLegacyBilling";
+import type { LegacyBatchCandidate, LegacyBatchResult, LegacyQueueRow } from "./legacy-billing.types";
+import type { useLegacyQueue } from "./useLegacyBilling";
 
-type Candidate = LegacyBatchCandidate & Pick<LegacyQueueRow, "vehiclePlate" | "vehicleModel" | "yardName">;
+type Candidate = LegacyBatchCandidate & Pick<LegacyQueueRow, "vehiclePlate" | "vehicleModel" | "yardName" | "enteredAt">;
 type Props = {
-  query: LegacyQueueQuery;
+  preview: ReturnType<typeof useLegacyQueue>;
   onClose: () => void;
 };
 
-export function ConferenciaLoteModal({ query, onClose }: Props) {
-  const preview = useMemo(() => ({ ...query, batchCandidates: true }), [query]);
-  const { context, data, rows, stale, forbidden, refresh } = useLegacyQueue(preview, true);
+export function ConferenciaLoteModal({ preview, onClose }: Props) {
+  const { context, data, rows, stale, forbidden, refresh } = preview;
   const candidates = (data.batchCandidates ?? []).flatMap((candidate): Candidate[] => {
     const vehicle = data.items.find((row) => row.processId === candidate.processId);
     return vehicle ? [{ ...vehicle, ...candidate }] : [];
   });
   const [selectedOut, setSelectedOut] = useState<ReadonlySet<string>>(new Set());
-  const [acknowledged, setAcknowledged] = useState(false);
+  const [acknowledgedData, setAcknowledgedData] = useState<typeof data | null>(null);
+  const acknowledged = acknowledgedData === data;
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<LegacyBatchResult>();
   const [uncertain, setUncertain] = useState(false);
@@ -28,6 +31,41 @@ export function ConferenciaLoteModal({ query, onClose }: Props) {
   const count = selected.length;
   const confirmLabel = `Confirmar ${count} ${count === 1 ? "veículo" : "veículos"}`;
   const accessible = !forbidden && !denied && (rows !== "ready" || data.canReviewBatch);
+  const allSelected = count === candidates.length;
+  const columns: readonly DenseColumn<Candidate>[] = [
+    {
+      key: "select", header: "Selecionar veículos",
+      headerContent: (
+        <label className="ui-checkbox">
+          <input
+            type="checkbox" name="batch_all" checked={allSelected} disabled={submitting}
+            ref={(input) => { if (input) input.indeterminate = count > 0 && !allSelected; }}
+            onChange={(event) => {
+              setSelectedOut(event.target.checked ? new Set() : new Set(candidates.map(({ processId }) => processId)));
+              setAcknowledgedData(null);
+            }}
+          />
+          <span>Marcar todos</span>
+        </label>
+      ),
+      render: (candidate) => (
+        <input
+          type="checkbox" name="batch_vehicle" aria-label={`Selecionar ${candidate.vehiclePlate ?? candidate.vehicleModel ?? "veículo"}`}
+          checked={!selectedOut.has(candidate.processId)} disabled={submitting}
+          onChange={(event) => toggle(candidate, event.target.checked)}
+        />
+      ),
+    },
+    { key: "plate", header: "Placa", render: (candidate) => candidate.vehiclePlate ?? "Sem placa" },
+    { key: "vehicle", header: "Veículo", render: (candidate) => candidate.vehicleModel ?? "—" },
+    { key: "yard", header: "Pátio", render: (candidate) => candidate.yardName ?? "—" },
+    { key: "entry", header: "Entrada", tabular: true, render: (candidate) => candidate.enteredAt ? new Date(candidate.enteredAt).toLocaleDateString("pt-BR") : "—" },
+    { key: "paid", header: "Pago até", tabular: true, render: (candidate) => formatDay(candidate.paidThrough) },
+    { key: "settled", header: "Valor cobrado e recebido", align: "right", tabular: true, render: (candidate) => formatMoney(candidate.settledAmount) },
+    { key: "status", header: "Situação", render: (candidate) => candidate.verdict === "billed_and_received"
+      ? <Badge tone="success">Cobrado e recebido</Badge>
+      : <Badge>Nada cobrado</Badge> },
+  ];
 
   function toggle(candidate: Candidate, checked: boolean) {
     setSelectedOut((current) => {
@@ -36,7 +74,7 @@ export function ConferenciaLoteModal({ query, onClose }: Props) {
       else next.add(candidate.processId);
       return next;
     });
-    setAcknowledged(false);
+    setAcknowledgedData(null);
   }
 
   async function confirm() {
@@ -55,7 +93,7 @@ export function ConferenciaLoteModal({ query, onClose }: Props) {
   }
 
   function retry() {
-    setAcknowledged(false);
+    setAcknowledgedData(null);
     setSelectedOut(new Set());
     void refresh();
   }
@@ -92,27 +130,19 @@ export function ConferenciaLoteModal({ query, onClose }: Props) {
       {accessible && rows === "ready" && !stale && !result && !uncertain ? candidates.length === 0 ? (
         <p>Nenhum veículo desta página bate com os dados do sistema antigo.</p>
       ) : (
-        <div className="page-stack">
-          <p>Confira os veículos desta página e desmarque os que quiser conferir individualmente.</p>
-          <ul>
-            {candidates.map((candidate) => (
-              <li key={candidate.processId}>
-                <Checkbox
-                  name="batch_vehicle"
-                  label={[candidate.vehiclePlate, candidate.vehicleModel, candidate.yardName].filter(Boolean).join(" · ") || "Veículo"}
-                  checked={!selectedOut.has(candidate.processId)}
-                  onChange={(event) => toggle(candidate, event.target.checked)}
-                  disabled={submitting}
-                />
-                <span>{candidate.verdict === "billed_and_received" ? "Cobrado e recebido" : "Nada cobrado"}</span>
-              </li>
-            ))}
-          </ul>
-          <Checkbox label="Conferi a lista" name="batch_acknowledged" checked={acknowledged}
-            disabled={submitting || count === 0} onChange={(event) => setAcknowledged(event.target.checked)} />
-          <Button type="button" onClick={() => void confirm()} disabled={submitting || !acknowledged || count === 0}>
-            {submitting ? "Confirmando…" : confirmLabel}
-          </Button>
+        <div className="conferencia-lote">
+          <p>Confira os valores do sistema antigo. Desmarque os veículos que quiser conferir individualmente.</p>
+          <DenseTable columns={columns} rows={candidates} keyForRow={(candidate) => candidate.processId} sort={null} onSort={() => undefined} />
+          <footer className="conferencia-lote__rodape">
+            <Checkbox label="Conferi a lista" name="batch_acknowledged" checked={acknowledged}
+              disabled={submitting || count === 0} onChange={(event) => setAcknowledgedData(event.target.checked ? data : null)} />
+            <div className="conferencia-lote__acoes">
+              <button className="pat-btn" type="button" onClick={onClose} disabled={submitting}>Cancelar</button>
+              <button className="pat-btn pat-btn--primary" type="button" onClick={() => void confirm()} disabled={submitting || !acknowledged || count === 0}>
+                {submitting ? "Confirmando…" : confirmLabel}
+              </button>
+            </div>
+          </footer>
         </div>
       ) : null}
     </Modal>

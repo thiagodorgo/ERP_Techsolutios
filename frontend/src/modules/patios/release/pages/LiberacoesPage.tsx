@@ -205,35 +205,40 @@ export function LiberacoesPage() {
 
   const narrowed = Boolean(queueFilter || dense.search.trim());
 
+  const tabs = canCheckLegacy || canSeeHeld ? (
+    <Tabs
+      tabs={[
+        { id: "liberacoes", label: "Liberações em andamento" },
+        ...(canSeeHeld ? [{ id: "pagamentos", label: "Pagamentos pela internet" }] : []),
+        ...(canCheckLegacy ? [{ id: "conferencia", label: "Conferência do sistema antigo" }] : []),
+      ]}
+      active={showLegacy ? "conferencia" : showHeld ? "pagamentos" : "liberacoes"}
+      onChange={(id) =>
+        setSearchParams((current) => {
+          const params = new URLSearchParams(current);
+          if (id !== "liberacoes") params.set("aba", id);
+          else params.delete("aba");
+          return params;
+        })
+      }
+    />
+  ) : null;
+
   return (
     <section className="page-stack work-orders-page">
-      <PageHeader
-        kicker="Pátios"
-        title="Liberações"
-        subtitle="Restituições e saídas para reparo em andamento — abra o dossiê para conduzir a liberação (quem retira, quitação, autorização e comprovante)."
-        actions={otherTab || !canRead ? undefined : <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por placa ou autoridade…" />}
-      />
-
-      {canCheckLegacy || canSeeHeld ? (
-        <Tabs
-          tabs={[
-            { id: "liberacoes", label: "Liberações em andamento" },
-            ...(canSeeHeld ? [{ id: "pagamentos", label: "Pagamentos pela internet" }] : []),
-            ...(canCheckLegacy ? [{ id: "conferencia", label: "Conferência do sistema antigo" }] : []),
-          ]}
-          active={showLegacy ? "conferencia" : showHeld ? "pagamentos" : "liberacoes"}
-          onChange={(id) =>
-            setSearchParams((current) => {
-              const params = new URLSearchParams(current);
-              if (id !== "liberacoes") params.set("aba", id);
-              else params.delete("aba");
-              return params;
-            })
-          }
-        />
+      {!showLegacy ? (
+        <>
+          <PageHeader
+            kicker="Pátios"
+            title="Liberações"
+            subtitle="Restituições e saídas para reparo em andamento — abra o dossiê para conduzir a liberação (quem retira, quitação, autorização e comprovante)."
+            actions={otherTab || !canRead ? undefined : <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por placa ou autoridade…" />}
+          />
+          {tabs}
+        </>
       ) : null}
 
-      {showLegacy ? <ConferenciaPeriodoAba /> : showHeld ? <PagamentosRetidosAba key={activeContext?.tenantId} /> : !canRead ? (
+      {showLegacy ? <ConferenciaPeriodoAba tabs={tabs} /> : showHeld ? <PagamentosRetidosAba key={activeContext?.tenantId} /> : !canRead ? (
         <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso às liberações. Peça ao administrador da organização." />
       ) : (
         <>

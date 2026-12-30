@@ -178,18 +178,30 @@ if (!url) {
     const entryDay = "2026-06-10";
     const billedThrough = "2026-06-14";
     const acceptedId = await seedWithEvidence({
-      ...evidence, batchReceipt: { entryDay, billedThrough, dailyCount: 5 },
+      ...evidence, batchReceipt: { entryDay, billedThrough, dailyCount: 5, settledAmount: "61.75" },
     }, "2026-06-15", "CALENDAR");
     const divergentId = await seedWithEvidence({
       ...evidence, batchReceipt: { entryDay, billedThrough, dailyCount: 4 },
     }, "2026-06-15", "CALENDAR");
+    const withoutAmountId = await seedWithEvidence({
+      ...evidence, batchReceipt: { entryDay, billedThrough, dailyCount: 5 },
+    }, "2026-06-15", "CALENDAR");
+    const nothingBilledId = await seedWithEvidence({
+      signals: [], items: [], openCharge: false, frozenUnpaid: false, batchNothingBilled: true,
+    });
     const query = { status: "pending", batch_candidates: "1", limit: "100" };
     const preview = await service.queue(own.actor, query);
     assert.equal(preview.meta.canReviewBatch, true);
     assert.deepEqual(preview.meta.batchCandidates?.find((item) => item.processId === acceptedId), {
       processId: acceptedId, evidenceHash: HASH, verdict: "billed_and_received",
+      paidThrough: billedThrough, settledAmount: "61.75",
+    });
+    assert.deepEqual(preview.meta.batchCandidates?.find((item) => item.processId === nothingBilledId), {
+      processId: nothingBilledId, evidenceHash: HASH, verdict: "nothing_billed",
+      paidThrough: null, settledAmount: "0.00",
     });
     assert.equal(preview.meta.batchCandidates?.some((item) => item.processId === divergentId), false);
+    assert.equal(preview.meta.batchCandidates?.some((item) => item.processId === withoutAmountId), false);
     assert.equal((await checks(acceptedId)).length, 0, "a lista não registra a conferência");
     const withoutFinancialRead = {
       ...own.actor, permissions: own.actor.permissions.filter((permission) => permission !== "legacy_archive:read_financial"),

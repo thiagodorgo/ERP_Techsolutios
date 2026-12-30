@@ -55,6 +55,7 @@ export type LegacyBatchEvidence = {
   readonly receivedInFull: boolean;
   /** Último dia cobrado e recebido, em AAAA-MM-DD, quando `receivedInFull`. */
   readonly billedThrough: string | null;
+  readonly settledAmount?: string;
 };
 
 export function verifiedBatchThrough(
@@ -83,6 +84,16 @@ export function verifiedBatchThrough(
     { ...context, legacyBilledThrough: null, legacyPaidStopAt: undefined }, asOf,
   ));
   return periods.length === dailyCount && periods.at(-1)?.refDate === through ? through : null;
+}
+
+export function readBatchSettledAmount(raw: unknown): string | undefined {
+  if (raw === null || typeof raw !== "object") return;
+  const proof = (raw as Record<string, unknown>).batchReceipt;
+  if (proof === null || typeof proof !== "object") return;
+  const { settledAmount } = proof as Record<string, unknown>;
+  if (typeof settledAmount === "string" && /^(?:0|[1-9]\d{0,11})\.\d{2}$/.test(settledAmount) && settledAmount !== "0.00") {
+    return settledAmount;
+  }
 }
 
 export function hashEvidence(current: LegacyBatchEvidence | null | undefined): string | null {

@@ -1,4 +1,4 @@
-import { decideBatchItem, verifiedBatchThrough, type LegacyBatchEvidence, type LegacyBatchItemDecision } from "./legacy-billed-period-evidence.js";
+import { decideBatchItem, readBatchSettledAmount, verifiedBatchThrough, type LegacyBatchEvidence, type LegacyBatchItemDecision } from "./legacy-billed-period-evidence.js";
 import { projectReviewEvidence } from "./legacy-billed-period-evidence.js";
 import { randomUUID } from "node:crypto";
 
@@ -628,7 +628,13 @@ async function previewBatchCandidates(
     if (evidence.hash === null) continue;
     const decision = decideBatchItem(evidence, { processId: row.id, evidenceHash: evidence.hash });
     if (!decision.accepted || (decision.otherCharges.newItems.length > 0 && !actor.permissions.includes("charging:create"))) continue;
-    candidates.push({ processId: row.id, evidenceHash: evidence.hash, verdict: decision.verdict });
+    const settledAmount = decision.verdict === "nothing_billed" ? "0.00" : evidence.settledAmount;
+    // Uma prova antiga pode ter a data sem o valor. Nesse caso a pessoa confere pelo recibo individual.
+    if (settledAmount === undefined) continue;
+    candidates.push({
+      processId: row.id, evidenceHash: evidence.hash, verdict: decision.verdict,
+      paidThrough: evidence.billedThrough, settledAmount,
+    });
   }
   return candidates;
 }
@@ -669,6 +675,7 @@ async function buildBatchEvidence(
     items: projected.items,
     receivedInFull: billedThrough !== null,
     billedThrough,
+    ...(billedThrough === null ? {} : { settledAmount: readBatchSettledAmount(record.payload) }),
   };
 }
 

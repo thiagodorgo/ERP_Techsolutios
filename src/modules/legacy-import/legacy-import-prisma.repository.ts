@@ -2438,10 +2438,16 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           if (saved.source_system === input.sourceSystem && saved.integrity_sha256 === integrity) return;
           const { batchReceipt, batchNothingBilled, ...priorPayload } = payload;
           if ((batchReceipt || batchNothingBilled) && saved.source_system === input.sourceSystem) {
-            const priorHash = createHash("sha256").update(JSON.stringify(priorPayload), "utf8").digest("hex");
-            if (saved.integrity_sha256 === priorHash) {
-              // Uma recarga pode acrescentar a prova de quitação a um resumo que já tinha os mesmos fatos.
-              // A troca do hash invalida listas de lote abertas com o resumo anterior.
+            const compatible: object[] = [priorPayload];
+            if (batchReceipt) {
+              const { entryDay, billedThrough, dailyCount } = batchReceipt;
+              compatible.push({ ...payload, batchReceipt: { entryDay, billedThrough, dailyCount } });
+            }
+            const priorHash = compatible
+              .map((previous) => createHash("sha256").update(JSON.stringify(previous), "utf8").digest("hex"))
+              .find((hash) => hash === saved.integrity_sha256);
+            if (priorHash) {
+              // Recarga só acrescenta prova aos mesmos fatos; o novo hash invalida listas de lote já abertas.
               const upgraded = await tx.historicalRecord.updateMany({
                 where: { id: saved.id, tenant_id: tenantId, integrity_sha256: priorHash },
                 data: { payload: payload as unknown as Prisma.InputJsonValue, integrity_sha256: integrity },

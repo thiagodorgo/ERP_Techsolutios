@@ -141,7 +141,13 @@ function adaptBatchCandidates(value: unknown): LegacyBatchCandidate[] | undefine
         (candidate.verdict !== "nothing_billed" && candidate.verdict !== "billed_and_received")) {
       throw invalidContract();
     }
-    return { processId: candidate.processId, evidenceHash: candidate.evidenceHash, verdict: candidate.verdict };
+    const paidThrough = day(candidate.paidThrough);
+    const { settledAmount, verdict } = candidate;
+    if (typeof settledAmount !== "string" || !/^(?:0|[1-9]\d{0,11})\.\d{2}$/.test(settledAmount) ||
+        (verdict === "nothing_billed" ? candidate.paidThrough !== null || settledAmount !== "0.00" : !paidThrough || settledAmount === "0.00")) {
+      throw invalidContract();
+    }
+    return { processId: candidate.processId, evidenceHash: candidate.evidenceHash, verdict, paidThrough, settledAmount };
   });
 }
 

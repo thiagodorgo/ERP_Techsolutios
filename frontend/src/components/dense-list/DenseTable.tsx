@@ -120,7 +120,7 @@ function DenseHeaderCell<T>({
       {renderSortIcon(active, sort?.dir)}
     </button>
   ) : (
-    column.header
+    column.headerContent ?? column.header
   );
 
   return (

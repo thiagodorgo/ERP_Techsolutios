@@ -48,7 +48,7 @@ test("CA-13: carga preserva a quitação conciliada sem confundir pagamento com 
     })[0];
   };
   assert.deepEqual(Reflect.get(read()!, "batchReceipt"), {
-    entryDay: "2026-06-10", billedThrough: "2026-06-14", dailyCount: 5,
+    entryDay: "2026-06-10", billedThrough: "2026-06-14", dailyCount: 5, settledAmount: "61.75",
   });
   for (const item of [
     { ...daily, vei_valtotal: "61.74" },
