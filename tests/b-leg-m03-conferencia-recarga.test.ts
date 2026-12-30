@@ -183,6 +183,27 @@ test("recarga: zero para positivo também reconhece o formato anterior do resumo
   assert.equal(flow.review.previousAmount, "0.00");
 });
 
+test("recarga: recibo conciliado em zero invalida o aceite de nada cobrado", async () => {
+  const flow = setup();
+  await flow.load("no-rows");
+  const oldHash = flow.current().integrity_sha256;
+  const original = flow.decide();
+  assert.ok(original.accepted);
+  assert.equal(original.verdict, "nothing_billed");
+
+  await flow.load(zeroReceipt, "b");
+  assertStale(flow.decide(oldHash));
+  assert.equal(readBatchSettledAmount(flow.current().payload), "0.00");
+  assert.ok(!flow.decide().accepted, "o título quitado em zero exige uma decisão individual");
+  assert.equal(flow.review.previousAmount, "0.00");
+
+  await flow.load("no-rows", "c");
+  const restored = flow.decide();
+  assert.ok(restored.accepted);
+  assert.equal(restored.verdict, "nothing_billed");
+  assert.equal(flow.review.markers, 1);
+});
+
 test("recarga: carga parcial registra a pendência e preserva a evidência anterior", async () => {
   const flow = setup();
   await flow.load(positiveReceipt);

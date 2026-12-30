@@ -277,6 +277,8 @@ if (!url) {
     { label: "positivo para título ausente na carga completa", before: positiveReceipt, after: "no-title", previous: "61.75", next: undefined, verdict: "individual" },
     { label: "positivo para linhas ausentes na carga completa", before: positiveReceipt, after: "no-rows", previous: "61.75", next: undefined, verdict: "nothing_billed" },
     { label: "zero para positivo", before: zeroReceipt, after: positiveReceipt, previous: "0.00", next: "61.75", verdict: "billed_and_received" },
+    { label: "nada cobrado para recibo em zero", before: "no-rows", after: zeroReceipt, previous: "0.00", next: "0.00", verdict: "individual" },
+    { label: "recibo em zero para nada cobrado", before: zeroReceipt, after: "no-rows", previous: "0.00", next: undefined, verdict: "nothing_billed" },
     { label: "carga parcial", before: positiveReceipt, after: "partial", previous: undefined, next: "61.75", verdict: "billed_and_received" },
   ] as const;
   for (const scenario of reloadCases) {
@@ -326,7 +328,7 @@ if (!url) {
       const deciding = await read(decidedId);
       assert.ok(opened.evidence && deciding.evidence);
       const saved = await service.register(org.actor, decidedId, {
-        status: "confirmed", ...(scenario.before === zeroReceipt ? { nothing_billed: true } : { legacy_billed_through: "2026-06-14" }),
+        status: "confirmed", ...((scenario.before === zeroReceipt || scenario.before === "no-rows") ? { nothing_billed: true } : { legacy_billed_through: "2026-06-14" }),
         other_charges: { answer: "none" }, expected_check_id: null, evidence_hash: deciding.evidence.hash,
       });
       const decisionBefore = await read(decidedId);

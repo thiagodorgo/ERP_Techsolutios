@@ -495,7 +495,7 @@ const HELD_MEMBER_REASONS = {
 import { OPEN_PROCESS_STATUSES, type ImpoundStatus } from "../impound/impound.types.js";
 import { conferenceCompletenessError } from "./importers/m03-conference-evidence.js";
 import { projectConferenceEvidence, type M03ConferenceProjectionInput } from "./importers/m03-conference-evidence.import.js";
-import { readConferenceEvidenceAmount } from "../release/legacy-billed-period-evidence.js";
+import { hasNothingBilledProof, readConferenceEvidenceAmount } from "../release/legacy-billed-period-evidence.js";
 import { PrismaLegacyUserReconciliationRepository } from "./legacy-user-reconciliation-prisma.repository.js";
 
 /**
@@ -2441,8 +2441,10 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           const sameEvidenceSource = saved.source_system === input.sourceSystem && saved.payload_schema_version === "conferencia_evidencia@1";
           const previousAmount = readConferenceEvidenceAmount(saved.payload);
           const currentAmount = readConferenceEvidenceAmount(payload);
-          // A carga completa pode retirar a prova de recebimento anterior ou restabelecê-la.
-          if (sameEvidenceSource && previousAmount !== currentAmount) {
+          // Mesmo em zero, só a prova de que nada foi cobrado permite esse aceite em lote.
+          const zeroProofChanged = previousAmount === "0.00" && currentAmount === "0.00"
+            && hasNothingBilledProof(saved.payload) !== hasNothingBilledProof(payload);
+          if (sameEvidenceSource && (previousAmount !== currentAmount || zeroProofChanged)) {
             const processId = mapped.get(sourceKey)![0]!;
             // A decisão e a recarga usam a mesma trava antes de comparar o hash gravado.
             await tx.$queryRaw`SELECT id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid FOR UPDATE`;

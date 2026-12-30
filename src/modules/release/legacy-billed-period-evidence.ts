@@ -103,7 +103,11 @@ export function readBatchSettledAmount(raw: unknown): string | undefined {
 export function readConferenceEvidenceAmount(raw: unknown): string | undefined {
   const receipt = readBatchSettledAmount(raw);
   if (receipt !== undefined) return receipt;
-  if (raw && typeof raw === "object" && (raw as Record<string, unknown>).batchNothingBilled === true) return "0.00";
+  if (hasNothingBilledProof(raw)) return "0.00";
+}
+
+export function hasNothingBilledProof(raw: unknown): boolean {
+  return raw !== null && typeof raw === "object" && (raw as Record<string, unknown>).batchNothingBilled === true;
 }
 
 export function hashEvidence(current: LegacyBatchEvidence | null | undefined): string | null {
