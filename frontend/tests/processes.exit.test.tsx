@@ -171,7 +171,7 @@ function installFetch() {
     if (path === "/me/preferences" && accountColumns !== undefined) {
       if (init?.method === "PATCH") {
         const { listColumns } = JSON.parse(String(init.body));
-        columnPatches.push({ tenant: headers.get("x-tenant-id"), listColumns });
+        columnPatches.push({ tenant: headers.get("x-screen-organization"), listColumns });
       }
       return json(200, { data: { listColumns: accountColumns } });
     }
