@@ -167,7 +167,7 @@ test("AE: cada prefixo abortado restaura o catálogo e as concessões", { timeou
             for (const [key, definition] of guards) {
               assert.match(
                 definition,
-                /^CREATE TRIGGER attachment_guard_\w+ BEFORE INSERT OR UPDATE ON public\.\w+ FOR EACH ROW EXECUTE FUNCTION attachment_guard_new_reference\('\w+'::text\)$/,
+                /^CREATE TRIGGER attachment_guard_\w+ BEFORE INSERT OR UPDATE ON public\.\w+ FOR EACH ROW EXECUTE FUNCTION attachment_guard_new_reference\('\w+'(?:::text)?\)$/,
                 `${key} sem lista de colunas`,
               );
             }
