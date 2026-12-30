@@ -25,7 +25,6 @@ import path from "node:path";
 import test from "node:test";
 
 import { PNG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
-import { signAccessToken } from "../src/modules/auth/index.js";
 import { ROLE_PERMISSIONS, type Role } from "../src/modules/core-saas/permissions/catalog.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import { FILIAL_COMPLETA } from "./helpers/filial-completa.js";
@@ -135,6 +134,7 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>): Promise<vo
 }
 
 async function headers(f: Fixture, tenantId: string, role: "tenant_admin" | "manager"): Promise<Record<string, string>> {
+  const { signAccessToken } = await import("../src/modules/auth/services/jwt.service.js");
   const user = f.users.get(`${tenantId}:${role}`)!;
   const token = await signAccessToken({ user_id: user.id, tenant_id: tenantId, email: user.email, roles: [role] });
   return { authorization: `Bearer ${token}` };
