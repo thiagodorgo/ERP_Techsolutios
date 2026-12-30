@@ -4,7 +4,7 @@ import { type CSSProperties, type FormEvent, type ReactNode, useState } from "re
 import { AddressSuggestInput } from "../../../components/patterns/AddressSuggestInput";
 import { CepField, useCepFill } from "../../../components/patterns/CepField";
 import { ChoiceField } from "../../../components/patterns/ChoiceField";
-import { Alert, Button, Card, Input, Select } from "../../../components/ui";
+import { Alert, Button, Card, Input, Select, Skeleton } from "../../../components/ui";
 import { CustomerFormModal } from "../../registry/customers/components/CustomerFormModal";
 import { ServiceFormModal } from "../../registry/service-catalog/components/ServiceFormModal";
 import { TeamFormModal } from "../../registry/teams/components/TeamFormModal";
@@ -376,7 +376,7 @@ export function WorkOrderForm({
                   ))}
                 </Select>
               </QuickCreateField>
-              {vehiclesStatus === "loading" ? <small role="status">{VEHICLE_TEXT.loading}</small> : null}
+              {vehiclesStatus === "loading" ? <div role="status"><Skeleton lines={1} /><small>{VEHICLE_TEXT.loading}</small></div> : null}
               {vehiclesStatus === "denied" ? <small role="status">{VEHICLE_TEXT.denied}</small> : null}
               {vehiclesStatus === "error" ? (
                 <div role="alert">

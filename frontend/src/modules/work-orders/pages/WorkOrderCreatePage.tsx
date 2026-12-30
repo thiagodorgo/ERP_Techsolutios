@@ -1,8 +1,8 @@
+import { usePermissions } from "../../../providers/PermissionProvider";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { Alert } from "../../../components/ui";
-import { PageHeader } from "../../../components/patterns";
+import { PageHeader, StatePanel } from "../../../components/patterns";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { runCreateWorkOrder, type CreateWorkOrderOutcome } from "../work-orders-create.handlers";
@@ -10,6 +10,7 @@ import type { WorkOrderCreatePayload } from "../work-orders.types";
 import { WorkOrderForm } from "../components/WorkOrderForm";
 
 export function WorkOrderCreatePage() {
+  const { can } = usePermissions();
   const navigate = useNavigate();
   const mounted = useRef(false);
   useLayoutEffect(() => {
@@ -48,13 +49,13 @@ export function WorkOrderCreatePage() {
     );
   }
 
+  if (!can("work_orders:create")) return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode criar ordens de serviço." />;
+
   return (
     <section className="page-stack work-orders-page work-order-create">
       <PageHeader kicker="OPERAÇÃO" title="Inserir chamado" subtitle="Crie a ordem de serviço para despachar e acompanhar no mapa." />
       {error ? (
-        <div role="alert" data-state="error">
-          <Alert title="Não foi possível salvar a OS" tone="danger">{error}</Alert>
-        </div>
+        <StatePanel tone="error" title="Não foi possível salvar a OS" detail={error} />
       ) : null}
       <WorkOrderForm saving={saving} onCancel={() => navigate("/work-orders")} onSubmit={submit} />
     </section>
