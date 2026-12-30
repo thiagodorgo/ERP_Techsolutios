@@ -2888,6 +2888,8 @@ A fonte financeira `conferencia_evidencia@1`, na tela `yard`, entrega `signals`,
   `{ targetYardLegacyId, dryRun, tables? }`, sem outras chaves; a organização vem só
   da sessão e a fonte vem só do servidor.
   - `dryRun: true` não grava e retorna `{ data: { dryRun: true, targetYardLegacyId, tables } }`.
+    Em `patios`, cada item de `holds` traz `sourceTable`, `sourceKey`, `field` (primeiro campo faltante) e
+    `fields` (todos os campos faltantes, na ordem da validação).
   - `dryRun: false` retorna `{ data: { dryRun: false, targetYardLegacyId, batchId, state, rowsRead, rowsWritten,
     rowsHeld, rowsSkippedStructureOnly } }`, com as contagens em texto.
   - Recusas: 400 `legacy_import_run_body_invalid`, `legacy_import_yard_target_invalid`, `legacy_import_dry_run_invalid`

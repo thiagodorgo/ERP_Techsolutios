@@ -260,7 +260,10 @@ test("T-15/T-19/T-20 createApp: recorte da fonte aprovada, ensaio sem escrita e 
     body: { data: {
       dryRun: true, targetYardLegacyId: "7", tables: [{
         sourceTable: "patios", sourceCount: 1, wouldCreateCount: 0, holdCount: 1,
-        holds: [{ sourceTable: "patios", sourceKey: "7", field: "yard_group_id" }],
+        holds: [{
+          sourceTable: "patios", sourceKey: "7", field: "yard_group_id",
+          fields: ["yard_group_id", "financial_account_id", "city_ibge_code", "zip_code", "timezone"],
+        }],
       }],
     } },
   });
