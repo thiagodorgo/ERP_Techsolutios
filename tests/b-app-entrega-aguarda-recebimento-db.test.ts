@@ -189,7 +189,7 @@ if (!connectionString) {
     const readiness = async () => {
       const detail = await requestJson(h.baseUrl, detailPath, { headers });
       assert.equal(detail.status, 200, JSON.stringify(detail.body));
-      return detail.body.data.canReceiveVehicle;
+      return (detail.body.data as { canReceiveVehicle?: boolean }).canReceiveVehicle;
     };
     const arrival = await transition("RECEPTION");
     assert.equal(arrival.status, 200, JSON.stringify(arrival.body));
@@ -225,8 +225,9 @@ if (!connectionString) {
     assert.equal(rejected.body.error?.reason, "reception_deliverer_cannot_receive");
     const received = await transition("ACTIVE_CUSTODY");
     assert.equal(received.status, 200, JSON.stringify(received.body));
-    assert.equal(received.body.data.status, "ACTIVE_CUSTODY");
-    assert.equal(received.body.data.enteredAt, inReception.enteredAt);
+    const final = received.body.data as { status: string; enteredAt: string };
+    assert.equal(final.status, "ACTIVE_CUSTODY");
+    assert.equal(final.enteredAt, inReception.enteredAt);
     assert.deepEqual(await queue(accessToken), [], "recebido sai da fila");
     assert.deepEqual(await mark(os), first, "o recebimento não muda a autoria da entrega");
   });
