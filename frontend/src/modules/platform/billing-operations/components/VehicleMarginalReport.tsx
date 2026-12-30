@@ -118,7 +118,7 @@ export function VehicleMarginalReport({ report, organization, showValues, toolba
             {showValues ? <div><dt>Versão do percentual</dt><dd>{row.rateVersion ?? "—"}</dd></div> : null}
           </dl>} /> : <p className="cb-state__detail" role="status">Sem recebimentos para este recorte.</p>}
       </div>
-      {filteredDirect.length ? <div className="cb-panel">
+      {filteredDirect.length ? <div className="cb-panel vehicle-margin-stripe">
         <div className="cb-panel__toolbar"><h2 className="cb-card__title">Margem Stripe</h2></div>
         <DenseTable columns={directColumns} rows={filteredDirect} keyForRow={row => row.receiptRef} sort={null} onSort={() => {}}
           expandedKey={expandedDirect} onRowClick={row => setExpandedDirect(expandedDirect === row.receiptRef ? null : row.receiptRef)}
