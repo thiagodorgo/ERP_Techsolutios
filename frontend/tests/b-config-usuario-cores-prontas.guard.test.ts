@@ -179,14 +179,14 @@ test("F8.11: Filiais usa o mesmo tom no ícone e no fundo do cartão de tipo", (
 test("F8.11: os estados sobre o mapa de Rastreamento usam cores do tema", () => {
   const css = read("styles/tokens/tokens.css");
   assert.match(css, /--surface-glass-navy-rgb:\s*15 23 34\s*;/);
-  assert.match(css, /--tela-fio-forte:\s*#cbd5e1\s*;/i);
+  assert.match(css, /--text-inverse:\s*#f8fafc\s*;/i);
 
   const canvas = read("modules/telemetry/components/TrackMapCanvas.tsx");
   const page = read("modules/telemetry/pages/RastreamentoPage.tsx");
   const overlay = canvas.match(/const overlayStyle: CSSProperties = \{([^}]+)\}/)?.[1] ?? "";
   const emptyOverlay = page.match(/const emptyOverlayStyle: CSSProperties = \{([^}]+)\}/)?.[1] ?? "";
 
-  assert.match(overlay, /color: "var\(--tela-fio-forte\)"/);
+  assert.match(overlay, /color: "var\(--text-inverse\)"/, "letra clara sobre o vidro escuro do mapa, em todo esquema");
   assert.match(emptyOverlay, /color: "var\(--text-inverse\)"/);
   for (const style of [overlay, emptyOverlay]) {
     assert.match(style, /background: "rgb\(var\(--surface-glass-navy-rgb\) \/ 55%\)"/);

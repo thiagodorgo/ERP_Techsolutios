@@ -296,7 +296,29 @@
   --ps-previa-azul-texto: #DDE6EE;
   --ps-previa-azul-ativo: #FFFFFF;
   --ps-previa-azul-acao: #1D4ED8;
+  --ps-previa-escuro-fundo: #141616;
+  --ps-previa-escuro-menu: #181A1A;
+  --ps-previa-escuro-texto: #DCDCD8;
+  --ps-previa-escuro-ativo: #FDC300;
+  --ps-previa-escuro-acao: #FDC300;
+  --ps-previa-escuro-tela: #1F2222;
+  --ps-previa-escuro-caixa: #292D2D;
+  --ps-previa-escuro-fio: #434949;
+  --ps-previa-escuro-linha: #EDEDEA;
+  --ps-previa-contraste-fundo: #000000;
+  --ps-previa-contraste-menu: #000000;
+  --ps-previa-contraste-texto: #FFFFFF;
+  --ps-previa-contraste-ativo: #FFD500;
+  --ps-previa-contraste-acao: #FFD500;
+  --ps-previa-contraste-tela: #000000;
+  --ps-previa-contraste-caixa: #000000;
+  --ps-previa-contraste-fio: #FFFFFF;
+  --ps-previa-contraste-linha: #FFFFFF;
+  /* a tela clara dos outros quatro */
   --ps-previa-tela: #F7F7F5;
+  --ps-previa-caixa: #FFFFFF;
+  --ps-previa-fio: #E4E4E0;
+  --ps-previa-linha: #232626;
   --ps-veu: rgba(0, 0, 0, .45);
   --ps-salvar-sombra: 0 8px 24px rgba(0, 0, 0, .14);
 }
@@ -312,6 +334,9 @@
   --tela-neutro-fundo: #f1f5f9;
   --tela-fio: #e2e8f0;
   --tela-fio-forte: #cbd5e1;
+  /* fundo de barra vazia, linha de etapas e marca apagada: vale o do fio, mas não vira branco no Alto contraste */
+  --tela-trilho: #e2e8f0;
+  --tela-trilho-forte: #cbd5e1;
   --tela-info-fundo: #eff6ff;
   --tela-info-fundo-2: #dbeafe;
   --tela-info-borda: #bfdbfe;
@@ -456,4 +481,512 @@
   --impresso-timbre: #0f172a;
   --impresso-timbre-2: #475569;
   --impresso-timbre-fio: #e2e8f0;
+}
+
+/* B-CONFIGURACOES-USUARIO (F9) — o Escuro e o Alto contraste. Só na tela: o que sai no papel segue claro, por isso o `@media screen`.
+   As cores de situação só clareiam, nunca mudam de sentido. Fundo cheio passa a claro, com a letra escura de `--tela-sobre-cor`.
+   Todo token de cor do `:root` está aqui ou na lista de fixos do teste b-config-usuario-escuros.test.ts. */
+@media screen {
+  /* O Escuro: menu #181A1A e conteúdo #1F2222, com o destaque amarelo. */
+  :root[data-tema="escuro"] {
+    color-scheme: dark;
+    /* superfícies e fios */
+    --surface-page: #1F2222;
+    --surface-shell: #1F2222;
+    --surface-panel: #292D2D;
+    --surface-panel-muted: #323737;
+    --surface-raised: #2E3333;
+    --border-subtle: #434949;
+    --border-strong: #6B7373;
+    --border-critical: #FFB3A9;
+    --shadow-surface: 0 1px 2px rgb(0 0 0 / 40%);
+    --shadow-overlay: 0 16px 40px rgb(0 0 0 / 60%);
+    /* texto */
+    --text-strong: #F4F4F2;
+    --text-primary: #EDEDEA;
+    --text-secondary: #C2C6C4;
+    --text-muted: #B0B6B4;
+    /* marca e neutros da biblioteca (o neutro 900 é fundo de dica flutuante; o neutro 0 é papel) */
+    --color-core-primary: #9CC8F0;
+    --color-core-primary-strong: #BBDCFF;
+    --color-core-accent: #8AD6F5;
+    --color-core-accent-strong: #9AD9F5;
+    --color-neutral-25: #242828;
+    --color-neutral-50: #2E3333;
+    --color-neutral-100: #373D3D;
+    --color-neutral-200: #4A5151;
+    --color-neutral-300: #6B7373;
+    --color-neutral-500: #B0B6B4;
+    --color-neutral-700: #CBCFCD;
+    --color-neutral-800: #E0E2E0;
+    --color-neutral-900: #3D4343;
+    /* situações: só clareiam, o sentido é o mesmo */
+    --color-status-success: #8FE5A8;
+    --color-status-warning: #FFC08A;
+    --color-status-danger: #FFB3A9;
+    --color-status-info: #A3CFFF;
+    --color-status-pending: #D0BAFF;
+    --color-status-escalated: #FFB58A;
+    --color-status-draft: #C2C6C4;
+    --color-status-scheduled: #84E2D6;
+    --color-status-service: #9AD9F5;
+    --color-status-reconciled: #8FE5A8;
+    --color-status-audit: #C2C6C4;
+    --color-status-exception: #FFB0C0;
+    /* conteúdo das telas */
+    --tela-texto: #E0E2E0;
+    --tela-texto-2: #CBCFCD;
+    --tela-texto-3: #BCC2C0;
+    --tela-texto-4: #B8BEBC;
+    --tela-neutro-fundo: #363B3B;
+    --tela-fio: #434949;
+    --tela-fio-forte: #5A6262;
+    --tela-trilho: #434949;
+    --tela-trilho-forte: #5A6262;
+    --tela-rotulo: #E0E2E0;
+    --tela-neutro-fundo-2: #363B3B;
+    --tela-neutro-fundo-3: #2C3030;
+    --tela-neutro-fundo-4: #323737;
+    --tela-neutro-fundo-5: #2B2F2F;
+    --tela-cinza: #8F9795;
+    --tela-cinza-2: #B0B6B4;
+    /* ação */
+    --tela-acao: #FDC300;
+    --tela-acao-forte: #E8B100;
+    --tela-sobre-cor: #1A1A1A;
+    --tela-sobre-cor-leve: rgba(26, 26, 26, .35);
+    --tela-sobre-cor-icone: rgba(26, 26, 26, .14);
+    --tela-anel-acao: rgba(253, 195, 0, .22);
+    --tela-anel-acao-2: rgba(253, 195, 0, .24);
+    --tela-anel-perigo: rgba(255, 179, 169, .24);
+    --tela-anel-apoio: rgb(154 217 245 / 34%);
+    --tela-sombra-acao-1: rgba(0, 0, 0, .28);
+    --tela-sombra-acao-2: rgba(0, 0, 0, .32);
+    --tela-sombra-acao-3: rgba(0, 0, 0, .36);
+    /* fundo cheio: claro, com letra escura (`--tela-sobre-cor`) */
+    --tela-ok-solido: #8FE5A8;
+    --tela-sucesso-solido: #8FE5A8;
+    --tela-aviso-solido: #FFC08A;
+    --tela-neutro-solido: #C2C6C4;
+    --tela-neutro-solido-2: #C2C6C4;
+    --tela-perigo-solido: #FFB3A9;
+    --tela-perigo-solido-forte: #FFC9C2;
+    --tela-laranja-solido: #FFB58A;
+    /* informação */
+    --tela-info-fundo: #16384F;
+    --tela-info-fundo-2: #1D4766;
+    --tela-info-fundo-3: #26323A;
+    --tela-info-fundo-4: #26323A;
+    --tela-info-borda: #2F6790;
+    --tela-info-borda-2: #4A86B5;
+    --tela-info: #A3CFFF;
+    --tela-info-forte: #BBDCFF;
+    --tela-info-texto: #BBDCFF;
+    --tela-info-vivo: #A3CFFF;
+    --tela-info-medio: #A3CFFF;
+    --tela-info-profundo: #CFE6FF;
+    --tela-info-apagado: #BBDCFF;
+    --tela-indigo-fundo: #2A3160;
+    --tela-indigo: #C3CBFF;
+    /* deu certo */
+    --tela-ok-fundo: #1A442D;
+    --tela-ok-fundo-2: #205236;
+    --tela-ok-borda: #2F7A4E;
+    --tela-ok-borda-2: #4FA873;
+    --tela-ok-vivo: #8FE5A8;
+    --tela-ok-marca: #8FE5A8;
+    --tela-ok: #8FE5A8;
+    --tela-ok-forte: #B4F0C5;
+    --tela-ok-medio: #8FE5A8;
+    --tela-ok-claro: #8FE5A8;
+    --tela-sucesso-fundo: #1A442D;
+    --tela-sucesso-fundo-2: #1A442D;
+    --tela-sucesso-borda: #2F7A4E;
+    --tela-sucesso-borda-2: #2F7A4E;
+    --tela-sucesso: #8FE5A8;
+    --tela-sucesso-vivo: #8FE5A8;
+    /* aviso */
+    --tela-aviso-fundo: #4F2C12;
+    --tela-aviso-fundo-2: #5C3516;
+    --tela-aviso-borda: #8A5526;
+    --tela-aviso-borda-2: #B07238;
+    --tela-aviso-vivo: #FFC08A;
+    --tela-aviso-marca: #FFC08A;
+    --tela-aviso: #FFC08A;
+    --tela-aviso-forte: #FFD3AE;
+    --tela-atencao-fundo: #4F2C12;
+    --tela-atencao-fundo-2: #4F2C12;
+    --tela-atencao-borda: #8A5526;
+    --tela-nota-fundo: #3B3426;
+    --tela-nota-borda: #6E5F3A;
+    --tela-laranja: #FFB58A;
+    --tela-laranja-fundo: #522D14;
+    --tela-laranja-fundo-2: #522D14;
+    --tela-laranja-borda: #8E5228;
+    --tela-laranja-forte: #FFC9A8;
+    --tela-laranja-profundo: #FFD9C2;
+    /* perigo */
+    --tela-perigo-fundo: #57231E;
+    --tela-perigo-fundo-2: #66302A;
+    --tela-perigo-borda: #8E453C;
+    --tela-perigo-borda-2: #B85F54;
+    --tela-perigo-marca: #FFB3A9;
+    --tela-perigo: #FFB3A9;
+    --tela-perigo-vivo: #FFB3A9;
+    --tela-perigo-forte: #FFC9C2;
+    --tela-critico-fundo: #57231E;
+    --tela-critico-borda: #8E453C;
+    /* pendente, apoio e cores de categoria */
+    --tela-roxo-fundo: #3A2A60;
+    --tela-roxo-fundo-2: #463372;
+    --tela-roxo-borda: #6A50A8;
+    --tela-roxo: #D0BAFF;
+    --tela-violeta-fundo: #3A2A60;
+    --tela-violeta-fundo-2: #463372;
+    --tela-violeta-borda: #6A50A8;
+    --tela-violeta: #D0BAFF;
+    --tela-violeta-forte: #DDCDFF;
+    --tela-pendente-fundo: #3A2A60;
+    --tela-espera-fundo: #3A2A60;
+    --tela-espera-borda: #6A50A8;
+    --tela-ceu-fundo: #123F52;
+    --tela-ceu-fundo-2: #184E65;
+    --tela-ceu-borda: #2E6F8A;
+    --tela-ceu: #9AD9F5;
+    --tela-ceu-vivo: #9AD9F5;
+    --tela-ciano-fundo: #11423F;
+    --tela-ciano: #84E2D6;
+    --tela-ciano-vivo: #84E2D6;
+    --tela-apoio-fundo: #123F52;
+    --tela-apoio-fundo-2: #123F52;
+    --tela-apoio-fundo-3: #263236;
+    --tela-apoio-borda: #2E6F8A;
+    --tela-apoio-foco: #9AD9F5;
+    /* flutuantes, véus e sombras */
+    --tela-flutuante: #3D4343;
+    --tela-veu: rgba(0, 0, 0, .62);
+    --tela-veu-forte: rgba(0, 0, 0, .68);
+    --tela-veu-leve: rgb(0 0 0 / 55%);
+    --tela-sombra-cartao: 0 4px 24px rgba(0, 0, 0, .3);
+    --tela-sombra-lista: 0 8px 24px rgba(0, 0, 0, .5);
+    --tela-sombra-janela: 0 20px 50px rgba(0, 0, 0, .6);
+    --tela-sombra-flutuante: 0 12px 30px rgba(0, 0, 0, .6);
+    --tela-sombra-menu: 0 10px 30px rgba(0, 0, 0, .55);
+    --tela-sombra-0: rgba(0, 0, 0, .3);
+    --tela-sombra-1: rgba(0, 0, 0, .35);
+    --tela-contorno: rgba(255, 255, 255, .3);
+    --tela-grade: rgb(255 255 255 / 8%);
+    --tela-barra-fixa: rgb(41 45 45 / 94%);
+    --tela-realce: rgba(255, 255, 255, .08);
+    --tela-aro-forte: rgba(255, 255, 255, .55);
+    /* moldura, entrada e Minhas configurações */
+    --ps-grafite: #1F2222;
+    --ps-grafite-fundo: #181A1A;
+    --ps-painel: linear-gradient(155deg, #2E3333 0%, #1F2222 45%, #181A1A 100%);
+    --ps-superficie: #292D2D;
+    --ps-superficie-2: #323737;
+    --ps-texto: #EDEDEA;
+    --ps-texto-mudo: #C2C6C4;
+    --ps-borda-campo: #8F9795;
+    --ps-fio: #434949;
+    --ps-link: #FDC300;
+    --ps-foco: #FDC300;
+    --ps-foco-anel: rgba(253, 195, 0, .3);
+    --ps-perigo: #FFB3A9;
+    --ps-perigo-fundo: #57231E;
+    --ps-perigo-borda: #8E453C;
+    --ps-ok: #8FE5A8;
+    --ps-ok-fundo: #1A442D;
+    --ps-ok-borda: #2F7A4E;
+    --ps-aviso: #FFC08A;
+    --ps-aviso-fundo: #4F2C12;
+    --ps-aviso-borda: #8A5526;
+    --ps-cartao-borda: #434949;
+    --ps-cartao-sombra: 0 12px 34px rgba(0, 0, 0, .5);
+    --ps-veu: rgba(0, 0, 0, .6);
+    --ps-salvar-sombra: 0 8px 24px rgba(0, 0, 0, .5);
+  }
+
+  :root[data-tema="escuro"] .ps-palco {
+    --ps-sb-vidro: #181A1A;
+    --ps-sb-solido: #181A1A;
+    --ps-sb-ok: #8FE5A8;
+    --ps-sb-anel-ponto: #181A1A;
+    --ps-sb-brasa: none;
+    --ps-sb-fundo-shell: linear-gradient(155deg, #181A1A 0%, #141616 45%, #101212 100%);
+    --ps-sb-borda: rgba(255, 255, 255, .14);
+    --ps-sb-sombra: none;
+    --ps-conteudo-fundo: #1F2222;
+    --ps-conteudo-sombra: none;
+  }
+
+  /* O Alto contraste: fundo preto, letra branca, borda branca e ação amarela. */
+  :root[data-tema="contraste"] {
+    color-scheme: dark;
+    /* superfícies e fios */
+    --surface-page: #000000;
+    --surface-shell: #000000;
+    --surface-panel: #000000;
+    --surface-panel-muted: #141414;
+    --surface-raised: #0A0A0A;
+    --border-subtle: #FFFFFF;
+    --border-strong: #FFFFFF;
+    --border-critical: #FF8A7C;
+    --shadow-surface: none;
+    --shadow-overlay: 0 0 0 2px #FFFFFF;
+    /* texto */
+    --text-strong: #FFFFFF;
+    --text-primary: #FFFFFF;
+    --text-secondary: #F0F0F0;
+    --text-muted: #E0E0E0;
+    /* marca e neutros da biblioteca (o neutro 900 é fundo de dica flutuante; o neutro 0 é papel) */
+    --color-core-primary: #7FC4FF;
+    --color-core-primary-strong: #B5DDFF;
+    --color-core-accent: #7FE0FF;
+    --color-core-accent-strong: #A8EAFF;
+    --color-neutral-25: #0A0A0A;
+    --color-neutral-50: #141414;
+    --color-neutral-100: #1F1F1F;
+    --color-neutral-200: #8C8C8C;
+    --color-neutral-300: #BFBFBF;
+    --color-neutral-500: #E0E0E0;
+    --color-neutral-700: #F0F0F0;
+    --color-neutral-800: #FFFFFF;
+    --color-neutral-900: #1F1F1F;
+    /* situações: só clareiam, o sentido é o mesmo */
+    --color-status-success: #5CFF6E;
+    --color-status-warning: #FFB000;
+    --color-status-danger: #FF8A7C;
+    --color-status-info: #7FC4FF;
+    --color-status-pending: #D9B8FF;
+    --color-status-escalated: #FFA366;
+    --color-status-draft: #E0E0E0;
+    --color-status-scheduled: #5FF0E0;
+    --color-status-service: #7FE0FF;
+    --color-status-reconciled: #5CFF6E;
+    --color-status-audit: #E0E0E0;
+    --color-status-exception: #FF9DB0;
+    /* conteúdo das telas */
+    --tela-texto: #FFFFFF;
+    --tela-texto-2: #F0F0F0;
+    --tela-texto-3: #E8E8E8;
+    --tela-texto-4: #E0E0E0;
+    --tela-neutro-fundo: #1F1F1F;
+    --tela-fio: #FFFFFF;
+    --tela-fio-forte: #FFFFFF;
+    --tela-trilho: #4D4D4D;
+    --tela-trilho-forte: #8C8C8C;
+    --tela-rotulo: #FFFFFF;
+    --tela-neutro-fundo-2: #1F1F1F;
+    --tela-neutro-fundo-3: #0A0A0A;
+    --tela-neutro-fundo-4: #141414;
+    --tela-neutro-fundo-5: #050505;
+    --tela-cinza: #BFBFBF;
+    --tela-cinza-2: #E0E0E0;
+    /* ação */
+    --tela-acao: #FFD500;
+    --tela-acao-forte: #FFE45C;
+    --tela-sobre-cor: #000000;
+    --tela-sobre-cor-leve: rgba(0, 0, 0, .4);
+    --tela-sobre-cor-icone: rgba(0, 0, 0, .2);
+    --tela-anel-acao: rgba(255, 213, 0, .5);
+    --tela-anel-acao-2: rgba(255, 213, 0, .5);
+    --tela-anel-perigo: rgba(255, 138, 124, .5);
+    --tela-anel-apoio: rgb(127 224 255 / 60%);
+    --tela-sombra-acao-1: transparent;
+    --tela-sombra-acao-2: transparent;
+    --tela-sombra-acao-3: transparent;
+    /* fundo cheio: claro, com letra escura (`--tela-sobre-cor`) */
+    --tela-ok-solido: #5CFF6E;
+    --tela-sucesso-solido: #5CFF6E;
+    --tela-aviso-solido: #FFB000;
+    --tela-neutro-solido: #E0E0E0;
+    --tela-neutro-solido-2: #E0E0E0;
+    --tela-perigo-solido: #FF8A7C;
+    --tela-perigo-solido-forte: #FFB0A6;
+    --tela-laranja-solido: #FFA366;
+    /* informação */
+    --tela-info-fundo: #08233A;
+    --tela-info-fundo-2: #0C3350;
+    --tela-info-fundo-3: #04131F;
+    --tela-info-fundo-4: #04131F;
+    --tela-info-borda: #7FC4FF;
+    --tela-info-borda-2: #7FC4FF;
+    --tela-info: #7FC4FF;
+    --tela-info-forte: #B5DDFF;
+    --tela-info-texto: #B5DDFF;
+    --tela-info-vivo: #7FC4FF;
+    --tela-info-medio: #7FC4FF;
+    --tela-info-profundo: #D6ECFF;
+    --tela-info-apagado: #B5DDFF;
+    --tela-indigo-fundo: #141A40;
+    --tela-indigo: #C3CBFF;
+    /* deu certo */
+    --tela-ok-fundo: #06290F;
+    --tela-ok-fundo-2: #0A3A17;
+    --tela-ok-borda: #5CFF6E;
+    --tela-ok-borda-2: #5CFF6E;
+    --tela-ok-vivo: #5CFF6E;
+    --tela-ok-marca: #5CFF6E;
+    --tela-ok: #5CFF6E;
+    --tela-ok-forte: #A6FFB0;
+    --tela-ok-medio: #5CFF6E;
+    --tela-ok-claro: #5CFF6E;
+    --tela-sucesso-fundo: #06290F;
+    --tela-sucesso-fundo-2: #06290F;
+    --tela-sucesso-borda: #5CFF6E;
+    --tela-sucesso-borda-2: #5CFF6E;
+    --tela-sucesso: #5CFF6E;
+    --tela-sucesso-vivo: #5CFF6E;
+    /* aviso */
+    --tela-aviso-fundo: #2E1D00;
+    --tela-aviso-fundo-2: #402900;
+    --tela-aviso-borda: #FFB000;
+    --tela-aviso-borda-2: #FFB000;
+    --tela-aviso-vivo: #FFB000;
+    --tela-aviso-marca: #FFB000;
+    --tela-aviso: #FFB000;
+    --tela-aviso-forte: #FFCC5C;
+    --tela-atencao-fundo: #2E1D00;
+    --tela-atencao-fundo-2: #2E1D00;
+    --tela-atencao-borda: #FFB000;
+    --tela-nota-fundo: #1F1800;
+    --tela-nota-borda: #FFB000;
+    --tela-laranja: #FFA366;
+    --tela-laranja-fundo: #331A06;
+    --tela-laranja-fundo-2: #331A06;
+    --tela-laranja-borda: #FFA366;
+    --tela-laranja-forte: #FFC299;
+    --tela-laranja-profundo: #FFD6B8;
+    /* perigo */
+    --tela-perigo-fundo: #33100B;
+    --tela-perigo-fundo-2: #451510;
+    --tela-perigo-borda: #FF8A7C;
+    --tela-perigo-borda-2: #FF8A7C;
+    --tela-perigo-marca: #FF8A7C;
+    --tela-perigo: #FF8A7C;
+    --tela-perigo-vivo: #FF8A7C;
+    --tela-perigo-forte: #FFB0A6;
+    --tela-critico-fundo: #33100B;
+    --tela-critico-borda: #FF8A7C;
+    /* pendente, apoio e cores de categoria */
+    --tela-roxo-fundo: #21143A;
+    --tela-roxo-fundo-2: #2B1A4A;
+    --tela-roxo-borda: #D9B8FF;
+    --tela-roxo: #D9B8FF;
+    --tela-violeta-fundo: #21143A;
+    --tela-violeta-fundo-2: #2B1A4A;
+    --tela-violeta-borda: #D9B8FF;
+    --tela-violeta: #D9B8FF;
+    --tela-violeta-forte: #E8D3FF;
+    --tela-pendente-fundo: #21143A;
+    --tela-espera-fundo: #21143A;
+    --tela-espera-borda: #D9B8FF;
+    --tela-ceu-fundo: #06262F;
+    --tela-ceu-fundo-2: #0A3440;
+    --tela-ceu-borda: #7FE0FF;
+    --tela-ceu: #7FE0FF;
+    --tela-ceu-vivo: #7FE0FF;
+    --tela-ciano-fundo: #062B27;
+    --tela-ciano: #5FF0E0;
+    --tela-ciano-vivo: #5FF0E0;
+    --tela-apoio-fundo: #06262F;
+    --tela-apoio-fundo-2: #06262F;
+    --tela-apoio-fundo-3: #04161C;
+    --tela-apoio-borda: #7FE0FF;
+    --tela-apoio-foco: #7FE0FF;
+    /* flutuantes, véus e sombras */
+    --tela-flutuante: #1F1F1F;
+    --tela-veu: rgba(0, 0, 0, .8);
+    --tela-veu-forte: rgba(0, 0, 0, .85);
+    --tela-veu-leve: rgb(0 0 0 / 75%);
+    --tela-sombra-cartao: none;
+    --tela-sombra-lista: 0 0 0 1px #FFFFFF;
+    --tela-sombra-janela: 0 0 0 2px #FFFFFF;
+    --tela-sombra-flutuante: 0 0 0 2px #FFFFFF;
+    --tela-sombra-menu: 0 0 0 1px #FFFFFF;
+    --tela-sombra-0: transparent;
+    --tela-sombra-1: transparent;
+    --tela-contorno: #FFFFFF;
+    --tela-grade: rgb(255 255 255 / 30%);
+    --tela-barra-fixa: #000000;
+    --tela-realce: rgba(255, 255, 255, .2);
+    --tela-aro-forte: #FFFFFF;
+    /* moldura, entrada e Minhas configurações */
+    --ps-grafite: #000000;
+    --ps-grafite-fundo: #000000;
+    --ps-painel: linear-gradient(155deg, #000000 0%, #000000 100%);
+    --ps-brasa: none;
+    --ps-acao: #FFD500;
+    --ps-acao-hover: #FFE45C;
+    --ps-sobre-acao: #000000;
+    --ps-superficie: #000000;
+    --ps-superficie-2: #1F1F1F;
+    --ps-texto: #FFFFFF;
+    --ps-texto-mudo: #F0F0F0;
+    --ps-borda-campo: #FFFFFF;
+    --ps-fio: #FFFFFF;
+    --ps-link: #FFD500;
+    --ps-foco: #FFD500;
+    --ps-foco-anel: rgba(255, 213, 0, .5);
+    --ps-perigo: #FF8A7C;
+    --ps-perigo-fundo: #33100B;
+    --ps-perigo-borda: #FF8A7C;
+    --ps-ok: #5CFF6E;
+    --ps-ok-fundo: #06290F;
+    --ps-ok-borda: #5CFF6E;
+    --ps-aviso: #FFB000;
+    --ps-aviso-fundo: #2E1D00;
+    --ps-aviso-borda: #FFB000;
+    --ps-cartao-borda: #FFFFFF;
+    --ps-cartao-sombra: none;
+    --ps-veu: rgba(0, 0, 0, .8);
+    --ps-salvar-sombra: none;
+  }
+
+  :root[data-tema="contraste"] .ps-palco {
+    --ps-sb-vidro: #000000;
+    --ps-sb-solido: #000000;
+    --ps-sb-texto: #FFFFFF;
+    --ps-sb-rotulo: #FFFFFF;
+    --ps-sb-ok: #5CFF6E;
+    --ps-sb-ativo-fundo: #FFD500;
+    --ps-sb-ativo-texto: #000000;
+    --ps-sb-foco: #FFD500;
+    --ps-sb-marca: #FFD500;
+    --ps-sb-avatar-fundo: #FFD500;
+    --ps-sb-avatar-texto: #000000;
+    --ps-sb-anel-ponto: #000000;
+    --ps-sb-brasa: none;
+    --ps-sb-fundo-shell: linear-gradient(155deg, #000000 0%, #000000 100%);
+    --ps-sb-borda: #FFFFFF;
+    --ps-sb-sombra: none;
+    --ps-sb-fio: #FFFFFF;
+    --ps-sb-btn-borda: #FFFFFF;
+    --ps-sb-btn-icone: #FFFFFF;
+    --ps-sb-campo-texto: #FFFFFF;
+    --ps-sb-campo-hover: #FFFFFF;
+    --ps-sb-kbd-borda: #FFFFFF;
+    --ps-sb-kbd-texto: #FFFFFF;
+    --ps-sb-traco: #FFFFFF;
+    --ps-sb-rolagem: #FFFFFF;
+    --ps-conteudo-fundo: #000000;
+    --ps-conteudo-sombra: 0 0 0 1px #FFFFFF;
+  }
+
+  /* Folha de papel mostrada na tela (prévia de impressão): continua branca com letra escura, como sai na impressora. */
+  :root:is([data-tema="escuro"], [data-tema="contraste"]) :is([data-exit-print-sheet], [data-repair-term-sheet], [data-auction-term-sheet], .recibo-folha) {
+    color-scheme: light;
+    --surface-panel: #ffffff;
+    --border-subtle: #d8e1ea;
+    --border-strong: #9fb0bf;
+    --text-primary: #17212c;
+    --text-strong: #0f172a;
+    --text-secondary: #526273;
+    --text-muted: #718196;
+    --color-neutral-100: #dde6ee;
+    --color-neutral-900: #121a22;
+    --color-status-draft: #64748b;
+    color: var(--text-primary);
+  }
 }

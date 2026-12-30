@@ -226,6 +226,14 @@ test("B-CONFIG-USUARIO T-01a: chave desconhecida e valor fora da lista dão 422 
       assert.equal(resposta.status, 422, JSON.stringify(corpo));
       assert.equal(resposta.json.error.reason, "invalid_preference");
     }
+    // F9: o Escuro e o Alto contraste entram na lista.
+    for (const colorScheme of ["escuro", "contraste"]) {
+      const novo = await call(ana, "PATCH", "/me/preferences", { colorScheme });
+      assert.equal(novo.status, 200, colorScheme);
+      assert.equal((novo.json.data as { colorScheme?: string }).colorScheme, colorScheme);
+    }
+    await call(ana, "PATCH", "/me/preferences", { colorScheme: "branca" });
+
     // Valor fora da lista ou do tipo.
     for (const corpo of [{ colorScheme: "roxa" }, { pageSize: 30 }, { pageSize: "50" }, { language: "fr" }, { sidebarStart: "x" }, { startPage: "https://evil.example" }, { startPage: "//evil.example" }, { startPage: "/a/../b" }, { nickname: 7 }]) {
       const resposta = await call(ana, "PATCH", "/me/preferences", corpo);

@@ -163,7 +163,7 @@ function Saldo({ api, plate, buttonRef, onOpen }: { readonly api: LookupApi; rea
         <div style={{ fontSize: 13.5, fontWeight: 800, color: "var(--text-primary)" }}>{title}</div>
         {detail ? <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>{detail}</div> : null}
         {pct !== null && !block ? (
-          <div role="img" aria-label={`${used} de ${limit} consultas usadas hoje`} style={{ height: 6, borderRadius: 999, background: "var(--border-subtle)", marginTop: 8, overflow: "hidden" }}>
+          <div role="img" aria-label={`${used} de ${limit} consultas usadas hoje`} style={{ height: 6, borderRadius: 999, background: "var(--tela-trilho)", marginTop: 8, overflow: "hidden" }}>
             <span style={{ display: "block", height: "100%", width: `${pct}%`, background: "var(--color-status-info)" }} />
           </div>
         ) : null}

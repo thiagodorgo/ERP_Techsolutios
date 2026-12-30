@@ -21,7 +21,7 @@ export function passwordStrength(password: string): PasswordStrengthLevel {
 const STRENGTH_CSS = `
 .ui-strength{display:flex;align-items:center;gap:10px;margin-top:8px}
 .ui-strength__bars{flex:1;display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
-.ui-strength__bars i{height:4px;border-radius:99px;background:var(--tela-fio)}
+.ui-strength__bars i{height:4px;border-radius:99px;background:var(--tela-trilho)}
 .ui-strength__text{font-size:12px;font-weight:600;color:var(--tela-texto-3);min-width:96px;text-align:right}
 .ui-strength[data-nivel="1"] i:nth-child(-n+1){background:var(--tela-perigo-marca)}.ui-strength[data-nivel="1"] .ui-strength__text{color:var(--tela-perigo)}
 .ui-strength[data-nivel="2"] i:nth-child(-n+2){background:var(--tela-aviso-marca)}.ui-strength[data-nivel="2"] .ui-strength__text{color:var(--tela-aviso-forte)}

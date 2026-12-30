@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 // B-CONFIGURACOES-USUARIO (fatia F3) — os esquemas de cores na sidebar, na moldura, no cabeçalho do console e na entrada.
 //   T-09 contraste de todos os esquemas oferecidos (CA-09): lê os valores do `tokens.css` e calcula pela fórmula da WCAG.
 //        Texto no mínimo 4,5; ícone, anel de foco e marca do item ativo no mínimo 3 (seção 2 do plano).
-//   Mais: a lista de esquemas da guarda (Grafite, Branca, Preta e Azul-marinho; o Escuro e o Alto contraste só na F9),
+//   Mais: a lista de esquemas da guarda (os seis; o conteúdo das telas no Escuro e no Alto contraste é medido em b-config-usuario-escuros.test.ts),
 //   a cor do cabeçalho do console por token (E-F3-1) e a entrada do Azul-marinho.
 // Valores: a maquete aprovada pelo dono em 22/12 (configuracoes-usuario.reference.html).
 
@@ -18,14 +18,14 @@ const stripComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, ""
 
 type Rgba = readonly [number, number, number, number];
 
-const ESQUEMAS = ["grafite", "branca", "preta", "azul"] as const;
+const ESQUEMAS = ["grafite", "branca", "preta", "azul", "escuro", "contraste"] as const;
 type Esquema = (typeof ESQUEMAS)[number];
 
 /** Os tokens de um seletor exato do `tokens.css` (todos os blocos com esse seletor), sem comentário. */
 function tokensOf(css: string, selector: string): Map<string, string> {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const blocks = [...bare.matchAll(new RegExp(`(?:^|(?<=\\}))\\s*${escaped}\\s*\\{([^}]*)\\}`, "g"))].map((match) => match[1]);
+  const blocks = [...bare.matchAll(new RegExp(`(?:^|(?<=[{}]))\\s*${escaped}\\s*\\{([^}]*)\\}`, "g"))].map((match) => match[1]);
   const tokens = new Map<string, string>();
   for (const block of blocks) {
     for (const match of block.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) tokens.set(match[1], match[2].trim().replace(/\s+/g, " "));
@@ -109,7 +109,9 @@ const c = (tokens: Map<string, string>, name: string): Rgba => {
 };
 
 /** O mínimo de contraste do texto da sidebar, por esquema, na seção 2 do plano (medido: a Preta dá 14,04 e não 15,1; o piso dela é 14) (com meia casa de folga de arredondamento). */
-const PISO_TEXTO_SIDEBAR: Record<Esquema, number> = { grafite: 8.6, branca: 10.8, preta: 14, azul: 9.5 };
+const PISO_TEXTO_SIDEBAR: Record<Esquema, number> = { grafite: 8.6, branca: 10.8, preta: 14, azul: 9.5, escuro: 12.7, contraste: 21 };
+/** O do texto do conteúdo e o do texto secundário (o Escuro aprovado dá 13,5). */
+const PISO_CONTEUDO: Record<Esquema, number> = { grafite: 14.1, branca: 14.1, preta: 14.1, azul: 14.1, escuro: 13.5, contraste: 21 };
 
 test("B-CONFIG-USUARIO T-09: contraste de todos os esquemas", () => {
   for (const scheme of ESQUEMAS) {
@@ -150,9 +152,9 @@ test("B-CONFIG-USUARIO T-09: contraste de todos os esquemas", () => {
     // botão recolher: ícone sobre o botão
     const edge = contrast(c(t, "--ps-sb-borda-botao-icone"), c(t, "--ps-sb-borda-botao"));
     assert.ok(edge >= 3, `${scheme}: ícone do botão de recolher ${edge.toFixed(2)} < 3`);
-    // conteúdo claro (14,2) e texto secundário (6,3)
+    // conteúdo e texto secundário (6,3)
     const content = contrast(c(t, "--ps-texto"), c(t, "--ps-conteudo-fundo"));
-    assert.ok(content >= 14.1, `${scheme}: texto do conteúdo ${content.toFixed(2)} < 14,2`);
+    assert.ok(content >= PISO_CONTEUDO[scheme] - 0.05, `${scheme}: texto do conteúdo ${content.toFixed(2)} < ${PISO_CONTEUDO[scheme]}`);
     const muted = contrast(c(t, "--ps-texto-mudo"), c(t, "--ps-conteudo-fundo"));
     assert.ok(muted >= 6.2, `${scheme}: texto secundário ${muted.toFixed(2)} < 6,3`);
     // entrada: botão principal e link
@@ -170,6 +172,8 @@ test("B-CONFIG-USUARIO T-09b: os esquemas pegam o que prometem — moldura, side
     branca: { "--ps-sb-solido": "#FFFFFF", "--ps-sb-ativo-fundo": "#FDC300", "--ps-sb-ativo-barra": "#232626", "--ps-sb-marca": "#3A3E3E", "--ps-sb-fundo-shell": "linear-gradient(155deg, #ECECE8 0%, #E6E6E1 45%, #DDDDD7 100%)" },
     preta: { "--ps-sb-solido": "#0E0E0E", "--ps-sb-ativo-fundo": "#FDC300", "--ps-sb-fundo-shell": "linear-gradient(155deg, #1C1C1C 0%, #0A0A0A 45%, #000 100%)" },
     azul: { "--ps-sb-solido": "#12385C", "--ps-sb-ativo-fundo": "#FFFFFF", "--ps-sb-ativo-texto": "#12385C", "--ps-sb-fundo-shell": "linear-gradient(155deg, #2A5680 0%, #0F3050 45%, #0B263F 100%)", "--ps-acao": "#1D4ED8" },
+    escuro: { "--ps-sb-solido": "#181A1A", "--ps-sb-ativo-fundo": "#FDC300", "--ps-conteudo-fundo": "#1F2222" },
+    contraste: { "--ps-sb-solido": "#000000", "--ps-sb-texto": "#FFFFFF", "--ps-conteudo-fundo": "#000000" },
   };
   const norm = (value: string) => value.replace(/\s+/g, "").toLowerCase();
   for (const scheme of ESQUEMAS) {
@@ -194,15 +198,17 @@ test("B-CONFIG-USUARIO T-09b: os esquemas pegam o que prometem — moldura, side
   }
 });
 
-test("B-CONFIG-USUARIO T-09c: a guarda oferece os quatro esquemas prontos, e só eles", async () => {
+test("B-CONFIG-USUARIO T-09c: a guarda oferece os seis esquemas prontos, e só eles", async () => {
   const storage = await import("../src/modules/appearance/theme.storage");
-  assert.deepEqual([...storage.THEME_COLORS], ["grafite", "branca", "preta", "azul"]);
+  assert.deepEqual([...storage.THEME_COLORS], ["grafite", "branca", "preta", "azul", "escuro", "contraste"]);
   assert.equal(storage.THEME_COLOR_LABELS.azul, "Azul-marinho");
   assert.equal(storage.sanitizeThemeColor("azul"), "azul");
   assert.equal(storage.DEFAULT_THEME_COLOR, "grafite");
-  // Escuro e Alto contraste só entram na F9: hoje, valor desconhecido volta ao Grafite
-  assert.equal(storage.sanitizeThemeColor("escuro"), "grafite");
-  assert.equal(storage.sanitizeThemeColor("contraste"), "grafite");
+  assert.equal(storage.THEME_COLOR_LABELS.escuro, "Escuro");
+  assert.equal(storage.THEME_COLOR_LABELS.contraste, "Alto contraste");
+  assert.equal(storage.sanitizeThemeColor("escuro"), "escuro");
+  assert.equal(storage.sanitizeThemeColor("contraste"), "contraste");
+  assert.equal(storage.sanitizeThemeColor("neon"), "grafite", "valor desconhecido volta ao Grafite");
   assert.equal(storage.isThemeColor("azul"), true);
 });
 

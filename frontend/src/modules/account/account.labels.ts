@@ -10,6 +10,8 @@ export const SCHEME_HINTS: Readonly<Record<ThemeColor, string>> = {
   branca: "Menu claro, com letras escuras.",
   preta: "Menu preto, com destaque amarelo.",
   azul: "Menu e botões azuis.",
+  escuro: "Tudo escuro, com letras claras.",
+  contraste: "Fundo preto, letras brancas e bordas fortes.",
 };
 
 export const LOCAL_ONLY_SCHEME_NOTICE = "Configurações salvas. Esta cor fica guardada só neste navegador.";

@@ -49,7 +49,7 @@ import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen"
 
 // B-FROTA-DANO-APROVACAO F2 — Frota · Danos refeita pela opção A da referência aprovada
 // `docs/claude-code-handoff/screen-refs/frota-danos-3opcoes.reference.html` ("Operacional fiel"), no padrão do sistema
-// (D-TELAS-SEGUEM-O-PADRAO; modelo `FinanceiroViewA`/`ChequesViewA`) e de blocos clicáveis (D-PADRAO-BLOCOS-CLICAVEIS):
+// (D-TELAS-SEGUEM-O-PADRAO; modelo `FinanceiroViewA`) e de blocos clicáveis (D-PADRAO-BLOCOS-CLICAVEIS):
 // cinco blocos que FILTRAM (com "Aguardando decisão"), faixa de custos, lista de uma linha com o motorista e o selo do
 // desconto, e o detalhe aberto logo abaixo da linha com as propriedades, "Cobrar do motorista"/"Não cobrar" e as ações.
 // Janela carregada uma vez (limit); filtros, busca, ordenação e paginação são client-side, como antes.

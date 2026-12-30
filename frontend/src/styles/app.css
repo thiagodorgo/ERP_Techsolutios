@@ -448,7 +448,7 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
 
 .ui-button--danger {
   background: var(--color-status-danger);
-  color: var(--text-inverse);
+  color: var(--tela-sobre-cor);
 }
 
 .ui-button--sm {
@@ -2390,7 +2390,7 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   border: 1px solid var(--tela-sobre-cor-borda);
   border-radius: 999px;
   background: var(--color-status-danger);
-  color: var(--text-inverse);
+  color: var(--tela-sobre-cor);
   font-size: 10px;
   font-weight: 900;
   line-height: 1;
@@ -3433,7 +3433,7 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   cursor: default;
 }
 .pat-dash-bars__canc {
-  background: var(--tela-fio);
+  background: var(--tela-trilho);
   border-radius: 2px 2px 0 0;
 }
 .pat-dash-bars__done {
@@ -4567,7 +4567,7 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   }
 }
 .ckb-skl {
-  background: var(--tela-fio);
+  background: var(--tela-trilho);
   background-image: linear-gradient(90deg, var(--tela-fio) 0px, var(--tela-neutro-fundo-4) 140px, var(--tela-fio) 280px);
   background-size: 380px 100%;
   animation: ckb-shim 1.15s linear infinite;
@@ -4626,7 +4626,7 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 .ckb-toast-msg {
   font-size: 13px;
   font-weight: 600;
-  color: var(--tela-sobre-cor);
+  color: var(--text-inverse);
   line-height: 1.4;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -4794,7 +4794,7 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 }
 .ckb-ed-btn--publish-locked,
 .ckb-ed-btn--publish-locked:hover:not(:disabled) {
-  background: var(--tela-fio);
+  background: var(--tela-trilho);
   color: var(--tela-texto-4);
   cursor: not-allowed;
 }
@@ -5332,7 +5332,7 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   width: 38px;
   height: 22px;
   border-radius: 99px;
-  background: var(--tela-fio-forte);
+  background: var(--tela-trilho-forte);
   position: relative;
   flex-shrink: 0;
   transition: background 0.15s;
@@ -8062,7 +8062,7 @@ button.opmap-os--atd {
 .nt-weeks__bars button { display: grid; grid-template-columns: 130px minmax(0, 1fr) 30px; gap: 9px; align-items: center; padding: 3px 6px; border: 0; background: transparent; color: var(--tela-texto-2); font: inherit; font-size: 11.5px; cursor: pointer; text-align: left; border-radius: 6px; }
 .nt-weeks__bars button:hover, .nt-weeks__bars button[aria-pressed="true"] { background: var(--tela-info-fundo); }
 .nt-weeks__bars button:focus-visible { outline: 2px solid var(--tela-info); outline-offset: 2px; }
-.nt-weeks__bars i { height: 10px; border-radius: 3px; background: var(--tela-fio); overflow: hidden; }
+.nt-weeks__bars i { height: 10px; border-radius: 3px; background: var(--tela-trilho); overflow: hidden; }
 .nt-weeks__bars i b { display: block; height: 100%; border-radius: inherit; background: var(--tela-info); }
 .nt-weeks__bars button:first-child i b { background: var(--tela-perigo-marca); }
 .nt-weeks__bars button:nth-child(2) i b { background: var(--tela-aviso-marca); }
@@ -8635,11 +8635,11 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .aparos-grupo-n { display: inline-flex; margin-left: 8px; padding: 1px 8px; border-radius: 99px; font-size: 10.5px; letter-spacing: 0; }
 .aparos-ciclo { display: flex; align-items: flex-start; padding: 12px 14px; background: var(--surface-panel); border: 1px solid var(--tela-fio); border-radius: 10px; overflow: hidden; }
 .aparos-ciclo__passo { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; text-align: center; }
-.aparos-ciclo__passo::before { content: ""; position: absolute; top: 9px; left: -50%; width: 100%; height: 2px; background: var(--tela-fio); z-index: 0; }
+.aparos-ciclo__passo::before { content: ""; position: absolute; top: 9px; left: -50%; width: 100%; height: 2px; background: var(--tela-trilho); z-index: 0; }
 .aparos-ciclo__passo:first-child::before { display: none; }
 .aparos-ciclo__passo.is-feito::before, .aparos-ciclo__passo.is-atual::before { background: var(--tela-info); }
-.aparos-ciclo__bola { z-index: 1; display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: 2px solid var(--tela-fio-forte); border-radius: 50%; background: var(--surface-panel); color: var(--tela-sobre-cor); }
-.aparos-ciclo__passo.is-feito .aparos-ciclo__bola { background: var(--tela-acao); border-color: var(--tela-info); }
+.aparos-ciclo__bola { z-index: 1; display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: 2px solid var(--tela-fio-forte); border-radius: 50%; background: var(--surface-panel); color: var(--surface-panel); }
+.aparos-ciclo__passo.is-feito .aparos-ciclo__bola { background: var(--tela-acao); color: var(--tela-sobre-cor); border-color: var(--tela-info); }
 .aparos-ciclo__passo.is-atual .aparos-ciclo__bola { border-color: var(--tela-info); box-shadow: 0 0 0 4px var(--tela-info-fundo-2); }
 .aparos-ciclo__passo.is-desvio .aparos-ciclo__bola { border-color: var(--tela-aviso-marca); box-shadow: 0 0 0 4px var(--tela-aviso-fundo-2); }
 .aparos-ciclo__passo b { font-size: 11px; font-weight: 700; color: var(--tela-texto-3); white-space: nowrap; }
@@ -8734,7 +8734,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .apardash-mini-tl li small { flex-shrink: 0; font-family: var(--font-mono); font-size: 11px; color: var(--tela-texto-4); }
 .apardash-etapas { display: flex; align-items: center; flex-wrap: wrap; font-size: 11px; }
 .apardash-etapas__item { display: flex; align-items: center; flex: 1 1 auto; }
-.apardash-etapas__sep { flex: 1; min-width: 10px; height: 2px; margin-bottom: 22px; background: var(--tela-fio); }
+.apardash-etapas__sep { flex: 1; min-width: 10px; height: 2px; margin-bottom: 22px; background: var(--tela-trilho); }
 .apardash-etapa { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 74px; font-weight: 600; text-align: center; color: var(--tela-texto-4); }
 .apardash-etapa i { width: 10px; height: 10px; border: 2px solid var(--tela-fio-forte); border-radius: 50%; background: var(--surface-panel); }
 .apardash-etapa small { font-family: var(--font-mono); font-size: 10.5px; color: var(--tela-texto-3); }
@@ -9216,7 +9216,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .users-months__empty{cursor:default}
 .users-cols b,.users-months b{font-size:12px;font-weight:800;color:var(--text-primary);min-height:15px}
 .users-cols i,.users-months i{display:block;width:70%;max-width:34px;border-radius:4px 4px 2px 2px}
-.users-months i{background:var(--tela-info)}.users-months__empty i{background:var(--tela-fio)}
+.users-months i{background:var(--tela-info)}.users-months__empty i{background:var(--tela-trilho)}
 .users-hygiene{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .users-hygiene button,.users-hygiene__locked{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-height:64px;padding:9px 11px;border:1px solid var(--tela-fio);border-radius:10px;background:var(--surface-panel-muted);color:var(--tela-texto);font:inherit;font-size:11.5px;font-weight:700;text-align:left;cursor:pointer}
 .users-hygiene button b{font-size:19px;font-weight:800}
@@ -9266,7 +9266,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .users-health__all small{font-size:11px;color:var(--text-secondary)}
 .users-health__checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 16px}
 .users-check{display:grid;grid-template-columns:10px minmax(0,1fr) auto;align-items:center;gap:10px;min-height:34px;padding:4px 8px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--tela-texto);font:inherit;font-size:12.5px;text-align:left;cursor:pointer}
-.users-check i{width:8px;height:8px;border-radius:50%;background:var(--tela-fio-forte)}
+.users-check i{width:8px;height:8px;border-radius:50%;background:var(--tela-trilho-forte)}
 .users-check b{font-size:14px;font-weight:800;font-variant-numeric:tabular-nums}
 .users-check small{font-size:11px;color:var(--text-secondary)}
 .users-check--locked{cursor:default;color:var(--text-secondary)}
@@ -9285,7 +9285,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .users-matrix__cell--total{background:var(--tela-roxo-fundo-2);color:var(--tela-roxo);border-color:var(--tela-roxo-borda)}
 .users-matrix__cell--altera{background:var(--tela-info-fundo-2);color:var(--tela-info-forte)}
 .users-matrix__cell--consulta{background:var(--tela-ceu-fundo);color:var(--tela-ceu);border-color:var(--tela-ceu-borda)}
-.users-matrix__cell--nenhum{background:var(--surface-panel-muted);color:var(--tela-fio-forte);cursor:default}
+.users-matrix__cell--nenhum{background:var(--surface-panel-muted);color:var(--tela-texto-3);cursor:default}
 .users-matrix__sw{display:inline-block!important;width:12px!important;height:12px!important;min-height:0!important;padding:0!important}
 .users-matrix thead th button:hover,.users-matrix thead th button[aria-pressed="true"],.users-matrix__role:hover,.users-matrix__role[aria-pressed="true"],button.users-matrix__cell:hover,button.users-matrix__cell[aria-pressed="true"]{border-color:var(--tela-info);box-shadow:0 0 0 1px var(--tela-info)}
 .users-locked{display:flex;align-items:center;gap:9px;padding:14px;border:1px dashed var(--tela-fio-forte);border-radius:10px;background:var(--surface-panel-muted);color:var(--text-secondary);font-size:12.5px}
@@ -9308,7 +9308,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .users-last{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12.5px}
 .users-last i{width:7px;height:7px;border-radius:50%}
 .users-last small{font-size:11px;color:var(--tela-texto-4)}
-.users-last--unknown{color:var(--tela-fio-forte)}
+.users-last--unknown{color:var(--tela-texto-3)}
 .users-ses-n{font-weight:800;font-variant-numeric:tabular-nums}
 .users-signal{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:3px 8px;border-radius:7px;overflow:hidden;font-size:11px;font-weight:700;line-height:1.2;vertical-align:middle;text-overflow:ellipsis;white-space:nowrap}
 .users-signals{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}

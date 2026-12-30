@@ -61,7 +61,7 @@ const overlayStyle: CSSProperties = {
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
-  color: "var(--tela-fio-forte)",
+  color: "var(--text-inverse)",
   fontSize: "var(--text-sm)",
   background: "rgb(var(--surface-glass-navy-rgb) / 55%)",
   pointerEvents: "none",

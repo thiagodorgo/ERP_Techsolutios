@@ -21,7 +21,7 @@ import type { LoadStatus, NotificationsTarget, ToNotifyItem, ToNotifyResult, Tra
 import { DeliveryAlert, DeliveryCell } from "./NotificationDispatchPanel";
 
 // B-LEG-M01-08 — "Notificações" (paridade com "Veículos a Notificar" e "Controle de Notificações" do sistema anterior).
-// Tela-modelo: a lista padronizada de Ordens de Serviço (`WorkOrdersPage` → `WorkOrdersViewA`): cabeçalho com título e
+// Tela-modelo: a lista padronizada de Ordens de Serviço (`WorkOrdersPage`): cabeçalho com título e
 // subtítulo, blocos clicáveis que filtram a lista (com o filtro visível e removível), linha de UMA altura sem botão que
 // abre o detalhe logo abaixo (um por vez), paginação do servidor. Componentes da biblioteca (PageHeader, KpiStatCard,
 // DenseTable, StatusPill, TablePager). VIEW PURA: tudo chega pelo modelo; as ações moram na página.

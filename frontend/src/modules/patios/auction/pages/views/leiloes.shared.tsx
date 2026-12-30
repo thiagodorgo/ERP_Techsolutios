@@ -240,7 +240,7 @@ export function LeiloesToolbar({ model }: { readonly model: LeiloesViewModel }) 
             aria-pressed={item.key === model.tab}
             onClick={() => model.onTab(item.key)}
           >
-            {item.label} <span style={{ opacity: 0.68, marginLeft: 2, fontVariantNumeric: "tabular-nums" }}>{tabCount(item.key)}</span>
+            {item.label} <span style={{ opacity: 0.88, marginLeft: 2, fontVariantNumeric: "tabular-nums" }}>{tabCount(item.key)}</span>
           </button>
         ))}
       </div>

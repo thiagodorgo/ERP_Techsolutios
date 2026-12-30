@@ -1,4 +1,4 @@
-// B-MARCA-LOGIN-SIDEBAR (fatia L) e B-CONFIGURACOES-USUARIO (F3) — os esquemas de cores do sistema: Grafite (a de fábrica), Branca, Preta e Azul-marinho (valor interno `azul`; Escuro e Alto contraste só na F9)
+// B-MARCA-LOGIN-SIDEBAR (fatia L) e B-CONFIGURACOES-USUARIO (F3) — os esquemas de cores do sistema: Grafite (a de fábrica), Branca, Preta, Azul-marinho (valor interno `azul`) e, com o conteúdo das telas também escuro (F9), Escuro e Alto contraste (`contraste`)
 // (D-DONO-2711-LOGIN-APROVADO-GRAFITE-CARTAO-BRANCO, D-DONO-2711-LOGIN-MAIS-BRANCA-E-PRETA, D-DONO-2511-MARCA-APARENCIA-PADRAO-C).
 // A cor vive no atributo `data-tema` do elemento raiz, e os tokens `--ps-*` de `styles/tokens/tokens.css` trocam por ele.
 //
@@ -10,14 +10,14 @@
 // Molde da guarda: `appearance.storage.ts` (todo acesso ao localStorage dentro de try/catch e cópia em memória).
 // §2.8: o id do usuário só compõe a chave local; nunca é renderizado.
 
-export const THEME_COLORS = ["grafite", "branca", "preta", "azul"] as const;
+export const THEME_COLORS = ["grafite", "branca", "preta", "azul", "escuro", "contraste"] as const;
 export type ThemeColor = (typeof THEME_COLORS)[number];
 
 /** A cor de fábrica (D-DONO-2511-MARCA-APARENCIA-PADRAO-C). */
 export const DEFAULT_THEME_COLOR: ThemeColor = "grafite";
 
 /** Os rótulos do seletor, sem "(aprovada)" (resposta `login-v2-q1` = "sem"). */
-export const THEME_COLOR_LABELS: Readonly<Record<ThemeColor, string>> = Object.freeze({ grafite: "Grafite", branca: "Branca", preta: "Preta", azul: "Azul-marinho" });
+export const THEME_COLOR_LABELS: Readonly<Record<ThemeColor, string>> = Object.freeze({ grafite: "Grafite", branca: "Branca", preta: "Preta", azul: "Azul-marinho", escuro: "Escuro", contraste: "Alto contraste" });
 
 export const THEME_STORAGE_PREFIX = "techsol.tema";
 export const DEVICE_THEME_KEY = `${THEME_STORAGE_PREFIX}.dispositivo`;

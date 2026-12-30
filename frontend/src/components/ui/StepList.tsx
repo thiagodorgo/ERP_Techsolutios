@@ -30,9 +30,9 @@ const STEPS_CSS = `
 .ui-steps [hidden]{display:none!important}
 .ui-steps__item{position:relative;padding-left:40px}
 .ui-steps__item+.ui-steps__item{margin-top:18px}
-.ui-steps__item:not(:last-child)::before{content:"";position:absolute;left:12px;top:32px;bottom:-14px;width:2px;border-radius:2px;background:var(--tela-fio)}
+.ui-steps__item:not(:last-child)::before{content:"";position:absolute;left:12px;top:32px;bottom:-14px;width:2px;border-radius:2px;background:var(--tela-trilho)}
 .ui-steps__item--done:not(:last-child)::before{background:var(--tela-sucesso-borda)}
-.ui-steps__mark{position:absolute;left:0;top:0;width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;background:var(--tela-fio);color:var(--tela-texto-3)}
+.ui-steps__mark{position:absolute;left:0;top:0;width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;background:var(--tela-trilho);color:var(--tela-texto-3)}
 .ui-steps__item--current .ui-steps__mark{background:var(--tela-acao);color:var(--tela-sobre-cor)}
 .ui-steps__item--done .ui-steps__mark{background:var(--tela-sucesso-solido);color:var(--tela-sobre-cor)}
 .ui-steps__head{display:flex;align-items:center;gap:8px;min-height:26px;margin-bottom:4px}
