@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 
+import { validateRollbackProof } from "../src/modules/legacy-import/cutover-gates.js";
 import { recordRehearsal } from "../src/modules/legacy-import/operational-evidence.js";
 import { dryRehearsalPhases } from "../src/modules/legacy-import/rehearsal.service.js";
 import {
@@ -41,11 +42,12 @@ function ports(change: Partial<RehearsalStepPorts> = {}) {
     readDatabaseBytes: async () => "900",
     readReconciled: async () => true,
     restore: async () => ({}),
-    runReturn: async () => ({ status: "passed", reason: null, captured: 0, differences: [] }),
+    runReturn: async () => ({ status: "passed", reason: null, captured: 0, replayed: 0, differences: [], otherOrganizations: 1 }),
     readVolume: async () => ({ media_bytes: "50", database_bytes: "800", rejections: { TEST_ROW: "4" } }),
     save: async (name, item) => { assert.ok(!saved.has(name)); saved.set(name, item); },
     load: async (name) => { assert.ok(saved.has(name)); return saved.get(name); },
     now: () => (clock += 1000),
+    clock: () => new Date(clock += 1000).toISOString(),
     ...change,
   };
   return { value, saved };
@@ -101,16 +103,23 @@ test("envio novo, ou fila que não foi medida no início, reprova a ausência de
 });
 
 test("cada volta roda a sua fase, e a reprovada guarda o motivo na pasta de trabalho", async () => {
+  const asked: string[] = [];
+  const good = ports({ runReturn: async (phase) => { asked.push(phase); return { status: "passed", reason: null, captured: 0, replayed: 0, differences: [], otherOrganizations: 1 }; } });
   for (const step of ["return_pre_open", "return_post_open"]) {
-    const asked: string[] = [];
-    const good = ports({ runReturn: async (phase) => { asked.push(phase); return { status: "passed", reason: null, captured: 0, differences: [] }; } });
     assert.equal((await run(step, good.value)).status, "passed");
-    assert.deepEqual(asked, [step]);
-    const record = { status: "failed", reason: "return_changed_data", captured: 2, differences: [] } as const;
+    const record = { status: "failed", reason: "return_changed_data", captured: 2, replayed: 0, differences: [], otherOrganizations: 1 } as const;
     const bad = ports({ runReturn: async () => record });
     assert.equal((await run(step, bad.value)).status, "failed");
-    assert.deepEqual(bad.saved.get(step), record);
+    assert.deepEqual(bad.saved.get(step), { ...record, proof: null });
+    assert.equal(bad.saved.has("rollback-receipts"), false);
+    // Retrato trocado no disco: a volta nem começa.
+    const swapped = ports({ measureFile: async () => ({ sha256: "9".repeat(64) }), runReturn: async () => assert.fail("não podia rodar") });
+    assert.equal((await run(step, swapped.value)).status, "failed");
   }
+  assert.deepEqual(asked, ["return_pre_open", "return_post_open"]);
+  const { identity: bound, content } = good.saved.get("rollback-receipts") as { identity: unknown; content: unknown[] };
+  assert.deepEqual(bound, identity);
+  assert.deepEqual(content.map((proof, index) => validateRollbackProof(proof, index ? "post_open" : "pre_open").status), ["passed", "passed"]);
 });
 
 test("pedido com campo a mais, organização trocada, pátio repetido ou fase desconhecida é recusado", async () => {

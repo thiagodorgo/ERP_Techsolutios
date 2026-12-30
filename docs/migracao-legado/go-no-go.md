@@ -17,7 +17,7 @@ A F10a entrega o contrato e os validadores puros. A leitura operacional dos regi
 | 09 | Inventário nominal de fluxos em uso e resultados individuais da paridade | Exigir os 89 IDs do inventário, aprovados uma única vez; falta o inventário operacional com os resultados. | T-10A-09 |
 | 10 | Registros de uso e aceite de T5/T7 no M14-08 | Exigir as duas telas disponíveis, cada uma com aceite datado e vinculado; falta a publicação dos registros do ensaio. | T-10A-10 |
 | 11 | Artefato realmente restaurado e contagens do `scripts/restore-drill.sh` | Conferir artefato, resultado e contagens; falta persistir prova vinculada ao snapshot, sem executar o drill dentro do verificador puro. | T-10A-10 |
-| 12 | Recibos privados `pre_open` e `post_open` do M14-11 | Validar campos, digest recalculado, identidade e igualdade dos eventos; falta o produtor M14-11. | T-10A-10 |
+| 12 | Recibos privados `pre_open` e `post_open` do M14-11 | Validar campos, digest recalculado, identidade e igualdade dos eventos. O ensaio produz o arquivo das duas voltas (`rehearsal-step.ts`); falta a execução real. | T-10A-10 |
 | 13 | Recibo privado do ensaio de aceite e recibos dos módulos M01–M13 | Exigir o contrato para aceite e o catálogo completo; faltam os recibos operacionais e a composição do ensaio F10b. | T-10A-02, T-10A-03, T-10A-04, T-10A-14 |
 | 14 | Duração de cada fase no recibo do ensaio e janela acordada | Recalcular `ceil(maior fase × 1,5) + testes e aceite`; falta a medição da F10b. | T-10A-05 |
 | 15 | Escala do ensaio e registro de aceites escritos, com consolidação do administrador do grupo | Cruzar os responsáveis e as datas de todas as áreas e conferir o consolidado; falta o registro auditado do ensaio. | T-10A-11 |

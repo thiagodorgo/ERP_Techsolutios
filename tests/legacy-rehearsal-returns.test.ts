@@ -6,8 +6,9 @@ import type { PrismaClient } from "@prisma/client";
 import { FINGERPRINT_TABLES, type LoadFingerprint } from "../scripts/legacy-import/load-fingerprint.js";
 import { copyDatabase, readLocalDatabase } from "../scripts/legacy-import/operational-evidence.js";
 import {
-  openCopy, readMaxWorkSeconds, readTechnicalConfirmation, runReturn, runReturnOnCopy, type ReturnRequest,
+  buildReturnProof, keepingOthersUnchanged, openCopy, readMaxWorkSeconds, readTechnicalConfirmation, runReturn, runReturnOnCopy, type ReturnRequest,
 } from "../scripts/legacy-import/rehearsal-returns.js";
+import { validateRollbackProof } from "../src/modules/legacy-import/cutover-gates.js";
 import { finalEvidenceFor } from "./helpers/m04-financial-cutover-evidence.js";
 import { openWithoutGates, prepareReturnCopy } from "./helpers/rehearsal-return-copy.js";
 import { createRollbackDrillMemory } from "./helpers/rollback-drill-memory.js";
@@ -59,7 +60,7 @@ async function copy(withFinancialReport = false, earlierEntries: Row[] = []) {
   }) as LoadFingerprint;
   return { db, batchId, request, entries, options: { readActor, readFingerprint, open: openWithoutGates(db, request) } };
 }
-const passed = (captured: number) => ({ status: "passed", reason: null, captured, differences: [] });
+const passed = (captured: number) => ({ status: "passed", reason: null, captured, replayed: captured, differences: [] });
 
 test("volta antes de abrir: chega ao fim com o ERP fechado e não roda duas vezes na mesma cópia", async () => {
   const { db, request, options } = await copy();
@@ -119,6 +120,31 @@ test("a cópia só abre com a evidência financeira aprovada, a cobertura medida
   assert.equal(await gated(evidence, true, { platform: randomUUID() }), "cutover_approval_missing");
   // Aberta pelo portão, a volta para na conciliação: o relatório que o portão exige traz dinheiro, e a remedição ainda não o relê.
   assert.equal(await gated(evidence), "legacy_rollback_reconciliation_pending");
+});
+
+test("mudança em outra organização reprova a volta que chegou ao fim", async () => {
+  const one = { ...Object.fromEntries(Object.keys(FINGERPRINT_TABLES).map((table) => [table, { rows: "2", cents: "0", sha256: "d".repeat(64) }])) } as LoadFingerprint;
+  const changed = { ...one, financial_entries: { rows: "3", cents: "0", sha256: "d".repeat(64) } };
+  const measure = (...reads: Record<string, LoadFingerprint>[]) =>
+    keepingOthersUnchanged(async () => new Map(Object.entries(reads.shift()!)), async () => passed(2) as never);
+  assert.deepEqual(await measure({ b: one, c: one }, { b: one, c: one }), { ...passed(2), otherOrganizations: 2 });
+  for (const after of [{ b: one, c: changed }, { b: one }, { b: one, c: one, d: one }, { b: one, d: one }] as Record<string, LoadFingerprint>[]) {
+    const record = await measure({ b: one, c: one }, after);
+    assert.deepEqual([record.status, record.reason, record.captured], ["failed", "return_changed_other_organization", 2]);
+  }
+});
+
+test("o recibo da volta sai no formato que o portão confere, e só de volta que passou", async () => {
+  const { request: { identity } } = await copy();
+  const [start, end] = ["2027-01-03T00:00:00.000Z", "2027-01-03T00:10:00.000Z"];
+  const record = { ...passed(2), otherOrganizations: 1 } as const;
+  const proof = (change: object = {}, from = start) => buildReturnProof("return_post_open", identity, { ...record, ...change } as never, from, end);
+  assert.equal(validateRollbackProof(proof(), "post_open").status, "passed");
+  assert.equal(validateRollbackProof(proof(), "pre_open").status, "blocked");
+  assert.equal(proof().other_organizations_compared, "1");
+  assert.throws(() => proof({ status: "failed" }), { reason: "return_proof_without_pass" });
+  assert.throws(() => proof({ replayed: 1 }), { reason: "return_proof_invalid" });
+  assert.throws(() => proof({}, "2027-01-04T00:00:00.000Z"), { reason: "return_proof_invalid" });
 });
 
 test("a confirmação técnica só vale para a organização e a execução que ela cita", async () => {

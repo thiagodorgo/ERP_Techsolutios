@@ -78,6 +78,8 @@ Cada volta roda numa cópia própria, porque uma volta concluída nunca reabre. 
 - A volta depois da abertura abre só a cópia, pela mesma composição da virada: o portão financeiro lê `financial_evidence` e reprova sem ele. Depois grava três lançamentos de um centavo: antes de T0, em T0 e depois. A captura precisa trazer só os dois últimos. Isso mede a volta e não prova que a abertura real está pronta.
 - A conciliação usa a medição do próprio ERP, com o dinheiro por grupo em centavos. Se o relatório da carga traz dinheiro fora dessa régua, paridade, fiscal, mídia ou geografia, essa medição não sabe reler e a fase reprova com `legacy_rollback_reconciliation_pending`. Hoje isso alcança todo lote que o portão financeiro aprova, porque o portão exige dinheiro e paridade no relatório: a fase só passa no ensaio completo depois que a remedição cobrir esses dois.
 - O motivo da reprovação e as diferenças ficam em `<execucao>-return_pre_open.json` e `<execucao>-return_post_open.json`, na pasta de trabalho.
+- Cada volta confere de novo os hashes do retrato e do manifesto, e compara todas as outras organizações da cópia antes e depois, uma por vez. Mudança em qualquer uma reprova com `return_changed_other_organization`. O recibo diz quantas foram comparadas: zero quer dizer que o ensaio tinha uma organização só.
+- Com as duas aprovadas, nasce `<execucao>-rollback-receipts.json`, já no formato da origem `rollbackReceipts`. Aponte o índice de origens para ele; ninguém digita a prova.
 - A prova usa lançamento financeiro. Entrada de veículo, documento fiscal e envio confirmado são provados nas suítes de banco da volta.
 
 ### Preparar, congelar e abrir

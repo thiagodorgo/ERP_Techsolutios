@@ -61,7 +61,7 @@ export function readLocalDatabase(value: string | undefined, use: "source" | Dis
   return url;
 }
 
-async function readOnly<T>(
+export async function readOnly<T>(
   url: URL, work: (tx: Prisma.TransactionClient) => Promise<T>, options?: Parameters<ReturnType<typeof createPrismaClient>["$transaction"]>[1],
 ): Promise<T> {
   const client = createPrismaClient(url.href);

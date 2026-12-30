@@ -8,7 +8,7 @@ import { runCutoverTransition } from "../scripts/legacy-import/cutover-transitio
 import { compareLoadFingerprints, readLoadFingerprint } from "../scripts/legacy-import/load-fingerprint.js";
 import { readOnlyTenant } from "../scripts/legacy-import/operational-evidence.js";
 import { readFollowupCounts } from "../scripts/legacy-import/post-cutover-followup.js";
-import { runReturn, type ReturnPhase } from "../scripts/legacy-import/rehearsal-returns.js";
+import { buildReturnProof, keepingOthersUnchanged, readOtherOrganizations, runReturn, type ReturnPhase } from "../scripts/legacy-import/rehearsal-returns.js";
 import { readExternalEffects, readVolume } from "../scripts/legacy-import/rehearsal-step.js";
 import { openWithoutGates, prepareReturnCopy } from "./helpers/rehearsal-return-copy.js";
 
@@ -102,8 +102,12 @@ test("ferramentas da virada no PostgreSQL: leitura por organização, carga repe
       const readActor = async (_tx: unknown, _tenant: string, userId: string) => ({
         platformOperator: userId === people.platform, groupManager: userId === people.group, finance: userId === people.finance, identityId: userId,
       });
-      assert.deepEqual(await runReturn(phase, db, request, { readActor, readFingerprint: () => fingerprint(returned), open: openWithoutGates(db, request) }),
-        { status: "passed", reason: null, captured, differences: [] });
+      const record = await keepingOthersUnchanged(() => readOtherOrganizations(url, returned), () =>
+        runReturn(phase, db, request, { readActor, readFingerprint: () => fingerprint(returned), open: openWithoutGates(db, request) }));
+      assert.ok(record.otherOrganizations >= 1);
+      assert.deepEqual(record, { status: "passed", reason: null, captured, replayed: captured, differences: [], otherOrganizations: record.otherOrganizations });
+      const now = new Date().toISOString();
+      assert.equal(buildReturnProof(phase, request.identity, record, now, now).status, "passed");
       assert.deepEqual(await fingerprint(), other);
     });
   }

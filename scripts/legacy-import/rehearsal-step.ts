@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import type { Prisma } from "@prisma/client";
 
 import { isCutoverIdentity } from "../../src/modules/legacy-import/cutover-gates.js";
+import type { CutoverIdentity } from "../../src/modules/legacy-import/cutover-origins.js";
 import { OperationalEvidenceError, type RehearsalContext } from "../../src/modules/legacy-import/operational-evidence.js";
 import { readReconciliationBatchTx } from "../../src/modules/legacy-import/reconciliation-prisma.repository.js";
 import { readCombinedCutoverReconciliation } from "../../src/modules/legacy-import/reconciliation.service.js";
@@ -14,7 +15,8 @@ import {
   measureFile, readLocalDatabase, readOnlyTenant, readPrivateJson, recordEvidence, resolveReceiptDestination, writeReceipt,
 } from "./operational-evidence.js";
 import {
-  readMaxWorkSeconds, readTechnicalConfirmation, runReturnOnCopy, type ReturnPeople, type ReturnPhase, type ReturnRecord,
+  buildReturnProof,
+  readMaxWorkSeconds, readTechnicalConfirmation, runReturnOnCopy, type ReturnPeople, type ReturnPhase, type ReturnOnCopyRecord,
 } from "./rehearsal-returns.js";
 
 /** Pedido privado do ensaio. A pasta de trabalho fica fora do repositório e guarda uma leitura por execução. */
@@ -55,11 +57,13 @@ export type RehearsalStepPorts = {
   /** Cada lote carregado precisa estar concluído, com a conciliação dele gravada e pronta. */
   readReconciled(batches: readonly string[]): Promise<boolean>;
   restore(receiptPath: string): Promise<unknown>;
-  runReturn(phase: ReturnPhase): Promise<ReturnRecord>;
+  runReturn(phase: ReturnPhase): Promise<ReturnOnCopyRecord>;
   readVolume(batches: readonly string[]): Promise<Volume>;
   save(name: string, value: unknown): Promise<void>;
   load(name: string): Promise<unknown>;
   readonly now: () => number;
+  /** Hora do comando, para o recibo das voltas. */
+  readonly clock: () => string;
 };
 
 const refuse = (reason: string): never => { throw new OperationalEvidenceError(reason); };
@@ -84,6 +88,12 @@ export function readStepRequest(config: unknown, context: unknown): { config: Re
     return refuse("rehearsal_step_request_invalid");
   }
   return { config: asked as RehearsalStepConfig, context: received as RehearsalContext };
+}
+
+/** O retrato e o manifesto no disco continuam sendo os do corte aprovado. */
+async function sourceMatches(ports: RehearsalStepPorts, config: RehearsalStepConfig, identity: CutoverIdentity): Promise<boolean> {
+  const [snapshot, manifest] = [await ports.measureFile(config.snapshot_path), await ports.measureFile(config.manifest_path)];
+  return snapshot.sha256 === identity.snapshot_sha256 && manifest.sha256 === identity.manifest_sha256;
 }
 
 async function loadTwice(config: RehearsalStepConfig, ports: RehearsalStepPorts): Promise<boolean> {
@@ -124,10 +134,18 @@ async function probe(ports: RehearsalStepPorts) {
 }
 
 /** O motivo de uma volta reprovada fica na pasta de trabalho; o recibo só diz que a fase não passou. */
-async function runReturnPhase(phase: ReturnPhase, ports: RehearsalStepPorts): Promise<boolean> {
+async function runReturnPhase(phase: ReturnPhase, ports: RehearsalStepPorts, config: RehearsalStepConfig, identity: CutoverIdentity): Promise<boolean> {
+  if (!await sourceMatches(ports, config, identity)) return false;
+  const started_at = ports.clock();
   const record = await ports.runReturn(phase);
-  await ports.save(phase, record);
-  return record.status === "passed";
+  const proof = record.status === "passed" ? buildReturnProof(phase, identity, record, started_at, ports.clock()) : null;
+  await ports.save(phase, { ...record, proof });
+  if (proof && phase === "return_post_open") {
+    const earlier = (await ports.load("return_pre_open") as { readonly proof: unknown }).proof;
+    // As duas provas juntas, no formato que `cutover.sh` lê em `rollbackReceipts`.
+    if (earlier) await ports.save("rollback-receipts", { identity, content: [earlier, proof] });
+  }
+  return proof !== null;
 }
 
 /** Uma fase por chamada. */
@@ -136,9 +154,8 @@ export async function runRehearsalStep(rawConfig: unknown, rawContext: unknown, 
   if (step === "probe") return probe(ports);
   const phases: Record<typeof step, () => Promise<boolean>> = {
     async source_frozen() {
-      const [snapshot, manifest] = [await ports.measureFile(config.snapshot_path), await ports.measureFile(config.manifest_path)];
       await ports.save("effects", await ports.readEffects());
-      return snapshot.sha256 === scope.identity.snapshot_sha256 && manifest.sha256 === scope.identity.manifest_sha256;
+      return sourceMatches(ports, config, scope.identity);
     },
     load: () => loadTwice(config, ports),
     async reconciliation() {
@@ -149,8 +166,8 @@ export async function runRehearsalStep(rawConfig: unknown, rawContext: unknown, 
       await ports.restore(config.restore_request);
       return true;
     },
-    return_pre_open: () => runReturnPhase("return_pre_open", ports),
-    return_post_open: () => runReturnPhase("return_post_open", ports),
+    return_pre_open: () => runReturnPhase("return_pre_open", ports, config, scope.identity),
+    return_post_open: () => runReturnPhase("return_post_open", ports, config, scope.identity),
     async external_effects() {
       const before = await ports.load("effects") as EffectCounts;
       const after = await ports.readEffects();
@@ -268,6 +285,7 @@ function realPorts(config: RehearsalStepConfig, context: RehearsalContext, env: 
     save: async (name, value) => writeReceipt(await resolveReceiptDestination(file(name)), value),
     load: (name) => readPrivateJson(file(name)),
     now: () => Math.trunc(performance.now()),
+    clock: () => new Date().toISOString(),
   };
 }
 
