@@ -106,7 +106,7 @@ test("T-VLT-BRIDGE ponte usa contexto transacional e não expõe segredo nas sa�
     return { status: 200, body: { flowStatus: "IssueFailed", message: secret, token: secret } };
   } });
   await runtime.assertReady(binding);
-  responses.push(await runtime.queryStatus({ tenantId, issuerSettingId: binding.issuerSettingId, document: "00000000000191", municipalityCode: "3550308", credentialSecretRef: binding.credentialSecretRef, providerSelection: binding }, { externalId: "synthetic-invoice" }));
+  await assert.rejects(runtime.queryStatus({ tenantId, issuerSettingId: binding.issuerSettingId, document: "00000000000191", municipalityCode: "3550308", credentialSecretRef: binding.credentialSecretRef, providerSelection: binding }, { externalId: "synthetic-invoice" }), error => { assert.equal((error as { code: string }).code, "private_provider_secret_in_response"); responses.push(String(error), JSON.stringify(error)); return true; });
   assert.equal(contexts.length, 3);
   for (const args of contexts) assert.equal(args[1], tenantId);
   assert.equal(m.queries.length, 3);

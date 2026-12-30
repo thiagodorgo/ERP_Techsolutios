@@ -47,6 +47,13 @@ export abstract class PrivateNfseAdapter {
     let response: PrivateNfseResponse;
     try { response = await this.deps.transport({ provider: this.provider, environment: this.deps.binding.environment, method, path, headers, ...(body !== undefined ? { body } : {}) }); }
     catch { throw new PrivateNfseFailure("private_provider_unavailable"); }
+    let serialized: string;
+    try { serialized = JSON.stringify([response.body, response.location, response.contentType]); }
+    catch { throw new PrivateNfseFailure("private_provider_unavailable"); }
+    const sensitive = new Set([token, Buffer.from(token).toString("base64"), Buffer.from(`${token}:`).toString("base64"), ...Object.values(headers)]);
+    if (response.status >= 200 && response.status < 300 && [...sensitive].some(value => serialized.includes(value) || (response.bytes && Buffer.from(response.bytes).includes(Buffer.from(value))))) {
+      throw new PrivateNfseFailure("private_provider_secret_in_response");
+    }
     if (response.status === 429) throw new PrivateNfseFailure("private_provider_rate_limited", response.retryAfterMs);
     if (response.status >= 500 || response.status === 408 || response.status === 425 || response.status < 200 || (response.status >= 300 && response.status < 400)) throw new PrivateNfseFailure("private_provider_unavailable");
     if (response.status === 401 || response.status === 403) throw new NfseDispatchClosedError();
