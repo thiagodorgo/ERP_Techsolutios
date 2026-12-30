@@ -310,27 +310,26 @@ class _ChecklistErrorBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.psCores;
+    final letra = p.textoSobreEstado(p.erro);
     return Material(
-      color: Theme.of(context).colorScheme.errorContainer,
+      color: p.erroFundo,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         child: Row(
           children: [
-            Icon(
-              Icons.cloud_off_outlined,
-              size: 16,
-              color: Theme.of(context).colorScheme.onErrorContainer,
-            ),
+            Icon(Icons.cloud_off_outlined, size: 16, color: letra),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
                 message,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onErrorContainer,
-                ),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: letra),
               ),
             ),
             TextButton(
+              style: TextButton.styleFrom(foregroundColor: letra),
               onPressed: onRetry,
               child: const Text('Tentar novamente'),
             ),

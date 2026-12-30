@@ -71,6 +71,69 @@ CampoCores campoTom(BuildContext context, CampoTom tom) {
   return CampoCores(frente, fundo);
 }
 
+/// A letra comum sobre o fundo de um tom: no alto contraste o fundo é cheio, e
+/// a letra branca do tema não se lê nele.
+Color _letraSobre(BuildContext context, CampoCores cores) =>
+    context.psCores.altoContraste ? cores.frente : context.psCores.texto;
+
+/// Cartão no fundo de um tom de situação. O que [builder] monta (texto, ícone,
+/// linha e botão sem fundo) já nasce com letra legível sobre ele.
+class CampoCartaoTom extends StatelessWidget {
+  const CampoCartaoTom({required this.tom, required this.builder, super.key});
+
+  final CampoTom tom;
+  final WidgetBuilder builder;
+
+  @override
+  Widget build(BuildContext context) {
+    final cores = campoTom(context, tom);
+    final letra = _letraSobre(context, cores);
+    final tema = Theme.of(context);
+    final semFundo = ButtonStyle(
+      foregroundColor: WidgetStatePropertyAll(letra),
+      iconColor: WidgetStatePropertyAll(letra),
+    );
+    return Card(
+      color: cores.fundo,
+      child: Theme(
+        data: tema.copyWith(
+          textTheme: tema.textTheme.apply(
+            bodyColor: letra,
+            displayColor: letra,
+          ),
+          iconTheme: tema.iconTheme.copyWith(color: letra),
+          outlinedButtonTheme: OutlinedButtonThemeData(
+            style: semFundo
+                .copyWith(
+                  side: WidgetStatePropertyAll(
+                    BorderSide(
+                      color: letra,
+                      width: context.psCores.larguraBorda,
+                    ),
+                  ),
+                )
+                .merge(tema.outlinedButtonTheme.style),
+          ),
+          textButtonTheme: TextButtonThemeData(
+            style: semFundo.merge(tema.textButtonTheme.style),
+          ),
+        ),
+        child: IconTheme.merge(
+          data: IconThemeData(color: letra),
+          child: ListTileTheme.merge(
+            textColor: letra,
+            iconColor: letra,
+            child: DefaultTextStyle.merge(
+              style: TextStyle(color: letra),
+              child: Builder(builder: builder),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Selo de situação no cabeçalho (`pill`) ou chip dentro de um cartão.
 class CampoSelo {
   const CampoSelo(this.texto, this.tom);
@@ -388,6 +451,7 @@ class CampoFaixa extends StatelessWidget {
               TextButton(
                 style: TextButton.styleFrom(
                   minimumSize: const Size(campoAlvoMinimo, campoAlvoMinimo),
+                  foregroundColor: _letraSobre(context, cores),
                 ),
                 onPressed: onAcao,
                 child: Text(acao!),

@@ -51,7 +51,35 @@ List<String> ferem(Map<String, String> fontes) {
   return achados;
 }
 
+/// O tom de estado do `ColorScheme`: fora do tema, a cor sai de `PsCores`, que
+/// sabe a letra certa sobre cada fundo (CA-15 do B-PADRAO-MOBILE).
+final _tomDoEsquema = RegExp(
+  r'\.(?:error|onError|errorContainer|onErrorContainer|tertiary|onTertiary|'
+  r'tertiaryContainer|onTertiaryContainer)\b',
+);
+
+List<String> tonsForaDePsCores(Map<String, String> fontes) => [
+  for (final e in fontes.entries)
+    if (!e.key.startsWith('lib/shared/theme/') &&
+        (e.value.contains('colorScheme') || e.value.contains('ColorScheme')))
+      for (final (i, linha) in e.value.split('\n').indexed)
+        if (_tomDoEsquema.hasMatch(linha) &&
+            RegExp(r'(?:\bcs|[sS]cheme)\s*\.').hasMatch(linha))
+          '${e.key}:${i + 1}',
+];
+
 void main() {
+  test('tom de estado sai de PsCores, nunca do ColorScheme', () {
+    expect(tonsForaDePsCores(_fontes()), isEmpty);
+    expect(
+      tonsForaDePsCores({
+        'lib/features/x.dart': 'final a = 1;\nTheme.of(c).colorScheme.error;',
+        'lib/shared/theme/y.dart': 'colorScheme.error',
+      }),
+      ['lib/features/x.dart:2'],
+    );
+  });
+
   test('uma peça, um lugar, cor só por PsCores', () {
     expect(ferem(_fontes()), isEmpty);
   });
