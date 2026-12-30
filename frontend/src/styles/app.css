@@ -13393,3 +13393,9 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-telemetry-empty-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-inverse); font-size: var(--text-sm); font-weight: 600; background: rgb(var(--surface-glass-navy-rgb) / 55%); border-radius: var(--radius-md, 10px); pointer-events: none; }
 
 .pat-work-orders-stack { display: flex; flex-direction: column; gap: var(--space-12); }
+
+.pat-statement-section-title { font-size: var(--text-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--text-secondary); margin: var(--space-16) 0 var(--space-8); }
+
+.pat-statement-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(190px, 22%), 1fr)); gap: var(--space-12); }
+
+.pat-statement-filter-field { min-width: 260px; }

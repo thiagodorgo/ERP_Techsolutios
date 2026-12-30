@@ -29,19 +29,9 @@ const FIELD_ID: Record<string, string> = {
   description: "statement-adj-description",
 };
 
-const sectionTitleStyle: CSSProperties = {
-  fontSize: "var(--text-xs)",
-  fontWeight: 700,
-  textTransform: "uppercase",
-  letterSpacing: ".06em",
-  color: "var(--text-secondary)",
-  margin: "var(--space-16) 0 var(--space-8)",
-};
 // Em paisagem (regra do dono): os campos lado a lado e o botão à vista também com aviso aberto e tela baixa (924×540).
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(max(190px, 22%), 1fr))", gap: "var(--space-12)" };
+
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const fieldsetStyle: CSSProperties = { border: 0, margin: 0, padding: 0, minWidth: 0 };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 function todayLocalDate(): string {
   const now = new Date();
@@ -150,9 +140,9 @@ export function StatementAdjustmentModal({
           Lançamento manual de <strong>Ajuste</strong> no extrato de <strong>{professionalLabel}</strong>.
         </p>
 
-        <fieldset style={fieldsetStyle} disabled={alreadyRecorded}>
-          <h3 style={sectionTitleStyle}>Dados do ajuste</h3>
-          <div style={gridStyle}>
+        <fieldset className="pat-fuel-fieldset" disabled={alreadyRecorded}>
+          <h3 className="pat-statement-section-title">Dados do ajuste</h3>
+          <div className="pat-statement-grid">
             <div>
               <Select
                 id={FIELD_ID.direction}
@@ -228,7 +218,7 @@ export function StatementAdjustmentModal({
           </div>
         </fieldset>
 
-        <footer style={footerStyle}>
+        <footer className="pat-form-footer">
           {alreadyRecorded ? (
             <Button type="button" onClick={onClose}>
               Fechar
