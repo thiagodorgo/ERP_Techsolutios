@@ -126,7 +126,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             ? error.safeMessage
             : 'Não foi possível entrar. Verifique os dados ou tente novamente.',
       AsyncData(:final value)
-          when value.status == AuthStatus.expired && value.safeError != null =>
+          when (value.status == AuthStatus.expired ||
+                  value.status == AuthStatus.unauthenticated) &&
+              value.safeError != null =>
         value.safeError,
       _ => null,
     };
