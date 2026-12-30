@@ -1,7 +1,8 @@
 import { Building2, CircleAlert, Plus, Users } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { usePaletteSource } from "../../../components/command-palette/sources";
 import { DenseTable } from "../../../components/dense-list";
 import type { DenseColumn } from "../../../components/dense-list/types";
 import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
@@ -213,6 +214,18 @@ export function PlatformTenantsPage() {
   const order = params.get("ordem") === "usuarios" ? "usuarios" : null;
   const write = (key: string, value: string) => { const next = new URLSearchParams(params); value ? next.set(key, value) : next.delete(key); setParams(next, { replace: true }); };
   const changeExpanded = (value: string | null) => { setExpandedId(value); write("org", value ?? ""); };
+  const searchOrganizations = useCallback((term: string) => {
+    const matches = filterPlatformOrganizations(organizations.rows, { query: term, groupId: "", status: "all" });
+    return matches.map((row) => ({
+      id: row.id,
+      label: row.name,
+      open: () => {
+        setExpandedId(row.id);
+        setParams({ org: row.id });
+      },
+    }));
+  }, [organizations.rows, setParams]);
+  usePaletteSource(organizations.status === "ready" ? searchOrganizations : null);
   const actionPermissions = ["platform:tenants:update", "platform:tenants:suspend", "platform:users:create_admin", "platform:billing:manage", "platform:billing:read"].filter(has);
   const returnSearch = params.toString() ? `?${params.toString()}` : "";
 

@@ -351,3 +351,10 @@ test("A lista não duplica a busca da barra lateral", async () => {
   assert.equal(elements(page.container, (element) => element.localName === "input").length, 0);
   await page.unmount();
 });
+
+test("A busca lateral abre a lista recortada pelo endereço", async () => {
+  const page = await mount("/platform/tenants?q=Organização%20A");
+  assert.match(text(page.container), /Organização A/);
+  assert.doesNotMatch(text(page.container), /Organização B/);
+  await page.unmount();
+});
