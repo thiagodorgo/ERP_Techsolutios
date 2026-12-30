@@ -21,13 +21,16 @@ test("B-LEG-M12-07b liga a tela, o menu e a permissão própria", async () => {
 });
 
 test("B-LEG-M12-07b mantém os 11 itens aprovados na tela e no dossiê", async () => {
-  const [page, dossier, processes] = await Promise.all([
+  const [page, modal, dossier, processes] = await Promise.all([
     read("frontend/src/modules/registry/financial-institutions/pages/FinancialInstitutionsPage.tsx"),
+    read("frontend/src/modules/registry/financial-institutions/components/FinancialInstitutionFormModal.tsx"),
     read("frontend/src/modules/patios/processes/components/ProcessFinancialInstitutionCard.tsx"),
     read("frontend/src/modules/patios/processes/pages/ProcessosPage.tsx"),
   ]);
-  for (const marker of ["Com outros nomes", "Comuns a todas", "Veículos financiados em pátio", "Também conhecida como", "Nomes parecidos", "Usar a existente|onUseExisting", "Todas", "Ativas", "Inativas", "Editar", "Inativar"]) assert.match(page, new RegExp(marker));
+  for (const marker of ["Com outros nomes", "Comuns a todas", "Veículos financiados em pátio", "Também conhecida como", "onUseExisting", "Todas", "Ativas", "Inativas", "Editar", "Inativar"]) assert.match(page, new RegExp(marker));
   for (const marker of ["Possui financiamento", "Incluir financeira", "Sem permissão para incluir", "Onde a financeira aparece", "Notificação ao proprietário", "Leilão", "Na lista de Processos", "Buscar financeira", "financiado=sim"]) assert.match(dossier, new RegExp(marker));
+  // O aviso de nome parecido mora na janela de cadastro, que a página abre.
+  for (const marker of ["Parecidas com o que você digitou", "Usar a existente"]) assert.match(modal, new RegExp(marker));
   assert.match(processes, /label="Financiados"/);
 });
 

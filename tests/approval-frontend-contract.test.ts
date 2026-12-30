@@ -14,8 +14,15 @@ test("frontend de OS expoe painel e comandos de approval com bloqueio por permis
   // a aba "Informações gerais" (GeneralInfoTab), ligado ao service real de approval. O contrato (painel +
   // comandos + gating por permissão) segue intacto — só mudou de arquivo.
   assert.match(tab, /ApprovalPanel/);
-  assert.match(tab, /<ApprovalDecisionPanel approval=\{approval\} canDecide=\{canDecide\} decision=\{decision\}/);
+  assert.match(tab, /<ApprovalDecisionPanel (?:key=\{approval\.id\} )?approval=\{approval\} canDecide=\{canDecide\} decision=\{decision\}/);
   assert.match(panel, /approveOperationalApproval/);
+  // Sem permissão, o painel devolve antes de montar qualquer comando.
+  const locked = panel.indexOf('if (approval.status !== "pending_approval" || !canDecide) {');
+  assert.ok(locked >= 0);
+  assert.match(panel.slice(locked), /^if [^\n]+\n\s+return /);
+  const lockedEnd = panel.indexOf("\n  }", locked);
+  assert.doesNotMatch(panel.slice(locked, lockedEnd), /<button|<Button|onClick/);
+  assert.ok(panel.indexOf("onClick", panel.indexOf("export function ApprovalDecisionPanel")) > lockedEnd);
   assert.match(panel, /rejectOperationalApproval/);
   assert.match(panel, /Aprovar/);
   assert.match(panel, /Recusar/);

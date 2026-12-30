@@ -102,8 +102,10 @@ const refreshCases = [
     result: { kind: "rejected", message: "Rejeição da consulta", code: "provider_rejected" }, status: "CANCELLING" },
   { name: "resposta incerta mantém cancelamento nacional pendente", providerCode: "NATIONAL",
     result: { kind: "other", text: "Resposta inconclusiva" }, status: "CANCELLING" },
-  { name: "emissor legado conserva a transição de confirmação", providerCode: null,
-    result: { kind: "confirmed", number: "42" }, status: "CANCELLED" },
+  { name: "emissor legado: a confirmação da nota não conclui o cancelamento", providerCode: null,
+    result: { kind: "confirmed", number: "42" }, status: "CANCELLING" },
+  { name: "emissor legado: o cancelamento explícito conclui", providerCode: null,
+    result: { kind: "cancelled" }, status: "CANCELLED" },
 ] as const satisfies readonly {
   name: string;
   providerCode: FiscalDocument["providerCode"];

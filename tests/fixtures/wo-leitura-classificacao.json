@@ -1098,6 +1098,9 @@
   "GET /api/v1/platform/tenants/:tenantId/provider-change-confirmers": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/platform/tenants/:tenantId/vehicle-connect/:environment": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/platform/vehicle-margins": {
     "classe": "NAO-ALCANCADA"
   },

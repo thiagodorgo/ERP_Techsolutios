@@ -216,7 +216,7 @@ test("T-04 · G-01 · POST reissue retoma a confirmação tardia e devolve a nov
     if (failAfterClaim && result && typeof result === "object" && "port" in result) {
       throw new ImpoundPaymentError(500, "INTERNAL_SERVER_ERROR", "unknown_error", "Unexpected error.");
     }
-    if (loseFinalResponse && result && typeof result === "object" && "id" in result) {
+    if (loseFinalResponse && result && typeof result === "object" && "value" in result) {
       throw new ImpoundPaymentError(500, "INTERNAL_SERVER_ERROR", "unknown_error", "Unexpected error.");
     }
     return result;

@@ -43,7 +43,9 @@ export async function getPurchaseOrder(context: PurchaseOrderContext, id: string
 }
 
 export async function savePurchaseOrder(context: PurchaseOrderContext, body: PurchaseDraftPayload, id?: string): Promise<PurchaseOrderRow> {
-  const response = await apiRequest<{ data: PurchaseOrderRow }>(id ? orderPath(id) : "/purchase-orders", { ...context, method: id ? "PATCH" : "POST", body });
+  const response = id
+    ? await apiRequest<{ data: PurchaseOrderRow }>(orderPath(id), { ...context, method: "PATCH", body })
+    : await apiRequest<{ data: PurchaseOrderRow }>("/purchase-orders", { ...context, method: "POST", body });
   return response.data;
 }
 
@@ -71,5 +73,7 @@ export async function changePurchaseOrder(context: PurchaseOrderContext, id: str
 }
 
 export async function decidePurchaseOrder(context: PurchaseOrderContext, id: string, decision: "approve" | "reject", reason?: string): Promise<void> {
-  await apiRequest(`/purchase-orders/${id}/${decision}`, { ...context, method: "POST", body: reason ? { reason } : {} });
+  const request = { ...context, method: "POST" as const, body: reason ? { reason } : {} };
+  if (decision === "approve") await apiRequest(`/purchase-orders/${id}/approve`, request);
+  else await apiRequest(`/purchase-orders/${id}/reject`, request);
 }
