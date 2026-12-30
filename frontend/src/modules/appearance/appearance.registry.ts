@@ -131,17 +131,6 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Por organização" },
     ],
   },
-  // B-ASS-11 — Minha assinatura, a tela do cliente (referência `screen-refs/minha-assinatura-3opcoes.reference.html`,
-  // aprovada pelo dono em 14/11 sem ajuste, D-ASS11-MAQUETE-APROVADA). Padrão A, sem entrada em SCREEN_DEFAULT_APPEARANCE.
-  {
-    key: "minha-assinatura",
-    label: "Minha assinatura",
-    options: [
-      { value: "A", label: "Padrão fiel" },
-      { value: "B", label: "Analítica" },
-      { value: "C", label: "Situação primeiro" },
-    ],
-  },
   // B-GUI-02 — Vistorias da OS (referência `screen-refs/os-vistorias-3opcoes.reference.html`, a maquete aprovada pelo dono em
   // 17/11, D-DONO-1711-RETOMADA-APROVA-TUDO item 3). Padrão A, sem entrada em SCREEN_DEFAULT_APPEARANCE.
   {
@@ -182,4 +171,5 @@ export const READY_SCREENS: Readonly<Record<string, Appearance>> = Object.freeze
   "processo-dossie": "C",
   "acervo-legado": "B",
   "troca-senha": "A",
+  "minha-assinatura": "B",
 });

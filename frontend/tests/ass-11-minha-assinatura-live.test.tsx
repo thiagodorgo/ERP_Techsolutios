@@ -7,7 +7,7 @@ import { elements, installMiniDom, propsOf, text, type MiniDomElement, type Mini
 // B-ASS-11 (F5, Emenda 1 §8.1 e Emenda 1.1 §5.1) — a tela "Minha assinatura" REAL montada com o menu de aparência REAL
 // (`AppearanceChoices`) e a rede simulada, no molde de `b-san3-24-cheques-aparencias-live.test.tsx`:
 //   T-L1 só `GET /api/v1/billing/subscription` (nada de tendência, plataforma nem `tenantId=`);
-//   T-L2 escolher A, B e C no menu troca a raiz `[data-aparencia]`, com o mesmo conteúdo;
+//   T-L2 o desenho B mantém conteúdo e blocos para todas as preferências antigas;
 //   T-L3 o bloco abre o detalhe logo abaixo; abrir outro fecha o primeiro; Enter abre, Espaço fecha, Esc fecha;
 //   T-L4 403 → "Acesso não permitido", sem dado;  T-L5 500 sem dado anterior → erro e "Tentar de novo", que recarrega;
 //   T-L6 falha em 2º plano com dado anterior → o dado fica, com o aviso de desatualizado;
@@ -134,10 +134,6 @@ const pageRoot = (container: MiniDomNode) => elements(container, (el) => el.hasA
 const block = (container: MiniDomNode, id: string) => elements(pageRoot(container), (el) => el.localName === "button" && el.getAttribute("data-bloco") === id)[0];
 const details = (container: MiniDomNode) => elements(pageRoot(container), (el) => el.getAttribute("role") === "region" && (el.getAttribute("aria-label") ?? "").startsWith("Detalhe:"));
 const button = (container: MiniDomNode, label: string) => elements(container, (el) => (el.localName === "button" || el.localName === "a") && text(el).trim() === label)[0];
-const menuItem = (container: MiniDomNode, label: string) =>
-  elements(container, (el) => el.getAttribute("role") === "group" && el.getAttribute("aria-labelledby") === "aparencia-minha-assinatura").flatMap((group) =>
-    elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(label)),
-  )[0];
 const pageText = (container: MiniDomNode) => text(pageRoot(container)).replace(/\s+/g, " ");
 const clickProps = (el: MiniDomElement) => ({ preventDefault() {}, stopPropagation() {}, target: el, currentTarget: el });
 
@@ -201,34 +197,35 @@ test("T-L1 a tela chama SÓ a assinatura e o catálogo de serviços da própria 
   }
 });
 
-const OPTIONS = [
-  ["A", "A · Padrão fiel"],
-  ["B", "B · Analítica"],
-  ["C", "C · Situação primeiro"],
-] as const;
-
-test("T-L2 escolher A, B e C no menu real troca a raiz [data-aparencia], com o mesmo conteúdo", async () => {
-  const { container, unmount } = await mount({ appearance: null });
-  try {
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A", "sem nada guardado abre na A");
-    for (const [letter, label] of OPTIONS) {
-      await press(menuItem(container, label));
-      assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), letter, `escolhi ${label}`);
+test("CA-14 T-L2: Minha assinatura mantém os cinco blocos em B e avisa sobre a troca uma vez", async () => {
+  for (const appearance of [null, "A", "B", "C"] as const) {
+    const { container, unmount } = await mount({ appearance });
+    try {
+      assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
+      assert.equal(elements(container, (el) => el.getAttribute("aria-labelledby") === "aparencia-minha-assinatura").length, 0);
       const content = pageText(container);
       for (const expected of ["Minha assinatura", "Plus", "18 de 20 usuários", "42 de 50 GB", "Em atraso", "11/10/2026", "Fatura em aberto"]) {
-        assert.ok(content.includes(expected), `${letter}: sem "${expected}"`);
+        assert.ok(content.includes(expected), `${appearance}: sem "${expected}"`);
       }
-      assert.equal(elements(pageRoot(container), (el) => el.hasAttribute("data-bloco")).length, 5, `${letter}: os 5 blocos (com fatura em aberto)`);
+      assert.equal(elements(pageRoot(container), (el) => el.hasAttribute("data-bloco")).length, 5);
+      const changed = appearance === "A" || appearance === "C";
+      const acknowledgement = button(container, "Entendi");
+      assert.equal(Boolean(acknowledgement), changed);
+      if (acknowledgement) {
+        await press(acknowledgement);
+        assert.equal(button(container, "Entendi"), undefined);
+        assert.equal(JSON.parse(dom.storage.get(`techsol.aparencia.${TENANT_ID}.${mockSession.user.id}`) ?? "{}")["minha-assinatura"], "B");
+      }
+    } finally {
+      await unmount();
     }
-  } finally {
-    await unmount();
   }
 });
 
 test("T-L3 o bloco abre o detalhe logo abaixo; abrir outro fecha o primeiro; Enter abre, Espaço fecha, Esc fecha", async () => {
   const { container, unmount } = await mount();
   try {
-    assert.equal(details(container).length, 0, "na A, tudo começa fechado");
+    assert.equal(details(container).length, 0, "o desenho analítico começa com os detalhes fechados");
     await press(block(container, "usuarios"));
     assert.equal(block(container, "usuarios").getAttribute("aria-expanded"), "true");
     assert.deepEqual(details(container).map((el) => el.getAttribute("aria-label")), ["Detalhe: Usuários"]);
