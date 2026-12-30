@@ -835,6 +835,14 @@ test("T-24/T-25 par Pátio/Gestor disputa o claim real e repete entre operadores
     assert.equal(m04CheckpointOf(batch.checkpoint)?.replayed, 1);
   }
   assert.ok(concurrent.some(({ status }) => status === "fulfilled"));
+  const replayMaps = await admin.legacyRecordMap.findMany({
+    where: { ...where, source_system: inputBase.sourceSystem, source_table: "m04fin__conta_corrente",
+      source_key: { in: [pair.patioSourceKey, pair.gestorSourceKey] }, target_model: "FinancialTitle" },
+    orderBy: { source_key: "asc" },
+  });
+  assert.deepEqual(replayMaps, [...maps].sort((a, b) => a.source_key.localeCompare(b.source_key)));
+  const entries = await admin.financialEntry.findMany({ where: { ...where, title_id: title.id } });
+  assert.deepEqual(entries, [entry]);
   assert.deepEqual(await snapshot(), committed);
   assert.deepEqual(await countsBefore(), after);
 
