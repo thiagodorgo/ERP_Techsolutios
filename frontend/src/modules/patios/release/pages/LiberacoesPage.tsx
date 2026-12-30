@@ -13,6 +13,7 @@ import { useWholeCompanyAccess } from "../../../../hooks/useWholeCompanyAccess";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { useDefaultYardFilter } from "../../../account/default-yard";
 import { ConferenciaPeriodoAba, useCanCheckLegacyBilling } from "../../legacy-billing/ConferenciaPeriodoAba";
 import { PagamentosRetidosAba } from "../../payments/PagamentosRetidosAba";
 import { useHeldPaymentsAccess } from "../../payments/useHeldPayments";
@@ -186,9 +187,18 @@ export function LiberacoesPage() {
   const labelOf = (kind: "yard" | "authority", key: string) =>
     kind === "yard" ? (key === NO_YARD ? "Sem pátio" : yardNameById.get(key) ?? "Pátio") : key === NO_AUTHORITY ? "Sem autoridade" : key;
 
-  function applyFilter(next: QueueFilter | null) {
+  function showFilter(next: QueueFilter | null) {
     setQueueFilter(next);
     dense.setPage(1);
+  }
+
+  // Pátio padrão da pessoa: entra como o filtro do gráfico de pátios, com o mesmo chip. Qualquer clique dela vence.
+  const yardIds = useMemo(() => yards.map((yard) => yard.id), [yards]);
+  const { markChosen } = useDefaultYardFilter({ yardIds, apply: (yardId) => showFilter(yardId ? { kind: "yard", key: yardId } : null) });
+
+  function applyFilter(next: QueueFilter | null) {
+    markChosen();
+    showFilter(next);
   }
 
   const kpiCards = [

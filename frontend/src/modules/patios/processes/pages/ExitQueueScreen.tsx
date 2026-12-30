@@ -19,6 +19,7 @@ import { EXIT_QUEUE_ACCESS, canAccessExitQueue } from "../../../../layouts/appSi
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { useDefaultYardFilter } from "../../../account/default-yard";
 import { useAccountColumns } from "../../../account/useAccountColumns";
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
@@ -172,6 +173,8 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
   usePaletteSource(activeContext && !denied && !error &&
     canAccessExitQueue(permissions, session?.user?.backendRoles, requiredAccess.permissions, requiredAccess.screenPermission)
     ? paletteSource : null);
+  const yardIds = useMemo(() => yards.map((yard) => yard.id), [yards]);
+  const { markChosen } = useDefaultYardFilter({ yardIds, apply: setYardFilter });
   const yardNameById = useMemo(() => new Map(yards.map((yard) => [yard.id, yard.name])), [yards]);
 
   // Atalho para a outra fila: o MESMO predicado do menu e da rota (E-01C-04). Sem ele, o texto fica sem link.
@@ -336,7 +339,7 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
 
   const filterRow = (
     <div className="pat-table__topbar exit-queue-toolbar">
-      <Select label="Pátio" value={yardFilter} onChange={(event) => setYardFilter(event.target.value)}>
+      <Select label="Pátio" value={yardFilter} onChange={(event) => { markChosen(); setYardFilter(event.target.value); }}>
         <option value="">Todos os pátios</option>
         {yards.map((yard) => (
           <option key={yard.id} value={yard.id}>
