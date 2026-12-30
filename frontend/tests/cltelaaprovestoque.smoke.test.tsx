@@ -382,6 +382,7 @@ test("estoque: a barra do ranking e a barra do tipo filtram com o mesmo chip", a
 
 test("estoque: a busca lateral filtra e abre a linha em cada aba", async () => {
   const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const { act } = await import("react");
   const tela = await montar("estoque");
   try {
     for (const [aba, termo, id] of [
@@ -394,6 +395,7 @@ test("estoque: a busca lateral filtra e abre a linha em cada aba", async () => {
       const results = await findPaletteItems(termo);
       assert.deepEqual(results.map((result) => result.id), [id]);
       await act(async () => { results[0]!.open(); });
+      await tela.esperar();
       assert.deepEqual(tela.chaves(), [id]);
       assert.equal(tela.row(id).getAttribute("aria-expanded"), "true");
       assert.deepEqual(tela.chip(), [`Filtro: Busca: ${termo}`]);
