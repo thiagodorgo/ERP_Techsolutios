@@ -1,6 +1,6 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
-  "rotasTotal": 120,
+  "rotasTotal": 121,
   "telas": {
     "/accept-invitation": [
       "desatualizado"
@@ -433,10 +433,10 @@
     "/cadastros/pontos-interesse": 5,
     "/cadastros/profissionais": 10,
     "/patios/patios": 6,
-    "/patios/patios/:yardId": 248,
-    "/patios/processos": 20,
+    "/patios/patios/:yardId": 246,
+    "/patios/processos": 8,
     "/patios/conferencia-vistorias": 11,
-    "/patios/processos/:processId": 240,
+    "/patios/processos/:processId": 237,
     "/patios/liberacoes": 32,
     "/patios/caixa": 5,
     "/patios/outros-destinos": 7,
@@ -449,7 +449,7 @@
     "/patios/tarifas": 9,
     "/patios/painel": 10,
     "/fleet/fuel": 12,
-    "/fleet/maintenance": 63,
+    "/fleet/maintenance": 61,
     "/fleet/fines": 32,
     "/fleet/insurance": 26,
     "/fleet/damages": 40,
@@ -466,7 +466,7 @@
     "/telemetria/recusas": 4,
     "/telemetria/dispositivos": 3,
     "/telemetria/rastreamento": 10,
-    "/dispatch/console": 10,
+    "/dispatch/console": 9,
     "/finance": 15,
     "/finance/documentos-fiscais": 7,
     "/finance/cheques": 3,
