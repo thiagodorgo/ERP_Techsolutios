@@ -40,7 +40,7 @@ export function ResultImportHistory({ context, eventId, refreshKey }: { readonly
         {state.kind === "error" ? <div role="alert"><Alert tone="warning" title="Não foi possível ler o histórico">Tente carregar novamente.</Alert><Button size="sm" variant="secondary" onClick={() => setRevision(revision + 1)}>Tentar de novo</Button></div> : null}
         {state.kind === "ready" ? <>
           {state.page.items.length === 0 ? <p className="rnota">Nenhuma importação nesta página.</p> : <div role="region" aria-label="Histórico de importações de resultados">
-            <DenseTable columns={columns} rows={state.page.items} keyForRow={(row) => row.id} sort={null} onSort={() => undefined} />
+            <DenseTable key={state.page.items.map((row) => row.id).join("|")} columns={columns} rows={state.page.items} keyForRow={(row) => row.id} sort={null} onSort={() => undefined} />
           </div>}
           <div className="pat-ab-detail-actions"><Button size="sm" variant="secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>Mais recentes</Button><span>Página {page + 1}</span><Button size="sm" variant="secondary" disabled={!state.page.hasMore} onClick={() => setPage(page + 1)}>Mais antigas</Button></div>
         </> : null}

@@ -22,7 +22,7 @@ test("erelatb: os atalhos operacionais ficam recolhidos nas ações do cabeçalh
     assert.ok(menu, "os atalhos devem estar dentro de um menu nas ações do cabeçalho");
     assert.equal(menu.getAttribute("open"), null);
     const destinations = elements(menu, (node) => node.localName === "a").map((link) => text(link));
-    assert.deepEqual(destinations, ["Recebidos", "Pagos", "Contas", "Fluxo projetado"]);
+    assert.deepEqual(destinations, ["Recebidos", "Pagos", "Contas", "Cartões da frota", "Fluxo projetado"]);
   } finally {
     await view.unmount();
   }

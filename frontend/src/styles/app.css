@@ -14040,7 +14040,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 
 .pat-telemetry-map-wrap { position: relative; }
 
-.pat-telemetry-empty-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-inverse); font-size: var(--text-sm); font-weight: 600; background: rgb(var(--surface-glass-navy-rgb) / 55%); border-radius: var(--radius-md, 10px); pointer-events: none; }
+.pat-telemetry-empty-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-inverse); font-size: var(--text-sm); font-weight: 600; background: var(--surface-glass-navy); border-radius: var(--radius-md, 10px); pointer-events: none; }
 
 .pat-work-orders-stack { display: flex; flex-direction: column; gap: var(--space-12); }
 
@@ -14077,7 +14077,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 
 .telemetry-track-map { position: relative; width: 100%; height: 480px; border-radius: var(--radius-md, 10px); overflow: hidden; background: var(--surface-panel-muted); }
 .telemetry-track-map__canvas { position: absolute; inset: 0; }
-.telemetry-track-map__overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--tela-fio-forte); font-size: var(--text-sm); background: rgb(var(--surface-glass-navy-rgb) / 55%); pointer-events: none; }
+.telemetry-track-map__overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--tela-fio-forte); font-size: var(--text-sm); background: var(--surface-glass-navy); pointer-events: none; }
 
 .pat-notifications-message { resize: vertical; min-height: 84px; }
 @media (min-width: 800px) {
