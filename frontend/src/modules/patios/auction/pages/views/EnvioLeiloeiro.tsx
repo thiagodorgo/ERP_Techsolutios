@@ -87,7 +87,7 @@ function EnvioCorpo({ model, current, canPrepare, noVehicles, rowActions }: {
     { key: "leiloeiro", header: "Leiloeiro", render: (dispatch) => names.get(dispatch.auctioneerId) ?? "—" },
     { key: "veiculos", header: "Veículos", width: "15%", tabular: true, render: (dispatch) => formatCountDash(dispatch.itemCount) },
     {
-      key: "situacao", header: "Situação", width: "28%",
+      key: "situacao", header: "Situação", width: "34%",
       render: (dispatch) => {
         const view = lotDispatchStatusView(dispatch);
         return <span data-envio-situacao={dispatch.status}><Chip tone={view.tone}>{view.label}</Chip></span>;
