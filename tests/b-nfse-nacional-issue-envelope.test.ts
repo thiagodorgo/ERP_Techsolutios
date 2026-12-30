@@ -756,15 +756,18 @@ test("[CA-02] porta de emissão assina a DPS reservada e bloqueia alteração do
   } as const satisfies FiscalDocument;
   let alterValue = false;
   const calls: string[] = [];
+  const sentXml: string[] = [];
   const client = new NationalNfseHttpClient(async ({ method, body }) => {
     const sent = JSON.parse(body ?? "{}");
     calls.push(method);
     const xmlSent = gunzipSync(Buffer.from(sent.dpsXmlGZipB64, "base64")).toString("utf8");
+    sentXml.push(xmlSent);
     assert.ok(xmlSent.includes(signed));
     assert.match(xmlSent, /<vServ>10\.00<\/vServ>/);
     return new Response(null, { status: 503 });
   });
   let resolutions = 0;
+  let expectedDocument: FiscalDocument = document;
   let signatures = 0;
   let channelOpen = true;
   let closeDuringResolution = false;
@@ -772,7 +775,7 @@ test("[CA-02] porta de emissão assina a DPS reservada e bloqueia alteração do
     async resolveDps(reserved) {
       resolutions += 1;
       if (closeDuringResolution) channelOpen = false;
-      assert.equal(reserved, document);
+      assert.equal(reserved, expectedDocument);
       return {
         client, environment: "1", applicationVersion: "fixture", nationalTaxCode: "010101",
         issuer: { documentType: "CNPJ", documentKey: "00000000000001", taxRegime: { simplesNacional: "1", specialRegime: "0" } },
@@ -817,4 +820,10 @@ test("[CA-02] porta de emissão assina a DPS reservada e bloqueia alteração do
   alterValue = true;
   await assert.rejects(issuer.issue(request, document), { code: "nfse_dispatch_closed" });
   assert.deepEqual(calls, ["POST"]);
+
+  alterValue = false;
+  expectedDocument = { ...document, providerCode: null };
+  assert.equal((await issuer.issue(request, expectedDocument)).kind, "unknown");
+  assert.deepEqual(calls, ["POST", "POST"]);
+  assert.equal(sentXml[0], sentXml[1]);
 });

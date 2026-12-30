@@ -22,7 +22,7 @@ import { assertIssueMunicipality, findIssueReplay, mostRecentRecipient, resolveN
 import { assertNfseSummaryYard, resolveNfseChargeClassifications, resolveNfseReadContext, type NfseReadInput, type NfseReadDocument, type NfseSummaryDocument, type NfseSummaryInput, type NfseSummarySource } from "./nfse-read.repository.js";
 import { loadNfseHistoryEvents } from "./nfse-read-history.js";
 import { FISCAL_DAILY_TIME_ZONE, type FiscalDailyTotal } from "./fiscal-document-daily.js";
-import { CONTRACT_VERSION } from "./providers/national/national-nfse.contract.js";
+import { CONTRACT_VERSION, NATIONAL_DPS_ID_PATTERN } from "./providers/national/national-nfse.contract.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import {
   FISCAL_DOCUMENT_TYPE,
@@ -63,6 +63,15 @@ import {
   type ReserveFiscalDocumentInput,
   type ReserveFiscalDocumentResult,
 } from "./fiscal-document.repository.js";
+
+const nationalDpsFilter = Prisma.sql`(
+  (provider_code IS NULL OR provider_code = 'NATIONAL')
+  AND dps_id ~ ${NATIONAL_DPS_ID_PATTERN} AND right(dps_id, 15) <> '000000000000000'
+  AND (dps_series IS NULL OR (dps_series ~ '^[0-9]{1,5}$' AND lpad(dps_series, 5, '0') = left(right(dps_id, 20), 5)))
+  AND (dps_number IS NULL OR dps_number::text = ltrim(right(dps_id, 15), '0'))
+  AND provider_connection_id IS NULL AND provider IS NULL AND provider_source IS NULL
+  AND (provider_contract_version IS NULL OR provider_contract_version = ${CONTRACT_VERSION})
+)`;
 
 export type DocumentRow = {
   id: string;
@@ -896,7 +905,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     tenantId: string, now: Date, leaseMs: number, orderBy: Prisma.Sql, providerCode: "NATIONAL" | undefined, ...states: string[]
   ): Promise<FiscalDocument | undefined> {
     const until = new Date(now.getTime() + leaseMs);
-    const providerFilter = providerCode === undefined ? Prisma.empty : Prisma.sql`AND provider_code = ${providerCode}`;
+    const providerFilter = providerCode === undefined ? Prisma.empty : Prisma.sql`AND ${nationalDpsFilter}`;
     const rows = await withTenantRls(this.prisma, tenantId, (tx) =>
       tx.$queryRaw<DocumentRow[]>`
         UPDATE fiscal_documents
@@ -961,7 +970,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           SELECT status, issued_at
             FROM fiscal_documents
            WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
-             AND provider_code = 'NATIONAL' AND dps_id = ${expectedDpsId}
+             AND ${nationalDpsFilter} AND dps_id = ${expectedDpsId}
              AND dispatch_lease_until IS NOT NULL
              AND ${canApplyDispatchOutcome(expectedGeneration)}
            FOR UPDATE`;
@@ -971,6 +980,8 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           where: { tenant_id_id: { tenant_id: tenantId, id: documentId } },
           data: {
             status: "CONFIRMED",
+            provider_code: "NATIONAL",
+            provider_contract_version: CONTRACT_VERSION,
             dispatch_state: "DONE",
             dispatch_lease_until: null,
             dispatch_generation: { increment: 1 },

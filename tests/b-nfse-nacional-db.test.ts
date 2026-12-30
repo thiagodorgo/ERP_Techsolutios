@@ -336,6 +336,59 @@ test("T-NAC-05 PostgreSQL | seleção NATIONAL precede a aquisição do lease", 
   }
 });
 
+test("J1-F4B-01 PostgreSQL | DPS reservada sem código entra no worker e confirma na mesma geração", {
+  skip: !connectionString && "Roda no job backend-postgres.",
+}, async () => {
+  assert.ok(connectionString);
+  const db = createPrismaClient(connectionString);
+  const tenants: string[] = [];
+  try {
+    const [withoutDps, withDps] = await seed(db, tenants, 2);
+    assert.ok(withoutDps && withDps);
+    const repository = new PrismaFiscalDocumentRepository(db);
+    const reserve = (input: typeof withDps) => repository.reserve({
+      ...input, classification: { ...input.classification, municipalServiceCode: "0604" },
+    });
+    const { document: held } = await reserve(withoutDps);
+    const { document } = await reserve(withDps);
+    const { tenantId, dpsId } = document;
+    assert.ok(dpsId);
+    await withTenantRls(db, tenantId, async (tx) => {
+      await tx.fiscalDocument.update({
+        where: { id: held.id }, data: {
+          provider_code: null, provider_contract_version: null, dps_id: null, dps_series: null, dps_number: null,
+          created_at: new Date(now.getTime() - 1_000),
+        },
+      });
+      await tx.fiscalDocument.update({ where: { id: document.id }, data: { provider_code: null } });
+    });
+    const leased = await repository.leaseNextPending(tenantId, now, 30_000, "NATIONAL");
+    assert.equal(leased?.id, document.id);
+    assert.equal(leased.providerCode, null);
+    assert.ok(leased.dispatchGeneration);
+    assert.equal(await repository.markSent(tenantId, document.id, now, 30_000, leased.dispatchGeneration), true);
+    const later = new Date(now.getTime() + 30_001);
+    const recovered = await repository.leaseForResolution(tenantId, later, 30_000, "NATIONAL");
+    assert.equal(recovered?.id, document.id);
+    assert.ok(recovered.dispatchGeneration);
+    const confirmed = await repository.markNationalConfirmed(tenantId, document.id, {
+      expectedGeneration: recovered.dispatchGeneration, expectedDpsId: dpsId,
+      accessKey: fiscalAccessKey, number: "42", xml: fiscalXml, at: later,
+    });
+    assert.equal(confirmed?.status, "CONFIRMED");
+    assert.equal(confirmed.providerCode, "NATIONAL");
+    const untouched = await repository.findById(tenantId, held.id);
+    assert.equal(untouched?.dispatchState, "PENDING");
+    assert.equal(untouched.dispatchLeaseUntil, null);
+  } finally {
+    try {
+      for (const tenant of tenants) await sweepTenant(db, tenant, []);
+    } finally {
+      await db.$disconnect();
+    }
+  }
+});
+
 test("T-NAC-02 PostgreSQL | consulta a DPS persistida após resposta de emissão incerta", {
   skip: !connectionString && "Roda no job backend-postgres.",
 }, async () => {
