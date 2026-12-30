@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "zz-gdfe-2812-t13",
+  "reason": "DF-e histórico da planilha: leitura única, só ve_num_dfe e processos da página autorizada, com organização explícita nas duas tabelas e transação RLS.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/m09-process-sheet.repository.ts\tM09ProcessSheetRepository.readFiscalNumbers\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização do orquestrador em T13-autorizacoes.md, 30/12 às 18:38, mandato gdfe-2812."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/m09-process-sheet.repository.ts\tM09ProcessSheetRepository.readFiscalNumbers\ttx\tRAW-SQL($queryRaw)\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização do orquestrador em T13-autorizacoes.md, 30/12 às 18:38, mandato gdfe-2812."
+    }
+  ]
+}
