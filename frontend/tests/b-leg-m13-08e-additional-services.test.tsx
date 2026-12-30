@@ -121,12 +121,13 @@ async function fire(el: MiniDomElement, handler: "onClick" | "onKeyDown", extra:
   await settle();
 }
 
-test("T-08E-04 na tela, as 3 aparências listam o serviço; a linha abre a descrição (clique, Enter, Esc)", async () => {
+test("T-08E-04 na tela, escolhas antigas preservam os serviços no desenho B e o detalhe por clique e teclado", async () => {
   for (const letter of ["A", "B", "C"] as const) {
     installFetch(() => json(200, { data: [SERVICE] }));
     const { container, unmount } = await mount(letter);
     try {
-      assert.equal(elements(container, (el) => el.getAttribute("data-aparencia") === letter).length, 1);
+      assert.equal(elements(container, (el) => el.hasAttribute("data-aparencia")).length, 1);
+      assert.equal(elements(container, (el) => el.getAttribute("data-aparencia") === "B").length, 1, letter);
       assert.ok(section(container), `${letter}: seção presente`);
       assert.match(sectionText(container), /Serviço Zeta de teste.*R\$ 4\.321,09/);
       assert.doesNotMatch(sectionText(container), /Descrição Ômega/);
