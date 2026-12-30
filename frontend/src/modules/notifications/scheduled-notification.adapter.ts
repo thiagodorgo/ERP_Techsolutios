@@ -200,14 +200,14 @@ export function interpretCancelError(err: unknown): string {
 }
 
 // ── Formatação da data-alvo (ISO → dd/mm/aaaa hh:mm em pt-BR) ─────────────────────
-export function formatNotifyAt(iso: string): string {
+export function formatNotifyAt(iso: string, compact = false): string {
   if (!iso) return "—";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "—";
   return new Intl.DateTimeFormat("pt-BR", {
     day: "2-digit",
     month: "2-digit",
-    year: "numeric",
+    year: compact ? undefined : "numeric",
     hour: "2-digit",
     minute: "2-digit",
   }).format(date);

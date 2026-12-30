@@ -118,7 +118,7 @@ export function WorkOrderDetailView({
   // B-GUI-02 — a janela da OS (aparências B e C da lista) usa esta mesma View: lê a aparência aqui e herda a aba.
   const activeTab = resolveActiveTab(requestedTab);
   const backToList = onBack ?? (() => navigate("/work-orders"));
-  const canDecide = permissions.includes("work_orders:cancel") || permissions.includes("work_orders:approve");
+  const canDecide = permissions.includes("work_orders:approve");
 
   if (loading && !workOrder) {
     return <div data-state="loading" style={loadingPanel}>Carregando ordem de serviço…</div>;
@@ -212,6 +212,7 @@ export function WorkOrderDetailView({
           <LogsTab workOrderId={workOrder.id} context={context} permissions={permissions} />
         ) : (
           <GeneralInfoTab
+            key={JSON.stringify([currentUserId, context.tenantId, context.branchId, workOrder.id])}
             workOrder={workOrder}
             timeline={timeline}
             timelineUnavailable={timelineUnavailable}

@@ -91,11 +91,11 @@ function renderQueue(items: OperationalApproval[], canDecide: boolean): string {
   );
 }
 
-test("(c) gating — COM work_orders:cancel/approve o card mostra Aprovar e Recusar", () => {
+test("(c) gating — com permissão de decisão o card mostra Aprovar e Recusar", () => {
   const html = renderQueue([sampleApproval()], true);
   assert.match(html, /Aprovar/);
   assert.match(html, /Recusar/);
-  // §3 PT-BR — rótulo do tipo, não o enum cru; o servidor só manda o código do solicitante, e código não vai à tela.
+  // §3 PT-BR — rótulo do tipo, não o enum cru; sem nome fornecido, o código da pessoa fica fora da tela.
   assert.match(html, /Ordem de serviço/);
   assert.doesNotMatch(html, /usr-solicitante-01/);
   assertNoFabricated(html);
@@ -304,4 +304,58 @@ test("(a) a Fila em modo mock mostra o estado honesto e NÃO fabrica aprovaçõe
   assert.match(html, /Sem aprovações pendentes/); // 1ª carga honesta (efeito de dados roda no cliente)
   assertNoFabricated(html);
   process.env.VITE_USE_MOCKS = "";
+});
+
+test("T-CENTRAL-01/02: nomes e número do servidor aparecem na fila e no detalhe, códigos de pessoas não", async () => {
+  const original = globalThis.fetch;
+  const dto = {
+    id: "apr-real-1",
+    entity_type: "work_order",
+    entity_id: "wo-real-1",
+    work_order_id: "wo-real-1",
+    status: "approved",
+    requested_by: "usr-solicitante-01",
+    requested_by_name: "Equipe Solicitante",
+    requested_at: NOW.toISOString(),
+    pending_reason: "Conferir a ordem de serviço",
+    decided_by: "usr-decisor-02",
+    decided_by_name: "Equipe Revisora",
+    decided_at: NOW.toISOString(),
+    record_number: "OS-2840",
+    safe_message: "Aprovação registrada.",
+  };
+  globalThis.fetch = async () => Response.json({ data: dto });
+  process.env.VITE_USE_MOCKS = "";
+  try {
+    const approval = await getOperationalApproval({}, dto.id);
+    globalThis.fetch = async () => Response.json({ data: [{ ...dto, status: "pending_approval" }] });
+    const listed = await loadApprovalsQueue({});
+    assert.equal(listed.source, "api");
+    assert.equal(listed.items[0]?.requestedByName, "Equipe Solicitante");
+    assert.equal(listed.items[0]?.recordNumber, "OS-2840");
+    const detail = renderToString(
+      <MemoryRouter><ApprovalDetailView approval={approval} context={{}} canDecide={false} /></MemoryRouter>,
+    );
+    const queue = renderQueue([approval], false);
+    for (const html of [queue, detail]) {
+      assert.match(html, /Equipe Solicitante/);
+      assert.match(html, /Equipe Revisora/);
+      assert.match(html, /OS-2840/);
+      assert.doesNotMatch(html, /usr-solicitante-01|usr-decisor-02/);
+    }
+
+    globalThis.fetch = async () => Response.json({
+      data: { ...dto, requested_by_name: null, decided_by_name: null, record_number: null },
+    });
+    const restricted = await getOperationalApproval({}, dto.id);
+    const restrictedDetail = renderToString(
+      <MemoryRouter><ApprovalDetailView approval={restricted} context={{}} canDecide={false} /></MemoryRouter>,
+    );
+    for (const html of [renderQueue([restricted], false), restrictedDetail]) {
+      assert.doesNotMatch(html, /usr-solicitante-01|usr-decisor-02|wo-real-1[^"]*</);
+      assert.doesNotMatch(html, /Equipe Solicitante|Equipe Revisora|OS-2840/);
+    }
+  } finally {
+    globalThis.fetch = original;
+  }
 });

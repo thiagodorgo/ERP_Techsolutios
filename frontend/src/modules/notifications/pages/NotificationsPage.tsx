@@ -12,6 +12,7 @@ import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ApiError } from "../../../services/api/client";
+import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 import { CreateNotificationDialog } from "../components/CreateNotificationDialog";
 import { NotificationList } from "../components/NotificationList";
 import {
@@ -75,9 +76,9 @@ function matchesCard(item: NotificationItem, filter: CardFilter): boolean {
   return filter === "unread" ? item.status === "unread" : item.severity === filter;
 }
 
-const scheduledColumns: DenseColumn<ScheduledNotificationView>[] = [
+const scheduledColumns = (compact: boolean): DenseColumn<ScheduledNotificationView>[] => [
   { key: "title", header: "Título", width: "46%", render: (item) => <strong>{item.title}</strong> },
-  { key: "notifyAt", header: "Data-alvo", width: "18%", tabular: true, render: (item) => formatNotifyAt(item.notifyAt) },
+  { key: "notifyAt", header: "Data-alvo", width: "18%", tabular: true, render: (item) => formatNotifyAt(item.notifyAt, compact) },
   { key: "visibility", header: "Tipo", width: "16%", render: (item) => getVisibilityLabel(item.visibility) },
   {
     key: "status",
@@ -91,10 +92,11 @@ const scheduledColumns: DenseColumn<ScheduledNotificationView>[] = [
 ];
 
 export function NotificationsPage() {
+  const compact = useNarrowScreen("(max-width: 1024px)");
   const navigate = useNavigate();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const { can } = usePermissions();
+  const { permissions } = usePermissions();
   const [searchParams, setSearchParams] = useSearchParams();
   const listRequest = useRef(0);
   const [loaded, setLoaded] = useState<Loaded<NotificationItem> | null>(null);
@@ -107,9 +109,9 @@ export function NotificationsPage() {
   const [error, setError] = useState<string | null>(null);
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
   const context = useMemo(() => buildNotificationContext(session?.accessToken, activeContext), [activeContext, session?.accessToken]);
-  const canManage = can("notifications:update");
+  const canManage = permissions.includes("notifications:update");
   // Backend é a autoridade: `notifications:create` separa "criar/gerir/broadcast" de "ler as minhas".
-  const canCreate = can("notifications:create");
+  const canCreate = permissions.includes("notifications:create");
 
   // ── Notificações agendadas (motor Ω4C PR-04) — fundação do criador; central tenant-wide é PR-20 ──
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -377,7 +379,7 @@ export function NotificationsPage() {
                 Gerar alertas
               </button>
             ) : null}
-            {!mutedOnly ? (
+            {canManage && !mutedOnly ? (
               <button type="button" className="pat-btn" onClick={handleMarkAllRead} disabled={loadedUnread === 0 || Boolean(actionLoading)} title="Avisos silenciados continuam como estão">
                 <CheckCheck size={15} aria-hidden />
                 Marcar todas como lidas
@@ -425,7 +427,7 @@ export function NotificationsPage() {
         </Alert>
       ) : null}
 
-      <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
         {cards.map((card) => {
           const pressed = card.filter === null ? cardFilter === null && activeCategory === "all" : cardFilter === card.filter;
           const marked = pressed && card.filter !== null;
@@ -529,8 +531,8 @@ export function NotificationsPage() {
             notifications={visibleNotifications}
             expandedId={expanded}
             onToggle={(item) => toggle(item.id)}
-            onArchive={handleArchive}
-            onMarkRead={handleMarkRead}
+            onArchive={canManage ? handleArchive : undefined}
+            onMarkRead={canManage ? handleMarkRead : undefined}
             onOpen={handleOpen}
           />
         ) : null}
@@ -574,8 +576,8 @@ export function NotificationsPage() {
             <DenseTable
               rows={scheduled}
               keyForRow={(item) => item.id}
-              columns={scheduledColumns}
-              cellTitle={(item, key) => (key === "title" ? item.title : undefined)}
+              columns={scheduledColumns(compact)}
+              cellTitle={(item, key) => (key === "title" ? item.title : key === "notifyAt" ? formatNotifyAt(item.notifyAt) : undefined)}
               sort={null}
               onSort={NOOP_SORT}
               onRowClick={(item) => toggle(item.id)}

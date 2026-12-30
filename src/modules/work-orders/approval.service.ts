@@ -2,8 +2,10 @@ import { env } from "../../config/env.js";
 import {
   createDefaultNotificationService,
   createMemoryNotificationService,
+  recordNotificationUsage,
   type NotificationService,
 } from "../notifications/notification.service.js";
+import type { CreateNotificationInput, Notification } from "../notifications/notification.types.js";
 import {
   getMemoryApprovalRepository,
   readMemoryApprovalAudit,
@@ -222,7 +224,14 @@ export class ApprovalService {
 
     // B-APROVACOES-DURAVEIS — o CAS: grava só se ainda estiver pendente. Casou 0 linhas → relê: não existe é 404; existe
     // (outro decisor chegou antes) é 409 `approval_already_decided`. A trilha da decisão é do repositório.
-    const approval = await this.repository.decide(input, context);
+    // O aviso a quem pediu nasce com a decisão: se ele falhar, nada é gravado e a pessoa pode decidir de novo.
+    const notifications = this.notifications;
+    const issued: Notification[] = [];
+    const approval = await this.repository.decide(input, context, notifications && (async (decided, write) => {
+      const notice = decisionNotice(decided);
+      if (write) issued.push(await write(notice));
+      else await notifications.createNotification(notice);
+    }));
     if (!approval) {
       const reread = await this.repository.findById(input.tenantId, input.approvalId);
       if (!reread) {
@@ -236,7 +245,7 @@ export class ApprovalService {
       );
     }
 
-    await this.notifyDecision(approval);
+    for (const notice of issued) recordNotificationUsage(notice); // o consumo se registra depois do commit
     return { ...approval, recordNumber: current.recordNumber };
   }
 
@@ -249,30 +258,23 @@ export class ApprovalService {
     await this.repository.recordDenied({ approval, actorUserId: input.actorUserId, decision: input.decision }, context); // B-APROV:trilha-recusa
     throw new ApprovalError(403, "APPROVAL_SELF_DECISION", "self_decision", "The requester cannot decide their own approval.");
   }
+}
 
-  private async notifyDecision(approval: OperationalApproval): Promise<void> {
-    if (!this.notifications) return;
-
-    await this.notifications.createNotification({
-      tenantId: approval.tenantId,
-      recipientUserId: approval.requestedByUserId,
-      type: `approval.${approval.status}`,
-      title: approval.status === "approved" ? "Aprovacao registrada" : "Reprovacao registrada",
-      message:
-        approval.status === "approved"
-          ? "A aprovacao operacional foi registrada."
-          : "A aprovacao operacional foi reprovada.",
-      severity: approval.status === "approved" ? "success" : "warning",
-      sourceType: approval.entityType,
-      sourceId: approval.entityId,
-      actionUrl: approval.workOrderId ? `/work-orders/${approval.workOrderId}` : undefined,
-      idempotencyKey: `${approval.id}:${approval.status}`,
-      metadata: {
-        approval_id: approval.id,
-        status: approval.status,
-      },
-    });
-  }
+function decisionNotice(approval: OperationalApproval): CreateNotificationInput {
+  const approved = approval.status === "approved";
+  return {
+    tenantId: approval.tenantId,
+    recipientUserId: approval.requestedByUserId,
+    type: `approval.${approval.status}`,
+    title: approved ? "Aprovação registrada" : "Reprovação registrada",
+    message: approved ? "A aprovação operacional foi registrada." : "A aprovação operacional foi reprovada.",
+    severity: approved ? "success" : "warning",
+    sourceType: approval.entityType,
+    sourceId: approval.entityId,
+    actionUrl: approval.workOrderId ? `/work-orders/${approval.workOrderId}` : undefined,
+    idempotencyKey: `${approval.id}:${approval.status}`,
+    metadata: { approval_id: approval.id, status: approval.status },
+  };
 }
 
 const memoryRepository = getMemoryApprovalRepository();

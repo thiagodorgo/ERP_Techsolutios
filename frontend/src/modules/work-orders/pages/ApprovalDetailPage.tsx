@@ -6,6 +6,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { DetailProp, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
 import { Card, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
+import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ApiError } from "../../../services/api/client";
@@ -13,8 +14,8 @@ import { getOperationalApproval } from "../approval.service";
 import { entityTypeLabel } from "../approval.types";
 import type { ApprovalApiContext, OperationalApproval } from "../approval.types";
 import { useApprovalContext } from "../useApprovalsQueue";
-import { ApprovalDecisionPanel, useApprovalDecision } from "./ApprovalDecisionPanel";
-import { AGE_COLOR, APPROVAL_STATUS_PILL, formatApprovalDate, formatPendingAge } from "./ApprovalsPage";
+import { APPROVAL_STATUS_PILL, ApprovalDecisionPanel, useApprovalDecision } from "./ApprovalDecisionPanel";
+import { AGE_COLOR, formatApprovalDate, formatPendingAge } from "./ApprovalsPage";
 
 // "Aprovação · detalhe" (sc_approvalDetail) — Onda 1. Lê o :approvalId REAL da rota (useParams) e consome
 // GET /api/v1/approvals/:approvalId. D-007: SÓ os campos reais do DTO — REMOVIDOS itens do pedido, centro
@@ -122,9 +123,10 @@ export function ApprovalDetailView({
 
 export function ApprovalDetailPage() {
   const { approvalId } = useParams<{ approvalId: string }>();
+  const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  // Outra aprovação ou outra organização recomeça a tela: nada da anterior fica à vista.
-  return <ApprovalDetailForContext key={`${activeContext?.tenantId ?? ""}|${approvalId ?? ""}`} approvalId={approvalId} />;
+  const scope = JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId, approvalId]);
+  return <ApprovalDetailForContext key={scope} approvalId={approvalId} />;
 }
 
 type DetailStatus = "loading" | "ready" | "forbidden" | "not_found" | "error";

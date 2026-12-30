@@ -8,18 +8,16 @@ import type { DenseColumn } from "../../../components/dense-list";
 import { DenseListPagination, DenseTable, useDenseList } from "../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
 import { Card, Skeleton } from "../../../components/ui";
+import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 import { entityTypeLabel } from "../approval.types";
-import type { ApprovalApiContext, OperationalApproval, OperationalApprovalStatus } from "../approval.types";
+import type { ApprovalApiContext, OperationalApproval } from "../approval.types";
 import { useApprovalsQueue, type ApprovalsQueueSource } from "../useApprovalsQueue";
-import { ApprovalDecisionPanel, useApprovalDecision, type ApprovalDecision } from "./ApprovalDecisionPanel";
+import { APPROVAL_STATUS_PILL, ApprovalDecisionPanel, useApprovalDecision, type ApprovalDecision } from "./ApprovalDecisionPanel";
 
-// "Fila de Aprovações" (sc_approvals) — Onda 1. Consome a fonte REAL (GET /api/v1/approvals/pending via
-// useApprovalsQueue). D-007: SÓ os campos reais do DTO (id, tipo, status, pendência, solicitante-UUID,
-// requested_at) — ZERO valor em R$, código "APR-00xx", nome do solicitante, urgência, "acima da alçada",
-// centro de custo, itens do pedido ou abas de histórico (não há endpoint de histórico — só pendentes).
+// GET /api/v1/approvals/pending é a fonte da fila e dos campos opcionais do detalhe.
 // B-PADRAO-ONDAS-WEB 3C — cartões e gráficos que filtram, linha que abre o detalhe com as ações, os cinco estados.
 
 const SUBTITLE = "aprovações operacionais aguardando decisão";
@@ -28,12 +26,6 @@ const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", 
 const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
 const chartStyle: CSSProperties = { flex: "1 1 320px", minWidth: 0 };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-
-export const APPROVAL_STATUS_PILL: Record<OperationalApprovalStatus, { label: string; bg: string; fg: string }> = {
-  pending_approval: { label: "Aguardando decisão", bg: "var(--ps-aviso-fundo)", fg: "var(--ps-aviso)" },
-  approved: { label: "Aprovada", bg: "var(--ps-ok-fundo)", fg: "var(--ps-ok)" },
-  rejected: { label: "Reprovada", bg: "var(--ps-perigo-fundo)", fg: "var(--ps-perigo)" },
-};
 
 // Escala de duração PT-BR (minutos → horas → dias). Local ao módulo para não acoplar a fila ao pacote de
 // mapa; mesma intenção do "Último visto há X".
@@ -190,12 +182,13 @@ export function ApprovalsQueueContent({
 
   const compact = useNarrowScreen("(max-width: 1024px)");
   const columns: DenseColumn<OperationalApproval>[] = [
+    { key: "record", header: "Registro", width: compact ? "22%" : "14%", sortable: true, sortValue: (approval) => approval.recordNumber, render: (approval) => approval.recordNumber ?? "—" },
     { key: "type", header: "Tipo", width: "17%", sortable: true, sortValue: (approval) => entityTypeLabel(approval.entityType), render: (approval) => entityTypeLabel(approval.entityType) },
-    { key: "reason", header: "Pendência", width: "42%", sortable: true, sortValue: (approval) => approval.pendingReason, render: (approval) => <strong>{approval.pendingReason}</strong> },
+    { key: "reason", header: "Pendência", sortable: true, sortValue: (approval) => approval.pendingReason, render: (approval) => approval.pendingReason },
     {
       key: "age",
       header: "Espera",
-      width: "22%",
+      width: compact ? "26%" : "20%",
       sortable: true,
       // Ordem crescente de espera = da solicitação mais nova para a mais antiga.
       sortValue: (approval) => -(Date.parse(approval.requestedAt) || 0),
@@ -262,7 +255,7 @@ export function ApprovalsQueueContent({
 
       {failed && !loadError ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => onRetry?.()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--3" style={{ maxWidth: "none" }} aria-busy={loading || undefined}>
         {cards.map((card) => {
           const pressed = card.filter === null ? filter === null : filter?.kind === card.filter.kind;
           const marked = pressed && card.filter !== null;
@@ -372,9 +365,10 @@ export function ApprovalsQueueContent({
 }
 
 export function ApprovalsPage() {
+  const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  // Trocar de organização recomeça a tela: filtro, detalhe aberto e última leitura não passam de uma para a outra.
-  return <ApprovalsPageForContext key={`${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`} />;
+  const scope = JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId]);
+  return <ApprovalsPageForContext key={scope} />;
 }
 
 function ApprovalsPageForContext() {
