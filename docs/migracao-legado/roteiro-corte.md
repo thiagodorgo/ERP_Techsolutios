@@ -35,3 +35,11 @@ Inventário inicial de F10b. Cada integração deve observar a política de vira
 | `createChargingAccrueDailyJobHandler` | [charge.jobs.ts](../../src/modules/charging/charge.jobs.ts), rotina que aciona a apropriação de diárias | Pendente. Provar ausência de novo lançamento enquanto a virada bloqueia escrita. |
 
 Revalidar as entradas HTTP, jobs e importadores com o montador, incluindo o executor, a ordem de locks e a prova de recusa antes de efeitos para cada via. Manter a abertura bloqueada até confirmar a cobertura da trava e as provas de volta no mesmo executor.
+
+## Pacote selado e conferência seca
+
+O pacote público `docs/migracao-legado/cutover-ready.public.json` é selado por `sealCutoverPackage`
+(`cutover_package@2`) com `integrity_sha256` `8914abdad74b5519ab6985c2908a2ebdf8d991bc5e7a446e06e614ff5d80016d`.
+`cutover.sh --verify-package` confere esse digest contra a aprovação privada (identidade opaca + `integrity_sha256`).
+A adulteração de qualquer hash do pacote devolve `blocked` (T-10D-01). O ensaio seco conserva a abertura bloqueada:
+a autorização (`--verify-authorization`) exige junta unânime + ordem expressa e nunca abre sozinha.

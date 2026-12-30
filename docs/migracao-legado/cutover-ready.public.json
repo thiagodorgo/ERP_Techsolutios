@@ -1,0 +1,30 @@
+{
+  "schema_version": "cutover_package@2",
+  "sealed": true,
+  "status": "ready",
+  "blocker_codes": [],
+  "identity": {
+    "batch_ref": "batch-synthetic",
+    "snapshot_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "approved_head": "cccccccccccccccccccccccccccccccccccccccc",
+    "contract_version": "cutover_contract@1",
+    "transformer_version": "transformers@12"
+  },
+  "scope_sha256": "ff92c319a5054ab2962dd985380414bcd473d95e963d472c9a655e81f7b60f3e",
+  "acceptance_rehearsal_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "comparison": {
+    "consistent": true
+  },
+  "restore_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "rollback": {
+    "pre_open": "3c1fdda77de90dfeeda8ffda2990b1924f1a6f2e8bb80ed2ec79b1b015c1d408",
+    "post_open": "e5c975b7a7de3f3dbd992c8424d2b7a90920dce2a70c54ed1e98e9f15fe3744e"
+  },
+  "load_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "counts_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "approvals_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "final_manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "window_ms": 5400000,
+  "integrity_sha256": "8914abdad74b5519ab6985c2908a2ebdf8d991bc5e7a446e06e614ff5d80016d"
+}

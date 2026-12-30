@@ -32,3 +32,25 @@ O checklist inclui `D-DONO-0612-M14-LOTE1`, `D-DONO-0712-M14-LOTE2` e `D-DONO-07
 | `D-DONO-0612-M14-LOTE1` | Lote identificado por escopo, snapshot e versões; linhas de teste preservadas fora dos totais; mídia indispensável e pendências de dinheiro/fiscal bloqueiam; rotação antes do primeiro ensaio. |
 | `D-DONO-0712-M14-LOTE2` | Primeiro ensaio técnico, segundo de aceite em ambiente descartável; responsáveis por área e consolidação escrita do administrador; congelamento comprovado; duas provas de rollback; autorização da junta no evento. |
 | `D-DONO-0712-M14-MIDIA-PRAZO` | Aceite a partir de 22/12/2026 em São Paulo; mídia opcional ausente conserva a referência e exige pedido e prazo. |
+
+## F10c/F10d — ensaios e pacote (artefatos sintéticos)
+
+A F10c entrega a forma dos dois ensaios e a comparação; a F10d sela o pacote. Como a origem operacional
+(recibos privados reais) pertence à F10b e ao evento, os artefatos aqui são **sintéticos e sanitizados** —
+nenhum dado do legado real: `organization-synthetic`, `batch-synthetic`, snapshot `a…64`, manifesto `b…64`,
+head `c…40`, `cutover_contract@1`, `transformers@12`. Eles provam a maquinaria, não substituem as provas de produção.
+
+| Artefato | Conteúdo | Teste que fica vermelho sem ele |
+|---|---|---|
+| `ensaios/ensaio-1.public.json` | Primeiro ensaio, técnico (`rehearsal-1`), restore + `pre_open`/`post_open` passando. | T-10C-01…04 |
+| `ensaios/ensaio-2.public.json` | Segundo ensaio, aceite (`rehearsal-2`), mesma identidade, aceite datado ≥ 22/12/2026. | T-10C-01…04 |
+| `ensaios/comparacao.public.json` | `consistent: true`, `differences: []`, refs `rehearsal-1`/`rehearsal-2`. | T-10C-03 |
+| `cutover-ready.public.json` | Pacote selado `cutover_package@2`, status `ready`, `integrity_sha256` `8914abda…d80016d`. | T-10D-01 |
+
+- **T-10C-01** mesmo lote/versões nos dois ensaios; **T-10C-02** segundo é aceite com `execution_ref` próprio;
+  **T-10C-03** `compareIntegralRehearsals` sem divergência; **T-10C-04** restore + `validateRollbackProof` pré/pós passam.
+- **T-10D-01** `verifyCutoverPackage` retorna `ready` e a adulteração de qualquer hash (`integrity`, `scope`,
+  `acceptance_rehearsal`, `restore`, `load`, `counts`, `approvals`, `final_manifest`, `rollback.pre/post`, `comparison`)
+  devolve `blocked`.
+- A origem operacional continua pendente: o pacote real nasce de recibos privados conferidos (`sealCutoverPackage`
+  com `organization_ref` opaco), não destes agregados. O gate permanece `blocked` até a F10b fornecer as provas.
