@@ -107,6 +107,14 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       },
     });
   }
+  // O fechamento do processo: o servidor marca como "a emitir na liberação" a cobrança quitada que ainda não tem nota.
+  if (call.path === "/impound-processes/proc-1/nfse" && call.method === "GET") {
+    const lines = LINES.map(({ id }) => {
+      const issued = docs.some((d) => d.chargeId === id && d.status !== "CANCELLED");
+      return { chargeId: id, situation: issued ? "issued" : "to_issue", releasePending: !issued };
+    });
+    return json(200, { data: { lines, recipients: [{ role: "OWNER", present: true }], withNoteTotal: "0.00", settledTotal: "200.00", reconciled: true } });
+  }
   const route = /^\/impound-processes\/proc-1\/charges\/([^/]+)\/nfse(\/eligibility)?$/.exec(call.path);
   if (route && route[2] && call.method === "GET") {
     const known = byKey.get(call.params.get("clientActionId") ?? "");
