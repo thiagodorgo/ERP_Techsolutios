@@ -24,7 +24,7 @@ import '../../../core/sync/sync_replay_service.dart'
     show checklistProofAllowsBlobRemoval;
 import '../../work_orders/data/work_order_local_store.dart';
 import '../../work_orders/data/work_order_repository.dart'
-    show workOrderLocalStoreProvider;
+    show remoteAuthModeProvider, workOrderLocalStoreProvider;
 import '../../work_orders/domain/work_order_models.dart';
 import '../domain/checklist_comparison.dart';
 import '../domain/checklist_models.dart';
@@ -152,7 +152,9 @@ class ChecklistRepository extends ChangeNotifier {
     WorkOrderLocalStore? workOrderStore,
     YardEntryPhotoStore? entryPhotoStore,
     bool Function()? locationSendAllowed,
+    bool allowSeedTemplates = true,
   }) : _session = session,
+       _allowSeedTemplates = allowSeedTemplates,
        _syncQueue = syncQueue,
        _actionFactory = actionFactory,
        _localStore = localStore,
@@ -164,6 +166,11 @@ class ChecklistRepository extends ChangeNotifier {
        _locationSendAllowed = locationSendAllowed;
 
   final BootstrapSession _session;
+
+  /// Modelos de exemplo só no app de demonstração local; o provedor passa
+  /// `!remoteAuthModeProvider`. No app ligado ao servidor, sem resposta e sem
+  /// nada guardado, a tela mostra o erro, nunca um checklist inventado.
+  final bool _allowSeedTemplates;
   final SyncQueueRepository _syncQueue;
   final SyncActionFactory _actionFactory;
   final ChecklistLocalStore _localStore;
@@ -240,10 +247,15 @@ class ChecklistRepository extends ChangeNotifier {
       // fall through to local cache / seed
     }
 
-    final stored = await _localStore.loadTemplates(
+    // O aparelho pode ter guardado exemplos de uma versão antiga: não se apaga
+    // (pode haver resposta), só não se lista.
+    final hidden = _allowSeedTemplates
+        ? const {_retiredSeedId}
+        : const {_retiredSeedId, _vehicleSeedId};
+    final stored = (await _localStore.loadTemplates(
       _session.activeTenant.tenantId,
-    );
-    if (stored.isEmpty && seedIfEmpty) {
+    )).where((t) => !hidden.contains(t.id)).toList();
+    if (stored.isEmpty && seedIfEmpty && _allowSeedTemplates) {
       final seeds = _seedTemplates(_session);
       final schemas = _seedSchemas(_session);
       for (final t in seeds) {
@@ -2233,6 +2245,7 @@ final checklistRepositoryProvider = Provider<ChecklistRepository>((ref) {
     syncQueue: ref.watch(syncQueueRepositoryProvider),
     actionFactory: ref.watch(syncActionFactoryProvider),
     localStore: localStore,
+    allowSeedTemplates: !ref.watch(remoteAuthModeProvider),
     completionDatabase: localStore is DriftChecklistLocalStore
         ? ref.watch(appDatabaseProvider)
         : null,
@@ -2296,20 +2309,15 @@ bool _isMissingProviderOverride(Object error) {
 // Demo seeds (simulates schema published by backend/admin)
 // ---------------------------------------------------------------------------
 
+/// O "Checklist de Instalação" (equipamento), que não é do guincho e saiu.
+const _retiredSeedId = 'cl-seed-1';
+const _vehicleSeedId = 'cl-seed-2';
+
 List<MobileChecklistTemplate> _seedTemplates(BootstrapSession session) {
   final tenantId = session.activeTenant.tenantId;
   return [
     MobileChecklistTemplate(
-      id: 'cl-seed-1',
-      tenantId: tenantId,
-      title: 'Checklist de Instalação',
-      description: 'Verificação pré e pós instalação de equipamento',
-      isRequired: true,
-      schemaVersion: 'v1',
-      status: 'active',
-    ),
-    MobileChecklistTemplate(
-      id: 'cl-seed-2',
+      id: _vehicleSeedId,
       tenantId: tenantId,
       title: 'Vistoria de Veículo',
       description: 'Registro de condições do veículo antes da saída',
@@ -2323,93 +2331,8 @@ List<MobileChecklistTemplate> _seedTemplates(BootstrapSession session) {
 List<MobileChecklistSchema> _seedSchemas(BootstrapSession session) {
   return [
     const MobileChecklistSchema(
-      id: 'schema-seed-1',
-      checklistId: 'cl-seed-1',
-      version: 'v1',
-      title: 'Checklist de Instalação',
-      instructions:
-          'Preencha todos os campos obrigatórios antes de concluir o checklist.',
-      fields: [
-        MobileChecklistField(
-          id: 'f-serial',
-          type: MobileChecklistFieldType.text,
-          label: 'Número de série do equipamento',
-          required: true,
-          order: 1,
-        ),
-        MobileChecklistField(
-          id: 'f-voltage',
-          type: MobileChecklistFieldType.number,
-          label: 'Tensão medida (V)',
-          required: false,
-          order: 2,
-        ),
-        MobileChecklistField(
-          id: 'f-grounding',
-          type: MobileChecklistFieldType.boolean,
-          label: 'Aterramento verificado',
-          required: false,
-          order: 3,
-        ),
-        MobileChecklistField(
-          id: 'f-condition',
-          type: MobileChecklistFieldType.singleChoice,
-          label: 'Condição do local',
-          required: false,
-          order: 4,
-          options: [
-            MobileChecklistFieldOption(value: 'good', label: 'Bom'),
-            MobileChecklistFieldOption(value: 'regular', label: 'Regular'),
-            MobileChecklistFieldOption(value: 'bad', label: 'Ruim'),
-          ],
-        ),
-        MobileChecklistField(
-          id: 'f-checks',
-          type: MobileChecklistFieldType.multiChoice,
-          label: 'Itens verificados',
-          required: false,
-          order: 5,
-          options: [
-            MobileChecklistFieldOption(
-              value: 'power',
-              label: 'Alimentação elétrica',
-            ),
-            MobileChecklistFieldOption(
-              value: 'network',
-              label: 'Cabeamento de rede',
-            ),
-            MobileChecklistFieldOption(
-              value: 'fixation',
-              label: 'Fixação mecânica',
-            ),
-          ],
-        ),
-        MobileChecklistField(
-          id: 'f-photo',
-          type: MobileChecklistFieldType.photoUpload,
-          label: 'Foto do equipamento instalado',
-          required: false,
-          order: 6,
-        ),
-        MobileChecklistField(
-          id: 'f-before-after',
-          type: MobileChecklistFieldType.beforeAfter,
-          label: 'Estado antes e depois',
-          required: false,
-          order: 7,
-        ),
-        MobileChecklistField(
-          id: 'f-obs',
-          type: MobileChecklistFieldType.observation,
-          label: 'Observações gerais',
-          required: false,
-          order: 8,
-        ),
-      ],
-    ),
-    const MobileChecklistSchema(
       id: 'schema-seed-2',
-      checklistId: 'cl-seed-2',
+      checklistId: _vehicleSeedId,
       version: 'v1',
       title: 'Vistoria de Veículo',
       fields: [

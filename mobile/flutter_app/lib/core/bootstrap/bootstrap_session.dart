@@ -316,6 +316,7 @@ const devBootstrapSession = BootstrapSession(
     'expense_sync:write',
     'field_location:send',
     'work_orders:read',
+    'work_orders:status',
     'inventory.read',
     'checklist_runs:read',
     'checklist_runs:update',

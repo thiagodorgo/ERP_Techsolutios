@@ -539,7 +539,7 @@ class _WorkOrderExecuteScreenState
         servico: detalheOsServico(wo),
         cliente: wo.customerName,
         veiculo: CampoVeiculo(
-          placa: wo.attendedVehiclePlateMasked,
+          placa: wo.attendedVehiclePlateForDisplay,
           tipo: null,
           modelo: wo.attendedVehicleModel,
           cor: wo.attendedVehicleColor,

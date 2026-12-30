@@ -507,12 +507,12 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
               grupos[parte].parte == ParteVistoria.veiculo &&
               veiculo != null &&
               VistoriaVeiculoCard.temDados(
-                veiculo.attendedVehiclePlateMasked,
+                veiculo.attendedVehiclePlateForDisplay,
                 veiculo.attendedVehicleModel,
                 veiculo.attendedVehicleColor,
               ))
             VistoriaVeiculoCard(
-              placa: veiculo.attendedVehiclePlateMasked,
+              placa: veiculo.attendedVehiclePlateForDisplay,
               modelo: veiculo.attendedVehicleModel,
               cor: veiculo.attendedVehicleColor,
             ),

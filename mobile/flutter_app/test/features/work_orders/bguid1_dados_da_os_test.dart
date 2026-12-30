@@ -41,7 +41,7 @@ import '../../support/mobile_access_test_support.dart';
 //   D4c — o store Drift grava e lê os 7 campos e a coordenada da coleta;
 //   D4d — a 1ª ação offline (copyWith + INSERT OR REPLACE) não apaga nenhum dos 7;
 //   D4e — o `props` leva os 7 (a tela só se redesenha quando o objeto muda);
-//   D7a/D7b — o fim da placa nunca chega à tela (guarda de código e de comportamento).
+//   D7a/D7b/D7c — o fim da placa só chega à tela depois da chegada validada (decisão do dono, 30/12).
 
 const _tenant = 'tenant-guid1';
 const _userId = 'user-guid1';
@@ -431,9 +431,9 @@ void main() {
     }
   });
 
-  group('D7 — o fim da placa nunca chega à tela', () {
+  group('D7 — o fim da placa só aparece depois da chegada validada', () {
     test(
-      'D7a — os arquivos de lib/ que citam o fim (checkinPlateTail|checkin_plate_tail) são exatamente os 5',
+      'D7a — os arquivos de lib/ que citam o fim (checkinPlateTail|checkin_plate_tail) são exatamente os 6',
       () {
         final padrao = RegExp(r'checkinPlateTail|checkin_plate_tail');
         final achados = <String>[
@@ -449,6 +449,8 @@ void main() {
           'lib/core/local_db/app_database.dart',
           'lib/core/local_db/drift_work_order_local_store.dart',
           'lib/features/work_orders/data/work_order_remote_api.dart',
+          // As OS de exemplo da demonstração (sem servidor); nenhuma tela.
+          'lib/features/work_orders/data/work_order_repository.dart',
           'lib/features/work_orders/domain/work_order_models.dart',
           'lib/features/work_orders/ui/checkin_confirm_dialog.dart',
         ]);
@@ -460,7 +462,7 @@ void main() {
     // aparências A/B/C virou um caso só.
     {
       testWidgets(
-        'D7b — com plateMasked ABC1D** e fim ZQ, nenhum texto do detalhe, da chegada nem do diálogo traz ZQ',
+        'D7b — com plateMasked ABC1D** e fim ZQ: sem ZQ até a chegada; validada, a placa aparece inteira no atendimento e no detalhe',
         (t) async {
           fixarTela(t, const Size(390, 1800));
           // "ZQ": letras que nenhum id, código ou data tem (sentinela do B-SAN3-26).
@@ -497,8 +499,70 @@ void main() {
           expect(dica, findsOneWidget);
           expect(t.widget<Text>(dica).data, isNot(contains('ZQ')));
           semFim('diálogo');
+
+          await t.enterText(find.byKey(const Key('plate-input')), 'ZQ');
+          await t.pump();
+          await t.tap(find.byKey(const Key('plate-confirm')));
+          await t.pumpAndSettle();
+          expect(
+            find.byKey(const Key('checkin-start-service')),
+            findsOneWidget,
+          );
+          expect(find.text('ABC1DZQ'), findsOneWidget);
+          await tocar(find.byTooltip('Voltar para as OS'));
+          expect(
+            t.widget<Text>(find.byKey(const Key('detalhe-os-placa'))).data,
+            'ABC1DZQ',
+          );
+          // De volta ao detalhe, o próximo passo está à vista.
+          expect(find.byKey(const Key('detalhe-os-iniciar')), findsOneWidget);
         },
       );
     }
+
+    test('D7c — a placa por situação da OS', () {
+      String? placa(WorkOrderStatus s) =>
+          _woCompleta(status: s).attendedVehiclePlateForDisplay;
+      for (final s in [
+        WorkOrderStatus.scheduled,
+        WorkOrderStatus.dispatched,
+        WorkOrderStatus.enRoute,
+        WorkOrderStatus.cancelled,
+      ]) {
+        expect(placa(s), 'ABC1D**', reason: s.name);
+      }
+      for (final s in [
+        WorkOrderStatus.arrived,
+        WorkOrderStatus.inService,
+        WorkOrderStatus.paused,
+        WorkOrderStatus.completed,
+      ]) {
+        expect(placa(s), 'ABC1D23', reason: s.name);
+      }
+      final noLocal = _woCompleta(status: WorkOrderStatus.arrived);
+      // Recusada pelo servidor: em conflito e, desfeita, de volta à rota.
+      final recusada = noLocal.copyWith(syncStatus: SyncStatus.conflict);
+      expect(recusada.attendedVehiclePlateForDisplay, 'ABC1D**');
+      expect(
+        recusada
+            .copyWith(
+              status: WorkOrderStatus.enRoute,
+              syncStatus: SyncStatus.synced,
+              clearArrivedAt: true,
+            )
+            .attendedVehiclePlateForDisplay,
+        'ABC1D**',
+      );
+      // Sem o final (modo `unknown`) ou com um final estranho, não se inventa placa.
+      for (final fim in [null, '', '3']) {
+        expect(
+          _woCompleta(
+            status: WorkOrderStatus.arrived,
+            checkinPlateTail: fim,
+          ).attendedVehiclePlateForDisplay,
+          'ABC1D**',
+        );
+      }
+    });
   });
 }

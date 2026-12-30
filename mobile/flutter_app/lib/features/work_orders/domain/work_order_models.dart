@@ -220,7 +220,7 @@ class WorkOrder extends Equatable {
 
   // B-GUI-D1 — o destino (entrega), o veículo atendido e o prazo, como o servidor manda na lista de OS. A coordenada da
   // COLETA fica em `latitude`/`longitude`, acima. `attendedVehiclePlateMasked` é a placa SEM os 2 finais (`ABC1D**`):
-  // o fim só existe em `checkinPlateTail`, e a tela nunca o mostra.
+  // o fim só existe em `checkinPlateTail`. Tela nenhuma lê estes dois direto: use [attendedVehiclePlateForDisplay].
   final String? destinationAddress;
   final double? destinationLatitude;
   final double? destinationLongitude;
@@ -228,6 +228,32 @@ class WorkOrder extends Equatable {
   final String? attendedVehicleModel;
   final String? attendedVehicleColor;
   final DateTime? slaDueAt;
+
+  /// A chegada ao local está validada? Em conflito (o servidor pode ter recusado a chegada) não está, até resolver.
+  bool get _arrivalValidated =>
+      syncStatus != SyncStatus.conflict &&
+      switch (status) {
+        WorkOrderStatus.scheduled ||
+        WorkOrderStatus.dispatched ||
+        WorkOrderStatus.enRoute => false,
+        // Cancelada pode ter sido antes ou depois da chegada.
+        WorkOrderStatus.cancelled => arrivedAt != null,
+        _ => true,
+      };
+
+  /// Decisão do dono (30/12) — o ÚNICO ponto que decide como a placa do veículo atendido aparece. Os asteriscos servem
+  /// só para provar que o guincheiro chegou e vê o veículo: antes da chegada, mascarada; depois de validada, inteira.
+  /// Sem o final guardado (modo `unknown`), segue mascarada: o app não inventa placa.
+  String? get attendedVehiclePlateForDisplay {
+    final masked = attendedVehiclePlateMasked;
+    final tail = checkinPlateTail?.trim().toUpperCase();
+    if (masked == null || tail == null || !_arrivalValidated) return masked;
+    if (!RegExp(r'^[^*]+\*\*$').hasMatch(masked) ||
+        !RegExp(r'^[A-Z0-9]{2}$').hasMatch(tail)) {
+      return masked;
+    }
+    return '${masked.substring(0, masked.length - 2)}$tail';
+  }
 
   WorkOrder copyWith({
     String? localId,

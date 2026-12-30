@@ -156,9 +156,9 @@ void main() {
       );
 
       await repo.load();
-      final schema = await repo.getSchema('cl-seed-1');
+      final schema = await repo.getSchema('cl-seed-2');
       final run = await repo.getOrStartRun(
-        checklistId: 'cl-seed-1',
+        checklistId: 'cl-seed-2',
         workOrderId: 'wo-test',
         schemaVersion: schema!.version,
       );
