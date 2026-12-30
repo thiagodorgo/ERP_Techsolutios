@@ -13,6 +13,7 @@ import { ActionAlerts, ActiveFilterChips, ExportButton, FiltersButton, PrintButt
 import { canExportProcessReport } from "../process-reports/process-reports.service";
 import type { ReportActionState } from "../process-reports/process-reports.types";
 import { useOnline } from "../report-common/useOnline";
+import { useReportPaletteSource } from "../report-common/useReportPaletteSource";
 import { useReportSessionKey } from "../report-common/useReportSessionKey";
 import { formatReportMoney as formatMoney } from "./financial-report.print";
 import { FinancialReportPrintPortal } from "./components/FinancialReportPrint";
@@ -45,7 +46,24 @@ function FinancialReportScreen() {
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const compact = useNarrowScreen();
   const model = useFinancialReport(filters, online);
-  const go = (next: FinancialFilters) => { setExpandedKey(null); setParams(searchFromFinancialFilters(next), { replace: true }); };
+  const go = useCallback((next: FinancialFilters) => {
+    setExpandedKey(null);
+    setParams(searchFromFinancialFilters(next), { replace: true });
+  }, [setParams]);
+  const { searchTitles } = model;
+  const searchFromSidebar = useCallback(async (term: string) => {
+    const search = term.slice(0, 120);
+    const items = await searchTitles(search);
+    return items.map((row) => ({
+      id: row.id,
+      label: [row.document ?? "Título sem documento", row.partyName].filter(Boolean).join(" · "),
+      open: () => {
+        go({ ...filters, search, offset: 0 });
+        setExpandedKey(row.id);
+      },
+    }));
+  }, [filters, go, searchTitles]);
+  useReportPaletteSource(online && model.status !== "forbidden" ? searchFromSidebar : null);
   const { clearPrint } = model;
   // O nome do cliente/fornecedor vem da escolha; aberto pelo endereço, do título listado; sem título, do cadastro.
   const [chosen, setChosen] = useState<{ readonly id: string; readonly name: string } | null>(null);

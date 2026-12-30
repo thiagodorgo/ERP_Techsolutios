@@ -1,5 +1,5 @@
 import { CarFront, Clock, HandCoins, Hourglass, Printer, RefreshCw } from "lucide-react";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 
 import { ColumnBars, type ColumnBarTone } from "../../../components/charts/DayBars";
@@ -12,6 +12,7 @@ import { formatMoney } from "../../patios/charges/charges.adapter";
 import { formatDate } from "../../process-reports/components/ProcessReportPrint";
 import { FiltersButton, ProcessReportStyles } from "../../process-reports/pages/ProcessMovementsPage";
 import { useReportSessionKey } from "../../report-common/useReportSessionKey";
+import { useReportPaletteSource } from "../../report-common/useReportPaletteSource";
 import { StockCustodyPrintPortal } from "../components/StockCustodyPrint";
 import { filtersFromSearch, normalizePlate, searchFromFilters, STOCK_PRINT_MAX } from "../stock-custody.service";
 import type { StockAgingBin, StockAgingTotal, StockFilters, StockItem, StockOption, StockOrder, StockReport, StockStatus } from "../stock-custody.types";
@@ -37,7 +38,25 @@ function StockCustodyReport() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const compact = useNarrowScreen();
   const model = useStockCustody(filters, permissions.includes("vehicle_types:read"));
-  const go = (next: StockFilters) => { setExpandedId(null); setParams(searchFromFilters(next), { replace: true }); };
+  const go = useCallback((next: StockFilters) => {
+    setExpandedId(null);
+    setParams(searchFromFilters(next), { replace: true });
+  }, [setParams]);
+  const { searchVehicles } = model;
+  const searchFromSidebar = useCallback(async (term: string) => {
+    const plate = normalizePlate(term);
+    if (plate.length < 2) return [];
+    const items = await searchVehicles(plate);
+    return items.map((row) => ({
+      id: row.processId,
+      label: [row.plate ?? "Veículo sem placa", row.brand, row.model, row.yardName].filter(Boolean).join(" · "),
+      open: () => {
+        go({ ...filters, plate, offset: 0 });
+        setExpandedId(row.processId);
+      },
+    }));
+  }, [filters, go, searchVehicles]);
+  useReportPaletteSource(model.status === "forbidden" ? null : searchFromSidebar);
   const patch = (change: FilterPatch) => go({ ...filters, ...change, offset: 0 });
   return (
     <>

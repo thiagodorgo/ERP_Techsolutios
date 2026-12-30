@@ -34,6 +34,10 @@ export function useStockCustody(filters: StockFilters, canReadVehicleTypes: bool
   const scope = `${tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
   const key = `${scope}|${buildStockReportPath(filters)}`;
   const summaryKey = `${scope}|${buildStockReportPath(summaryFilters(filters))}`;
+  const searchVehicles = useCallback(async (plate: string) => {
+    const report = await fetchStockReport({ ...filters, plate, limit: 8, offset: 0 }, context);
+    return report.items;
+  }, [context, filters]);
 
   const refresh = useCallback(async () => {
     const current = ++sequence.current;
@@ -95,5 +99,5 @@ export function useStockCustody(filters: StockFilters, canReadVehicleTypes: bool
   const list = loaded?.key === key ? loaded.list : null;
   const status: StockStatus = failed?.forbidden ? "forbidden" : list ? (list.items.length === 0 ? "empty" : "ready") : failed ? "error" : "loading";
   const summary = status !== "forbidden" && loaded?.summaryKey === summaryKey ? loaded.summary : null;
-  return { status, list, summary, stale: Boolean(list && failed && !failed.forbidden), updatedAt: loaded?.at ?? null, refresh, yards, vehicleTypes, print, printState, printData: status === "forbidden" ? null : printData, clearPrint };
+  return { status, list, summary, stale: Boolean(list && failed && !failed.forbidden), updatedAt: loaded?.at ?? null, refresh, searchVehicles, yards, vehicleTypes, print, printState, printData: status === "forbidden" ? null : printData, clearPrint };
 }

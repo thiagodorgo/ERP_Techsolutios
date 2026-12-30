@@ -103,6 +103,10 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
   const scope = `${tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
   const key = `${scope}|${buildFinancialPath(filters)}`;
   const summaryKey = `${scope}|${buildFinancialPath({ ...filters, view: filters.partyId ? filters.view : "receivable_open", offset: 0 })}`;
+  const searchTitles = useCallback(async (search: string) => {
+    const report = await fetchFinancialReport({ ...filters, search, limit: 8, offset: 0 }, context);
+    return report.items;
+  }, [context, filters]);
 
   const refresh = useCallback(async () => {
     if (!online) return;
@@ -231,7 +235,7 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
   const list = loaded?.key === key ? loaded.list : null;
   const status: FinancialStatus = failed?.forbidden ? "forbidden" : list ? (list.items.length === 0 ? "empty" : "ready") : failed || !online ? "error" : "loading";
   return {
-    status, list, exportState, runExport, refresh, options: allOptions, runPrint, clearPrint, printShown, retryDocumentTypes,
+    status, list, exportState, runExport, refresh, searchTitles, options: allOptions, runPrint, clearPrint, printShown, retryDocumentTypes,
     documentTypesFailed: types?.scope === scope && types.failed,
     printMode: printed?.cut === cut ? printed.mode : "print" as PrintMode,
     printState: printState.cut === cut ? { busy: printState.busy, error: printState.error } : IDLE,

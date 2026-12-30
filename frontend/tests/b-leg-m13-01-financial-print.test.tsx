@@ -19,7 +19,7 @@ const bodyClasses = new Set<string>();
 
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter, Outlet, Route, Routes } = await import("react-router-dom");
+const { MemoryRouter, Outlet, Route, Routes, useLocation } = await import("react-router-dom");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider, useTenantContext } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -28,6 +28,7 @@ const { mockSession } = await import("../src/mocks/auth/context");
 const { FinancialReportPage } = await import("../src/modules/financial-reports/FinancialReportPage");
 const { FinancialReportPrint } = await import("../src/modules/financial-reports/components/FinancialReportPrint");
 const { renderToStaticMarkup } = await import("react-dom/server");
+const { findPaletteItems } = await import("../src/components/command-palette/sources");
 const { StockCustodyPage } = await import("../src/modules/stock-custody/pages/StockCustodyPage");
 const { buildFinancialSheet, formatReportMoney: formatMoney } = await import("../src/modules/financial-reports/financial-report.print");
 const { buildFinancialExportPath, financialFiltersFromSearch } = await import("../src/modules/financial-reports/financial-reports.service");
@@ -110,7 +111,9 @@ async function mount(permissions: readonly string[], address = "/tela", screen =
   const root = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const app = createRoot(root as unknown as Element);
   let changeOrganization!: () => void;
+  let currentSearch = "";
   function Organization() {
+    currentSearch = useLocation().search;
     const { activeContext, setActiveContext } = useTenantContext();
     changeOrganization = () => {
       assert.ok(activeContext);
@@ -122,6 +125,7 @@ async function mount(permissions: readonly string[], address = "/tela", screen =
   await idle();
   return {
     root,
+    currentSearch: () => currentSearch,
     changeOrganization: () => act(async () => changeOrganization()),
     close: async () => { await act(async () => app.unmount()); dom.doc.body.removeChild(root); },
   };
@@ -367,6 +371,68 @@ const stockMenu = { items: [{ path: stockPath }], governedPaths: [stockPath], en
 const stockContext = { reportSession: { permissions: stockPermissions, menu: stockMenu }, navigationLoading: false };
 const stockScreen = <Routes><Route element={<Outlet context={stockContext} />}><Route path={stockPath} element={<StockCustodyPage />} /></Route></Routes>;
 const stock = { items: [{ processId: "p-1", plate: "TST7B81", days: 1 }], total: 1, totalIntegral: "99.95", totalCapped: "80.50", limit: 50, offset: 0, capDays: 180, aging: [], over30: { count: 0 }, over90: { count: 0 } };
+
+test("T-22 busca lateral: encontra a conta no recorte e abre sua linha", async () => {
+  server = { total: 1, changes: false };
+  const view = await mount(WHO, `/tela?pessoa=${CUSTOMER_ID}`);
+  try {
+    const items = await findPaletteItems("NF 7");
+    assert.equal(items.length, 1);
+    assert.match(items[0]!.label, /NF 7/);
+    assert.ok(lists().some((call) => call.includes("search=NF+7") && call.includes(`party_id=${CUSTOMER_ID}`)));
+    await act(async () => items[0]!.open());
+    await idle();
+    assert.equal(elements(view.root, (el) => el.getAttribute("data-financial-detail-expanded") !== null).length, 1);
+  } finally {
+    await view.close();
+  }
+});
+
+test("T-22 busca lateral: descarta resposta e ação antigas na troca de sessão", async () => {
+  server = { total: 1, changes: false };
+  const view = await mount(MONEY);
+  let resolveSearch!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => { resolveSearch = resolve; });
+  try {
+    const [old] = await findPaletteItems("NF 7");
+    assert.ok(old);
+    interceptReport = (url) => url.pathname === "/reports/financial-titles" && url.searchParams.has("search") ? pending : undefined;
+    const beforeLookup = lists().length;
+    const lookup = findPaletteItems("NF 7");
+    await act(async () => {});
+    assert.equal(lists().length, beforeLookup + 1);
+    await act(async () => setStoredAuthSession({
+      ...mockSession, user: { ...mockSession.user, id: "user-2", permissions: ["reports:read"] }, sessionId: "session-2",
+    }));
+    resolveSearch(json({ ...report, total: 1 }));
+    assert.deepEqual(await lookup, []);
+    assert.deepEqual(await findPaletteItems("NF 7"), []);
+    const search = view.currentSearch();
+    await act(async () => old.open());
+    assert.equal(view.currentSearch(), search);
+  } finally {
+    interceptReport = undefined;
+    resolveSearch(json(report));
+    await view.close();
+  }
+});
+
+test("T-22 busca lateral: consulta a placa e abre o veículo no estoque", async () => {
+  interceptReport = (url) => url.pathname === "/reports/stock" ? Promise.resolve(json(stock)) : undefined;
+  const view = await mount(stockPermissions, stockPath, stockScreen);
+  try {
+    const items = await findPaletteItems("tst-7b81");
+    assert.equal(items.length, 1);
+    assert.match(items[0]!.label, /TST7B81/);
+    assert.ok(calls.some((call) => call.includes("plate=TST7B81")));
+    await act(async () => items[0]!.open());
+    await idle();
+    assert.ok(elements(view.root, (el) => el.getAttribute("data-row-key") === "p-1" && propsOf(el)["aria-expanded"] === true).length);
+  } finally {
+    interceptReport = undefined;
+    await view.close();
+  }
+});
 
 test("#1144 P1/P2/P3: estoque troca de sessão sem reaproveitar a lista nem a impressão pendente", async () => {
   let finishPrint!: (response: Response) => void;

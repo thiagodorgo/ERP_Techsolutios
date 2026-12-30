@@ -10,6 +10,7 @@ import type { ReportNavigationOutletContext } from "../modules/navigation/report
 import { useGroupPanelMenuScope } from "../modules/group-panel/useGroupPanelMenuScope";
 import { useNavigationMenu } from "../modules/navigation/useNavigationMenu";
 import { getUnreadNotificationCount } from "../modules/notifications/notification.service";
+import { useReportSessionKey } from "../modules/report-common/useReportSessionKey";
 import { listAllPendingApprovals } from "../modules/work-orders/approval.service";
 import { useAuth } from "../providers/AuthProvider";
 import { usePermissions } from "../providers/PermissionProvider";
@@ -27,6 +28,7 @@ export function AppShell() {
   const { permissions, can } = usePermissions();
   const navigate = useNavigate();
   const location = useLocation();
+  const sessionKey = useReportSessionKey();
   const [collapsed, setCollapsed] = useState(false);
   const { nickname, photoUrl, textSize, listDensity } = useAccountShell(setCollapsed);
   // Paleta de comandos (Ctrl+K / ⌘K) — destinos filtrados pela permissão do papel.
@@ -35,6 +37,10 @@ export function AppShell() {
   // Navegação vem de GET /api/v1/navigation/menu (mock atrás do flag; fallback local),
   // usada para ocultar itens marcados "planned"; a allowlist MVP garante o escopo (§4.3).
   const menu = useNavigationMenu();
+  const paletteKey = JSON.stringify([
+    sessionKey, location.pathname, [...permissions].sort(), menu.loading,
+    menu.items.map(({ path, status }) => [path, status]),
+  ]);
   // B-GRUPO-GESTOR-1b (Emenda 1b §2.3) — o Painel do grupo só entra no menu com 2 ou mais pátios no /group-panel/scope.
   // Mesmo molde do `approvalContext`: sem `financial_entries:read` na organização ativa, nem lê. O servidor é a autoridade.
   const groupPanelContext = useMemo(() => {
@@ -122,7 +128,7 @@ export function AppShell() {
             navigate("/login", { replace: true });
           }}
           onOpenSearch={openPalette}
-          searchPanel={<CommandPalette open={paletteOpen} onClose={closePalette} destinations={menu.loading ? [] : undefined} reportSession={reportSession} groupPanelOrganizations={groupPanelOrganizations} />}
+          searchPanel={<CommandPalette key={paletteKey} open={paletteOpen} onClose={closePalette} destinations={menu.loading ? [] : undefined} reportSession={reportSession} groupPanelOrganizations={groupPanelOrganizations} />}
           bell={notificationContext ? { href: "/notifications", unread } : null}
         />
         <div className="ps-conteudo">
