@@ -109,11 +109,11 @@ export function ManualNotesPanel({ processId, onWindowChange }: {
     );
   } else {
     const columns: DenseColumn<ManualNote>[] = [
-      { key: "type", header: "Tipo", render: (note) => MANUAL_NOTE_TYPE_LABEL[note.documentType] },
-      { key: "number", header: "Número", width: "13%", tabular: true, render: (note) => note.documentNumber },
-      { key: "issued", header: "Emissão", width: "16%", tabular: true, render: (note) => formatIssueDay(note.issueDate) },
-      { key: "origin", header: "Origem", width: "21%", render: () => <StatusPill sm {...MANUAL_NOTE_ORIGIN} /> },
-      { key: "status", header: "Situação", width: "18%", render: (note) => <StatusPill sm {...MANUAL_NOTE_STATUS[note.status]} /> },
+      { key: "type", header: "Tipo", render: (note) => note.documentType === "NFSE" ? "Nota de serviço" : "CT-e" },
+      { key: "number", header: "Número", width: "12%", tabular: true, render: (note) => note.documentNumber },
+      { key: "issued", header: "Emissão", width: "18%", tabular: true, render: (note) => formatIssueDay(note.issueDate) },
+      { key: "origin", header: "Origem", width: "23%", render: () => <StatusPill sm {...MANUAL_NOTE_ORIGIN} /> },
+      { key: "status", header: "Situação", width: "19%", render: (note) => <StatusPill sm {...MANUAL_NOTE_STATUS[note.status]} /> },
     ];
     body = (
       <>
@@ -138,6 +138,7 @@ export function ManualNotesPanel({ processId, onWindowChange }: {
             onSort={() => undefined}
             onRowClick={(note) => setOpenKey((current) => (current === note.id ? null : note.id))}
             expandedKey={openKey}
+            detailColumnWidth={24}
             cellTitle={(note, key) => (key === "type" ? MANUAL_NOTE_TYPE_LABEL[note.documentType] : key === "number" ? note.documentNumber : undefined)}
             renderDetail={(note) => <ManualNoteDetail key={note.id} context={list.context} processId={processId} note={note} canWrite={canWrite} onVoid={() => open({ kind: "void", note })} />}
           />
@@ -148,23 +149,21 @@ export function ManualNotesPanel({ processId, onWindowChange }: {
 
   return (
     <section className="ui-card" data-notas-a-mao="" aria-label="Notas lançadas à mão">
-      <header className="ui-card__header" style={{ display: "block" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <h2 style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 15, margin: 0 }}>
-            <ReceiptText size={16} aria-hidden="true" />
-            Notas lançadas à mão
-          </h2>
-          <span className="pat-cell-muted" style={{ fontSize: 12 }}>
-            emitidas fora do sistema
-          </span>
-          {canWrite ? (
-            <button type="button" className="pat-btn" style={{ marginLeft: "auto" }} onClick={() => open({ kind: "register" })}>
-              <FilePlus2 size={14} aria-hidden="true" />
-              Lançar nota à mão
-            </button>
-          ) : null}
-        </div>
-      </header>
+      <div className="ui-card__header" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <h2 style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 15, margin: 0 }}>
+          <ReceiptText size={16} aria-hidden="true" />
+          Notas lançadas à mão
+        </h2>
+        <span className="pat-cell-muted" style={{ fontSize: 12 }}>
+          emitidas fora do sistema
+        </span>
+        {canWrite ? (
+          <button type="button" className="pat-btn" style={{ marginLeft: "auto" }} onClick={() => open({ kind: "register" })}>
+            <FilePlus2 size={14} aria-hidden="true" />
+            Lançar nota à mão
+          </button>
+        ) : null}
+      </div>
       {list.stale ? <StaleDataBanner lastUpdatedAt={list.lastUpdatedAt} onRetry={() => void refresh()} /> : null}
       {notice ? (
         <div className={`pat-banner pat-banner--${notice.tone}`} role="status" data-aviso-nota="">
@@ -206,15 +205,19 @@ function ManualNoteDetail({ context, processId, note, canWrite, onVoid }: {
               "Chave de acesso guardada com a nota"
             )}
           </DetailProp>
-          {note.justification ? <DetailProp label="Justificativa do lançamento">{note.justification}</DetailProp> : null}
-          {note.notes ? <DetailProp label="Observação">{note.notes}</DetailProp> : null}
         </div>
         <div className="pat-ab-detail-col">
           <DetailProp label="Data de emissão">{formatIssueDay(note.issueDate)}</DetailProp>
           <DetailProp label="Lançada à mão em">{formatDateTime(note.createdAt)}</DetailProp>
           {active ? null : <DetailProp label="Anulada em">{formatDateTime(note.voidedAt)}</DetailProp>}
-          {!active && note.voidReason ? <DetailProp label="Motivo da anulação">{note.voidReason}</DetailProp> : null}
         </div>
+        {note.justification || note.notes || (!active && note.voidReason) ? (
+          <div className="pat-ab-detail-col" style={{ gridColumn: "1 / -1" }}>
+            {note.justification ? <DetailProp label="Justificativa do lançamento">{note.justification}</DetailProp> : null}
+            {note.notes ? <DetailProp label="Observação">{note.notes}</DetailProp> : null}
+            {!active && note.voidReason ? <DetailProp label="Motivo da anulação">{note.voidReason}</DetailProp> : null}
+          </div>
+        ) : null}
       </div>
       <ManualNoteFiles context={context} processId={processId} noteId={note.id} canUpload={canWrite && active}>
         {canWrite && active ? (
