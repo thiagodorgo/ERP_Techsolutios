@@ -123,15 +123,14 @@ function ProfileCell({ row }: { readonly row: UserAccessRow }) {
   );
 }
 
-function LastAccessCell({ row, now }: { readonly row: UserAccessRow; readonly now: Date }) {
+function LastAccessCell({ row, now, compact = false }: { readonly row: UserAccessRow; readonly now: Date; readonly compact?: boolean }) {
   if (row.lastAccessAt) {
     const text = formatLastAccess(row.lastAccessAt, now);
     const color = row.recency === "inativo" ? RECENCY_META.inativo.color : RECENCY_META[row.recency].color;
     return (
       <span className="users-last" title={`${text.full} · ${text.sub}`}>
         <i style={{ background: color }} aria-hidden="true" />
-        <b>{text.main}</b>
-        <small>{text.sub}</small>
+        {compact ? <span>{text.main}</span> : <><b>{text.main}</b><small>{text.sub}</small></>}
       </span>
     );
   }
@@ -564,7 +563,7 @@ function UsersContent() {
     { key: "usuario", header: "Usuário", width: "36%", render: userCell },
     { key: "perfil", header: "Perfil de acesso", width: "25%", render: (row) => <ProfileCell row={row} /> },
     { key: "situacao", header: "Situação", width: "15%", render: situationCell },
-    { key: "ultimo", header: "Último acesso", render: (row) => <LastAccessCell row={row} now={now} /> },
+    { key: "ultimo", header: "Último acesso", render: (row) => <LastAccessCell row={row} now={now} compact /> },
   ];
 
   function detail(row: UserAccessRow) {
