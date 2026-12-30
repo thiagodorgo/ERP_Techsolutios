@@ -8,7 +8,6 @@ import type { AuthorityCredentialApiContext } from "../authority-credentials.typ
 import { useActiveYards } from "../useActiveYards";
 import { ActiveYardsNotice } from "./ActiveYardsNotice";
 
-const row: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-16)", alignItems: "end" };
 const help: CSSProperties = { alignSelf: "end", paddingBottom: "var(--space-10)" };
 
 type Props = {
@@ -47,7 +46,7 @@ export function UnitYardModal({ context, unit, canReadYards, onClose, onSaved }:
     <form onSubmit={submit} noValidate className="page-stack">
       {error ? <div role="alert"><Alert title="Pátio não definido" tone="danger">{error}</Alert></div> : null}
       <ActiveYardsNotice source={source} emptyDetail="Cadastre ou reative um pátio antes de definir o da unidade." />
-      {yards?.length ? <div style={row}>
+      {yards?.length ? <div className="pat-authority-credentials-row">
         <Select id="unit-yard" label="Pátio que atende a unidade *" value={yardId} onChange={(event) => setPicked(event.target.value)}>
           <option value="">Escolha o pátio</option>
           {yards.map((yard) => <option key={yard.id} value={yard.id}>{yard.name}</option>)}
