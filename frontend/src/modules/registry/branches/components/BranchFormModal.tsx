@@ -383,7 +383,7 @@ export function BranchFormModal({
 
   return (
     <Modal title={`${isEdit ? "Editar" : isSector ? "Novo" : "Nova"} ${getBranchKindLabel(kind).toLowerCase()}`} open onClose={saving ? undefined : onClose} size="lg">
-      <form onSubmit={handleSubmit} noValidate>
+      <form className="branch-form" onSubmit={handleSubmit} noValidate>
         {missing.length ? (
           <Alert title="Falta completar" tone="warning">
             {`Esta filial ainda não tem ${missing.join(" e ")}. Ela continua funcionando; complete aqui quando puder.`}

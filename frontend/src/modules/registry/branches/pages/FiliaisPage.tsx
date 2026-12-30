@@ -261,7 +261,7 @@ function FiliaisContent() {
     {
       key: "code",
       header: "Código",
-      width: "11%",
+      width: "12%",
       sortable: true,
       tabular: true,
       sortValue: (branch) => branch.code,
@@ -280,7 +280,7 @@ function FiliaisContent() {
     {
       key: "city",
       header: "Cidade",
-      width: "18%",
+      width: "17%",
       sortable: true,
       sortValue: (branch) => [branch.city ?? "", branch.state ?? ""].join(" "),
       render: (branch) =>
@@ -524,7 +524,7 @@ function FiliaisContent() {
 
   if (!canRead) {
     return (
-      <section className="page-stack work-orders-page">
+      <section className="page-stack work-orders-page filiais-page">
         {header}
         <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode ver os dados das filiais. Quem cuida é a administração da organização." />
         {discardedDraft ? <Alert tone="warning" title="Alterações descartadas">O acesso mudou e o rascunho da filial foi descartado.</Alert> : null}
@@ -533,8 +533,23 @@ function FiliaisContent() {
   }
 
   return (
-    <section className="page-stack work-orders-page">
+    <section className="page-stack work-orders-page filiais-page">
       {header}
+      <style>{`
+        .filiais-page .branch-form .ui-field small {
+          font-weight: 400;
+        }
+        .ps-shell:has(.filiais-page) .command-palette__option[aria-selected="true"] {
+          background: var(--tela-info);
+          color: var(--text-inverse);
+        }
+        @media (max-width: 980px) {
+          .filiais-page .pat-ab-table thead th,
+          .filiais-page .pat-ab-row > td {
+            padding-inline: var(--space-8);
+          }
+        }
+      `}</style>
 
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
