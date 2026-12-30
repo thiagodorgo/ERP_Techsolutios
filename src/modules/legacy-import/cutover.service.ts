@@ -153,10 +153,30 @@ export async function readCutoverState<UnitOfWork>(
 }
 
 /** O ensaio avalia todos os portões e conserva a ausência de trava como impedimento. */
+export type FinancialReadinessPort<UnitOfWork> = (
+  scope: Pick<CutoverDryRunInput<UnitOfWork>, "tenantId" | "identity" | "unitOfWork">,
+) => Promise<unknown>;
+
+async function financialReady<UnitOfWork>(
+  read: FinancialReadinessPort<UnitOfWork> | undefined,
+  { tenantId, identity, unitOfWork }: CutoverDryRunInput<UnitOfWork>,
+): Promise<boolean> {
+  if (!read) return false;
+  try {
+    const result = await read({ tenantId, identity: { ...identity }, unitOfWork });
+    return typeof result === "object" && result !== null &&
+      "overall" in result && result.overall === "ready" &&
+      "blockers" in result && Array.isArray(result.blockers) && result.blockers.length === 0;
+  } catch {
+    return false;
+  }
+}
+
 export async function runCutoverDryRun<UnitOfWork>(
   source: CutoverStatePort<UnitOfWork>,
   input: CutoverDryRunInput<UnitOfWork>,
   originSource?: CutoverDryRunOriginsPort<UnitOfWork>,
+  readFinancial?: FinancialReadinessPort<UnitOfWork>,
 ): Promise<(StateBlock | MeasuredState) & { readonly report: CutoverGateReport }> {
   const request = { stage: input.stage };
   const evidence = await readEvidence(source, input);
@@ -185,6 +205,9 @@ export async function runCutoverDryRun<UnitOfWork>(
   if (origins?.acceptanceRehearsal && "origin" in evidence.rehearsal &&
       origins.acceptanceRehearsal.content.second_rehearsal.execution_ref !== evidence.rehearsal.origin.content.execution_ref) {
     originBlockers.push("rehearsal_measurement_execution_mismatch");
+  }
+  if (input.stage === "opening" && !(canReadUnderLock && await financialReady(readFinancial, input))) {
+    originBlockers.push("financial_gate_blocked");
   }
   const readOrigins = async () => ({
     ...origins,
