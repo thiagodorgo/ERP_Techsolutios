@@ -225,7 +225,6 @@ test("[CA-06] sem dado: erro com 'Tentar novamente'; 403 do servidor: acesso nã
 test("[CA-06] resposta velha que chega depois não apaga a lista nova (guarda da última requisição)", async () => {
   const { container, unmount } = await mount(h(FiscalDocumentsPage));
   try {
-    await press(menuItem(container, "C · Fila fiscal"));
     let release: (() => void) | undefined;
     override = (call) => {
       if (!call.url.startsWith("/fiscal/documents?")) return null;
@@ -238,7 +237,7 @@ test("[CA-06] resposta velha que chega depois não apaga a lista nova (guarda da
     };
     // 1) a atualização automática sai e fica pendurada; 2) o usuário filtra "Rejeitada"; 3) a resposta velha chega.
     for (const interval of dom.intervals) if (interval.fn) await act(async () => interval.fn!());
-    const block = elements(container, (el) => el.localName === "button" && el.hasAttribute("aria-pressed") && /^Rejeitada/.test(text(el).trim()))[0];
+    const block = elements(container, (el) => el.localName === "button" && el.hasAttribute("aria-pressed") && /^Rejeitada/.test(el.getAttribute("aria-label") ?? ""))[0];
     await press(block);
     assert.deepEqual(rowKeys(container), ["doc-rej"], "o filtro mostra só a rejeitada");
     assert.ok(release, "a atualização automática ficou pendurada");
@@ -290,7 +289,7 @@ test("02c-R · a ficha sugere o tomador do recibo sem escolher por quem emite", 
       assert.ok(calls.some((call) => call.method === "GET" && call.url === "/impound-processes/proc-1/nfse"));
       const suggestions = elements(container, (node) => node.hasAttribute("data-tomador-sugerido"));
       assert.deepEqual(suggestions.map(text), expected ? ["Sugestão do recibo: " + expected + "."] : []);
-      const radios = elements(container, (node) => node.localName === "input" && node.getAttribute("name") === "nfse-recipient");
+      const radios = elements(container, (node) => node.localName === "input" && propsOf(node).type === "radio" && propsOf(node).name === "nfse-recipient");
       assert.equal(radios.length, 3);
       assert.ok(radios.every((node) => propsOf(node).checked === false));
       assert.ok(!calls.some((call) => call.method === "POST"));
