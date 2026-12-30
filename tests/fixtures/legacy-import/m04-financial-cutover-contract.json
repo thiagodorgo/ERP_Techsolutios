@@ -1,0 +1,91 @@
+{
+  "version": "m04-financial-cutover@1",
+  "mode": "rehearsal1",
+  "sourceSnapshotSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "manifestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "transformerVersions": ["transformers@1"],
+  "dictionaryVersions": ["dictionaries@1"],
+  "approvedHead": "6938f372eabe912d9230fc775e4ef9f81ee6984c",
+  "reconciliationWitness": {
+    "batchId": "8f8f8f8f-1111-4111-8111-111111111111",
+    "integritySha256": "fb3343601a2946673e0a9cd158d67355922f3d819f5b0742747406cc6103292c",
+    "generatedAtMs": 2000,
+    "executorId": "executor-opaque",
+    "financeDesigneeId": "designee-opaque",
+    "canAcceptFinancialDifferenceAtAct": true,
+    "attemptStartedAtMs": 1000,
+    "readCompletedAtMs": 2000,
+    "generateOutcome": "committed"
+  },
+  "snapshot": {
+    "batchId": "8f8f8f8f-1111-4111-8111-111111111111",
+    "tables": [
+      {
+        "sourceTable": "legacy_fin_contas",
+        "sourceKeys": ["orig-1", "orig-2"],
+        "preservedKeys": ["orig-1"],
+        "heldKeys": [],
+        "structureOnlyKeys": ["orig-2"]
+      }
+    ],
+    "money": [
+      {
+        "settlementKey": "set-1",
+        "recordClass": "open",
+        "group": { "process": "proc-1", "account": "conta-1", "month": "2026-11", "beneficiary": "ben-1" },
+        "source": { "calculatedCents": "1000", "chargedCents": "1000", "paidCents": "1000", "refundedCents": "0", "netCents": "1000", "balanceCents": "1000" },
+        "target": { "calculatedCents": "1000", "chargedCents": "1000", "paidCents": "1000", "refundedCents": "0", "netCents": "1000", "balanceCents": "1000" }
+      }
+    ],
+    "fiscal": [],
+    "media": [],
+    "parity": []
+  },
+  "destinations": {
+    "tables": [
+      {
+        "sourceTable": "legacy_fin_contas",
+        "sourceKeys": ["orig-1", "orig-2"],
+        "workKeys": ["orig-1"],
+        "historyKeys": [],
+        "holdKeys": [],
+        "structureOnlyKeys": ["orig-2"]
+      }
+    ],
+    "archive": [
+      { "sourceKey": "orig-1", "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "verified": true }
+    ]
+  },
+  "holds": [],
+  "acceptances": [
+    { "id": "acc-m14", "module": "M14", "capabilityId": "m14-lote", "head": "6938f372eabe912d9230fc775e4ef9f81ee6984c", "job": "backend", "status": "passed" }
+  ],
+  "routeAtomicity": [
+    { "route": "POST /legacy-import/settle", "errorStatus": 422, "beforeSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "afterSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" }
+  ],
+  "printParity": [],
+  "screenMatrix": [
+    { "category": "financeiro", "screen": "FinanceiroPage", "action": "view", "permissionKey": "legacy:fin:read", "serverProved": true, "uiProved": true, "appearances": ["A", "B", "C"], "respectsActorAccessUnit": true }
+  ],
+  "gatewayProbe": { "credentialRemoved": true, "importerOldGatewayCalls": 0 },
+  "rehearsals": [
+    {
+      "id": "reh-1",
+      "environment": "desc-1",
+      "capacityPercent": 160,
+      "freezeConfirmed": true,
+      "startedAt": "2026-12-20T00:00:00.000Z",
+      "endedAt": "2026-12-20T01:00:00.000Z",
+      "restoreSeconds": 5,
+      "postOpenSeconds": 5,
+      "snapshotSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "rollbackSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "postOpenFactsRecoveredOnce": true
+    }
+  ],
+  "financialEffects": [],
+  "openChargesAtCutover": [],
+  "moneyGroups": [],
+  "moneyAcceptances": [],
+  "legacyCloudKeyRotated": { "confirmed": true, "emittedByRef": "resp-tecnico-legado", "effectiveAt": "2026-12-19T00:00:00.000Z" }
+}
