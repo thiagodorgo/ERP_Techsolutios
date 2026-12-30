@@ -732,7 +732,7 @@ export function App() {
             <Route
               path="/patios/processos/:processId/vistoria-saida/:runId"
               element={
-                <PermissionGuard permissions={["impound:yard_exit_checklist_execute"]}>
+                <PermissionGuard permissions={["impound:yard_exit_checklist_execute"]} requireExplicitPermission>
                   <ChecklistRuntimePage />
                 </PermissionGuard>
               }

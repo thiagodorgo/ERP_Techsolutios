@@ -8,12 +8,14 @@ import { usePermissions } from "../providers/PermissionProvider";
 export function PermissionGuard({
   children,
   permissions,
+  requireExplicitPermission = false,
 }: {
   children: ReactNode;
   permissions: string[];
+  requireExplicitPermission?: boolean;
 }) {
   const { isAuthenticated, isLoading } = useAuth();
-  const { hasAny, screenAccessLoading, screenAccessError, retryScreenAccess } = usePermissions();
+  const { hasAny, permissions: effectivePermissions, screenAccessLoading, screenAccessError, retryScreenAccess } = usePermissions();
   const [retrying, setRetrying] = useState(false);
   // Só as guardas de tela esperam o menu (fail-closed): chave de ação continua decidida pela sessão.
   const guardsScreen = permissions.some((permission) => permission.startsWith("screen:"));
@@ -50,7 +52,10 @@ export function PermissionGuard({
     );
   }
 
-  if (!hasAny(permissions)) {
+  const allowed = requireExplicitPermission
+    ? permissions.some((permission) => effectivePermissions.includes(permission))
+    : hasAny(permissions);
+  if (!allowed) {
     return (
       <ErrorState
         title="Acesso não autorizado"
