@@ -281,3 +281,33 @@ test("T-04a-06: veículo expõe referência fiscal pública sem campos internos"
   assert.deepEqual(report.items[0].lines?.[0].publicDfeReference, ["NF-42"]);
   assert.doesNotMatch(JSON.stringify(report), /access_key|tenant_id|payload|storage_key|privada|interno/);
 });
+
+test("folha por veículo entrega DRV e protege o nome do proprietário no servidor", async () => {
+  const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
+  const { maskName } = await import("../src/modules/parties/party.dto.js");
+  const { exportBillingCsv } = await import("../src/modules/reports/billing/billing.report.js");
+  const ownerName = "Pessoa Fictícia";
+  const source = { list: async () => [{
+    amount: "1.25", currency: "BRL", processId: "p1", yardId: "yard",
+    removalDocumentNumber: "DRV-100", ownerName,
+  }] };
+  const scopes = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
+  const service = new BillingReportService(source, scopes);
+  const actor = { tenantId: "org", userId: "u", roles: ["manager"], permissions: ["reports:read", "reports:money:read"] };
+  const query = { view: "vehicles", from: "2026-01-01", to: "2026-01-31", groupBy: "vehicle" } as const;
+
+  const allowed = await service.list({ ...actor, permissions: [...actor.permissions, "parties:read_personal"] }, query);
+  assert.equal(allowed.items[0]?.removalDocumentNumber, "DRV-100");
+  assert.equal(allowed.items[0]?.ownerName, ownerName);
+  assert.equal(allowed.items[0]?.lines?.[0]?.ownerName, undefined);
+  assert.doesNotMatch(exportBillingCsv(allowed), /Pessoa Fictícia/);
+
+  const masked = await service.list(actor, query);
+  assert.equal(masked.items[0]?.ownerName, maskName(ownerName));
+  assert.doesNotMatch(JSON.stringify(masked), /Pessoa Fictícia/);
+
+  const grouped = await service.list(actor, { ...query, groupBy: "yard" });
+  assert.equal(grouped.items[0]?.ownerName, undefined);
+  assert.equal(grouped.items[0]?.removalDocumentNumber, undefined);
+  assert.equal(grouped.totals.total, "1.25");
+});

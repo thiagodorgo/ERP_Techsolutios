@@ -12,6 +12,8 @@ export interface BillingRow extends BillingMoneyRow {
   enteredAt?: string;
   exitedAt?: string;
   plate?: string | null;
+  removalDocumentNumber?: string | null;
+  ownerName?: string | null;
   brand?: string | null;
   model?: string | null;
   vehicleTypeName?: string | null;

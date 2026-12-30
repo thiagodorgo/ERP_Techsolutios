@@ -15,11 +15,22 @@ test("faturamento exige leitura e dinheiro; exportação exige export", async (t
   const query = "?view=vehicles&from=2026-01-01&to=2026-01-31";
   const denied = await fetch(base + query, { headers: { ...headers, "x-permissions": "reports:read" } });
   assert.equal(denied.status, 403);
-  const deniedExport = await fetch(base + "/export" + query + "&format=csv", { headers: { ...headers, "x-permissions": "reports:read,reports:money:read" } });
+  const deniedExport = await fetch(base + "/export" + query + "&format=csv", { headers: { ...headers, "x-permissions": "reports:read,reports:money:read,screen:reports.billing" } });
   assert.equal(deniedExport.status, 403);
-  const invalid = await fetch(base + "?view=invalid", { headers: { ...headers, "x-permissions": "reports:read,reports:money:read" } });
+  const permissions = "reports:read,reports:money:read,reports:export";
+  const withoutScreen = { headers: { ...headers, "x-permissions": permissions } };
+  await Promise.all(([
+    ["consulta", base + query],
+    ["exportação", base + "/export" + query + "&format=csv"],
+    ["download", base + "/exports/00000000-0000-4000-8000-000000000001"],
+  ] satisfies readonly [string, string][]).map(async ([operation, url]) => {
+    const response = await fetch(url, withoutScreen);
+    assert.equal(response.status, 403, operation);
+    assert.equal((await response.json()).error.reason, "screen_permission_required", operation);
+  }));
+  const invalid = await fetch(base + "?view=invalid", { headers: { ...headers, "x-permissions": "reports:read,reports:money:read,screen:reports.billing" } });
   assert.equal(invalid.status, 400);
-  const unavailable = await fetch(base + query, { headers: { ...headers, "x-permissions": "reports:read,reports:money:read" } });
+  const unavailable = await fetch(base + query, { headers: { ...headers, "x-permissions": "reports:read,reports:money:read,screen:reports.billing" } });
   assert.equal(unavailable.status, 503);
 });
 
@@ -45,7 +56,7 @@ test("T-04a-01/07/14: HTTP serve a página e exporta a mesma seleção com audit
     "x-tenant-id": "11111111-1111-4111-8111-111111111111",
     "x-user-id": "33333333-3333-4333-8333-333333333333",
     "x-role": "manager",
-    "x-permissions": "reports:read,reports:money:read,reports:export",
+    "x-permissions": "reports:read,reports:money:read,reports:export,screen:reports.billing",
   };
   const query = "?view=vehicles&from=2026-01-01&to=2026-01-31";
   const listed = await fetch(base + query + "&limit=1", { headers });
@@ -124,7 +135,7 @@ test("T-FAT-PERFIS G-01: papéis, organizações e pátios em todas as visões d
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/reports/billing`;
   const headers = (tenant: string, role: string) => ({
     "x-tenant-id": tenant, "x-user-id": user, "x-role": role,
-    "x-permissions": "reports:read,reports:money:read,reports:export",
+    "x-permissions": "reports:read,reports:money:read,reports:export,screen:reports.billing",
   });
   const reasonOf = async (response: Response) =>
     ((await response.json()) as { error?: { reason?: string } }).error?.reason;
