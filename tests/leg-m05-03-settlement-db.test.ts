@@ -363,7 +363,7 @@ test("T-24 · 3 tenants sob NOSUPERUSER NOBYPASSRLS não leem nem escrevem cruza
     const tenantId = randomUUID();
     await admin.tenant.create({ data: { id: tenantId, name: `T-24 ${plate}`, slug: `t24-${plate.toLowerCase()}-${tenantId.slice(0, 8)}` } });
     const branchId = await insertFilialSql(admin, tenantId);
-    const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "Pátio T-24", address: "Rua 1", active: true } });
+    const yard = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "Pátio T-24", address: "Rua 1", timezone: "America/Sao_Paulo", active: true } });
     const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
     const process = await admin.impoundProcess.create({ data: {
       tenant_id: tenantId, yard_id: yard.id, profile_id: profile.id, origin_authority: "Autoridade",
@@ -377,11 +377,27 @@ test("T-24 · 3 tenants sob NOSUPERUSER NOBYPASSRLS não leem nem escrevem cruza
       payer_name: "Pagador sintético", payer_document: "00000000000", provider: "stripe",
       expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [],
     } });
-    const charge = await admin.payoutCharge.create({ data: {
-      tenant_id: tenantId, yard_id: yard.id, process_id: process.id, intent_id: intent.id, rule_business_at: at,
-      gross_amount: 100, service_due_amount: 100, platform_margin_amount: 0, gateway_fee_amount: 0,
-      tax_invoice_amount: 5, tax_municipal_amount: 2, distributable_base_amount: 93, yard_active: true,
+    // O banco confere a cobrança contra os impostos vigentes e exige o livro equilibrado no commit.
+    const actor = await admin.user.create({ data: { tenant_id: tenantId, name: "Operador", email: `operador-${tenantId}@example.invalid` } });
+    const recipient = await admin.payoutRecipient.create({ data: {
+      tenant_id: tenantId, kind: "ORGANIZATION", display_name: "Gestora", effective_from: at, status: "ACTIVE",
+      payment_account_ref: "fixture-account", account_confirmed_at: at, created_by: actor.id, updated_by: actor.id,
     } });
+    await admin.tenantPayoutSetting.create({ data: { tenant_id: tenantId, invoice_tax_rate: 5, municipal_tax_rate: 2, valid_from: at } });
+    const charge = await withTenantRls(admin, tenantId, async (tx) => {
+      const created = await tx.payoutCharge.create({ data: {
+        tenant_id: tenantId, yard_id: yard.id, process_id: process.id, intent_id: intent.id, rule_business_at: at,
+        gross_amount: 100, service_due_amount: 100, platform_margin_amount: 0, gateway_fee_amount: 0,
+        tax_invoice_amount: 5, tax_municipal_amount: 2, distributable_base_amount: 93, yard_active: true,
+      } });
+      const part = { tenant_id: tenantId, charge_id: created.id, process_id: process.id, intent_id: intent.id };
+      await tx.payoutAllocation.create({ data: {
+        ...part, kind: "RESIDUAL", recipient_id: recipient.id, amount: 7, payment_account_ref: "fixture-account",
+      } });
+      await tx.payoutHold.create({ data: { ...part, reason: "NO_RULE", amount: 93, remaining_amount: 93 } });
+      return created;
+    });
+    await admin.impoundPaymentIntent.update({ where: { id: intent.id }, data: { status: "settled", paid_amount: 100, applied_amount: 100, settled_at: at } });
     return { tenantId, processId: process.id, chargeId: charge.id, intentId: intent.id, yardId: yard.id };
   };
 
@@ -405,13 +421,13 @@ test("T-24 · 3 tenants sob NOSUPERUSER NOBYPASSRLS não leem nem escrevem cruza
     assert.equal(await writer.findCharge({ tenantId: orgA.tenantId }, orgB.intentId), null, "GUC de A não devolve a intenção de B");
     assert.equal(await writer.findCharge({ tenantId: orgB.tenantId }, orgA.intentId), null, "GUC de B não devolve a intenção de A");
 
-    // ESCRITA — a policy WITH CHECK recusa inserir uma cobrança de outro tenant sob o GUC de A.
-    await assert.rejects(withTenantRls(role.client, orgA.tenantId, (tx) => tx.payoutCharge.create({ data: {
-      tenant_id: orgB.tenantId, yard_id: orgB.yardId, process_id: orgB.processId, intent_id: orgB.intentId, rule_business_at: at,
-      gross_amount: 100, service_due_amount: 100, platform_margin_amount: 0, gateway_fee_amount: 0,
-      tax_invoice_amount: 5, tax_municipal_amount: 2, distributable_base_amount: 93, yard_active: true,
-    } })), /row-level security|row level security/i, "o NOSUPERUSER NOBYPASSRLS não escreve cobrança de outro tenant");
-    assert.equal(await admin.payoutCharge.count({ where: { tenant_id: orgB.tenantId } }), 1, "a tentativa cruzada não gravou nada");
+    // ESCRITA — a policy WITH CHECK recusa inserir um retido de outro tenant sob o GUC de A. A cobrança tem gatilho
+    // anterior à policy que recusaria por outro motivo; o retido chega à própria policy.
+    await assert.rejects(withTenantRls(role.client, orgA.tenantId, (tx) => tx.payoutHold.create({ data: {
+      tenant_id: orgB.tenantId, charge_id: orgB.chargeId, process_id: orgB.processId, intent_id: orgB.intentId,
+      reason: "NO_RULE", amount: 1, remaining_amount: 1,
+    } })), /row-level security|row level security/i, "o NOSUPERUSER NOBYPASSRLS não escreve retido de outro tenant");
+    assert.equal(await admin.payoutHold.count({ where: { tenant_id: orgB.tenantId } }), 1, "a tentativa cruzada não gravou nada");
 
     // tenant_id no corpo da confirmação — a allowlist recusa a chave antes de qualquer leitura/escrita.
     assert.throws(() => parseReconciliationWriteBody({
@@ -419,8 +435,139 @@ test("T-24 · 3 tenants sob NOSUPERUSER NOBYPASSRLS não leem nem escrevem cruza
       evidenceRef: "evt_1", obligationKey: `${orgA.tenantId}:titulo:1`, expectedCents: 10_000, recipientCredits: [], state: "PAID",
       tenant_id: orgB.tenantId,
     }), /invalid_request|Invalid payout request/);
+
+    await assertPayoutRoutesIsolation(admin, role.client, orgA, orgB, orgC);
   } finally {
     await role.drop();
     await admin.$disconnect();
   }
 });
+
+type T24Organization = { tenantId: string; chargeId: string; intentId: string };
+
+/** T-24 pela rota: sessão e permissões persistidas, listas/GET/POST, claims forjadas e `tenant_id` no pedido. */
+async function assertPayoutRoutesIsolation(
+  admin: PrismaClient, client: PrismaClient, orgA: T24Organization, orgB: T24Organization, orgC: T24Organization,
+) {
+  const [
+    { default: express }, { attachAuthenticatedActor }, { signAccessToken }, { createPersistentAuthorizationResolver },
+    { RlsUserAccessScopeRepository }, { createPayoutRouter }, { PayoutLedgerService }, { RlsPrismaPayoutLedgerReader },
+    { PayoutReconciliationService }, { RlsPrismaPayoutReconciliationReader }, { ensurePermission },
+  ] = await Promise.all([
+    import("express"), import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
+    import("../src/modules/auth/services/jwt.service.js"),
+    import("../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js"),
+    import("../src/modules/core-saas/repositories/user-access-scope.repository.js"),
+    import("../src/modules/payouts/payout.routes.js"), import("../src/modules/payouts/payout-ledger.service.js"),
+    import("../src/modules/payouts/payout-ledger.prisma.js"), import("../src/modules/payouts/payout-reconciliation.service.js"),
+    import("../src/modules/payouts/payout-reconciliation-prisma.repository.js"), import("./helpers/db-permissions.js"),
+  ]);
+  const organizations = [orgA, orgB, orgC];
+  const users: Array<{ id: string; email: string }> = [];
+  for (const org of organizations) {
+    const user = await admin.user.create({
+      data: { tenant_id: org.tenantId, name: "Financeiro", email: `${org.tenantId}@example.invalid`, status: "active" },
+    });
+    await withTenantRls(admin, org.tenantId, async (tx) => {
+      const role = await tx.role.create({ data: { tenant_id: org.tenantId, scope: "tenant", key: "finance", name: "Financeiro" } });
+      for (const key of ["payouts:read", "payouts:reconcile", "screen:finance.payouts"]) {
+        const permission = await ensurePermission(tx, key);
+        await tx.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
+      }
+      await tx.userRoleAssignment.create({ data: { tenant_id: org.tenantId, role_id: role.id, user_id: user.id } });
+      await tx.userAccessScope.create({
+        data: { tenant_id: org.tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id },
+      });
+    });
+    users.push({ id: user.id, email: user.email });
+  }
+  const scopes = new RlsUserAccessScopeRepository(client);
+  const reach = ({ tenantId, actorUserId }: { tenantId: string; actorUserId: string }) =>
+    scopes.readEffectiveReachForTenant(actorUserId, tenantId);
+  const writer = new RlsPrismaPayoutReconciliationWriter(client);
+  const app = express();
+  app.use(express.json());
+  app.use("/api/v1", attachAuthenticatedActor(), createPayoutRouter(
+    undefined,
+    async () => new PayoutLedgerService(new RlsPrismaPayoutLedgerReader(client), () => new Date(), reach),
+    createPersistentAuthorizationResolver(client),
+    async () => new PayoutReconciliationService(new RlsPrismaPayoutReconciliationReader(client), reach, writer, client),
+  ));
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve, reject) => { server.once("listening", resolve); server.once("error", reject); });
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const base = `http://127.0.0.1:${address.port}/api/v1/payouts`;
+    const sign = (user: number, tenantId: string, role = "finance") =>
+      signAccessToken({ user_id: users[user]!.id, tenant_id: tenantId, email: users[user]!.email, roles: [role] });
+    const call = async (token: string, path: string, data?: object, headers: Record<string, string> = {}) => {
+      const response = await fetch(base + path, {
+        method: data ? "POST" : "GET",
+        headers: { Authorization: `Bearer ${token}`, "content-type": "application/json", ...headers },
+        body: data ? JSON.stringify(data) : undefined,
+      });
+      const text = await response.text();
+      return { status: response.status, text, body: JSON.parse(text) };
+    };
+    const snapshot = () => Promise.all(organizations.map((org) => withTenantRls(admin, org.tenantId, async (tx) => ({
+      charges: await tx.payoutCharge.findMany({ where: { tenant_id: org.tenantId } }),
+      holds: await tx.payoutHold.findMany({ where: { tenant_id: org.tenantId } }),
+      receipts: await tx.payoutObligationReceipt.count({ where: { tenant_id: org.tenantId } }),
+      outbox: await tx.payoutOutboxEvent.count({ where: { tenant_id: org.tenantId } }),
+    }))));
+    const before = await snapshot();
+    const assertion = {
+      paymentRef: "ch_ref", currency: "BRL", accumulatedCents: 10_000, confirmedAt: "2026-12-28T12:00:00Z",
+      evidenceRef: "evt_1", obligationKey: `${orgB.tenantId}:titulo:1`, expectedCents: 10_000, recipientCredits: [], state: "PAID",
+    };
+
+    // Listas e detalhe: cada organização vê só o que é dela.
+    for (const [index, org] of organizations.entries()) {
+      const token = await sign(index, org.tenantId);
+      const list = await call(token, "");
+      assert.equal(list.status, 200, list.text);
+      assert.deepEqual([list.body.total, list.body.items.map((row: { chargeId: string }) => row.chargeId)], [1, [org.chargeId]]);
+      const summary = await call(token, "/summary");
+      assert.deepEqual([summary.status, summary.body.retained], [200, { amount: "93.00", count: 1 }]);
+      assert.equal((await call(token, `/${org.chargeId}`)).status, 200);
+      assert.equal((await call(token, `/reconciliation/${org.intentId}`)).status, 200);
+      for (const other of organizations.filter((candidate) => candidate !== org)) {
+        assert.equal((await call(token, `/${other.chargeId}`)).status, 404);
+        assert.equal((await call(token, `/reconciliation/${other.intentId}`)).status, 404);
+        assert.equal((await call(token, `/reconciliation/${other.intentId}`, assertion)).status, 404);
+      }
+    }
+
+    // `tenant_id` mandado pelo cliente: recusado no corpo e na busca; o cabeçalho não troca a organização da sessão.
+    const tokenA = await sign(0, orgA.tenantId);
+    assert.equal((await call(tokenA, `/reconciliation/${orgA.intentId}`, { ...assertion, tenant_id: orgB.tenantId })).status, 400);
+    assert.equal((await call(tokenA, `?tenant_id=${orgB.tenantId}`)).status, 400);
+    assert.equal((await call(tokenA, `/summary?tenantId=${orgB.tenantId}`)).status, 400);
+    const header = await call(tokenA, "", undefined, { "x-tenant-id": orgB.tenantId });
+    assert.ok(!header.text.includes(orgB.chargeId), header.text);
+
+    // Claims forjadas: assinatura válida apontando para organização em que o usuário não existe.
+    for (const role of ["finance", "tenant_admin", "platform_admin"]) {
+      const forged = await sign(0, orgB.tenantId, role);
+      for (const [path, data] of [
+        ["", undefined], ["/summary", undefined], [`/${orgB.chargeId}`, undefined], [`/reconciliation/${orgB.intentId}`, undefined],
+        [`/reconciliation/${orgB.intentId}`, assertion],
+      ] as const) {
+        const denied = await call(forged, path, data);
+        assert.ok(denied.status === 401 || denied.status === 403, `${role} ${path}: ${denied.status}`);
+        assert.ok(!denied.text.includes(orgB.chargeId), `${role} ${path}`);
+      }
+    }
+    // Claims adulteradas sem nova assinatura.
+    const [head, payload, signature] = tokenA.split(".");
+    const claims = JSON.parse(Buffer.from(payload!, "base64url").toString("utf8")) as Record<string, unknown>;
+    const tampered = `${head}.${Buffer.from(JSON.stringify({ ...claims, tenant_id: orgB.tenantId })).toString("base64url")}.${signature}`;
+    assert.equal((await call(tampered, "")).status, 401);
+
+    assert.deepEqual(await snapshot(), before, "nenhuma recusa escreve em organização alguma");
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
