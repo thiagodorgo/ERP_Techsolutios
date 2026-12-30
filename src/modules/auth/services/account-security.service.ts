@@ -35,6 +35,7 @@ export const PASSWORD_RECOVERY_TTL_MS = 30 * 60 * 1000;
 export const INVITATION_TTL_MS = 24 * 60 * 60 * 1000;
 export const MFA_RECOVERY_CODE_COUNT = 10;
 export const MFA_LOGIN_CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const MFA_ISSUER = "Pátio Sul";
 export const MFA_MAX_FAILED_ATTEMPTS = 5;
 export const MFA_LOCK_MS = 15 * 60 * 1000;
 
@@ -478,8 +479,8 @@ export class AccountSecurityService {
       actorUserId: input.userId,
     });
     if (!saved) throw new AccountSecurityError("mfa_already_active", 409);
-    const label = encodeURIComponent(`ERP Techsolutions:${normalizeEmail(input.email)}`);
-    const issuer = encodeURIComponent("ERP Techsolutions");
+    const label = encodeURIComponent(`${MFA_ISSUER}:${normalizeEmail(input.email)}`);
+    const issuer = encodeURIComponent(MFA_ISSUER);
     return { secret, otpauthUri: `otpauth://totp/${label}?secret=${secret}&issuer=${issuer}&digits=6&period=30` };
   }
 

@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 
 import { ensurePermission } from "./helpers/db-permissions.js";
+import { snapshotRoleLockWaiters } from "./helpers/pg-barrier.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
 import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 import { administradorDe, desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador, type Sessao, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
@@ -163,19 +164,30 @@ if (!connectionString) {
     })).id;
   };
 
+  async function esperarEscritasNaTrava(pedidos: readonly Promise<Resposta>[], fragmento: string): Promise<void> {
+    const resultados: string[] = [];
+    for (const pedido of pedidos) {
+      void pedido.then(
+        (resposta) => { resultados.push(`${resposta.status} ${resposta.texto}`); },
+        (erro: unknown) => { resultados.push(String(erro)); },
+      );
+    }
+    const prazo = Date.now() + 15_000;
+    for (;;) {
+      const esperas = await snapshotRoleLockWaiters(admin, h!.role.roleName);
+      assert.deepEqual(resultados, [], "um pedido terminou antes de esperar na trava");
+      if (esperas.filter(({ query }) => query.includes(fragmento)).length >= pedidos.length) return;
+      assert.ok(Date.now() < prazo, `os pedidos não chegaram à trava: ${JSON.stringify(esperas)}`);
+    }
+  }
+
   /** Prende a linha da pessoa, deixa o pedido parar nela, muda o banco e solta. */
   async function trocaNoMeio(userId: string, pedir: () => Promise<Resposta>, mudar: (tx: any) => Promise<unknown>): Promise<Resposta> {
     let pedido: Promise<Resposta> | undefined;
     await admin.$transaction(async (tx: any) => {
       await tx.$queryRawUnsafe("SELECT id FROM users WHERE id = $1::uuid FOR UPDATE", userId);
       pedido = pedir();
-      const prazo = Date.now() + 150_000;
-      for (let esperando = 0; esperando < 1; ) {
-        assert.ok(Date.now() < prazo, "o pedido tem de esperar a linha da pessoa");
-        [{ esperando }] = (await admin.$queryRawUnsafe(
-          "SELECT count(*)::int AS esperando FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM users%'",
-        )) as [{ esperando: number }];
-      }
+      await esperarEscritasNaTrava([pedido], "FROM users");
       await mudar(tx);
     }, { timeout: 180_000 });
     return pedido!;
@@ -963,30 +975,24 @@ if (!connectionString) {
 
     await t.test("dois administradores se reduzindo ao mesmo tempo: um passa, o outro recebe last_org_wide_admin", async () => {
       const { tenantId, patio } = await preparar("corrida-admins-t15");
-      const a = await administradorDe(h!, tenantId);
-      const b = await administradorDe(h!, tenantId);
-      let pedidos: Promise<Resposta[]> | undefined;
+      const a = await administradorDe(h!, tenantId, { senhaPropria: true });
+      const b = await administradorDe(h!, tenantId, { senhaPropria: true });
+      let pedidos: Promise<Resposta>[] = [];
       // As linhas das duas pessoas presas: os dois pedidos já estão dentro da transação quando a barreira solta.
       await admin.$transaction(async (tx: any) => {
         await tx.$queryRawUnsafe("SELECT id FROM users WHERE id = ANY($1::uuid[]) FOR NO KEY UPDATE", [a.userId, b.userId]);
-        pedidos = Promise.all([reduzir(a, a.userId, patio), reduzir(b, b.userId, patio)]);
-        const prazo = Date.now() + 150_000;
-        for (let esperando = 0; esperando < 2; ) {
-          assert.ok(Date.now() < prazo, "os dois pedidos têm de esperar na trava");
-          [{ esperando }] = (await admin.$queryRawUnsafe(
-            "SELECT count(*)::int AS esperando FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FOR NO KEY UPDATE%'",
-          )) as [{ esperando: number }];
-        }
+        pedidos = [reduzir(a, a.userId, patio), reduzir(b, b.userId, patio)];
+        await esperarEscritasNaTrava(pedidos, "FOR NO KEY UPDATE");
       }, { timeout: 180_000 });
-      const respostas = await pedidos!;
+      const respostas = await Promise.all(pedidos);
       assert.deepEqual(respostas.map((r) => `${r.status}:${motivo(r) ?? ""}`).sort(), ["200:", "409:last_org_wide_admin"], respostas.map((r) => r.texto).join(" | "));
       assert.equal(await admin.userAccessScope.count({ where: { tenant_id: tenantId, user_id: { in: [a.userId, b.userId] } } }), 1, "só uma redução foi gravada");
     });
 
     await t.test("dois administradores: o primeiro se reduz, o segundo (agora o único) não", async () => {
       const { tenantId, patio } = await preparar("dois-admins-t15");
-      const a = await administradorDe(h!, tenantId);
-      const b = await administradorDe(h!, tenantId);
+      const a = await administradorDe(h!, tenantId, { senhaPropria: true });
+      const b = await administradorDe(h!, tenantId, { senhaPropria: true });
       assert.equal((await reduzir(a, a.userId, patio)).status, 200, "o primeiro reduz; o outro ainda administra a empresa inteira");
       const resposta = await reduzir(b, b.userId, patio);
       assert.deepEqual([resposta.status, motivo(resposta)], [409, "last_org_wide_admin"], resposta.texto);

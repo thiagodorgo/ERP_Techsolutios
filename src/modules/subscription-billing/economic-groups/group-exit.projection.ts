@@ -61,15 +61,15 @@ export async function readGroupExitMemberships(tx: Prisma.TransactionClient, ten
   return memberships;
 }
 
+/** O chamador segura a trava do grupo, compartilhada com as aberturas de vínculo. */
 export async function lockGroupExitMemberships(
   tx: Prisma.TransactionClient, groupId: string, today: string, entrants: readonly string[],
 ) {
   const members = await groupExitMemberIds(tx, groupId, today);
   const ids = [...new Set([...members, ...entrants])];
   const organizations = await lockGroupTenants(tx, ids);
-  const currentMembers = await groupExitMemberIds(tx, groupId, today);
   const locked = new Set(organizations.map(({ id }) => id));
-  if ([...entrants, ...currentMembers].some((id) => !locked.has(id))) throw new MembershipConflictError(null);
+  if (ids.some((id) => !locked.has(id))) throw new MembershipConflictError(null);
 
   const before = await readGroupExitMemberships(tx, [...locked]);
   return { groupId, today, organizations, before };
