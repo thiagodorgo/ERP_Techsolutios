@@ -120,7 +120,7 @@ export function PlatformVehicleCollectionPage() {
 }
 
 export function TenantVehicleCollectionPage() {
-  const { activeContext, can } = usePermissions();
+  const { activeContext, permissions } = usePermissions();
   if (!activeContext) return <p role="alert">Selecione uma empresa.</p>;
-  return <Report key={activeContext.tenantId} tenantId={null} organization={activeContext.tenantName} showValues={can("reports:money:read")} />;
+  return <Report key={activeContext.tenantId} tenantId={null} organization={activeContext.tenantName} showValues={permissions.includes("reports:money:read")} />;
 }
