@@ -16,7 +16,7 @@ export async function openM03RehearsalOrganization(admin: PrismaClient, appClien
   const tenant = await admin.tenant.create({ data: { name: "Ensaio sintético M03", slug: "m03-ensaio-" + randomUUID() } });
   const input = await m03RehearsalInput(rows, {
     tenantId: tenant.id, sourceSnapshot: "m03-rehearsal-synthetic",
-  }) as RunLegacyImportInput;
+  }) as unknown as RunLegacyImportInput;
   return { tenantId: tenant.id, input, repository: new PrismaLegacyImportRepository(appClient) };
 }
 
