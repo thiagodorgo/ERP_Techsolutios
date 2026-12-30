@@ -108,7 +108,7 @@ test("T-04W-1 e T-04W-2: a vistoria web inicia sem a chave genérica e reaprovei
   const start = (target = processId) => yard.createYardChecklistRun(actor, target, { phase: "exit" }, { startExitOnly: true });
   await assert.rejects(() => start(otherProcessId), { statusCode: 404, reason: "process_not_found" });
   const app = express();
-  app.use(attachAuthenticatedActor(), createImpoundRouter(undefined, undefined, async () => yard));
+  app.use(express.json(), attachAuthenticatedActor(), createImpoundRouter(undefined, undefined, async () => yard));
   const server = app.listen(0, "127.0.0.1");
   t.after(() => closeServer(server));
   const url = (await getBaseUrl(server)) + "/impound-processes/" + processId + "/yard-exit-checklist";
@@ -125,6 +125,12 @@ test("T-04W-1 e T-04W-2: a vistoria web inicia sem a chave genérica e reaprovei
   assert.equal(denied.status, 403, await denied.text());
   const unreadable = await startViaApi("legacy_yard_operator", ["impound:yard_exit_checklist_execute"]);
   assert.equal(unreadable.status, 403, await unreadable.text());
+  const generic = await fetch(url.replace("/yard-exit-checklist", "/checklist-runs"), {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-tenant-id": actor.tenantId, "x-user-id": actor.userId, "x-role": "tenant_admin" },
+    body: JSON.stringify({ phase: "exit" }),
+  });
+  assert.equal(generic.status, 422, "J2-1: a porta geral não abre a saída");
   assert.equal((await yard.listChecklistRuns(actor, processId)).some(({ role }) => role === "custody_exit"), false);
 
   const response = await startViaApi("legacy_yard_operator");

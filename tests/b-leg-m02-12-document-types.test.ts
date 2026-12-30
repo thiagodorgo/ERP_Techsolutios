@@ -335,12 +335,17 @@ async function seedExitInspection(f: Awaited<ReturnType<typeof fixture>>) {
         required: false, config: { signatureRole: "responsible" }, validationRules: {}, visibilityRules: {} },
       { componentKey: "car.vi_pneus_dianteiros", type: "single_choice", label: "Pneus dianteiros",
         required: false, config: { sourceColumn: "vi_pneus_dianteiros", options: ["S", "N", "A"] }, validationRules: {}, visibilityRules: {} },
+      { componentKey: "car.vi_km", type: "number", label: "Km",
+        required: false, config: { sourceColumn: "vi_km" }, validationRules: {}, visibilityRules: {} },
+      { componentKey: "car.vi_obs", type: "text", label: "Observação",
+        required: false, config: { sourceColumn: "vi_obs" }, validationRules: {}, visibilityRules: {} },
     ],
   });
   const published = await checklists.publishTemplate(tenantId, template.id, actorUserId, undefined, [{ role: "custody_exit", vehicleInspectionType: "CAR" }]);
   assert.ok(published);
   const componentId = published.components[0]!.id;
   const itemId = published.components[1]!.id;
+  const [kmId, noteId] = [published.components[2]!.id, published.components[3]!.id];
   const { run } = await checklists.createRun({
     tenantId, actorUserId, checklistId: template.id, relatedEntityType: "impound_process",
     relatedEntityId: f.id, role: "custody_exit", answers: [],
@@ -352,6 +357,8 @@ async function seedExitInspection(f: Awaited<ReturnType<typeof fixture>>) {
     await checklists.updateRun({ tenantId, runId, answers: [
       { componentId, value: { status: "refused", role: "responsible", name: "Retirante sintético" }, metadata: stamp },
       { componentId: itemId, value: "A", metadata: {} },
+      { componentId: kmId, value: 42000, metadata: {} },
+      { componentId: noteId, value: "Risco na porta", metadata: {} },
     ] });
     await checklists.createAcknowledgement(tenantId, runId, actorUserId, {
       message: "Ciência registrada", observation,
@@ -364,6 +371,15 @@ async function seedExitInspection(f: Awaited<ReturnType<typeof fixture>>) {
       componentId: itemId, fileUrl: "https://example.invalid/saida-exemplo.jpg",
       mimeType: "image/jpeg", metadata: { position: "PHOTO_06" },
     }),
+    // Troca todos os campos do modelo: sem o retrato da vistoria, nenhuma resposta acha o seu lugar na folha.
+    replaceTemplate: async () => {
+      const current = await checklists.getTemplate(tenantId, template.id);
+      assert.ok(current);
+      return checklists.updateTemplate({
+        tenantId, actorUserId, checklistId: template.id, expectedUpdatedAt: current.updatedAt,
+        components: [{ componentKey: "car.outro", type: "text", label: "Outro campo", required: false, config: {}, validationRules: {}, visibilityRules: {} }],
+      });
+    },
     complete: (runId: string) => checklists.completeRun(tenantId, runId, actorUserId, "completed", { meterCompletion: false }),
     reopen: (runId: string) => checklists.reopenRun({ tenantId, actorUserId, runId, reason: "Nova conferência de saída" }),
   };
@@ -520,6 +536,28 @@ test("T-12B-09: nova vistoria de saída não muda o retrato da primeira emissão
   }
   assert.equal(f.repo.countDocumentVersionsForTests(), 2);
   assert.equal(f.repo.countPrintsForTests(), 3);
+});
+
+test("J2-2: o termo de saída emitido depois de editar o modelo conserva as respostas da vistoria concluída", async () => {
+  const f = await fixture();
+  const source = await seedExitInspection(f);
+  await source.recordEvidence(source.run.id, "Conferência");
+  await source.complete(source.run.id);
+  const issue = async () => {
+    const { document } = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, exitInspectionType, {});
+    return (document.payload.documentFields as { print: {
+      vehicle: { fields: { label: string; value: unknown }[] };
+      inspection: { fields: { label: string; value: unknown }[]; observation: unknown };
+    } }).print;
+  };
+  const before = await issue();
+  assert.equal(before.vehicle.fields.find(({ label }) => label === "Km")?.value, 42000);
+  assert.equal(before.inspection.fields[0]?.value, "A");
+  assert.equal(before.inspection.observation, "Risco na porta");
+
+  const edited = await source.replaceTemplate();
+  assert.equal(edited?.template.version, source.run.templateVersion + 1);
+  assert.deepEqual(await issue(), before);
 });
 
 async function seedCurrentTransportAuthorization(f: Awaited<ReturnType<typeof fixture>>, partyId: string, plate: string) {
