@@ -80,6 +80,8 @@ export type ExitDocumentPrintRecord = {
 export type ExitDocumentIssue = {
   readonly documentId: string;
   readonly documentType: VersionedExitDocumentType;
+  readonly version?: number;
+  readonly qrCode?: string;
   readonly issuedAt: string;
   readonly payload: ExitDocumentPayload | null;
 };

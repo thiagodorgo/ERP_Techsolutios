@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { TERMO_LOGO_BOX, TERMO_PAGE_WIDTH_PT, TERMO_TEXT_FILL } from "../../../../registry/branches/components/BranchLetterhead";
+import { QrCode } from "../../../../../components/QrCode";
 import type { ExitDocumentPayload } from "../../exit-documents.types";
 
 // B-LEG-M08-06b — a folha da Autorização de Transporte no MOLDE do sistema velho (D-DONO-0512-IMPRESSOS-IGUAL-LEGADO):
@@ -84,7 +85,12 @@ export function SheetLogo({ logoUrl, name }: { readonly logoUrl: string | null; 
 
 type Row = { readonly campo: string; readonly label: string; readonly x: number; readonly y: number; readonly valueX: number; readonly value: string };
 
-export function AutorizacaoTransporteDocument({ payload, logoUrl }: { readonly payload: ExitDocumentPayload; readonly logoUrl: string | null }) {
+export function AutorizacaoTransporteDocument({ payload, logoUrl, version, qrCode }: {
+  readonly payload: ExitDocumentPayload;
+  readonly logoUrl: string | null;
+  readonly version?: number;
+  readonly qrCode?: string;
+}) {
   const { process, print } = payload;
   const vehicleRows: readonly Row[] = [
     { campo: "tipo", label: "Tipo:", x: 30, y: 195, valueX: 75, value: print.vehicleTypeName },
@@ -173,6 +179,12 @@ export function AutorizacaoTransporteDocument({ payload, logoUrl }: { readonly p
           Autorizado Por
         </SheetText>
       </g>
+      {qrCode && version !== undefined ? (
+        <g data-grupo="verificacao" transform="translate(470 710)">
+          <QrCode value={qrCode} label="Código da autorização de transporte" size={80} />
+          <SheetText campo="versao" x={0} y={94} size={8}>Versão {version}</SheetText>
+        </g>
+      ) : null}
     </ExitSheet>
   );
 }

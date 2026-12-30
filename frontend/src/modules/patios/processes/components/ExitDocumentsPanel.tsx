@@ -5,7 +5,7 @@ import { DenseExpandableRow } from "../../../../components/dense-list/DenseExpan
 import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
-import { EXIT_DOCUMENT_LABELS, EXIT_DOCUMENT_TYPES, exitDocumentOffered } from "../exit-documents.adapter";
+import { EXIT_DOCUMENT_LABELS, EXIT_DOCUMENT_TYPES, exitDocumentIssueKey, exitDocumentOffered, type TermHistoryItem } from "../exit-documents.adapter";
 import type { ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "../exit-documents.types";
 import { formatDateTime } from "../processes.adapter";
 import { useExitDocumentPrints, useTermHistory } from "../useExitDocuments";
@@ -42,7 +42,8 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
   const [showTerms, setShowTerms] = useState(false);
   const terms = useTermHistory(context, processId, open && showTerms);
   const [openTermId, setOpenTermId] = useState<string | null>(null);
-  const [termId, setTermId] = useState<string | null>(null);
+  const [selectedTerm, setSelectedTerm] = useState<TermHistoryItem | null>(null);
+  const [termLimit, setTermLimit] = useState(20);
 
   const toggleRow = (id: string) => setOpenPrintId((current) => (current === id ? null : id));
   const printedByLabel = (record: ExitDocumentPrintRecord) => (currentUserId && record.printedBy === currentUserId ? "Você" : "Outro usuário");
@@ -63,7 +64,7 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
           {canIssue ? (
             <div className="work-orders-actions" data-acoes="documentos-de-saida">
               {EXIT_DOCUMENT_TYPES.filter((type) => exitDocumentOffered(type, processStatus)).map((type) => (
-                <Button key={type} type="button" variant="secondary" size="sm" onClick={() => { setTermId(null); setPrinting(type); }} aria-label={`Emitir ${EXIT_DOCUMENT_LABELS[type].toLowerCase()}`}>
+                <Button key={type} type="button" variant="secondary" size="sm" onClick={() => { setSelectedTerm(null); setPrinting(type); }} aria-label={`Emitir ${EXIT_DOCUMENT_LABELS[type].toLowerCase()}`}>
                   <Printer size={14} aria-hidden /> {EXIT_DOCUMENT_LABELS[type]}
                 </Button>
               ))}
@@ -102,13 +103,16 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
                   </tr>
                 </thead>
                 <tbody>
-                  {terms.load.items.map((term) => (
+                  {terms.load.items.slice(0, termLimit).map((term) => (
                     <DenseExpandableRow
-                      key={term.documentId}
-                      rowKey={term.documentId}
-                      expanded={openTermId === term.documentId}
+                      key={exitDocumentIssueKey(term)}
+                      rowKey={exitDocumentIssueKey(term)}
+                      expanded={openTermId === exitDocumentIssueKey(term)}
                       colSpan={4}
-                      onToggle={() => setOpenTermId((current) => (current === term.documentId ? null : term.documentId))}
+                      onToggle={() => {
+                        const key = exitDocumentIssueKey(term);
+                        setOpenTermId((current) => current === key ? null : key);
+                      }}
                       cells={[
                         { key: "termo", content: EXIT_DOCUMENT_LABELS[term.documentType], title: EXIT_DOCUMENT_LABELS[term.documentType] },
                         { key: "versao", content: term.version ?? "—", className: "dense-col-tabular" },
@@ -118,7 +122,7 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
                         <div className="exit-documents-detail">
                           <p className="exit-documents-hint">A reimpressão repete os dados guardados nesta emissão.</p>
                           {canIssue && (term.documentType !== "TRANSPORT_AUTHORIZATION" || canVersionTransport) ? (
-                            <Button type="button" variant="secondary" size="sm" onClick={() => { setTermId(term.documentId); setPrinting(term.documentType); }}>
+                            <Button type="button" variant="secondary" size="sm" onClick={() => { setSelectedTerm(term); setPrinting(term.documentType); }}>
                               <Printer size={14} aria-hidden /> Reimprimir
                             </Button>
                           ) : null}
@@ -128,6 +132,11 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
                   ))}
                 </tbody>
               </table>
+            ) : null}
+            {terms.load.status === "ready" && terms.load.items.length > termLimit ? (
+              <Button type="button" variant="ghost" size="sm" onClick={() => setTermLimit((limit) => limit + 20)}>
+                Mostrar mais termos
+              </Button>
             ) : null}
               </>
             )}
@@ -204,7 +213,7 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
                           </div>
                         </dl>
                         {canIssue ? (
-                          <Button type="button" variant="secondary" size="sm" onClick={() => { setTermId(null); setPrinting(record.documentType); }}>
+                          <Button type="button" variant="secondary" size="sm" onClick={() => { setSelectedTerm(null); setPrinting(record.documentType); }}>
                             <Printer size={14} aria-hidden /> Imprimir de novo
                           </Button>
                         ) : null}
@@ -220,8 +229,9 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
 
       {printing && canIssue ? (
         <ExitDocumentPrint
-          key={`${printing}:${termId ?? ""}:${printing === "TRANSPORT_AUTHORIZATION" && canVersionTransport}`}
-          initialDocumentId={termId}
+          key={`${printing}:${selectedTerm ? exitDocumentIssueKey(selectedTerm) : ""}:${printing === "TRANSPORT_AUTHORIZATION" && canVersionTransport}`}
+          initialDocumentId={selectedTerm?.documentId}
+          initialDocumentVersion={selectedTerm?.version}
           processId={processId}
           documentType={printing}
           canVersionTransport={canVersionTransport}
