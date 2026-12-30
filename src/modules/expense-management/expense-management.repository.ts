@@ -28,6 +28,8 @@ import type {
   ExpenseReport,
   FindExpenseEventInput,
   ListExpenseReportsInput,
+  ListOwnReportSituationsInput,
+  OwnReportSituation,
   ListFuelExpensesInput,
   FuelExpenseRow,
   ExpenseReimbursement,
@@ -44,6 +46,7 @@ export interface ExpenseDomainRepository {
   listPolicies(input: { readonly tenantId: string; readonly limit: number; readonly offset: number }): Promise<ListResult<ExpensePolicy>>;
   writePolicy(input: WriteExpensePolicyInput): Promise<ExpensePolicy>;
   listReports(input: ListExpenseReportsInput): Promise<ListResult<ExpenseReport>>;
+  listOwnReportSituations(input: ListOwnReportSituationsInput): Promise<ListResult<OwnReportSituation>>;
   getReport(input: { readonly tenantId: string; readonly reportId: string }): Promise<ExpenseReport | undefined>;
   createReport(input: CreateExpenseReportInput): Promise<ExpenseReport>;
   updateReport(input: UpdateExpenseReportInput): Promise<ExpenseReport>;
@@ -199,6 +202,15 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
       .filter((report) => !input.employeeUserId || report.employeeUserId === input.employeeUserId)
       .filter((report) => !input.status || report.status === input.status)
       .filter((report) => !input.missingCostCenter || !report.costCenter?.trim());
+
+    return paginate(items, input.limit, input.offset);
+  }
+
+  async listOwnReportSituations(input: ListOwnReportSituationsInput): Promise<ListResult<OwnReportSituation>> {
+    const items = this.sortedReports()
+      .filter((report) => report.tenantId === input.tenantId && report.employeeUserId === input.employeeUserId)
+      .filter((report) => !input.reportIds || input.reportIds.includes(report.id))
+      .map(({ id, status, submittedAt, updatedAt }) => ({ id, status, submittedAt, updatedAt, lastDecision: this.decisions.get(id) }));
 
     return paginate(items, input.limit, input.offset);
   }

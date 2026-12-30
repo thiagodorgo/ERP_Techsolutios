@@ -932,3 +932,55 @@ function closeServer(server: Server): Promise<void> {
     server.close((error) => (error ? reject(error) : resolve()));
   });
 }
+
+test("T-RDV-SITUACAO — o autor lê só a situação dos próprios relatórios, com o motivo da devolução, e reenvia sem duplicar", async () => {
+  await withExpenseApi(async ({ baseUrl, seed }) => {
+    const call = async (user: User, role: string, path: string, body?: object, tenant = seed.tenantA) => {
+      const response = await fetch(`${baseUrl}/api/v1/${path}`, {
+        method: body ? "POST" : "GET", headers: jsonHeaders(tenant, user, role), body: body && JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json() as Record<string, any> };
+    };
+    const submitted = async (user = seed.technicianA, role = "technician") => {
+      const { id } = await createReport(baseUrl, seed.tenantA, user, role);
+      assert.equal((await call(user, role, `expense-reports/${id}/items`, { categoryKey: "meal", spentAt: "2026-06-11T10:00:00Z", amount: 70 })).status, 201);
+      assert.equal((await call(user, role, `expense-reports/${id}/submit`, {})).status, 200);
+      return String(id);
+    };
+    const own = (query = "", user = seed.technicianA, role = "technician") => call(user, role, `expense-reports?view=own${query}`);
+
+    const mine = await submitted();
+    const admins = await submitted(seed.adminA, "tenant_admin");
+    assert.equal((await call(seed.managerA, "manager", `expense-reports/${mine}/return`, { reason: "Falta o recibo" })).status, 200);
+
+    const listed = await own();
+    assert.equal(listed.status, 200);
+    assert.deepEqual(listed.body.items.map(({ id }: { id: string }) => id), [mine]);
+    const [situation] = listed.body.items;
+    assert.deepEqual(Object.keys(situation).sort(), ["id", "lastDecision", "status", "submittedAt", "updatedAt"]);
+    assert.deepEqual(Object.keys(situation.lastDecision).sort(), ["decidedAt", "decision", "reason"], "quem decidiu não sai para o autor");
+    assert.equal(situation.status, "returned");
+    assert.equal(situation.lastDecision.reason, "Falta o recibo");
+
+    // Quem lê todos continua vendo só os próprios nesta visão, mesmo pedindo pelo id de outro.
+    assert.deepEqual((await own("", seed.adminA, "tenant_admin")).body.items.map(({ id }: { id: string }) => id), [admins]);
+    assert.deepEqual((await own(`&report_ids=${mine}&employee_user_id=${seed.technicianA.id}`, seed.adminA, "tenant_admin")).body.items, []);
+    assert.deepEqual((await own("", seed.otherTechnicianA)).body.items, []);
+    assert.deepEqual((await call(seed.adminB, "tenant_admin", `expense-reports?view=own&report_ids=${mine}`, undefined, seed.tenantB)).body.items, []);
+    assert.equal((await own(`&report_ids=${mine}`)).body.items.length, 1);
+    assert.equal((await own("&report_ids=nada")).status, 400);
+    assert.equal((await own(`&report_ids=${Array(51).fill(mine).join(",")}`)).status, 400);
+    assert.equal((await call(seed.viewerA, "viewer", "expense-reports?view=own")).status, 403);
+
+    const sync = (clientActionId: string, type: string, payload: object) =>
+      call(seed.technicianA, "technician", "mobile/sync/expense-actions", { actions: [{ clientActionId, type, payload }] });
+    const item = { report_id: mine, categoryKey: "toll", spentAt: "2026-06-12T10:00:00Z", amount: 15 };
+    for (let turn = 0; turn < 2; turn += 1) {
+      assert.equal((await sync("fix-item", "expense_item.create", item)).status, 200);
+      assert.equal((await sync("fix-submit", "expense_report.submit", { report_id: mine })).status, 200);
+    }
+    const again = (await own()).body.items;
+    assert.deepEqual(again.map(({ id, status }: { id: string; status: string }) => [id, status]), [[mine, "submitted"]]);
+    assert.equal((await call(seed.technicianA, "technician", `expense-reports/${mine}`)).body.data.totalAmount, 85);
+  });
+});

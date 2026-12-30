@@ -41,6 +41,8 @@ import type {
   ExpenseReport,
   FindExpenseEventInput,
   ListExpenseReportsInput,
+  ListOwnReportSituationsInput,
+  OwnReportSituation,
   ListFuelExpensesInput,
   ExpenseReimbursement,
   ExpenseReportDecision,
@@ -144,6 +146,38 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
     ]);
 
     return { items: items.map(mapReportRecord), total, limit: input.limit, offset: input.offset };
+  }
+
+  async listOwnReportSituations(input: ListOwnReportSituationsInput): Promise<ListResult<OwnReportSituation>> {
+    const where: Prisma.ExpenseReportWhereInput = {
+      tenant_id: input.tenantId,
+      employee_user_id: input.employeeUserId,
+      ...(input.reportIds ? { id: { in: [...input.reportIds] } } : {}),
+    };
+    const [records, total] = await Promise.all([
+      this.client.expenseReport.findMany({
+        where,
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
+        take: input.limit,
+        skip: input.offset,
+        select: {
+          id: true, status: true, submitted_at: true, updated_at: true,
+          approval_steps: {
+            where: { tenant_id: input.tenantId },
+            orderBy: [{ created_at: "desc" }, { id: "desc" }],
+            take: 1,
+            select: { decision: true, reason: true, decided_at: true },
+          },
+        },
+      }),
+      this.client.expenseReport.count({ where }),
+    ]);
+    const items = records.map(({ id, status, submitted_at, updated_at, approval_steps: [step] }) => ({
+      id, status: status as ExpenseReport["status"], submittedAt: submitted_at ?? undefined, updatedAt: updated_at,
+      lastDecision: step && { decision: step.decision, reason: step.reason ?? undefined, decidedAt: step.decided_at ?? undefined },
+    }));
+
+    return { items, total, limit: input.limit, offset: input.offset };
   }
 
   async listFuelExpenses(input: ListFuelExpensesInput): Promise<FieldExpenseList> {
@@ -639,6 +673,10 @@ export class RlsPrismaExpenseManagementRepository implements ExpenseManagementRe
 
   listReports(input: ListExpenseReportsInput) {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaExpenseManagementRepository(tx).listReports(input));
+  }
+
+  listOwnReportSituations(input: ListOwnReportSituationsInput) {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaExpenseManagementRepository(tx).listOwnReportSituations(input));
   }
 
   listFuelExpenses(input: ListFuelExpensesInput) {

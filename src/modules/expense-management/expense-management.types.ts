@@ -235,6 +235,19 @@ export type FuelExpenseRow = {
   readonly hasReceipt: boolean;
 };
 
+export type ListOwnReportSituationsInput = {
+  readonly tenantId: string;
+  readonly employeeUserId: string;
+  readonly reportIds?: readonly string[];
+  readonly limit: number;
+  readonly offset: number;
+};
+
+/** O que o autor acompanha do próprio relatório: a situação e a última decisão, sem o nome de quem decidiu. */
+export type OwnReportSituation = Pick<ExpenseReport, "id" | "status" | "submittedAt" | "updatedAt"> & {
+  readonly lastDecision?: Omit<ExpenseReportDecision, "actorName">;
+};
+
 export type ListExpenseReportsInput = {
   readonly tenantId: string;
   readonly missingCostCenter?: boolean;

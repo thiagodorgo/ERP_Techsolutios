@@ -52,6 +52,7 @@ import {
   parseOffset,
   parseOptionalDate,
   parseOptionalUuid,
+  parseReportIds,
   parseReportStatus,
   parseExpensePolicy,
   parseRequiredUuid,
@@ -115,6 +116,17 @@ export class ExpenseManagementService {
       employeeUserId: canReadAll ? optionalString(query.employeeUserId ?? query.employee_user_id, 80) : actor.userId,
       status: parseReportStatus(query.status),
       missingCostCenter: (query.missing_cost_center ?? query.missingCostCenter) === "true",
+      limit: parseLimit(query.limit),
+      offset: parseOffset(query.offset),
+    });
+  }
+
+  /** Sempre os do próprio ator, mesmo para quem lê todos: é o que o aplicativo acompanha. */
+  listOwnReportSituations(actor: ExpenseActorContext, query: RawRecord) {
+    return this.repository.listOwnReportSituations({
+      tenantId: actor.tenantId,
+      employeeUserId: actor.userId,
+      reportIds: parseReportIds(query.report_ids),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     });

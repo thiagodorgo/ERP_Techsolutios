@@ -7,6 +7,7 @@ import type {
   ExpenseReport,
   ExpenseReportReview,
   ListResult,
+  OwnReportSituation,
   SyncExpenseActionsResult,
 } from "./expense-management.types.js";
 
@@ -59,6 +60,18 @@ export function toExpenseReportDto(report: ExpenseReport) {
     createdAt: report.createdAt.toISOString(),
     updatedAt: report.updatedAt.toISOString(),
     items: report.items.map(toExpenseItemDto),
+  };
+}
+
+export function toOwnReportSituationDto({ id, status, submittedAt, updatedAt, lastDecision }: OwnReportSituation) {
+  return {
+    id,
+    status,
+    submittedAt: submittedAt?.toISOString() ?? null,
+    updatedAt: updatedAt.toISOString(),
+    lastDecision: lastDecision ? {
+      decision: lastDecision.decision, reason: lastDecision.reason ?? null, decidedAt: lastDecision.decidedAt?.toISOString() ?? null,
+    } : null,
   };
 }
 

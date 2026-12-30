@@ -9,6 +9,7 @@ import {
   toExpensePolicyDto,
   toExpenseReportDto,
   toExpenseReviewDto,
+  toOwnReportSituationDto,
   toListDto,
   toSyncExpenseActionsDto,
 } from "./expense-management.dto.js";
@@ -46,6 +47,9 @@ export class ExpenseManagementController {
   async listReports(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const query = request.query as Record<string, unknown>;
+    if (query.view === "own") {
+      return { body: toListDto(await service.listOwnReportSituations(actor, query), toOwnReportSituationDto) };
+    }
     if (query.view === "field") {
       const result = await service.listFuelExpenses(actor, query);
       return {
