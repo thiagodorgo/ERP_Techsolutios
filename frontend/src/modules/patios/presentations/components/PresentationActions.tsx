@@ -100,35 +100,32 @@ function CompleteConfirm({ item, context, onCancel, onDone, onBusy }: { readonly
     }
   };
   return (
-    <div className="pat-ab-detail-content">
-      <p className="pat-ab-detail-note">Confirmar que o veículo foi apresentado? A obrigação fica encerrada e não volta.</p>
-      <label className="ui-field">
-        <span>Motivo</span>
-        <textarea className="ui-input" rows={2} maxLength={REASON_MAX} value={reason} onChange={event => setReason(event.target.value)} required />
-      </label>
-      <PresentationProofField context={context} entityType="impound_presentation" entityId={item.id}
-        disabled={busy || !context.token} onProof={setProofId} />
-      <div className="pat-ab-detail-actions">
-        <button type="button" className="pat-btn pat-btn--primary" disabled={!canSubmit} aria-busy={busy || undefined} onClick={() => void confirm()}>
-          <Check size={14} aria-hidden="true" />
-          Confirmar
-        </button>
-        <button type="button" className="pat-btn" disabled={busy} onClick={onCancel}>
-          Cancelar
-        </button>
+    <Modal title="Marcar como apresentado" open onClose={busy ? undefined : onCancel} size="lg">
+      <div className="pat-ab-detail-content" onKeyDown={(event) => { if (event.key === "Escape" && !busy) onCancel(); }}>
+        <p className="pat-ab-detail-note">Confirmar que o veículo foi apresentado? A obrigação fica encerrada e não volta.</p>
+        <label className="ui-field">
+          <span>Motivo</span>
+          <textarea className="ui-input" rows={2} maxLength={REASON_MAX} value={reason} onChange={event => setReason(event.target.value)} required autoFocus />
+        </label>
+        <PresentationProofField context={context} entityType="impound_presentation" entityId={item.id}
+          disabled={busy || !context.token} onProof={setProofId} />
+        <div className="pat-ab-detail-actions">
+          <button type="button" className="pat-btn pat-btn--primary" disabled={!canSubmit} aria-busy={busy || undefined} onClick={() => void confirm()}>
+            <Check size={14} aria-hidden="true" />
+            Confirmar
+          </button>
+          <button type="button" className="pat-btn" disabled={busy} onClick={onCancel}>
+            Cancelar
+          </button>
+        </div>
+        <ErrorNotice message={error} />
       </div>
-      <ErrorNotice message={error} />
-    </div>
+    </Modal>
   );
 }
 
 function CorrectionForm({ item, context, onCancel, onDone, onBusy }: { readonly item: PresentationItem; readonly context: PresentationsApiContext; readonly onCancel: () => void; readonly onDone: () => void; readonly onBusy: (busy: boolean) => void }) {
   const mounted = useMounted();
-  const actionsRef = useRef<HTMLDivElement>(null);
-  // O botão de salvar fica à vista assim que o formulário abre.
-  useEffect(() => {
-    actionsRef.current?.scrollIntoView?.({ block: "nearest" });
-  }, []);
   // A versão é a do momento em que o formulário abriu; nunca relida de `item` no envio.
   const [expectedVersion] = useState(item.version);
   const [day, setDay] = useState("");
@@ -161,31 +158,33 @@ function CorrectionForm({ item, context, onCancel, onDone, onBusy }: { readonly 
   };
 
   return (
-    <div className="pat-ab-detail-content">
-      <div className="nt-form">
-        <label className="ui-field">
-          <span>Motivo</span>
-          <textarea className="ui-input" rows={2} maxLength={REASON_MAX} placeholder="ex.: termo retificado" value={reason} onChange={(event) => setReason(event.target.value)} required />
-          <small>{`${trimmed.length}/${REASON_MAX} caracteres · mínimo ${REASON_MIN}`}</small>
-        </label>
-        <Input label="Novo prazo" type="date" value={day} onChange={(event) => setDay(event.target.value)} required />
-        <div className="ui-field">
-          <span>Prazo atual</span>
-          <strong>{formatInstantDate(item.dueAt)}</strong>
-          <small>O novo prazo vale até o fim do dia escolhido.</small>
+    <Modal title="Corrigir prazo" open onClose={busy ? undefined : onCancel} size="lg">
+      <div className="pat-ab-detail-content" onKeyDown={(event) => { if (event.key === "Escape" && !busy) onCancel(); }}>
+        <div className="nt-form">
+          <label className="ui-field">
+            <span>Motivo</span>
+            <textarea className="ui-input" rows={2} maxLength={REASON_MAX} placeholder="ex.: termo retificado" value={reason} onChange={(event) => setReason(event.target.value)} required autoFocus />
+            <small>{`${trimmed.length}/${REASON_MAX} caracteres · mínimo ${REASON_MIN}`}</small>
+          </label>
+          <Input label="Novo prazo" type="date" value={day} onChange={(event) => setDay(event.target.value)} required />
+          <div className="ui-field">
+            <span>Prazo atual</span>
+            <strong>{formatInstantDate(item.dueAt)}</strong>
+            <small>O novo prazo vale até o fim do dia escolhido.</small>
+          </div>
         </div>
+        <div className="pat-ab-detail-actions">
+          <button type="button" className="pat-btn pat-btn--primary" disabled={!canSubmit} aria-busy={busy || undefined} onClick={() => void submit()}>
+            <Check size={14} aria-hidden="true" />
+            Salvar o novo prazo
+          </button>
+          <button type="button" className="pat-btn" disabled={busy} onClick={onCancel}>
+            Cancelar
+          </button>
+        </div>
+        <ErrorNotice message={error} />
       </div>
-      <div className="pat-ab-detail-actions" ref={actionsRef}>
-        <button type="button" className="pat-btn pat-btn--primary" disabled={!canSubmit} aria-busy={busy || undefined} onClick={() => void submit()}>
-          <Check size={14} aria-hidden="true" />
-          Salvar o novo prazo
-        </button>
-        <button type="button" className="pat-btn" disabled={busy} onClick={onCancel}>
-          Cancelar
-        </button>
-      </div>
-      <ErrorNotice message={error} />
-    </div>
+    </Modal>
   );
 }
 
@@ -262,13 +261,13 @@ export function PresentationActions({ item, context, onDone }: { readonly item: 
       {showComplete || showCorrect || showVoid || showTerm ? (
         <div className="pat-ab-detail-actions">
           {showComplete ? (
-            <button type="button" className={mode === "complete" ? "pat-btn pat-btn--engaged" : "pat-btn pat-btn--primary"} aria-expanded={mode === "complete"} disabled={busy} onClick={() => toggle("complete")}>
+            <button type="button" className={mode === "complete" ? "pat-btn pat-btn--engaged" : "pat-btn pat-btn--primary"} aria-haspopup="dialog" disabled={busy} onClick={() => toggle("complete")}>
               <CheckCircle2 size={14} aria-hidden="true" />
               Marcar como apresentado
             </button>
           ) : null}
           {showCorrect ? (
-            <button type="button" className={mode === "correct" ? "pat-btn pat-btn--engaged" : "pat-btn"} aria-expanded={mode === "correct"} disabled={busy} onClick={() => toggle("correct")}>
+            <button type="button" className={mode === "correct" ? "pat-btn pat-btn--engaged" : "pat-btn"} aria-haspopup="dialog" disabled={busy} onClick={() => toggle("correct")}>
               <CalendarClock size={14} aria-hidden="true" />
               Corrigir prazo
             </button>
@@ -290,7 +289,7 @@ export function PresentationActions({ item, context, onDone }: { readonly item: 
       {mode === "complete" && showComplete ? <CompleteConfirm key={`${context.tenantId}:${item.id}`} item={item} context={context} onCancel={() => setMode(null)} onDone={finish} onBusy={setBusy} /> : null}
       {mode === "correct" && showCorrect ? <CorrectionForm item={item} context={context} onCancel={() => setMode(null)} onDone={finish} onBusy={setBusy} /> : null}
       {mode === "void" && showVoid ? <VoidDialog key={`${context.tenantId}:${item.id}`} item={item} context={context} onCancel={() => setMode(null)} onDone={finish} onBusy={setBusy} /> : null}
-      {mode === "term" && showTerm ? <RepairTermPrint item={item} context={context} onClose={() => setMode(null)} /> : null}
+      {mode === "term" && showTerm ? <RepairTermPrint key={JSON.stringify([item.version, item.presentedAt])} item={item} context={context} onClose={() => setMode(null)} /> : null}
       {showNotify && item.notification !== null ? (
         <NotificationActions context={context} processId={item.processId} notificationId={item.notification.id} presentationId={item.id} kind="REPAIR_PRESENTATION_OVERDUE" onDone={onDone} />
       ) : null}

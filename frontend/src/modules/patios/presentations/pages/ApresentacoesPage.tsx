@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { StatusPill } from "../../../../components/patterns";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useTenantContext } from "../../../../providers/TenantProvider";
 import { ApresentacoesView, type ApresentacoesViewModel } from "../components/ApresentacoesView";
 import { PresentationActions } from "../components/PresentationActions";
 import { DETAIL_COLUMNS, PresentationHistory } from "../components/PresentationHistory";
@@ -14,6 +15,11 @@ const DEFAULT_PAGE_SIZE = 25;
 function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) { return <div className="pat-ab-detail-field"><span className="pat-ab-detail-label">{label}</span><span className="pat-ab-detail-val">{children}</span></div>; }
 
 export function ApresentacoesPage() {
+  const { activeContext } = useTenantContext();
+  return <ApresentacoesContent key={JSON.stringify([activeContext?.tenantId, activeContext?.branchId])} />;
+}
+
+function ApresentacoesContent() {
   const [searchParams, setSearchParams] = useSearchParams();
   const target = readTarget(searchParams.get("bloco"));
   const pageRaw = Number(searchParams.get("pagina") ?? "1");
@@ -21,6 +27,7 @@ export function ApresentacoesPage() {
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [openKey, setOpenKey] = useState<string | null>(null);
   const { list, counts, status, stale, lastUpdatedAt, refresh, context } = usePresentations(target, page, pageSize);
+  const canReadProcess = context.permissions?.includes("impound:read");
   useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) });
   // Acesso recusado fecha o detalhe: ele não reabre sozinho se o acesso voltar.
   useEffect(() => { if (status === "forbidden") setOpenKey(null); }, [status]);
@@ -33,10 +40,10 @@ export function ApresentacoesPage() {
         <div className="pat-ab-detail-col"><Field label="Prazo de apresentação">{`${formatInstantDate(item.dueAt)} · ${presentationDueLabel(item, list.serverNow)}`}</Field>{item.presentedAt ? <Field label="Apresentado em">{formatInstantDateTime(item.presentedAt)}</Field> : null}{item.voidedAt ? <><Field label="Anulada em">{formatInstantDateTime(item.voidedAt)}</Field><Field label="Motivo">{item.voidReason ?? "—"}</Field></> : null}</div>
         <div className="pat-ab-detail-col"><Field label="Notificação">{presentationNotificationDetail(item.notification)}</Field></div>
       </div>
-      {item.state === "OVERDUE" && item.notification && item.notification.status !== "ISSUED" ? <aside role="status" className="pat-banner pat-banner--warning"><div><strong>A notificação de reapresentação vencida já está aberta</strong><p>Registre a emissão em Notificações ao proprietário para correr o prazo legal.</p></div><Link className="pat-btn" to="/patios/notificacoes?bloco=devidas">Ir para a notificação</Link></aside> : null}
+      {item.state === "OVERDUE" && item.notification && item.notification.status !== "ISSUED" ? <aside role="status" className="pat-banner pat-banner--warning"><div><strong>A notificação de reapresentação vencida já está aberta</strong>{canReadProcess ? <p>Registre a emissão em Notificações ao proprietário para correr o prazo legal.</p> : null}</div>{canReadProcess ? <Link className="pat-btn" to="/patios/notificacoes?bloco=devidas">Ir para a notificação</Link> : null}</aside> : null}
       <PresentationActions key={item.id} item={item} context={context} onDone={() => void refresh()} />
       <PresentationHistory key={`historico:${item.id}`} item={item} context={context} onRefused={() => void refresh()} />
-      <div className="pat-ab-detail-actions"><Link className="pat-btn" to={`/patios/processos/${item.processId}`}>Abrir o dossiê</Link></div>
+      {canReadProcess ? <div className="pat-ab-detail-actions"><Link className="pat-btn" to={`/patios/processos/${item.processId}`}>Abrir o dossiê</Link></div> : null}
     </div>;
   };
   const model: ApresentacoesViewModel = { list, counts, status, stale, lastUpdatedAt, target, page, pageSize, openKey, onTarget: (value) => write({ bloco: value }), onPage: (value) => write({ pagina: value }), onPageSize: (value) => { setPageSize(value); write({ pagina: 1 }); }, onToggle: (id) => setOpenKey((current) => current === id ? null : id), onRetry: () => void refresh(), renderDetail };

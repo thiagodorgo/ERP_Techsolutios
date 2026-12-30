@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { PhotoGallery, type GalleryPhoto } from "../../processes/components/InspectionPhotosPanel";
+import { PhotoStrip, type PhotoStripItem } from "../../../../components/photo-strip";
 import { useInspectionPhoto } from "../../processes/useInspectionPhoto";
 import { EVENT_LABELS, formatInstantDate, formatInstantDateTime, isAccessRefusal } from "../presentations.adapter";
 import { fetchPresentationHistory, fetchRepairPhotos } from "../presentations.service";
@@ -63,16 +63,35 @@ function Events({ item, context, onRefused }: Props) {
   );
 }
 
-const repairLabel = (index: number) => `Foto ${index + 1}`;
-const asGalleryPhoto = (photo: RepairPhoto, index: number): GalleryPhoto => ({
-  id: photo.id, fileUrl: photo.fileUrl, label: repairLabel(index), stageLabel: "Reparo", side: null,
-  note: `${formatInstantDateTime(photo.createdAt)} · ${photo.uploadedByName ?? "Autor não identificado"}`,
-});
-
-function Thumb({ photo, context }: { readonly photo: RepairPhoto; readonly context: PresentationsApiContext }) {
+function PhotoSource({ photo, context, onSource }: {
+  readonly photo: RepairPhoto;
+  readonly context: PresentationsApiContext;
+  readonly onSource: (id: string, src: string | null | undefined) => void;
+}) {
   const { state } = useInspectionPhoto(photo.fileUrl, context);
-  if (state.status === "ready") return <img src={state.url} alt="" loading="lazy" />;
-  return <span>{state.status === "loading" ? "Carregando…" : "Prévia indisponível"}</span>;
+  const source = state.status === "ready" ? state.url : state.status === "error" ? null : undefined;
+  useEffect(() => { onSource(photo.id, source); }, [onSource, photo.id, source]);
+  return null;
+}
+
+function RepairPhotoStrip({ photos, context }: {
+  readonly photos: readonly RepairPhoto[];
+  readonly context: PresentationsApiContext;
+}) {
+  const [sources, setSources] = useState<Readonly<Record<string, string | null | undefined>>>({});
+  const onSource = useCallback((id: string, src: string | null | undefined) => {
+    setSources((current) => current[id] === src ? current : { ...current, [id]: src });
+  }, []);
+  const items: PhotoStripItem[] = photos.map((photo, index) => ({
+    id: photo.id,
+    caption: `Foto ${index + 1} · ${formatInstantDateTime(photo.createdAt)} · ${photo.uploadedByName ?? "Autor não identificado"}`,
+    src: sources[photo.id],
+    emptyStatus: "Foto indisponível",
+  }));
+  return <>
+    {photos.map((photo) => <PhotoSource key={photo.id} photo={photo} context={context} onSource={onSource} />)}
+    <PhotoStrip items={items} label="Fotos do reparo" />
+  </>;
 }
 
 function Photos({ item, context, onRefused }: Props) {
@@ -81,9 +100,7 @@ function Photos({ item, context, onRefused }: Props) {
     [context, item.processId, item.id, item.version, item.state],
   );
   const { load, retry } = useLoad(read, onRefused);
-  const [openId, setOpenId] = useState<string | null>(null);
   const photos = load.status === "ready" ? load.value : [];
-  const openIndex = photos.findIndex((photo) => photo.id === openId);
   return (
     <div className="pat-ab-detail-col" data-fotos-reparo="">
       <span className="pat-ab-detail-label">Fotos do reparo</span>
@@ -91,16 +108,8 @@ function Photos({ item, context, onRefused }: Props) {
       {load.status === "error" ? <Failure message="Não foi possível carregar as fotos." onRetry={retry} /> : null}
       {load.status === "ready" && photos.length === 0 ? <p className="pat-ab-detail-note">Nenhuma foto de reparo enviada.</p> : null}
       {photos.length > 0 ? (
-        <div className="inspection-photos__thumbs">
-          {photos.map((photo, index) => (
-            <button key={photo.id} type="button" aria-label={`Abrir foto do reparo ${index + 1}`} onClick={() => setOpenId(photo.id)}>
-              <Thumb photo={photo} context={context} />
-              <span className="inspection-photos__caption">{repairLabel(index)}</span>
-            </button>
-          ))}
-        </div>
+        <RepairPhotoStrip key={JSON.stringify(photos.map(({ id, fileUrl }) => [id, fileUrl]))} photos={photos} context={context} />
       ) : null}
-      {openIndex >= 0 ? <PhotoGallery photos={photos.map(asGalleryPhoto)} index={openIndex} context={context} onIndex={(index) => setOpenId(photos[index]?.id ?? null)} onClose={() => setOpenId(null)} /> : null}
     </div>
   );
 }

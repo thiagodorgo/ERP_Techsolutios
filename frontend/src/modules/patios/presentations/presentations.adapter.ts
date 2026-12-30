@@ -155,7 +155,15 @@ export function adaptPresentationHistory(response: unknown): readonly Presentati
   const events: PresentationEvent[] = [];
   for (const row of records(data.versions)) {
     const kind = VERSION_KINDS[String(row.kind)];
-    if (kind) events.push({ kind, at: text(row.recordedAt), reason: text(row.reason), dueAt: text(asRecord(row.snapshot)?.dueAt), version: typeof row.version === "number" ? row.version : null, proofId: null });
+    if (kind) events.push({
+      kind,
+      at: text(row.recordedAt),
+      reason: text(row.reason),
+      dueAt: text(asRecord(row.snapshot)?.dueAt),
+      version: typeof row.version === "number" ? row.version : null,
+      proofId: null,
+      ...(kind === "IMPORTED" ? { originLabel: "importado do sistema antigo" } : {}),
+    });
   }
   for (const row of records(data.acts)) {
     const kind = oneOf(row.kind, ACT_KINDS);
@@ -192,10 +200,13 @@ export function adaptRepairTerm(value: unknown): RepairTerm | null {
   };
 }
 
-// Só vale o termo que saiu desta obrigação, na versão atual (a correção de prazo muda a versão). A baixa não muda a
-// versão, por isso o termo de antes dela também não serve. Termo antigo, sem origem, nunca é desta.
+export function termBelongsToPresentation(term: RepairTerm, item: PresentationItem): boolean {
+  return term.presentationId === item.id && term.presentationVersion !== null && term.presentationVersion === item.version;
+}
+
+// Ao escolher o termo mais atualizado, preferir o que já retrata a situação da baixa.
 export function termMatches(term: RepairTerm, item: PresentationItem): boolean {
-  return term.presentationId === item.id && term.presentationVersion === item.version
+  return termBelongsToPresentation(term, item)
     && (term.presentedAt === null) === (item.presentedAt === null);
 }
 

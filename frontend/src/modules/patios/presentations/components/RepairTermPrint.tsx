@@ -1,12 +1,12 @@
 import { FilePlus2, Printer, X } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Alert, Button, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { formatBranchAddress } from "../../../registry/branches/branches.adapter";
 import { isIssuingLetterheadSettled, useIssuingLetterhead, type IssuingLetterheadState } from "../../processes/useIssuingLetterhead";
-import { formatInstantDate, formatInstantDateTime, isAccessRefusal, isUnanswered, presentationErrorText, presentationVehicleLabel, termMatches } from "../presentations.adapter";
+import { formatInstantDate, formatInstantDateTime, isAccessRefusal, isUnanswered, presentationErrorText, presentationVehicleLabel, termBelongsToPresentation, termMatches } from "../presentations.adapter";
 import { fetchPresentationHistory, issueAndPrintRepairTerm, listRepairTerms } from "../presentations.service";
 import type { PresentationItem, PresentationsApiContext, RepairTerm } from "../presentations.types";
 
@@ -54,7 +54,9 @@ export function RepairTermSheet({ item, term, letterhead, originLabel }: { reado
   );
 }
 
-type Load = { readonly status: "loading" } | { readonly status: "forbidden" } | { readonly status: "error" } | { readonly status: "ready"; readonly term: RepairTerm | null };
+type Load = { readonly status: "loading" } | { readonly status: "forbidden" } | { readonly status: "error" } | {
+  readonly status: "ready"; readonly term: RepairTerm | null; readonly originLabel: string | null;
+};
 
 export function RepairTermPrint({ item, context, onClose }: { readonly item: PresentationItem; readonly context: PresentationsApiContext; readonly onClose: () => void }) {
   const letterhead = useIssuingLetterhead(context, item.processId);
@@ -62,33 +64,38 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pendingPrint, setPendingPrint] = useState(false);
-  // Origem do registro (importado do sistema antigo): a folha diz. `undefined` = ainda consultando; falha não inventa.
-  const [originLabel, setOriginLabel] = useState<string | null | undefined>(undefined);
-  useEffect(() => {
-    let active = true;
-    fetchPresentationHistory(context, item.processId, item.id)
-      .then((events) => { if (active) setOriginLabel(events.find((event) => event.originLabel)?.originLabel ?? null); })
-      .catch(() => { if (active) setOriginLabel(null); });
-    return () => { active = false; };
-  }, [context, item.processId, item.id, item.version]);
+  const [attempt, setAttempt] = useState(0);
 
   // Sem resposta, o termo pode ter sido guardado: a releitura acha o já emitido antes de oferecer outro.
-  const read = useCallback(async () => {
+  function retry() {
     setLoad({ status: "loading" });
-    try {
-      const terms = await listRepairTerms(context, item.processId);
-      setLoad({ status: "ready", term: terms.find((term) => termMatches(term, item)) ?? null });
-    } catch (caught) {
-      setLoad({ status: isAccessRefusal(caught) ? "forbidden" : "error" });
-    }
-    // Só o processo, a obrigação, a versão dela e a baixa escolhem o termo.
+    setAttempt((previous) => previous + 1);
+  }
+  useEffect(() => {
+    let active = true;
+    setLoad({ status: "loading" });
+    void Promise.all([
+      listRepairTerms(context, item.processId),
+      fetchPresentationHistory(context, item.processId, item.id),
+    ]).then(([terms, events]) => {
+      if (active) setLoad({
+        status: "ready",
+        term: terms.find((term) => termMatches(term, item))
+          ?? terms.find((term) => termBelongsToPresentation(term, item))
+          ?? null,
+        originLabel: events.find((event) => event.originLabel)?.originLabel ?? null,
+      });
+    }, (caught: unknown) => {
+      if (active) setLoad({ status: isAccessRefusal(caught) ? "forbidden" : "error" });
+    });
+    return () => { active = false; };
+    // A seleção do termo usa apenas os campos de identidade e vigência da obrigação.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [context, item.processId, item.id, item.version, item.presentedAt]);
-  useEffect(() => { void read(); }, [read]);
+  }, [attempt, context, item.processId, item.id, item.version, item.presentedAt]);
 
   const settled = isIssuingLetterheadSettled(letterhead);
   const term = load.status === "ready" ? load.term : null;
-  const ready = load.status === "ready" && settled && originLabel !== undefined && !busy && !pendingPrint;
+  const ready = load.status === "ready" && settled && !busy && !pendingPrint;
 
   useEffect(() => {
     if (!pendingPrint || !settled) return;
@@ -97,22 +104,26 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
   }, [pendingPrint, settled]);
 
   const print = async (documentId?: string) => {
+    if (!ready || load.status !== "ready") return;
     setBusy(true);
     setError(null);
     try {
       const issued = await issueAndPrintRepairTerm(context, item.processId, item.id, documentId);
-      // O servidor emite para a obrigação mais recente do processo: termo de outra não vai para o papel.
-      if (!termMatches(issued, item)) {
+      // Confere a obrigação e a sua versão nos dados efetivamente registrados pelo servidor.
+      const matches = documentId
+        ? issued.documentId === documentId && termBelongsToPresentation(issued, item)
+        : termMatches(issued, item);
+      if (!matches) {
         setError("O servidor emitiu o termo de outra reapresentação deste processo. Nada foi impresso.");
         return;
       }
-      setLoad({ status: "ready", term: issued });
+      setLoad({ status: "ready", term: issued, originLabel: load.originLabel });
       setPendingPrint(true);
     } catch (caught) {
       if (isAccessRefusal(caught)) setError("O seu perfil não pode emitir este termo. O documento não foi impresso.");
       else if (isUnanswered(caught)) {
         setError("A resposta do servidor não chegou. O documento não foi impresso; tente de novo.");
-        await read();
+        retry();
       } else if (caught instanceof ApiError && caught.reason === "presentation_changed") setError(presentationErrorText(caught));
       else setError("O servidor recusou a emissão deste termo. O documento não foi impresso.");
     } finally {
@@ -148,7 +159,7 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
             {load.status === "forbidden" ? <Alert title="Acesso não permitido" tone="warning">O seu perfil não pode ver os documentos deste processo.</Alert> : null}
             {load.status === "error" ? (
               <Alert title="Não foi possível carregar o documento" tone="danger">
-                <button type="button" className="pat-btn" onClick={() => void read()}>Tentar de novo</button>
+                <button type="button" className="pat-btn" onClick={retry}>Tentar de novo</button>
               </Alert>
             ) : null}
             {error ? <div role="alert"><Alert title="A impressão não foi registrada" tone="danger">{error}</Alert></div> : null}
@@ -159,7 +170,7 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
             ) : null}
             {letterhead.status === "unavailable" ? <Alert title="Cabeçalho da empresa indisponível" tone="warning">O termo sai sem o cabeçalho.</Alert> : null}
           </div>
-          {load.status === "ready" ? <RepairTermSheet item={item} term={term} letterhead={letterhead} originLabel={originLabel} /> : null}
+          {load.status === "ready" ? <RepairTermSheet item={item} term={term} letterhead={letterhead} originLabel={load.originLabel} /> : null}
         </div>
       </section>
     </div>
