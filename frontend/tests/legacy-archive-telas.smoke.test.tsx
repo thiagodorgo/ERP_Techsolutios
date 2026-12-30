@@ -233,6 +233,7 @@ function summaryFor(issueCode: string | null) {
   return { total, byCode, unidentifiedVehicles: 4, lastLoad: summaryMode === "sem-carga" ? null : LAST_LOAD };
 }
 
+let newlyImportedLog: LegacyArchiveRecord | null = null;
 const archiveLogs: readonly LegacyArchiveRecord[] = Array.from({ length: 26 }, (_, index) => ({
   id: "acesso-" + index,
   sourceTable: "log",
@@ -260,7 +261,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     assert.equal(params.get("screen"), "access_log");
     assert.equal(params.get("source_table"), "log");
     const term = params.get("q");
-    const matches = archiveLogs.filter((record) => !term || String(record.payload.lg_hist).includes(term));
+    const records = newlyImportedLog ? [newlyImportedLog, ...archiveLogs] : archiveLogs;
+    const matches = records.filter((record) => !term || String(record.payload.lg_hist).includes(term));
     const offset = Number(params.get("cursor") ?? 0);
     const limit = Number(params.get("limit"));
     return json(200, {
@@ -369,6 +371,32 @@ test("Acervo: a busca lateral encontra acesso da segunda página e aplica o term
     await click(app.container, "button", "Limpar busca");
     assert.match(app.html(), /1–25 de 26/);
   } finally {
+    await app.unmount();
+  }
+});
+
+test("Acervo: repetir o termo abre o registro recém-importado na primeira página filtrada", async () => {
+  const app = await mountPage([...FULL_PERMISSIONS, "legacy_archive:read_access_log"], ["tenant_admin"],
+    <MemoryRouter><LegacyArchivePage fixedScreen="access_log" /></MemoryRouter>);
+  try {
+    const term = "Conferência da segunda página";
+    const initial = (await findPaletteItems(term)).find(({ id }) => id === "acesso-25");
+    assert.ok(initial);
+    await act(async () => initial.open());
+    await settle();
+    assert.match(app.html(), /1–1 de 1/);
+
+    newlyImportedLog = { ...archiveLogs[25]!, id: "acesso-importado", businessDate: "2026-11-02T12:00:00.000Z" };
+    const result = (await findPaletteItems(term)).find(({ id }) => id === "acesso-importado");
+    assert.ok(result, "a busca do servidor já encontrou o registro importado");
+    await act(async () => result.open());
+    await settle();
+
+    const opened = elements(app.container, (row) => row.getAttribute("aria-expanded") === "true" && row.hasAttribute("data-row-key"));
+    assert.deepEqual(opened.map((row) => row.getAttribute("data-row-key")), ["acesso-importado"]);
+    assert.match(app.html(), /1–2 de 2/);
+  } finally {
+    newlyImportedLog = null;
     await app.unmount();
   }
 });

@@ -113,8 +113,8 @@ export function useLegacyArchive(filters: LegacyArchiveFilters, options: { reado
   }, [enabled, load, state.cursors, state.page]);
 
   const first = useCallback(() => {
-    if (enabled && state.page > 0) void load(0, null);
-  }, [enabled, load, state.page]);
+    if (enabled) void load(0, null);
+  }, [enabled, load]);
 
   const goto = useCallback(
     (direction: "prev" | "next") => {
