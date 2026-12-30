@@ -30,9 +30,7 @@ const BLOCKS: ReadonlyArray<{ readonly key: Focus | null; readonly label: string
   { key: "incompletos", label: "Incompletos", hint: "falta dado do chamado", icon: ListChecks, color: "var(--color-status-danger)", match: (item) => item.pendingFields.length > 0 },
   { key: "prontos", label: "Prontos para aceitar", hint: "nada falta", icon: CheckCircle2, color: "var(--color-status-success)", match: (item) => item.pendingFields.length === 0 },
 ];
-
-const ellipsis = { display: "block", overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" } as const;
-const cell = (value: string | null, fallback = "—") => <span style={ellipsis} title={value ?? undefined}>{value || fallback}</span>;
+const cell = (value: string | null, fallback = "—") => <span className="ondas-incomingremovals-1" title={value ?? undefined}>{value || fallback}</span>;
 const joined = (parts: ReadonlyArray<string | null>) => parts.filter(Boolean).join(" · ") || null;
 
 const COLUMNS: readonly DenseColumn<RemovalItem>[] = [
@@ -63,7 +61,7 @@ const COLUMNS: readonly DenseColumn<RemovalItem>[] = [
     render: (item) => {
       const list = item.pendingFields.map((field) => PENDING_LABELS[field]).join(", ");
       return (
-        <span style={ellipsis} title={list ? `Falta: ${list}` : undefined}>
+        <span className="ondas-incomingremovals-1" title={list ? `Falta: ${list}` : undefined}>
           {item.pendingFields.length === 0 ? "—" : `${item.pendingFields.length} ${item.pendingFields.length === 1 ? "item" : "itens"}`}
         </span>
       );

@@ -1,14 +1,16 @@
 import { Camera, CheckCircle2, Download, FileWarning, ImageOff, Upload } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { ProportionBar, ProportionBars, type ProportionBarItem } from "../../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
 import { DenseTable } from "../../../../components/dense-list";
 import { KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../../components/patterns";
-import { Alert, Button, Card, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useCompactOperationalTable } from "../../../../hooks/useCompactOperationalTable";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { ApiError } from "../../../../services/api/client";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
@@ -23,7 +25,7 @@ import {
   rememberFilter,
   vehicleLine,
 } from "../inspection-review.logic";
-import { listInspectionReviewForExport, sendMissingEntryPhoto } from "../inspection-review.service";
+import { listInspectionReview, listInspectionReviewForExport, sendMissingEntryPhoto } from "../inspection-review.service";
 import type {
   InspectionReviewApiContext,
   InspectionReviewFilter,
@@ -54,18 +56,7 @@ const OK = { fg: "var(--ps-ok)", bg: "var(--ps-ok-fundo)" } as const;
 const WARN = { fg: "var(--ps-aviso)", bg: "var(--ps-aviso-fundo)" } as const;
 const DANGER = { fg: "var(--ps-perigo)", bg: "var(--ps-perigo-fundo)" } as const;
 const INFO = { fg: "var(--color-status-info)", bg: "var(--surface-panel-muted)" } as const;
-
-const chartsRow: CSSProperties = { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "var(--space-16)" };
-const detailGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "var(--space-16)", padding: "var(--space-16)" };
-const detailBlock: CSSProperties = { display: "grid", gap: "var(--space-8)", alignContent: "start", fontSize: "var(--text-sm)" };
-const detailTitle: CSSProperties = { margin: 0, fontSize: "var(--text-md)", color: "var(--text-strong)" };
-const detailText: CSSProperties = { margin: 0 };
-const pillRow: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-6)" };
-const mutedText: CSSProperties = { color: "var(--text-secondary)", fontSize: "var(--text-sm)" };
-const photoCell: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-8)" };
 const tabular: CSSProperties = { fontVariantNumeric: "tabular-nums" };
-const uploadRow: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "flex-end", gap: "var(--space-8)" };
-const fieldLabel: CSSProperties = { display: "grid", gap: "var(--space-4)", fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 
 function bandColor(percent: number): string {
   if (percent >= 90) return OK.fg;
@@ -79,6 +70,7 @@ function yardKey(slice: Pick<InspectionReviewYardSlice, "yardId">): string {
 
 export function ConferenciaVistoriasPage() {
   const { can } = usePermissions();
+  const compact = useCompactOperationalTable();
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
   const [filter, setFilter] = useState<InspectionReviewFilter>("all");
@@ -130,11 +122,22 @@ export function ConferenciaVistoriasPage() {
     setOpenId(null);
   }
 
-  function onSearch(value: string) {
-    setSearch(value);
-    setPage(0);
-    setOpenId(null);
-  }
+  const paletteSource = useCallback(async (term: string) => {
+    const found = await listInspectionReview(context, { ...query, search: term, filter: "all", yardId: null, offset: 0 });
+    return found.items.slice(0, 8).map((row) => ({
+      id: row.id,
+      label: vehicleLine(row),
+      open: () => {
+        setFilter("all");
+        rememberFilter(storageKey, "all");
+        setYard(null);
+        setPage(0);
+        setSearch(term);
+        setOpenId(row.id);
+      },
+    }));
+  }, [context, query, storageKey]);
+  usePaletteSource(status === "ready" ? paletteSource : null);
 
   function onSort(key: string) {
     if (!SORT_BY_COLUMN[key]) return;
@@ -181,14 +184,14 @@ export function ConferenciaVistoriasPage() {
       sortable: true,
       width: "15%",
       render: (row) => (
-        <span style={photoCell}>
+        <span className="ondas-conferenciavistoriaspage-1">
           <ProportionBar
             value={row.entryPhotos.present}
             max={row.entryPhotos.required}
             color={row.entryPhotos.present >= row.entryPhotos.required ? OK.fg : row.entryPhotos.present === 0 ? DANGER.fg : WARN.fg}
             label={`${row.entryPhotos.present} de ${row.entryPhotos.required} conjuntos obrigatórios com foto`}
           />
-          <span style={tabular}>{row.entryPhotos.present}/{row.entryPhotos.required}</span>
+          <span className="ondas-conferenciavistoriaspage-2">{row.entryPhotos.present}/{row.entryPhotos.required}</span>
         </span>
       ),
     },
@@ -210,6 +213,9 @@ export function ConferenciaVistoriasPage() {
   ];
 
   const rows = data.items;
+  const visibleColumns = compact
+    ? columns.filter((column) => !["type", "enteredAt", "removalDocument", "exitPhotos"].includes(column.key)).map((column) => ({ ...column, width: ({ vehicle: "36%", yard: "20%", entryPhotos: "22%", seal: "22%" } as Record<string, string>)[column.key] }))
+    : columns;
   const start = data.total === 0 ? 0 : data.offset + 1;
   const end = Math.min(data.offset + rows.length, data.total);
   const hasFilter = filter !== "all" || yard !== null;
@@ -223,7 +229,6 @@ export function ConferenciaVistoriasPage() {
         subtitle="Fotos de entrada e de saída, vistoria e documento de remoção de cada veículo em pátio."
         actions={
           <>
-            <SearchBar value={search} onChange={onSearch} placeholder="Buscar por placa, chassi, fabricante, modelo ou cor…" />
             <Button
               type="button"
               variant="secondary"
@@ -321,14 +326,14 @@ export function ConferenciaVistoriasPage() {
             )}
           </div>
 
-          <div style={chartsRow}>
+          <div className="ondas-conferenciavistoriaspage-3">
             <Card title="Veículos completos por pátio">
               {status === "loading" && data.byYard.length === 0 ? (
                 <Skeleton lines={3} />
               ) : yardItems.length > 0 ? (
                 <ProportionBars items={yardItems} ariaLabel="Veículos completos por pátio" pressedKey={yard ? yard.id : null} onSelect={chooseYard} />
               ) : (
-                <p style={mutedText}>Nenhum veículo em pátio para comparar.</p>
+                <p className="ondas-conferenciavistoriaspage-4">Nenhum veículo em pátio para comparar.</p>
               )}
             </Card>
           </div>
@@ -361,7 +366,7 @@ export function ConferenciaVistoriasPage() {
             </div>
           ) : null}
 
-          <Card title="Veículos em pátio" action={<span style={mutedText}>{data.total} veículo(s)</span>}>
+          <Card title="Veículos em pátio" action={<span className="ondas-conferenciavistoriaspage-4">{data.total} veículo(s)</span>}>
             {status === "loading" && rows.length === 0 ? <Skeleton lines={7} /> : null}
             {status === "ready" && rows.length === 0 ? (
               <StatePanel
@@ -376,7 +381,7 @@ export function ConferenciaVistoriasPage() {
                 <DenseTable
                   rows={rows}
                   keyForRow={(row) => row.id}
-                  columns={columns}
+                  columns={visibleColumns}
                   sort={sort}
                   onSort={onSort}
                   expandedKey={openId}
@@ -426,10 +431,11 @@ function InspectionReviewDetail({
 }) {
   const missing = row.entryPhotos.missingSets;
   return (
-    <div style={detailGrid} data-detail={row.id}>
-      <div style={detailBlock}>
-        <h3 style={detailTitle}>Fotos de entrada</h3>
-        <p style={detailText}>
+    <div className="ondas-conferenciavistoriaspage-5" data-detail={row.id}>
+      <div className="ondas-conferenciavistoriaspage-6">
+        <h3 className="ondas-conferenciavistoriaspage-7">Fotos de entrada</h3>
+        <p className="ondas-conferenciavistoriaspage-8">{row.vehicleTypeName ?? "Tipo de veículo não informado"}</p>
+        <p className="ondas-conferenciavistoriaspage-8">
           <strong>
             {row.entryPhotos.present} de {row.entryPhotos.required}
           </strong>{" "}
@@ -437,8 +443,8 @@ function InspectionReviewDetail({
         </p>
         {missing.length > 0 ? (
           <>
-            <span style={mutedText}>Faltam:</span>
-            <div style={pillRow}>
+            <span className="ondas-conferenciavistoriaspage-4">Faltam:</span>
+            <div className="ondas-conferenciavistoriaspage-9">
               {missing.map((set) => (
                 <StatusPill key={set.code} label={set.label} bg={DANGER.bg} fg={DANGER.fg} sm />
               ))}
@@ -448,10 +454,10 @@ function InspectionReviewDetail({
           <StatusPill label="Todos os conjuntos obrigatórios com foto" bg={OK.bg} fg={OK.fg} sm />
         )}
         {row.entryPhotos.presentSets.length > 0 ? (
-          <span style={mutedText}>Com foto:</span>
+          <span className="ondas-conferenciavistoriaspage-4">Com foto:</span>
         ) : null}
         {row.entryPhotos.presentSets.length > 0 ? (
-          <div style={pillRow} aria-label="Conjuntos com foto">
+          <div className="ondas-conferenciavistoriaspage-9" aria-label="Conjuntos com foto">
             {row.entryPhotos.presentSets.map((set) => (
               <StatusPill key={set.code} label={set.label} bg={OK.bg} fg={OK.fg} sm />
             ))}
@@ -459,19 +465,19 @@ function InspectionReviewDetail({
         ) : null}
       </div>
 
-      <div style={detailBlock}>
-        <h3 style={detailTitle}>Vistoria e documentos</h3>
-        <p style={detailText}>
+      <div className="ondas-conferenciavistoriaspage-6">
+        <h3 className="ondas-conferenciavistoriaspage-7">Vistoria e documentos</h3>
+        <p className="ondas-conferenciavistoriaspage-8">
           Vistoria: <strong>{row.inspectionStateLabel}</strong>
         </p>
-        <p style={detailText}>
+        <p className="ondas-conferenciavistoriaspage-8">
           Fotos de saída: <strong>{row.exitPhotos.stored}</strong>
         </p>
-        <p style={detailText}>
+        <p className="ondas-conferenciavistoriaspage-8">
           Documento de remoção: <strong>{row.hasRemovalDocument ? "anexado" : "não anexado"}</strong>
           {row.removalDocumentNumber ? ` · nº ${row.removalDocumentNumber}` : ""}
         </p>
-        <p style={mutedText}>
+        <p className="ondas-conferenciavistoriaspage-4">
           {row.statusLabel} · entrada em {formatEntryDate(row.enteredAt)}
         </p>
         <Link className="pat-link" to={`/patios/processos/${row.id}`}>
@@ -479,8 +485,8 @@ function InspectionReviewDetail({
         </Link>
       </div>
 
-      <div style={detailBlock}>
-        <h3 style={detailTitle}>Enviar foto que falta</h3>
+      <div className="ondas-conferenciavistoriaspage-6">
+        <h3 className="ondas-conferenciavistoriaspage-7">Enviar foto que falta</h3>
         <SendPhotoForm row={row} context={context} canSend={canSend} onSent={onSent} />
       </div>
     </div>
@@ -519,13 +525,13 @@ function SendPhotoForm({
   const [state, setState] = useState<SendState>({ kind: "idle" });
 
   if (!canSend) {
-    return <p style={mutedText}>Seu perfil só consulta a conferência. O envio de fotos fica com quem faz a vistoria.</p>;
+    return <p className="ondas-conferenciavistoriaspage-4">Seu perfil só consulta a conferência. O envio de fotos fica com quem faz a vistoria.</p>;
   }
   if (row.inspectionState === "missing") {
-    return <p style={mutedText}>Este veículo ainda não tem vistoria de entrada. Registre a vistoria no dossiê antes de enviar as fotos.</p>;
+    return <p className="ondas-conferenciavistoriaspage-4">Este veículo ainda não tem vistoria de entrada. Registre a vistoria no dossiê antes de enviar as fotos.</p>;
   }
   if (missing.length === 0) {
-    return <p style={mutedText}>Nenhum conjunto obrigatório falta foto.</p>;
+    return <p className="ondas-conferenciavistoriaspage-4">Nenhum conjunto obrigatório falta foto.</p>;
   }
 
   async function submit() {
@@ -544,9 +550,9 @@ function SendPhotoForm({
 
   const inputId = `foto-${row.id}`;
   return (
-    <div style={detailBlock}>
-      <div style={uploadRow}>
-        <label style={fieldLabel}>
+    <div className="ondas-conferenciavistoriaspage-6">
+      <div className="ondas-conferenciavistoriaspage-10">
+        <label className="ondas-conferenciavistoriaspage-11">
           Conjunto
           <select className="pat-select" value={setCode} onChange={(event) => setSetCode(event.target.value)}>
             {missing.map((set) => (
@@ -556,7 +562,7 @@ function SendPhotoForm({
             ))}
           </select>
         </label>
-        <div style={fieldLabel}>
+        <div className="ondas-conferenciavistoriaspage-11">
           Foto
           <Button type="button" size="sm" variant="secondary" onClick={() => fileInput.current?.click()} aria-describedby={inputId}>
             <Camera size={14} aria-hidden /> Escolher foto
@@ -575,7 +581,7 @@ function SendPhotoForm({
           <Upload size={14} aria-hidden /> {state.kind === "sending" ? "Enviando…" : "Enviar foto"}
         </Button>
       </div>
-      <span id={inputId} style={mutedText}>
+      <span id={inputId} className="ondas-conferenciavistoriaspage-4">
         {file ? `Foto escolhida: ${file.name}` : "Nenhuma foto escolhida."}
       </span>
       {state.kind === "sent" ? (

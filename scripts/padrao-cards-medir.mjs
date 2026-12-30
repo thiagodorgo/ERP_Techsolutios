@@ -69,6 +69,8 @@ export const ROTAS = [
   ["3D", "patios", "/patios/patios"],
   ["3D", "patio-detalhe", "/patios/patios/yard-centro", { lista: false }],
   ["3D", "processos", "/patios/processos"],
+  ["3D", "conferencia-vistorias", "/patios/conferencia-vistorias"],
+  ["3D", "pedidos-autoridade", "/patios/pedidos"],
   ["3D", "outros-destinos", "/patios/outros-destinos"],
   ["3D", "ordens-judiciais", "/patios/ordens-judiciais"],
   ["3D", "perfis", "/patios/perfis"],
@@ -144,6 +146,8 @@ function montarApi() {
   const cad = dubles("cltelacadequipes.smoke.test.tsx");
   const pf = dubles("cltelapatiofin.smoke.test.tsx");
   const yards = dubles("aparencia-patios-live.test.tsx");
+  const pedidos = dubles("b-triagem-pedidos-autoridades.test.tsx");
+  const vistorias = dubles("b-leg-m02-09-conferencia-vistorias-live.test.tsx");
   const nf = dubles("b-nfse-tela.test.tsx");
   const org = dubles("helpers/plat-org.fixture.ts");
   const lista = (items) => ({ items, pagination: { limit: 100, offset: 0, total: items.length } });
@@ -180,6 +184,10 @@ function montarApi() {
   return (nome, caminho, params = new URLSearchParams()) => {
     const [, recurso, id] = caminho.split("/");
     switch (recurso) {
+      case "impound-inspection-review": return vistorias.RESPONSE;
+      case "authority-removals": return id
+        ? data(caminho.endsWith("/options") ? { yards: [], services: [] } : pedidos.DETAIL)
+        : { data: [pedidos.FIRST, pedidos.SECOND], pagination: { limit: 200, offset: 0, total: 2 } };
       case "teams": return lista(cad.teams);
       case "authority-units": return caminho.endsWith("/yards")
         ? data({ defaultYardId: unidades.NORTH, items: [{ id: unidades.NORTH, name: "Pátio Norte", active: true, selected: true }] })

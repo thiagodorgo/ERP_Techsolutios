@@ -165,28 +165,11 @@ export type EstoqueViewModel = {
   readonly itemAberto?: string | null;
   readonly onAbrirItem?: (itemId: string | null) => void;
 };
-
-// Tokens visuais herdados da tela aprovada (casca sc_estoque) — os mesmos nas 3 aparências.
-const mono = "var(--font-mono)";
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
 const POSITIVE_QTY_COLOR = "var(--color-status-success)";
 const NEGATIVE_QTY_COLOR = "var(--color-status-danger)";
 
-const sectionStyle: CSSProperties = { minWidth: 0 };
-const successBannerStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: 10,
-  marginBottom: 14,
-  padding: "11px 14px",
-  borderRadius: 12,
-  background: "var(--ps-ok-fundo)",
-  border: "1px solid var(--ps-ok-borda)",
-  color: "var(--ps-ok)",
-  fontSize: 13,
-  fontWeight: 600,
-};
 
 const STATUS_TABS: readonly { value: InventoryStatusFilter; label: string }[] = [
   { value: "all", label: "Todos" },
@@ -343,7 +326,7 @@ export function EstoqueEstados({ model }: { readonly model: EstoqueViewModel }) 
       ) : null}
 
       {model.sucesso ? (
-        <div style={successBannerStyle} role="status" aria-live="polite">
+        <div className="ondas-estoqueshared-1"  role="status" aria-live="polite">
           <CheckCircle2 size={18} aria-hidden style={{ flexShrink: 0 }} />
           <span style={{ flex: 1 }}>{model.sucesso}</span>
           {model.onDispensarSucesso ? (
@@ -534,7 +517,7 @@ function reposicaoChip(item: EstoqueItemRow) {
 }
 
 const COLUNAS_ITENS: DenseColumn<EstoqueItemRow>[] = [
-  { key: "sku", header: "SKU", width: "14%", sortable: true, sortValue: (item) => item.sku, render: (item) => <strong style={{ fontFamily: mono }}>{item.sku}</strong> },
+  { key: "sku", header: "SKU", width: "14%", sortable: true, sortValue: (item) => item.sku, render: (item) => <strong className="ondas-estoqueshared-2" >{item.sku}</strong> },
   { key: "name", header: "Nome", width: "18%", sortable: true, sortValue: (item) => item.name, render: (item) => item.name },
   { key: "saldo", header: "Saldo", width: "12%", sortable: true, align: "right", tabular: true, sortValue: (item) => item.saldo, render: (item) => <strong>{formatQuantity(item.saldo, item.unit)}</strong> },
   { key: "avgCost", header: "Custo", width: "13%", sortable: true, align: "right", tabular: true, sortValue: (item) => item.avgCost, render: (item) => formatValor(item.avgCost) },
@@ -939,5 +922,3 @@ export function EstoqueConteudo({ model }: { readonly model: EstoqueViewModel })
   }
   return <EstoqueItens model={model} />;
 }
-
-export const estoqueSectionStyle = sectionStyle;

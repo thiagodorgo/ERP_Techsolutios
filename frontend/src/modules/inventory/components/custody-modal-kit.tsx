@@ -1,13 +1,10 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { Input } from "../../../components/ui";
 
 // Ω4C PR-08 — kit dos sub-modais de custódia. Diferenciação do AutEM: registro-principal (azul) ×
 // registro-filho (laranja/âmbar). Faixa de destaque no topo, sem tocar o componente Modal compartilhado.
 
-export const custodyGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
-export const custodyFullWidth: CSSProperties = { gridColumn: "1 / -1" };
-export const custodyFooterStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 export function CustodyAccent({ children }: { readonly children: ReactNode }) {
   return <div className="pat-maintenance-child-accent">{children}</div>;

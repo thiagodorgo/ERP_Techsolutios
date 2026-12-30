@@ -40,22 +40,6 @@ const FIELD_ID: Record<string, string> = {
   reason: "stock-movement-field-reason",
 };
 
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-
-const noteStyle: CSSProperties = {
-  ...fullWidth,
-  display: "flex",
-  alignItems: "center",
-  gap: "var(--space-8)",
-  marginTop: "var(--space-12)",
-  padding: "var(--space-10)",
-  borderRadius: "var(--radius-6)",
-  background: "var(--surface-panel-muted)",
-  border: "1px solid var(--border-subtle)",
-  color: "var(--text-secondary)",
-  fontSize: "var(--text-sm)",
-};
-
 function quantityHelper(type: StockMovementType | "", ajusteDirection: StockMovementAjusteDirection | ""): string {
   if (type === "entrada") return "Entrada credita no saldo (+).";
   if (type === "saida" || type === "consumo") return "Saída e consumo debitam do saldo (−).";
@@ -312,7 +296,7 @@ export function StockMovementFormModal({
             ) : null}
           </div>
 
-          <div style={fullWidth}>
+          <div className="ondas-stockmovementformmodal-1" >
             <label className="ui-field">
               <span>{type === "ajuste" ? "Motivo *" : "Motivo"}</span>
               <textarea
@@ -336,7 +320,7 @@ export function StockMovementFormModal({
             ) : null}
           </div>
 
-          <p style={noteStyle}>
+          <p className="ondas-stockmovementformmodal-2" >
             <Info size={16} aria-hidden /> Movimentações são definitivas: não podem ser editadas nem excluídas. Corrija com um ajuste
             compensatório.
           </p>

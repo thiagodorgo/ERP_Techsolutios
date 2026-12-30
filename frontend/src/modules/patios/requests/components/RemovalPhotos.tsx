@@ -54,14 +54,14 @@ export function RemovalPhotos({ context, requestId }: { readonly context: Reques
     <section aria-label="Fotos do pedido">
       <h3 style={{ margin: "0 0 8px", fontSize: "var(--text-sm)" }}>Fotos do pedido</h3>
       {load.status === "loading" ? <Skeleton lines={2} /> : null}
-      {load.status === "denied" ? <p role="note" style={noteStyle}>Acesso não permitido às fotos deste pedido.</p> : null}
+      {load.status === "denied" ? <p role="note" className="ondas-removalphotos-1">Acesso não permitido às fotos deste pedido.</p> : null}
       {load.status === "error" ? (
         <div role="alert" style={{ display: "flex", gap: "var(--space-12)", alignItems: "center", flexWrap: "wrap" }}>
-          <span style={noteStyle}>Não foi possível carregar as fotos.</span>
+          <span className="ondas-removalphotos-1">Não foi possível carregar as fotos.</span>
           <Button type="button" size="sm" variant="secondary" onClick={() => setAttempt((value) => value + 1)}>Tentar novamente</Button>
         </div>
       ) : null}
-      {load.status === "ready" && load.photos.length === 0 ? <p style={noteStyle}>O pedido chegou sem fotos.</p> : null}
+      {load.status === "ready" && load.photos.length === 0 ? <p className="ondas-removalphotos-1">O pedido chegou sem fotos.</p> : null}
       {load.status === "ready" && load.photos.length > 0 ? (
         <div className="inspection-photos__gallery-thumbs" role="group" aria-label="Fotos enviadas pelo órgão">
           {load.photos.map((photo, index) => (
@@ -79,5 +79,3 @@ export function RemovalPhotos({ context, requestId }: { readonly context: Reques
     </section>
   );
 }
-
-const noteStyle = { margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" } as const;

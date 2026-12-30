@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Alert, Button, Modal } from "../../../components/ui";
 import { formatQuantity, parsePtBrNumber, validateStockEntry } from "../inventory.adapter";
 import type { CustodyMovementField, InventoryItem, StockEntryPayload } from "../inventory.types";
-import { CustodyAccent, CustodyField, custodyFooterStyle, custodyFullWidth, custodyGridStyle, focusCustodyField } from "./custody-modal-kit";
+import { CustodyAccent, CustodyField, focusCustodyField } from "./custody-modal-kit";
 
 // Ω4C PR-08 — Entrada (ENTRY): compra/recebimento que SEMPRE credita na custódia BASE. Exige custo
 // unitário (custo médio móvel). A Nota/Fornecedor é registrada no motivo (sem coluna nova nesta fatia).
@@ -64,7 +64,7 @@ export function StockEntryModal({
           </Alert>
         ) : null}
 
-        <div style={custodyGridStyle}>
+        <div className="ondas-custodia-grade">
           <CustodyField
             id={FIELD_ID.quantidade}
             label="Quantidade"
@@ -87,7 +87,7 @@ export function StockEntryModal({
             inputMode="decimal"
             helper="Atualiza o custo médio do item. Ex.: 12,50"
           />
-          <div style={custodyFullWidth}>
+          <div className="ondas-custodia-inteira">
             <label className="ui-field">
               <span>Nota / Fornecedor</span>
               <textarea
@@ -104,7 +104,7 @@ export function StockEntryModal({
           </div>
         </div>
 
-        <footer style={custodyFooterStyle}>
+        <footer className="ondas-custodia-acoes">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

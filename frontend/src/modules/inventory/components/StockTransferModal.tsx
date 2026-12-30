@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Alert, Button, Modal, Select } from "../../../components/ui";
 import { CUSTODY_TARGET_OPTIONS, formatQuantity, parsePtBrNumber, validateStockTransfer } from "../inventory.adapter";
 import type { CustodyMovementField, CustodyOption, InventoryItem, StockTransferPayload } from "../inventory.types";
-import { CustodyAccent, CustodyField, custodyFooterStyle, custodyFullWidth, custodyGridStyle, focusCustodyField } from "./custody-modal-kit";
+import { CustodyAccent, CustodyField, focusCustodyField } from "./custody-modal-kit";
 
 // Ω4C PR-08 — Vincular (LINK, Base→custódia) / Desvincular (UNLINK, custódia→Base). O destino/origem é
 // um Profissional ou uma Viatura (a Base é a contraparte fixa). "Desvincular devolve à Base."
@@ -83,7 +83,7 @@ export function StockTransferModal({
           </Alert>
         ) : null}
 
-        <div style={custodyGridStyle}>
+        <div className="ondas-custodia-grade">
           <div>
             <Select
               id={FIELD_ID.custodyType}
@@ -148,7 +148,7 @@ export function StockTransferModal({
             helper={isLink ? `Base: ${formatQuantity(item.saldo, item.unit)} (saldo global).` : "Devolve à Base a quantidade informada."}
           />
 
-          <div style={custodyFullWidth}>
+          <div className="ondas-custodia-inteira">
             <label className="ui-field">
               <span>Nota / Observação</span>
               <textarea
@@ -165,7 +165,7 @@ export function StockTransferModal({
           </div>
         </div>
 
-        <footer style={custodyFooterStyle}>
+        <footer className="ondas-custodia-acoes">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

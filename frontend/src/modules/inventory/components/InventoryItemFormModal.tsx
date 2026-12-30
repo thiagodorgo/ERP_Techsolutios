@@ -36,22 +36,6 @@ const FIELD_ID: Record<string, string> = {
 
 type ItemTab = "editar" | "resumo" | "movimentacao";
 
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-
-const noteStyle: CSSProperties = {
-  ...fullWidth,
-  display: "flex",
-  alignItems: "center",
-  gap: "var(--space-8)",
-  marginTop: "var(--space-12)",
-  padding: "var(--space-10)",
-  borderRadius: "var(--radius-6)",
-  background: "var(--surface-panel-muted)",
-  border: "1px solid var(--border-subtle)",
-  color: "var(--text-secondary)",
-  fontSize: "var(--text-sm)",
-};
-
 function tabButtonStyle(active: boolean): CSSProperties {
   return {
     padding: "6px 14px",
@@ -250,7 +234,7 @@ export function InventoryItemFormModal({
               </Select>
             </div> : null}
 
-            <div style={fullWidth}>
+            <div className="ondas-inventoryitemformmodal-1" >
               <Field
                 id={FIELD_ID.name}
                 label="Nome"
@@ -343,7 +327,7 @@ export function InventoryItemFormModal({
               helper="Opcional. Reserva contra variação de demanda."
             />
 
-            <div style={fullWidth}>
+            <div className="ondas-inventoryitemformmodal-1" >
               <label className="ui-field">
                 <span>Descrição</span>
                 <textarea
@@ -359,11 +343,11 @@ export function InventoryItemFormModal({
               </label>
             </div>
 
-            <div style={fullWidth}>
+            <div className="ondas-inventoryitemformmodal-1" >
               <Checkbox label="É combustível" checked={isFuel} onChange={(event) => setIsFuel(event.target.checked)} />
             </div>
 
-            <p style={noteStyle}>
+            <p className="ondas-inventoryitemformmodal-2" >
               <Info size={16} aria-hidden /> O saldo é calculado pelas movimentações (não é editável aqui) e o custo médio é atualizado a cada
               entrada. Cadastrar um item não cria saldo — o saldo só entra por uma Entrada.
             </p>
