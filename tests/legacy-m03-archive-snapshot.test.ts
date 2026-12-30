@@ -188,6 +188,14 @@ test("moeda, obrigação, liquidação e estado que a origem não provou ficam e
   assert.deepEqual(holds.sort(), ["source:p1:currency_unknown", "target:p1:currency_unknown"]);
 });
 
+test("lote só com contas, como no legado conhecido, fecha sem linha de pagamento separada", async () => {
+  const { holds, report } = await compose(archive().slice(3), (asked) => {
+    asked.source = [];
+    asked.base = { ...base, tables: base.tables.slice(1) };
+  });
+  assert.deepEqual([holds, report.status], [[], "ready"]);
+});
+
 test("lote sem linha de dinheiro é recusado", () => {
   assert.throws(() => composeM03ArchiveSnapshot(request(), { money: [], bills: [] }), { reason: "evidence_archive_empty" });
 });

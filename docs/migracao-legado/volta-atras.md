@@ -71,7 +71,7 @@ com `clientActionId`, `reasonCode` e `reasonNote` por ato.
    **Paridade:** o portão financeiro exige ao menos uma linha, e ela só é relida se o código disser onde está o valor:
    `<tabela>.<coluna>` para a coluna inteira ou `<tabela>.<coluna>.<chave>` para uma linha. As colunas aceitas são as de
    dinheiro de `m10_pagamentos` e `m10_estornos`, `conta_corrente.cc_saldo`, `plataforma_valores.pv_valor` e
-   `m04fin__contas.ct_valor` (contas a pagar e a receber no acervo do M04). Célula com `negative` subtrai.
+   `m04fin__contas.ct_valor` e `m04fin__contas.ct_valorpago` (contas a pagar e a receber no acervo do M04). Célula com `negative` subtrai.
    Os complementos do M13-07 usam `m13_07.result.<AAAA-MM>.<recorte>.<linha>` e
    `m13_07.cash_flow.<de>_<até>.<recorte>.<dia ou total>.<linha>`, e trazem em `cells` as células do acervo que formam o valor.
    O recorte é `org` (organização inteira) ou oito caracteres que resumem a filial e os pátios.
@@ -87,9 +87,14 @@ com `clientActionId`, `reasonCode` e `reasonNote` por ato.
    as células por grupo e campo, em centavos. Um fato sem `cells` deixa o extrato inteiro sem releitura.
    **Pagamentos e estornos:** `buildM03ReconciliationSnapshot` (`importers/m03.reconciliation.ts`) monta os seis valores
    dos dois lados. Moeda, obrigação, liquidação e estado vêm de quem leu a origem, com a prova; o que faltar fica em
-   espera e bloqueia. Extrato e conta só conferem o valor: não contam de novo. `m03-archive-snapshot.ts`
+   espera e bloqueia. `m03-archive-snapshot.ts`
    lê o lado do acervo, só leitura, e guarda o retrato com `--record`. O legado conhecido não tem as tabelas
-   `m10_pagamentos` e `m10_estornos`: ali o dinheiro está em `contas` e `conta_corrente`, que sem ligação ficam em espera.
+   `m10_pagamentos` e `m10_estornos`: ali a obrigação e o pagamento estão em `contas`, com a chave `ct_id`.
+   **Contas a pagar e a receber:** a mesma regra da carga (`prepareM04Money`, `importers/m04.import.ts`) diz se a conta
+   está aberta, paga ou em espera, com o mesmo motivo e a mesma prova nos dois lados. A moeda é o real. A obrigação entra
+   no mês da emissão e o pagamento, no mês dele. Conta encerrada, cancelada ou apagada fica no histórico e só bloqueia se
+   o acervo mudou. O retrato precisa citar as contas em `tables`: por `m04fin__contas`, a volta relê os valores; só por
+   `contas`, a volta fica pendente. O extrato (`conta_corrente`) segue no acervo e não vira segundo pagamento.
    **Quem preenche:** `financial-evidence.ts compose` preenche `cells` antes da conciliação, `reconcile-snapshot.ts`
    concilia esse retrato (seco por padrão; grava só com `--record`, em linha nova) e `financial-evidence.ts assemble`
    copia o resumo e o selo do relatório gravado. Preencher `cells` depois de conciliar muda o selo e o portão não abre.
