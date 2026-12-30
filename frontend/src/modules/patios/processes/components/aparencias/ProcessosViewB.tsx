@@ -162,6 +162,23 @@ export function ProcessosViewB(props: ProcessosViewProps) {
 
       <details className="processos-more">
         <summary>Mais indicadores e análises</summary>
+        <section style={cardStyle} aria-label="Restrições ativas por tipo" data-grafico="restricao-por-tipo">
+          <h3 style={titleStyle}>
+            Restrições ativas por tipo<small style={smallStyle}>um veículo pode estar em mais de uma barra</small>
+          </h3>
+          <ProportionBars
+            ariaLabel="Processos em pátio com restrição ativa, por tipo"
+            pressedKey={focus?.key.startsWith("type:") ? focus.key.slice(5) : null}
+            onSelect={(key) => {
+              const type = RESTRICTION_TYPE_OPTIONS.find((item) => item.value === key);
+              if (type) onFocus({ key: `type:${type.value}`, label: `Restrição: ${type.label}`, filters: specs[`type:${type.value}`] });
+            }}
+            items={RESTRICTION_TYPE_OPTIONS.map((type) => {
+              const value = counts[`type:${type.value}`];
+              return { key: type.value, label: type.label, value: value ?? null, displayValue: formatCount(value), color: TYPE_COLORS[type.value] };
+            })}
+          />
+        </section>
         <div className={kpiRowClass(5)} aria-live="polite">
           {LIST_INDICATORS.filter((item) => item.key === "judicial" || item.key === "over30").map(indicator)}
           <IndicatorCard focusKey="auction" label={PROCESS_INDICATOR_LABELS.auction} hint="prazo de leilão alcançado" icon={Landmark} tone="violet" value={counts.auction} filters={specs.auction} focus={focus} onFocus={onFocus} />
