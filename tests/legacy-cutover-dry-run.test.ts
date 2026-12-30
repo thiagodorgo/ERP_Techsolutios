@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import type { CutoverIdentity } from "../src/modules/legacy-import/cutover-origins.js";
 import type { CutoverStateObservation } from "../src/modules/legacy-import/cutover-state.port.js";
@@ -27,6 +29,18 @@ function observation(execution_ref = "rehearsal-a", phase_durations_ms: readonly
 
 const unitOfWork = { name: "caller-unit" };
 const input = { unitOfWork, tenantId: "org-a", identity, expectedPhase: "AFTER_OPEN", stage: "T0" } as const;
+
+test("T-10B-11 · comando recusa --execute em desenvolvimento e CI", () => {
+  const cli = fileURLToPath(new URL("../scripts/legacy-import/cutover.ts", import.meta.url));
+  for (const ci of ["false", "true"]) {
+    const result = spawnSync(process.execPath, ["--import", "tsx", cli, "--execute"], {
+      encoding: "utf8", timeout: 30_000, env: { ...process.env, CI: ci, CORE_SAAS_PERSISTENCE: "memory" },
+    });
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /cutover_execute_unavailable/);
+  }
+});
 
 test("T-10B-10: dry-run lê o pacote no executor do corte e rejeita manifesto divergente", async () => {
   const snapshot = new Uint8Array([1, 2]);

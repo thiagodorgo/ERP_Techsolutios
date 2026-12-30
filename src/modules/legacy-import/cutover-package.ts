@@ -193,6 +193,24 @@ export function verifyCutoverPackage(pkg: CutoverPackage): { readonly status: "r
     : { status: "blocked" };
 }
 
+/** Verifica um arquivo pelo escopo e pelo digest aprovados fora do próprio pacote. */
+export function verifyCutoverPackageForScope(
+  pkg: unknown, pin: unknown,
+): { readonly status: "ready" | "blocked" } {
+  if (!isRecord(pkg) || !isRecord(pin)) return { status: "blocked" };
+  const scope = readScope(pin.identity);
+  const approvedDigest = safeString(pin.integrity_sha256, SHA256);
+  if (!scope || !approvedDigest || pkg.integrity_sha256 !== approvedDigest ||
+      pkg.scope_sha256 !== digestOf(scope) || !Array.isArray(pkg.blocker_codes)) {
+    return { status: "blocked" };
+  }
+  try {
+    return verifyCutoverPackage(pkg as CutoverPackage);
+  } catch {
+    return { status: "blocked" };
+  }
+}
+
 function frozen<T>(value: T): T {
   if (value !== null && typeof value === "object") {
     for (const child of Object.values(value)) frozen(child);

@@ -55,3 +55,43 @@ test("controle: recusa do destino existente é propagada", async () => {
   }), (error) => error === refusal);
   assert.equal(existing.get("receipt"), "original");
 });
+
+test("T-2912-05 · ensaio seco só mede a própria execução e permanece sem autorização", async () => {
+  const { runDryRehearsal } = await import("../src/modules/legacy-import/rehearsal.service.js");
+  const identity = {
+    batch_ref: "synthetic_batch", snapshot_sha256: "a".repeat(64), manifest_sha256: "b".repeat(64),
+    approved_head: "c".repeat(40), contract_version: "v1", transformer_version: "v1",
+  };
+  const scope = { identity, organization_ref: "synthetic_org", execution_ref: "synthetic_run" };
+  let tick = 0;
+  const order: string[] = [];
+  type Phase = import("../src/modules/legacy-import/rehearsal.service.js").DryRehearsalPhase;
+  const run = (breakAt?: Phase, foreign = false) => runDryRehearsal({
+    ...scope,
+    now: () => tick++,
+    probe: async () => metrics,
+    async executePhase(phase, context) {
+      order.push(phase);
+      assert.equal(context.mode, "dry-run");
+      assert.equal(context.execution_ref, scope.execution_ref);
+      return {
+        ...scope, phase, status: phase === breakAt && !foreign ? "failed" : "passed",
+        execution_ref: phase === breakAt && foreign ? "another_run" : scope.execution_ref,
+      };
+    },
+  });
+  const measured = await run();
+  assert.equal(measured.status, "measured");
+  assert.equal(measured.opening, "blocked");
+  assert.deepEqual(order, ["source_frozen", "load", "reconciliation", "restore", "return_pre_open", "return_post_open", "external_effects"]);
+  for (const phase of ["source_frozen", "load", "restore", "return_pre_open", "return_post_open"] as const) {
+    order.length = 0;
+    assert.deepEqual(await run(phase), { status: "blocked", opening: "blocked", phase, reason: "phase_failed" });
+    assert.equal(order.at(-1), phase);
+  }
+  order.length = 0;
+  assert.deepEqual(await run("restore", true), {
+    status: "blocked", opening: "blocked", phase: "restore", reason: "phase_evidence_mismatch",
+  });
+  assert.equal(order.at(-1), "restore");
+});

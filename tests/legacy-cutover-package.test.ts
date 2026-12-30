@@ -104,6 +104,18 @@ test("prova reprovada bloqueia o pacote", () => {
   }).blocker_codes.includes("comparison_invalid"));
 });
 
+test("T-10D-01 · a verificação do arquivo exige o escopo e o digest aprovados", async () => {
+  const { verifyCutoverPackageForScope } = await import("../src/modules/legacy-import/cutover-package.js");
+  const approved = sealCutoverPackage(validInput());
+  const pin = { identity, integrity_sha256: approved.integrity_sha256 };
+  assert.deepEqual(verifyCutoverPackageForScope(approved, pin), { status: "ready" });
+  assert.deepEqual(verifyCutoverPackageForScope(approved, { ...pin, identity: { ...identity, organization_ref: "other" } }),
+    { status: "blocked" });
+  assert.deepEqual(verifyCutoverPackageForScope(approved, { ...pin, integrity_sha256: "9".repeat(64) }), { status: "blocked" });
+  assert.deepEqual(verifyCutoverPackageForScope({ ...approved, schema_version: "cutover_package@1" }, pin), { status: "blocked" });
+  assert.deepEqual(verifyCutoverPackageForScope(null, pin), { status: "blocked" });
+});
+
 const proofBlockers = {
   acceptance_rehearsal: "acceptance_rehearsal_invalid",
   comparison: "comparison_invalid",

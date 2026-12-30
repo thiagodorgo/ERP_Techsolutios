@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createPrismaClient } from "../../src/database/pg-connection.js";
 import { withTenantRls } from "../../src/database/rls.js";
 import { isCutoverIdentity } from "../../src/modules/legacy-import/cutover-gates.js";
+import { verifyCutoverPackageForScope } from "../../src/modules/legacy-import/cutover-package.js";
 import { isCutoverStage } from "../../src/modules/legacy-import/cutover-origins.js";
 import { runPrismaCutoverDryRun } from "../../src/modules/legacy-import/cutover-state-prisma.repository.js";
 
@@ -32,8 +33,19 @@ async function main(args: readonly string[]): Promise<number> {
     console.error("cutover_execute_unavailable");
     return 2;
   }
+  if (args[0] === "--verify-package" && args.length === 3 && args.slice(1).every((path) => !path.startsWith("-"))) {
+    try {
+      const [pkg, pin] = await Promise.all(args.slice(1).map(async (path) => JSON.parse(await readFile(path, "utf8"))));
+      const result = verifyCutoverPackageForScope(pkg, pin);
+      console.log(JSON.stringify(result));
+      return result.status === "ready" ? 0 : 1;
+    } catch {
+      console.error("cutover_package_unreadable");
+      return 1;
+    }
+  }
   if (args.length !== 2 || args[0] !== "--dry-run" || args[1]!.startsWith("-")) {
-    console.error("Uso: cutover.sh --dry-run <solicitacao.json>");
+    console.error("Uso: cutover.sh --dry-run <solicitacao.json> ou --verify-package <pacote.json> <aprovacao.json>");
     return 2;
   }
   let request: ReturnType<typeof parseRequest>;
