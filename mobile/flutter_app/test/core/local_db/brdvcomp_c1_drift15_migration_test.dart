@@ -221,7 +221,7 @@ void main() {
       expect(
         await _userVersion(db),
         33,
-        reason: 'o banco rebaixado não abriu na versão atual (32)',
+        reason: 'o banco rebaixado não abriu na versão atual (33)',
       );
       final rows = await db
           .customSelect('SELECT local_id, amount, server_id FROM expense_items')
