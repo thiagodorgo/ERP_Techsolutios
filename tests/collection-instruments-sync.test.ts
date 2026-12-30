@@ -5,6 +5,8 @@ import test from "node:test";
 import { InMemoryChecklistRepository } from "../src/modules/checklists/checklist.repository.js";
 import { ChecklistService } from "../src/modules/checklists/checklist.service.js";
 import { readCollectionInstruments } from "../src/modules/checklists/collection-instruments.js";
+import { InMemoryImpoundChecklistLinkRepository } from "../src/modules/impound/impound.checklist-link.repository.js";
+import { ImpoundChecklistLinkService } from "../src/modules/impound/impound.checklist-link.service.js";
 import { InMemoryImpoundRepository } from "../src/modules/impound/impound.repository.js";
 import { ImpoundService } from "../src/modules/impound/impound.service.js";
 import { resetMobileChecklistSyncRuntimeForTests, syncMobileChecklistActions } from "../src/modules/mobile/mobile-checklist-sync.js";
@@ -66,4 +68,43 @@ test("Coleta aceita app antigo e conserva as leituras da fila na versão corrigi
   assert.deepEqual(readCollectionInstruments(signed.run, template.components, signed.answers), { odometerKm: 58_421, fuelLevel: "quarter" });
   assert.deepEqual(readCollectionInstruments((await repository.getRun(actor.tenantId, run.id))!.run, template.components, []),
     { odometerKm: 58_421, fuelLevel: "quarter" });
+});
+
+test("Recepção usa o KM da coleta só quando falta a leitura do pátio", async () => {
+  const repository = new InMemoryChecklistRepository();
+  const reach = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" as const }] };
+  const checklists = new ChecklistService(repository, undefined, undefined, undefined, reach);
+  const links = new InMemoryImpoundChecklistLinkRepository();
+  const service = new ImpoundChecklistLinkService(links, async () => checklists, reach);
+  const actor = { tenantId: randomUUID(), userId: randomUUID(), roles: ["tenant_admin"] as const, permissions: ["checklist_runs:read"] as const };
+  const processId = randomUUID();
+  links.registerYardProcessForTests(actor.tenantId, processId, "LIGHT", { yardId: randomUUID() });
+  const draft = await checklists.createTemplate(actor, {
+    name: "Vistoria com leitura", type: "custom", schema: {},
+    components: [{ componentKey: "vistoriacarro.vi_km", type: "observation", label: "Hodômetro", required: false, config: {}, validationRules: {}, visibilityRules: {} }],
+  });
+  const model = await checklists.publishTemplate(actor, draft.id, undefined, [{ role: "collection", vehicleInspectionType: "CAR" }]);
+  const componentId = model.components[0]!.id;
+
+  async function register(role: "collection" | "custody_yard", value: string | null) {
+    const { run } = await repository.createRun({
+      tenantId: actor.tenantId, actorUserId: actor.userId, checklistId: model.id, role,
+      answers: value === null ? [] : [{ componentId, value, metadata: {} }],
+    }, model);
+    await repository.completeRun(actor.tenantId, run.id, actor.userId, "completed", { meterCompletion: false });
+    links.registerChecklistRunForTests({ ...run, status: "completed", completedAt: new Date() });
+    await links.createLink({ tenantId: actor.tenantId, processId, checklistRunId: run.id, linkSource: "AUTO" });
+  }
+
+  await register("collection", "58421");
+  assert.deepEqual((await service.listChecklistRuns(actor, processId))[0]?.collectionInstruments,
+    { odometerKm: 58_421, fuelLevel: null });
+  const onlyCollection = await service.getEntryInspectionSuggestion(actor, processId);
+  assert.equal(onlyCollection?.fields.hodometro, "58421");
+  assert.equal(onlyCollection?.fields.hodometroOrigem, "coleta");
+
+  await register("custody_yard", "58503");
+  const yardPriority = await service.getEntryInspectionSuggestion(actor, processId);
+  assert.equal(yardPriority?.fields.hodometro, "58503");
+  assert.equal(yardPriority?.fields.hodometroOrigem, undefined);
 });
