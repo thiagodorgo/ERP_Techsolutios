@@ -273,6 +273,7 @@ function seedProcess(tenantId: string, overrides: Partial<ImpoundProcess> = {}):
 async function createParty(api: Api, who: Who, body: Json): Promise<Json> {
   const response = await requestJson(api.baseUrl, "/api/v1/parties", { method: "POST", who, body: { contacts: [contatoEmail()], ...body } });
   assert.equal(response.status, 201, JSON.stringify(response.body));
+  contaAcessosDoCadastro(response.body.data.id);
   return response.body.data;
 }
 
@@ -293,6 +294,7 @@ async function createTransporter(api: Api, who: Who, name: string, document: str
     },
   });
   assert.equal(response.status, 201, JSON.stringify(response.body));
+  contaAcessosDoCadastro(response.body.data.id);
   return response.body.data;
 }
 
@@ -398,7 +400,11 @@ async function exitForRepair(tenantId: string, processId: string) {
   return release.startForRepair(who, processId, {});
 }
 
-const accessesOf = (partyId: string) => getMemoryPartyRepositoryForTests().accesses.filter((row) => row.partyId === partyId);
+// O próprio cadastro registra o acesso de quem o criou; aqui interessa o que veio depois dele.
+const cadastroAccesses = new Map<string, number>();
+const allAccessesOf = (partyId: string) => getMemoryPartyRepositoryForTests().accesses.filter((row) => row.partyId === partyId);
+const contaAcessosDoCadastro = (partyId: string) => { cadastroAccesses.set(partyId, allAccessesOf(partyId).length); };
+const accessesOf = (partyId: string) => allAccessesOf(partyId).slice(cadastroAccesses.get(partyId) ?? 0);
 async function printsOf(tenantId: string, processId: string) {
   const result = await getMemoryProcessDocumentPrintRepositoryForTests().listByProcess({ tenantId, processId, limit: 100 });
   return result.rows;
@@ -899,6 +905,7 @@ test("T-U12 — pessoa indicada sem o kind, inativa ou fundida não afeta a Auto
     const inactive = await createTransporter(api, who, "Transportador Sintético Inativo", "30639151060");
     const patched = await requestJson(api.baseUrl, `/api/v1/parties/${inactive.id}`, { method: "PATCH", who, body: { is_active: false } });
     assert.equal(patched.status, 200, JSON.stringify(patched.body));
+    contaAcessosDoCadastro(inactive.id);
     const inactiveResponse = await emit(inactive.id);
     assert.equal(inactiveResponse.status, 200, JSON.stringify(inactiveResponse.body));
     assert.equal(inactiveResponse.body.data.party, null);
@@ -942,7 +949,7 @@ test("T-U14 — a lista sai em printed_at DESC id DESC, respeita limit e before 
     assert.equal(all.body.meta.limit, 20);
     const stamps = all.body.data.map((row: Json) => row.printedAt);
     assert.deepEqual(stamps, [...stamps].sort().reverse(), "printed_at decrescente");
-    for (const row of all.body.data) assert.deepEqual(Object.keys(row).sort(), [...PRINT_DTO_KEYS].sort());
+    for (const row of all.body.data) assert.deepEqual(Object.keys(row).sort(), [...PRINT_DTO_KEYS, "term"].sort());
     const serialized = JSON.stringify(all.body);
     assert.ok(!serialized.includes("Condutor Sintético"), "o nome da pessoa não entra na lista");
     assert.ok(!serialized.includes("Usuário Sintético"), "o nome de quem imprimiu não entra na lista");
@@ -1110,6 +1117,7 @@ test("T-U16 — nenhuma resposta nova carrega tenant, token, path, bucket, stora
         "printedBy",
         "processId",
         "tenantId",
+        "term",
         "versionedDocumentId",
         "withPersonalData",
       ]);

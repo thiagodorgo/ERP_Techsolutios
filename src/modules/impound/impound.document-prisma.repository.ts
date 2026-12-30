@@ -13,7 +13,7 @@ import { PrismaPresentationRepository } from "./impound.presentation-prisma.repo
 import { toPresentationActs } from "./impound.presentation.dto.js";
 import { entryCorrectedNotice } from "./impound-billing-entry.js";
 import { snapshotExitInspection, type ImpoundDocumentRepository } from "./impound.document.repository.js";
-import { buildAuctionCommitmentSnapshot, buildAuctionReleaseSnapshot, readAuctionReleaseAuthorization } from "./impound.document-auction-term.js";
+import { buildAuctionCommitmentSnapshot, buildAuctionReleaseSnapshot, jsonStr, readAuctionReleaseAuthorization } from "./impound.document-auction-term.js";
 import { AUCTION_RELEASE_TERM_TITLE, ImpoundDocumentError, assertSafeDocumentPayload } from "./impound.document.types.js";
 import type {
   AuctionCommitmentIssuance,

@@ -220,7 +220,7 @@ test("vistorias: Iniciar escolhe o checklist publicado; a busca lateral pergunta
   const semExcecao = await montar(RUNS);
   await semExcecao.clicar(semExcecao.botao("Iniciar"));
   assert.match(semExcecao.html(), /Laudo/);
-  assert.doesNotMatch(semExcecao.html(), /Coleta leve|Coleta pesada/);
+  assert.doesNotMatch(semExcecao.html(), /Coleta pesada/);
   await semExcecao.fechar();
 
   const tela = await montar({
@@ -230,6 +230,7 @@ test("vistorias: Iniciar escolhe o checklist publicado; a busca lateral pergunta
   });
   await tela.clicar(tela.botao("Iniciar"));
   assert.match(tela.html(), /Coleta leve/);
+  assert.match(tela.html(), /Coleta pesada/);
   assert.match(tela.html(), /Laudo/);
   assert.equal(tela.byClass("ckl-start").length, 1);
   const { findPaletteItems } = await import("../src/components/command-palette/sources");

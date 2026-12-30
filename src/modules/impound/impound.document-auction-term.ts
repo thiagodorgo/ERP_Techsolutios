@@ -95,7 +95,7 @@ export function buildAuctionCommitmentSnapshot(day: AuctionCommitmentDayData, si
 }
 
 /** String não vazia de um valor JSON desconhecido; o resto vira ausência legítima (null). */
-function jsonStr(value: unknown): string | null {
+export function jsonStr(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const text = value.trim();
   return text === "" ? null : text;
