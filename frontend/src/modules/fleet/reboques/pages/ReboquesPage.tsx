@@ -309,22 +309,6 @@ export function ReboquesPage() {
     }
   }, [expandedId, loadDetail]);
 
-  const paletteSource = useCallback((search: string) => {
-    const term = search.toLocaleLowerCase("pt-BR");
-    return summarizedItems.filter((item) => item.plate && [item.plate, getProviderVehicleKindLabel(item.kind), supplierById.get(item.supplierId ?? ""), item.trailerPlate, item.brand, item.model]
-      .filter(Boolean).join(" ").toLocaleLowerCase("pt-BR").includes(term))
-      .map((item) => ({
-        id: item.id,
-        label: [item.plate, supplierById.get(item.supplierId ?? "")].filter(Boolean).join(" · "),
-        open: () => {
-          setFoundId(item.id);
-          dense.setSearch("");
-          void toggleDetail(item, true);
-        },
-      }));
-  }, [dense.setSearch, summarizedItems, supplierById, toggleDetail]);
-  usePaletteSource(canRead && can("screen:registry.providerVehicles") && activeContext && !listLoading && !listError ? paletteSource : null);
-
   async function openEdit(item: ReboqueItem) {
     setEditError(false);
     const ticket = editRequest.begin();
@@ -346,25 +330,27 @@ export function ReboquesPage() {
   }
 
   const selectSearchResult = useRef<(item: ReboqueItem) => void>(() => undefined);
+  const canSearch = canRead && can("screen:registry.providerVehicles") && Boolean(activeContext) && !listLoading && !listError;
   selectSearchResult.current = (item) => {
-    if (!canRead || listError || !summarizedItems.some((row) => row.id === item.id)) return;
-    dense.setSearch(item.plate);
-    if (expandedId !== item.id) void toggleDetail(item);
+    if (!canSearch || !summarizedItems.some((row) => row.id === item.id)) return;
+    setFoundId(item.id);
+    dense.setSearch("");
+    void toggleDetail(item, true);
   };
   const paletteSource = useCallback((query: string) => {
     const term = query.toLocaleLowerCase("pt-BR");
     return summarizedItems
-      .map((item) => ({ item, label: searchLabel(item) }))
-      .filter(({ label }) => label.toLocaleLowerCase("pt-BR").includes(term))
-      .map(({ item, label }) => ({
+      .filter((item) => item.plate && [searchLabel(item), item.trailerPlate, item.brand, item.model]
+        .filter(Boolean).join(" ").toLocaleLowerCase("pt-BR").includes(term))
+      .map((item) => ({
         id: item.id,
-        label,
+        label: searchLabel(item),
         open: () => {
           if (tenantRef.current === tenantId) selectSearchResult.current(item);
         },
       }));
   }, [searchLabel, summarizedItems, tenantId]);
-  usePaletteSource(canRead && !listLoading && !listError ? paletteSource : null);
+  usePaletteSource(canSearch ? paletteSource : null);
 
   if (!canRead) {
     return (
