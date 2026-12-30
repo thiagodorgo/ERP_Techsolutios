@@ -46,7 +46,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, options?: RequestInit) => {
   urls.push(url);
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   if (url.includes("yard-checklist-comparison")) return json(comparisonStatus === 200 ? { data: comparisonBody } : { error: { message: "interno" } }, comparisonStatus);
-  if (url.endsWith("/impound-processes/proc-1/checklist-runs")) return json({ data: { items: [] } });
+  if (url.endsWith("/impound-processes/proc-1/checklist-runs")) return json({ items: [] });
   if (url.endsWith("/impound-processes/proc-1/yard-exit-checklist") && options?.method === "POST") {
     return json({ data: { id: "exit-web", phase: "exit", status: "in_progress", relatedEntityType: "impound_process", relatedEntityId: "proc-1" } }, 201);
   }
