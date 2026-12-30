@@ -27,15 +27,15 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1594** |
-| IDs distintos | 1578 |
-| **ABERTAS** | **1232** |
+| Cabecalhos `## P-` | **1597** |
+| IDs distintos | 1581 |
+| **ABERTAS** | **1235** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1171** |
+| — das quais **ativas nesta rodada** | **1174** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
 | FECHADAS | 358 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1594 cabecalhos para 1578 IDs**, porque
+> O placar conta **cabecalhos**, nao pendencias distintas: **1597 cabecalhos para 1581 IDs**, porque
 > **11 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 478
+## ABERTAS · balde A — material — 481
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -552,6 +552,9 @@
 | `P-CRED-LINK-SES-LIGACAO` | 19245 | ALTA | sim | P-CRED-LINK-SES-LIGACAO (2026-12-26) — o envio do link de criar senha da autoridade está |
 | `P-CRED-TELAS-CONTRATO-NOVO` | 19251 | ALTA | sim | P-CRED-TELAS-CONTRATO-NOVO (2026-12-26) — a tela atual de credenciais usa o contrato ant |
 | `P-CRED-4` | 19257 | MÉDIA | sim | P-CRED-4 (2026-12-26) — corrigir o e-mail do agente no reenvio do link — MEDIA |
+| `P-CONFIG-USUARIO-CODIGOS-NOVOS` | 19263 | MÉDIA | sim | P-CONFIG-USUARIO-CODIGOS-NOVOS (2026-12-30) — gerar novos códigos de recuperação do segu |
+| `P-CONFIG-USUARIO-PATIO-FINANCEIRO` | 19270 | MÉDIA | sim | P-CONFIG-USUARIO-PATIO-FINANCEIRO (2026-12-30) — pátio padrão em relatórios e listas fin |
+| `P-CONFIG-USUARIO-ALERTA-PERFIS` | 19277 | MÉDIA | sim | P-CONFIG-USUARIO-ALERTA-PERFIS (2026-12-30) — alerta de combinação de perfis na mesma pe |
 
 ## ABERTAS · balde B — processo/registro — 693
 

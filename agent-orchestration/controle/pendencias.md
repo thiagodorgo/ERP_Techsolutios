@@ -19259,3 +19259,24 @@ Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível me
 - **status:** ABERTA · **gravidade:** MEDIA · **dono:** pergunta ao dono · **bloqueia:** não.
 - **fato:** o reenvio vai sempre para o e-mail gravado; e-mail digitado errado e credencial antiga sem e-mail não têm correção.
 - **critério de encerramento:** resposta do dono, aplicada com teste ou registrada como mantida.
+
+## P-CONFIG-USUARIO-CODIGOS-NOVOS (2026-12-30) — gerar novos códigos de recuperação do segundo fator — MEDIA
+
+- **status:** ABERTA · **gravidade:** MEDIA · **dono:** pergunta ao dono · **bloqueia:** não.
+- **pergunta:** o que pedir à pessoa antes de trocar os códigos: a senha atual, o código do aplicativo ou os dois?
+- **fato:** a janela "Códigos de recuperação" mostra quantos ainda valem e diz que ainda não é possível gerar novos por ali. O servidor não tem a rota e a tela não oferece o botão.
+- **critério de encerramento:** resposta do dono, rota que invalida os antigos com a prova escolhida e o passo de códigos já existente ligado, com teste.
+
+## P-CONFIG-USUARIO-PATIO-FINANCEIRO (2026-12-30) — pátio padrão em relatórios e listas financeiras — MEDIA
+
+- **status:** ABERTA · **gravidade:** MEDIA · **dono:** pergunta ao dono · **bloqueia:** não.
+- **pergunta:** o pátio padrão da pessoa deve abrir já filtrado também em relatórios e listas com valores?
+- **fato:** ele vale em Processos, Outros destinos, Ordens judiciais, Liberações e Conferência das vistorias, sempre com o filtro à vista. Relatórios, financeiro e Estoque em custódia abrem com todos os pátios que a pessoa vê. Pedidos da autoridade também: o pedido nasce sem pátio e sumiria da lista.
+- **critério de encerramento:** resposta do dono, aplicada com teste ou registrada como mantida.
+
+## P-CONFIG-USUARIO-ALERTA-PERFIS (2026-12-30) — alerta de combinação de perfis na mesma pessoa — MEDIA
+
+- **status:** ABERTA · **gravidade:** MEDIA · **dono:** pergunta ao dono · **bloqueia:** não.
+- **pergunta:** quais combinações de perfis na mesma pessoa devem gerar alerta? Recomendação: só quando a mesma pessoa pode lançar e aprovar o pagamento.
+- **fato:** Usuários mostra a contagem "Com mais de um perfil", clicável, sem cor nem texto de alerta.
+- **critério de encerramento:** lista de combinações respondida pelo dono e aplicada com teste, ou registro de que fica só a contagem.

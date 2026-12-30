@@ -197,6 +197,11 @@ test("B-LEG-M11-06 (V2/V4/V7): opção B — KPIs de acesso, painéis clicáveis
   const panels = renderToString(<UsersAnalyticsB {...props} />);
   for (const title of ["Perfis de acesso", "Último acesso", "Cadastros por mês", "Higiene do acesso"]) assert.match(panels, new RegExp(title));
   assert.doesNotMatch(panels, /Convites pendentes|Movimento|Entradas por dia/);
+  // Combinação de perfis: só a contagem. O alerta espera a decisão do dono (P-CONFIG-USUARIO-ALERTA-PERFIS).
+  const combination = panels.match(/<button[^>]*aria-label="Com mais de um perfil: 1 — filtrar a lista"[^>]*>/)?.[0] ?? "";
+  assert.ok(combination, "a contagem existe e filtra a lista");
+  assert.doesNotMatch(combination, /users-hygiene--/);
+  assert.doesNotMatch(panels, /confira se é intencional/);
   assert.ok(buttonCount(panels, /aria-pressed="false"/g) >= 15);
   // Sem a permissão das sessões, o número não vira zero: sai travado com o motivo.
   const locked = renderToString(<UsersKpisB {...panelProps(UNKNOWN)} />);
