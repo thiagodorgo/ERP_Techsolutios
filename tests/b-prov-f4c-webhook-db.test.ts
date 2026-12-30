@@ -328,11 +328,18 @@ test("T-F4C-08-db evento Stripe sem cobrança é persistido uma vez após valida
     assert.deepEqual(await snapshot(tenantId), initial);
   });
 
-  await t.test("T-F4C-09/17 rotação guarda só a impressão da chave e exclui o valor da trilha", async () => {
+  await t.test("T-F4C-09/17 e J1-SEG-01 · rotação guarda só a impressão e ativa após confirmar cópia", async () => {
     const actor = { tenantId, userId: actorId, roles: ["tenant_admin"], permissions: ["provider_connections:manage"] };
     const manager = new ProviderStore(db, actor);
     const first = await manager.rotateWebhookKey(connectionId);
+    assert.equal(await store.findRoute(first.webhookKey), null);
+    await manager.confirmWebhookKey(connectionId, first.confirmationId);
+    assert.deepEqual(await store.findRoute(first.webhookKey), route);
     const second = await manager.rotateWebhookKey(connectionId);
+    assert.equal(await store.findRoute(second.webhookKey), null);
+    assert.deepEqual(await store.findRoute(first.webhookKey), route);
+    assert.deepEqual(await manager.confirmWebhookKey(connectionId, second.confirmationId), { confirmed: true });
+    assert.deepEqual(await manager.confirmWebhookKey(connectionId, second.confirmationId), { confirmed: true });
     const stored = await withTenantRls(db, tenantId, (tx) => tx.providerWebhookRoute.findMany({
       where: { tenant_id: tenantId, connection_id: connectionId },
       select: { webhook_key_hash: true, revoked_at: true },

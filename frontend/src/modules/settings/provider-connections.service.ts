@@ -50,8 +50,16 @@ export function saveProviderCredential(
 }
 
 export function generateProviderWebhookKey(context: ProviderApiContext, id: string) {
-  return apiRequest<{ webhookKey: string }>(`${connections}/${encodeURIComponent(id)}/webhook-key`, {
+  return apiRequest<ProviderWebhookKeyProposal>(`${connections}/${encodeURIComponent(id)}/webhook-key`, {
     ...context, method: "POST",
+  });
+}
+
+export type ProviderWebhookKeyProposal = { readonly webhookKey: string; readonly confirmationId: string };
+
+export function confirmProviderWebhookKey(context: ProviderApiContext, id: string, confirmationId: string) {
+  return apiRequest<{ confirmed: true }>(`${connections}/${encodeURIComponent(id)}/webhook-key`, {
+    ...context, method: "POST", body: { confirmationId },
   });
 }
 

@@ -158,7 +158,10 @@ test("delegado consulta o catálogo e atribui somente no pátio autorizado", asy
 
 test("P-PROV-HIGIENE-DE-SEGREDO-NA-TELA exibe a chave de avisos somente na janela que a gerou", async () => {
   const key = "chave-sintetica-nao-persistida";
-  const screen = await open(MANAGE, call => call.path.endsWith("/webhook-key") ? json(201, { webhookKey: key }) : server(call));
+  const confirmationId = uuid(74);
+  const screen = await open(MANAGE, call => call.path.endsWith("/webhook-key")
+    ? call.body?.confirmationId ? json(200, { confirmed: true }) : json(201, { webhookKey: key, confirmationId })
+    : server(call));
   await press(row(screen.container, `c|${uuid(1)}`));
   await press(button(screen.container, "Gerar chave de avisos"));
   assert.equal(writes().length, 0);
@@ -167,10 +170,87 @@ test("P-PROV-HIGIENE-DE-SEGREDO-NA-TELA exibe a chave de avisos somente na janel
   assert.equal(writes()[0]?.path, `/provider-connections/${uuid(1)}/webhook-key`);
   assert.equal(propsOf(byLabel(dom.doc.body, "Chave de avisos", "input")).value, key);
   assert.equal(propsOf(byLabel(dom.doc.body, "Chave de avisos", "input")).readOnly, true);
-  await press(button(dialog(dom.doc.body)!, "Concluir"));
+  await press(button(dialog(dom.doc.body)!, "Confirmar cópia"));
+  assert.deepEqual(writes()[1]?.body, { confirmationId });
   assert.equal(all(dom.doc.body, "input").some(input => propsOf(input).value === key), false);
   await press(button(screen.container, "Gerar chave de avisos"));
   assert.equal(all(dialog(dom.doc.body)!, "input").some(input => propsOf(input).value === key), false);
-  assert.equal(writes().length, 1);
+  assert.equal(writes().length, 2);
   await screen.unmount();
+});
+
+test("J1-SEG-01 · troca em curso bloqueia Cancelar e Fechar e explica o motivo", async () => {
+  let returnKey!: (response: Response) => void;
+  const response = new Promise<Response>((resolve) => { returnKey = resolve; });
+  const screen = await open(MANAGE, call => call.path.endsWith("/webhook-key") ? response : server(call));
+  try {
+    await press(row(screen.container, `c|${uuid(1)}`));
+    await press(button(screen.container, "Gerar chave de avisos"));
+    await submit(all(dialog(dom.doc.body)!, "form")[0]);
+    const waiting = dialog(dom.doc.body)!;
+    assert.equal(propsOf(button(waiting, "Cancelar")).disabled, true);
+    const close = all(waiting, "button").find(element => propsOf(element)["aria-label"] === "Fechar");
+    assert.equal(close === undefined || propsOf(close).disabled === true, true);
+    assert.match(plain(waiting), /aguarde/i);
+  } finally {
+    returnKey(json(201, { webhookKey: "chave-sintetica" }));
+    await screen.unmount();
+  }
+});
+
+test("J1-SEG-01 · renovar a sessão conserva a troca aberta e a confirmação usa a sessão nova", async () => {
+  const { act } = React;
+  const { getStoredAuthSession, setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+  const confirmationId = uuid(73);
+  const screen = await open(MANAGE, call => call.path.endsWith("/webhook-key")
+    ? json(201, { webhookKey: "chave-sintetica", confirmationId })
+    : server(call));
+  try {
+    await press(row(screen.container, `c|${uuid(1)}`));
+    await press(button(screen.container, "Gerar chave de avisos"));
+    await submit(all(dialog(dom.doc.body)!, "form")[0]);
+    const session = getStoredAuthSession();
+    assert.ok(session);
+    await act(async () => setStoredAuthSession({ ...session, accessToken: "sessao-renovada" }));
+    const openDialog = dialog(dom.doc.body);
+    assert.ok(openDialog, "a renovação não desmonta a janela");
+    assert.equal(propsOf(byLabel(openDialog, "Chave de avisos", "input")).value, "chave-sintetica");
+    await press(button(openDialog, "Confirmar cópia"));
+    assert.deepEqual(writes().at(-1)?.body, { confirmationId });
+    assert.equal(dialog(dom.doc.body), undefined);
+  } finally {
+    await screen.unmount();
+  }
+});
+
+test("J1-SEG-01 · falha de rede permite repetir geração e confirmação", async () => {
+  const confirmationId = uuid(73);
+  let generating = 0;
+  let confirming = 0;
+  const screen = await open(MANAGE, call => {
+    if (!call.path.endsWith("/webhook-key")) return server(call);
+    if (call.body?.confirmationId) {
+      if (++confirming === 1) return Promise.reject(new TypeError("Sem rede"));
+      return json(200, { confirmed: true });
+    }
+    if (++generating === 1) return Promise.reject(new TypeError("Sem rede"));
+    return json(201, { confirmationId, webhookKey: "chave-sintetica" });
+  });
+  try {
+    await press(row(screen.container, `c|${uuid(1)}`));
+    await press(button(screen.container, "Gerar chave de avisos"));
+    await submit(all(dialog(dom.doc.body)!, "form")[0]);
+    assert.match(plain(dialog(dom.doc.body)!), /Não foi possível concluir/);
+    await submit(all(dialog(dom.doc.body)!, "form")[0]);
+    await press(button(dialog(dom.doc.body)!, "Confirmar cópia"));
+    assert.match(plain(dialog(dom.doc.body)!), /Não foi possível concluir/);
+    assert.equal(propsOf(byLabel(dom.doc.body, "Chave de avisos", "input")).value, "chave-sintetica");
+    await press(button(dialog(dom.doc.body)!, "Confirmar cópia"));
+    assert.equal(dialog(dom.doc.body), undefined);
+    assert.equal(generating, 2);
+    assert.equal(confirming, 2);
+    assert.deepEqual(writes().slice(-2).map((call) => call.body), [{ confirmationId }, { confirmationId }]);
+  } finally {
+    await screen.unmount();
+  }
 });

@@ -10171,6 +10171,7 @@ model ProviderWebhookRoute {
   created_by String @db.Uuid
   created_at DateTime @default(now()) @db.Timestamptz(6)
   revoked_at DateTime? @db.Timestamptz(6)
+  confirmation_id String? @unique(map: "provider_webhook_routes_confirmation_id_key") @db.Uuid
   connection ProviderConnection @relation(fields: [tenant_id, connection_id, connection_kind], references: [tenant_id, id, kind], onDelete: Restrict, onUpdate: NoAction, map: "provider_webhook_routes_connection_fkey")
 
   @@map("provider_webhook_routes")

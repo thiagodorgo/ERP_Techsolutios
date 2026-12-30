@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { hashProviderWebhookKey } from "./provider-webhook-prisma.repository.js";
 import { isTenantAssignableRole } from "../core-saas/permissions/catalog.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
@@ -28,6 +28,8 @@ type Actor = { tenantId: string; userId: string; roles: readonly string[]; permi
 type ProviderPermission = "provider_connections:read" | "provider_connections:manage";
 type Tx = Prisma.TransactionClient;
 type Live = { id: string; kind: string; last4: string | null; createdAt: Date };
+const webhookConfirmationMs = 10 * 60_000;
+const confirmationUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 async function recognizedGroup(tx: Tx, actor: Actor): Promise<string | null> {
   const day = new Date(todayBusinessDate(new Date()));
@@ -128,17 +130,27 @@ export class ProviderStore {
     });
   }
 
+  private async assertWebhookConnection(tx: Tx, connectionId: string) {
+    const { tenantId } = this.actor;
+    const connection = await lockProviderConnection(tx, tenantId, connectionId);
+    if (connection.kind !== "payment") rejectWrite("webhook_not_supported_for_kind", 422);
+    if (connection.status === "retired") rejectWrite("connection_retired", 422);
+    if (connection.provider !== "stripe") rejectWrite("adapter_unavailable", 422);
+  }
+
   rotateWebhookKey(connectionId: string) {
     return this.run("provider_connections:manage", async (tx) => {
       const { tenantId, userId } = this.actor;
-      const connection = await lockProviderConnection(tx, tenantId, connectionId);
-      if (connection.kind !== "payment") rejectWrite("webhook_not_supported_for_kind", 422);
-      if (connection.status === "retired") rejectWrite("connection_retired", 422);
-      if (connection.provider !== "stripe") rejectWrite("adapter_unavailable", 422);
+      await this.assertWebhookConnection(tx, connectionId);
       const webhookKey = randomBytes(32).toString("hex");
+      const confirmationId = randomUUID();
+      const now = new Date();
       await tx.providerWebhookRoute.updateMany({
-        where: { tenant_id: tenantId, connection_id: connectionId, revoked_at: null },
-        data: { revoked_at: new Date() },
+        where: {
+          tenant_id: tenantId, connection_id: connectionId, created_by: userId,
+          revoked_at: { not: null }, confirmation_id: { not: null },
+        },
+        data: { confirmation_id: null },
       });
       await tx.providerWebhookRoute.create({
         data: {
@@ -146,10 +158,46 @@ export class ProviderStore {
           connection_id: connectionId,
           webhook_key_hash: hashProviderWebhookKey(webhookKey),
           created_by: userId,
+          created_at: now,
+          revoked_at: now,
+          confirmation_id: confirmationId,
         },
       });
+      return { webhookKey, confirmationId };
+    });
+  }
+
+  confirmWebhookKey(connectionId: string, confirmationId: unknown) {
+    return this.run("provider_connections:manage", async (tx) => {
+      await this.assertWebhookConnection(tx, connectionId);
+      if (typeof confirmationId !== "string" || !confirmationUuid.test(confirmationId)) {
+        rejectWrite("invalid_webhook_key_confirmation");
+      }
+      const { tenantId, userId } = this.actor;
+      const scope = { tenant_id: tenantId, connection_id: connectionId };
+      const proposed = await tx.providerWebhookRoute.findFirst({
+        where: { ...scope, created_by: userId, confirmation_id: confirmationId },
+        select: { webhook_key_hash: true, created_at: true, revoked_at: true },
+      });
+      if (proposed?.revoked_at === null) return { confirmed: true as const };
+      const now = new Date();
+      if (!proposed || proposed.created_at.getTime() + webhookConfirmationMs <= now.getTime()) {
+        rejectWrite("webhook_key_confirmation_expired", 409);
+      }
+      await tx.providerWebhookRoute.updateMany({
+        where: { ...scope, revoked_at: null },
+        data: { revoked_at: now, confirmation_id: null },
+      });
+      await tx.providerWebhookRoute.updateMany({
+        where: { ...scope, confirmation_id: { not: null } },
+        data: { confirmation_id: null },
+      });
+      await tx.providerWebhookRoute.update({
+        where: { webhook_key_hash: proposed.webhook_key_hash },
+        data: { revoked_at: null, confirmation_id: confirmationId },
+      });
       await auditProviderConnection(tx, this.actor, connectionId, "provider_connection.webhook_key_created");
-      return { webhookKey };
+      return { confirmed: true as const };
     });
   }
 

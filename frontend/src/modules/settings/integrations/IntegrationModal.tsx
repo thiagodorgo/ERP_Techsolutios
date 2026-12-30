@@ -2,6 +2,7 @@ import type { FormEvent } from "react";
 import { useEffect, useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, PasswordInput, Select } from "../../../components/ui";
+import type { ProviderApiContext, ProviderWebhookKeyProposal } from "../provider-connections.service";
 import type { ProviderConnection, ProviderCredentialKind, ProviderKind } from "../provider-connections.types";
 import { actionError, CREDENTIAL_LABELS, ENVIRONMENT_LABELS, KIND_LABELS, PROVIDERS } from "./integrations.presentation";
 
@@ -28,22 +29,30 @@ export type ModalSpec = {
   readonly connection?: ProviderConnection;
   readonly environment?: keyof typeof ENVIRONMENT_LABELS;
 } & (
-  | { readonly submit: (values: ModalValues) => Promise<void>; readonly generateWebhookKey?: never }
-  | { readonly generateWebhookKey: () => Promise<string>; readonly submit?: never }
+  | { readonly submit: (values: ModalValues) => Promise<void>; readonly webhookScope?: never }
+  | {
+      readonly webhookScope: string;
+      readonly generateWebhookKey: (context: ProviderApiContext) => Promise<ProviderWebhookKeyProposal>;
+      readonly confirmWebhookKey: (context: ProviderApiContext, confirmationId: string) => Promise<unknown>;
+    }
 );
 
 export type YardOption = { readonly id: string; readonly name: string };
 
-export function IntegrationModal({ spec, yards, yardsProblem, onClose }: {
+export function IntegrationModal({ spec, context, yards, yardsProblem, onClose }: {
   readonly spec: ModalSpec;
+  readonly context: ProviderApiContext;
   readonly yards: readonly YardOption[];
   readonly yardsProblem: string | null;
   readonly onClose: () => void;
 }) {
   const [values, setValues] = useState<ModalValues>({ kind: "payment", provider: "", label: "", credentialKind: "api_token", value: "", reason: "", yardIds: [] });
-  const [webhookKey, setWebhookKey] = useState<string | null>(null);
+  const [proposal, setProposal] = useState<ProviderWebhookKeyProposal | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const keyAction = "generateWebhookKey" in spec ? spec : null;
+  const canClose = !keyAction || !busy;
+  const closeReason = "Aguarde o fim da troca para fechar a janela.";
   useEffect(() => setError(null), [spec]);
   const patch = (next: Partial<ModalValues>) => setValues((current) => ({ ...current, ...next }));
   const has = (field: ModalSpec["fields"][number]) => spec.fields.includes(field);
@@ -62,6 +71,7 @@ export function IntegrationModal({ spec, yards, yardsProblem, onClose }: {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     const problem = invalid();
     if (problem) {
       setError(problem);
@@ -70,8 +80,8 @@ export function IntegrationModal({ spec, yards, yardsProblem, onClose }: {
     setBusy(true);
     setError(null);
     try {
-      if (spec.generateWebhookKey) {
-        setWebhookKey(await spec.generateWebhookKey());
+      if ("generateWebhookKey" in spec) {
+        setProposal(await spec.generateWebhookKey(context));
         setBusy(false);
         return;
       }
@@ -83,13 +93,33 @@ export function IntegrationModal({ spec, yards, yardsProblem, onClose }: {
     }
   }
 
-  if (webhookKey !== null) {
+  async function confirmCopy() {
+    if (!keyAction || !proposal || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await keyAction.confirmWebhookKey(context, proposal.confirmationId);
+      onClose();
+    } catch (failure) {
+      setError(actionError(failure));
+      setBusy(false);
+    }
+  }
+
+  const cancel = <Button type="button" variant="ghost" disabled={!canClose} onClick={onClose}>Cancelar</Button>;
+  const waiting = !canClose ? <p className="pat-form-intro" role="status">{closeReason}</p> : null;
+  const errorNotice = error ? <div role="alert"><Alert tone="danger" title="Não foi possível concluir">{error}</Alert></div> : null;
+
+  if (proposal) {
     return (
-      <Modal title="Chave de avisos gerada" open onClose={onClose} size="lg">
-        <p className="pat-form-intro">Guarde a chave antes de fechar. Ela aparece somente agora.</p>
-        <Input label="Chave de avisos" value={webhookKey} readOnly onFocus={event => event.currentTarget.select()} />
+      <Modal title="Chave de avisos gerada" open onClose={canClose ? onClose : undefined} size="lg">
+        <p className="pat-form-intro">Copie a chave. A anterior continua válida até você confirmar a cópia.</p>
+        <Input label="Chave de avisos" value={proposal.webhookKey} readOnly onFocus={event => event.currentTarget.select()} />
+        {waiting}
+        {errorNotice}
         <div className="pat-form-acoes">
-          <Button type="button" onClick={onClose}>Concluir</Button>
+          {cancel}
+          <Button type="button" disabled={busy} onClick={() => void confirmCopy()}>{busy ? "Confirmando..." : "Confirmar cópia"}</Button>
         </div>
       </Modal>
     );
@@ -98,7 +128,7 @@ export function IntegrationModal({ spec, yards, yardsProblem, onClose }: {
   const credentialKinds: readonly ProviderCredentialKind[] = spec.connection?.kind === "payment" ? ["api_token", "webhook_secret"] : ["api_token"];
 
   return (
-    <Modal title={spec.title} open onClose={onClose} size="lg">
+    <Modal title={spec.title} open onClose={canClose ? onClose : undefined} size="lg">
       <form onSubmit={(event) => void submit(event)} noValidate autoComplete="off">
         {spec.note ? <p className="pat-form-intro">{spec.note}</p> : null}
         {has("connection") ? (
@@ -141,9 +171,10 @@ export function IntegrationModal({ spec, yards, yardsProblem, onClose }: {
           )
         ) : null}
         {has("reason") ? <Input label="Motivo" maxLength={500} value={values.reason} onChange={(event) => patch({ reason: event.target.value })} /> : null}
-        {error ? <div role="alert"><Alert tone="danger" title="Não foi possível concluir">{error}</Alert></div> : null}
+        {waiting}
+        {errorNotice}
         <div className="pat-form-acoes">
-          <Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button>
+          {cancel}
           <Button type="submit" disabled={busy}>{busy ? "Enviando..." : spec.confirm}</Button>
         </div>
       </form>

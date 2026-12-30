@@ -59,7 +59,13 @@ export function createProviderRouter() {
     await execute(req, res, 200, store => store.rotate(readRouteParam(req.params.connectionId), req.body ?? {}));
   }));
   router.post("/provider-connections/:connectionId/webhook-key", handleAsyncRoute(async (req, res) => {
-    await execute(req, res, 201, store => store.rotateWebhookKey(readRouteParam(req.params.connectionId)));
+    const connectionId = readRouteParam(req.params.connectionId);
+    const body = req.body ?? {};
+    if (Object.hasOwn(body, "confirmationId")) {
+      await execute(req, res, 200, store => store.confirmWebhookKey(connectionId, body.confirmationId));
+      return;
+    }
+    await execute(req, res, 201, store => store.rotateWebhookKey(connectionId));
   }));
   router.post("/provider-connections/:connectionId/activate", handleAsyncRoute(async (req, res) => {
     await execute(req, res, 200, store => store.activate(readRouteParam(req.params.connectionId)));

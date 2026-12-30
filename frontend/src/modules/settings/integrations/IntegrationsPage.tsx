@@ -16,6 +16,7 @@ import {
   assignProviderToYards,
   cancelProviderChange,
   confirmProviderChange,
+  confirmProviderWebhookKey,
   createProviderConnection,
   endProviderAssignments,
   generateProviderWebhookKey,
@@ -96,8 +97,11 @@ export function IntegrationsPage() {
   const round = useRef(0);
   const lastRead = useRef<string | null>(null);
   const key = `${context.tenantId}|${environment}|${context.token}`;
+  const webhookScope = `${context.tenantId}|${environment}|${session?.user.id ?? ""}`;
   const manageYardIds = load.status === "ready" && load.key === key ? load.data.manageYardIds : undefined;
   const canManage = manageYardIds === null;
+  const allowWebhookModal = canRead && load.status !== "forbidden" &&
+    (load.status !== "ready" || load.key !== key || canManage);
   const canAssign = canManage || (manageYardIds?.length ?? 0) > 0;
   const canManageYard = (yardId: string) => canManage || manageYardIds?.includes(yardId) === true;
 
@@ -129,11 +133,15 @@ export function IntegrationsPage() {
   useEffect(() => {
     setFilter(null);
     setExpanded(null);
-    setModal(null);
+    setModal((current) => current?.webhookScope === webhookScope ? current : null);
     setNotice(null);
     setRowError(null);
     if (canRead && !isMockMode()) void reload();
-  }, [reload, canRead]);
+  }, [reload, canRead, webhookScope]);
+
+  useEffect(() => {
+    if (!allowWebhookModal) setModal((current) => current?.webhookScope ? null : current);
+  }, [allowWebhookModal]);
 
   useEffect(() => {
     if (!canAssign || !canReadYards || isMockMode()) {
@@ -169,6 +177,11 @@ export function IntegrationsPage() {
     <div className="page-stack work-orders-page" data-tela="integracoes">
       {header}
       {body}
+      {modal && canRead && load.status !== "forbidden" &&
+      (modal.webhookScope === undefined || (allowWebhookModal && modal.webhookScope === webhookScope)) ? (
+        <IntegrationModal key={modal.record} spec={modal} context={context} yards={yards.filter(yard => canManageYard(yard.id))}
+          yardsProblem={yardsProblem} onClose={() => setModal(null)} />
+      ) : null}
     </div>
   );
 
@@ -260,9 +273,11 @@ export function IntegrationsPage() {
       record: `webhook-key:${item.id}`,
       title: "Gerar chave de avisos",
       confirm: "Gerar chave",
-      note: `A nova chave de ${item.label} substitui a anterior. Guarde-a antes de fechar a janela.`,
+      note: `A chave de ${item.label} só será substituída depois que você confirmar a cópia da nova.`,
       fields: [],
-      generateWebhookKey: async () => (await generateProviderWebhookKey(context, item.id)).webhookKey,
+      webhookScope,
+      generateWebhookKey: (latestContext) => generateProviderWebhookKey(latestContext, item.id),
+      confirmWebhookKey: (latestContext, confirmationId) => confirmProviderWebhookKey(latestContext, item.id, confirmationId),
     };
   }
 
@@ -582,7 +597,6 @@ export function IntegrationsPage() {
           {noDefault.includes("invoice") ? "Sem conexão de nota do pátio ou do grupo, a emissão usa o emissor nacional." : null}
         </Alert>
       ) : null}
-      {modal ? <IntegrationModal key={modal.record} spec={modal} yards={yards.filter(yard => canManageYard(yard.id))} yardsProblem={yardsProblem} onClose={() => setModal(null)} /> : null}
     </>,
   );
 }
