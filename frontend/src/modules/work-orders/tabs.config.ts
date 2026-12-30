@@ -30,7 +30,7 @@ export interface WorkOrderTabDef {
   readonly label: string;
   /** C2: só `true` aparece no menu. O bloco dono vira para `true` ao entregar a aba. */
   readonly visible: boolean;
-  /** Permissão exigida (opcional). Aba visível sem permissão → estado "acesso não permitido" (§7). */
+  /** Permissão exigida para a entrada no menu e para abrir o conteúdo da aba. */
   readonly requiredPermission?: string;
   /** Bloco Ω3F que entrega a aba (rastreabilidade da revelação progressiva). */
   readonly deliveredBy: string;
@@ -68,8 +68,8 @@ export function canAccessTab(tab: WorkOrderTabDef, permissions: readonly string[
 
 /**
  * Resolve a aba ativa a partir do `?aba=`. Slug inexistente OU oculto (flag OFF) → cai em
- * "Informações gerais" (nunca 404 — fid-analista Q6; precedente EstoquePage). Permissão NÃO causa
- * fallback aqui: aba visível-sem-permissão fica ativa e o shell renderiza "acesso não permitido" (§7).
+ * "Informações gerais" (nunca 404 — fid-analista Q6; precedente EstoquePage). O shell confere a
+ * autorização da aba resolvida quando o usuário chega por link direto.
  */
 export function resolveActiveTab(slug: string | null | undefined, appearance: Appearance = "A"): WorkOrderTabSlug {
   const found = visibleTabs(appearance).find((tab) => tab.slug === slug);
