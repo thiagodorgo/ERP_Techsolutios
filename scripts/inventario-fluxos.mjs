@@ -11,7 +11,7 @@
 //               referências pelo compilador TypeScript: página → hooks → services/adapters → apiRequest).
 //   * Backend — as rotas Express montadas a partir de src/app.ts e src/portal-app.ts (método, caminho,
 //               middleware de permissão), o catálogo de permissões por papel
-//               (src/modules/core-saas/permissions/catalog.ts, transpilado e executado — é código sem import),
+//               (src/modules/core-saas/permissions/catalog.ts, carregado com suas dependências TypeScript),
 //               o registro do menu do backend (src/modules/navigation/navigation.registry.ts) e, para cada rota,
 //               os efeitos alcançáveis a partir do handler (auditoria, notificação, despacho, financeiro, outbox,
 //               gravação Prisma), pelo mesmo grafo de chamadas.
@@ -19,9 +19,8 @@
 //
 // Saída: docs/refino/inventario-fluxos.md e docs/refino/inventario-fluxos.json.
 //
-// Uso (Node puro; precisa só do pacote `typescript`):
+// Uso (Node com as dependências de desenvolvimento `typescript` e `tsx`):
 //   node scripts/inventario-fluxos.mjs
-//   TYPESCRIPT_PATH=<caminho de typescript.js> node scripts/inventario-fluxos.mjs   (checkout sem node_modules)
 //   node scripts/inventario-fluxos.mjs --check   (não grava; falha se os arquivos versionados divergirem)
 // =================================================================================================
 
@@ -1451,10 +1450,13 @@ export function declaracoesDaMatriz(notas, papeisConhecidos, naoLidas = []) {
 // Catálogo (transpilado e executado — catalog.ts não tem import)
 // ------------------------------------------------------------------------------------------------
 
-export async function carregarCatalogo(ts, arquivo) {
-  const fonte = fs.readFileSync(arquivo, "utf8");
-  const js = ts.transpileModule(fonte, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-  const mod = await import(`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`);
+async function importarFonte(arquivo) {
+  const { tsImport } = await import("tsx/esm/api");
+  return tsImport(pathToFileURL(arquivo).href, import.meta.url);
+}
+
+export async function carregarCatalogo(arquivo) {
+  const mod = await importarFonte(arquivo);
   return {
     papeis: [...mod.DEFAULT_ROLES],
     papeisPlataforma: [...mod.PLATFORM_ROLES],
@@ -1463,11 +1465,8 @@ export async function carregarCatalogo(ts, arquivo) {
   };
 }
 
-export async function carregarRegistroMenu(ts, arquivo) {
-  const fonte = fs.readFileSync(arquivo, "utf8");
-  const js = ts.transpileModule(fonte, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-  const semImport = js.replace(/^import .*$/gm, "");
-  const mod = await import(`data:text/javascript;base64,${Buffer.from(semImport).toString("base64")}`);
+export async function carregarRegistroMenu(arquivo) {
+  const mod = await importarFonte(arquivo);
   return mod.NAVIGATION_REGISTRY;
 }
 
@@ -1887,7 +1886,7 @@ export async function gerarInventario({ ts, root = REPO_ROOT_PADRAO, files } = {
   naoLidos.push(...ui.naoLidos.map((x) => ({ ...x, camada: "front: papéis" })));
 
   const todas = todasChamadasFront(ctxF);
-  const catalogo = await carregarCatalogo(ts, p("src/modules/core-saas/permissions/catalog.ts"));
+  const catalogo = await carregarCatalogo(p("src/modules/core-saas/permissions/catalog.ts"));
   // Permissões nominais da plataforma (requirePlatformPermission decide pelo PAPEL de plataforma).
   const sfPlat = progBack.getSourceFile(p("src/modules/platform/platform-permissions.ts"));
   const declPlat = sfPlat ? acharDeclaracaoTopo(ctxB, sfPlat, "PLATFORM_PERMISSIONS") : null;
@@ -1919,7 +1918,7 @@ export async function gerarInventario({ ts, root = REPO_ROOT_PADRAO, files } = {
 
   const matrizTexto = fs.readFileSync(p("RBAC_MATRIX.md"), "utf8");
   const matriz = lerMatriz(matrizTexto);
-  const registroMenu = await carregarRegistroMenu(ts, p("src/modules/navigation/navigation.registry.ts"));
+  const registroMenu = await carregarRegistroMenu(p("src/modules/navigation/navigation.registry.ts"));
 
   const ctxUi = ctxF;
   const camadaUi = {
