@@ -9,6 +9,7 @@ import test from "node:test";
 
 import { createPrismaImpoundLedgerInputs } from "../src/modules/impound-payments/impound-payment-ledger-inputs.prisma.js";
 import { calculatePayoutPlan } from "../src/modules/payouts/payout-allocation.engine.js";
+import { RlsPrismaPayoutLedgerReader } from "../src/modules/payouts/payout-ledger.prisma.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { seedPaymentProviderConnection } from "./helpers/referenced-payment-intent-seed.js";
 
@@ -777,6 +778,41 @@ if (!connectionString) {
           assert.equal(await admin.patioChargeOutbox.count({
             where: { tenant_id: tenant.id, ledger: { intent_id: createdId }, kind: "patio_charge_create" },
           }), 1);
+        });
+
+        await subtest.test("T-REPASSE-MARGEM-SEM-DIVISAO-db: relatorio le total e margem do livro da cobranca", async () => {
+          const reportProcessId = await newProcess(tenant, yardId);
+          const result = await post(actor.token, reportProcessId, PIX);
+          assert.equal(result.status, 202, result.text);
+          const reportIntentId = result.body.intent?.id;
+          assert.ok(reportIntentId);
+          const scope = { tenant_id: tenant.id, intent_id: reportIntentId };
+          const reserved = await admin.payoutCharge.findFirstOrThrow({ where: scope });
+          const ledger = await admin.impoundPaymentLedger.findFirstOrThrow({ where: scope });
+          assert.deepEqual([reserved.gross_amount.toFixed(2), reserved.platform_margin_amount.toFixed(2)], ["102.50", "2.50"]);
+          assert.deepEqual([ledger.amount_cents, ledger.platform_margin_cents, ledger.provider_fee_cents], [10100, 0, 100]);
+
+          const settledAt = new Date();
+          await admin.impoundPaymentIntent.update({ where: { id: reportIntentId }, data: {
+            status: "settled", paid_amount: "100.00", applied_amount: "100.00", settled_at: settledAt,
+          } });
+          const reader = new RlsPrismaPayoutLedgerReader(role.client);
+          const reach = { tenantId: tenant.id, yardIds: [yardId] };
+          const detail = await reader.find(reach, reserved.id);
+          assert.deepEqual(detail && [
+            detail.paidAmount, detail.calculation.gross, detail.calculation.platformMargin,
+            detail.calculation.gatewayFee, detail.calculation.organizationNet, detail.parts.map(part => part.amount),
+          ], ["100.00", "101.00", "0.00", "1.00", "0.00", ["80.00"]]);
+          const listing = await reader.list(reach, { page: 1, pageSize: 10, view: "month_fees" }, settledAt);
+          assert.deepEqual(listing.rows.map(row => [row.paidAmount, row.platformMargin, row.gatewayFee]), [
+            ["100.00", "0.00", "1.00"],
+          ]);
+          const summary = await reader.summary(reach, settledAt);
+          assert.deepEqual(summary.monthFees, { amount: "1.00", count: 1 });
+          assert.deepEqual(summary.months.map(month => [month.gross, month.platformMargin, month.charges, month.retained]), [
+            ["101.00", "0.00", "21.00", "80.00"],
+          ]);
+          assert.deepEqual(await admin.payoutCharge.findFirstOrThrow({ where: scope }), reserved);
         });
 
         await subtest.test("T-REISSUE-PAID-DB · recibo confirmado impede a baixa de uma reserva", async () => {

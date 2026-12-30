@@ -24,7 +24,10 @@ function paidCharges(reach: PayoutLedgerReach, now: Date): Prisma.Sql {
   const yards = reach.yardIds === undefined ? Prisma.empty : Prisma.sql`AND c."yard_id"::text = ANY(${[...reach.yardIds]}::text[])`;
   return Prisma.sql`
     SELECT c."id", c."intent_id", c."yard_id", y."name" AS "yard_name", y."timezone", p."vehicle_plate", p."removal_document_number",
-           c."service_due_amount", c."platform_margin_amount", c."gross_amount", c."gateway_fee_amount",
+           c."service_due_amount", c."gateway_fee_amount",
+           COALESCE(ledger."platform_margin_cents"::numeric / 100, c."platform_margin_amount") AS "platform_margin_amount",
+           COALESCE(ledger."amount_cents"::numeric / 100, c."gross_amount") AS "gross_amount",
+           COALESCE(ledger."provider_fee_cents"::numeric / 100, c."gateway_fee_amount") AS "payer_fee_amount",
            c."tax_invoice_amount", c."tax_municipal_amount", c."distributable_base_amount",
            c."tax_invoice_amount" + c."tax_municipal_amount" AS "taxes", c."rule_accounts", c."rule_snapshot",
            i."paid_amount", i."settled_at",
@@ -33,6 +36,13 @@ function paidCharges(reach: PayoutLedgerReach, now: Date): Prisma.Sql {
            date_trunc('month', i."settled_at" AT TIME ZONE y."timezone") = date_trunc('month', ${now}::timestamptz AT TIME ZONE y."timezone") AS "this_month"
     FROM "payout_charges" c
     JOIN "impound_payment_intents" i ON i."tenant_id" = c."tenant_id" AND i."id" = c."intent_id"
+    LEFT JOIN LATERAL (
+      SELECT l."amount_cents", l."platform_margin_cents", l."provider_fee_cents"
+      FROM "impound_payment_ledgers" l
+      WHERE l."tenant_id" = c."tenant_id" AND l."yard_id" = c."yard_id" AND l."intent_id" = c."intent_id"
+        AND l."operation" LIKE 'charge:%'
+      ORDER BY l."operation" LIMIT 1
+    ) ledger ON true
     JOIN "impound_processes" p ON p."tenant_id" = c."tenant_id" AND p."id" = c."process_id"
     JOIN "yards" y ON y."tenant_id" = c."tenant_id" AND y."id" = c."yard_id"
     WHERE c."tenant_id" = ${reach.tenantId}::uuid AND i."status" = 'settled' AND i."settled_at" IS NOT NULL
@@ -58,7 +68,7 @@ const VIEW_SQL: Readonly<Record<PayoutLedgerView, Prisma.Sql>> = {
   to_pay: Prisma.sql`AND part."kind" = 'share' AND part."status" IN ('CALCULATED', 'SENT')`,
   settled: Prisma.sql`AND part."kind" = 'share' AND part."status" = 'SETTLED'`,
   retained: Prisma.sql`AND part."kind" = 'hold'`,
-  month_fees: Prisma.sql`AND paid."this_month" AND paid."gateway_fee_amount" > 0`,
+  month_fees: Prisma.sql`AND paid."this_month" AND paid."payer_fee_amount" > 0`,
   month_taxes: Prisma.sql`AND paid."this_month" AND paid."taxes" > 0`,
 };
 
@@ -102,7 +112,7 @@ export class RlsPrismaPayoutLedgerReader implements PayoutLedgerReader {
                ${money(Prisma.sql`part."amount"`)} AS "amount",
                paid."id" AS "payout_id", paid."intent_id", paid."vehicle_plate", paid."removal_document_number", paid."yard_id", paid."yard_name", paid."timezone",
                paid."payment_method", paid."settled_at",
-               ${money(Prisma.sql`paid."paid_amount"`)} AS "paid_amount", ${money(Prisma.sql`paid."gateway_fee_amount"`)} AS "gateway_fee",
+               ${money(Prisma.sql`paid."paid_amount"`)} AS "paid_amount", ${money(Prisma.sql`paid."payer_fee_amount"`)} AS "gateway_fee",
                ${money(Prisma.sql`paid."taxes"`)} AS "taxes", ${money(Prisma.sql`paid."platform_margin_amount"`)} AS "platform_margin"
         ${from}
         ORDER BY paid."settled_at" DESC, paid."id", part."kind" DESC, part."amount" DESC, part."id"
@@ -126,7 +136,7 @@ export class RlsPrismaPayoutLedgerReader implements PayoutLedgerReader {
         ORDER BY bucket, "reason"`);
       // Tarifa e impostos são do pagamento: somados uma vez por cobrança, nunca por parte.
       const [charges] = await tx.$queryRaw<{ fees: string; fee_count: number; taxes: string; tax_count: number }[]>(Prisma.sql`
-        SELECT ${money(Prisma.sql`SUM(paid."gateway_fee_amount")`)} AS "fees", (count(*) FILTER (WHERE paid."gateway_fee_amount" > 0))::int AS "fee_count",
+        SELECT ${money(Prisma.sql`SUM(paid."payer_fee_amount")`)} AS "fees", (count(*) FILTER (WHERE paid."payer_fee_amount" > 0))::int AS "fee_count",
                ${money(Prisma.sql`SUM(paid."taxes")`)} AS "taxes", (count(*) FILTER (WHERE paid."taxes" > 0))::int AS "tax_count"
         FROM (${paid}) paid WHERE paid."this_month"`);
       const months = await tx.$queryRaw<{ month: string; yards: string; retained: string; organization: string; platform_margin: string; charges: string; gross: string }[]>(Prisma.sql`
@@ -134,7 +144,7 @@ export class RlsPrismaPayoutLedgerReader implements PayoutLedgerReader {
                ${money(Prisma.sql`SUM(split."yards")`)} AS "yards", ${money(Prisma.sql`SUM(split."retained")`)} AS "retained",
                ${money(Prisma.sql`SUM(paid."service_due_amount" - split."yards" - split."retained" - paid."gateway_fee_amount" - paid."taxes")`)} AS "organization",
                ${money(Prisma.sql`SUM(paid."platform_margin_amount")`)} AS "platform_margin",
-               ${money(Prisma.sql`SUM(paid."gateway_fee_amount" + paid."taxes")`)} AS "charges", ${money(Prisma.sql`SUM(paid."gross_amount")`)} AS "gross"
+               ${money(Prisma.sql`SUM(paid."payer_fee_amount" + paid."taxes")`)} AS "charges", ${money(Prisma.sql`SUM(paid."gross_amount")`)} AS "gross"
         FROM (${paid}) paid
         CROSS JOIN LATERAL (
           SELECT COALESCE(SUM(part."amount") FILTER (WHERE part."kind" = 'share'), 0) AS "yards",
@@ -167,7 +177,7 @@ export class RlsPrismaPayoutLedgerReader implements PayoutLedgerReader {
         SELECT paid."id", paid."intent_id", paid."vehicle_plate", paid."removal_document_number", paid."yard_id", paid."yard_name", paid."timezone",
                paid."payment_method", paid."settled_at", ${money(Prisma.sql`paid."paid_amount"`)} AS "paid_amount",
                ${money(Prisma.sql`paid."gross_amount"`)} AS "gross", ${money(Prisma.sql`paid."platform_margin_amount"`)} AS "platform_margin",
-               ${money(Prisma.sql`paid."service_due_amount"`)} AS "service_due", ${money(Prisma.sql`paid."gateway_fee_amount"`)} AS "gateway_fee",
+               ${money(Prisma.sql`paid."service_due_amount"`)} AS "service_due", ${money(Prisma.sql`paid."payer_fee_amount"`)} AS "gateway_fee",
                ${money(Prisma.sql`paid."tax_invoice_amount"`)} AS "invoice_tax", ${money(Prisma.sql`paid."tax_municipal_amount"`)} AS "municipal_tax",
                ${money(Prisma.sql`paid."distributable_base_amount"`)} AS "distributable_base",
                (paid."rule_snapshot" ->> 'yardPercentage')::numeric(9,6)::text AS "yard_percentage",
