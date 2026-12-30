@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { applyTitlePaymentInUnit, assertTitlePaymentPeriodInUnit, createAbatementInUnit, titleHasPendingChequeError } from "./title-settlement-in-unit.js";
 export { applyTitlePaymentInUnit, assertTitlePaymentPeriodInUnit, type TitlePaymentInUnitInput } from "./title-settlement-in-unit.js";
 import { env } from "../../config/env.js";
@@ -1100,12 +1101,24 @@ export class FinancialEntryService {
       const accountView = page.snapshotAccount ?? account;
       const openingBalanceCents = Math.round(roundMoney(accountView.openingBalance) * 100);
       const limit = print ? page.total : input.limit;
+      // A página seguinte só continua se as versões das linhas e o alcance coincidirem.
+      const snapshot = print || page.revision === undefined ? undefined : createHash("sha256")
+        .update(JSON.stringify([
+          actor.tenantId, actor.userId, accountView.id, accountView.name, accountView.isActive, accountView.currency,
+          consolidated ? openingBalanceCents : null, consolidated, [...visibleYardIds].sort(),
+          input.from, input.to, input.direction, input.reconciled, input.divergenceType,
+          input.paymentMethod, input.category, input.ordering, page.revision,
+        ])).digest("hex");
+      if (!print && query.snapshot !== undefined && query.snapshot !== snapshot) {
+        throw new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "statement_snapshot_changed", "O extrato mudou. Volte à primeira página.");
+      }
 
       if (!consolidated) {
         return {
           consolidated: false,
           account: { id: accountView.id, name: accountView.name, currency: accountView.currency, isActive: accountView.isActive, openingBalance: null },
           openingBalanceCents: null,
+          snapshot,
           items: page.items.map((item) => ({ entry: item.entry, saldoCorrenteCents: null })),
           totals: null,
           closingBalanceCents: null,
@@ -1129,6 +1142,7 @@ export class FinancialEntryService {
           openingBalance: accountView.openingBalance,
         },
         openingBalanceCents,
+        snapshot,
         items: page.items,
         totals: page.totals,
         closingBalanceCents,

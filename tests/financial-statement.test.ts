@@ -423,3 +423,27 @@ test("P-1209-CORRIDA-LEITURA: saldo e extrato leem conta, alcance e valores na m
   assert.equal(statement.accountBalanceCents, 13_075);
   assert.deepEqual(levels, ["RepeatableRead", "RepeatableRead"]);
 });
+
+test("P-EXTRATO-RETRATO: mudar o recorte entre páginas exige recomeçar na primeira", async () => {
+  const { entries, accounts } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  const post = (occurred_at: string) => entries.create(ctx, {
+    account_id: account.id, direction: "in", amount: 20, payment_method: "pix", occurred_at,
+  });
+  await post("2026-05-02");
+  const second = await post("2026-05-03");
+
+  const firstPage = await entries.statement(ctx, account.id, { limit: 1 });
+  const nextPage = await entries.statement(ctx, account.id, { limit: 1, offset: 1, snapshot: firstPage.snapshot });
+  assert.equal(nextPage.items[0]?.entry.id, second.id);
+
+  await post("2026-05-01");
+  await assert.rejects(
+    entries.statement(ctx, account.id, { limit: 1, offset: 1, snapshot: firstPage.snapshot }),
+    (error: unknown) => error instanceof FinancialEntryError && error.statusCode === 409 && error.reason === "statement_snapshot_changed",
+  );
+  const freshPage = await entries.statement(ctx, account.id, { limit: 1 });
+  assert.notEqual(freshPage.snapshot, firstPage.snapshot);
+  assert.equal(freshPage.total, 3);
+});

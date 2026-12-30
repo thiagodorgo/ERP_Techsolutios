@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { deriveBusinessDate } from "../../config/business-time.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
@@ -615,6 +615,8 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
 
     const ordered = input.ordering === "desc" ? [...filtered].reverse() : filtered;
     return {
+      revision: input.print ? undefined : createHash("sha256")
+        .update(JSON.stringify(chronological.filter((entry) => isInYards(entry, input.yardIds)))).digest("hex"),
       items: ordered.slice(input.offset, input.offset + input.limit),
       totals: { inflowCents, outflowCents, netCents: inflowCents - outflowCents, count: total },
       total,

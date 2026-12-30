@@ -197,6 +197,39 @@ if (!connectionString) {
     }
   });
 
+
+  test("P-EXTRATO-RETRATO-db: recusa página quando uma linha mudou sem alterar a quantidade ou os totais", async () => {
+    const [conexao, rls, tempo, fin] = await importacoes();
+    const client = conexao.createPrismaClient(connectionString!);
+    const { tenantId } = await criarOrganizacao(client, "retrato");
+    try {
+      const conta = await criarConta(client, rls, tenantId, "retrato");
+      const primeiro = await semearLancamento(client, rls, tempo, tenantId, conta, {
+        amount: 50, occurredAt: new Date("2026-05-01T12:00:00.000Z"),
+      });
+      await semearLancamento(client, rls, tempo, tenantId, conta, {
+        amount: 30, occurredAt: new Date("2026-05-02T12:00:00.000Z"),
+      });
+      const service = await fin.createDefaultFinancialEntryService();
+      const actor = atorDe(tenantId);
+      const first = await service.statement(actor, conta, { limit: 1 });
+      assert.ok(first.snapshot);
+      await rls.withTenantRls(client, tenantId, (tx) =>
+        tx.financialEntry.update({ where: { id: primeiro }, data: { description: "Descrição atualizada" } }),
+      );
+      await assert.rejects(
+        service.statement(actor, conta, { limit: 1, offset: 1, snapshot: first.snapshot }),
+        (error: unknown) => error instanceof fin.FinancialEntryError && error.reason === "statement_snapshot_changed",
+      );
+      const fresh = await service.statement(actor, conta, { limit: 1 });
+      assert.deepEqual(fresh.totals, first.totals);
+      assert.equal(fresh.items[0]?.entry.description, "Descrição atualizada");
+    } finally {
+      await limparOrganizacao(client, tenantId);
+      await client.$disconnect();
+    }
+  });
+
   test("07d-db: trava de impressão considera o total do recorte acima da página SQL", async () => {
     const [conexao, rls, tempo, fin] = await importacoes();
     const client = conexao.createPrismaClient(connectionString!);

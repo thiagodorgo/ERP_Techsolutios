@@ -468,6 +468,14 @@ export class PrismaFinancialStatementReader implements FinancialStatementReader 
     type TotalsRow = { readonly count: number; readonly inflow: string; readonly outflow: string };
     type CentsRow = { readonly saldo_cents: string };
 
+    const visible = input.yardIds === undefined ? Prisma.sql`TRUE` : yardFilter(input.yardIds);
+    const revision = input.print ? Prisma.sql`NULL::text` : Prisma.sql`
+      encode(sha256(convert_to(COALESCE(
+        string_agg(f.id::text || ':' || f.xmin::text, ',' ORDER BY f.id)
+          FILTER (WHERE ${visible}), ''
+      ), 'UTF8')), 'hex')
+    `;
+
     const [rows, totalsRows, accountRows] = await Promise.all([
       this.client.$queryRaw<StatementRow[]>`
         SELECT w.id, w.tenant_id, w.account_id, w.title_id, w.yard_id, w.settlement_batch_id,
@@ -499,9 +507,9 @@ export class PrismaFinancialStatementReader implements FinancialStatementReader 
          WHERE ${baseWhere} AND ${whereRecorte}
       `,
       // E-4 — saldo COMPLETO da conta sobre TODOS os ativos (sem recorte), mesmo snapshot da transação.
-      this.client.$queryRaw<CentsRow[]>`
-        SELECT COALESCE(SUM(${signedCents}), 0)::text AS saldo_cents
-          FROM financial_entries
+      this.client.$queryRaw<(CentsRow & { readonly revision: string | null })[]>`
+        SELECT COALESCE(SUM(${signedCents}), 0)::text AS saldo_cents, ${revision} AS revision
+          FROM financial_entries f
          WHERE ${baseWhere}
       `,
     ]);
@@ -524,6 +532,7 @@ export class PrismaFinancialStatementReader implements FinancialStatementReader 
     }
 
     return {
+      revision: accountRows[0]!.revision ?? undefined,
       items: rows.map((row) => ({ entry: mapRecord(row), saldoCorrenteCents: openingBalanceCents + Number(row.saldo_corrente_cents) })),
       totals: { inflowCents, outflowCents, netCents: inflowCents - outflowCents, count: total },
       total,
