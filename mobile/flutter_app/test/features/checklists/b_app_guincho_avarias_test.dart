@@ -20,6 +20,7 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_re
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/ps_cores.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/campo_kit.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -614,11 +615,24 @@ void main() {
         expect(find.text('Modelo do pátio'), findsNothing);
         expect(find.text('OS-2891 · Seguradora Alfa'), findsOneWidget);
         expect(find.text('Obrigatórios: 0/1'), findsOneWidget);
-        final tira = tester.widget<MobileShortSteps>(
-          find.byType(MobileShortSteps),
-        );
-        expect(tira.labels, ['Coleta', 'Rota', 'Entrega', 'Conclusão']);
-        expect(tira.current, passo);
+        if (kind == MobileChecklistRunKind.collection) {
+          final tira = tester.widget<CampoPassos>(find.byType(CampoPassos));
+          expect(tira.nomes, [
+            'Início',
+            'Rota coleta',
+            'Coleta',
+            'Rota entrega',
+            'Entrega',
+            'Conclusão',
+          ]);
+          expect(tira.atual, passo + 2);
+        } else {
+          final tira = tester.widget<MobileShortSteps>(
+            find.byType(MobileShortSteps),
+          );
+          expect(tira.labels, ['Coleta', 'Rota', 'Entrega', 'Conclusão']);
+          expect(tira.current, passo);
+        }
         for (var i = 0; i < 3; i++) {
           await _avancar(tester);
         }
