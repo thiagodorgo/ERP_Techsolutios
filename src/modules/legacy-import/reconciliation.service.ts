@@ -112,11 +112,17 @@ export class LegacyReconciliationService {
 }
 
 export function inspectM05PayoutSummary(value: unknown) {
-  if (!value || typeof value !== "object" || Array.isArray(value) ||
-      !("version" in value) || value.version !== 1) {
-    return { summary: undefined, blocked: false };
+  if (value === undefined) return { summary: undefined, blocked: false };
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return { summary: undefined, blocked: true };
   }
-  const summary = projectPayoutSummary(value as Record<string, unknown>);
+  const source = value as Record<string, unknown>;
+  const version = Object.hasOwn(source, "version") ? source.version : undefined;
+  if (version !== 1) {
+    const declaredFutureVersion = typeof version === "number" && Number.isSafeInteger(version) && version > 1;
+    return { summary: undefined, blocked: !declaredFutureVersion };
+  }
+  const summary = projectPayoutSummary(source);
   return { summary, blocked: !summary || summary.rowsRead !== summary.rowsArchived };
 }
 

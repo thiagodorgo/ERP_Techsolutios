@@ -11,7 +11,7 @@ import type { LegacyReconciliationRepository } from "../src/modules/legacy-impor
 import { LegacyReconciliationHttpError, LegacyReconciliationService } from "../src/modules/legacy-import/reconciliation.service.js";
 import { syntheticReconciliationSnapshot } from "./legacy-reconcile-test-support.js";
 
-test("B-LEG-M14-09 HTTP: relatório exige módulo+tela, recusa plataforma e devolve só agregados", async () => {
+test("B-LEG-M14-09 HTTP: relatório exige módulo+tela, recusa plataforma e devolve só agregados", async (t) => {
   process.env.LOG_LEVEL = "silent";
   process.env.CORE_SAAS_PERSISTENCE = "memory";
   const { createApp } = await import("../src/app.js");
@@ -47,21 +47,44 @@ test("B-LEG-M14-09 HTTP: relatório exige módulo+tela, recusa plataforma e devo
     repository.checkpoint = { ...summary, privateField: "private-marker", issuesByCode: { ...summary.issuesByCode, privateField: "private-marker" } };
     const withSummary = await (await fetch(`${base}${path}`, { headers })).json() as { data: typeof original & { m05PayoutSummary: unknown } };
     assert.deepEqual(withSummary.data.m05PayoutSummary, summary);
+    assert.equal(withSummary.data.status, "blocked");
     assert.equal(JSON.stringify(withSummary).includes("private-marker"), false);
     repository.secondVersion = true;
-    const selected = await (await fetch(`${base}${path}?version=legacy_reconciliation%402`, { headers })).json() as { data: { version: string; m05PayoutSummary: unknown; reports?: unknown } };
+    const selected = await (await fetch(`${base}${path}?version=legacy_reconciliation%402`, { headers })).json() as { data: { version: string; status: string; m05PayoutSummary: unknown; reports?: unknown } };
     assert.equal(selected.data.version, "legacy_reconciliation@2");
     assert.deepEqual(selected.data.m05PayoutSummary, summary);
+    assert.equal(selected.data.status, "blocked");
     assert.equal(selected.data.reports, undefined);
     repository.secondVersion = false;
-    for (const invalidSummary of [
-      { ...summary, version: 2 }, { ...summary, rowsRead: -1 }, { ...summary, rowsArchived: 1.5 },
-      { ...summary, draftsCreated: "3" }, { ...summary, issuesByCode: { M05_E01: 1 } },
-      { ...summary, issuesByCode: { ...summary.issuesByCode, M05_E06: -1 } }, null, [],
-    ]) {
-      repository.checkpoint = invalidSummary;
-      const invalid = await (await fetch(`${base}${path}`, { headers })).json() as { data: typeof original };
-      assert.deepEqual(invalid.data, original);
+    const { version: _version, ...unversioned } = summary;
+    for (const query of ["", `?version=${encodeURIComponent(report.version)}`]) {
+      const mode = query ? "por versão" : "padrão";
+      const read = async (checkpoint: unknown) => {
+        repository.checkpoint = checkpoint;
+        const response = await fetch(`${base}${path}${query}`, { headers });
+        assert.equal(response.status, 200);
+        return (await response.json() as { data: typeof original }).data;
+      };
+      await t.test(`CA-09/J1-01: resumo presente sem versão identificável bloqueia GET ${mode}`, async () => {
+        for (const malformed of [unversioned, { ...summary, version: null }, { ...summary, version: "1" }, null, [], false]) {
+          assert.deepEqual(await read(malformed), { ...original, status: "blocked" });
+        }
+      });
+      await t.test(`CA-09/J1-02: resumo v1 inválido bloqueia GET ${mode}`, async () => {
+        for (const malformed of [
+          { ...summary, rowsRead: -1 }, { ...summary, rowsArchived: 1.5 }, { ...summary, draftsCreated: "3" },
+          { ...summary, issuesByCode: { M05_E01: 1 } },
+          { ...summary, issuesByCode: { ...summary.issuesByCode, M05_E06: -1 } },
+        ]) {
+          assert.deepEqual(await read(malformed), { ...original, status: "blocked" });
+        }
+      });
+      await t.test(`CA-09/J1-02: lote histórico sem resumo conserva GET ${mode}`, async () => {
+        assert.deepEqual(await read(undefined), original);
+      });
+      await t.test(`CA-09: omite resumo de versão futura identificada no GET ${mode}`, async () => {
+        assert.deepEqual(await read({ ...summary, version: 2 }), original);
+      });
     }
     repository.checkpoint = undefined;
     const serialized = JSON.stringify(body);

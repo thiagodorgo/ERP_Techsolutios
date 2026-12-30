@@ -64,14 +64,23 @@ test("B-LEG-M05-05 T-09 -db: GET publica o resumo e bloqueia diferença de uma l
         assert.deepEqual(data.m05PayoutSummary, summary);
         assert.equal(data.status, "blocked");
       }
-      await client.legacyImportBatch.update({
-        where: { id: batch.id },
-        data: { checkpoint: { m05PayoutSummary: { ...summary, rowsArchived: "8" } } },
-      });
+      const { version: _version, ...unversioned } = summary;
+      for (const malformed of [{ ...summary, rowsArchived: "8" }, unversioned, null]) {
+        await client.legacyImportBatch.update({
+          where: { id: batch.id },
+          data: { checkpoint: { m05PayoutSummary: malformed } },
+        });
+        for (const query of ["", versionQuery]) {
+          const data = await read(query);
+          assert.equal(data.m05PayoutSummary, undefined);
+          assert.equal(data.status, "blocked");
+        }
+      }
+      await client.legacyImportBatch.update({ where: { id: batch.id }, data: { checkpoint: {} } });
       for (const query of ["", versionQuery]) {
         const data = await read(query);
         assert.equal(data.m05PayoutSummary, undefined);
-        assert.equal(data.status, "blocked");
+        assert.equal(data.status, "ready");
       }
       const balanced = { ...summary, rowsArchived: 8 };
       await client.legacyImportBatch.update({ where: { id: batch.id }, data: { checkpoint: { m05PayoutSummary: balanced } } });
