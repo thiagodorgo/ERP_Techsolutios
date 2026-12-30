@@ -321,3 +321,19 @@ test("02c-R · a liberação conta só a pendência do ato e informa recusas à 
     }
   }
 });
+
+test("02c · A emitir filtra a ficha sem emitir e o segundo clique limpa", async () => {
+  const { container, unmount } = await mount(h(NfseProcessPanel, { processId: "proc-1", released: true, lines: LINES, appearance: "C" }), READ);
+  try {
+    const card = () => buttonsWith(container, /A emitir/)[0];
+    assert.match(text(container), /Diária de pátio/);
+    await press(card());
+    assert.doesNotMatch(text(container), /Diária de pátio/);
+    assert.match(text(container), /Remoção/);
+    await press(card());
+    assert.match(text(container), /Diária de pátio/);
+    assert.equal(calls.some(call => call.method === "POST"), false);
+  } finally {
+    await unmount();
+  }
+});
