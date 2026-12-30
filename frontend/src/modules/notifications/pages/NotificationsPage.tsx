@@ -12,6 +12,7 @@ import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ApiError } from "../../../services/api/client";
+import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 import { CreateNotificationDialog } from "../components/CreateNotificationDialog";
 import { NotificationList } from "../components/NotificationList";
 import {
@@ -75,9 +76,9 @@ function matchesCard(item: NotificationItem, filter: CardFilter): boolean {
   return filter === "unread" ? item.status === "unread" : item.severity === filter;
 }
 
-const scheduledColumns: DenseColumn<ScheduledNotificationView>[] = [
+const scheduledColumns = (compact: boolean): DenseColumn<ScheduledNotificationView>[] => [
   { key: "title", header: "Título", width: "46%", render: (item) => <strong>{item.title}</strong> },
-  { key: "notifyAt", header: "Data-alvo", width: "18%", tabular: true, render: (item) => formatNotifyAt(item.notifyAt) },
+  { key: "notifyAt", header: "Data-alvo", width: "18%", tabular: true, render: (item) => formatNotifyAt(item.notifyAt, compact) },
   { key: "visibility", header: "Tipo", width: "16%", render: (item) => getVisibilityLabel(item.visibility) },
   {
     key: "status",
@@ -91,6 +92,7 @@ const scheduledColumns: DenseColumn<ScheduledNotificationView>[] = [
 ];
 
 export function NotificationsPage() {
+  const compact = useNarrowScreen("(max-width: 1024px)");
   const navigate = useNavigate();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
@@ -563,8 +565,8 @@ export function NotificationsPage() {
             <DenseTable
               rows={scheduled}
               keyForRow={(item) => item.id}
-              columns={scheduledColumns}
-              cellTitle={(item, key) => (key === "title" ? item.title : undefined)}
+              columns={scheduledColumns(compact)}
+              cellTitle={(item, key) => (key === "title" ? item.title : key === "notifyAt" ? formatNotifyAt(item.notifyAt) : undefined)}
               sort={null}
               onSort={NOOP_SORT}
               onRowClick={(item) => toggle(item.id)}

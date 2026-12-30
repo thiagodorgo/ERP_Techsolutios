@@ -125,7 +125,7 @@ export function CentralNotificacoesView({
       render: (item) => (
         <span style={titleRowStyle}>
           <span>{item.title || "—"}</span>
-          {item.mine ? <Chip tone="info">Você</Chip> : null}
+          {item.mine && !tight ? <Chip tone="info">Você</Chip> : null}
         </span>
       ),
     },
@@ -350,6 +350,7 @@ export function CentralNotificacoesView({
                   <DetailProp label="Tipo">{getVisibilityLabel(item.visibility)}</DetailProp>
                   <DetailProp label="Origem">{getSourceTypeLabel(item.sourceType)}</DetailProp>
                   <DetailProp label="Situação">{getScheduledStatusLabel(item.status)}</DetailProp>
+                  {item.mine && tight ? <DetailProp label="Criada por">Você</DetailProp> : null}
                 </div>
                 {/* Excluir = soft-cancel; só faz sentido em PENDENTE (RN-NOTIFCEN-04). */}
                 {canCreate && item.status === "pending" ? (
