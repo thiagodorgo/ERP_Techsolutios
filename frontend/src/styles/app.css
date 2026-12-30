@@ -9326,12 +9326,24 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
   gap: var(--space-12);
   margin: var(--space-12) 0;
 }
+.m03-guia-debitos__valores-simulados > div {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  row-gap: var(--space-4);
+}
+.m03-guia-debitos__simulacao .ui-table :is(th, td) {
+  padding-inline: var(--space-8);
+}
+.m03-guia-debitos__simulacao .ui-table th {
+  white-space: normal;
+}
 .m03-guia-debitos__valores-simulados dt {
   color: var(--text-secondary);
   font-size: var(--text-sm);
 }
 .m03-guia-debitos__valores-simulados dd {
-  margin: var(--space-4) 0 0;
+  margin: 0;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -9442,10 +9454,14 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
     min-width: 465px;
   }
   /* Data e forma de cobrança ficam nas propriedades da linha aberta. */
-  .m03-guia-debitos__rolagem--compacta > .pat-ab-table > colgroup > col:is(:nth-child(2), :nth-child(3)),
+  .m03-guia-debitos__rolagem--compacta {
+    --m03-largura-cobranca: 0px;
+    --m03-largura-data: 0px;
+  }
   .m03-guia-debitos__rolagem--compacta > .pat-ab-table > thead th:is(:nth-child(2), :nth-child(3)),
   .m03-guia-debitos__rolagem--compacta .pat-ab-row > td:is(:nth-child(2), :nth-child(3)) {
-    display: none;
+    padding-inline: 0;
+    visibility: hidden;
   }
 }
 

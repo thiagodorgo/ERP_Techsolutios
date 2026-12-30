@@ -283,10 +283,10 @@ function GuideBody({
       ),
     },
     {
-      key: "cobranca", header: "Cobrança", width: printing ? 140 : "17%",
+      key: "cobranca", header: "Cobrança", width: printing ? 140 : "var(--m03-largura-cobranca, 17%)",
       render: (line) => line.kind === "DAILY" ? `Diária · ${getDailyWindowLabel(model)}` : getBillingModeLabel(line),
     },
-    { key: "data", header: "Data", width: printing ? 102 : "15%", tabular: true, render: (line) => (line.kind === "DAILY" ? `ref. ${formatRefDate(line.refDate)}` : formatDate(line.createdAt)) },
+    { key: "data", header: "Data", width: printing ? 102 : "var(--m03-largura-data, 15%)", tabular: true, render: (line) => (line.kind === "DAILY" ? `ref. ${formatRefDate(line.refDate)}` : formatDate(line.createdAt)) },
     ...(printing ? ([
       { key: "informada", header: "Informada", width: 82, align: "right", tabular: true, render: (line) => line.informedQuantity ?? "—" },
       { key: "franquia", header: "Franquia", width: 74, align: "right", tabular: true, render: (line) => line.franchiseApplied ?? "—" },
