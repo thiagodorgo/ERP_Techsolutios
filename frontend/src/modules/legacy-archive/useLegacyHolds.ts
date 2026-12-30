@@ -25,14 +25,14 @@ export function useLegacyHolds(filter: LegacyHoldsFilter = {}) {
 
   const [data, setData] = useState<LegacyHoldsData>(() => emptyLegacyHoldsData("mock"));
   const [loading, setLoading] = useState(false);
-  const issueCode = filter.issueCode;
+  const { batchId, issueCode } = filter;
 
   const refresh = useCallback(async (background = false) => {
     if (!context.tenantId) return;
     if (!background) setLoading(true);
-    setData(await listLegacyImportIssues(context, issueCode ? { issueCode } : {}));
+    setData(await listLegacyImportIssues(context, { batchId, issueCode }));
     setLoading(false);
-  }, [context, issueCode]);
+  }, [batchId, context, issueCode]);
 
   useEffect(() => {
     void refresh();

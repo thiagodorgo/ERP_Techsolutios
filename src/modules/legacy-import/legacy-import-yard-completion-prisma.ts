@@ -30,6 +30,17 @@ type YardCompletionResult =
   | { readonly kind: "completed"; readonly yardId: string }
   | { readonly kind: "already_decided"; readonly yardId: string | null };
 
+export function canCompleteLegacyCriteria(
+  actor: AuthenticatedActor,
+  scope: Pick<EffectiveUserAccessScope, "organizationWide">,
+) {
+  const canRun =
+    (actor.roles.includes("platform_admin") && actor.permissions.includes("platform:legacy-import:run")) ||
+    (actor.roles.includes("tenant_admin") && actor.permissions.includes("legacy_import:run"));
+  return canRun && actor.permissions.includes("legacy_import:hold_resolve") && scope.organizationWide
+    && isUuid(actor.tenantId) && isUuid(actor.userId);
+}
+
 /**
  * O chamador seleciona a organização no contexto autenticado e abre o tx com RLS.
  * O callback só roda para espera aberta sem mapa. Ele lê o original da espera
@@ -42,11 +53,7 @@ export async function completeLegacyYardInTransaction(
   createYardAndMap: CreateYardAndMap,
 ): Promise<YardCompletionResult> {
   const { tenantId, userId } = actor;
-  const canRun =
-    (actor.roles.includes("platform_admin") && actor.permissions.includes("platform:legacy-import:run")) ||
-    (actor.roles.includes("tenant_admin") && actor.permissions.includes("legacy_import:run"));
-  if (!canRun || !actor.permissions.includes("legacy_import:hold_resolve") ||
-      !scope.organizationWide || !isUuid(tenantId) || !isUuid(userId)) {
+  if (!canCompleteLegacyCriteria(actor, scope)) {
     throw new LegacyImportIssueError(403, "legacy_import_yard_complete_forbidden");
   }
   if (!isUuid(issueId)) throw new LegacyImportIssueError(400, "issue_id_invalid");

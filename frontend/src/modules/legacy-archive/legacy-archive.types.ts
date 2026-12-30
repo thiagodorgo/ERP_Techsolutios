@@ -175,6 +175,11 @@ export type LegacyImportIssue = {
    * a tela usa para "Abrir no arquivo" — a chave antiga nunca aparece e nenhuma associação por placa é feita aqui.
    */
   readonly archiveRecordId: string | null;
+  readonly completion?: {
+    readonly kind: "yard" | "user";
+    readonly label: string;
+    readonly fields: readonly string[];
+  };
   readonly importBatchId: string;
   readonly sourceTable: string;
   readonly issueCode: string;
@@ -214,6 +219,7 @@ export type LegacyImportIssueSummary = {
 
 /** O filtro de servidor que a lista aceita (F5: o cartão de motivo liga `issue_code`; nada é filtrado na tela). */
 export type LegacyHoldsFilter = {
+  readonly batchId?: string;
   readonly issueCode?: string;
 };
 

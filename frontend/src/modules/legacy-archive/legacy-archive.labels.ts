@@ -95,6 +95,21 @@ export const LEGACY_HOLD_REASON_LABELS: Readonly<Record<string, string>> = {
   dinheiro_recebido: "Dinheiro recebido",
   cobranca_aberta: "Cobrança em aberto",
   item_travado: "Item travado",
+  name: "Falta o nome",
+  address: "Falta o endereço",
+  zip_code: "Falta o CEP",
+  branch_id: "Filial a confirmar",
+  yard_group_id: "Falta o grupo de pátios",
+  financial_account_id: "Falta a conta financeira",
+  city_ibge_code: "Falta a cidade",
+  timezone: "Falta o fuso horário",
+  name_missing: "Falta o nome",
+  email_invalid: "E-mail ausente ou inválido",
+  email_duplicated: "E-mail repetido no sistema antigo",
+  email_conflicts_with_current_user: "E-mail já cadastrado",
+  operational_scope_unresolved: "Vínculo com pátio a confirmar",
+  permission_mapping_unresolved: "Perfil de acesso a confirmar",
+  shared_account_confirmation_required: "Uso de conta compartilhada a confirmar",
   foto_ou_vistoria: "Foto ou vistoria",
 };
 
@@ -385,4 +400,22 @@ export function legacyMonthShort(month: string): string {
   const match = /^(\d{4})-(\d{2})$/.exec(month);
   if (!match) return month;
   return `${MONTH_SHORT[Number(match[2]) - 1] ?? match[2]}/${match[1].slice(2)}`;
+}
+
+const LEGACY_CRITERIA_LABELS: Readonly<Record<string, string>> = {
+  name: "Nome", address: "Endereço", yard_group_id: "Grupo de pátios",
+  financial_account_id: "Conta financeira", city_ibge_code: "Código da cidade (IBGE)",
+  zip_code: "CEP", timezone: "Fuso horário", branch_id: "Filial",
+  email: "E-mail", legacyProfileKey: "Perfil do sistema anterior", yardLegacyIds: "Códigos dos pátios no sistema anterior",
+};
+
+export function legacyCriteriaLabel(field: string) {
+  return LEGACY_CRITERIA_LABELS[field] ?? "Critério de cadastro";
+}
+
+export function legacyHoldSourceLabel(table: string) {
+  if (table === "patios") return "Pátios";
+  if (table === "usuarios") return "Usuários";
+  if (table === "veiculos") return "Veículos";
+  return legacySourceLabel(table);
 }

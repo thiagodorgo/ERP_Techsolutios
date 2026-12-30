@@ -157,6 +157,7 @@ const AUDITORIA: NavItem = { label: "Auditoria", path: "/audit", icon: ScrollTex
 const ACERVO: NavItem = { label: "Acervo do sistema velho", path: "/legacy-archive", icon: Archive };
 // M11-09 — reativação de contas antigas: só o administrador da empresa, com as duas chaves de leitura da rota.
 export const REACTIVATION_PATH = "/legacy-import/holds?vista=contas";
+const AREA_ESPERA: NavItem = { label: "Área de espera", path: "/legacy-import/holds", icon: ClipboardList };
 const CONTAS_ANTIGAS: NavItem = { label: "Contas antigas", path: REACTIVATION_PATH, icon: UserCheck };
 export function canReactivateLegacyAccounts(permissions: readonly string[], backendRoles?: readonly string[]): boolean {
   return permissions.includes("legacy_import:read") && permissions.includes("legacy_import:read_holds")
@@ -236,7 +237,7 @@ const G_GESTAO_FULL: NavGroup = {
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
-  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, CREDENCIAIS_AUTORIDADE, NOTIFICACOES, CENTRAL_NOTIFICACOES, CONFIGURACOES, CONFIGURACAO_FISCAL, INTEGRACOES, AUDITORIA, ACERVO, CONTAS_ANTIGAS, MINHA_ASSINATURA],
+  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, CREDENCIAIS_AUTORIDADE, NOTIFICACOES, CENTRAL_NOTIFICACOES, CONFIGURACOES, CONFIGURACAO_FISCAL, INTEGRACOES, AUDITORIA, ACERVO, AREA_ESPERA, CONTAS_ANTIGAS, MINHA_ASSINATURA],
 };
 // Ω4C PR-14 — grupo TELEMETRIA (papéis com telemetry:read: tenant_admin/manager/field_dispatcher/auditor).
 // Visível para os roleKind admin/gestor/dispatcher; o backend é a autoridade final (rota PermissionGuard
@@ -486,6 +487,10 @@ export function buildSidebarNav(
           && !reportSession.permissions.includes("screen:finance.period_closes")) return false;
     }
     // Fecha por conta própria: sem a sessão em mãos (ou sem qualquer parcela), o item não aparece.
+    if (item === AREA_ESPERA) {
+      return !hidden.has(item.path) && ["legacy_import:read", "legacy_import:read_holds"]
+        .every((permission) => reportSession?.permissions.includes(permission));
+    }
     if (item === CONTAS_ANTIGAS) {
       return !hidden.has(item.path) && canReactivateLegacyAccounts(reportSession?.permissions ?? [], reportSession?.backendRoles);
     }

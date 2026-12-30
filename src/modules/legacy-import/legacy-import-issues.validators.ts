@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { LegacyImportYardCompletionAnswers } from "./legacy-import-issues.repository.js";
 import {
   LEGACY_IMPORT_ISSUE_CODES,
@@ -41,6 +42,26 @@ export function parseLegacyImportYardCompletion(body: unknown): LegacyImportYard
     throw new LegacyImportIssueValidationError("shared_account_confirmation_invalid");
   }
   return { answers, confirmSharedAccount: confirmSharedAccount === true };
+}
+
+const userCompletion = z.object({
+  kind: z.literal("user"),
+  answers: z.object({
+    name: z.string().trim().min(1).max(240).optional(),
+    email: z.string().trim().email().max(254).optional(),
+    legacyProfileKey: z.string().trim().min(1).max(80).optional(),
+    yardLegacyIds: z.array(z.string().regex(/^[0-9]+$/)).min(1).optional(),
+  }).strict(),
+}).strict();
+
+export function parseLegacyImportUserCompletion(body: unknown) {
+  const parsed = userCompletion.safeParse(body);
+  if (!parsed.success) throw new LegacyImportIssueValidationError("user_completion_answers_invalid");
+  return parsed.data.answers;
+}
+
+export function isLegacyImportUserCompletion(body: unknown): boolean {
+  return isObject(body) && body.kind === "user";
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

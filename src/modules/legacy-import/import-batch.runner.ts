@@ -1377,7 +1377,7 @@ function cutoverUserProjectionDigest(
   }, (_key, value: unknown) => typeof value === "bigint" ? String(value) : value)).digest("hex");
 }
 
-function prepareLegacyUserSelection(
+export function prepareLegacyUserSelection(
   input: RunLegacyImportInput,
   snapshotTables: readonly LegacyImportTableInput[],
 ) {
@@ -1407,8 +1407,8 @@ function prepareLegacyUserSelection(
   return { projectableYards, scope, rows, sourceKeys };
 }
 
-async function projectLegacyUserDecisions(
-  repository: LegacyImportRepository,
+export async function projectLegacyUserDecisions(
+  repository: Pick<LegacyImportRepository, "listRecordMapsBySource">,
   input: RunLegacyImportInput,
   { projectableYards, scope, rows }: ReturnType<typeof prepareLegacyUserSelection>,
   projectedYards: ReadonlyMap<string, string | null>,
@@ -1450,8 +1450,9 @@ async function projectLegacyUserDecisions(
   return decisions.flatMap((decision) => {
     const key = positiveLegacyId(decision.sourceKey)!;
     if (!scope.selected.has(key) && !scope.pending.has(key)) return [];
-    const yardIds = decision.status === "awaiting_invitation" ? yardsByUser.get(key) ?? [] : [];
-    return [{ decision, yardIds }];
+    const availableYardIds = yardsByUser.get(key) ?? [];
+    const yardIds = decision.status === "awaiting_invitation" ? availableYardIds : [];
+    return [{ decision, yardIds, availableYardIds }];
   });
 }
 

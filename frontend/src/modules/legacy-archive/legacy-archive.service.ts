@@ -113,6 +113,7 @@ export async function listLegacyImportIssues(context: LegacyArchiveApiContext, f
   try {
     const query = new URLSearchParams();
     if (filter.issueCode) query.set("issue_code", filter.issueCode);
+    if (filter.batchId) query.set("batch_id", filter.batchId);
     const qs = query.toString();
     const payload = await apiRequest<{ data: readonly LegacyImportIssue[]; summary?: LegacyImportIssueSummary | null }>(
       `/legacy-import/issues${qs ? `?${qs}` : ""}`,
@@ -163,4 +164,20 @@ export async function resolveLegacyImportIssue(
     body: { state: resolution.state, resolution_note: resolution.resolutionNote },
   });
   return payload.data;
+}
+
+export async function completeLegacyHold(
+  context: LegacyArchiveApiContext,
+  issueId: string,
+  kind: "yard" | "user",
+  answers: Readonly<Record<string, string>>,
+  confirmSharedAccount: boolean,
+): Promise<void> {
+  const { yardLegacyIds, ...text } = answers;
+  const body = kind === "user" ? { kind, answers: {
+    ...text, ...(yardLegacyIds && { yardLegacyIds: yardLegacyIds.split(",").map((id) => id.trim()) }),
+  } } : { answers, confirmSharedAccount };
+  await apiRequest("/legacy-import/holds/" + encodeURIComponent(issueId) + "/complete", {
+    ...context, method: "POST", body,
+  });
 }

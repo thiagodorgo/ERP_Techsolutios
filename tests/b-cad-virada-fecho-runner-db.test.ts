@@ -7,6 +7,8 @@ import { withTenantRls } from "../src/database/rls.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import { createPrismaLegacyImportRepositoryWithYards } from "../src/modules/legacy-import/importers/yard-persistence.js";
 import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
+import { PrismaLegacyImportIssueRepository } from "../src/modules/legacy-import/legacy-import-issues-prisma.repository.js";
+import { LegacyImportIssuesService } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { LEGACY_USER_COLUMNS, type LegacyUserRow } from "../src/modules/legacy-import/legacy-user-reconciliation.js";
 import { syntheticLegacyProfileMap } from "./helpers/legacy-permission-map-fixture.js";
 
@@ -83,7 +85,9 @@ test("T-19-db · CA-F10-5: prévia conserva as tabelas e divergência por tipo d
       profileMap: syntheticLegacyProfileMap([{ legacyProfileKey: "P1", categories: "CONS" }]),
       activityByUser: new Map([["41", {
         occurredAt: new Date("2026-12-26T12:00:00Z"), sourceRef: "evento-41", unambiguous: true,
-      }], ["44", {
+      }], ["42", {
+      occurredAt: new Date("2026-12-26T12:00:00Z"), sourceRef: "evento-42", unambiguous: true,
+    }], ["44", {
         occurredAt: new Date("2026-12-26T12:00:00Z"), sourceRef: "evento-44", unambiguous: true,
       }]]),
       yardLegacyIdsBySector: new Map(), chosenYardLegacyIdsByUser: new Map(),
@@ -196,4 +200,40 @@ test("T-19-db · CA-F10-5: prévia conserva as tabelas e divergência por tipo d
     { sourceTable: "veiculos", sourceCount: 1, enteredCount: 1, holdCount: 0 },
   ]);
   assert.deepEqual(await readDomain(), afterFailure);
+  const waiting = afterFailure.issues.find(({ source_key_ref }) =>
+    source_key_ref === legacyIssueKeyRef("patio_legacy", "usuarios", "42"),
+  );
+  assert.ok(waiting);
+  const approved = { ...input, reference: "referencia-sintetica", sourceOrganizationMap: input.sourceOrganizationMap!,
+    sourceOrganizationMapVersion: input.sourceOrganizationMapVersion! };
+  const completion = new PrismaLegacyImportIssueRepository(db, {
+    async findApproval() { return approved; },
+    async readSnapshot() { return approved; },
+  });
+  const operator = { tenantId: tenant.id, userId: actor.id, explicitPermissions: true, roles: ["tenant_admin"], permissions: [
+    "legacy_import:read", "legacy_import:read_holds", "legacy_import:run", "legacy_import:hold_resolve",
+  ] } as const;
+  const issues = new LegacyImportIssuesService(completion, {
+    listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+  }, { listYardBranches: async () => [] });
+  const offered = await issues.listWithSummary(operator, { batchId: failed.id });
+  assert.deepEqual(offered.data.find(({ id }) => id === waiting.id)?.completion?.fields, ["email"]);
+  const denied = await issues.listWithSummary({ ...operator, permissions: ["legacy_import:read", "legacy_import:read_holds"] }, { batchId: failed.id });
+  assert.equal(denied.data.find(({ id }) => id === waiting.id)?.completion, undefined);
+
+  const beforeCompletion = await readControl();
+  await assert.rejects(completion.completeUser!(operator, waiting.id, { email: actor.email }), {
+    reason: "email_conflicts_with_current_user",
+  });
+  assert.deepEqual(await readDomain(), afterFailure);
+  assert.deepEqual(await readControl(), beforeCompletion);
+
+  // A conta corrigida continua exigindo atividade recente para entrar.
+  const corrected = await completion.completeUser!(operator, waiting.id, { email: "recuperado@example.invalid" });
+  assert.ok(corrected);
+  assert.equal(await completion.completeUser!(operator, waiting.id, { email: "recuperado@example.invalid" }), corrected);
+  const afterCompletion = await readDomain();
+  assert.equal(afterCompletion.users.length, afterFailure.users.length + 1);
+  assert.deepEqual(afterCompletion.archive, afterFailure.archive);
+  assert.equal(afterCompletion.issues.find(({ id }) => id === waiting.id)?.state, "resolved");
 });

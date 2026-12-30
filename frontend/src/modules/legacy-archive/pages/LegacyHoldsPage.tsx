@@ -1,8 +1,8 @@
-import { AlertTriangle, Archive, Car, CheckCircle2, Eye, HelpCircle, Hourglass, Inbox } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { AlertTriangle, CheckCircle2, Eye, Inbox, SlidersHorizontal } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
 
-import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
+import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
 import { Alert, Button, ErrorState, Modal, Skeleton } from "../../../components/ui";
 import { resolveFrontendRoles } from "../../auth/auth.adapter";
 import { ApiError } from "../../../services/api/client";
@@ -10,11 +10,13 @@ import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { ReactivationDialog } from "../components/ReactivationDialog";
 import { LegacyArchiveDetail } from "../components/LegacyArchiveDetail";
+import { LegacyCriteriaWindowModal, groupCompletableLegacyHolds } from "../components/LegacyCriteriaWindowModal";
 import { LegacyHoldsTable, type LegacyHoldDecision } from "../components/LegacyHoldsTable";
-import { legacyHoldIssueLabel, legacyHoldRefusal } from "../legacy-archive.labels";
+import { legacyHoldIssueLabel, legacyHoldRefusal, legacyHoldSourceLabel } from "../legacy-archive.labels";
 import { getLegacyArchiveRecord, resolveLegacyImportIssue, type LegacyArchiveRecordLookup } from "../legacy-archive.service";
 import type { LegacyHoldsFilter, LegacyImportIssue, LegacyImportIssueSummary } from "../legacy-archive.types";
 import { legacyScreenOfSource } from "../legacy-archive.types";
+import "./legacy-holds.css";
 import { useLegacyHolds } from "../useLegacyHolds";
 import { SCREEN_PERMISSIONS } from "./views/legacy-archive.view-model";
 
@@ -38,7 +40,7 @@ const CARDS = [
   { key: "review", label: "Para revisão", icon: Eye, color: "var(--ps-aviso)", bg: "var(--ps-aviso-fundo)", match: (issue: LegacyImportIssue) => issue.state === "open" && issue.severity === "review" },
   { key: "decided", label: "Decididas", icon: CheckCircle2, color: "var(--ps-ok)", bg: "var(--ps-ok-fundo)", match: (issue: LegacyImportIssue) => issue.state !== "open" },
 ] as const;
-export function LegacyHoldsPage() {
+export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatchId?: string } = {}) {
   const { permissions } = usePermissions();
   const { session } = useAuth();
   const backendRoles = session?.user.backendRoles;
@@ -54,8 +56,10 @@ export function LegacyHoldsPage() {
   const canSeeAudit = permissions.includes("audit.read") || permissions.includes("audit:read");
   const inRouter = useInRouterContext();
   const [accountsOpen, setAccountsOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [completion, setCompletion] = useState<{ readonly issues: readonly LegacyImportIssue[]; readonly batch: boolean; readonly tenantId?: string } | null>(null);
   const [activeIssueCode, setActiveIssueCode] = useState<string | null>(null);
-  const holdsFilter = useMemo<LegacyHoldsFilter>(() => (activeIssueCode ? { issueCode: activeIssueCode } : {}), [activeIssueCode]);
+  const holdsFilter = useMemo<LegacyHoldsFilter>(() => ({ batchId: completionBatchId, issueCode: activeIssueCode ?? undefined }), [activeIssueCode, completionBatchId]);
   const { data, loading, refresh, context } = useLegacyHolds(holdsFilter);
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -68,10 +72,10 @@ export function LegacyHoldsPage() {
 
   // §7 — a releitura falhou depois de uma leitura boa da mesma organização: a lista continua, com o aviso de atraso.
   // Acesso negado (403) nunca reaproveita o que havia na tela.
-  const lastGood = useRef<{ readonly tenantId?: string; readonly issueCode: string | null; readonly issues: readonly LegacyImportIssue[]; readonly summary: LegacyImportIssueSummary | null; readonly at: string } | null>(null);
-  if (data.source === "api" && lastGood.current?.issues !== data.issues) lastGood.current = { tenantId: context.tenantId, issueCode: activeIssueCode, issues: data.issues, summary: data.summary ?? null, at: new Date().toISOString() };
+  const lastGood = useRef<{ readonly tenantId?: string; readonly issueCode: string | null; readonly batchId?: string; readonly issues: readonly LegacyImportIssue[]; readonly summary: LegacyImportIssueSummary | null; readonly at: string } | null>(null);
+  if (data.source === "api" && lastGood.current?.issues !== data.issues) lastGood.current = { tenantId: context.tenantId, issueCode: activeIssueCode, batchId: completionBatchId, issues: data.issues, summary: data.summary ?? null, at: new Date().toISOString() };
   const good = lastGood.current;
-  const kept = data.source === "fallback" && good !== null && good.tenantId === context.tenantId && good.issueCode === activeIssueCode ? good : null;
+  const kept = data.source === "fallback" && good !== null && good.tenantId === context.tenantId && good.issueCode === activeIssueCode && good.batchId === completionBatchId ? good : null;
   const stale = kept !== null && kept.issues.length > 0;
   const issues = stale ? kept.issues : data.issues;
   const summary: LegacyImportIssueSummary | null = stale ? kept.summary : data.summary;
@@ -105,11 +109,6 @@ export function LegacyHoldsPage() {
     setArchive((current) => (current !== null && current.issue.id === issue.id ? { issue, lookup } : current));
   };
 
-  const onFilterCard = (issueCode: string) => {
-    setActiveIssueCode((current) => (current === issueCode ? null : issueCode));
-    setExpandedId(null);
-  };
-
   const submit = async () => {
     if (!action || !canResolve(action.issue) || !note.trim()) return;
     setBusy(true);
@@ -134,18 +133,57 @@ export function LegacyHoldsPage() {
     setMessage(null);
   };
 
-  const lastLoad = summary?.lastLoad ?? null;
-  const lastLoadLook = [
-    { icon: Car, color: "var(--color-status-info)", value: lastLoad ? lastLoad.processes : "—", label: "Em processo" },
-    { icon: Hourglass, color: "var(--color-status-warning)", value: lastLoad ? lastLoad.waiting : "—", label: "Em espera" },
-    { icon: Archive, color: "var(--color-status-draft)", value: lastLoad ? lastLoad.excluded : "—", label: "Excluídos" },
-    { icon: HelpCircle, color: "var(--color-status-pending)", value: lastLoad ? summary?.unidentifiedVehicles ?? "—" : "—", label: "Não identificados" },
-  ];
+  const completable = canResolveHolds && ready && !stale ? rows.filter((issue) => issue.completion && issue.state === "open") : [];
+  const canCompleteBatch = groupCompletableLegacyHolds(completable).some((group) => group.length > 1);
+  const automaticWindow = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!completionBatchId || automaticWindow.current === completionBatchId) return;
+    const pending = completable.filter(({ importBatchId }) => importBatchId === completionBatchId);
+    const first = pending[0];
+    if (!first) return;
+    automaticWindow.current = completionBatchId;
+    const batch = groupCompletableLegacyHolds(pending).some((group) => group.length > 1);
+    setCompletion({ issues: batch ? pending : [first], batch, tenantId: context.tenantId });
+  }, [completable, completionBatchId, context.tenantId]);
 
   return (
-    <section className="page-stack">
-      <PageHeader kicker="MIGRAÇÃO" title="Área de espera" subtitle="Itens da migração que esperam uma decisão: nada é descartado, e cada decisão leva um motivo."
-        actions={canSeeAccounts ? <button type="button" className="pat-btn" onClick={() => setAccountsOpen(true)}>Contas antigas</button> : undefined} />
+    <section className="page-stack" data-aparencia="A">
+      <PageHeader kicker="ADMINISTRAÇÃO" title="Área de espera" subtitle="Confira as pendências da migração e complete os cadastros que podem entrar."
+        actions={(
+          <>
+            {ready && summary?.byCode.length ? (
+              <button type="button" className="pat-btn" aria-expanded={filterOpen} onClick={() => setFilterOpen((open) => !open)}>
+                <SlidersHorizontal size={15} /> Filtrar{activeIssueCode ? " (1)" : ""}
+              </button>
+            ) : null}
+            {canSeeAccounts ? <button type="button" className="pat-btn" onClick={() => setAccountsOpen(true)}>Contas antigas</button> : null}
+            {canCompleteBatch ? (
+              <button type="button" className="pat-btn pat-btn--primary" onClick={() => setCompletion({ issues: completable, batch: true, tenantId: context.tenantId })}>
+                Completar em lote
+              </button>
+            ) : null}
+          </>
+        )} />
+      {filterOpen && ready && summary?.byCode.length ? (
+        <div className="pat-filter-card legacy-holds-filter">
+          <label>
+            Motivo
+            <select className="ui-input" value={activeIssueCode ?? ""} onChange={(event) => {
+              setActiveIssueCode(event.target.value || null);
+              setExpandedId(null);
+            }}>
+              <option value="">Todos</option>
+              {summary.byCode.map(({ issueCode, count }) => <option key={issueCode} value={issueCode}>{legacyHoldIssueLabel(issueCode)} ({count})</option>)}
+            </select>
+          </label>
+          <dl className="legacy-holds-load">
+            <div><dt>Em processo</dt><dd>{summary.lastLoad?.processes ?? "—"}</dd></div>
+            <div><dt>Em espera</dt><dd>{summary.lastLoad?.waiting ?? "—"}</dd></div>
+            <div><dt>Excluídos</dt><dd>{summary.lastLoad?.excluded ?? "—"}</dd></div>
+            <div><dt>Não identificados</dt><dd>{summary.lastLoad ? summary.unidentifiedVehicles : "—"}</dd></div>
+          </dl>
+        </div>
+      ) : null}
 
       {stale ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
@@ -175,46 +213,6 @@ export function LegacyHoldsPage() {
         <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem permissão para consultar a área de espera da migração." />
       ) : null}
 
-      {ready && summary !== null && summary.byCode.length > 0 ? (
-        <div className="aparos-blocos-c acervo-blocos" role="group" aria-label="Pendências por motivo" aria-live="polite">
-          {summary.byCode.map((group) => {
-            const label = legacyHoldIssueLabel(group.issueCode);
-            const pressed = activeIssueCode === group.issueCode;
-            return (
-              <button
-                key={group.issueCode}
-                type="button"
-                className="aparos-bloco-c acervo-bloco"
-                aria-pressed={pressed}
-                aria-label={`${label}: ${group.count} — ${pressed ? "remover o filtro" : "filtrar a lista"}`}
-                onClick={() => onFilterCard(group.issueCode)}
-              >
-                <span className="acervo-bloco__t">
-                  <b>{group.count}</b>
-                  <span>{label}</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
-
-      {ready && summary !== null ? (
-        <div className="pat-kpi-row pat-kpi-row--4" role="group" aria-label="Números da última carga">
-          {lastLoadLook.map((kpi) => (
-            <KpiStatCard
-              key={kpi.label}
-              icon={kpi.icon}
-              iconColor={kpi.color}
-              iconBg={`color-mix(in srgb, ${kpi.color} 12%, var(--surface-panel))`}
-              value={kpi.value}
-              label={kpi.label}
-              hint={lastLoad === null ? "Indisponível" : undefined}
-            />
-          ))}
-        </div>
-      ) : null}
-
       {!loading && failed ? (
         <StatePanel
           tone="error"
@@ -228,7 +226,19 @@ export function LegacyHoldsPage() {
 
       {ready && issues.length > 0 ? (
         <>
-          <FilterChip label={CARDS.find((card) => card.key === filter)?.label ?? null} onClear={() => setFilter(null)} />
+          <div className="legacy-holds-toolbar">
+            <label>
+              Situação
+              <select className="ui-input" value={filter ?? ""} onChange={(event) => {
+                setFilter(CARDS.find(({ key }) => key === event.target.value)?.key ?? null);
+                setExpandedId(null);
+              }}>
+                <option value="">Todas</option>
+                {CARDS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+            <span>{rows.length} {rows.length === 1 ? "pendência" : "pendências"}</span>
+          </div>
           {rows.length === 0 ? (
             <StatePanel tone="empty" title="Nada neste recorte" detail="Nenhum item da lista se encaixa no filtro escolhido." />
           ) : (
@@ -237,6 +247,7 @@ export function LegacyHoldsPage() {
               expandedId={expandedId}
               onToggle={(issue) => setExpandedId((current) => (current === issue.id ? null : issue.id))}
               canResolve={canResolve}
+              onComplete={completable.length ? (issue) => setCompletion({ issues: [issue], batch: false, tenantId: context.tenantId }) : undefined}
               onDecide={onDecide}
               onOpenArchive={(issue) => void openArchive(issue)}
               canOpenArchive={canOpenArchive}
@@ -248,9 +259,19 @@ export function LegacyHoldsPage() {
         </>
       ) : null}
 
+      {completion && completion.tenantId === context.tenantId && canResolveHolds && !forbidden ? (
+        <LegacyCriteriaWindowModal
+          context={context}
+          issues={completion.issues}
+          batch={completion.batch}
+          onClose={() => setCompletion(null)}
+          onSaved={() => void refresh()}
+        />
+      ) : null}
+
       {action ? (
         <Modal title={action.decision === "accepted" ? "Aceitar no arquivo" : "Resolver pendência"} open onClose={() => setAction(null)}>
-          <p><strong>{legacyHoldIssueLabel(action.issue.issueCode)}</strong> · {action.issue.sourceTable}</p>
+          <p><strong>{legacyHoldIssueLabel(action.issue.issueCode)}</strong> · {legacyHoldSourceLabel(action.issue.sourceTable)}</p>
           <textarea className="ui-input" rows={4} aria-label="Motivo da decisão" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Motivo da decisão (obrigatório)" />
           {message ? <p className="ui-alert ui-alert--danger" role="alert">{message}</p> : null}
           <div className="work-orders-actions">

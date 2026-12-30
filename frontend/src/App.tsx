@@ -245,7 +245,10 @@ export function LegacyHoldsRoute() {
   const { session } = useAuth();
   const { permissions } = usePermissions();
 
-  if (search.get("vista") !== "contas") return <LegacyHoldsPage />;
+  if (search.get("vista") !== "contas") {
+    const batchId = search.get("completar") ?? "";
+    return <LegacyHoldsPage completionBatchId={/^[0-9a-f-]{36}$/i.test(batchId) ? batchId : undefined} />;
+  }
   if (!canReactivateLegacyAccounts(permissions, session?.user?.backendRoles)) {
     return <ErrorState title="Acesso não autorizado" detail="Só o administrador da empresa reativa contas do sistema antigo." />;
   }
@@ -1270,7 +1273,7 @@ export function App() {
             <Route
               path="/legacy-import/holds"
               element={
-                <PermissionGuard permissions={["legacy_import:read_holds"]}>
+                <PermissionGuard permissions={["legacy_import:read", "legacy_import:read_holds"]}>
                   <LegacyHoldsRoute />
                 </PermissionGuard>
               }

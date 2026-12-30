@@ -66,8 +66,11 @@ export function createLegacyImportRunOperation(dependencies?: LegacyImportRunDep
 
       const service = new LegacyImportService(runner);
       const batch = await service.run(actor, input, { tables: request.tables });
+      const canComplete = batch.rows_held > 0n && actor.permissions.includes("legacy_import:read")
+        && actor.permissions.includes("legacy_import:read_holds") && actor.permissions.includes("legacy_import:hold_resolve");
       response.json({ data: {
         dryRun: false,
+        ...(canComplete && { completionPath: "/legacy-import/holds?completar=" + encodeURIComponent(batch.id) }),
         targetYardLegacyId: request.targetYardLegacyId,
         batchId: batch.id,
         state: batch.state,
@@ -96,7 +99,7 @@ async function requireWholeCompany(actor: AuthenticatedActor, resolveReach: Lega
   }
 }
 
-async function readApprovedInput(
+export async function readApprovedInput(
   source: LegacyImportApprovedSource,
   actor: AuthenticatedActor,
   request: LegacyImportRunInput,

@@ -7,12 +7,14 @@ import { resolveEffectiveActorAccessScope, type UserAccessScopeReader } from "..
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { isPayoutPlatformIdentity } from "../payouts/payout-platform-identity.js";
 import { LEGACY_ISSUE_POLICY, issueSeverity } from "./contracts/legacy-issue-policy.js";
+import { canCompleteLegacyCriteria } from "./legacy-import-yard-completion-prisma.js";
 import { LEGACY_M02_TABLE_SPECS } from "./importers/m02.js";
 import type {
   LegacyImportIssueListFilters,
   LegacyImportIssueRepository,
   LegacyImportIssueScope,
   LegacyImportYardCompletionAnswers,
+  LegacyImportUserCompletionAnswers,
   ResolveLegacyImportIssueInput,
 } from "./legacy-import-issues.repository.js";
 import { LegacyImportIssueRepositoryError } from "./legacy-import-issues.repository.js";
@@ -63,7 +65,12 @@ export class LegacyImportIssuesService {
     if (!scope.access.organizationWide) {
       return { data: (await this.repository.list(actor.tenantId, filters, scope)).map(toLegacyImportIssueDto) };
     }
-    const result = await this.repository.listWithSummary(actor.tenantId, filters, scope);
+    const includeCompletion = canCompleteLegacyCriteria(actor, scope.access);
+    const result = await this.repository.listWithSummary(actor.tenantId, filters, {
+      ...scope,
+      ...(includeCompletion && this.repository.completeYard && { includeCompletion: true }),
+      ...(includeCompletion && this.repository.completeUser && { userCompletionActor: actor }),
+    });
     return { data: result.data.map(toLegacyImportIssueDto), summary: result.summary };
   }
 
@@ -117,6 +124,17 @@ export class LegacyImportIssuesService {
     // A tentativa posterior à decisão tem auditoria própria que precisa estar confirmada antes do 409.
     if (result.yardId === null) throw new LegacyImportIssueError(409, "issue_already_decided");
     return { yardId: result.yardId };
+  }
+
+  async completeUser(actor: AuthenticatedActor, issueId: string, answers: LegacyImportUserCompletionAnswers) {
+    requirePermission(actor, "legacy_import:hold_resolve");
+    if (!isUuid(issueId)) throw new LegacyImportIssueError(400, "issue_id_invalid");
+    const scope = await this.resolveScope(actor);
+    if (!canCompleteLegacyCriteria(actor, scope.access)) throw new LegacyImportIssueError(403, "legacy_import_user_complete_forbidden");
+    if (!this.repository.completeUser) throw new LegacyImportIssueError(503, "legacy_import_source_unavailable");
+    const userId = await this.repository.completeUser(actor, issueId, answers);
+    if (!userId) throw new LegacyImportIssueError(409, "issue_already_decided");
+    return { userId };
   }
 
   private async resolveScope(actor: AuthenticatedActor): Promise<LegacyImportIssueScope> {
@@ -500,9 +518,11 @@ function requirePermission(actor: AuthenticatedActor, permission: string): void 
 }
 
 function toLegacyImportIssueDto(issueRecord: LegacyImportIssue): LegacyImportIssueDto {
+  const issue = issueRecord as LegacyImportIssue & Pick<LegacyImportIssueDto, "completion" | "archiveRecordId">;
   return {
-    id: issueRecord.id,
-    archiveRecordId: (issueRecord as LegacyImportIssue & { archiveRecordId?: string | null }).archiveRecordId ?? null,
+    id: issue.id,
+    ...(issue.completion && { completion: issue.completion }),
+    archiveRecordId: issue.archiveRecordId ?? null,
     importBatchId: issueRecord.import_batch_id,
     sourceTable: issueRecord.source_table,
     issueCode: issueRecord.issue_code as LegacyImportIssueDto["issueCode"],

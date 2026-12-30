@@ -18,11 +18,20 @@ test("T-17/T-20 POST complete: critério, cadastro, repetição e alçada antes 
   const userId = randomUUID();
   const issueId = randomUUID();
   const yardId = randomUUID();
+  const newUserId = randomUUID();
+  let userWrites = 0;
   let roles: Role[] = ["tenant_admin"];
   let permissions: Permission[] = ["legacy_import:run", "legacy_import:hold_resolve"];
   let delegated = 0;
   let writes = 0;
   const repository = {
+    async completeUser(actor, id, answers) {
+      assert.equal(actor.tenantId, tenantId);
+      assert.equal(id, issueId);
+      assert.deepEqual(answers, { email: "corrigido@example.invalid" });
+      userWrites++;
+      return newUserId;
+    },
     async completeYard(actor, id, input) {
       delegated++;
       assert.equal(actor.tenantId, tenantId);
@@ -36,7 +45,7 @@ test("T-17/T-20 POST complete: critério, cadastro, repetição e alçada antes 
       writes++;
       return { kind: "completed", yardId };
     },
-  } satisfies Pick<LegacyImportIssueRepository, "completeYard">;
+  } satisfies Pick<LegacyImportIssueRepository, "completeYard" | "completeUser">;
   const service = new LegacyImportIssuesService({
     ...repository,
     async list() { return []; },
@@ -59,11 +68,11 @@ test("T-17/T-20 POST complete: critério, cadastro, repetição e alçada antes 
   await once(server, "listening");
   const { port } = server.address() as AddressInfo;
 
-  async function complete(answers: Record<string, unknown>, sessionTenantId = tenantId) {
+  async function complete(answers: Record<string, unknown>, sessionTenantId = tenantId, kind?: "user") {
     const token = await signAccessToken({ user_id: userId, tenant_id: sessionTenantId, email: "fixture@example.invalid", roles });
     const response = await fetch(`http://127.0.0.1:${port}/api/v1/legacy-import/holds/${issueId}/complete`, {
       method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ answers }),
+      body: JSON.stringify({ answers, kind }),
     });
     return { status: response.status, body: await response.json() };
   }
@@ -89,4 +98,13 @@ test("T-17/T-20 POST complete: critério, cadastro, repetição e alçada antes 
   assert.equal(delegated, 3);
   assert.deepEqual(await complete({ address: "Rua de teste" }), completed);
   assert.equal(writes, 1);
+
+  roles = ["tenant_admin"];
+  permissions = ["legacy_import:run", "legacy_import:hold_resolve"];
+  assert.equal((await complete({ email: "malformado" }, tenantId, "user")).status, 400);
+  assert.equal(userWrites, 0);
+  assert.deepEqual(await complete({ email: "corrigido@example.invalid" }, tenantId, "user"), {
+    status: 200, body: { data: { userId: newUserId } },
+  });
+  assert.equal(userWrites, 1);
 });

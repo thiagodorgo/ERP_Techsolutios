@@ -14,6 +14,8 @@ export type LegacyImportIssueListFilters = {
 export type LegacyImportIssueScope = {
   readonly access: EffectiveUserAccessScope;
   readonly readableBranchIds: ReadonlySet<string>;
+  readonly includeCompletion?: boolean;
+  readonly userCompletionActor?: AuthenticatedActor;
 };
 
 export type LegacyImportIssueSummary = {
@@ -37,11 +39,23 @@ export type LegacyImportYardCompletionAnswers = {
   readonly confirmSharedAccount?: boolean;
 };
 
+export type LegacyImportUserCompletionAnswers = {
+  readonly name?: string;
+  readonly email?: string;
+  readonly legacyProfileKey?: string;
+  readonly yardLegacyIds?: readonly string[];
+};
+
 export type LegacyImportYardCompletionResult =
   | { readonly kind: "completed"; readonly yardId: string }
   | { readonly kind: "already_decided"; readonly yardId: string | null };
 
 export interface LegacyImportIssueRepository {
+  completeUser?(
+    actor: AuthenticatedActor,
+    issueId: string,
+    answers: LegacyImportUserCompletionAnswers,
+  ): Promise<string | null>;
   completeYard?(
     actor: AuthenticatedActor,
     issueId: string,

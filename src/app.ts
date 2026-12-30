@@ -134,7 +134,7 @@ import {
   createLegacyImportRunRouter,
   type LegacyImportRunDependencies,
 } from "./modules/legacy-import/index.js";
-import type { LegacyImportIssuesServiceResolver } from "./modules/legacy-import/legacy-import-issues.controller.js";
+import { createDefaultLegacyImportIssuesService, type LegacyImportIssuesServiceResolver } from "./modules/legacy-import/legacy-import-issues.controller.js";
 import type { PersistentAuthorizationResolver } from "./modules/core-saas/middleware/persistent-rbac-context.middleware.js";
 import { createLegacyMediaUploadRouter } from "./modules/legacy-import/index.js";
 import type { LegacyMediaUploadServiceResolver } from "./modules/legacy-import/legacy-media-upload.controller.js";
@@ -331,7 +331,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   ));
   app.use("/api/v1", attachAuthenticatedActor(), createReportRouter(undefined, undefined, undefined, options.resolveBillingReportService));
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyImportIssuesRouter(
-    options.resolveLegacyImportIssuesService,
+    options.resolveLegacyImportIssuesService ?? (() => createDefaultLegacyImportIssuesService(importRun)),
     options.resolveLegacyImportIssuesAuthorization,
   ));
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyImportRunRouter(

@@ -106,6 +106,7 @@ const ERP_RULES: Readonly<Record<string, Rule>> = {
   "/controle/usuarios/acessos": audit,
   "/controle/usuarios/sessoes": one("sessions:read"),
   "/audit": audit,
+  "/legacy-import/holds": (access) => access.can("legacy_import:read") && access.can("legacy_import:read_holds"),
   "/telemetria/quilometragem": telemetry,
   "/telemetria/acessos": telemetry,
   "/telemetria/recusas": telemetry,
