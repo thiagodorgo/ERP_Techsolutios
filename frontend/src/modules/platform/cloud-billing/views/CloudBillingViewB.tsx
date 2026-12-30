@@ -3,7 +3,7 @@ import { ALERT_LABEL, alertLabelOf, monthName } from "../cloud-billing.labels";
 import { formatBRL, formatCount, formatRate, geometryNumber, marginBandOf, type Geometry, type MarginBand } from "../cloud-billing.money";
 import type { CloudBillingView, SeriesPoint } from "../cloud-billing.state";
 import type { AlertKind } from "../cloud-billing.types";
-import { buildKpis, BillingSection, ChartLegend, CloudBillingBanners, CloudBillingHeader, CostShareBars, KpiBlock, ListPanel, plain, SixMonthsChart, TopCostBars, type CloudBillingViewProps, type KpiKey, type KpiModel } from "./cloudBilling.shared";
+import { buildKpis, BillingSection, ChartLegend, CloudBillingBanners, CloudBillingHeader, CostShareBars, KpiBlock, ListPanel, plain, SixMonthsChart, TopCostBars, type CloudBillingViewProps, type KpiKey } from "./cloudBilling.shared";
 import { AttentionPanel } from "./CloudBillingViewA";
 import { BridgeCard, ClosingCard, GroupsPanel, MarginMonthCard } from "./CloudBillingClosingPanels";
 
@@ -52,23 +52,7 @@ function TrendFooter({ trend }: { readonly trend: Trend | undefined }) {
 }
 
 // ---- indicador pequeno (o `mini-kpi` da referência), que filtra a lista ----------------------------------------------
-function MiniKpi({ kpi, pressed, onTarget }: { readonly kpi: KpiModel; readonly pressed: boolean; readonly onTarget: (key: string) => void }) {
-  const Icon = kpi.icon;
-  return (
-    <div className="cb-alvo" data-alvo={kpi.alvo}>
-      <button type="button" className="cb-mini" aria-pressed={pressed} aria-label={`${kpi.label}: ${plain(kpi.value)} — filtrar a lista`} onClick={() => onTarget(kpi.alvo)}>
-        <span className="pat-kpi__tile cb-mini__tile" style={{ background: kpi.iconBg, color: kpi.iconColor }} aria-hidden="true">
-          <Icon size={14} />
-        </span>
-        <span className="cb-mini__text">
-          {kpi.label}
-          <small>{kpi.hint}</small>
-        </span>
-        <b className="cb-mini__value">{kpi.value}</b>
-      </button>
-    </div>
-  );
-}
+
 
 // ---- dispersão assinatura × custo -----------------------------------------------------------------------------------
 const SCATTER_TONE: Readonly<Record<AlertKind, ScatterTone>> = { critical: "danger", warning: "warning", none: "success", no_subscription: "neutral", cost_missing: "muted", unknown: "muted" };
@@ -224,10 +208,15 @@ export function CloudBillingViewB(props: CloudBillingViewProps) {
           <KpiBlock key={key} kpi={kpis[key]} pressed={model.ui.alvo === key} onTarget={onTarget} footer={<TrendFooter trend={trend[key]} />} />
         ))}
       </div>
-      <div className="cb-mini-grid">
-        {SMALL.map((key) => (
-          <MiniKpi key={key} kpi={kpis[key]} pressed={model.ui.alvo === key} onTarget={onTarget} />
-        ))}
+      <div className="pat-filtro-chip-bar" role="group" aria-label="Outros recortes de custo">
+        {SMALL.map((key) => {
+          const { alvo, label, value, hint } = kpis[key];
+          return (
+            <button key={key} type="button" className="pat-btn" title={hint} aria-pressed={model.ui.alvo === alvo} onClick={() => onTarget(alvo)}>
+              {label} · {value}
+            </button>
+          );
+        })}
       </div>
       <div className="cb-ana">
         <ScatterCard model={model} onTarget={onTarget} />
