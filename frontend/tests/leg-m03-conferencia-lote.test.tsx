@@ -65,6 +65,8 @@ test("T-32: pessoa confere a seleção antes de gravar e vê a recusa por veícu
     });
     await act(task);
     assert.match(text(container), /TST1A11/, "a fila real carregou antes de procurar a ação");
+    assert.equal(elements(container, (el) => el.localName === "input" && propsOf(el).placeholder === "Placa ou modelo…").length,
+      0, "a busca fica só na barra lateral");
     const open = button("Batem exatamente");
     assert.ok(open, "a conferência oferece os candidatos do servidor");
     await act(async () => { (propsOf(open).onClick as () => void)(); });

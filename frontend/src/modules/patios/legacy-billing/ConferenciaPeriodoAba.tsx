@@ -1,7 +1,7 @@
 import { AlertTriangle, CheckCircle2, ClipboardCheck, Hourglass } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { ProportionBars, type ProportionBarItem } from "../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../components/dense-list";
@@ -9,7 +9,7 @@ import { DenseTable } from "../../../components/dense-list";
 import { DetailProp, KpiStatCard, StatusPill, TablePager } from "../../../components/patterns";
 import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
 import { StatePanel } from "../../../components/patterns/StatePanel";
-import { Alert, Button, Card, SearchBar, Skeleton } from "../../../components/ui";
+import { Alert, Button, Card, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { isPlatformAdmin } from "../../../navigation/types";
 import { usePermissions } from "../../../providers/PermissionProvider";
@@ -87,7 +87,8 @@ export function ConferenciaPeriodoAba() {
 }
 
 function ConferenciaPeriodoFila() {
-  const [search, setSearch] = useState("");
+  const [queryParams] = useSearchParams();
+  const search = queryParams.get("q") ?? "";
   const settledSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS); // LEGACY_QUEUE_DEBOUNCE
   // Abre no que falta fazer: a pessoa do balcão chega com o papel na mão.
   const [filter, setFilter] = useState<LegacyCheckStatus | "all">("pending");
@@ -101,6 +102,7 @@ function ConferenciaPeriodoFila() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [checking, setChecking] = useState<LegacyQueueRow | null>(null);
   const [version, setVersion] = useState(0);
+  useEffect(() => setOpenId(null), [search]);
   const [batchQuery, setBatchQuery] = useState<LegacyQueueQuery | null>(null);
 
   const query = useMemo<LegacyQueueQuery>(
@@ -185,14 +187,6 @@ function ConferenciaPeriodoFila() {
     <div className="page-stack" data-screen="conferencia-periodo">
       <div style={toolbar}>
         <p style={{ ...muted, flex: "1 1 320px" }}>Compare o recibo antigo com o ERP e registre até que dia já foi pago. Sem isso, o veículo que veio do sistema antigo não sai do pátio.</p>
-        <SearchBar
-          value={search}
-          onChange={(value) => {
-            setSearch(value);
-            setOpenId(null);
-          }}
-          placeholder="Placa ou modelo…"
-        />
       </div>
 
       {data.canReviewBatch && rows === "ready" ? (

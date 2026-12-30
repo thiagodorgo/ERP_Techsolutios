@@ -23,7 +23,7 @@ after(() => {
 
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter } = await import("react-router-dom");
+const { MemoryRouter, useNavigate } = await import("react-router-dom");
 const { LiberacoesPage } = await import("../src/modules/patios/release/pages/LiberacoesPage");
 const { ConferenciaPeriodoAviso } = await import("../src/modules/patios/legacy-billing/ConferenciaPeriodoAba");
 const { LiberacaoPanel } = await import("../src/modules/patios/release/components/LiberacaoPanel");
@@ -177,12 +177,25 @@ async function mount(node: React.ReactElement, permissions: string[], path = "/p
   const container = dom.doc.createElement("div");
   dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
+  let navigate: ReturnType<typeof useNavigate> | undefined;
+  function ObserveNavigation() {
+    navigate = useNavigate();
+    return null;
+  }
   await act(async () => {
-    root.render(h(MemoryRouter, { initialEntries: [path] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, node))) as never) as never);
+    root.render(h(MemoryRouter, { initialEntries: [path] }, h(React.Fragment, null, h(ObserveNavigation),
+      h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, node)))) as never) as never);
   });
   await settle();
   return {
     container,
+    async search(value: string) {
+      const params = new URLSearchParams({ aba: "conferencia" });
+      if (value) params.set("q", value);
+      assert.ok(navigate);
+      await act(async () => navigate?.("/patios/liberacoes?" + params));
+      await settle();
+    },
     unmount: async () => {
       await act(async () => root.unmount());
       dom.doc.body.removeChild(container);
@@ -318,12 +331,7 @@ function holdSearchDelay() {
     },
   };
 }
-const typeSearch = async (container: MiniDomNode, value: string) => {
-  const box = all(container, (el) => el.localName === "input" && propsOf(el).placeholder === "Placa ou modelo…")[0];
-  await change(box, value, "campo de busca");
-};
-
-test("busca da fila espera a pessoa parar de digitar e cancela o pedido velho", async () => {
+test("consulta da fila agrupa mudanças da rota e cancela o pedido velho", async () => {
   resetNetwork();
   const queueCalls = () => calls.filter((call) => call.url.includes("/queue"));
   const clock = holdSearchDelay();
@@ -333,7 +341,7 @@ test("busca da fila espera a pessoa parar de digitar e cancela o pedido velho", 
     assert.equal(queueCalls().length, 1);
     let release: (response: Response) => void = () => undefined;
     onQueue = () => new Promise<Response>((resolve) => { release = resolve; });
-    for (const value of ["T", "TS", "TST", "TST2", "TST2B", "TST2B2", "TST2B22"]) await typeSearch(page.container, value);
+    for (const value of ["T", "TS", "TST", "TST2", "TST2B", "TST2B2", "TST2B22"]) await page.search(value);
     assert.equal(queueCalls().length, 1, "digitando, nenhum pedido");
     assert.equal(clock.pending(), 1, "cada letra recomeça a espera");
     await clock.pass();
@@ -342,7 +350,7 @@ test("busca da fila espera a pessoa parar de digitar e cancela o pedido velho", 
     // Trocou a busca com o pedido no ar: o velho é cancelado, e a resposta atrasada dele não aparece.
     const late = release;
     onQueue = () => json(200, { ...QUEUE, data: [row(PID, "NOV4D44", "pending")] });
-    await typeSearch(page.container, "NOV");
+    await page.search("NOV");
     await clock.pass();
     const [, old, current] = queueCalls();
     assert.deepEqual([old?.signal?.aborted, current?.signal?.aborted, queueCalls().length], [true, false, 3]);
@@ -367,7 +375,7 @@ test("busca nova volta para a primeira pagina num pedido so", async () => {
     const goNext = () => press(all(page.container, (el) => el.localName === "button" && text(el).includes("Próxima"))[0], "Próxima");
     await goNext();
     for (const value of ["TST", "", "TST"]) {
-      await typeSearch(page.container, value);
+      await page.search(value);
       await clock.pass();
       if (value) await goNext();
     }
