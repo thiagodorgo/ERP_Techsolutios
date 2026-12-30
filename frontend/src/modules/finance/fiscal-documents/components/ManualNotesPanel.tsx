@@ -109,11 +109,11 @@ export function ManualNotesPanel({ processId, onWindowChange }: {
     );
   } else {
     const columns: DenseColumn<ManualNote>[] = [
-      { key: "type", header: "TIPO", render: (note) => MANUAL_NOTE_TYPE_LABEL[note.documentType] },
-      { key: "number", header: "NÚMERO", width: 170, tabular: true, render: (note) => <b>{note.documentNumber}</b> },
-      { key: "issued", header: "EMISSÃO", width: 112, tabular: true, render: (note) => formatIssueDay(note.issueDate) },
-      { key: "origin", header: "ORIGEM", width: 150, render: () => <StatusPill sm {...MANUAL_NOTE_ORIGIN} /> },
-      { key: "status", header: "SITUAÇÃO", width: 130, render: (note) => <StatusPill sm {...MANUAL_NOTE_STATUS[note.status]} /> },
+      { key: "type", header: "Tipo", render: (note) => MANUAL_NOTE_TYPE_LABEL[note.documentType] },
+      { key: "number", header: "Número", width: "13%", tabular: true, render: (note) => note.documentNumber },
+      { key: "issued", header: "Emissão", width: "16%", tabular: true, render: (note) => formatIssueDay(note.issueDate) },
+      { key: "origin", header: "Origem", width: "21%", render: () => <StatusPill sm {...MANUAL_NOTE_ORIGIN} /> },
+      { key: "status", header: "Situação", width: "18%", render: (note) => <StatusPill sm {...MANUAL_NOTE_STATUS[note.status]} /> },
     ];
     body = (
       <>
@@ -206,12 +206,14 @@ function ManualNoteDetail({ context, processId, note, canWrite, onVoid }: {
               "Chave de acesso guardada com a nota"
             )}
           </DetailProp>
+          {note.justification ? <DetailProp label="Justificativa do lançamento">{note.justification}</DetailProp> : null}
+          {note.notes ? <DetailProp label="Observação">{note.notes}</DetailProp> : null}
         </div>
         <div className="pat-ab-detail-col">
           <DetailProp label="Data de emissão">{formatIssueDay(note.issueDate)}</DetailProp>
           <DetailProp label="Lançada à mão em">{formatDateTime(note.createdAt)}</DetailProp>
           {active ? null : <DetailProp label="Anulada em">{formatDateTime(note.voidedAt)}</DetailProp>}
-          {note.justification ? <DetailProp label="Justificativa do lançamento">{note.justification}</DetailProp> : null}
+          {!active && note.voidReason ? <DetailProp label="Motivo da anulação">{note.voidReason}</DetailProp> : null}
         </div>
       </div>
       <ManualNoteFiles context={context} processId={processId} noteId={note.id} canUpload={canWrite && active}>

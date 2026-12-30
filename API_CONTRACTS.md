@@ -2499,7 +2499,7 @@ Caminhos sob `/api/v1`. O processo precisa pertencer à organização autenticad
 | Método | Caminho | Permissão | Resposta |
 |---|---|---|---|
 | POST | `/impound-processes/:processId/manual-fiscal-documents` | fiscal_documents:issue + screen:patios:processo:nfse | 201 com a nota e replayed. |
-| GET | `/impound-processes/:processId/manual-fiscal-documents` | fiscal_documents:read | 200 com a lista do processo e a justificativa de cada lançamento em justification, inclusive das notas anuladas. |
+| GET | `/impound-processes/:processId/manual-fiscal-documents` | fiscal_documents:read | 200 com a lista do processo, justificativa em `justification`, observação em `notes` e motivo da anulação em `voidReason`. Observação e motivo são nulos quando ausentes. O retorno também inclui notas anuladas. |
 | POST | `/impound-processes/:processId/manual-fiscal-documents/:documentId/void` | fiscal_documents:issue + screen:patios:processo:nfse | 200 com a nota anulada e replayed. |
 | POST | `/impound-processes/:processId/manual-fiscal-documents/:documentId/files` | fiscal_documents:issue + screen:patios:processo:nfse | 201 com os dados públicos do arquivo. Envie um arquivo no campo `file` de um multipart. |
 | GET | `/impound-processes/:processId/manual-fiscal-documents/:documentId/files` | fiscal_documents:read | 200 com a lista de arquivos, inclusive de nota anulada. |
