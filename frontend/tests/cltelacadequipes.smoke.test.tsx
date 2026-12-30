@@ -41,8 +41,11 @@ const party = (id: string, name: string, kinds: string[]) => ({
 const people = [party("pe-1", "Pessoa Um", ["CLIENT"]), party("pe-2", "Pessoa Dois", ["SUPPLIER"])];
 const registry = (url: URL) => {
   const kind = url.searchParams.get("kind");
-  const rows = people.filter((item) => !kind || item.kinds.includes(kind)).map((item) => ({ party: item, processCount: 0, activeProcessCount: 0 }));
-  return { data: { rows, total: rows.length, page: 1, pageSize: 25, summary: { active: 2, noDocument: 0, noAddress: 2, withProcess: 0 }, byKind: { CLIENT: 1, SUPPLIER: 1 }, registrationsByMonth: [] } };
+  const search = url.searchParams.get("search")?.toLowerCase() ?? "";
+  const rows = people
+    .filter((item) => (!kind || item.kinds.includes(kind)) && item.displayName.toLowerCase().includes(search))
+    .map((item) => ({ party: item, processCount: 0, activeProcessCount: 0 }));
+  return { data: { rows, total: rows.length, page: 1, pageSize: 25, summary: { active: 2, noDocument: 0, noAddress: 2, withProcess: 0 }, byKind: { CLIENT: 1, SUPPLIER: 1 }, registrationsByMonth: [{ month: "2026-06", total: 2 }] } };
 };
 
 type Mode = "ok" | "fail" | "hang" | "refused";
@@ -204,7 +207,7 @@ async function montar(screen: Screen, cenario: { permissions?: readonly string[]
     await act(async () => { root.unmount(); });
     doc.body.removeChild(container);
   };
-  return { all, byClass, botao, rows, row, card, cardValue, bars, state, detail, chips, clicar, tecla, segundoPlano, fechar, server, html: () => serialize(container) };
+  return { all, byClass, botao, rows, row, card, cardValue, bars, state, detail, chips, clicar, tecla, segundoPlano, fechar, server, html: () => serialize(container), esperar, act };
 }
 
 for (const [nome, screen] of Object.entries(SCREENS)) {
@@ -367,3 +370,44 @@ for (const [nome, botao] of [["equipes", "Desativar"], ["financeiras", "Inativar
     await tela.fechar();
   });
 }
+
+for (const [nome, query, id] of [
+  ["financeiras", "Banco Dois", "bk-2"],
+  ["equipes", "Equipe Gama", "eq-3"],
+  ["filiais", "NRT", "fi-2"],
+  ["pessoas", "Pessoa Dois", "pe-2"],
+] as const) {
+  test(`D-BUSCA-PADRAO: ${nome} abre o resultado da barra lateral sem campo próprio`, async () => {
+    const { findPaletteItems } = await import("../src/components/command-palette/sources");
+    const tela = await montar(SCREENS[nome]!);
+    try {
+      assert.equal(tela.all((el) => el.localName === "input" && (el.getAttribute("type") === "search" || el.getAttribute("placeholder")?.startsWith("Buscar") === true)).length, 0);
+      const found = await findPaletteItems(query);
+      assert.deepEqual(found.map((item) => item.id), [id]);
+      await tela.act(() => found[0]!.open());
+      await tela.esperar();
+      assert.equal(tela.row(id)?.getAttribute("aria-expanded"), "true");
+      assert.equal(tela.chips().length, 1);
+      await tela.clicar(tela.all((el) => el.getAttribute("aria-label") === "Limpar filtro")[0]);
+      assert.equal(tela.rows().length, SCREENS[nome]!.rows);
+    } finally {
+      await tela.fechar();
+    }
+    const negado = await montar(SCREENS[nome]!, { permissions: [] });
+    try {
+      assert.deepEqual(await findPaletteItems(query), []);
+    } finally {
+      await negado.fechar();
+    }
+  });
+}
+
+test("P-ONDAS-ACABAMENTO: o mês em Pessoas é exibido em português", async () => {
+  const tela = await montar(SCREENS.pessoas!);
+  try {
+    assert.match(tela.html(), /junho de 2026/);
+    assert.doesNotMatch(tela.html(), />2026-06</);
+  } finally {
+    await tela.fechar();
+  }
+});

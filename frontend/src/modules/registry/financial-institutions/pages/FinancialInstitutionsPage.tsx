@@ -3,10 +3,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
@@ -98,6 +99,20 @@ function FinancialInstitutionsContent() {
     dense.setSearch(item.name);
     setExpandedId(item.id);
   }
+  const paletteSource = (search: string) =>
+    filterItems(items, { search, isActive: "all" }).map((item) => ({
+      id: item.id,
+      label: item.name,
+      open: () => {
+        setFilter(null);
+        setStatus("all");
+        setInstitutionId(item.id);
+        dense.setSearch("");
+        setExpandedId(item.id);
+      },
+    }));
+  usePaletteSource(canRead ? paletteSource : null);
+
   function openCreate() { setEditing(null); setModalOpen(true); }
   function openEdit(item: FinancialInstitutionItem) { if (!item.isGlobal) { setEditing(item); setModalOpen(true); } }
   const sending = useRef(false);
@@ -123,7 +138,7 @@ function FinancialInstitutionsContent() {
 
   return (
     <section className="page-stack work-orders-page">
-      <PageHeader kicker="Cadastros" title="Financeiras" subtitle="Bancos e financeiras credoras dos veículos financiados que entram no pátio." actions={<><SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar pelo nome…" />{canManage ? <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}><Plus size={15} aria-hidden /> Nova financeira</button> : null}</>} />
+      <PageHeader kicker="Cadastros" title="Financeiras" subtitle="Bancos e financeiras credoras dos veículos financiados que entram no pátio." actions={canManage ? <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}><Plus size={15} aria-hidden /> Nova financeira</button> : null} />
       {error && lastUpdatedAt ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
       {actionError ? <Alert title="Ação não concluída" tone="danger">{actionError}</Alert> : null}
 
@@ -140,6 +155,7 @@ function FinancialInstitutionsContent() {
         <Alert title="Nomes parecidos" tone="info">Ao cadastrar, a tela avisa quando o nome lembra um que já existe (pelo nome ou pelos outros nomes), para não nascer duplicata.</Alert>
       </Card> : null}
 
+      <FilterChip label={dense.search ? `Busca: ${dense.search}` : null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
       <FilterChip label={filter ? labels[filter] : null} onClear={() => setFilter(null)} />
       <FilterChip label={chosen ? chosen.name : null} onClear={() => setInstitutionId(null)} />
 

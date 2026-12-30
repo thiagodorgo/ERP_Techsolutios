@@ -2,10 +2,11 @@ import { AlertTriangle, Building2, FileImage, Layers, MapPin, Pencil, Plus, User
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
-import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
+import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, sortItems, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -309,6 +310,19 @@ function FiliaisContent() {
 
   const dense = useDenseList<BranchItem>({ items: baseItems, columns, filter: filterBranches, defaultSort: { key: "name", dir: "asc" } });
 
+  const paletteSource = (search: string) =>
+    sortItems(filterBranches(baseItems, { search, isActive: dense.status }), columns, dense.sort)
+      .slice(0, dense.pageSize)
+      .map((item) => ({
+        id: item.id,
+        label: item.name,
+        open: () => {
+          dense.setSearch(search);
+          setExpandedKey(item.id);
+        },
+      }));
+  usePaletteSource(canRead ? paletteSource : null);
+
   function renderTypedDetail(branch: BranchItem) {
     const mother = parentName(branch);
     return (
@@ -413,15 +427,10 @@ function FiliaisContent() {
       title="Filiais"
       subtitle="Filiais, setores e UOPs da organização."
       actions={
-        canRead ? (
-          <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, código ou CNPJ…" />
-            {canCreate && kindView !== "UOP" ? (
-              <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
-                <Plus size={15} aria-hidden /> {createLabel}
-              </button>
-            ) : null}
-          </>
+        canRead && canCreate && kindView !== "UOP" ? (
+          <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
+            <Plus size={15} aria-hidden /> {createLabel}
+          </button>
         ) : undefined
       }
     />
@@ -551,6 +560,7 @@ function FiliaisContent() {
         </Card>
       ) : null}
 
+      <FilterChip label={dense.search ? `Busca: ${dense.search}` : null} onClear={() => { dense.setSearch(""); setExpandedKey(null); }} />
       <FilterChip label={kindChipLabel} onClear={() => selectKind("FILIAL")} />
       <FilterChip
         label={activeChipLabel}
