@@ -216,6 +216,8 @@ test("M09-06 Entradas e saídas: sem a lista de setores e pátios a tela segue e
 test("M09-06 Processos: a UOP segue o pátio, vai ao servidor, fica no endereço e cai quando o pátio muda", async () => {
   const page = await mount(ProcessosPage, { permissions: ["impound:read", "yard:read"] });
   try {
+    assert.equal(page.select("UOP"), undefined, "os filtros avançados começam fechados");
+    await page.click("Filtrar");
     assert.ok("disabled" in propsOf(page.select("UOP") as MiniDomElement) && propsOf(page.select("UOP") as MiniDomElement).disabled, "sem pátio não há UOP para escolher");
     await page.choose("Pátio", YARD);
     assert.deepEqual(page.options("UOP"), ["Todas as UOPs", "Posto da Serra"]);
@@ -234,6 +236,7 @@ test("M09-06 Processos: a UOP segue o pátio, vai ao servidor, fica no endereço
 test("M09-06 Processos: a UOP do endereço volta ligada", async () => {
   const page = await mount(ProcessosPage, { permissions: ["impound:read", "yard:read"], path: `/?patio=${YARD}&uop=${UOP}` });
   try {
+    await page.click("Filtrar");
     assert.equal(propsOf(page.select("UOP") as MiniDomElement).value, UOP);
     assert.ok(page.calls.some((call) => call.url.pathname === "/impound-processes" && call.url.searchParams.get("uop_id") === UOP));
   } finally { await page.unmount(); }
@@ -522,6 +525,7 @@ test("M09-06 Processos: prestador e guincheiro filtram, ficam no endereço e seg
   const query = () => page.calls.filter((call) => call.url.pathname === "/impound-processes" && call.url.searchParams.get("limit") !== "1").at(-1)!.url.searchParams;
   let target = "";
   try {
+    await page.click("Filtrar");
     assert.deepEqual(page.options("Prestador"), ["Todos os prestadores", "Prestador Dois (inativo)", "Prestador Um"]);
     await page.choose("Prestador", SUP);
     assert.deepEqual(page.options("Guincheiro"), ["Todos os guincheiros", "Ana"], "só os do prestador");
@@ -543,6 +547,7 @@ test("M09-06 Processos: prestador e guincheiro filtram, ficam no endereço e seg
 test("M09-06 Processos: sem ler prestadores os filtros não aparecem e nada é pedido", async () => {
   const page = await mount(ProcessosPage, { permissions: ["impound:read", "yard:read"], extra: parties });
   try {
+    await page.click("Filtrar");
     assert.equal(page.select("Prestador"), undefined);
     assert.equal(page.select("Guincheiro"), undefined);
     assert.equal(page.calls.some((call) => ["/suppliers", "/tow-drivers", "/authority-credentials"].includes(call.url.pathname)), false);

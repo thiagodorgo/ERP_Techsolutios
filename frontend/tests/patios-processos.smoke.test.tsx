@@ -95,12 +95,9 @@ test("processos renderiza cabeçalho, subtítulo, filtros e estado vazio honesto
   // B-LEG-M01-04 (04b): título e subtítulo da referência aprovada (`processos-3opcoes.reference.html`).
   assert.match(html, /<h1[^>]*>Processos<\/h1>/);
   assert.match(html, /Veículos sob custódia nos pátios da organização/);
-  // Filtros: Fila + Situação + Pátio (page-header com ações à direita; §11). B-LEG-M01-02: a busca é de servidor multi-campo.
-  assert.match(html, /Fila/);
+  assert.match(html, /<button[^>]*aria-expanded="false"[^>]*aria-controls="filtros-processos"[^>]*>Filtrar<\/button>/);
   assert.match(html, /Situação/);
-  assert.match(html, /Pátio/);
-  assert.match(html, /Buscar por placa, chassi, RENAVAM, documento, fabricante, modelo ou cor/);
-  assert.match(html, /Tipo de veículo/);
+  assert.doesNotMatch(html, /<div id="filtros-processos"|Buscar por placa, chassi, RENAVAM/);
   // D-007: modo mock não fabrica linhas.
   assert.match(html, /Nenhum processo de custódia/);
   assert.doesNotMatch(html, /ABC-?1234|proc-1/);

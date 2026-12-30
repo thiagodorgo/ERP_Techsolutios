@@ -109,7 +109,7 @@ export function GuincheiroFormModal({ guincheiro, context, equipment, onClose, o
 
   return (
     <Modal size="lg" open title={isEdit ? "Editar guincheiro" : "Novo guincheiro"} onClose={onClose}>
-      <form onSubmit={submit} noValidate className="page-stack">
+      <form onSubmit={submit} noValidate className="page-stack fleet-registration-form">
         {error ? (
           <div role="alert">
             <Alert title="Não foi possível salvar" tone="danger">
@@ -164,14 +164,14 @@ export function GuincheiroFormModal({ guincheiro, context, equipment, onClose, o
         {dropsSavedVehicle && savedVehicle ? (
           <p role="note" className="pat-ab-detail-note">O equipamento gravado ({savedVehicle.plate}) é de outro fornecedor e sai deste guincheiro ao salvar.</p>
         ) : null}
-        <div className="pat-ab-detail-actions">
+        <footer className="pat-ab-detail-actions fleet-form-actions">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
           <Button type="submit" disabled={saving}>
             {saving ? "Salvando…" : isEdit ? "Salvar alterações" : "Registrar guincheiro"}
           </Button>
-        </div>
+        </footer>
       </form>
     </Modal>
   );

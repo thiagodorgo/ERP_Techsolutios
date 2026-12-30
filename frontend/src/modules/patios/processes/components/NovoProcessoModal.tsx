@@ -1,7 +1,7 @@
 import type { CSSProperties, FormEvent, KeyboardEvent, ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { Alert, Badge, Button, Checkbox, EmptyState, ErrorState, Input, Modal, Select, Skeleton, StepList } from "../../../../components/ui";
+import { Alert, Badge, Button, Checkbox, EmptyState, ErrorState, Input, Modal, Select, Skeleton, StepList, Tabs } from "../../../../components/ui";
 import { AddressFields, type AddressValue } from "../../../../components/patterns/AddressFields";
 import { ApiError, type ApiErrorProcess } from "../../../../services/api/client";
 import { formatMoney } from "../../charges/charges.adapter";
@@ -105,6 +105,8 @@ export function NovoProcessoModal({
   const [optionsNonce, setOptionsNonce] = useState(0);
   const [branchOptions, setBranchOptions] = useState<ProcessBranchOptions>({ sectors: [], uops: [], defaultBranchId: null, defaultUopId: null });
   const [branchState, setBranchState] = useState<LoadState>("loading");
+  const [vehicleSection, setVehicleSection] = useState("vehicle");
+  const [originSection, setOriginSection] = useState("origin");
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ProcessCreateField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [notice, setNotice] = useState<OpenNotice | null>(null);
@@ -115,6 +117,12 @@ export function NovoProcessoModal({
   const saved = useRef(false);
   const step = Math.min(Math.max(form.step, 0), 2);
   const actionsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (fieldErrors.removalCalledTime || fieldErrors.removalArrivalTime || fieldErrors.removalDistanceKm) setOriginSection("route");
+    else if (Object.keys(fieldErrors).length > 0) setOriginSection("origin");
+    if (Object.keys(fieldErrors).length > 0) setVehicleSection("vehicle");
+  }, [fieldErrors]);
+
 
   // O aviso cresce abaixo da dobra: a janela rola até ele e os botões ficarem à vista.
   useEffect(() => {
@@ -426,8 +434,12 @@ export function NovoProcessoModal({
   const profile = profiles.find((item) => item.id === form.profileId);
   const timesWarning = removalTimesWarning(form.removalCalledTime, form.removalArrivalTime);
 
+  const showRoute = originSection === "route";
   const vehicleStep = (
-    <div className="work-order-form-grid">
+    <div className="process-form-sections">
+      <Tabs tabs={[{ id: "vehicle", label: "Veículo e proprietário" }, { id: "address", label: "Endereço do proprietário" }]} active={vehicleSection} onChange={setVehicleSection} />
+      <div hidden={vehicleSection !== "vehicle"}>
+    <div className="work-order-form-grid process-form-grid">
       <h3 style={sectionTitle}>Veículo</h3>
       <div style={fullWidth}>
         <Checkbox label="Bem não identificado (sem placa legível no veículo)" checked={form.unidentified} onChange={(event) => set("unidentified", event.target.checked)} />
@@ -492,10 +504,10 @@ export function NovoProcessoModal({
         <Input label="Modelo *" value={form.model} maxLength={80} placeholder="Ex.: Strada" onChange={(event) => set("model", event.target.value)} aria-invalid={invalid("vehicleModel")} />
       </Field>
       <Field error={fieldError("vehicleColor")}>
-        <Input label="Cor *" value={form.color} maxLength={40} onChange={(event) => set("color", event.target.value)} aria-invalid={invalid("vehicleColor")} />
+        <Input label="Cor *" className="ui-input process-short-input" value={form.color} maxLength={40} onChange={(event) => set("color", event.target.value)} aria-invalid={invalid("vehicleColor")} />
       </Field>
-      <Input label="Ano" value={form.year} type="number" min={1900} max={2200} onChange={(event) => set("year", event.target.value)} />
-      <Input label="Lacre" value={form.sealNumber} maxLength={80} placeholder="Nº do lacre" autoComplete="off" onChange={(event) => set("sealNumber", event.target.value)} />
+      <Input label="Ano" className="ui-input process-short-input" value={form.year} type="number" min={1900} max={2200} onChange={(event) => set("year", event.target.value)} />
+      <Input label="Lacre" className="ui-input process-short-input" value={form.sealNumber} maxLength={80} placeholder="Nº do lacre" autoComplete="off" onChange={(event) => set("sealNumber", event.target.value)} />
       <Input label="Nº do motor" value={form.engineNumber} maxLength={120} placeholder="Como está no documento" autoComplete="off" onChange={(event) => set("engineNumber", event.target.value.toUpperCase())} />
 
       <h3 style={sectionTitle}>Proprietário</h3>
@@ -504,12 +516,19 @@ export function NovoProcessoModal({
           <Input label="Nome do proprietário *" value={form.ownerName} maxLength={160} onChange={(event) => set("ownerName", event.target.value)} aria-invalid={invalid("ownerName")} />
         </Field>
       </div>
+    </div>
+      </div>
+      <div hidden={vehicleSection !== "address"}>
       <AddressFields value={form.ownerAddress} onChange={(value: AddressValue) => set("ownerAddress", value)} context={context} />
+      </div>
     </div>
   );
 
   const originStep = (
-    <div className="work-order-form-grid">
+    <div className="process-form-sections">
+      <Tabs tabs={[{ id: "origin", label: "Solicitação e entrada" }, { id: "route", label: "Trajeto e horários" }]} active={showRoute ? "route" : "origin"} onChange={setOriginSection} />
+      <div hidden={showRoute}>
+    <div className="work-order-form-grid process-form-grid">
       <h3 style={sectionTitle}>Quem pediu a remoção</h3>
       <Field
         error={fieldError("profileId")}
@@ -529,21 +548,18 @@ export function NovoProcessoModal({
           maxLength={200}
           onChange={(event) => set("originAuthority", event.target.value)}
           aria-invalid={invalid("originAuthority")}
-          helper="Órgão que originou a solicitação de remoção."
         />
       </Field>
       <Field error={fieldError("removalDocumentNumber")}>
         <Input label="Documento de remoção *" value={form.removalDocumentNumber} maxLength={80} autoComplete="off" onChange={(event) => set("removalDocumentNumber", event.target.value)} aria-invalid={invalid("removalDocumentNumber")} />
       </Field>
       <Input label="Nº do procedimento/auto" value={form.caseNumber} maxLength={60} placeholder="Opcional" autoComplete="off" onChange={(event) => set("caseNumber", event.target.value)} />
-      <div style={fullWidth}>
-        <Input label="Fundamento legal" value={form.legalBasis} maxLength={200} autoComplete="off" onChange={(event) => set("legalBasis", event.target.value)} helper="Ex.: CTB art. 271." />
-      </div>
+      <Input label="Fundamento legal" value={form.legalBasis} maxLength={200} autoComplete="off" onChange={(event) => set("legalBasis", event.target.value)} placeholder="Ex.: CTB art. 271" />
 
       <h3 style={sectionTitle}>Onde o veículo fica</h3>
       <Field
         error={fieldError("yardId")}
-        tag={yards.length === 1 && form.yardId === yards[0].id ? <Badge tone="info">do seu recorte</Badge> : null}
+        tag={yards.length === 1 && form.yardId === yards[0].id ? <Badge tone="info">Do seu acesso</Badge> : null}
       >
         <Select label="Pátio *" value={form.yardId} onChange={(event) => changeYard(event.target.value)} disabled={optionsState !== "ready"} aria-invalid={invalid("yardId")}>
           <option value="">{optionsState === "loading" ? "Carregando pátios…" : "Selecione o pátio…"}</option>
@@ -554,7 +570,7 @@ export function NovoProcessoModal({
       </Field>
       <Field
         error={fieldError("branchId")}
-        tag={form.branchId && form.branchId === branchOptions.defaultBranchId ? <Badge tone="info">do seu recorte</Badge> : null}
+        tag={form.branchId && form.branchId === branchOptions.defaultBranchId ? <Badge tone="info">Do seu acesso</Badge> : null}
       >
         <Select
           label="Setor"
@@ -586,11 +602,9 @@ export function NovoProcessoModal({
           ))}
         </Select>
       </Field>
-      <p style={{ ...noteStyle, ...fullWidth }}>
-        {branchState === "error"
-          ? "Não foi possível carregar setores e UOPs. O processo pode seguir sem eles; o servidor herda o que o seu acesso permitir."
-          : "Só os setores do seu acesso e só as UOPs do pátio escolhido. Trocar o pátio limpa a UOP."}
-      </p>
+      {branchState === "error" ? (
+        <p style={{ ...noteStyle, ...fullWidth }}>Setores e UOPs não carregaram. O processo pode seguir com o que o seu acesso permite.</p>
+      ) : null}
 
       <h3 style={sectionTitle}>Remoção</h3>
       <Field error={fieldError("enteredAt")}>
@@ -615,9 +629,7 @@ export function NovoProcessoModal({
             helper="Data de outro dia exige a autorização diária de lançamento fora do prazo."
           />
         </Field>
-      ) : (
-        <div />
-      )}
+      ) : null}
       <RemovalPartyFields
         value={{ supplierId: form.supplierId, towDriverId: form.towDriverId, authorityCredentialId: form.authorityCredentialId }}
         options={parties}
@@ -626,9 +638,11 @@ export function NovoProcessoModal({
         onChange={(next) => { setPartyNotice(null); setForm((current) => ({ ...current, ...next })); }}
       />
       {partyNotice ? <div role="status" style={fullWidth}>{partyNotice}</div> : null}
-      <div style={fullWidth}>
-        <Input label="Motorista" value={form.driverName} maxLength={160} onChange={(event) => set("driverName", event.target.value)} />
+    </div>
       </div>
+      <div hidden={!showRoute}>
+        <div className="work-order-form-grid process-form-grid">
+          <Input label="Motorista" value={form.driverName} maxLength={160} onChange={(event) => set("driverName", event.target.value)} />
       <Field error={fieldError("removalCalledTime")}>
         <Input label="Hora do chamado" type="time" value={form.removalCalledTime} onChange={(event) => set("removalCalledTime", event.target.value)} aria-invalid={invalid("removalCalledTime")} />
       </Field>
@@ -638,9 +652,10 @@ export function NovoProcessoModal({
       <Field error={fieldError("removalDistanceKm")}>
         <Input label="Km percorrido (só ida)" value={form.removalDistanceKm} inputMode="decimal" maxLength={13} placeholder="0" onChange={(event) => set("removalDistanceKm", event.target.value)} aria-invalid={invalid("removalDistanceKm")} />
       </Field>
-      <div />
       <Input label="Cidade de origem" value={form.removalOriginCity} maxLength={160} onChange={(event) => set("removalOriginCity", event.target.value)} />
       <Input label="Cidade de destino" value={form.removalDestinationCity} maxLength={160} onChange={(event) => set("removalDestinationCity", event.target.value)} />
+        </div>
+      </div>
     </div>
   );
 
@@ -678,12 +693,6 @@ export function NovoProcessoModal({
   );
 
   const bodies = [vehicleStep, originStep, reviewStep];
-  const summaries = [
-    [form.unidentified ? [form.plate, "Bem não identificado"].filter(Boolean).join(" · ") : form.plate || form.chassis || form.renavam, vehicleSummary].filter(Boolean).join(" · "),
-    [form.removalDocumentNumber, yardName, sectorName, uopName, formatEntryDate(form.enteredAt)].filter(Boolean).join(" · "),
-    "",
-  ];
-
   return (
     <ProcessFormModal title="Novo processo" onClose={onClose}>
       <form onSubmit={handleSubmit} noValidate>
@@ -695,18 +704,17 @@ export function NovoProcessoModal({
         ) : null}
         <StepList
           label="Novo processo"
+          compact
           steps={STEP_NAMES.map((name, index) => ({
             key: name,
             state: index < step ? "done" : index === step ? "current" : "future",
             heading: `Passo ${index + 1} de 3 · ${name}`,
-            doneLabel: index < step ? "feito" : undefined,
-            futureTitle: name,
             action: index < step ? (
               <button type="button" className="ui-steps__action" disabled={saving} onClick={() => goTo(index)}>
                 Alterar
               </button>
             ) : undefined,
-            children: index < step ? <p className="ui-steps__resumo">{summaries[index] || "—"}</p> : bodies[index],
+            children: bodies[index],
           }))}
         />
         <div className="process-form-actions" ref={actionsRef}>

@@ -139,7 +139,7 @@ export function GuincheirosPage() {
     { key: "fullName", header: "Nome", width: "1fr", sortable: true, sortValue: (item) => item.fullName ?? "", render: (item) => <strong title={item.fullName ?? ""}>{item.fullName ?? "—"}</strong> },
     { key: "supplier", header: "Fornecedor", width: "160px", sortable: true, sortValue: (item) => supplierById.get(item.supplierId ?? "") ?? "", render: (item) => <span title={supplierById.get(item.supplierId ?? "")}>{supplierById.get(item.supplierId ?? "") ?? "—"}</span> },
     { key: "yard", header: "Pátio", width: "120px", sortable: true, sortValue: (item) => yardById.get(item.yardId ?? "") ?? "", render: (item) => <span title={yardById.get(item.yardId ?? "")}>{yardById.get(item.yardId ?? "") ?? "—"}</span> },
-    { key: "isActive", header: "Situação", width: "72px", sortable: true, sortValue: (item) => (item.isActive ? 1 : 0), render: (item) => <Chip tone={getGuincheiroStatusTone(item.isActive)}>{getGuincheiroStatusLabel(item.isActive)}</Chip> },
+    { key: "isActive", header: "Situação", width: "104px", sortable: true, sortValue: (item) => (item.isActive ? 1 : 0), render: (item) => <Chip tone={getGuincheiroStatusTone(item.isActive)}>{getGuincheiroStatusLabel(item.isActive)}</Chip> },
   ];
 
   const foundItem = summarizedItems.find((item) => item.id === foundId);

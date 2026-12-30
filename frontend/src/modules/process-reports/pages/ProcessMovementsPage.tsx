@@ -1,3 +1,4 @@
+import { useCompactOperationalTable } from "../../../hooks/useCompactOperationalTable";
 import { ArrowDownToLine, CalendarDays, CarFront, Filter, LogIn, LogOut, Printer, Warehouse } from "lucide-react";
 import React from "react";
 import { useCallback, useMemo, useState } from "react";
@@ -136,11 +137,13 @@ export function ProcessMovementsContent(props: {
   /** A lista na tela ainda é a do recorte anterior: Exportar e Imprimir esperam a leitura nova. */
   readonly reading?: boolean;
 }) {
+  const compactTable = useCompactOperationalTable();
   const [visible, setVisible] = useState(["plate", "brand", "model", "drv", "owner", "status", "yard", "entry", "exit"]);
-  const columns = movementColumns().filter((column) => visible.includes(column.key));
+  const columns = movementColumns().filter((column) => visible.includes(column.key) && (!compactTable || ["plate", "model", "status", "entry", "exit"].includes(column.key)));
   const disabled = props.status === "error" || props.status === "forbidden";
   const actionStatus = reportActionStatus(props.status, props);
   const showList = props.status === "ready" || (props.status !== "error" && props.status !== "forbidden" && props.stale && props.data.items.length > 0);
+  const canOpenDossier = props.permissions.includes("impound:read");
   const place = props.place ?? NO_PLACE;
   const chips = [
     ...(props.plate && props.onClearPlate ? [{ key: "plate", label: `Placa: ${props.plate}`, clear: props.onClearPlate }] : []),
@@ -164,12 +167,12 @@ export function ProcessMovementsContent(props: {
     <section className="page-stack process-reports-page" data-screen="process-movements">
       <ProcessReportStyles />
       <PageHeader kicker="RELATÓRIOS" title="Entradas e saídas" subtitle="Veículos que entraram e saíram do pátio no período." actions={actions} />
+      <ActionAlerts exportState={props.exportState} printState={props.printState} />
+      {props.stale && !disabled ? <StaleDataBanner lastUpdatedAt={null} onRetry={props.onRetry} /> : null}
+      <div className="pat-kpi-row pat-kpi-row--4">{GROUPS.map(({ key, label, icon }) => <KpiStatCard key={key} icon={icon} iconColor="var(--color-core-primary)" iconBg="var(--surface-subtle)" value={disabled ? "—" : props.data.groups[key]} label={label} onClick={disabled ? undefined : () => props.onGroup(props.activeGroup === key ? null : key)} pressed={props.activeGroup === key} />)}</div>
       {props.filtersOpen ? <ReportFilterCard id="rel-filtros-movimentos" period={props.period} dateTypes={["auto", "entry", "exit", "payment"]} lockedByGroup={Boolean(props.activeGroup)} onPeriod={props.onPeriod} onClearAll={props.onClearAll} canClear={chips.length > 0 || props.period.preset !== "30d"}>
         <PlaceFilters place={place} scopes={props.scopes ?? NO_SCOPES} parties={props.parties} failed={Boolean(props.scopesFailed)} onRetry={props.onRetryScopes} onPlace={props.onPlace} />
       </ReportFilterCard> : null}
-      <ActionAlerts exportState={props.exportState} printState={props.printState} />
-      {props.stale && !disabled ? <StaleDataBanner lastUpdatedAt={null} onRetry={props.onRetry} /> : null}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "var(--space-12)" }}>{GROUPS.map(({ key, label, icon }) => <KpiStatCard key={key} icon={icon} iconColor="var(--color-core-primary)" iconBg="var(--surface-subtle)" value={disabled ? "—" : props.data.groups[key]} label={label} onClick={disabled ? undefined : () => props.onGroup(props.activeGroup === key ? null : key)} pressed={props.activeGroup === key} />)}</div>
       <ActiveFilterChips chips={chips} />
       {props.status === "loading" ? <div className="pat-skel"><Skeleton lines={8} /></div> : null}
       {props.status === "forbidden" ? <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar este relatório." /> : null}
@@ -177,7 +180,7 @@ export function ProcessMovementsContent(props: {
       {props.status === "empty" ? <StatePanel tone="empty" title="Nenhum veículo com estes filtros" detail="Ajuste o período ou os filtros para consultar outros veículos." /> : null}
       {showList ? <>
         <Card title="Veículos por tipo"><ProportionBars kind="filter" ariaLabel="Filtrar por tipo de veículo" pressedKey={props.selectedVehicleTypeId} onSelect={(id) => props.onVehicleType(props.selectedVehicleTypeId === id ? null : id)} items={props.data.byVehicleType.map((item) => ({ key: item.vehicleTypeId ?? item.name, label: item.name, value: item.quantity, displayValue: `${item.quantity} · ${item.percent === null ? "—" : `${item.percent}%`}`, color: "var(--color-core-primary)" }))} /></Card>
-        <Card title="Veículos" action={<span>{props.data.pagination.total} registro(s)</span>}><div className="process-report-table"><DenseTable rows={props.data.items} keyForRow={(row) => row.id} columns={columns} sort={null} onSort={() => undefined} expandedKey={props.expandedId} onRowClick={(row) => props.onExpand(row.id)} cellTitle={(row, key) => String(valueFor(row, key) ?? "—")} renderDetail={(row) => <MovementDetail row={row} />} /></div><Pager pagination={props.data.pagination} onPage={props.onPage} /></Card>
+        <Card title="Veículos" action={<span>{props.data.pagination.total} registro(s)</span>}><div className="processos-list-tools"><PlaceSelect id="rel-situacao" label="Situação" all="Todas as situações" value={place.status} options={SITUATION_OPTIONS} onChange={(status) => props.onPlace?.({ ...place, status })} /></div><div className="process-report-table"><DenseTable rows={props.data.items} keyForRow={(row) => row.id} columns={columns} sort={null} onSort={() => undefined} expandedKey={props.expandedId} onRowClick={(row) => props.onExpand(row.id)} cellTitle={(row, key) => String(valueFor(row, key) ?? "—")} renderDetail={(row) => <MovementDetail row={row} canOpenDossier={canOpenDossier} />} /></div><Pager pagination={props.data.pagination} onPage={props.onPage} /></Card>
       </> : null}
     </section>
   );
@@ -206,7 +209,7 @@ function PlaceFilters({ place, scopes, parties, failed, onRetry, onPlace }: { re
       {parties?.canSuppliers ? <PlaceSelect id="rel-prestador" label="Prestador" all={parties.status === "loading" ? "Carregando…" : "Todos os prestadores"} value={place.supplierId} options={parties.suppliers} onChange={(supplierId) => { const next = withSupplier({ supplierId: place.supplierId ?? "", towDriverId: place.towDriverId ?? "" }, supplierId ?? "", parties.towDrivers); onPlace?.({ ...place, supplierId, towDriverId: next.towDriverId || undefined }); }} /> : null}
       {parties?.canTowDrivers ? <PlaceSelect id="rel-guincheiro" label="Guincheiro" all={parties.status === "loading" ? "Carregando…" : "Todos os guincheiros"} value={place.towDriverId} options={towDriversOf(parties.towDrivers, place.supplierId ?? "")} onChange={(towDriverId) => onPlace?.({ ...place, towDriverId })} /> : null}
       {parties?.canSuppliers && parties.status === "error" ? <div role="alert" className="pat-filter-field">Prestadores e guincheiros não carregaram. <button type="button" className="pat-link" onClick={parties.retry}>Tentar de novo</button></div> : null}
-      <PlaceSelect id="rel-situacao" label="Situação" all="Todas as situações" value={place.status} options={SITUATION_OPTIONS} onChange={(status) => onPlace?.({ ...place, status })} />
+
       {failed ? <div role="alert" className="pat-filter-field">Setores, pátios e UOPs não carregaram. <button type="button" className="pat-link" onClick={onRetry}>Tentar de novo</button></div> : null}
     </>
   );
@@ -327,7 +330,7 @@ export function ProcessReportStyles() {
 .process-reports-page { container-type: inline-size; }
 .process-report-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; max-width: 100cqi; }
 .process-report-table { overflow-x: auto; contain: inline-size; }
-.process-report-table > .pat-ab-table { min-width: 860px; }
+.process-report-table > .pat-ab-table { min-width: 520px; }
 `}</style>;
 }
 
@@ -342,5 +345,5 @@ function movementColumns(): DenseColumn<ProcessReportRow>[] {
   return [["plate", "Placa"], ["brand", "Marca"], ["model", "Modelo"], ["drv", "DRV"], ["owner", "Proprietário"], ["status", "Situação"], ["yard", "Pátio"], ["entry", "Entrada"], ["exit", "Saída"]].map(([key, header]) => ({ key, header, width: widths[key], render: (row) => <span title={String(valueFor(row, key) ?? "—")}>{valueFor(row, key) ?? "—"}</span> }));
 }
 function valueFor(row: ProcessReportRow, key: string) { return key === "owner" ? row.ownerName : key === "yard" ? row.yardName : key === "entry" ? formatDate(row.enteredAt) : key === "exit" ? formatDate(row.exitedAt) : row[key as keyof ProcessReportRow] as string | number | null | undefined; }
-function MovementDetail({ row }: { readonly row: ProcessReportRow }) { return <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "var(--space-12)" }}><span><strong>Tipo</strong><br />{row.vehicleTypeName ?? "—"}</span><span><strong>Setor</strong><br />{row.sectorName ?? "—"}</span><span><strong>UOP</strong><br />{row.uopName ?? "—"}</span><span><strong>Delegacia</strong><br />{row.authorityName ?? "—"}</span><span><strong>Origem</strong><br />{row.origin ?? "—"}</span><span><strong>Entradas no período</strong><br />{row.entriesInPeriod ?? "—"}</span><Link to={`/patios/processos/${encodeURIComponent(row.id)}`}>Abrir o dossiê do processo</Link></div>; }
+function MovementDetail({ row, canOpenDossier }: { readonly row: ProcessReportRow; readonly canOpenDossier: boolean }) { return <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "var(--space-12)" }}><span><strong>Tipo</strong><br />{row.vehicleTypeName ?? "—"}</span><span><strong>Setor</strong><br />{row.sectorName ?? "—"}</span><span><strong>UOP</strong><br />{row.uopName ?? "—"}</span><span><strong>Delegacia</strong><br />{row.authorityName ?? "—"}</span><span><strong>Origem</strong><br />{row.origin ?? "—"}</span><span><strong>Entradas no período</strong><br />{row.entriesInPeriod ?? "—"}</span>{canOpenDossier ? <div className="process-report-detail-actions"><Link className="pat-btn" to={`/patios/processos/${encodeURIComponent(row.id)}`}>Abrir o dossiê do processo</Link></div> : null}</div>; }
 function Pager({ pagination, onPage }: { readonly pagination: ProcessMovementsReport["pagination"]; readonly onPage: (offset: number) => void }) { const first = pagination.total ? pagination.offset + 1 : 0; const last = Math.min(pagination.offset + pagination.limit, pagination.total); return <TablePager pageSize={pagination.limit} onPageSize={() => undefined} rangeLabel={`${first}–${last} de ${pagination.total}`} canPrev={pagination.offset > 0} canNext={pagination.offset + pagination.limit < pagination.total} onPrev={() => onPage(Math.max(0, pagination.offset - pagination.limit))} onNext={() => onPage(pagination.offset + pagination.limit)} />; }

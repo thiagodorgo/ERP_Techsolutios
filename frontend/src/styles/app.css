@@ -10670,3 +10670,101 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 @media (max-width: 720px) { .pat-form-colunas { grid-template-columns: minmax(0, 1fr); } .pat-form-colunas__dupla { grid-column: auto; } }
 /* detalhe que reflui em janela estreita, sem partir data e texto letra a letra */
 .pat-ab-detail-grid.pat-detalhe-fluido { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+
+/* Painel operacional dos processos e barra das listas de pátio. */
+.processos-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-12);
+  margin-bottom: var(--space-12);
+}
+.processos-chart-grid .ui-column-bars__label { min-height: 2lh; flex-shrink: 0; }
+.processos-list-tools { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-12); margin-bottom: var(--space-12); }
+.processos-more { margin: var(--space-16) 0; }
+.processos-more > summary { color: var(--text-strong); cursor: pointer; margin-bottom: var(--space-12); }
+@media (max-width: 720px) {
+  .processos-chart-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.process-form-grid,
+.process-address {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-8) var(--space-12);
+  align-items: start;
+}
+.process-address,
+.process-form-section { grid-column: 1 / -1; }
+.process-form-section { margin: 0; color: var(--text-strong); font-size: var(--text-sm); }
+.process-form-grid .ui-field,
+.process-form-grid > div,
+.process-address > * { min-width: 0; }
+.process-form-grid .process-short-input,
+.process-address .process-short-input { max-width: 12ch; }
+.process-form-grid .ui-badge { text-transform: none; }
+.process-form-grid .ui-field small,
+.fleet-registration-form .ui-field small { font-weight: 400; color: var(--text-secondary); }
+.process-form-grid .ui-field small.form-error,
+.fleet-registration-form .ui-field small.form-error { color: var(--color-status-danger); }
+.fleet-registration-form .fleet-form-actions { justify-content: flex-end; }
+.fleet-authorization-filters { margin-bottom: var(--space-12); }
+.fleet-authorization-filters > summary { color: var(--text-strong); cursor: pointer; }
+.fleet-authorization-filters[open] > summary { margin-bottom: var(--space-12); }
+.fleet-list-note { color: var(--text-secondary); font-size: var(--text-xs); }
+.removals-summary { width: min(100%, 270px); }
+.dispatch-incoming { margin-top: var(--space-16); }
+@media (max-width: 1199px) {
+  .process-form-grid,
+  .process-address { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 670px) {
+  .process-form-grid,
+  .process-address { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.dossie-sections .pat-ab-detail-cell { padding: var(--space-12); }
+.dossie-section-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-12); }
+.dossie-section-detail,
+.dossie-restrictions > li {
+  padding: var(--space-12);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-8);
+  background: var(--surface-panel);
+}
+.dossie-restrictions { display: grid; gap: var(--space-8); list-style: none; padding: 0; }
+.dossie-restrictions > li { padding: var(--space-8); }
+.dossie-restriction-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-8);
+  margin: 0;
+}
+.dossie-restriction-grid dt { font-size: var(--text-xs); color: var(--text-secondary); }
+.dossie-restriction-grid dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 670px) {
+  .dossie-section-summary { grid-template-columns: minmax(0, 1fr); }
+}
+
+.process-form-sections > .ui-tabs { margin-bottom: var(--space-12); }
+.process-form-grid .ui-field { gap: var(--space-4); }
+
+@media (max-width: 1180px) {
+  .processos-operacionais .processos-table-scroll .pat-ab-table { min-width: 500px; }
+}
+
+.dossie-restrictions-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); margin-bottom: var(--space-8); }
+.dossie-restrictions-heading h3 { font-size: var(--text-sm); margin: 0; }
+
+.ui-steps.ui-steps--compact { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-8); margin-bottom: var(--space-12); }
+.ui-steps--compact .ui-steps__item { margin: 0; min-width: 0; padding: 0 0 0 32px; }
+.ui-steps--compact .ui-steps__item::before { content: none; }
+.ui-steps--compact .ui-steps__head { gap: var(--space-4); flex-wrap: wrap; align-content: center; margin: 0; }
+.ui-steps--compact .ui-steps__action { margin-left: 0; padding: 1px var(--space-4); }
+
+@media (max-width: 1180px) {
+  .reboques-table-scroll .pat-ab-table { min-width: 515px; }
+}
+
+.process-report-detail-actions { grid-column: 1 / -1; }
+
+.ui-steps--compact ~ .ui-steps__body[hidden] { display: none; }

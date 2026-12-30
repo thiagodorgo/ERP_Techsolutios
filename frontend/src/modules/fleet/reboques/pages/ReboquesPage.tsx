@@ -1,3 +1,4 @@
+import { useCompactOperationalTable } from "../../../../hooks/useCompactOperationalTable";
 import { AlertTriangle, CalendarX, CheckCircle2, Clock, List, PauseCircle, Pencil, Plus, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -202,11 +203,14 @@ export function ReboquesPage() {
     [activeContext, session?.accessToken],
   );
 
+  const compactTable = useCompactOperationalTable();
   const columns: DenseColumn<ReboqueItem>[] = [
     { key: "plate", header: "Placa", width: "96px", sortable: true, sortValue: (item) => item.plate, render: (item) => <strong title={item.plate}>{item.plate}</strong> },
     { key: "kind", header: "Tipo", width: "64px", sortable: true, sortValue: (item) => getProviderVehicleKindLabel(item.kind), render: (item) => <span title={getProviderVehicleKindLabel(item.kind)}>{getProviderVehicleKindLabel(item.kind)}</span> },
-    { key: "isActive", header: "Situação", width: "72px", sortable: true, sortValue: (item) => (item.isActive ? 1 : 0), render: (item) => <Chip tone={getReboqueStatusTone(item.isActive)}>{getReboqueStatusLabel(item.isActive)}</Chip> },
-    { key: "supplier", header: "Fornecedor", width: "64px", sortable: true, sortValue: (item) => supplierById.get(item.supplierId ?? "") ?? "", render: (item) => <span title={supplierById.get(item.supplierId ?? "")}>{supplierById.get(item.supplierId ?? "") ?? "—"}</span> },
+    { key: "isActive", header: "Situação", width: "104px", sortable: true, sortValue: (item) => (item.isActive ? 1 : 0), render: (item) => <Chip tone={getReboqueStatusTone(item.isActive)}>{getReboqueStatusLabel(item.isActive)}</Chip> },
+    ...(!compactTable ? [
+      { key: "supplier", header: "Fornecedor", width: "140px", sortable: true, sortValue: (item: ReboqueItem) => supplierById.get(item.supplierId ?? "") ?? "", render: (item: ReboqueItem) => <span title={supplierById.get(item.supplierId ?? "")}>{supplierById.get(item.supplierId ?? "") ?? "—"}</span> },
+    ] : []),
     { key: "authorizedUntil", header: "Autorizado até", width: "100px", sortable: true, sortValue: (item) => authorizationDay(item.authorizedUntil) ?? "", render: (item) => <span>{formatAuthorizationDay(item.authorizedUntil)}</span> },
     { key: "authorization", header: "Autorização", width: "142px", sortable: true, sortValue: (item) => getAuthorizationLabel(item.authorizationStatus), render: (item) => (item.isActive ? <Chip tone={getAuthorizationTone(item.authorizationStatus)}>{getAuthorizationLabel(item.authorizationStatus)}</Chip> : <Chip>Inativo</Chip>) },
   ];
@@ -374,6 +378,14 @@ export function ReboquesPage() {
         <KpiStatCard icon={PauseCircle} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={error && !items.length ? "—" : counts.inactive} label="Inativos" hint="fora de operação" pressed={!authorizationFilter && !dayFilter && summaryFilter === "inactive"} onClick={() => selectSummary(summaryFilter === "inactive" ? "all" : "inactive")} />
         <KpiStatCard icon={AlertTriangle} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={error && !items.length ? "—" : counts.incomplete} label="Falta completar" hint="sem fornecedor, pátio ou validade" pressed={!authorizationFilter && !dayFilter && summaryFilter === "incomplete"} onClick={() => selectSummary(summaryFilter === "incomplete" ? "all" : "incomplete")} />
       </div>
+      {showExpiryChart && !loading && !error && items.length > 0 ? (
+        <Card title="Vencimentos nos próximos 7 dias" action={<span className="fleet-list-note">só reboques ativos · clique no dia para filtrar</span>}>
+          <ColumnBars ariaLabel="Vencimentos nos próximos 7 dias" items={expiryColumns} pressedKey={dayFilter} onSelect={selectDay} />
+        </Card>
+      ) : null}
+      <Card title="Reboques cadastrados" action={<span className="fleet-list-note">{dense.total} registro(s)</span>}>
+        <details className="fleet-authorization-filters">
+          <summary>Autorização de transporte</summary>
       <div className="pat-kpi-row pat-kpi-row--4" role="group" aria-label="Autorização de transporte (só reboques ativos)">
         {authorizationBlocks.blocks.map((block) => {
           const meta = AUTHORIZATION_BLOCK_META[block.filter];
@@ -392,12 +404,7 @@ export function ReboquesPage() {
           );
         })}
       </div>
-      {showExpiryChart && !loading && !error && items.length > 0 ? (
-        <Card title="Vencimentos nos próximos 7 dias" action={<span>só reboques ativos · clique no dia para filtrar</span>}>
-          <ColumnBars ariaLabel="Vencimentos nos próximos 7 dias" items={expiryColumns} pressedKey={dayFilter} onSelect={selectDay} />
-        </Card>
-      ) : null}
-      <Card title="Reboques cadastrados" action={<span>{dense.total} registro(s)</span>}>
+        </details>
         {editError ? <div role="alert"><Alert title="Não foi possível abrir a edição" tone="danger">Tente editar o reboque novamente.</Alert></div> : null}
         <FilterChip label={foundItem?.plate ?? null} onClear={() => { setFoundId(null); setExpandedId(null); }} />
         <FilterChip label={activeFilterLabel} onClear={() => (authorizationFilter ? selectAuthorization(null) : dayFilter ? selectDay(dayFilter) : selectSummary("all"))} />

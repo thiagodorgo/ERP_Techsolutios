@@ -45,37 +45,42 @@ const STEPS_CSS = `
 .ui-steps__action:disabled{opacity:.55;cursor:not-allowed}
 `;
 
-export function StepList({ label, steps }: { readonly label: string; readonly steps: readonly StepItem[] }) {
+export function StepList({ label, steps, compact = false }: { readonly label: string; readonly steps: readonly StepItem[]; readonly compact?: boolean }) {
   return (
-    <ol className="ui-steps" aria-label={label}>
-      <style>{STEPS_CSS}</style>
-      {steps.map((step, index) => (
-        <li
-          key={step.key}
-          className={`ui-steps__item ui-steps__item--${step.state}`}
-          data-step={index + 1}
-          aria-current={step.state === "current" ? "step" : undefined}
-        >
-          <span className="ui-steps__mark" aria-hidden="true">
-            {step.state === "done" ? <Check size={14} aria-hidden="true" focusable="false" /> : index + 1}
-          </span>
-          <div className="ui-steps__head">
-            <span className="ui-steps__num">{step.heading}</span>
-            {step.state === "done" && step.doneLabel ? (
-              <span className="ui-steps__done">
-                {step.doneLabel}
-                <span className="sr-only">, etapa concluída</span>
-              </span>
-            ) : null}
-            {step.state === "future" && step.futureNote ? <span className="ui-steps__note">{step.futureNote}</span> : null}
-            {step.state === "done" ? step.action : null}
-          </div>
-          {step.state === "future" && step.futureTitle ? <p className="ui-steps__future-title">{step.futureTitle}</p> : null}
-          <div className="ui-steps__body" hidden={step.state === "future"}>
-            {step.children}
-          </div>
-        </li>
-      ))}
-    </ol>
+    <>
+      <ol className={compact ? "ui-steps ui-steps--compact" : "ui-steps"} aria-label={label}>
+        <style>{STEPS_CSS}</style>
+        {steps.map((step, index) => (
+          <li
+            key={step.key}
+            className={`ui-steps__item ui-steps__item--${step.state}`}
+            data-step={index + 1}
+            aria-current={step.state === "current" ? "step" : undefined}
+          >
+            <span className="ui-steps__mark" aria-hidden="true">
+              {step.state === "done" ? <Check size={14} aria-hidden="true" focusable="false" /> : index + 1}
+            </span>
+            <div className="ui-steps__head">
+              <span className="ui-steps__num">{step.heading}</span>
+              {step.state === "done" && step.doneLabel ? (
+                <span className="ui-steps__done">
+                  {step.doneLabel}
+                  <span className="sr-only">, etapa concluída</span>
+                </span>
+              ) : null}
+              {step.state === "future" && step.futureNote ? <span className="ui-steps__note">{step.futureNote}</span> : null}
+              {step.state === "done" ? step.action : null}
+            </div>
+            {!compact && step.state === "future" && step.futureTitle ? <p className="ui-steps__future-title">{step.futureTitle}</p> : null}
+            {!compact ? <div className="ui-steps__body" hidden={step.state === "future"}>
+              {step.children}
+            </div> : null}
+          </li>
+        ))}
+      </ol>
+      {compact ? steps.filter((step) => step.state !== "done").map((step) => (
+        <div className="ui-steps__body" key={step.key} hidden={step.state !== "current"}>{step.children}</div>
+      )) : null}
+    </>
   );
 }

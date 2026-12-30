@@ -5,7 +5,6 @@ import type { ReactNode } from "react";
 import type { DenseColumn, DenseListSort } from "../../../../../components/dense-list";
 import { DenseTable } from "../../../../../components/dense-list";
 import { StaleDataBanner, StatePanel } from "../../../../../components/patterns";
-import type { KpiRowColumns } from "../../../../../components/patterns/kpiRow";
 import type { KpiStatTag } from "../../../../../components/patterns";
 import { Button, Card, EmptyState, Skeleton } from "../../../../../components/ui";
 import { indicatorFilters } from "../../processes.list";
@@ -27,6 +26,8 @@ export type { IndicatorTone, ListFocus };
 export type ProcessosViewProps = {
   readonly headerActions: ReactNode;
   readonly filters: ReactNode;
+  readonly situation: ReactNode;
+  readonly supplementary: ReactNode;
   readonly notices: ReactNode;
   readonly extraChips: ReactNode;
   readonly items: readonly ProcessListItem[];
@@ -82,13 +83,13 @@ export function ProcessosBanners({ error, stale, lastUpdatedAt, denied, onRetry 
  * linha única que abre o detalhe embaixo, com o paginador do servidor.
  */
 export function ProcessListCard(props: ProcessosViewProps & { readonly table?: ReactNode }) {
-  const { filters, notices, extraChips, items, total, loading, error, denied, emptyTitle = "Nenhum processo de custódia", emptyDetail, columns, sort, onSort, expandedKey, onToggleRow, renderDetail, pager, focus, onClearFocus, table } = props;
+  const { filters, notices, situation, extraChips, items, total, loading, error, denied, emptyTitle = "Nenhum processo de custódia", emptyDetail, columns, sort, onSort, expandedKey, onToggleRow, renderDetail, pager, focus, onClearFocus, table } = props;
   return (
     <>
       {filters}
       {notices}
-      <FocusChipBar focus={focus} onClear={onClearFocus} extra={extraChips} />
       <Card title="Processos" action={<span style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 }}>{total} registro(s)</span>}>
+        {!denied ? <div className="processos-list-tools">{situation}<FocusChipBar focus={focus} onClear={onClearFocus} extra={extraChips} /></div> : null}
         {denied ? (
           <StatePanel tone="forbidden" title="Acesso não permitido" detail="O seu perfil não permite ver os processos de custódia desta organização." embedded />
         ) : (
@@ -120,12 +121,6 @@ export function ProcessListCard(props: ProcessosViewProps & { readonly table?: R
       </Card>
     </>
   );
-}
-
-/** Colunas da faixa de indicadores: os `base` da vista mais os que o contêiner monta. Com 8, são duas linhas de 4. */
-export function indicatorColumns(base: number, props: Pick<ProcessosViewProps, "leadIndicator" | "extraIndicator">): KpiRowColumns {
-  const total = base + (props.leadIndicator ? 1 : 0) + (props.extraIndicator ? 1 : 0);
-  return (total === 8 ? 4 : total) as KpiRowColumns;
 }
 
 /** Os cinco indicadores da lista: fila, recepção, restrição, bloqueio judicial e tempo no pátio. */

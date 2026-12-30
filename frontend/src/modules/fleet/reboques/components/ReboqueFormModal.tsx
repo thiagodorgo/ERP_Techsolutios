@@ -138,7 +138,7 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
   return (
     <>
     <Modal size="lg" open title={isEdit ? "Editar reboque" : "Novo reboque"} onClose={onClose}>
-      <form onSubmit={submit} noValidate className="page-stack">
+      <form onSubmit={submit} noValidate className="page-stack fleet-registration-form">
         {error ? (
           <div role="alert">
             <Alert title="Não foi possível salvar" tone="danger">
@@ -200,14 +200,14 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
           ) : null}
           <Checkbox label="Reboque ativo" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
         </div>
-        <div className="pat-ab-detail-actions">
+        <footer className="pat-ab-detail-actions fleet-form-actions">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
           <Button type="submit" disabled={saving}>
             {saving ? "Salvando…" : isEdit ? "Salvar alterações" : "Registrar reboque"}
           </Button>
-        </div>
+        </footer>
       </form>
     </Modal>
     {newTransporterOpen && canPickTransporter ? (

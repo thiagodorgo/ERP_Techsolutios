@@ -73,39 +73,22 @@ export function daysInYard(process: ProcessDetail, now: Date): number | null {
   return Math.max(0, Math.floor((now.getTime() - entered.getTime()) / 86_400_000));
 }
 
-const thStyle = { textAlign: "left", fontSize: 11, fontWeight: 700, color: "var(--text-secondary)", padding: "6px 8px", borderBottom: "1px solid var(--border-subtle)" } as const;
-const tdStyle = { fontSize: 13, padding: "8px", borderBottom: "1px solid var(--border-subtle)", verticalAlign: "top" } as const;
-
 function RestrictionRows({ rows }: { readonly rows: readonly LegalRestriction[] }) {
   return (
-    <div style={{ overflowX: "auto" }}>
-      <table style={{ width: "100%", borderCollapse: "collapse" }}>
-        <thead>
-          <tr>
-            <th scope="col" style={thStyle}>Tipo</th>
-            <th scope="col" style={thStyle}>Motivo</th>
-            <th scope="col" style={thStyle}>Origem</th>
-            <th scope="col" style={thStyle}>Desde</th>
-            <th scope="col" style={thStyle}>Até</th>
-            <th scope="col" style={thStyle}>Nº do processo judicial</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((item) => (
-            <tr key={item.id}>
-              <td style={tdStyle}>
-                <strong>{item.typeLabel}</strong>
-              </td>
-              <td style={tdStyle}>{item.reason}</td>
-              <td style={tdStyle}>{item.originLabel}</td>
-              <td style={tdStyle} className="dense-col-tabular">{formatDate(item.validFrom)}</td>
-              <td style={tdStyle} className="dense-col-tabular">{item.validTo ? formatDate(item.validTo) : "Em aberto"}</td>
-              <td style={tdStyle} className="pat-mono">{item.caseNumber ?? "Não se aplica"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <ul className="dossie-restrictions">
+      {rows.map((item) => (
+        <li key={item.id}>
+          <dl className="dossie-restriction-grid">
+            <div><dt>Tipo</dt><dd>{item.typeLabel}</dd></div>
+            <div><dt>Origem</dt><dd>{item.originLabel}</dd></div>
+            <div><dt>Desde</dt><dd>{formatDate(item.validFrom)}</dd></div>
+            <div><dt>Até</dt><dd>{item.validTo ? formatDate(item.validTo) : "Em aberto"}</dd></div>
+            <div><dt>Nº do processo judicial</dt><dd>{item.caseNumber ?? "Não se aplica"}</dd></div>
+            <div className="dossie-restriction-reason"><dt>Motivo</dt><dd>{item.reason}</dd></div>
+          </dl>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -122,7 +105,8 @@ export function LegalRestrictionsCard({ process, now, action }: { readonly proce
   );
   return (
     <div data-secao="restricoes">
-      <Card title="Restrições legais" action={count}>
+      <section className="dossie-section-detail" aria-label="Restrições legais">
+        <div className="dossie-restrictions-heading"><h3>Restrições legais</h3>{count}</div>
         {all.length === 0 ? (
           <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>{NO_RESTRICTION_FICHA}</p>
         ) : (
@@ -138,8 +122,8 @@ export function LegalRestrictionsCard({ process, now, action }: { readonly proce
             ) : null}
           </>
         )}
-        {action}
-      </Card>
+        {action ? <div className="pat-ab-detail-actions">{action}</div> : null}
+      </section>
     </div>
   );
 }
@@ -160,13 +144,13 @@ export function OperationalProfileCard({ profile }: { readonly profile: Operatio
   );
   return (
     <div data-secao="perfil">
-      <Card title="Perfil operacional">
+      <section className="dossie-section-detail" aria-label="Perfil operacional">
         <div className="pat-ab-detail-grid dossie-ficha__perfil">
           {field("Km da remoção", profile?.removalKm ? `${profile.removalKm} km` : NOT_INFORMED)}
           {field("Plataforma usada", profile?.removalPlatformType ?? NOT_INFORMED)}
           {field("Valor declarado do veículo", profile && profile.declaredVehicleValue === undefined ? "Valor não disponível para o seu perfil" : money(profile?.declaredVehicleValue ?? null))}
         </div>
-      </Card>
+      </section>
     </div>
   );
 }

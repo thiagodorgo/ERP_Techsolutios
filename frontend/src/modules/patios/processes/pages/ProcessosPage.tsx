@@ -1,3 +1,4 @@
+import { useCompactOperationalTable } from "../../../../hooks/useCompactOperationalTable";
 import { AlertTriangle, Landmark, PackageCheck, Plus, Printer, Truck, UserRoundX, X } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -328,7 +329,7 @@ export function ProcessosPage() {
       sortable: true,
       render: (process) => (
         <span style={ellipsisStyle}>
-          <strong>{getVehicleLabel(process)}</strong>
+          <span title={getVehicleLabel(process)}>{getVehicleLabel(process)}</span>
           {(process.restrictionAlerts ?? []).length > 0 ? <AlertTriangle size={13} color="var(--color-status-escalated)" aria-label="Restrição ativa registrada" /> : null}
         </span>
       ),
@@ -336,7 +337,7 @@ export function ProcessosPage() {
     {
       key: "seal",
       header: "Lacre",
-      render: (process) => (process.sealNumber ? <span className="pat-mono">{process.sealNumber}</span> : <span style={mutedStyle}>Sem lacre</span>),
+      render: (process) => (process.sealNumber ? <span>{process.sealNumber}</span> : <span style={mutedStyle}>Sem lacre</span>),
     },
     {
       key: "chassis",
@@ -462,17 +463,20 @@ export function ProcessosPage() {
   ], [yardNameById, vehicleTypeNameById, today, fiscalSummaries]);
 
   // FP-5b — a fila dos entregues que o pátio ainda não recebeu.
+  const compactTable = useCompactOperationalTable();
   const awaitingReceipt = filters.queue === "awaiting_receipt";
 
   // "Ações" segue no seletor como coluna travada, mas a linha não desenha botão: as ações moram no detalhe.
   const columns = useMemo(() => {
     const visible = new Set(visibleColumns);
     const chosen = allColumns.filter((column) => visible.has(column.key) && ((column.key !== "fiscal" && column.key !== "fiscalAmount") || canReadFiscal));
-    if (!awaitingReceipt) return chosen;
+    if (!awaitingReceipt) return compactTable
+      ? chosen.filter((column) => ["vehicle", "model", "status", "yard", "days"].includes(column.key))
+      : chosen;
     // A entrega vem logo depois da identificação e fica visível qualquer que seja a escolha de colunas do usuário.
     const [vehicle, ...others] = chosen.filter((column) => !AWAITING_RECEIPT_REPLACED_COLUMNS.has(column.key));
-    return [{ ...vehicle!, width: "108px" }, ...DELIVERY_COLUMNS, ...others.map((column) => (column.key === "status" ? { ...column, width: "118px" } : column))];
-  }, [allColumns, visibleColumns, canReadFiscal, awaitingReceipt]);
+    return [{ ...vehicle!, width: "108px" }, ...DELIVERY_COLUMNS, ...others.filter((column) => !compactTable || ["status", "yard"].includes(column.key)).map((column) => (column.key === "status" ? { ...column, width: "118px" } : column))];
+  }, [compactTable, allColumns, visibleColumns, canReadFiscal, awaitingReceipt]);
 
   const toggleSort = useCallback((key: string) => {
     if (!PROCESS_SORT_FIELD_BY_COLUMN[key]) return;
@@ -506,8 +510,20 @@ export function ProcessosPage() {
     />
   );
 
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const headerActions = (
     <>
+      <Button type="button" variant="secondary" aria-expanded={filtersOpen} aria-controls="filtros-processos" onClick={() => setFiltersOpen((open) => !open)}>Filtrar</Button>
+      <ColumnSelector
+        options={columnOptions}
+        visible={visibleColumns}
+        onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, columnOptions, columnKey))}
+        presets={[
+          { label: "Visão principal", columns: PROCESS_DEFAULT_COLUMNS },
+          { label: "Visão alternativa", columns: PROCESS_ALTERNATE_COLUMNS },
+        ]}
+        onPreset={chooseColumns}
+      />
       {canAccessProcessReport(permissions, "movements") ? (
         <Link className="pat-btn" to={`/relatorios/entradas-saidas${listQuery ? `?${listQuery}` : ""}`} title="Abre Entradas e saídas com o pátio, o setor, a UOP, o tipo, o prestador, o guincheiro, a situação e o período desta lista. Sem período, mostra os últimos 30 dias.">
           <Printer size={16} aria-hidden /> Imprimir ou exportar
@@ -526,20 +542,12 @@ export function ProcessosPage() {
     </>
   );
 
-  const filterRow = (
-    <div style={filterRowStyle}>
+  const filterRow = filtersOpen ? (
+    <div id="filtros-processos" style={filterRowStyle}>
       <Select label="Fila" value={queueFilter} onChange={(event) => setQueueFilter(event.target.value as ImpoundQueueFilter)}>
         <option value="all">Todas as filas</option>
         <option value="in_yard">Em pátio</option>
         <option value="released">Liberados</option>
-      </Select>
-      <Select label="Situação" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as ProcessStatusFilter)}>
-        <option value="all">Todas as situações</option>
-        {STATUS_OPTIONS.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
       </Select>
       <Select label="Restrição" value={restrictionFilter} onChange={(event) => setRestrictionFilter(restrictionFilterFromValue(event.target.value))}>
         {RESTRICTION_FILTER_OPTIONS.map((option) => (
@@ -586,18 +594,8 @@ export function ProcessosPage() {
         <span>Fotos obrigatórias</span>
         <span><input type="checkbox" checked={missingRequiredEntryPhotos} onChange={(event) => setMissingRequiredEntryPhotos(event.target.checked)} /> Sem foto obrigatória</span>
       </label>
-      <ColumnSelector
-        options={columnOptions}
-        visible={visibleColumns}
-        onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, columnOptions, columnKey))}
-        presets={[
-          { label: "Visão principal", columns: PROCESS_DEFAULT_COLUMNS },
-          { label: "Visão alternativa", columns: PROCESS_ALTERNATE_COLUMNS },
-        ]}
-        onPreset={chooseColumns}
-      />
     </div>
-  );
+  ) : null;
 
   const notices = (
     <>
@@ -627,7 +625,6 @@ export function ProcessosPage() {
     </span> : null}
     {personGap ? <span className="pat-filtro-chip">{personGap === "missing_owner" ? "Sem proprietário" : "Proprietário sem endereço"}<button type="button" aria-label="Limpar filtro de pessoa" onClick={() => setPersonGap(null)}><X size={11} aria-hidden /></button></span> : null}
     {personGap ? <Button type="button" size="sm" variant="secondary" onClick={() => void saveProcessFiltersPreference(context, personGap).catch(() => setPersonPreferenceError("Não foi possível salvar sua preferência."))}>Do seu jeito</Button> : null}
-    <Button type="button" size="sm" variant="ghost" onClick={() => { setPersonGap(null); void saveProcessFiltersPreference(context, null).catch(() => setPersonPreferenceError("Não foi possível limpar sua preferência.")); }}>Começar do zero</Button>
     {personPreferenceError ? <span role="alert">{personPreferenceError}</span> : null}
   </>;
 
@@ -657,7 +654,7 @@ export function ProcessosPage() {
         setFocus((current) => current?.key === "financed" ? null : { key: "financed", label: "Financiados", filters: financedSpecs.financed });
       }}
     />;
-  const personGapPanel = <Card title="Pessoas na lista"><div className="pat-kpi-row" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
+  const personGapPanel = <Card title="Pessoas na lista" action={<Button type="button" size="sm" variant="ghost" onClick={() => { setPersonGap(null); void saveProcessFiltersPreference(context, null).catch(() => setPersonPreferenceError("Não foi possível limpar sua preferência.")); }}>Começar do zero</Button>}><div className="pat-kpi-row" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
     <KpiStatCard icon={UserRoundX} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-warning)" value={formatCount(personGapCounts.missingOwner)} label="Sem proprietário" hint="clique para filtrar" pressed={personGap === "missing_owner"} onClick={() => setPersonGap((current) => current === "missing_owner" ? null : "missing_owner")} />
     <KpiStatCard icon={UserRoundX} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-warning)" value={formatCount(personGapCounts.ownerWithoutAddress)} label="Proprietário sem endereço" hint="clique para filtrar" pressed={personGap === "owner_missing_address"} onClick={() => setPersonGap((current) => current === "owner_missing_address" ? null : "owner_missing_address")} />
   </div></Card>;
@@ -682,8 +679,18 @@ export function ProcessosPage() {
   const viewProps: ProcessosViewProps = {
     headerActions,
     filters: filterRow,
+    situation: (<Select label="Situação" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as ProcessStatusFilter)}>
+        <option value="all">Todas as situações</option>
+        {STATUS_OPTIONS.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </Select>),
     notices: <>
       {notices}
+    </>,
+    supplementary: <>
       <YardTransfersPanel context={context} onChanged={() => void reload()} />
       {personGapPanel}
       {canReadFiscal && activeContext ? (

@@ -1,7 +1,7 @@
 import type { CSSProperties, FormEvent } from "react";
 import { useEffect, useState } from "react";
 
-import { Alert, Button, Input, Select } from "../../../../components/ui";
+import { Alert, Button, Input, Select, Tabs } from "../../../../components/ui";
 import { AddressFields, type AddressValue } from "../../../../components/patterns/AddressFields";
 import { ApiError } from "../../../../services/api/client";
 import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
@@ -36,6 +36,7 @@ export function EditarProcessoModal({
   readonly onClose: () => void;
   readonly onSaved: () => void;
 }) {
+  const [section, setSection] = useState("main");
   const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeItem[]>([]);
   const [plate, setPlate] = useState(process.vehiclePlate ?? "");
   const [chassis, setChassis] = useState(process.vehicleChassis ?? "");
@@ -146,8 +147,11 @@ export function EditarProcessoModal({
 
   return (
     <ProcessFormModal title="Corrigir dados do processo" onClose={onClose}>
-      <form onSubmit={submit} noValidate>
-        <div className="work-order-form-grid">
+      <form className="process-edit-form" onSubmit={submit} noValidate>
+        <div className="process-form-sections">
+          <Tabs tabs={[{ id: "main", label: "Dados do processo" }, { id: "address", label: "Endereço do proprietário" }]} active={section} onChange={setSection} />
+          <div hidden={section !== "main"}>
+        <div className="work-order-form-grid process-form-grid">
           <Input label="Placa" value={plate} maxLength={16} onChange={(event) => setPlate(event.target.value.toUpperCase())} />
           <div>
           <Select label="Tipo de veículo" value={vehicleTypeId} aria-invalid={vehicleTypeError ? true : undefined} onChange={(event) => { setVehicleTypeId(event.target.value); setVehicleTypeError(null); }}>
@@ -160,8 +164,8 @@ export function EditarProcessoModal({
           <Input label="RENAVAM" value={renavam} maxLength={40} onChange={(event) => setRenavam(event.target.value)} />
           <Input label="Fabricante" value={brand} maxLength={80} onChange={(event) => setBrand(event.target.value)} />
           <Input label="Modelo" value={model} maxLength={80} onChange={(event) => setModel(event.target.value)} />
-          <Input label="Cor" value={color} maxLength={40} onChange={(event) => setColor(event.target.value)} />
-          <Input label="Ano" type="number" min={1900} max={2200} value={year} onChange={(event) => setYear(event.target.value)} />
+          <Input label="Cor" className="ui-input process-short-input" value={color} maxLength={40} onChange={(event) => setColor(event.target.value)} />
+          <Input label="Ano" className="ui-input process-short-input" type="number" min={1900} max={2200} value={year} onChange={(event) => setYear(event.target.value)} />
           <Input label="Documento de remoção" value={removalDocumentNumber} maxLength={80} onChange={(event) => setRemovalDocumentNumber(event.target.value)} />
           <RemovalPartyFields value={partyIds} saved={savedParties} options={parties} errors={partyErrors} onChange={(next) => { setPartyIds(next); setPartyErrors({}); }} />
           <Input label="Motorista" value={driverName} maxLength={160} onChange={(event) => setDriverName(event.target.value)} />
@@ -169,12 +173,16 @@ export function EditarProcessoModal({
           <Input label="Nome do proprietário" value={ownerName} maxLength={160} aria-invalid={ownerNameError ? true : undefined} onChange={(event) => { setOwnerName(event.target.value); setOwnerNameError(null); }} />
           {ownerNameError ? <small className="form-error" role="alert">{ownerNameError}</small> : null}
           </div>
-          <AddressFields value={ownerAddress} onChange={setOwnerAddress} context={context} />
           <Input label="Entrada no pátio" type="datetime-local" value={enteredAt} max={entryDateInputValue(new Date())} onChange={(event) => setEnteredAt(event.target.value)} helper="Corrigir a data ou a hora da entrada exige uma permissão específica do seu perfil." />
           <Input label="Motivo da correção da data" value={entryDateReason} maxLength={500} onChange={(event) => setEntryDateReason(event.target.value)} helper="Obrigatório quando a data ou a hora da entrada for alterada." />
           <Input label="Nº do procedimento" value={caseNumber} maxLength={80} onChange={(event) => setCaseNumber(event.target.value)} />
           <Input label="Nº do auto/BO" value={incidentNumber} maxLength={80} onChange={(event) => setIncidentNumber(event.target.value)} />
           <Input label="Fundamento legal" value={legalBasis} maxLength={240} onChange={(event) => setLegalBasis(event.target.value)} />
+        </div>
+          </div>
+          <div hidden={section !== "address"}>
+            <AddressFields value={ownerAddress} onChange={setOwnerAddress} context={context} />
+          </div>
         </div>
         {recordOnlyStart ? (
           <Alert title="A correção não muda a cobrança" tone="info">{`${recordOnlyStart} A nova data fica só no registro: nada é cobrado nem devolvido.`}</Alert>
