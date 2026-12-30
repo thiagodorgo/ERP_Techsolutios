@@ -2859,8 +2859,11 @@ A fonte financeira `conferencia_evidencia@1`, na tela `yard`, entrega `signals`,
 - Filtros de pessoas na lista: `situation` (`ativo`, `inativo`, `apagado`, `oculto`, `inativo_ou_apagado`; 400
   `situation_invalid`), `profile_company` + `profile_level` juntos (400 `profile_invalid`), `q` de 2 a 80
   caracteres em nome, e-mail ou código (usuários) e descrição ou código (perfis) (400 `q_invalid`), `destination`
-  e `access_month`. Situação, perfil, destino e mês só em `usuarios`; `q` em `usuarios` e `perfil`; noutra fonte →
-  400 `people_filter_not_supported_for_source`.
+  e `access_month`. Situação, perfil, destino e mês só em `usuarios`. Na aba Pessoas, `q` vale em `usuarios`
+  e `perfil`. Filtro de Pessoas em fonte sem suporte recebe 400 `people_filter_not_supported_for_source`.
+- Nas demais abas do Acervo, `q` de 2 a 80 caracteres pesquisa os valores dos campos liberados na projeção:
+  texto por trecho sem diferenciar maiúsculas de minúsculas e números pelo valor exato. O alcance do usuário
+  e o termo valem para a página e para `meta.total`. O cursor muda só a página. O resumo conserva o recorte global.
 - Situação no sistema velho: apagado (`us_apagado` marcado) > inativo (`us_status` não marcado) > oculto
   (`us_oculto` marcado) > ativo; "marcado" = `true`, `1` ou texto `s`/`sim`/`1`/`true` sem caixa e sem espaço nas
   pontas (o mesmo da reconciliação de usuários).
