@@ -322,8 +322,9 @@ test("Hodômetro sugerido pela coleta só aparece enquanto o campo da recepção
   await fill(page.container, "odometerKm", "58503");
   assert.equal(buttons(page.container, /Usar resposta do app:.*[oô]metro/i).length, 0);
   await press(page.container, "Usar todas nos campos vazios");
-  assert.equal(valueOf(page.container, "odometerKm"), "58503");
-  assert.equal(server.inspection?.odometerKm, "58503");
+  assert.equal(valueOf(page.container, "odometerKm"), "58503,0");
+  assert.equal(server.inspection?.odometerKm, "58503.0");
+  assert.deepEqual(server.puts().flatMap((body) => body.odometer_km === undefined ? [] : [body.odometer_km]), ["58503"]);
   await page.unmount();
 });
 
