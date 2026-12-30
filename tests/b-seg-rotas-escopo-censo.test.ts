@@ -238,6 +238,13 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "POST /api/v1/payouts/duplicate-refund-cases/:caseId/confirm",
     "POST /api/v1/payouts/holds/:holdId/releases",
     "POST /api/v1/payouts/reconciliation/:intentId",
+    // Vistoria de saída pela web: o alcance efetivo de quem pede confere o pátio do processo.
+    "POST /api/v1/impound-processes/:processId/yard-exit-checklist",
+    // CT-e do processo: a transação confere o pátio do processo antes de ler, confirmar o trajeto ou emitir.
+    "GET /api/v1/impound-processes/:processId/cte",
+    "POST /api/v1/impound-processes/:processId/cte",
+    "GET /api/v1/impound-processes/:processId/cte/transport-confirmation",
+    "PUT /api/v1/impound-processes/:processId/cte/transport-confirmation",
   ];
   for (const rota of rotasPatioDosTrens) assert.equal(instantaneo[rota]?.escopo, "PATIO", `${rota}: escopo de pátio`);
   const patio = Object.values(instantaneo).filter((valor) => valor.escopo === "PATIO");

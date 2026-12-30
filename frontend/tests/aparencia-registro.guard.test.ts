@@ -128,7 +128,7 @@ export function referenceLabels(file: string): Record<string, string> {
 test("cada tela inventariada tem desenho único ou três desenhos selecionáveis", () => {
   const keys = [...APPEARANCE_SCREENS.map((screen) => screen.key), ...Object.keys(READY_SCREENS)];
   const inventoried = Object.keys(SCREEN_REFERENCES).filter((key) => !["credenciais-autoridade", "auditoria", "despachos"].includes(key));
-  assert.deepEqual(keys.sort(), [...inventoried, "patios"].sort());
+  assert.deepEqual(keys.sort(), [...inventoried, "patios", "documentos-fiscais"].sort());
   assert.ok(FILES.length > 100, `arquivos medidos em frontend/src: ${FILES.length}`);
 });
 

@@ -16,7 +16,7 @@ const order: WorkOrderDetail = {
   links: null,
 };
 
-test("[CA-F6-CUSTO-OS] leitor de OS vê o total da sua ordem e o detalhe exige acesso à Frota", async () => {
+test("[CA-F6-CUSTO-OS] leitor de OS vê só a composição da sua ordem; valores e ficha exigem acesso à Frota", async () => {
   const path = `/work-orders/${order.id}/fleet-cost`;
   for (const fleetAccess of [false, true]) {
     const permissions = fleetAccess
@@ -28,7 +28,11 @@ test("[CA-F6-CUSTO-OS] leitor de OS vê o total da sua ordem e o detalhe exige a
     ), {
       url: `/work-orders/${order.id}`, permissions,
       respond: (call) => call.path === path
-        ? json(200, { data: {
+        // Sem acesso à Frota, o servidor responde só a composição, sem valor nenhum.
+        ? json(200, { data: !fleetAccess ? {
+          byType: [{ id: "fuel_log", label: "Abastecimento" }],
+          lines: [{ sourceType: "fuel_log", sourceId: uuid(52), label: "Abastecimento vinculado" }],
+        } : {
           costCents: 19050, unpricedFuelCount: 3,
           byType: [{ id: "fuel_log", label: "Abastecimento", costCents: 19050 }],
           lines: [{ sourceType: "fuel_log", sourceId: uuid(52), label: "Abastecimento vinculado", amountCents: 19050 }],
@@ -38,9 +42,10 @@ test("[CA-F6-CUSTO-OS] leitor de OS vê o total da sua ordem e o detalhe exige a
     try {
       assert.equal(calls.filter((call) => call.path.endsWith("/fleet-cost")).length, 1);
       assert.equal(calls.find((call) => call.path === path)?.method, "GET");
-      assert.match(plain(screen.container), /190,50/);
+      assert.equal(/190,50/u.test(plain(screen.container)), fleetAccess);
+      assert.equal(/NaN|undefined/u.test(plain(screen.container)), false);
       assert.equal(/3 abastecimentos sem preço/u.test(plain(screen.container)), fleetAccess);
-      assert.equal(/Abastecimento vinculado/u.test(plain(screen.container)), fleetAccess);
+      assert.match(plain(screen.container), /Abastecimento vinculado/u);
       assert.equal(link(screen.container, "Abastecimento vinculado")?.getAttribute("href"), fleetAccess ? `/fleet/fuel?record=${uuid(52)}` : undefined);
     } finally {
       await screen.unmount();

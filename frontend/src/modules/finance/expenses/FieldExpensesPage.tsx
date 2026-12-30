@@ -7,7 +7,6 @@ import { PageHeader, StatePanel, StatePanelAction, StatusPill, TablePager } from
 import { Skeleton } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
 import { useFinanceApiContext } from "../accounts/useFinancialAccounts";
-import { useScreenAppearance } from "../../appearance";
 import type { FinanceApiContext } from "../entries/financial-entries.types";
 import { getFieldExpenseReceipt, listFieldExpenses, type FieldExpense, type FieldExpenseCategory } from "./field-expenses.service";
 
@@ -91,7 +90,6 @@ function ReceiptButton({ context, row }: { context: FinanceApiContext; row: Fiel
 
 export function FieldExpensesPage() {
   const [params, setParams] = useSearchParams();
-  const { appearance } = useScreenAppearance("financeiro");
   const order = params.get("ordem") === "asc" ? "asc" : "desc";
   const category = params.get("tipo");
   const selected = category === "fuel" || category === "maintenance" ? category : null;
@@ -137,7 +135,7 @@ export function FieldExpensesPage() {
   }
 
   return (
-    <div data-aparencia={appearance}>
+    <div data-aparencia="A">
       <PageHeader kicker="Gestão" title="Gastos de campo" subtitle="Abastecimentos e manutenções lançados nos relatórios de despesas."
         actions={<Link className="pat-btn" to="/finance"><ArrowLeft size={15} aria-hidden="true" /> Financeiro</Link>} />
       <section className="notificacoes-lista field-expenses-list" aria-label="Gastos de campo">
