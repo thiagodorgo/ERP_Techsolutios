@@ -181,8 +181,8 @@ test("Supervisor com chave individual continua somente em consulta", async () =>
     permissions: [...SUPERVISOR, KEY], backendRoles: ["legacy_yard_supervisor"], path: EXISTENTE,
   });
   try {
-    assert.equal(tela.dialog(), undefined);
-    assert.equal(tela.botao("Salvar rascunho"), undefined);
+    assert.equal(Boolean(tela.dialog()), false, "a justificativa fica oculta");
+    assert.equal(Boolean(tela.botao("Salvar rascunho")), false, "o comando de edição fica oculto");
     assert.match(tela.html(), /Somente consulta/);
   } finally {
     await tela.fechar();

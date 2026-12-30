@@ -461,7 +461,8 @@ function ChecklistRuntimeContent() {
       {justification ? <WebCollectionSeal justification={justification} /> : null}
       {run?.reopenReason && run.reopenedFromRunId ? (
         <Alert title="Vistoria reaberta para correção" tone="info">
-          <p>Motivo da correção: {run.reopenReason}</p>
+          <span>Motivo da correção: {run.reopenReason}</span>
+          <br />
           <Link to={`/operations/checklists/vistoria/${encodeURIComponent(run.reopenedFromRunId)}`}>
             Ver vistoria anterior
           </Link>
