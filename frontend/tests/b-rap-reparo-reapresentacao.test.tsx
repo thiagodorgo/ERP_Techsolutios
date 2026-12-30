@@ -397,6 +397,21 @@ test("M05-08a T-A01: a lista mantém a reapresentação notificada e vencida", a
   } finally { await mounted.unmount(); }
 });
 
+test("CA-06: o histórico exibe autoria legível sem mostrar identificadores", async () => {
+  listItems = [item({ version: 3 })];
+  reply = () => json(200, { data: {
+    versions: [{ kind: "CORRECTION", recordedBy: "id-operador", authorName: "Operadora de teste" }],
+    acts: [{ kind: "NOTIFIED", originLabel: "importado do sistema antigo" }],
+  } });
+  const mounted = await mount(MANAGE);
+  try {
+    await openRow(mounted.container);
+    assert.match(text(mounted.container), /Autor: Operadora de teste/);
+    assert.match(text(mounted.container), /Autor: não informado/);
+    assert.doesNotMatch(text(mounted.container), /id-operador/);
+  } finally { reply = () => json(200, { data: {} }); await mounted.unmount(); }
+});
+
 test("T-13 · CA-08 · abre com a versão do detalhe, conserva durante a edição e relê depois de gravar", async () => {
   listItems = [item({ version: 3 })]; reply = () => json(200, { data: {} });
   const readsAfterWrites: number[] = [];

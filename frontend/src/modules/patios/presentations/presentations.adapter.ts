@@ -155,6 +155,7 @@ export function adaptPresentationHistory(response: unknown): readonly Presentati
   const events: PresentationEvent[] = [];
   for (const row of records(data.versions)) {
     const kind = VERSION_KINDS[String(row.kind)];
+    const authorName = text(row.authorName);
     if (kind) events.push({
       kind,
       at: text(row.recordedAt),
@@ -162,13 +163,15 @@ export function adaptPresentationHistory(response: unknown): readonly Presentati
       dueAt: text(asRecord(row.snapshot)?.dueAt),
       version: typeof row.version === "number" ? row.version : null,
       proofId: null,
+      ...(authorName ? { authorName } : {}),
       ...(kind === "IMPORTED" ? { originLabel: "importado do sistema antigo" } : {}),
     });
   }
   for (const row of records(data.acts)) {
     const kind = oneOf(row.kind, ACT_KINDS);
     const originLabel = text(row.originLabel);
-    if (kind) events.push({ kind, at: text(row.occurredAt), reason: text(row.reason), dueAt: null, version: null, proofId: text(row.proofId), ...(originLabel ? { originLabel } : {}) });
+    const authorName = text(row.authorName);
+    if (kind) events.push({ kind, at: text(row.occurredAt), reason: text(row.reason), dueAt: null, version: null, proofId: text(row.proofId), ...(originLabel ? { originLabel } : {}), ...(authorName ? { authorName } : {}) });
   }
   return events.sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
 }

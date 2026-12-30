@@ -53,6 +53,7 @@ function Events({ item, context, onRefused }: Props) {
         <div key={`${event.kind}:${index}`}>
           <div className="pat-ab-detail-val">{`${EVENT_LABELS[event.kind]} · ${formatInstantDateTime(event.at)}`}</div>
           {event.originLabel ? <div className="pat-ab-detail-note">{`Origem: ${event.originLabel}`}</div> : null}
+          {event.authorName || event.originLabel ? <div className="pat-ab-detail-note">{`Autor: ${event.authorName ?? "não informado"}`}</div> : null}
           {event.proofId ? <div className="pat-ab-detail-note">Com comprovante anexado</div> : null}
           {event.dueAt || event.reason ? (
             <div className="pat-ab-detail-note">{[event.dueAt ? `Prazo ${formatInstantDate(event.dueAt)}` : null, event.reason].filter(Boolean).join(" · ")}</div>

@@ -147,11 +147,11 @@ test("M05-08a T-A02/T-A04: o aviso histórico conta e a baixa não reabre custó
       assert.equal(events.at(-1)?.type, "PRESENTATION");
       const closedPage = await repo.list({ ...query, state: "PRESENTED", notified: true, limit: 1 });
       assert.deepEqual([closedPage.total, closedPage.items[0]?.presentation.id], [1, legacy.id]);
-      const closed = await repo.history(tenantId, legacy.processId, legacy.id);
+      const closed = await repo.historyWithAuthors(tenantId, legacy.processId, legacy.id);
       assert.ok(closed);
       assert.deepEqual(toPresentationHistoryDto(closed).acts, [
         { kind: "NOTIFIED", occurredAt: null, actorId: null, reason: null, proofId: null, originLabel: "importado do sistema antigo" },
-        { kind: "PRESENTED", occurredAt: closedAt.toISOString(), actorId, reason: "Baixa comprovada no ERP", proofId: proof.id },
+        { kind: "PRESENTED", occurredAt: closedAt.toISOString(), actorId, authorName: "Operador de teste", reason: "Baixa comprovada no ERP", proofId: proof.id },
       ]);
       throw rollback;
     }, { timeout: 15000 }), error => error === rollback);

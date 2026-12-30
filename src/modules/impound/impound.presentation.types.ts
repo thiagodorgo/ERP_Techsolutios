@@ -121,6 +121,7 @@ export function readLegacyPresentationClosure(snapshot: unknown): LegacyPresenta
 }
 
 export type PresentationHistory = {
+  readonly authorNames?: ReadonlyMap<string, string>;
   readonly presentation: ImpoundPresentation;
   readonly versions: readonly ImpoundPresentationVersion[];
   readonly notification?: PresentationListItem["notification"];
