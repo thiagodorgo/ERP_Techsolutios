@@ -1046,11 +1046,11 @@ test("M09-06 Entradas e saídas: a Planilha de Processos sai com os mesmos filtr
     await page.click("Filtrar");
     await page.choose("Pátio", YARD);
     const list = page.last("/reports/process-movements");
-    const sheet = await pick("Planilha de Processos do Excel (XLSX)");
+    const sheet = await pick("Planilha de Processos (XLSX)");
     assert.equal(sheet.get("layout"), "processes");
     assert.equal(sheet.get("format"), "xlsx");
     for (const key of ["yard_id", "from", "to", "date_type"]) assert.equal(sheet.get(key), list.get(key), key);
-    assert.equal((await pick("Planilha de Processos em CSV")).get("format"), "csv");
+    assert.equal((await pick("Planilha de Processos (CSV)")).get("format"), "csv");
     // A exportação de sempre continua sem o parâmetro novo.
     assert.equal((await pick("Planilha em CSV")).get("layout"), null);
   } finally { await page.unmount(); }

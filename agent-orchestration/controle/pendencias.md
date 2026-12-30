@@ -13335,6 +13335,7 @@ Designação do orquestrador (17/11/2026, na pré-revisão do #582): o bloco don
 
 - **status:** ABERTA · **escopo:** `pre-existente` · **dono:** a definir pelo orquestrador · **PR-alvo:** bloco futuro de aprovação e devolução de despesa (nome provisório `B-RDV-APROVACAO`) · **bloqueia:** não.
 - **(i)** Aprovação, devolução e baixa de relatório de despesa não existem no backend. Quando nascerem, todo escritor de `expense_reports.status` abre com `lockReportForUpdate` (§12.4 item 5 do plano do conserto c1 do #525; hoje só o módulo escreve: criar, PATCH, item, submit e lote, medido `writers_outside=0`).
+- **(i) resolvida no servidor e na web (2026-12-30, B-FROTA-INTERLIGADA):** o Financeiro devolve, recusa e aprova o relatório pelas rotas `/expense-reports/:id/{return,rejection,finance-approval}`, todas abrindo com `lockReportForUpdate`, e a aprovação lança uma única conta a pagar do reembolso. Falta o recibo do `T-RDV-FIN-db` no GitHub. O item (ii) continua aberto.
 - **(ii)** O app não lê o status do servidor: `ExpenseRemoteApi` só tem a definição. Um relatório devolvido (`returned`) não reabre o anexo, e o comprovante em `RECEIPT_REPORT_LOCKED` fica sem saída no app.
 - **teste de encerramento:** (i) todo escritor novo de `expense_reports.status` passa pela trava (Postgres descartável, com barreira); (ii) o app lê o status do servidor, e o relatório devolvido reabre o anexo do comprovante.
 

@@ -311,8 +311,8 @@ export function ExportButton({ total, status, state, onExport, onExportSheet }: 
           <button type="button" role="menuitem" className="pat-link" style={{ textAlign: "left" }} onClick={() => pick("csv")}>Planilha em CSV · {lines}</button>
           <button type="button" role="menuitem" className="pat-link" style={{ textAlign: "left" }} onClick={() => pick("xlsx")}>Planilha do Excel (XLSX) · {lines}</button>
           {onExportSheet ? <>
-            <button type="button" role="menuitem" className="pat-link" style={{ textAlign: "left" }} title="Com lacre, chassi, fotos de entrada e de saída, nota e totais por tipo" onClick={() => pickSheet("csv")}>Planilha de Processos em CSV · {lines}</button>
-            <button type="button" role="menuitem" className="pat-link" style={{ textAlign: "left" }} title="Com lacre, chassi, fotos de entrada e de saída, nota e totais por tipo" onClick={() => pickSheet("xlsx")}>Planilha de Processos do Excel (XLSX) · {lines}</button>
+            <button type="button" role="menuitem" className="pat-link" style={{ textAlign: "left" }} title="Com lacre, chassi, fotos de entrada e de saída, nota e totais por tipo" onClick={() => pickSheet("csv")}>Planilha de Processos (CSV) · {lines}</button>
+            <button type="button" role="menuitem" className="pat-link" style={{ textAlign: "left" }} title="Com lacre, chassi, fotos de entrada e de saída, nota e totais por tipo" onClick={() => pickSheet("xlsx")}>Planilha de Processos (XLSX) · {lines}</button>
           </> : null}
         </div>
       ) : null}
