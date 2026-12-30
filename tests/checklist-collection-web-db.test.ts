@@ -55,7 +55,6 @@ test("T-01/T-03: Supervisor consulta a coleta genérica e a API recusa alteraç�
     const path = `/api/v1/mobile/checklist-runs/${run.id}`;
     const observed = await requestJson(baseUrl, `${path}/comparison`, { headers: supervisor });
     assert.equal(observed.status, 200);
-    assert.equal(observed.body.data.run.isCollectionException, true);
     const patch = { answers: [{ componentId: published.body.data.components[0].id, value: "Sem avarias" }] };
 
     for (const [method, route, body] of [
@@ -65,6 +64,7 @@ test("T-01/T-03: Supervisor consulta a coleta genérica e a API recusa alteraç�
       const denied = await requestJson(baseUrl, route, { headers: supervisor, method, body });
       assert.deepEqual([denied.status, denied.body.error?.reason], [403, "collection_execution_permission_required"]);
     }
+    assert.equal(observed.body.data.run.isCollectionException, true);
     const missing = await requestJson(baseUrl, path, { headers: manager, method: "PATCH", body: patch });
     assert.deepEqual([missing.status, missing.body.error?.reason], [409, "collection_justification_required"]);
     assert.deepEqual(await client.checklistRun.findUnique({ where: { id: run.id } }), run);
