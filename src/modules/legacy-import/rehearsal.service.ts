@@ -19,7 +19,7 @@ export const dryRehearsalPhases = [
 ] as const;
 export type DryRehearsalPhase = typeof dryRehearsalPhases[number];
 
-type DryRehearsalScope = {
+export type DryRehearsalScope = {
   readonly organization_ref: string;
   readonly execution_ref: string;
   readonly identity: CutoverIdentity;

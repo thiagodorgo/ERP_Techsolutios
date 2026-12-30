@@ -5,10 +5,11 @@ import { readPrismaCutoverDrain } from "./cutover-admission-prisma.js";
 import { isCutoverIdentity, matchesCutoverIdentity } from "./cutover-gates.js";
 import { readCutoverPolicy } from "./cutover-write-gate.js";
 
-import { runCutoverDryRun } from "./cutover.service.js";
+import { financialReady, runCutoverDryRun, type FinancialReadinessPort } from "./cutover.service.js";
 import type { CutoverIdentity } from "./cutover-origins.js";
 import type {
   CutoverDryRunInput,
+  CutoverDryRunOriginsPort,
   CutoverPhase,
   CutoverRehearsalMeasurement,
   CutoverStateObservation,
@@ -52,7 +53,7 @@ export const prismaCutoverStateRepository: CutoverStatePort<CutoverExecutor> = {
       contract_version: row.contract_version,
       transformer_version: row.transformer_version,
     };
-    // FOR UPDATE protege a leitura da evidência. A trava dos escritores depende da próxima fatia.
+    // FOR UPDATE protege só esta linha. Quem atesta a trava dos escritores é runPrismaCutoverDryRun.
     return {
       phase: { identity, content: row.phase, ...(row.import_batch_id && { importBatchId: row.import_batch_id }) },
       t0: row.t0 === null ? undefined : { identity, content: row.t0 },
@@ -61,9 +62,40 @@ export const prismaCutoverStateRepository: CutoverStatePort<CutoverExecutor> = {
   },
 };
 
+/** Fontes que o comando recebe prontas. A que faltar conta como bloqueio no relatório. */
+export type PrismaCutoverDryRunPorts = {
+  readonly origins?: CutoverDryRunOriginsPort<Prisma.TransactionClient>;
+  readonly readFinancial?: FinancialReadinessPort<Prisma.TransactionClient>;
+  /** Confirma, na fonte do servidor, que todos os escritores do pacote respeitam a trava. */
+  readWriterCoverage?(tx: Prisma.TransactionClient, tenantId: string, identity: CutoverIdentity): Promise<boolean>;
+};
+
+/** A trava só é atestada com cobertura aprovada, organização congelada para a carga e dreno em zero. */
+async function writeLockHeld(
+  tx: Prisma.TransactionClient, tenantId: string, identity: CutoverIdentity, ports: PrismaCutoverDryRunPorts,
+): Promise<boolean> {
+  if (!ports.readWriterCoverage) return false;
+  const policy = await readCutoverPolicy(tx, tenantId, "exclusive");
+  return policy !== null && matchesCutoverIdentity(policy, identity) &&
+    (await readPrismaCutoverDrain(tx, tenantId)).ready &&
+    await ports.readWriterCoverage(tx, tenantId, identity) === true;
+}
+
 /** Ensaio operacional. O comando fornece a transação já vinculada à organização. */
-export function runPrismaCutoverDryRun(input: CutoverDryRunInput<Prisma.TransactionClient>) {
-  return runCutoverDryRun(prismaCutoverStateRepository, input);
+export function runPrismaCutoverDryRun(
+  input: CutoverDryRunInput<Prisma.TransactionClient>, ports: PrismaCutoverDryRunPorts = {},
+) {
+  const source: CutoverStatePort<Prisma.TransactionClient> = {
+    ...prismaCutoverStateRepository,
+    async readUnderLock(tx, tenantId) {
+      const held = await writeLockHeld(tx, tenantId, input.identity, ports);
+      const observed = await prismaCutoverStateRepository.readUnderLock(tx, tenantId);
+      return observed && held
+        ? { ...observed, writeLock: { identity: input.identity, content: { held } } }
+        : observed;
+    },
+  };
+  return runCutoverDryRun(source, input, ports.origins, ports.readFinancial);
 }
 
 type Transition = "prepare" | "freeze" | "open";
@@ -80,6 +112,8 @@ export type CutoverTransitionEvidence = {
   readApproval(tx: Prisma.TransactionClient, scope: Scope, action: Transition): Promise<Approval | undefined>;
   readPreviousWork(tx: Prisma.TransactionClient, tenantId: string, preparedAt: Date):
     Promise<Pick<CutoverPreparation, "maximumLifetimeMs" | "previousJobs" | "previousDispatches">>;
+  /** Parecer do portão financeiro, lido no ato da abertura. Sem ele a abertura não acontece. */
+  readonly readFinancial?: FinancialReadinessPort<Prisma.TransactionClient>;
 };
 
 const modes = {
@@ -145,6 +179,9 @@ export function createPrismaCutoverTransitions(client: PrismaClient, evidence: C
           if (approval.openingApproved !== true || current.t0 !== t0 ||
               current.operational_mode !== "FROZEN_FOR_LOAD") throw new Error("cutover_opening_blocked");
           if (!(await readPrismaCutoverDrain(tx, tenantId)).ready) throw new Error("cutover_drain_pending");
+          if (!(await financialReady(evidence.readFinancial, { tenantId, identity, unitOfWork: tx }))) {
+            throw new Error("cutover_financial_blocked");
+          }
         }
         const result = await tx.legacyCutoverState.updateMany({
           where: { tenant_id: tenantId, import_batch_id: batchId, is_current: true,
