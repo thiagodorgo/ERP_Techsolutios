@@ -122,6 +122,11 @@ test("T-R4-G0-03-db e T-R4-G0-04-db: POST exige ato e tela persistidos, com revo
     const operator = await novaPessoa(h, tenantId, "manager", "empresa");
     const role = await h.admin.role.findFirstOrThrow({ where: { tenant_id: tenantId, key: "manager" } });
     const { yardId } = await garantirPatioDaOs(h.admin, tenantId, { userId: operator.userId });
+    for (const key of ["authority_units:create", "authority_units:update"]) {
+      const permission = await ensurePermission(h.admin, key);
+      const relation = { role_id: role.id, permission_id: permission.id };
+      await h.admin.rolePermission.upsert({ where: { role_id_permission_id: relation }, create: relation, update: {} });
+    }
     const supplier = await h.admin.supplier.create({ data: { tenant_id: tenantId, name: "Prestador sintético", status: "active" } });
     const post = async (path: string, body: unknown, screenPath?: string) => {
       const response = await fetch(`${h.baseUrl}/api/v1${path}`, {
