@@ -171,3 +171,32 @@ export type LegacyBillingApiContext = {
   readonly role?: string;
   readonly permissions?: string[];
 };
+
+// B-LEG-M03-CONFERENCIA-PERIODO (F5) — janela do lote. Um candidato é um processo que "bate exatamente" com o antigo
+// (nada cobrado, ou cobrado e recebido por inteiro) e ainda não tem registro. A lista vem de quem abre a janela; o
+// servidor reconfere cada hash NA HORA de gravar, e o que mudou volta recusado. `evidenceHash` é o sha256 do resumo
+// (64 hex), igual ao que o servidor gravou na carga.
+export type LegacyBatchVerdict = "nothing_billed" | "billed_and_received";
+
+export type LegacyBatchCandidate = {
+  readonly processId: string;
+  readonly evidenceHash: string;
+  readonly plate: string | null;
+  readonly vehicle: string | null;
+  readonly yardName: string | null;
+  readonly enteredAt: string | null;
+  readonly verdict: LegacyBatchVerdict;
+  readonly billedThrough: string | null;
+};
+
+export type LegacyBatchResultItem =
+  | { readonly processId: string; readonly accepted: true; readonly verdict: LegacyBatchVerdict; readonly status: string }
+  | { readonly processId: string; readonly accepted: false; readonly reason: string | null; readonly message: string };
+
+export type LegacyBatchResult = {
+  readonly acceptedCount: number;
+  readonly refusedCount: number;
+  readonly results: readonly LegacyBatchResultItem[];
+};
+
+export const EMPTY_LEGACY_BATCH_RESULT: LegacyBatchResult = { acceptedCount: 0, refusedCount: 0, results: [] };

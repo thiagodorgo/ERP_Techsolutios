@@ -3,6 +3,8 @@ import { ApiError, apiBlobRequest, apiRequest, type ApiErrorMixedCharge } from "
 import {
   EMPTY_LEGACY_QUEUE,
   type LegacyBillingApiContext,
+  type LegacyBatchResult,
+  type LegacyBatchResultItem,
   type LegacyCheckBody,
   type LegacyCheckRecord,
   type LegacyCheckResult,
@@ -296,6 +298,49 @@ export async function registerLegacyCheck(context: LegacyBillingApiContext, proc
     // Gravou, mas a resposta não é a do contrato: quem chama relê antes de afirmar.
     if (!effect) throw invalidContract();
     return { reversedDailies: count(effect.reversedDailies), postedDailies: count(effect.postedDailies), postingBlocked: effect.postingBlocked === true };
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+function adaptBatchResultItem(value: unknown): LegacyBatchResultItem | null {
+  if (!isRecord(value)) return null;
+  const processId = text(value.processId);
+  if (!processId) return null;
+  if (value.accepted !== true && value.accepted !== false) return null;
+  if (value.accepted === false) {
+    const reason = text(value.reason);
+    const message = text(value.message) ?? legacyBillingErrorMessage(reason, 409);
+    if (!message) return null;
+    return { processId, accepted: false, reason, message };
+  }
+  const accepted = value as Json;
+  if (accepted.verdict !== "nothing_billed" && accepted.verdict !== "billed_and_received") return null;
+  const status = text(accepted.status);
+  if (!status) return null;
+  return { processId, accepted: true, verdict: accepted.verdict, status };
+}
+
+/** F5 — grava o lote. Cada item é reconferido pelo servidor (hash); o que mudou volta recusado. */
+export async function registerLegacyBatch(
+  context: LegacyBillingApiContext,
+  items: readonly { readonly processId: string; readonly evidenceHash: string }[],
+): Promise<LegacyBatchResult> {
+  try {
+    const response = await apiRequest<unknown>(`/impound-processes/legacy-billed-periods/batch`, {
+      ...context,
+      method: "POST",
+      body: { items: items.map((item) => ({ process_id: item.processId, evidence_hash: item.evidenceHash })), acknowledged_count: items.length },
+    });
+    const data = isRecord(response) ? response.data : null;
+    if (!isRecord(data) || !Array.isArray(data.results) || typeof data.acceptedCount !== "number" || typeof data.refusedCount !== "number") throw invalidContract();
+    const results = data.results.map(adaptBatchResultItem);
+    if (results.some((item) => item === null)) throw invalidContract();
+    return {
+      acceptedCount: count(data.acceptedCount),
+      refusedCount: count(data.refusedCount),
+      results: results as LegacyBatchResultItem[],
+    };
   } catch (error) {
     rethrow(error);
   }
