@@ -653,3 +653,51 @@ test("T-AC-LEITURAS · dez vínculos e a autorização da projeção do acervo",
   assert.equal(await respostaDaRota(route, blocked, undefined, { screen: "media" }), "screen_permission_required");
   assert.equal(await respostaDaRota(route, blocked, undefined, { screen: "yard" }), null);
 });
+
+test("T-AC-LEITURAS abertas · cada leitura mantém sua ação e os consumidores autorizados", async () => {
+  const account = "/api/v1/financial-accounts";
+  const accountDetail = account + "/:financialAccountId";
+  const reports = ["reports:read", "reports:money:read"];
+  const casos = [
+    [accountDetail, "financial_accounts:read", "screen:finance.cheques", ["cheques:read"]],
+    [accountDetail, "financial_accounts:read", "screen:finance.dashboard", ["financial_entries:read"]],
+    [accountDetail + "/statement", "financial_entries:read", "screen:finance.dashboard", []],
+    ["/api/v1/financial-entries/reconciliation-policy", "financial_entries:read", "screen:finance.dashboard", []],
+    [account, "financial_accounts:read", "screen:reports.financialTitles", reports],
+  ] as const;
+  for (const [path, permission, screen, consents] of casos) {
+    const route = rotas.find(({ operacao }) => operacao === "GET " + path)!;
+    const actor: Ator = { nome: screen, papeis: ["manager"], permissoes: new Set([permission, screen, ...consents]) };
+    assert.equal(await respostaDaRota(route, actor), null, path + " " + screen);
+    assert.equal(await respostaDaRota(route, { ...actor, negadas: [screen] }), "screen_permission_required", path + " " + screen);
+    const withoutAction = { ...actor, permissoes: new Set([screen, ...consents]) };
+    assert.equal(await respostaDaRota(route, withoutAction), "permission_required", path + " " + screen);
+  }
+
+  const centers = rotas.find(({ operacao }) => operacao === "GET /api/v1/cost-centers")!;
+  const costActor: Ator = {
+    nome: "Centros de custo", papeis: ["manager"],
+    permissoes: new Set(["cost_centers:read", "screen:reports.financialTitles", "screen:registry.financialClassifications", ...reports]),
+  };
+  assert.equal(await respostaDaRota(centers, costActor), null);
+  assert.equal(await respostaDaRota(centers, { ...costActor, negadas: ["screen:reports.financialTitles"] }), null);
+  assert.equal(await respostaDaRota(centers, {
+    ...costActor, negadas: ["screen:reports.financialTitles", "screen:registry.financialClassifications"],
+  }), "screen_permission_required");
+
+  const archive = rotas.find(({ operacao }) => operacao === "GET /api/v1/legacy-archive/summary")!;
+  for (const [projection, screen] of [
+    ["yard", "screen:tenant.legacyArchive"],
+    ["access_log", "screen:tenant.legacyArchiveAccessLog"],
+    ["media", "screen:tenant.legacyArchiveMedia"],
+    ["finance", "screen:finance.archive"],
+  ] as const) {
+    const query = { screen: projection };
+    const actor: Ator = { nome: projection, papeis: ["manager"], permissoes: new Set([
+      "legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_access_log",
+      "legacy_archive:read_media", "legacy_archive:read_financial", screen,
+    ]) };
+    assert.equal(await respostaDaRota(archive, actor, undefined, query), null, projection);
+    assert.equal(await respostaDaRota(archive, { ...actor, negadas: [screen] }, undefined, query), "screen_permission_required", projection);
+  }
+});
