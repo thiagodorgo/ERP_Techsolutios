@@ -184,6 +184,30 @@ test("[L8B] histórico conserva lote substituído e mostra os marcos comprovados
   });
 });
 
+test("[L8B] abrir o envio substituído mostra seus marcos e preserva o reenvio do vigente", async () => {
+  await withPage(SEND, async (container) => {
+    await open(container);
+    const row = (id: string) => elements(panel(container), (el) => el.getAttribute("data-row-key") === id)[0];
+    await press(row("envio-anterior"), "abrir envio substituído");
+    assert.equal(row("envio-anterior").getAttribute("aria-expanded"), "true");
+    assert.equal(row("envio-1").getAttribute("aria-expanded"), "false");
+    const timeline = elements(panel(container), (el) => el.getAttribute("aria-label") === "Linha do tempo do lote substituído")[0];
+    assert.ok(timeline);
+    assert.ok(elements(timeline, (el) => el.localName === "time").some((el) =>
+      (el.getAttribute("datetime") ?? el.getAttribute("dateTime")) === "2026-02-19T13:08:00.000Z"));
+    await press(row("envio-anterior"), "fechar envio substituído");
+    assert.equal(row("envio-anterior").getAttribute("aria-expanded"), "false");
+    await press(row("envio-anterior"), "reabrir envio substituído");
+    await press(button(container, "Reenviar ao leiloeiro"), "reenviar o vigente");
+    await submit(container);
+    assert.deepEqual(posts().map((call) => call.url), ["/auction-events/evt-draft/lot-dispatches/envio-1/resend"]);
+  }, () => {
+    listDispatches = () => json(200, { items: [dispatch("CONFIRMED"), dispatch("SUPERSEDED", {
+      id: "envio-anterior", downloadedAt: "2026-02-19T13:08:00.000Z",
+    })] });
+  });
+});
+
 test("[L8B] prévia mostra os lotes sem foto do pacote e distingue pacote antigo sem registro", async () => {
   for (const [photos, expected] of [
     [["002", "008"], /Veículos sem foto.*Lote 002.*Lote 008/],

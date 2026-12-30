@@ -1,5 +1,7 @@
 import { PackagePlus, RotateCw, Send } from "lucide-react";
+import { useState } from "react";
 
+import { DenseExpandableRow } from "../../../../../components/dense-list";
 import { StaleDataBanner } from "../../../../../components/patterns";
 import { Alert, Chip } from "../../../../../components/ui";
 import type { AuctionEventListItem } from "../../auction.types";
@@ -28,7 +30,7 @@ export function EnvioLeiloeiro({ model, item, vehicleCount }: { readonly model: 
         </div>
       ) : null}
       {envio.stale ? <StaleDataBanner lastUpdatedAt={null} onRetry={envio.onRetry} /> : null}
-      <EnvioCorpo model={model} current={actions.current} canPrepare={showActions} noVehicles={noVehicles} />
+      <EnvioCorpo key={item.id} model={model} current={actions.current} canPrepare={showActions} noVehicles={noVehicles} />
       {showActions && (actions.canPrepare || actions.canSend || actions.canResend) ? (
         <div className="pat-ab-detail-actions">
           {actions.current && actions.canSend ? (
@@ -54,6 +56,8 @@ export function EnvioLeiloeiro({ model, item, vehicleCount }: { readonly model: 
 
 function EnvioCorpo({ model, current, canPrepare, noVehicles }: { readonly model: LeiloesViewModel; readonly current: LotDispatch | null; readonly canPrepare: boolean; readonly noVehicles: boolean }) {
   const { envio } = model;
+  const [openedId, setOpenedId] = useState<string | null>();
+  const expandedId = openedId === undefined ? current?.id : openedId;
   if (envio.status === "loading") {
     return <p className="rnota" aria-busy="true" aria-label="Carregando o envio ao leiloeiro"><span className="pat-skel" style={{ width: 220, height: 12 }} /></p>;
   }
@@ -74,7 +78,7 @@ function EnvioCorpo({ model, current, canPrepare, noVehicles }: { readonly model
   return (
     <>
       <div className="leiloes-envio__tabela">
-        <table className="leiloes-lote__table" aria-label="Lotes montados para o leiloeiro">
+        <table className="leiloes-lote__table pat-ab-table" aria-label="Lotes montados para o leiloeiro">
           <thead>
             <tr>
               <th>LEILOEIRO</th>
@@ -83,36 +87,45 @@ function EnvioCorpo({ model, current, canPrepare, noVehicles }: { readonly model
               <th>SITUAÇÃO</th>
               <th>MONTADO EM</th>
               <th>ÚLTIMA MUDANÇA</th>
+              <th scope="col" aria-label="Abrir detalhe" />
             </tr>
           </thead>
           <tbody>
             {envio.dispatches.map((dispatch) => {
               const view = lotDispatchStatusView(dispatch);
+              const name = names.get(dispatch.auctioneerId) ?? "—";
+              const isCurrent = dispatch.id === current?.id;
+              const expanded = dispatch.id === expandedId;
               return (
-                <tr key={dispatch.id} data-envio-situacao={dispatch.status}>
-                  <td>{names.get(dispatch.auctioneerId) ?? "—"}</td>
-                  <td title={dispatch.recipientEmail ?? undefined}>{dispatch.recipientEmail ?? "—"}</td>
-                  <td>{formatCountDash(dispatch.itemCount)}</td>
-                  <td><Chip tone={view.tone}>{view.label}</Chip></td>
-                  <td className="pat-mono">{formatDateTimeBr(dispatch.createdAt)}</td>
-                  <td className="pat-mono">{formatDateTimeBr(dispatch.updatedAt)}</td>
-                </tr>
+                <DenseExpandableRow
+                  key={dispatch.id}
+                  rowKey={dispatch.id}
+                  expanded={expanded}
+                  onToggle={() => setOpenedId(expanded ? null : dispatch.id)}
+                  colSpan={7}
+                  cells={[
+                    { key: "nome", content: name, title: name },
+                    { key: "email", content: dispatch.recipientEmail ?? "—", title: dispatch.recipientEmail ?? undefined },
+                    { key: "veiculos", content: formatCountDash(dispatch.itemCount) },
+                    { key: "situacao", content: <span data-envio-situacao={dispatch.status}><Chip tone={view.tone}>{view.label}</Chip></span> },
+                    { key: "montado", content: formatDateTimeBr(dispatch.createdAt), className: "pat-mono" },
+                    { key: "alterado", content: formatDateTimeBr(dispatch.updatedAt), className: "pat-mono" },
+                  ]}
+                  detail={expanded ? <LinhaDoTempoDoLote dispatch={dispatch} isCurrent={isCurrent} /> : null}
+                />
               );
             })}
           </tbody>
         </table>
       </div>
-      {current ? (
-        <>
-          <p className="rnota" role="status">{lotDispatchStatusView(current).note}</p>
-          <LinhaDoTempoDoLote dispatch={current} />
-        </>
-      ) : null}
+      {current ? <p className="rnota" role="status">{lotDispatchStatusView(current).note}</p> : null}
     </>
   );
 }
 
-function LinhaDoTempoDoLote({ dispatch }: { readonly dispatch: LotDispatch }) {
+function LinhaDoTempoDoLote({ dispatch, isCurrent }: { readonly dispatch: LotDispatch; readonly isCurrent: boolean }) {
+  const label = isCurrent ? "Linha do tempo do lote vigente"
+    : dispatch.status === "SUPERSEDED" ? "Linha do tempo do lote substituído" : "Linha do tempo do lote anterior";
   const milestones = [
     { label: "Montagem solicitada", date: dispatch.createdAt },
     { label: "Último envio aceito", date: dispatch.lastSentAt },
@@ -120,7 +133,7 @@ function LinhaDoTempoDoLote({ dispatch }: { readonly dispatch: LotDispatch }) {
     { label: "Recebimento confirmado", date: dispatch.confirmedAt },
   ];
   return (
-    <dl className="leiloes-envio__resumo" aria-label="Linha do tempo do lote vigente">
+    <dl className="leiloes-envio__resumo" aria-label={label}>
       {milestones.map(({ label, date }) => (
         <div key={label}>
           <dt>{label}</dt>
