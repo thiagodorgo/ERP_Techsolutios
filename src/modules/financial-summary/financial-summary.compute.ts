@@ -1,5 +1,5 @@
 import { FINANCIAL_ENTRY_PAYMENT_METHODS } from "../financial-entries/financial-entry.types.js";
-import { deriveCompetencia, roundMoney } from "../financial-titles/index.js";
+import { deriveCompetencia, roundMoney, titleOpenBalanceCents } from "../financial-titles/index.js";
 import { FINANCIAL_TITLE_SOURCE_TYPES, type FinancialTitleSourceType } from "../financial-titles/financial-title.types.js";
 import type { CashFlowPoint, DirectionSummary, FinancialSummary, FleetSummary, PaymentMethodSettlement, RecentTitle } from "./financial-summary.types.js";
 import { CASH_FLOW_MONTHS, RECENT_TITLES_LIMIT } from "./financial-summary.types.js";
@@ -16,6 +16,8 @@ export type TitleRow = {
   readonly status: string; // open|scheduled|partially_paid|paid|in_dispute|cancelled
   readonly amount: number;
   readonly paidAmount: number;
+  // B-LEG-M04-03d — abatimento conta no saldo em aberto (P-SNAPSHOT-FECHAMENTO-ABATIMENTO-2112). Ausente = 0 (legado).
+  readonly abatementAmount?: number;
   readonly dueDate: Date;
   readonly partyName?: string;
   readonly createdAt: Date;
@@ -38,6 +40,13 @@ function isOpen(status: string): boolean {
   return status !== "paid" && status !== "cancelled";
 }
 
+// Saldo em aberto da linha, em centavos, pela MESMA função partilhada do recorte de títulos
+// (titleOpenBalanceCents): valor − pago − abatimento. Um título quitado com abatimento
+// (paid + abated == amount) fica 0 — nunca aparece como saldo em aberto no Dashboard.
+function openBalanceCents(row: TitleRow): number {
+  return titleOpenBalanceCents({ amount: row.amount, paidAmount: row.paidAmount, abatementAmount: row.abatementAmount ?? 0 });
+}
+
 function summarizeDirection(rows: readonly TitleRow[], now: number): DirectionSummary {
   let openAmount = 0;
   let openCount = 0;
@@ -47,7 +56,7 @@ function summarizeDirection(rows: readonly TitleRow[], now: number): DirectionSu
   for (const row of rows) {
     if (row.status === "in_dispute") inDisputeCount += 1;
     if (!isOpen(row.status)) continue;
-    const remaining = row.amount - row.paidAmount;
+    const remaining = openBalanceCents(row) / 100;
     openAmount += remaining;
     openCount += 1;
     if (row.dueDate.getTime() < now) {
@@ -75,7 +84,7 @@ function summarizeFleet(rows: readonly TitleRow[], competencia: string): FleetSu
     if (source === undefined) continue;
     const amountCents = Math.round(row.amount * 100);
     if (row.competencia === competencia) source.monthCents += amountCents;
-    if (isOpen(row.status)) source.openCents += amountCents - Math.round(row.paidAmount * 100);
+    if (isOpen(row.status)) source.openCents += openBalanceCents(row);
   }
 
   let monthCents = 0;
@@ -103,7 +112,7 @@ function toRecentTitle(row: TitleRow, now: number): RecentTitle {
     direction: row.direction,
     partyName: row.partyName ?? "",
     amount: roundMoney(row.amount),
-    openAmount: roundMoney(open ? row.amount - row.paidAmount : 0),
+    openAmount: roundMoney(open ? openBalanceCents(row) / 100 : 0),
     dueDate: row.dueDate,
     status: row.status,
     overdue: open && row.dueDate.getTime() < now,
