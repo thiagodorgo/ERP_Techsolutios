@@ -333,6 +333,8 @@ if (!connectionString) {
       fault.mock.restore();
     }
 
+    // A entrada do vendido foi corrigida depois do encerramento: a data da cobrança ficou presa.
+    await admin.$executeRaw`UPDATE impound_processes SET billing_entry_locked_at = now(), billing_entered_at = entered_at WHERE tenant_id = ${org.tenantId}::uuid AND id = ${sold}::uuid`;
     // Após a falha, só uma das duas repetições confirma o mesmo conjunto.
     const [confirmed, concurrent] = await Promise.all([
       decide(org.b, eventId, ids, "confirm", "troca dos dois resultados"),
@@ -351,6 +353,9 @@ if (!connectionString) {
     const undone = await attemptOf(org, sold);
     assert.deepEqual({ outcome: undone.outcome, amount: undone.sold_amount, status: undone.status, frozen: undone.frozen_at },
       { outcome: "DESERTED", amount: null, status: "LOTTED", frozen: null }, "vendido → sem lance: desfaz, solta e descongela");
+    assert.deepEqual(await admin.impoundProcess.findFirst({
+      where: { tenant_id: org.tenantId, id: sold }, select: { billing_entry_locked_at: true, billing_entered_at: true },
+    }), { billing_entry_locked_at: null, billing_entered_at: null }, "a venda desfeita solta a data presa da cobrança");
     const resold = await attemptOf(org, deserted);
     assert.equal(resold.outcome, "SOLD");
     assert.equal(resold.sold_amount, "5000.00");

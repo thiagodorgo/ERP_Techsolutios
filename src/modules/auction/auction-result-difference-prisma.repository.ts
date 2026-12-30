@@ -195,16 +195,22 @@ class TxRepository extends PrismaAuctionSettledWithdrawal {
       if (process.status !== "AUCTIONED" && process.status !== "AUCTION_CLOSED") {
         throw new AuctionError(409, "AUCTION_CONFLICT", "vehicle_moved_on", "The vehicle moved on; the correction cannot be confirmed.");
       }
+      const [lockedEntry] = await this.client.$queryRaw<Array<{ locked_at: Date | null; entered_at: Date | null }>>`
+        SELECT billing_entry_locked_at AS locked_at, billing_entered_at AS entered_at FROM impound_processes
+        WHERE tenant_id = ${tenantId}::uuid AND id = ${row.process_id}::uuid`;
       // Vendido → sem lance: desfaz a venda, solta o veículo e descongela; as diárias são relançadas uma vez pelo motor.
       await this.client.$executeRaw`
         UPDATE auction_attempts
         SET outcome = 'DESERTED', sold_amount = NULL, winner_ref = NULL, sale_note_reference = NULL, updated_at = now()
         WHERE tenant_id = ${tenantId}::uuid AND id = ${attempt.id}::uuid`;
-      await assertPhysicalExitAllowedTx(this.client, { tenantId, processId: row.process_id, from: { status: process.status as ImpoundStatus }, to: { status: "LOTTED" } }, new YardTransferReader(this.client));
+      await assertPhysicalExitAllowedTx(this.client, { tenantId, processId: row.process_id, from: { status: process.status as ImpoundStatus }, to: { status: "LOTTED" } }, new YardTransferReader(this.client)); // renajud result correction lotted prisma
       await this.client.$executeRaw`
-        UPDATE impound_processes SET status = 'LOTTED', frozen_at = NULL, updated_at = now()
+        UPDATE impound_processes
+        SET status = 'LOTTED', frozen_at = NULL, billing_entry_locked_at = NULL, billing_entered_at = NULL, updated_at = now()
         WHERE tenant_id = ${tenantId}::uuid AND id = ${row.process_id}::uuid`;
-      assertSaleDailiesAccrued(await closeDailiesInReleaseTransaction(chargeInput, this.client));
+      // Venda encerrada que reabre solta a data presa da cobrança; as diárias se acertam da data presa para a corrigida.
+      const reopenedEntry = lockedEntry?.locked_at ? { previousEnteredAt: lockedEntry.entered_at ?? undefined } : undefined;
+      assertSaleDailiesAccrued(await closeDailiesInReleaseTransaction({ ...chargeInput, reopenedEntry }, this.client));
     } else if (from !== "SOLD" && to === "SOLD") {
       // Sem lance → vendido: só se o veículo ainda está no pátio, sem quitação, sem liberação aberta e fora de outro lote.
       const correctableStatus = process.status === "LOTTED" || (from === "DESERTED" && process.status === "ACTIVE_CUSTODY");
@@ -242,7 +248,7 @@ class TxRepository extends PrismaAuctionSettledWithdrawal {
         SET outcome = 'SOLD', sold_amount = ${row.proposed_sold_amount ?? null}, winner_ref = ${row.proposed_winner_ref ?? null},
             sale_note_reference = ${row.proposed_sale_note_reference ?? null}, auctioned_on = ${auctionedOn}, updated_at = now()
         WHERE tenant_id = ${tenantId}::uuid AND id = ${attempt.id}::uuid`;
-      await assertPhysicalExitAllowedTx(this.client, { tenantId, processId: row.process_id, from: { status: process.status as ImpoundStatus }, to: { status: "AUCTIONED" } }, new YardTransferReader(this.client));
+      await assertPhysicalExitAllowedTx(this.client, { tenantId, processId: row.process_id, from: { status: process.status as ImpoundStatus }, to: { status: "AUCTIONED" } }, new YardTransferReader(this.client)); // renajud result correction auctioned prisma
       await this.client.$executeRaw`
         UPDATE impound_processes SET status = 'AUCTIONED', frozen_at = ${saleStopAt}, updated_at = now()
         WHERE tenant_id = ${tenantId}::uuid AND id = ${row.process_id}::uuid`;
