@@ -65,7 +65,8 @@ export class LegacyImportIssuesService {
     if (!scope.access.organizationWide) {
       return { data: (await this.repository.list(actor.tenantId, filters, scope)).map(toLegacyImportIssueDto) };
     }
-    const includeCompletion = canCompleteLegacyCriteria(actor, scope.access);
+    const supportsCompletion = this.repository.completeYard !== undefined || this.repository.completeUser !== undefined;
+    const includeCompletion = supportsCompletion && canCompleteLegacyCriteria(actor, scope.access);
     const result = await this.repository.listWithSummary(actor.tenantId, filters, {
       ...scope,
       ...(includeCompletion && this.repository.completeYard && { includeCompletion: true }),
