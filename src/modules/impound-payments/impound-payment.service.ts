@@ -48,7 +48,7 @@ import {
   type PublicPaymentMethod,
   type PublicPaymentSession,
 } from "./impound-payment.types.js";
-import { assertIntentAccount, parseClientActionId, parseCreateIntentBody, parsePayerDocument, parsePayerName, paymentRequestDigest, parseHeldAction, parseHeldPagination, parseRequiredUuid } from "./impound-payment.validators.js";
+import { assertIntentAccount, assertPublicPaymentAtSight, parseClientActionId, parseCreateIntentBody, parsePayerDocument, parsePayerName, paymentRequestDigest, parseHeldAction, parseHeldPagination, parseRequiredUuid } from "./impound-payment.validators.js";
 
 // B-PATIO-REC-01 (plano v3 §5.2; emenda §3.1, §10.1) — a criação da intenção e as leituras. SEM REDE: a cobrança no
 // provedor nasce no REC-02a, pelo despachante da fila; aqui só se grava a intenção, a referência e a linha da fila.
@@ -194,6 +194,7 @@ export class ImpoundPaymentService {
     if (!(await this.gate.isEnabled(session.tenantId))) {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "channel_disabled", "Online payment is not enabled.");
     }
+    assertPublicPaymentAtSight(action);
     const clientActionId = parseClientActionId(action.clientActionId);
     if (!clientActionId || !STRIPE_INTENT_METHODS.some(method => method === action.method)) {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "invalid_body", "A payment method and action are required.");
@@ -584,13 +585,13 @@ export class ImpoundPaymentService {
     return checkout;
   }
 
-  async requeryPublicPayment(session: PublicPaymentSession) {
+  async requeryPublicPayment(session: PublicPaymentSession, binding?: { intentId: string; method: PublicPaymentMethod }) {
     const { tenantId, processId } = session;
     if (!await this.gate.isEnabled(tenantId)) throw requeryUnavailable();
     const readCurrent = () => this.repository.withProcessLock(tenantId, processId, async scope => {
       const intent = await this.findCurrentPublicIntent(scope);
       const state = await scope.loadReleaseState();
-      if (!intent || !state?.yardId) throw notFound();
+      if (!intent || !state?.yardId || (binding && (intent.id !== binding.intentId || intent.methods[0] !== binding.method))) throw notFound();
       return { intent, yardId: state.yardId };
     });
     const current = await readCurrent();

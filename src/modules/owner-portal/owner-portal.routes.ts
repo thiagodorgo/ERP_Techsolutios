@@ -76,6 +76,7 @@ export function createOwnerPortalRouter(
     router.get("/payment-projection", (request, response) => payment.project(request, response));
     router.get("/payment-intent", (request, response) => payment.read(request, response));
     router.post("/payment-intent", writePayment((request, response) => payment.create(request, response)));
+    router.post("/payment-intent/requery", writePayment((request, response) => payment.requery(request, response)));
     router.post("/payment-intent/checkout-handoff", writePayment((request, response) => payment.handoff(request, response)));
     const checkoutForm = urlencoded({ extended: false, limit: "8kb", parameterLimit: 2 });
     router.post("/payment-intent/checkout", (request, response) => {
