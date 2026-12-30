@@ -2,9 +2,10 @@ import { Building2, CheckCircle2, List, MapPin, PauseCircle, Pencil, Plus } from
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { DenseColumn } from "../../../../components/dense-list";
+import { useDenseListPalette } from "../../../../components/dense-list/useDenseListPalette";
 import { DENSE_LIST_FETCH_LIMIT, DenseListPagination, DenseTable, useDenseList } from "../../../../components/dense-list";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { isMockMode } from "../../../../config/env";
 import { createLatestRequestGate } from "../../../../hooks/latestRequestGate";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -153,6 +154,12 @@ export function GuincheirosPage() {
     },
     defaultSort: { key: "fullName", dir: "asc" },
   });
+  useDenseListPalette(
+    canRead,
+    dense,
+    item => item.fullName ?? "Guincheiro",
+    item => { if (expandedId !== item.id) void toggleDetail(item); },
+  );
 
   const stale = Boolean(error && items.length > 0);
 
@@ -238,7 +245,6 @@ export function GuincheirosPage() {
         subtitle="Motoristas terceirizados dos fornecedores."
         actions={
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar guincheiros…" />
             {canCreateTowDriver && reachesAll ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
                 <Plus size={15} aria-hidden /> Novo guincheiro
@@ -273,6 +279,7 @@ export function GuincheirosPage() {
             </Alert>
           </div>
         ) : null}
+        <FilterChip label={dense.search || null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
         <FilterChip label={activeFilterLabel} onClear={() => selectSummary("all")} />
         {loading && summarizedItems.length === 0 ? (
           <>

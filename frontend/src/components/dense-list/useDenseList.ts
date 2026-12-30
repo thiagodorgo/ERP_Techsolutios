@@ -82,6 +82,10 @@ export function useDenseList<T>(options: UseDenseListOptions<T>) {
   const sorted = useMemo(() => sortItems(filtered, columns, state.sort), [filtered, columns, state.sort]);
   const pageResult = useMemo(() => paginate(sorted, state.page, state.pageSize), [sorted, state.page, state.pageSize]);
 
+  const firstSearchPage = useCallback(
+    (search: string) => sortItems(filter(items, { search, isActive: state.status }), columns, state.sort).slice(0, state.pageSize),
+    [columns, filter, items, state.pageSize, state.sort, state.status],
+  );
   const hasActiveFilters = state.search.trim().length > 0 || state.status !== "all";
 
   return {
@@ -97,6 +101,7 @@ export function useDenseList<T>(options: UseDenseListOptions<T>) {
     pageStart: pageResult.pageStart,
     pageEnd: pageResult.pageEnd,
     hasActiveFilters,
+    firstSearchPage,
     setSearch,
     setStatus,
     setPage,

@@ -3,10 +3,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import type { DenseColumn } from "../../../../components/dense-list";
+import { useDenseListPalette } from "../../../../components/dense-list/useDenseListPalette";
 import { DENSE_LIST_FETCH_LIMIT, DenseListPagination, DenseTable, useDenseList } from "../../../../components/dense-list";
 import { ColumnBars, type ColumnBarsItem } from "../../../../components/charts";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
@@ -217,6 +218,12 @@ export function ReboquesPage() {
   // Com um bloco de validade selecionado, carregando e erro são os da lista FILTRADA (a geral pode estar boa).
   const listLoading = authorizationFilter ? filtered.loading : loading;
   const listError = authorizationFilter ? filtered.error : error;
+  useDenseListPalette(
+    canRead && !listError,
+    dense,
+    item => item.plate,
+    item => { if (expandedId !== item.id) void toggleDetail(item); },
+  );
   const listStale = Boolean(listError && summarizedItems.length > 0);
   const stale = Boolean(error && items.length > 0);
 
@@ -310,7 +317,6 @@ export function ReboquesPage() {
         subtitle="Frota de guinchos e reboques dos fornecedores."
         actions={
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar reboques…" />
             {canCreate ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
                 <Plus size={15} aria-hidden /> Novo reboque
@@ -354,6 +360,7 @@ export function ReboquesPage() {
         </Card>
       ) : null}
       <Card title="Reboques cadastrados" action={<span>{dense.total} registro(s)</span>}>
+        <FilterChip label={dense.search || null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
         <FilterChip label={activeFilterLabel} onClear={() => (authorizationFilter ? selectAuthorization(null) : dayFilter ? selectDay(dayFilter) : selectSummary("all"))} />
         {listLoading && summarizedItems.length === 0 ? (
           <>
