@@ -23,7 +23,7 @@ export const DEFAULT_YARD_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 // e patios-saidas-judicial (frontend/src/modules/patios/processes/exit-queue.columns.ts:12-48), acervo-legado
 // (frontend/src/modules/legacy-archive/pages/LegacyArchivePage.tsx:53 + views/legacy-archive.shared.tsx:197-204).
 export const ACCOUNT_LIST_COLUMNS_REGISTRY = {
-  "patios-processos": ["vehicle", "seal", "chassis", "brand", "model", "color", "vehicleType", "removalDocument", "status", "restrictions", "yard", "sectorUop", "enteredAt", "days", "releasedAt", "entryCount", "authority", "fiscal", "actions"],
+  "patios-processos": ["vehicle", "seal", "chassis", "brand", "model", "color", "vehicleType", "removalDocument", "status", "restrictions", "yard", "sectorUop", "enteredAt", "days", "releasedAt", "entryCount", "authority", "fiscal", "fiscalAmount", "actions"],
   "patios-saidas-outros": ["plate", "vehicle", "chassis", "removalDocument", "destination", "reason", "exitAt", "days", "yard"],
   "patios-saidas-judicial": ["plate", "vehicle", "chassis", "removalDocument", "courtCase", "exitAt", "days", "term"],
   "acervo-legado": ["nome", "email", "perfil", "lotacao", "situacao", "registro"],

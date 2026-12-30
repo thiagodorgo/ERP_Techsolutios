@@ -5,11 +5,7 @@ import { useNavigate } from "react-router-dom";
 import {
   ColumnSelector,
   DenseTable,
-  columnPrefsStorageKey,
-  readColumnPrefs,
-  resolveVisibleColumns,
   toggleColumn,
-  writeScreenColumns,
   type DenseColumn,
 } from "../../../components/dense-list";
 import { StatePanel, StatePanelAction, TablePager } from "../../../components/patterns";
@@ -17,7 +13,7 @@ import { EmptyState, SearchBar, Select, Skeleton } from "../../../components/ui"
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
-import { useTenantContext } from "../../../providers/TenantProvider";
+import { useAccountColumns } from "../../account/useAccountColumns";
 import { SingleDesignNotice } from "../../appearance";
 import { LegacyArchiveDetail } from "../components/LegacyArchiveDetail";
 import { LegacyOriginCountersButton } from "../components/LegacyOriginCounters";
@@ -181,7 +177,6 @@ function OtherScreenList(props: OtherScreenProps) {
 export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: LegacyArchiveScreen }) {
   const { permissions, can } = usePermissions();
   const { session } = useAuth();
-  const { activeContext } = useTenantContext();
   const navigate = useNavigate();
 
   const screens = useMemo(() => availableArchiveScreens(permissions, fixedScreen), [fixedScreen, permissions]);
@@ -234,23 +229,10 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
     }
   }, [list.data.records, pendingProfile, tab]);
 
-  const columnPrefsKey = columnPrefsStorageKey(activeContext?.tenantId, session?.user?.id);
-  const [visibleColumns, setVisibleColumns] = useState<readonly string[]>(() =>
-    resolveVisibleColumns(readColumnPrefs(columnPrefsKey), COLUMNS_SCREEN_KEY, USER_COLUMN_OPTIONS, USER_DEFAULT_COLUMNS),
-  );
-  useEffect(() => {
-    setVisibleColumns(resolveVisibleColumns(readColumnPrefs(columnPrefsKey), COLUMNS_SCREEN_KEY, USER_COLUMN_OPTIONS, USER_DEFAULT_COLUMNS));
-  }, [columnPrefsKey]);
-  const toggleUserColumn = (columnKey: string) => {
-    const next = resolveVisibleColumns(
-      { [COLUMNS_SCREEN_KEY]: toggleColumn(visibleColumns, USER_COLUMN_OPTIONS, columnKey) },
-      COLUMNS_SCREEN_KEY,
-      USER_COLUMN_OPTIONS,
-      USER_DEFAULT_COLUMNS,
-    );
-    setVisibleColumns(next);
-    writeScreenColumns(columnPrefsKey, COLUMNS_SCREEN_KEY, next);
-  };
+  const { visibleColumns, chooseColumns, saveError: columnSaveError } = useAccountColumns({
+    context: list.context, userId: session?.user?.id, screen: COLUMNS_SCREEN_KEY, options: USER_COLUMN_OPTIONS, defaults: USER_DEFAULT_COLUMNS, enabled: isPeople,
+  });
+  const toggleUserColumn = (key: string) => chooseColumns(toggleColumn(visibleColumns, USER_COLUMN_OPTIONS, key));
 
   const applyFilter = (next: PeopleListFilter) => {
     setTab("usuarios");
@@ -378,7 +360,7 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
     visibleColumns,
     headerActions,
     filterCard,
-    columnSelector: <ColumnSelector options={USER_COLUMN_OPTIONS} visible={visibleColumns} onToggle={toggleUserColumn} />,
+    columnSelector: <ColumnSelector options={USER_COLUMN_OPTIONS} visible={visibleColumns} onToggle={toggleUserColumn} saveError={columnSaveError} />,
     otherScreen: isPeople ? null : (
       <OtherScreenList
         screen={screen}

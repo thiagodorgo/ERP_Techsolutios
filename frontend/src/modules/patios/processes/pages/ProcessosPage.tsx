@@ -7,11 +7,7 @@ import {
   ColumnSelector,
   DenseListPagination,
   PAGE_SIZE_OPTIONS,
-  columnPrefsStorageKey,
-  readColumnPrefs,
-  resolveVisibleColumns,
   toggleColumn,
-  writeScreenColumns,
 } from "../../../../components/dense-list";
 import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
 import { KpiStatCard, StatusPill } from "../../../../components/patterns";
@@ -22,6 +18,7 @@ import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { QrLabelPrintAction } from "../qr-label/QrLabelPrintAction";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { useAccountColumns } from "../../../account/useAccountColumns";
 import { useNavigationMenu } from "../../../navigation/useNavigationMenu";
 import { NfseRowNotes } from "../../../finance/fiscal-documents/components/NfsePrintAction";
 import { FISCAL_INDICATOR_LABEL, fiscalIndicatorOf, useFiscalProcessSummaries } from "../../../finance/fiscal-documents/useFiscalProcessSummaries";
@@ -264,22 +261,9 @@ export function ProcessosPage() {
   const yardNameById = useMemo(() => new Map(yards.map((yard) => [yard.id, yard.name])), [yards]);
   const vehicleTypeNameById = useMemo(() => new Map(vehicleTypes.map((item) => [item.id, item.name])), [vehicleTypes]);
 
-  // Colunas visíveis lembradas por USUÁRIO (chave por organização + usuário, no molde da aparência pessoal).
-  const columnPrefsKey = columnPrefsStorageKey(activeContext?.tenantId, session?.user?.id);
-  const [visibleColumns, setVisibleColumns] = useState<readonly string[]>(() =>
-    resolveVisibleColumns(readColumnPrefs(columnPrefsKey), PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS),
-  );
-  useEffect(() => {
-    setVisibleColumns(resolveVisibleColumns(readColumnPrefs(columnPrefsKey), PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS));
-  }, [columnPrefsKey]);
-  const chooseColumns = useCallback(
-    (next: readonly string[]) => {
-      const resolved = resolveVisibleColumns({ [PROCESS_LIST_SCREEN_KEY]: next }, PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS);
-      setVisibleColumns(resolved);
-      writeScreenColumns(columnPrefsKey, PROCESS_LIST_SCREEN_KEY, resolved);
-    },
-    [columnPrefsKey],
-  );
+  const { visibleColumns, chooseColumns, saveError: columnSaveError } = useAccountColumns({
+    context, userId: session?.user?.id, screen: PROCESS_LIST_SCREEN_KEY, options: PROCESS_COLUMN_OPTIONS, defaults: PROCESS_DEFAULT_COLUMNS,
+  });
 
   const fiscalColumnOn = canReadFiscal && visibleColumns.includes("fiscal");
   const pageProcessIds = useMemo(() => items.map((process) => process.id), [items]);
@@ -555,12 +539,15 @@ export function ProcessosPage() {
       <ColumnSelector
         options={columnOptions}
         visible={visibleColumns}
-        onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, columnOptions, columnKey))}
+        saveError={columnSaveError}
+        onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, PROCESS_COLUMN_OPTIONS, columnKey))}
         presets={[
           { label: "Visão principal", columns: PROCESS_DEFAULT_COLUMNS },
           { label: "Visão alternativa", columns: PROCESS_ALTERNATE_COLUMNS },
         ]}
-        onPreset={chooseColumns}
+        onPreset={(preset) => chooseColumns(canReadFiscal ? preset : [
+          ...preset, ...visibleColumns.filter((key) => key === "fiscal" || key === "fiscalAmount"),
+        ])}
       />
     </div>
   );

@@ -29,6 +29,7 @@ export function ColumnSelector({
   presets = [],
   onPreset,
   defaultOpen = false,
+  saveError,
 }: {
   options: readonly ColumnOption[];
   visible: readonly string[];
@@ -36,6 +37,7 @@ export function ColumnSelector({
   presets?: readonly ColumnPreset[];
   onPreset?: (columns: readonly string[]) => void;
   defaultOpen?: boolean;
+  saveError?: string;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const visibleSet = new Set(visible);
@@ -60,6 +62,7 @@ export function ColumnSelector({
             : null}
         </div>
       ) : null}
+      {saveError ? <p role="status">{saveError}</p> : null}
     </div>
   );
 }

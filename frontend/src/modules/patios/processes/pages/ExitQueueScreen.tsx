@@ -8,11 +8,7 @@ import {
   DEFAULT_PAGE_SIZE,
   DenseListPagination,
   PAGE_SIZE_OPTIONS,
-  columnPrefsStorageKey,
-  readColumnPrefs,
-  resolveVisibleColumns,
   toggleColumn,
-  writeScreenColumns,
 } from "../../../../components/dense-list";
 import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
 import { StatusPill } from "../../../../components/patterns";
@@ -22,6 +18,7 @@ import { EXIT_QUEUE_ACCESS, canAccessExitQueue } from "../../../../layouts/appSi
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { useAccountColumns } from "../../../account/useAccountColumns";
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
 import { OtherQueueLink } from "../components/aparencias/exitQueue.shared";
@@ -163,27 +160,11 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
   const canOpenOther = canAccessExitQueue(permissions, session?.user?.backendRoles, other.permissions, other.screenPermission);
   const otherQueueLink = canOpenOther ? <OtherQueueLink to={other.path} label={isOther ? "Ordens judiciais" : "Outros destinos"} /> : null;
 
-  // B-FECHA-PATIO-COLUNAS-SAIDA — "Informações Adicionais" (patio-entrada-saida-010): colunas visíveis lembradas por
-  // USUÁRIO (organização + usuário) e por FILA, no molde de `ProcessosPage.tsx`. Só escolhe o que mostrar do que a lista
-  // já trouxe; nenhuma consulta nova.
-  const columnScreenKey = EXIT_COLUMNS_SCREEN_KEY[queue];
   const columnOptions = exitColumnOptions(queue);
   const defaultColumns = EXIT_DEFAULT_COLUMNS[queue];
-  const columnPrefsKey = columnPrefsStorageKey(activeContext?.tenantId, session?.user?.id);
-  const [visibleColumns, setVisibleColumns] = useState<readonly string[]>(() =>
-    resolveVisibleColumns(readColumnPrefs(columnPrefsKey), columnScreenKey, columnOptions, defaultColumns),
-  );
-  useEffect(() => {
-    setVisibleColumns(resolveVisibleColumns(readColumnPrefs(columnPrefsKey), columnScreenKey, columnOptions, defaultColumns));
-  }, [columnPrefsKey, columnScreenKey, columnOptions, defaultColumns]);
-  const chooseColumns = useCallback(
-    (next: readonly string[]) => {
-      const resolved = resolveVisibleColumns({ [columnScreenKey]: next }, columnScreenKey, columnOptions, defaultColumns);
-      setVisibleColumns(resolved);
-      writeScreenColumns(columnPrefsKey, columnScreenKey, resolved);
-    },
-    [columnPrefsKey, columnScreenKey, columnOptions, defaultColumns],
-  );
+  const { visibleColumns, chooseColumns, saveError: columnSaveError } = useAccountColumns({
+    context, userId: session?.user?.id, screen: EXIT_COLUMNS_SCREEN_KEY[queue], options: columnOptions, defaults: defaultColumns,
+  });
 
   const columns = useMemo<DenseColumn<ProcessListItem>[]>(() => {
     const plate: DenseColumn<ProcessListItem> = {
@@ -351,8 +332,9 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
         {isOther ? "Últimos 7 dias" : "Últimos 90 dias"}
       </Button>
       <ColumnSelector
-        options={exitColumnOptions(queue)}
+        options={columnOptions}
         visible={visibleColumns}
+        saveError={columnSaveError}
         onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, columnOptions, columnKey))}
         presets={[
           { label: "Visão principal", columns: defaultColumns },
