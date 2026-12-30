@@ -1,0 +1,4 @@
+.removal-party-note {
+  grid-column: 1 / -1;
+  font-size: var(--text-sm);
+}

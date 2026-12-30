@@ -4,6 +4,7 @@ import { Button, Select } from "../../../components/ui";
 import { isMockMode } from "../../../config/env";
 import { apiRequest, type ApiReadOptions } from "../../../services/api/client";
 import { adaptGuincheirosResponse } from "../../fleet/guincheiros/guincheiros.adapter";
+import "./removal-parties.css";
 import { listAuthorityCredentials } from "../../registry/authority-credentials/authority-credentials.service";
 import { adaptSuppliersResponse } from "../../registry/suppliers/suppliers.adapter";
 import type { ProcessesApiContext } from "./processes.types";
@@ -141,8 +142,6 @@ export function removalPartyNames(process: { readonly supplierId?: string | null
   ];
 }
 
-const note = { gridColumn: "1 / -1", fontSize: "var(--text-sm)" } as const;
-
 /** Os três campos da remoção nos formulários do processo. Cadastro inativo só aparece se já era o gravado. */
 export function RemovalPartyFields({ value, saved, options, errors = {}, yardId = "", onChange }: {
   readonly value: RemovalPartyIds;
@@ -188,11 +187,11 @@ export function RemovalPartyFields({ value, saved, options, errors = {}, yardId 
           {errors.towDriverId ? <small className="form-error" role="alert">{errors.towDriverId}</small> : null}
         </div>
       ) : null}
-      {decideHidden && !released ? <div role="status" style={note}>O guincheiro gravado é do prestador anterior. Escolha Sem guincheiro para retirá-lo, ou volte ao prestador anterior.</div> : null}
-      {released ? <div role="status" style={note}>O guincheiro gravado é do prestador anterior e sai deste processo ao salvar.</div> : null}
+      {decideHidden && !released ? <div role="status" className="removal-party-note">O guincheiro gravado é do prestador anterior. Escolha Sem guincheiro para retirá-lo, ou volte ao prestador anterior.</div> : null}
+      {released ? <div role="status" className="removal-party-note">O guincheiro gravado é do prestador anterior e sai deste processo ao salvar.</div> : null}
       {options.canCredentials ? field("authorityCredentialId", "Credencial da autoridade", "Sem credencial", options.credentials, (id) => onChange({ ...value, authorityCredentialId: id })) : null}
       {options.status === "error" ? (
-        <div role="alert" style={note}>
+        <div role="alert" className="removal-party-note">
           As listas de quem fez a remoção não carregaram. <Button type="button" size="sm" variant="ghost" onClick={options.retry}>Tentar de novo</Button>
         </div>
       ) : null}
