@@ -67,7 +67,10 @@ async function seedReleaseRule(org: Organization, yardId: string) {
     for (const index of [0, 1, 2]) {
       partners.push((await tx.payoutRecipient.create({ data: {
         tenant_id: org.tenantId, yard_id: yardId, kind: "YARD", display_name: `Sócio ${index + 1}`, effective_from: start,
-        created_by: org.actorId, updated_by: org.actorId, status: "ACTIVE", payment_account_ref: `fixture-${index}`, account_confirmed_at: start,
+        created_by: org.actorId, updated_by: org.actorId,
+        ...(index === 0
+          ? { status: "ACTIVE", payment_account_ref: `fixture-${index}`, account_confirmed_at: start }
+          : { status: "PENDING_ACCOUNT" }),
       } })).id);
     }
     const profile = await tx.yardPayoutProfile.create({ data: {
@@ -90,6 +93,10 @@ async function releasableHold(org: Organization, yardId: string, plate: string) 
   await seedLedgerCharge(admin, role.client, org, yardId, plate, start, businessAt, ruled);
   const hold = await admin.payoutHold.findFirstOrThrow({
     where: { tenant_id: org.tenantId, due_recipient_id: ruled.partners[1]!, reason: "PENDING_ACCOUNT" },
+  });
+  await admin.payoutRecipient.update({
+    where: { id: ruled.partners[1]!, tenant_id: org.tenantId },
+    data: { status: "ACTIVE", payment_account_ref: "fixture-1", account_confirmed_at: start },
   });
   return { hold, ruled };
 }
@@ -329,5 +336,41 @@ test("T-16 db · tentativa de despacho preserva o pedido e o saldo quando o esto
     assert.equal(await tx.payoutRefund.count({ where: { tenant_id: org.tenantId, charge_id: hold.charge_id } }), 0);
     const event = await tx.payoutOutboxEvent.findFirstOrThrow({ where: { id: release.outboxEventId, tenant_id: org.tenantId } });
     assert.deepEqual([event.status, event.attempts], ["PENDING", 1]);
+  });
+});
+
+test("T-14/T-16 db · estorno parcial cancela um acerto e só um pedido novo consome o saldo", async () => {
+  const org = await seedOrganization();
+  const { hold } = await releasableHold(org, await org.yard("Pátio Norte"), "CNL2A16");
+  const release = (key: string) => withTenantRls(role.client, org.tenantId, (tx) => releasePayoutHoldTx(tx, {
+    tenantId: org.tenantId, holdId: hold.id, target: "asaas",
+    idempotencyKey: key, reason: "Pedido de acerto", occurredAt: start,
+  }));
+  const first = await release("acerto-antigo");
+  assert.equal(first.status, "REQUESTED");
+  if (first.status !== "REQUESTED") throw new Error("Esperava o primeiro acerto.");
+  await withTenantRls(role.client, org.tenantId, (tx) => createPayoutRefundTx(tx, {
+    tenantId: org.tenantId, chargeId: hold.charge_id, intentId: hold.intent_id, processId: hold.process_id,
+    refundRef: "parcial-antes-do-acerto", reason: "Estorno parcial", target: "asaas", occurredAt: start,
+    parts: [{ kind: "hold", holdId: hold.id, cents: 900n }],
+  }));
+  const replay = await release("acerto-antigo");
+  assert.deepEqual([replay.status, replay.releaseId], ["REPLAY", first.releaseId]);
+  const next = await Promise.all([release("acerto-novo-a"), release("acerto-novo-b")]);
+  assert.deepEqual(next.map((item) => item.status).sort(), ["REPLAY", "REQUESTED"]);
+  assert.equal(next[0].releaseId, next[1].releaseId);
+  assert.notEqual(next[0].releaseId, first.releaseId);
+  assert.equal(next[0].releasedCents, 1_890n);
+
+  await withTenantRls(role.client, org.tenantId, async (tx) => {
+    const requests = await tx.payoutHoldRelease.findMany({
+      where: { tenant_id: org.tenantId, hold_id: hold.id },
+      include: { outbox_event: true },
+    });
+    assert.deepEqual(new Map(requests.map((request) =>
+      [request.id, [request.released_amount.toFixed(2), request.outbox_event.status]])), new Map([
+      [first.releaseId, ["27.90", "CANCELLED"]],
+      [next[0].releaseId, ["18.90", "PENDING"]],
+    ]));
   });
 });

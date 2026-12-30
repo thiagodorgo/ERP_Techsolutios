@@ -72,7 +72,7 @@ test("CA-13 · conferência manual recusa divergência do total e da prova ofici
   assert.equal(recorded.length, 1);
 });
 
-test("T-16 · estorno integral cancela o acerto pendente antes de consumir todo o saldo retido", async () => {
+async function expectRefundCancelsRelease(cents: bigint) {
   const { requestPayoutRefundTx } = await import("../src/modules/payouts/payout-refund.service.js");
   const writes: string[] = [];
   const tx = {
@@ -86,7 +86,7 @@ test("T-16 · estorno integral cancela o acerto pendente antes de consumir todo 
       if (sql.includes("INSERT INTO payout_refunds")) return [{ id: "refund" }];
       if (sql.includes("FOR UPDATE OF h")) return [{ id: "hold", charge_id: "charge", status: "DUE", remaining_cents: 9300n }];
       if (sql.includes("FROM payout_hold_releases")) return [{ event_id: "release-event", status: "PENDING" }];
-      if (sql.includes("UPDATE payout_holds")) return [{ remaining_cents: 0n }];
+      if (sql.includes("UPDATE payout_holds")) return [{ remaining_cents: 9300n - cents }];
       if (sql.includes("INSERT INTO payout_outbox_events")) return [{ id: "refund-event" }];
       throw new Error(sql);
     },
@@ -95,6 +95,9 @@ test("T-16 · estorno integral cancela o acerto pendente antes de consumir todo 
       if (sql.includes("UPDATE payout_outbox_events")) {
         assert.deepEqual(params, ["org", "release-event"]);
         writes.push("cancelamento");
+      } else if (sql.includes("UPDATE payout_hold_releases")) {
+        assert.deepEqual(params, [new Date(0), "org", "hold", "release-event"]);
+        writes.push("pedido cancelado");
       } else if (sql.includes("INSERT INTO payout_hold_refund_parts")) writes.push("parte");
       else throw new Error(sql);
       return 1;
@@ -102,8 +105,13 @@ test("T-16 · estorno integral cancela o acerto pendente antes de consumir todo 
   };
   const result = await requestPayoutRefundTx(tx as never, {
     tenantId: "org", chargeId: "charge", yardIds: null, occurredAt: new Date(0),
-    amountCents: 9300n, refundRef: "request", reason: "Cancelamento integral",
+    amountCents: cents, refundRef: "request", reason: "Cancelamento integral",
   });
-  assert.deepEqual(result, { status: "CREATED", refundId: "refund", outboxEventId: "refund-event", totalCents: 9300n });
-  assert.deepEqual(writes, ["cancelamento", "parte"]);
-});
+  assert.deepEqual(result, { status: "CREATED", refundId: "refund", outboxEventId: "refund-event", totalCents: cents });
+  assert.deepEqual(writes, ["cancelamento", "pedido cancelado", "parte"]);
+}
+
+for (const cents of [9300n, 4000n]) {
+  test(`T-16 · estorno de ${cents} centavos cancela o acerto pendente antes de reduzir o saldo retido`, () =>
+    expectRefundCancelsRelease(cents));
+}

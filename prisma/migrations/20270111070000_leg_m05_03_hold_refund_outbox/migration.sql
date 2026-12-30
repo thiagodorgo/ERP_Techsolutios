@@ -121,7 +121,7 @@ CREATE TABLE payout_outbox_events (
 CREATE INDEX payout_outbox_events_tenant_aggregate_idx ON payout_outbox_events (tenant_id, aggregate_type, aggregate_id);
 CREATE INDEX payout_outbox_events_tenant_status_idx ON payout_outbox_events (tenant_id, status);
 
--- 4. Um release por hold (UNIQUE tenant+hold é o que impede pagar duas vezes).
+-- 4. Um pedido ativo por hold; pedidos cancelados ficam no histórico.
 CREATE TABLE payout_hold_releases (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id uuid NOT NULL,
@@ -131,13 +131,17 @@ CREATE TABLE payout_hold_releases (
   released_amount numeric(12,2) NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT payout_hold_releases_tenant_id_id_key UNIQUE (tenant_id, id),
-  CONSTRAINT payout_hold_release_unique UNIQUE (tenant_id, hold_id),
+  cancelled_at timestamptz,
+  CONSTRAINT payout_hold_release_event_unique UNIQUE (tenant_id, outbox_event_id),
   CONSTRAINT payout_hold_releases_tenant_hold_fkey FOREIGN KEY (tenant_id, hold_id)
     REFERENCES payout_holds (tenant_id, id) ON DELETE RESTRICT,
   CONSTRAINT payout_hold_releases_tenant_outbox_fkey FOREIGN KEY (tenant_id, outbox_event_id)
     REFERENCES payout_outbox_events (tenant_id, id) ON DELETE RESTRICT,
   CONSTRAINT payout_hold_release_amount_check CHECK (released_amount > 0 AND released_amount < 'NaN'::numeric)
 );
+
+CREATE UNIQUE INDEX payout_hold_release_unique ON payout_hold_releases (tenant_id, hold_id)
+  WHERE cancelled_at IS NULL;
 
 -- 5. Cabeça idempotente por organização + cobrança + referência externa.
 CREATE TABLE payout_refunds (
@@ -267,8 +271,34 @@ BEGIN
   RAISE EXCEPTION 'payout_f2_part_immutable' USING ERRCODE = '23514';
 END;
 $$;
-CREATE TRIGGER payout_hold_release_history_immutable BEFORE UPDATE OR DELETE ON payout_hold_releases
-  FOR EACH ROW EXECUTE FUNCTION payout_f2_reject_change();
+CREATE FUNCTION payout_hold_release_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  hold_row payout_holds%ROWTYPE;
+  event_row payout_outbox_events%ROWTYPE;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'payout_hold_release_history_immutable' USING ERRCODE = '23001';
+  END IF;
+  SELECT * INTO STRICT hold_row FROM payout_holds
+    WHERE tenant_id = NEW.tenant_id AND id = NEW.hold_id FOR UPDATE;
+  SELECT * INTO STRICT event_row FROM payout_outbox_events
+    WHERE tenant_id = NEW.tenant_id AND id = NEW.outbox_event_id
+      AND aggregate_type = 'hold_release' AND aggregate_id = NEW.hold_id AND event_type = 'hold_release';
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.cancelled_at IS NULL AND hold_row.status = 'DUE' AND hold_row.remaining_amount > 0
+      AND NEW.released_amount = hold_row.remaining_amount AND event_row.status = 'PENDING' AND event_row.attempts = 0 THEN
+      RETURN NEW;
+    END IF;
+  ELSIF OLD.cancelled_at IS NULL AND NEW.cancelled_at IS NOT NULL
+    AND (to_jsonb(NEW) - 'cancelled_at') = (to_jsonb(OLD) - 'cancelled_at')
+    AND event_row.status = 'CANCELLED' AND event_row.attempts = 0 THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'payout_hold_release_history_immutable' USING ERRCODE = '23001';
+END;
+$$;
+CREATE TRIGGER payout_hold_release_history_immutable BEFORE INSERT OR UPDATE OR DELETE ON payout_hold_releases
+  FOR EACH ROW EXECUTE FUNCTION payout_hold_release_guard();
 CREATE TRIGGER payout_refund_part_history_immutable BEFORE UPDATE OR DELETE ON payout_refund_parts
   FOR EACH ROW EXECUTE FUNCTION payout_f2_reject_change();
 CREATE TRIGGER payout_hold_refund_part_history_immutable BEFORE UPDATE OR DELETE ON payout_hold_refund_parts
@@ -304,7 +334,12 @@ CREATE TRIGGER payout_outbox_events_block_delete BEFORE DELETE ON payout_outbox_
 
 CREATE FUNCTION payout_outbox_events_guard_update() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF NEW.payload IS DISTINCT FROM OLD.payload
+  IF (OLD.status = 'CANCELLED' AND NEW.status IS DISTINCT FROM OLD.status)
+     OR (NEW.status = 'CANCELLED' AND OLD.status <> 'CANCELLED'
+       AND (OLD.status <> 'PENDING' OR OLD.attempts <> 0 OR NEW.attempts <> 0))
+     OR NEW.idempotency_key IS DISTINCT FROM OLD.idempotency_key
+     OR NEW.aggregate_id IS DISTINCT FROM OLD.aggregate_id
+     OR NEW.payload IS DISTINCT FROM OLD.payload
      OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
      OR NEW.aggregate_type IS DISTINCT FROM OLD.aggregate_type
      OR NEW.aggregate_id IS DISTINCT FROM OLD.aggregate_id
@@ -324,6 +359,22 @@ CREATE TRIGGER payout_outbox_events_guard_update BEFORE UPDATE ON payout_outbox_
   FOR EACH ROW EXECUTE FUNCTION payout_outbox_events_guard_update();
 
 -- 14. RLS ENABLE+FORCE+POLICY para as cinco tabelas (obrigatório no censo de RLS).
+CREATE FUNCTION payout_hold_release_check_cancellation() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.aggregate_type = 'hold_release' AND NEW.status = 'CANCELLED'
+    AND NOT EXISTS (SELECT 1 FROM payout_hold_releases r
+      WHERE r.tenant_id = NEW.tenant_id AND r.outbox_event_id = NEW.id
+        AND r.hold_id = NEW.aggregate_id AND r.cancelled_at IS NOT NULL)
+  THEN
+    RAISE EXCEPTION 'payout_hold_release_cancellation_incomplete' USING ERRCODE = '23514';
+  END IF;
+  RETURN NULL;
+END;
+$$;
+CREATE CONSTRAINT TRIGGER payout_hold_release_cancellation_trigger
+  AFTER UPDATE ON payout_outbox_events
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION payout_hold_release_check_cancellation();
+
 ALTER TABLE payout_outbox_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE payout_outbox_events FORCE ROW LEVEL SECURITY;
 CREATE POLICY payout_outbox_events_tenant ON payout_outbox_events

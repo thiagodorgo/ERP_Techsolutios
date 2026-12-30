@@ -120,7 +120,7 @@ function hasReference(reference: unknown): reference is string {
 }
 
 // -----------------------------------------------------------------------------------------------
-// B-LEG-M05-03 F2 — liberação do repasse retido (G2/G4). A trava FOR UPDATE + a UNIQUE
+// B-LEG-M05-03 F2 — liberação do repasse retido (G2/G4). A trava FOR UPDATE + a UNIQUE parcial
 // (tenant_id, hold_id) de payout_hold_releases garantem que soltar duas vezes não paga duas
 // vezes; o gatilho de ciclo de vida do hold garante que a soma de solto + estornado nunca
 // passa do retido. A linha de payout_outbox_events nasce PENDING na MESMA transação do dinheiro.
@@ -168,7 +168,7 @@ export async function releasePayoutHoldTx(
   const hold = await repo.lockHold(input.tenantId, input.holdId);
   if (!hold) throw new PayoutError(404, "not_found", "Payout hold was not found.");
   if (hold.status === "CANCELLED") throw new PayoutError(409, "hold_not_releasable", "O saldo retido foi cancelado.");
-  const existing = await repo.findRelease(input.tenantId, input.holdId);
+  const existing = await repo.findRelease(input.tenantId, input.holdId, input.idempotencyKey);
   if (existing) return { status: "REPLAY", releaseId: existing.id, releasedCents: existing.releasedCents };
   if (hold.status !== "DUE" || hold.remainingCents <= 0n) {
     throw new PayoutError(409, "hold_not_releasable", "Hold is already released or cancelled.");
@@ -211,7 +211,8 @@ export class PayoutHoldService {
         throw new PayoutError(404, "not_found", "Payout hold was not found.");
       }
       if (hold.status === "CANCELLED") throw new PayoutError(409, "hold_not_releasable", "O saldo retido foi cancelado.");
-      const existing = await repo.findRelease(actor.tenantId, holdId);
+      const idempotencyKey = `hold-release:${holdId}:${input.idempotencyKey}`;
+      const existing = await repo.findRelease(actor.tenantId, holdId, idempotencyKey);
       if (existing) return { status: "REPLAY", releaseId: existing.id, releasedCents: existing.releasedCents } as const;
 
       const provider = await repo.readReleasableProvider(hold);
@@ -221,7 +222,7 @@ export class PayoutHoldService {
       }
       return releasePayoutHoldTx(tx, {
         tenantId: actor.tenantId, holdId, target: provider,
-        idempotencyKey: `hold-release:${holdId}:${input.idempotencyKey}`, reason: input.reason, occurredAt: this.clock(),
+        idempotencyKey, reason: input.reason, occurredAt: this.clock(),
       });
     });
   }

@@ -69,9 +69,9 @@ export class PrismaPayoutRefundRepository {
     `;
     return this.tx.$queryRaw<Array<{ id: string; status: string; remaining_cents: bigint; release_exists: boolean }>>`
       SELECT h.id, h.status, (h.remaining_amount * 100)::bigint AS remaining_cents,
-        r.id IS NOT NULL AND (h.status = 'RELEASED' OR e.status IN ('SENT', 'FAILED') OR e.id IS NULL) AS release_exists
+        r.id IS NOT NULL AND (h.status = 'RELEASED' OR e.status IN ('SENT', 'FAILED') OR e.attempts > 0 OR e.id IS NULL) AS release_exists
       FROM payout_holds h
-      LEFT JOIN payout_hold_releases r ON r.tenant_id = h.tenant_id AND r.hold_id = h.id
+      LEFT JOIN payout_hold_releases r ON r.tenant_id = h.tenant_id AND r.hold_id = h.id AND r.cancelled_at IS NULL
       LEFT JOIN payout_outbox_events e ON e.tenant_id = r.tenant_id AND e.id = r.outbox_event_id
         AND e.aggregate_type = 'hold_release' AND e.aggregate_id = r.hold_id AND e.event_type = 'hold_release'
       WHERE h.tenant_id = ${tenantId}::uuid AND h.charge_id = ${chargeId}::uuid

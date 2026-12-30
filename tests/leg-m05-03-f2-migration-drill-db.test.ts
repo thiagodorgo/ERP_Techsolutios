@@ -63,7 +63,7 @@ test("T-23 F2 · migração aditiva cria as 5 tabelas com RLS FORCE, UNIQUEs nom
     const normalize = (definition: string) => definition.replaceAll(`${schema}.`, "").replace(/\s+/g, " ").trim();
     const definitions = new Map(indexes.map((row) => [row.indexname, normalize(row.indexdef)]));
     assert.equal(definitions.get("payout_hold_release_unique"),
-      "CREATE UNIQUE INDEX payout_hold_release_unique ON payout_hold_releases USING btree (tenant_id, hold_id)");
+      "CREATE UNIQUE INDEX payout_hold_release_unique ON payout_hold_releases USING btree (tenant_id, hold_id) WHERE (cancelled_at IS NULL)");
     assert.equal(definitions.get("payout_refund_head_unique"),
       "CREATE UNIQUE INDEX payout_refund_head_unique ON payout_refunds USING btree (tenant_id, charge_id, refund_ref)");
     assert.equal(definitions.get("payout_outbox_events_tenant_idempotency_key"),

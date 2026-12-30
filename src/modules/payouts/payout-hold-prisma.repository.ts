@@ -83,13 +83,17 @@ export class PrismaPayoutHoldRepository {
     };
   }
 
-  async findRelease(tenantId: string, holdId: string): Promise<PayoutHoldReleaseRow | undefined> {
+  async findRelease(tenantId: string, holdId: string, idempotencyKey: string): Promise<PayoutHoldReleaseRow | undefined> {
     const rows = await this.tx.$queryRaw<Array<{
       id: string; hold_id: string; outbox_event_id: string; released_cents: bigint;
     }>>`
-      SELECT id, hold_id, outbox_event_id, (released_amount * 100)::bigint AS released_cents
-      FROM payout_hold_releases
-      WHERE tenant_id = ${tenantId}::uuid AND hold_id = ${holdId}::uuid
+      SELECT r.id, r.hold_id, r.outbox_event_id, (r.released_amount * 100)::bigint AS released_cents
+      FROM payout_hold_releases r
+      JOIN payout_outbox_events e ON e.tenant_id = r.tenant_id AND e.id = r.outbox_event_id
+      WHERE r.tenant_id = ${tenantId}::uuid AND r.hold_id = ${holdId}::uuid
+        AND (r.cancelled_at IS NULL OR e.idempotency_key = ${idempotencyKey})
+      ORDER BY (e.idempotency_key = ${idempotencyKey}) DESC, r.created_at DESC
+      LIMIT 1
     `;
     const row = rows[0];
     if (!row) return undefined;
@@ -117,9 +121,18 @@ export class PrismaPayoutHoldRepository {
       FROM payout_hold_releases r
       LEFT JOIN payout_outbox_events e ON e.tenant_id = r.tenant_id AND e.id = r.outbox_event_id
         AND e.aggregate_type = 'hold_release' AND e.aggregate_id = r.hold_id AND e.event_type = 'hold_release'
-      WHERE r.tenant_id = ${tenantId}::uuid AND r.hold_id = ${holdId}::uuid
+      WHERE r.tenant_id = ${tenantId}::uuid AND r.hold_id = ${holdId}::uuid AND r.cancelled_at IS NULL
     `;
     return row;
+  }
+
+  async cancelRelease(tenantId: string, holdId: string, eventId: string, cancelledAt: Date): Promise<boolean> {
+    const count = await this.tx.$executeRaw`
+      UPDATE payout_hold_releases SET cancelled_at = ${cancelledAt}
+      WHERE tenant_id = ${tenantId}::uuid AND hold_id = ${holdId}::uuid
+        AND outbox_event_id = ${eventId}::uuid AND cancelled_at IS NULL
+    `;
+    return count === 1;
   }
 
   /** A posição liberável é a decisão canônica do produtor do recibo daquele pagamento. */

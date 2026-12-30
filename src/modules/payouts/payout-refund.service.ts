@@ -181,10 +181,8 @@ export async function createPayoutRefundTx(
         if (release.status !== "PENDING") {
           throw new PayoutError(409, "refund_requires_recovery", "O acerto exige conferência antes do estorno.");
         }
-        if (part.cents !== hold.remainingCents) {
-          throw new PayoutError(409, "refund_requires_review", "O estorno parcial com acerto pendente exige conferência.");
-        }
-        if (!await cancelPayoutOutboxEventTx(tx, input.tenantId, release.event_id)) {
+        if (!await cancelPayoutOutboxEventTx(tx, input.tenantId, release.event_id) ||
+            !await holdRepo.cancelRelease(input.tenantId, part.holdId, release.event_id, input.occurredAt)) {
           throw new PayoutError(409, "refund_requires_recovery", "O acerto mudou durante o pedido de estorno.");
         }
       }
