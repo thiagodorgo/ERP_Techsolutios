@@ -580,7 +580,7 @@ test("T-2812-EXP · GET autenticado usa a última tentativa sem alterar lote, re
       assert.deepEqual(items.map((item) => item.id), [current.id], "mantém o recorte por pátio");
       assert.deepEqual(Object.keys(items[0]).sort(), [
         "attempts", "auctioneerId", "confirmedAt", "createdAt", "downloadedAt", "eventId",
-        "id", "itemCount", "recipientEmail", "status", "updatedAt",
+        "id", "itemCount", "lotsWithoutPhotos", "recipientEmail", "status", "updatedAt", "vehiclesWithoutPhotos",
       ]);
       assert.deepEqual(await snapshot(), before, "ler não altera o despacho, as tentativas, as chaves ou os eventos");
       return items[0];

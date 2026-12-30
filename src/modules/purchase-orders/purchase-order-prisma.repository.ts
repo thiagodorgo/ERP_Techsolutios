@@ -86,7 +86,7 @@ class PrismaPurchaseOrderStore implements PurchaseOrderStore {
       data: {
         tenant_id: input.tenantId, purchase_order_id: input.orderId, client_action_id: input.clientActionId,
         nf_number: input.nfNumber || null, nf_series: input.nfSeries || null, received_at: input.receivedAt, received_by: input.receivedBy,
-        items: { create: input.items.map((line) => ({ tenant_id: input.tenantId, purchase_order_item_id: line.orderItemId, quantity: new Prisma.Decimal(line.quantity) })) },
+        items: { create: input.items.map((line) => ({ purchase_order_item_id: line.orderItemId, quantity: new Prisma.Decimal(line.quantity) })) },
       },
       include: { items: { orderBy: { purchase_order_item_id: "asc" } } },
     });

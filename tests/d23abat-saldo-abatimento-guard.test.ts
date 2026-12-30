@@ -15,12 +15,6 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = path.join(ROOT, "src");
 
-// O fechamento do período (`sumOpen`) pertence ao bloco irmão feat/d20grave (371614a77), que desconta
-// abatement_amount no ramo dele. Enquanto o conserto dele não chega a este ramo, a linha fica allowlistada.
-const ALLOWLIST: readonly string[] = [
-  "src/modules/financial-period-closes/financial-period-close.snapshot.ts:45",
-];
-
 function relative(file: string): string {
   return path.relative(ROOT, file).split(path.sep).join("/");
 }
@@ -81,5 +75,5 @@ test("guarda: nenhuma soma de saldo em aberto (amount − paid) sem abatement_am
       if (OPEN_BALANCE_WITHOUT_ABATEMENT.test(line)) violations.push(`${relative(file)}:${index + 1}`);
     });
   }
-  assert.deepEqual(violations.sort(), [...ALLOWLIST].sort(), "saldo em aberto (amount − paid) sem abatement_amount");
+  assert.deepEqual(violations.sort(), [], "saldo em aberto (amount − paid) sem abatement_amount");
 });
