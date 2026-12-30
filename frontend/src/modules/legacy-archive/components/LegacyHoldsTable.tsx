@@ -1,9 +1,21 @@
 import type { ReactNode } from "react";
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
-import { DetailProp } from "../../../components/patterns";
-import { Badge, Button } from "../../../components/ui";
-import { formatErpInstant, isTestIssue, LEGACY_HOLD_SEVERITY_LABELS, LEGACY_HOLD_STATE_LABELS, legacyHoldIssueLabel, legacyHoldReasonLabel } from "../legacy-archive.labels";
+import { DetailProp, StatusPill } from "../../../components/patterns";
+import { Button } from "../../../components/ui";
+import { formatErpInstant, isTestIssue, LEGACY_HOLD_SEVERITY_LABELS, LEGACY_HOLD_STATE_LABELS, legacyCriteriaLabel, legacyHoldSourceLabel, legacyHoldIssueLabel, legacyHoldReasonLabel } from "../legacy-archive.labels";
 import type { LegacyImportIssue } from "../legacy-archive.types";
+
+const TONES = {
+  danger: ["var(--tela-perigo-fundo)", "var(--tela-perigo)"],
+  warning: ["var(--tela-aviso-fundo)", "var(--tela-aviso)"],
+  success: ["var(--tela-ok-fundo)", "var(--tela-ok)"],
+  info: ["var(--tela-info-fundo)", "var(--tela-info)"],
+} as const;
+
+function HoldPill({ tone, label }: { readonly tone: keyof typeof TONES; readonly label: string }) {
+  const [bg, fg] = TONES[tone];
+  return <StatusPill sm label={label} bg={bg} fg={fg} />;
+}
 
 export type LegacyHoldDecision = "resolved" | "accepted";
 
@@ -21,9 +33,11 @@ export function LegacyHoldDetail({
   canOpenArchive,
   renderAudit,
   renderReconciliation,
+  onComplete,
 }: {
   readonly issue: LegacyImportIssue;
   readonly canResolve: boolean;
+  readonly onComplete?: (issue: LegacyImportIssue) => void;
   readonly onDecide: (issue: LegacyImportIssue, decision: LegacyHoldDecision) => void;
   readonly onOpenArchive?: (issue: LegacyImportIssue) => void;
   readonly canOpenArchive?: (issue: LegacyImportIssue) => boolean;
@@ -33,12 +47,13 @@ export function LegacyHoldDetail({
 }) {
   const archiveLinkAvailable =
     onOpenArchive !== undefined && canOpenArchive !== undefined && issue.archiveRecordId !== null && canOpenArchive(issue);
+  const completion = issue.state === "open" && onComplete ? issue.completion : undefined;
   return (
     <div className="pat-ab-detail-content">
-      <div className="pat-ab-detail-grid">
+      <div className="pat-ab-detail-grid pat-ab-detail-grid--2 legacy-holds-detail">
         <div className="pat-ab-detail-col">
-          <DetailProp label="Código da pendência">{issue.id}</DetailProp>
-          <DetailProp label="Motivo">{(issue.sourceTable === "veiculos" ? legacyHoldReasonLabel(issue.reason) : issue.reason)}</DetailProp>
+          <DetailProp label="Registro">{completion?.label ?? legacyHoldSourceLabel(issue.sourceTable)}</DetailProp>
+          <DetailProp label="Motivo">{(legacyHoldReasonLabel(issue.reason))}</DetailProp>
         </div>
         <div className="pat-ab-detail-col">
           <DetailProp label="Criada em">{formatErpInstant(issue.createdAt)}</DetailProp>
@@ -47,8 +62,13 @@ export function LegacyHoldDetail({
           {issue.resolvedAt ? <DetailProp label="Decidida em">{formatErpInstant(issue.resolvedAt)}</DetailProp> : null}
           {issue.state !== "open" && renderAudit ? <DetailProp label="Auditoria">{renderAudit(issue)}</DetailProp> : null}
         </div>
+        {completion?.fields.length ? (
+          <div className="legacy-holds-missing">
+            <DetailProp label="Campos que faltam">{completion.fields.map(legacyCriteriaLabel).join(", ")}</DetailProp>
+          </div>
+        ) : null}
       </div>
-      {archiveLinkAvailable || (issue.state === "open" && canResolve) || renderReconciliation ? (
+      {archiveLinkAvailable || completion || (issue.state === "open" && canResolve) || renderReconciliation ? (
         <div className="work-orders-actions">
           {renderReconciliation?.(issue)}
           {archiveLinkAvailable ? (
@@ -56,12 +76,15 @@ export function LegacyHoldDetail({
               Abrir no arquivo
             </Button>
           ) : null}
+          {completion ? (
+            <Button type="button" onClick={() => onComplete?.(issue)}>Completar critérios</Button>
+          ) : null}
           {issue.state === "open" && canResolve ? (
             <>
               <Button type="button" variant="secondary" onClick={() => onDecide(issue, "accepted")}>
                 Aceitar no arquivo
               </Button>
-              <Button type="button" onClick={() => onDecide(issue, "resolved")}>
+              <Button type="button" variant={completion ? "secondary" : undefined} onClick={() => onDecide(issue, "resolved")}>
                 Resolver
               </Button>
             </>
@@ -79,16 +102,20 @@ export function LegacyHoldsTable({
   expandedId,
   onToggle,
   canResolve,
+  canComplete,
   onDecide,
   onOpenArchive,
   canOpenArchive,
   renderAudit,
   renderReconciliation,
+  onComplete,
 }: {
   readonly issues: readonly LegacyImportIssue[];
   readonly expandedId: string | null;
   readonly onToggle: (issue: LegacyImportIssue) => void;
   readonly canResolve: (issue: LegacyImportIssue) => boolean;
+  readonly canComplete: (issue: LegacyImportIssue) => boolean;
+  readonly onComplete?: (issue: LegacyImportIssue) => void;
   readonly onDecide: (issue: LegacyImportIssue, decision: LegacyHoldDecision) => void;
   /** F5 — o vínculo ao arquivo pelo ID opaco; `canOpenArchive` é o predicado de leitura da página (rota do servidor). */
   readonly onOpenArchive?: (issue: LegacyImportIssue) => void;
@@ -97,30 +124,31 @@ export function LegacyHoldsTable({
   readonly renderReconciliation?: (issue: LegacyImportIssue) => ReactNode;
 }) {
   const columns: DenseColumn<LegacyImportIssue>[] = [
-    { key: "sourceTable", header: "Origem", render: (issue) => <strong>{issue.sourceTable}</strong> },
+    { key: "sourceTable", header: "Origem", width: "15%", render: (issue) => legacyHoldSourceLabel(issue.sourceTable) },
     {
       key: "issueCode",
       header: "Ocorrência",
       render: (issue) => (
         <>
-          {legacyHoldIssueLabel(issue.issueCode)} {isTestIssue(issue.issueCode) ? <Badge tone="info">Teste</Badge> : null}
+          {legacyHoldIssueLabel(issue.issueCode)} {isTestIssue(issue.issueCode) ? <HoldPill tone="info" label="Teste" /> : null}
         </>
       ),
     },
     {
       key: "severity",
       header: "Gravidade",
+      width: "16%",
       render: (issue) => (
-        <Badge tone={issue.severity === "blocking" ? "danger" : issue.severity === "review" ? "warning" : "info"}>
-          {LEGACY_HOLD_SEVERITY_LABELS[issue.severity]}
-        </Badge>
+        <HoldPill tone={issue.severity === "blocking" ? "danger" : issue.severity === "review" ? "warning" : "info"}
+          label={LEGACY_HOLD_SEVERITY_LABELS[issue.severity]} />
       ),
     },
     {
       key: "state",
       header: "Situação",
+      width: "21%",
       render: (issue) => (
-        <Badge tone={issue.state === "open" ? "warning" : "success"}>{LEGACY_HOLD_STATE_LABELS[issue.state]}</Badge>
+        <HoldPill tone={issue.state === "open" ? "warning" : "success"} label={LEGACY_HOLD_STATE_LABELS[issue.state]} />
       ),
     },
   ];
@@ -130,15 +158,17 @@ export function LegacyHoldsTable({
       columns={columns}
       rows={issues}
       keyForRow={(issue) => issue.id}
+      detailColumnWidth={32}
       sort={null}
       onSort={() => {}}
       onRowClick={onToggle}
       expandedKey={expandedId}
       renderDetail={(issue) => (
         <LegacyHoldDetail issue={issue} canResolve={canResolve(issue)} onDecide={onDecide} onOpenArchive={onOpenArchive}
-          canOpenArchive={canOpenArchive} renderAudit={renderAudit} renderReconciliation={renderReconciliation} />
+          canOpenArchive={canOpenArchive} renderAudit={renderAudit} renderReconciliation={renderReconciliation}
+          onComplete={canComplete(issue) ? onComplete : undefined} />
       )}
-      cellTitle={(issue, columnKey) => (columnKey === "issueCode" ? (issue.sourceTable === "veiculos" ? legacyHoldReasonLabel(issue.reason) : issue.reason) : undefined)}
+      cellTitle={(issue, columnKey) => (columnKey === "issueCode" ? (legacyHoldReasonLabel(issue.reason)) : undefined)}
     />
   );
 }

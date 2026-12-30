@@ -83,7 +83,7 @@ test("T-15/T-19/T-20 DB: POST recorta, ensaia sem gravar e retoma o lote Prisma"
   const tables = [
     { name: "patios", keyColumns: ["pa_id"], rows: [
       { pa_id: 7, pa_empresa: "10", pa_descricao: "Pátio sete", pa_endereco: "Rua sete" },
-      { pa_id: 8, pa_empresa: "10", pa_descricao: "Pátio oito", pa_endereco: null },
+      { pa_id: 8, pa_empresa: "10", pa_descricao: null, pa_endereco: null },
     ] },
     { name: "veiculos", keyColumns: ["ve_id"], rows: [{ ve_id: 71, ve_patio: 7 }, { ve_id: 81, ve_patio: 8 }] },
     { name: "veiculos_itens", keyColumns: ["vei_id"], rows: [{ vei_id: 72, vei_id_veic: 71 }, { vei_id: 82, vei_id_veic: 81 }] },
@@ -170,6 +170,14 @@ test("T-15/T-19/T-20 DB: POST recorta, ensaia sem gravar e retoma o lote Prisma"
   assert.deepEqual(preview.body.data.tables.map(({ sourceTable, sourceCount }: { sourceTable: string; sourceCount: number }) =>
     [sourceTable, sourceCount]), [["patios", 1], ["veiculos_itens", 1]]);
   assert.equal(preview.body.data.tables[0].wouldCreateCount, 1);
+  assert.deepEqual(await state(), empty);
+
+  const incompletePreview = await post({ targetYardLegacyId: 8, dryRun: true, tables: ["patios"] });
+  assert.equal(incompletePreview.status, 200);
+  assert.deepEqual(incompletePreview.body.data.tables, [{
+    sourceTable: "patios", sourceCount: 1, wouldCreateCount: 0, holdCount: 1,
+    holds: [{ sourceTable: "patios", sourceKey: "8", field: "name", fields: ["name", "address"] }],
+  }]);
   assert.deepEqual(await state(), empty);
 
   const refused = await post({ dryRun: false, tables: selection });

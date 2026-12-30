@@ -64,7 +64,7 @@ function issue(over: Partial<LegacyImportIssue> = {}): LegacyImportIssue {
 
 function holdsHtml(expandedId: string | null, canResolve: boolean, issues: readonly LegacyImportIssue[] = [issue()]): string {
   return renderToStaticMarkup(
-    <LegacyHoldsTable issues={issues} expandedId={expandedId} onToggle={() => undefined} canResolve={() => canResolve} onDecide={() => undefined} />,
+    <LegacyHoldsTable issues={issues} expandedId={expandedId} onToggle={() => undefined} canResolve={() => canResolve} canComplete={() => false} onDecide={() => undefined} onComplete={() => undefined} />,
   );
 }
 
@@ -401,6 +401,16 @@ test("Acervo: repetir o termo abre o registro recém-importado na primeira pági
   }
 });
 
+/** Os motivos e os números da última carga ficam no painel que o botão "Filtrar" abre. */
+const reasonSelect = (root: MiniDomElement) =>
+  elements(root, (el) => el.localName === "label" && text(el).trim().startsWith("Motivo")).flatMap((label) => elements(label, (el) => el.localName === "select"))[0];
+async function pickReason(root: MiniDomElement, value: string) {
+  const select = reasonSelect(root);
+  assert.ok(select, "o filtro de motivo não está na tela");
+  await act(async () => (propsOf(select).onChange as (event: unknown) => void)({ target: { value } }));
+  await settle();
+}
+
 test("M05-05 F4: acoes E02 seguem a permissao de conciliacao da sessao", async () => {
   summaryMode = "completo";
   extraHolds = [wireIssue({ id: "iss-e02", sourceTable: "patio_split", issueCode: "M05_E02", severity: "info" })];
@@ -429,36 +439,36 @@ test("area de espera: contagem por motivo e rotulo de excluido", async () => {
   summaryMode = "completo";
   const page = await mountPage();
   try {
+    await click(page.container, "button", "Filtrar");
     const html = page.html();
-    // (1) contagem por motivo: os cartões mostram os totais do summary (7/2/1/1), nunca a contagem das linhas (1/1/1/1).
+    // (1) contagem por motivo: as opções mostram os totais do summary (7/2/1/1), nunca a contagem das linhas (1/1/1/1).
     assert.match(html, /Data impossível/);
     assert.match(html, /Valor sem explicação/);
     assert.match(html, /Pessoa sem nome/);
-    assert.ok(html.includes(">7<"), `a contagem 7 do summary não apareceu nos cartões: ${html.slice(0, 400)}`);
-    assert.ok(html.includes(">2<"), "a contagem 2 do summary não apareceu nos cartões");
+    assert.ok(text(reasonSelect(page.container)!).includes("Data impossível (7)"), "a contagem 7 do summary não apareceu nas opções");
+    assert.ok(text(reasonSelect(page.container)!).includes("(2)"), "a contagem 2 do summary não apareceu nas opções");
     // (2) motivo em português e motivo desconhecido sem código: o código sem rótulo cai em "Outra ocorrência".
     assert.match(html, /Outra ocorrência/);
-    assert.doesNotMatch(html, /CODIGO_NOVO_SEM_ROTULO/);
-    assert.doesNotMatch(html, /MONEY_UNEXPLAINED|DATE_IMPOSSIBLE|PESSOA_SEM_NOME/);
+    assert.doesNotMatch(text(page.container), /CODIGO_NOVO_SEM_ROTULO/);
+    assert.doesNotMatch(text(page.container), /MONEY_UNEXPLAINED|DATE_IMPOSSIBLE|PESSOA_SEM_NOME/);
     assert.doesNotMatch(html, /motivo_livre_nao_catalogado|data_saida_invalida/);
     // (3) números da última carga, todos do summary.
     assert.match(html, /1234/);
     assert.match(html, /3707/);
     assert.match(html, /346/);
 
-    // (4) bloco filtra NO SERVIDOR: o clique no cartão refaz a lista com issue_code na query.
-    await click(page.container, "button", "Data impossível");
+    // (4) o motivo filtra NO SERVIDOR: a escolha refaz a lista com issue_code na query.
+    await pickReason(page.container, "DATE_IMPOSSIBLE");
     const filtered = calls.filter((call) => call.url.includes("issue_code=DATE_IMPOSSIBLE"));
-    assert.ok(filtered.length > 0, `o clique no cartão não filtrou no servidor: ${calls.map((call) => call.url).join(" | ")}`);
+    assert.ok(filtered.length > 0, `a escolha do motivo não filtrou no servidor: ${calls.map((call) => call.url).join(" | ")}`);
     const filteredHtml = page.html();
     const filteredRows = elements(page.container, (el) => el.localName === "tr" && el.hasAttribute("aria-expanded"));
     assert.equal(filteredRows.length, 1, `a lista filtrada não ficou só com o motivo escolhido: ${filteredRows.length} linhas`);
-    assert.doesNotMatch(filteredHtml, /Valor sem explicação/); // o cartão e a linha de outro motivo saíram
-    const pressed = byText(page.container, "button", "Data impossível").filter((el) => el.getAttribute("aria-pressed") === "true");
-    assert.equal(pressed.length, 1, "o cartão ativo não marca aria-pressed");
+    assert.doesNotMatch(filteredHtml, /Valor sem explicação/); // a opção e a linha de outro motivo saíram
+    assert.equal(byText(page.container, "button", "Filtrar (1)").length, 1, "o botão não mostra que há filtro ativo");
 
-    // (5) o segundo clique no cartão ativo limpa o filtro e a lista volta.
-    await click(page.container, "button", "Data impossível");
+    // (5) "Todos" limpa o filtro e a lista volta.
+    await pickReason(page.container, "");
     const urls = calls.map((call) => call.url);
     assert.ok(urls[urls.length - 1]!.includes("/legacy-import/issues"), "a limpeza do filtro não voltou ao servidor");
     assert.ok(!urls[urls.length - 1]!.includes("issue_code="), "a limpeza do filtro ainda levou issue_code");
@@ -508,10 +518,7 @@ test("T-15: sem o summary do servidor, a tela não inventa cartões nem números
     // A lista continua honesta (as linhas existem), mas nenhum total aparece: o ator com recorte não recebe summary.
     assert.match(html, /Valor sem explicação/);
     assert.doesNotMatch(html, /1234|3707|346/);
-    // Os cartões de situação (contados da lista inteira) também têm aria-pressed: aqui só valem os de motivo.
-    const cardButtons = elements(page.container, (el) => el.getAttribute("aria-label") === "Pendências por motivo")
-      .flatMap((group) => elements(group, (el) => el.localName === "button" && el.hasAttribute("aria-pressed")));
-    assert.equal(cardButtons.length, 0, "sem summary não há cartões de motivo");
+    assert.equal(byText(page.container, "button", "Filtrar").length, 0, "sem summary não há filtro de motivo");
   } finally {
     await page.unmount();
   }
@@ -521,14 +528,12 @@ test("T-15: lastLoad nulo aparece indisponível, sem número fabricado", async (
   summaryMode = "sem-carga";
   const page = await mountPage();
   try {
+    await click(page.container, "button", "Filtrar");
     const html = page.html();
-    // Os cartões de motivo seguem (byCode existe), mas os números da última carga não: lastLoad null = indisponível.
-    // Os cartões de situação (contados da lista inteira) também têm aria-pressed: aqui só valem os de motivo.
-    const cardButtons = elements(page.container, (el) => el.getAttribute("aria-label") === "Pendências por motivo")
-      .flatMap((group) => elements(group, (el) => el.localName === "button" && el.hasAttribute("aria-pressed")));
-    assert.equal(cardButtons.length, 4, `os cartões de motivo não renderizam com o byCode: ${cardButtons.length}`);
+    // Os motivos seguem (byCode existe), mas os números da última carga não: lastLoad null = indisponível.
+    assert.equal(elements(reasonSelect(page.container)!, (el) => el.localName === "option").length, 5, "quatro motivos e a opção Todos");
     assert.doesNotMatch(html, /1234|3707|346/);
-    assert.match(html, /[Ii]ndisponível|—/);
+    assert.match(html, /Em processo<\/dt><dd[^>]*>—/);
   } finally {
     await page.unmount();
   }

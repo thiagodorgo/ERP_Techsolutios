@@ -15,7 +15,7 @@ import { LEGACY_M05_PRESENTATION_SOURCE_TABLE } from "./importers/m05.presentati
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import {
-  legacyIssueKeyRef, reconcileLegacyImportCounters, reconcileLegacyImportCountsByType,
+  LegacyImportCountMismatchError, legacyIssueKeyRef, reconcileLegacyImportCounters, reconcileLegacyImportCountsByType,
   type LegacyImportRowOutcome,
 } from "./legacy-import-issues.service.js";
 import { m08CounterDelta, readM08Checkpoint } from "./legacy-import.types.js";
@@ -1390,7 +1390,7 @@ function cutoverUserProjectionDigest(
   }, (_key, value: unknown) => typeof value === "bigint" ? String(value) : value)).digest("hex");
 }
 
-function prepareLegacyUserSelection(
+export function prepareLegacyUserSelection(
   input: RunLegacyImportInput,
   snapshotTables: readonly LegacyImportTableInput[],
 ) {
@@ -1420,8 +1420,8 @@ function prepareLegacyUserSelection(
   return { projectableYards, scope, rows, sourceKeys };
 }
 
-async function projectLegacyUserDecisions(
-  repository: LegacyImportRepository,
+export async function projectLegacyUserDecisions(
+  repository: Pick<LegacyImportRepository, "listRecordMapsBySource">,
   input: RunLegacyImportInput,
   { projectableYards, scope, rows }: ReturnType<typeof prepareLegacyUserSelection>,
   projectedYards: ReadonlyMap<string, string | null>,
@@ -1463,8 +1463,9 @@ async function projectLegacyUserDecisions(
   return decisions.flatMap((decision) => {
     const key = positiveLegacyId(decision.sourceKey)!;
     if (!scope.selected.has(key) && !scope.pending.has(key)) return [];
-    const yardIds = decision.status === "awaiting_invitation" ? yardsByUser.get(key) ?? [] : [];
-    return [{ decision, yardIds }];
+    const availableYardIds = yardsByUser.get(key) ?? [];
+    const yardIds = decision.status === "awaiting_invitation" ? availableYardIds : [];
+    return [{ decision, yardIds, availableYardIds }];
   });
 }
 
@@ -1545,9 +1546,12 @@ async function previewYardRun(
   users: ReturnType<typeof prepareLegacyUserSelection> | undefined,
   archivePlan: ReturnType<typeof prepareYardArchive>,
 ) {
-  const yardPreview = yards && projectYardCreationPreview(yards);
-  const projectedYards = new Map<string, string | null>();
-  if (yards && yardPreview && users) {
+  const checkedYards = yards && await repository.previewYards?.(input.tenantId, {
+    ...yards, sourceSystem: input.sourceSystem, actorUserId: input.actorUserId,
+  });
+  const yardPreview = checkedYards?.summary ?? (yards && projectYardCreationPreview(yards));
+  const projectedYards = new Map(checkedYards?.destinations);
+  if (!checkedYards && yards && yardPreview && users) {
     const held = new Set(yardPreview.holds.map(({ sourceKey }) => sourceKey));
     for (const row of yards.patios) {
       const sourceKey = String(row.pa_id).trim();
@@ -1578,23 +1582,32 @@ async function previewLegacyUsers(
 ) {
   const sourceTable = "usuarios";
   const decisions = await projectLegacyUserDecisions(repository, input, users, projectedYards);
-  const projections = decisions.map(({ decision }) => ({
-    sourceKey: decision.sourceKey,
-    outcome: decideCutoverUser({
-      origin: decision, targetUserId: decision.sourceKey, existingUserId: null,
-      emailOwnerId: null, previousHoldReason: null,
-    }),
-  }));
+  const outcomes: readonly LegacyCutoverUserOutcome[] = repository.previewCutoverUsers
+    ? await repository.previewCutoverUsers(input.tenantId, decisions.map((row) => ({
+      ...row, businessTimeZone: input.userProjection!.businessTimeZone, actorUserId: input.actorUserId,
+    })), input.existingBatchId)
+    : decisions.map(({ decision }) => {
+      const outcome = decideCutoverUser({
+        origin: decision, targetUserId: decision.sourceKey, existingUserId: null,
+        emailOwnerId: null, previousHoldReason: null,
+      });
+      if (outcome.kind === "hold" || outcome.kind === "authority_review") {
+        return { kind: "held", reason: outcome.reason };
+      }
+      return { kind: outcome.kind === "archive" ? "archived" : "entered", reason: decision.reason };
+    });
+  if (outcomes.length !== decisions.length) throw new LegacyImportCountMismatchError(sourceTable);
+  const projections = decisions.map(({ decision }, index) => ({ sourceKey: decision.sourceKey, outcome: outcomes[index]! }));
   const holds = projections.flatMap(({ sourceKey, outcome }) =>
-    outcome.kind === "hold" || outcome.kind === "authority_review"
+    outcome.kind === "held"
       ? [{ sourceKeyRef: legacyIssueKeyRef(input.sourceSystem, sourceTable, sourceKey), reason: outcome.reason }]
       : []);
-  const wouldArchiveCount = projections.filter(({ outcome }) => outcome.kind === "archive").length;
+  const wouldArchiveCount = outcomes.filter(({ kind }) => kind === "archived").length;
   const [counts] = reconcileLegacyImportCountsByType(
     [{ sourceTable, sourceKeys: users.sourceKeys }],
     projections.map(({ sourceKey, outcome }) => ({
       sourceTable, sourceKey,
-      disposition: outcome.kind === "hold" || outcome.kind === "authority_review" ? "held" : "entered",
+      disposition: outcome.kind === "held" ? "held" : "entered",
     })),
   );
   return { ...counts!, wouldCreateCount: counts!.wouldCreateCount - wouldArchiveCount, wouldArchiveCount, holds };

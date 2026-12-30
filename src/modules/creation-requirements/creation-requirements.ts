@@ -163,15 +163,20 @@ export function assertCreationRequirements(
   payload: unknown,
   missingError: (model: string, field: string) => unknown = creationRequirementMissing,
 ): void {
+  for (const field of missingCreationRequirements(model, payload)) {
+    throw missingError(model, field);
+  }
+}
+
+/** Enumera as faltas na ordem do registro, sem mudar a primeira recusa da criação. */
+export function* missingCreationRequirements(model: string, payload: unknown): IterableIterator<string> {
   const registro = readCreationRequirements();
   const entrada = registro.cadastros[model] ?? registro.internos[model];
-  if (!entrada || !Array.isArray(entrada.exige) || entrada.exige.length === 0) return;
+  if (!entrada) return;
 
   const corpo = (payload ?? {}) as Record<string, unknown>;
   for (const campo of entrada.exige) {
-    if (campoFaltando(corpo[campo])) {
-      throw missingError(model, campo);
-    }
+    if (campoFaltando(corpo[campo])) yield campo;
   }
 }
 

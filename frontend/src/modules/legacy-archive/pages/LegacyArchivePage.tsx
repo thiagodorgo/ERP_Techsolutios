@@ -267,7 +267,7 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
     setFilter({});
     setExpandedId(null);
   };
-  const access = { usersRead: can("users.read"), holds: can("legacy_import:read_holds") };
+  const access = { usersRead: can("users.read"), holds: can("legacy_import:read") && can("legacy_import:read_holds") };
 
   const headerActions = (
     <>

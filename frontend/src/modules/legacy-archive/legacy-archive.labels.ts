@@ -95,10 +95,27 @@ export const LEGACY_HOLD_REASON_LABELS: Readonly<Record<string, string>> = {
   dinheiro_recebido: "Dinheiro recebido",
   cobranca_aberta: "Cobrança em aberto",
   item_travado: "Item travado",
+  name: "Falta o nome",
+  address: "Falta o endereço",
+  zip_code: "Falta o CEP",
+  branch_id: "Filial a confirmar",
+  yard_group_id: "Falta o grupo de pátios",
+  financial_account_id: "Falta a conta financeira",
+  city_ibge_code: "Falta a cidade",
+  timezone: "Falta o fuso horário",
+  name_missing: "Falta o nome",
+  email_invalid: "E-mail ausente ou inválido",
+  email_duplicated: "E-mail repetido no sistema antigo",
+  email_conflicts_with_current_user: "E-mail já cadastrado",
+  operational_scope_unresolved: "Vínculo com pátio a confirmar",
+  permission_mapping_unresolved: "Perfil de acesso a confirmar",
+  shared_account_confirmation_required: "Uso de conta compartilhada a confirmar",
   foto_ou_vistoria: "Foto ou vistoria",
 };
 
 export function legacyHoldReasonLabel(reason: string): string {
+  // A carga também grava frases prontas; só código interno vira o texto neutro.
+  if (/\s/.test(reason.trim()) && !/\w_\w/.test(reason)) return reason;
   return reason.split(";").map((part) => {
     const key = part.trim();
     return Object.hasOwn(LEGACY_HOLD_REASON_LABELS, key) ? LEGACY_HOLD_REASON_LABELS[key]! : "Motivo a conferir";
@@ -385,4 +402,38 @@ export function legacyMonthShort(month: string): string {
   const match = /^(\d{4})-(\d{2})$/.exec(month);
   if (!match) return month;
   return `${MONTH_SHORT[Number(match[2]) - 1] ?? match[2]}/${match[1].slice(2)}`;
+}
+
+const LEGACY_CRITERIA_LABELS: Readonly<Record<string, string>> = {
+  name: "Nome", address: "Endereço", yard_group_id: "Grupo de pátios",
+  financial_account_id: "Conta financeira", city_ibge_code: "Código da cidade (IBGE)",
+  zip_code: "CEP", timezone: "Fuso horário", branch_id: "Filial",
+  email: "E-mail", legacyProfileKey: "Perfil do sistema anterior", yardLegacyIds: "Pátios de acesso",
+};
+
+export function legacyCriteriaLabel(field: string) {
+  return LEGACY_CRITERIA_LABELS[field] ?? "Critério de cadastro";
+}
+
+export function legacyHoldSourceLabel(table: string) {
+  if (table === "patios") return "Pátios";
+  if (table === "usuarios") return "Usuários";
+  if (table === "veiculos") return "Veículos";
+  return legacySourceLabel(table);
+}
+
+/** Recusa da carga de um pátio. Sem resposta conhecida depois de mandar gravar, a carga pode ter andado. */
+export function legacyPullRefusal(reason: string | undefined, writing: boolean) {
+  switch (reason) {
+    case "legacy_import_yard_target_not_found": return "Nenhum pátio com este código no sistema antigo.";
+    case "area_needs_whole_company": return "Só quem alcança a organização inteira pode puxar um pátio.";
+    case "legacy_import_run_required": return "Seu perfil não pode puxar pátios.";
+    case "legacy_import_destination_required": return "Escolha a organização de destino antes de puxar o pátio.";
+    case "legacy_import_source_unavailable": return "Os dados do sistema antigo ainda não estão liberados para esta organização.";
+    case "legacy_import_in_progress": return "Já existe uma carga em andamento. Aguarde e tente de novo.";
+    case "cutover_in_progress": return "A carga está suspensa durante a virada.";
+    default: return writing
+      ? "Não foi possível confirmar a carga. Confira a lista antes de tentar de novo."
+      : "Não foi possível conferir este pátio. Nada foi gravado.";
+  }
 }

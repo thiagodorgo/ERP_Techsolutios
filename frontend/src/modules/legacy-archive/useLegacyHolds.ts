@@ -23,28 +23,36 @@ export function useLegacyHolds(filter: LegacyHoldsFilter = {}) {
     [activeContext, session?.accessToken],
   );
 
-  const [data, setData] = useState<LegacyHoldsData>(() => emptyLegacyHoldsData("mock"));
-  const [dataContext, setDataContext] = useState<LegacyArchiveApiContext>();
-  const request = useRef(0);
-  const [loading, setLoading] = useState(false);
-  const issueCode = filter.issueCode;
+  const { batchId, issueCode, origin, situation } = filter;
+  const [result, setResult] = useState<{
+    readonly context: LegacyArchiveApiContext;
+    readonly batchId?: string;
+    readonly issueCode?: string;
+    readonly origin?: LegacyHoldsFilter["origin"];
+    readonly situation?: LegacyHoldsFilter["situation"];
+    readonly data: LegacyHoldsData;
+  } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const sequence = useRef(0);
+  const current = result?.context === context && result.batchId === batchId && result.issueCode === issueCode
+    && result.origin === origin && result.situation === situation ? result.data : null;
+  const data = current ?? emptyLegacyHoldsData("mock");
+  const loading = Boolean(context.tenantId) && (refreshing || current === null);
 
   const refresh = useCallback(async (background = false) => {
+    const request = ++sequence.current;
     if (!context.tenantId) return;
-    const id = ++request.current;
-    if (!background) setLoading(true);
-    const result = await listLegacyImportIssues(context, issueCode ? { issueCode } : {});
-    if (id === request.current) {
-      setData(result);
-      setDataContext(context);
-      setLoading(false);
-    }
-  }, [context, issueCode]);
+    if (!background) setRefreshing(true);
+    const snapshot = await listLegacyImportIssues(context, { batchId, issueCode, origin, situation });
+    if (sequence.current !== request) return;
+    setResult({ context, batchId, issueCode, origin, situation, data: snapshot });
+    setRefreshing(false);
+  }, [batchId, context, issueCode, origin, situation]);
 
   useEffect(() => {
     void refresh();
-    return () => { request.current++; };
+    return () => { sequence.current += 1; };
   }, [refresh]);
 
-  return { data, loading, refresh, context, matchingOrganization: dataContext === context };
+  return { data, loading, refresh, context, matchingOrganization: current !== null };
 }

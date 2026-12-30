@@ -542,6 +542,7 @@ function openM04BlockingHoldsWhere(tenantId: string): Prisma.LegacyImportIssueWh
 }
 
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
+  readonly previewYards?: LegacyImportRepository["previewYards"];
   readonly projectYards?: LegacyImportRepository["projectYards"];
   readonly projectM02Media?: LegacyImportRepository["projectM02Media"];
 
@@ -556,7 +557,18 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     private readonly guardBatchCreation?: GuardLegacyImportBatchCreation,
     m02MediaWriter?: typeof applyLegacyM02Media,
     private readonly guardLoad?: GuardLegacyLoad,
+    yardReader?: (
+      tx: Prisma.TransactionClient,
+      tenantId: string,
+      input: Parameters<NonNullable<LegacyImportRepository["previewYards"]>>[1],
+    ) => ReturnType<NonNullable<LegacyImportRepository["previewYards"]>>,
   ) {
+    if (yardReader) {
+      this.previewYards = (tenantId, input) => withTenantRls(
+        this.client, tenantId, (tx) => yardReader(tx, tenantId, input),
+        { isolationLevel: "RepeatableRead", timeout: 60_000 },
+      );
+    }
     if (m02MediaWriter) {
       this.projectM02Media = (tenantId, input, lease) => m02MediaWriter(this.m02Client(tenantId, lease), tenantId, input);
     }
@@ -2350,6 +2362,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
+
+  previewCutoverUsers: NonNullable<LegacyImportRepository["previewCutoverUsers"]> = (tenantId, decisions, batchId) =>
+    new PrismaLegacyUserReconciliationRepository(this.client).previewCutoverUsers(tenantId, decisions, batchId);
 
   persistCutoverUser: NonNullable<LegacyImportRepository["persistCutoverUser"]> = (tenantId, input, lease) => {
     if (lease.batchId !== input.importBatchId) throw new LegacyImportLeaseLostError();

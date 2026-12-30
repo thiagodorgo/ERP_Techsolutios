@@ -1,19 +1,20 @@
-import type { LegacyImportYardCompletionAnswers } from "./legacy-import-issues.repository.js";
+import { z } from "zod";
+import type { LegacyImportIssueListFilters, LegacyImportYardCompletionAnswers } from "./legacy-import-issues.repository.js";
 import {
   LEGACY_IMPORT_ISSUE_CODES,
   LEGACY_IMPORT_ISSUE_STATES,
-  type LegacyImportIssueCode,
-  type LegacyImportIssueState,
 } from "./legacy-import-issues.types.js";
 
 import { legacyUserPermissionReview } from "./legacy-user-reconciliation.js";
 
-export function parseLegacyImportIssueFilters(query: Record<string, unknown>) {
+export function parseLegacyImportIssueFilters(query: Record<string, unknown>): LegacyImportIssueListFilters {
   return {
     batchId: optionalUuid(query.batch_id, "batch_id_invalid"),
     issueCode: optionalEnum(query.issue_code, LEGACY_IMPORT_ISSUE_CODES, "issue_code_invalid"),
     state: optionalEnum(query.state, LEGACY_IMPORT_ISSUE_STATES, "state_invalid"),
-  } as { readonly batchId?: string; readonly issueCode?: LegacyImportIssueCode; readonly state?: LegacyImportIssueState };
+    origin: optionalEnum(query.origin, ["all", "patios", "usuarios", "others"] as const, "origin_invalid"),
+    situation: optionalEnum(query.situation, ["open", "blocking", "review", "decided"] as const, "situation_invalid"),
+  };
 }
 
 export function parseLegacyImportIssueResolution(body: unknown) {
@@ -41,6 +42,26 @@ export function parseLegacyImportYardCompletion(body: unknown): LegacyImportYard
     throw new LegacyImportIssueValidationError("shared_account_confirmation_invalid");
   }
   return { answers, confirmSharedAccount: confirmSharedAccount === true };
+}
+
+const userCompletion = z.object({
+  kind: z.literal("user"),
+  answers: z.object({
+    name: z.string().trim().min(1).max(240).optional(),
+    email: z.string().trim().email().max(254).optional(),
+    legacyProfileKey: z.string().trim().min(1).max(80).optional(),
+    yardLegacyIds: z.array(z.string().regex(/^[0-9]+$/)).min(1).optional(),
+  }).strict(),
+}).strict();
+
+export function parseLegacyImportUserCompletion(body: unknown) {
+  const parsed = userCompletion.safeParse(body);
+  if (!parsed.success) throw new LegacyImportIssueValidationError("user_completion_answers_invalid");
+  return parsed.data.answers;
+}
+
+export function isLegacyImportUserCompletion(body: unknown): boolean {
+  return isObject(body) && body.kind === "user";
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

@@ -436,11 +436,24 @@ export interface LegacyImportRepository {
   /** B-LEG-IMPRESSOS-F2d — modelo do termo da empresa antiga 2; só sobe do comum para o da PRF, nunca rebaixa. */
   projectTermTemplates?(tenantId: string, input: ProjectLegacyTermTemplatesInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
   /** Persiste pátios e esperas depois do acervo, devolvendo o destino (ou espera) por chave de origem. */
+  previewYards?(
+    tenantId: string,
+    input: Omit<ProjectLegacyYardsInput, "importBatchId">,
+  ): Promise<{
+    readonly destinations: ReadonlyMap<string, string | null>;
+    readonly summary: import("./importers/yard-creation.js").LegacyYardCreationPreview;
+  }>;
   projectYards?(
     tenantId: string,
     input: ProjectLegacyYardsInput,
     lease: LegacyImportLeaseIdentity,
   ): Promise<ReadonlyMap<string, string | null>>;
+  /** Consulta os desfechos dos usuários pela ordem recebida, sem gravar. */
+  previewCutoverUsers?(
+    tenantId: string,
+    rows: readonly Omit<LegacyCutoverUserInput, "importBatchId">[],
+    batchId?: string,
+  ): Promise<readonly LegacyCutoverUserOutcome[]>;
   /** Aplica o desfecho F10d com a mesma lease da carga e devolve o que de fato foi persistido. */
   persistCutoverUser?(
     tenantId: string,

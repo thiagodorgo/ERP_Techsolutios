@@ -115,12 +115,19 @@ export async function listLegacyImportIssues(context: LegacyArchiveApiContext, f
   try {
     const query = new URLSearchParams();
     if (filter.issueCode) query.set("issue_code", filter.issueCode);
+    if (filter.batchId) query.set("batch_id", filter.batchId);
+    if (filter.origin) query.set("origin", filter.origin);
+    if (filter.situation) query.set("situation", filter.situation);
     const qs = query.toString();
-    const payload = await apiRequest<{ data: readonly LegacyImportIssue[]; summary?: LegacyImportIssueSummary | null }>(
+    const payload = await apiRequest<{
+      data: readonly LegacyImportIssue[];
+      summary?: LegacyImportIssueSummary | null;
+      view?: LegacyHoldsData["view"];
+    }>(
       `/legacy-import/issues${qs ? `?${qs}` : ""}`,
       context,
     );
-    return { issues: payload.data, summary: payload.summary ?? null, source: "api" };
+    return { issues: payload.data, summary: payload.summary ?? null, view: payload.view, source: "api" };
   } catch (error) {
     if (error instanceof ApiError && error.status === 403) return emptyLegacyHoldsData("forbidden");
     return emptyLegacyHoldsData("fallback");
@@ -163,6 +170,43 @@ export async function resolveLegacyImportIssue(
     ...context,
     method: "POST",
     body: { state: resolution.state, resolution_note: resolution.resolutionNote },
+  });
+  return payload.data;
+}
+
+export async function completeLegacyHold(
+  context: LegacyArchiveApiContext,
+  issueId: string,
+  kind: "yard" | "user",
+  answers: Readonly<Record<string, string>>,
+  confirmSharedAccount: boolean,
+): Promise<void> {
+  const { yardLegacyIds, ...text } = answers;
+  const body = kind === "user" ? { kind, answers: {
+    ...text, ...(yardLegacyIds && { yardLegacyIds: yardLegacyIds.split(",").map((id) => id.trim()) }),
+  } } : { answers, confirmSharedAccount };
+  await apiRequest("/legacy-import/holds/" + encodeURIComponent(issueId) + "/complete", {
+    ...context, method: "POST", body,
+  });
+}
+
+export type LegacyYardLoadPreview = {
+  readonly tables: readonly { readonly sourceTable: string; readonly sourceCount: number; readonly holdCount: number }[];
+};
+export type LegacyYardLoad = {
+  readonly rowsRead: string;
+  readonly rowsWritten: string;
+  readonly rowsHeld: string;
+  /** Caminho da janela de completar cadastro; só vem para quem pode completar e quando ficou pendência. */
+  readonly completionPath?: string;
+};
+
+/** Confere (`dryRun`, sem gravar) ou puxa um pátio do sistema antigo. */
+export function runLegacyYardLoad(context: LegacyArchiveApiContext, yardCode: string, dryRun: true): Promise<LegacyYardLoadPreview>;
+export function runLegacyYardLoad(context: LegacyArchiveApiContext, yardCode: string, dryRun: false): Promise<LegacyYardLoad>;
+export async function runLegacyYardLoad(context: LegacyArchiveApiContext, yardCode: string, dryRun: boolean): Promise<LegacyYardLoadPreview | LegacyYardLoad> {
+  const payload = await apiRequest<{ data: LegacyYardLoadPreview | LegacyYardLoad }>("/legacy-import/run", {
+    ...context, method: "POST", body: { targetYardLegacyId: yardCode, dryRun },
   });
   return payload.data;
 }
