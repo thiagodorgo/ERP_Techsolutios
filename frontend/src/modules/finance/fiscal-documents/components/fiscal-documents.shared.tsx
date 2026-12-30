@@ -491,6 +491,7 @@ export function FiscalTable({ model, withProgress = false }: { readonly model: F
       onRowClick={toggle}
       expandedKey={openKey}
       renderDetail={(d) => <FiscalDetail model={model} document={d} withProgress={withProgress} />}
+      rowTitle={(document) => document.number ? `Nota nº ${document.number}` : undefined}
       cellTitle={(d, key) => (key === "yard" ? yardNameOf(model, d.yardId) : key === "name" ? (d.partyName ?? undefined) : key === "status" ? FISCAL_SITUATION[situationOf(d)].label : undefined)}
     />
   );

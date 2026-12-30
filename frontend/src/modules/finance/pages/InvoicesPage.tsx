@@ -7,13 +7,10 @@ import { saoPauloDay } from "../../../lib/sao-paulo-day";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
-import { useScreenAppearance } from "../../appearance";
 import { listYardsFromApi } from "../../patios/yards/yards.service";
 import { FiscalActionDialog, type FiscalActionDialogState, type FiscalNotice, type FiscalReread } from "../fiscal-documents/components/FiscalDocumentActions";
 import type { FiscalDetailState, FiscalDocumentsViewModel } from "../fiscal-documents/components/fiscal-documents.shared";
-import { FiscalDocumentsViewA } from "../fiscal-documents/components/FiscalDocumentsViewA";
 import { FiscalDocumentsViewB } from "../fiscal-documents/components/FiscalDocumentsViewB";
-import { FiscalDocumentsViewC } from "../fiscal-documents/components/FiscalDocumentsViewC";
 import { FiscalReportPrintPortal } from "../fiscal-documents/components/FiscalReportPrint";
 import { canExportFiscalReport, canReadFiscalDocuments } from "../fiscal-documents/fiscal-documents.labels";
 import { fetchFiscalDocumentPdf, getFiscalDocument } from "../fiscal-documents/fiscal-documents.service";
@@ -27,9 +24,8 @@ import { useNfsePrint, type NfsePrintSource } from "../fiscal-documents/useNfseP
 
 // B-NFSE-TELA (F2) — a tela canônica "Documentos fiscais" em `/finance/documentos-fiscais` (a rota antiga
 // `/finance/invoices` redireciona para cá). Substitui a parada fiscal de antes: a NFS-e já existe no servidor (F1, PR 917).
-// É o CONTÊINER das 3 aparências aprovadas (`useScreenAppearance("documentos-fiscais")`, referência
-// `screen-refs/nfse-3opcoes.reference.html`), no molde da tela-modelo `ChequesPage`/`WorkOrdersPage`: chama a rota UMA
-// vez por filtro/página, guarda o filtro e entrega dados a uma view PURA. Trocar de aparência não repete a chamada.
+// A lista usa o desenho Analítica e reúne o andamento das notas e as explicações da fila fiscal.
+// O contêiner chama a rota uma vez por filtro ou página e entrega os dados à vista.
 // Estados §7: carregando, vazio, erro, acesso não permitido (rota guardada por `fiscal_documents:read`; 403 do servidor),
 // desatualizado. Emitir é na ficha do processo. F5: o detalhe da linha atualiza a situação, cancela e arquiva (cada botão só
 // com a `capability` do servidor); depois de cada ação a tela relê o detalhe e a lista, e só a leitura MAIS NOVA de cada
@@ -78,7 +74,6 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
     "screen:patios.processes",
     "screen:patios.processDetail",
   ]);
-  const { appearance } = useScreenAppearance(FISCAL_DOCUMENTS_APPEARANCE_KEY);
   const canRead = canReadFiscalDocuments({ has: can });
 
   const navigate = useNavigate();
@@ -210,7 +205,7 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
 
   return (
     <>
-      {appearance === "B" ? <FiscalDocumentsViewB {...model} /> : appearance === "C" ? <FiscalDocumentsViewC {...model} /> : <FiscalDocumentsViewA {...model} />}
+      <FiscalDocumentsViewB {...model} />
       {canExport && report.printing ? <FiscalReportPrintPortal key={report.printing.id} {...report.printing.print} onDone={report.printed} /> : null}
       {dialog ? <FiscalActionDialog key={`${dialog.kind}:${dialog.document.id}`} host={model} dialog={dialog} /> : null}
     </>

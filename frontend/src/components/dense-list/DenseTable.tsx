@@ -22,6 +22,7 @@ export function DenseTable<T>({
   expandedKey = null,
   renderDetail,
   cellTitle,
+  rowTitle,
   isRowExpandable = () => true,
   detailColumnWidth = 40,
 }: {
@@ -34,6 +35,7 @@ export function DenseTable<T>({
   expandedKey?: string | null;
   renderDetail?: (row: T) => ReactNode;
   cellTitle?: (row: T, columnKey: string) => string | undefined;
+  rowTitle?: (row: T) => string | undefined;
   isRowExpandable?: (row: T) => boolean;
   detailColumnWidth?: string | number;
 }) {
@@ -62,6 +64,7 @@ export function DenseTable<T>({
               <DenseExpandableRow
                 key={key}
                 rowKey={key}
+                title={rowTitle?.(row)}
                 expanded={expandable && expandedKey === key}
                 expandable={expandable}
                 colSpan={columns.length + 1}

@@ -177,35 +177,20 @@ async function tick() {
   await settle();
 }
 
-const OPTIONS = [
-  ["A", "A · Painel na ficha"],
-  ["B", "B · Indicadores"],
-  ["C", "C · Fila fiscal"],
-] as const;
-
-test("[CA-05] escolher A, B e C no menu real ⇒ a raiz vale a letra, com as mesmas linhas e o mesmo detalhe", async () => {
+test("[CA-05] o único desenho conserva as linhas, o total e o motivo de recusa", async () => {
   const { container, unmount } = await mount(h(FiscalDocumentsPage));
   try {
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A", "sem nada guardado abre na A");
-    const seen: Record<string, { rows: (string | null)[]; detail: string; page: string }> = {};
-    for (const [letter, label] of OPTIONS) {
-      await press(menuItem(container, label));
-      assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), letter, `escolhi ${label}`);
-      await press(row(container, "doc-rej"));
-      seen[letter] = { rows: rowKeys(container), detail: detailText(container), page: text(pageRoot(container)!) };
-      await press(row(container, "doc-rej"));
-    }
-    // A B mostra o andamento ("Confirmada em") no detalhe, como na referência; as propriedades da nota são as mesmas.
-    for (const [letter] of OPTIONS) {
-      assert.deepEqual(seen[letter]!.rows, ["doc-ok", "doc-rej", "doc-stuck"], `${letter}: as mesmas linhas`);
-      assert.match(seen[letter]!.detail, /ValorR\$ 40,00/, letter);
-      assert.match(seen[letter]!.detail, /Motivo da recusaTomador sem CPF/, letter);
-      assert.match(seen[letter]!.detail, /SituaçãoRejeitada/, letter);
-      assert.doesNotMatch(seen[letter]!.detail, /SituaçãoEmitida/, `${letter}: a recusada nunca aparece como emitida`);
-    }
-    assert.equal(calls.filter((c) => c.url.startsWith("/fiscal/documents?")).length, 1, "trocar de aparência não repete a chamada");
-    assert.match(seen.A!.page + seen.B!.page, /R\$ 370,00/, "o total filtrado vem do servidor (total_amount_cents)");
-    assert.match(text(container), /Parada na prefeitura/, "parada só pelo isStuck do servidor");
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
+    assert.equal(menuItem(container, "Indicadores"), undefined);
+    assert.deepEqual(rowKeys(container), ["doc-ok", "doc-rej", "doc-stuck"]);
+    await press(row(container, "doc-rej"));
+    const detail = detailText(container);
+    assert.match(detail, /ValorR\$ 40,00/);
+    assert.match(detail, /Motivo da recusaTomador sem CPF/);
+    assert.match(detail, /SituaçãoRejeitada/);
+    assert.doesNotMatch(detail, /SituaçãoEmitida/);
+    assert.equal(calls.filter((c) => c.url.startsWith("/fiscal/documents?")).length, 1);
+    assert.match(text(pageRoot(container)!), /R\$ 370,00/);
   } finally {
     await unmount();
   }
@@ -245,7 +230,7 @@ test("[CA-06] sem dado: erro com 'Tentar novamente'; 403 do servidor: acesso nã
 test("[CA-06] resposta velha que chega depois não apaga a lista nova (guarda da última requisição)", async () => {
   const { container, unmount } = await mount(h(FiscalDocumentsPage));
   try {
-    await press(menuItem(container, "C · Fila fiscal"));
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
     let release: (() => void) | undefined;
     override = (call) => {
       if (!call.url.startsWith("/fiscal/documents?")) return null;
@@ -284,5 +269,22 @@ test("[CA-03] na ficha, 'Emitir' só aparece com a ação E a tela; o pedido vai
     } finally {
       await unmount();
     }
+  }
+});
+
+test("CA-14 D3 Documentos fiscais: as barras explicam o andamento e a linha informa o número", async () => {
+  const { container, unmount } = await mount(h(FiscalDocumentsPage));
+  try {
+    const processing = elements(container, (el) => el.getAttribute("data-alvo") === "PROCESSING")[0];
+    assert.match(processing?.getAttribute("title") ?? "", /1 parada na prefeitura/);
+    assert.match(text(processing), /1 parada na prefeitura/);
+    const rejected = elements(container, (el) => el.getAttribute("data-alvo") === "REJECTED")[0];
+    assert.match(rejected?.getAttribute("title") ?? "", /a prefeitura recusou/i);
+    assert.equal(row(container, "doc-ok")?.getAttribute("title"), "Nota nº 2026/77");
+    await press(processing);
+    assert.ok(calls.some(({ url }) => new URL(url, "http://test").searchParams.get("status") === "PROCESSING"));
+    assert.equal(calls.some(({ method }) => method !== "GET"), false);
+  } finally {
+    await unmount();
   }
 });

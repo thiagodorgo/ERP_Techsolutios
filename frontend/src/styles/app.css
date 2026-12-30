@@ -8922,6 +8922,26 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .ui-proportion-bars__row[aria-pressed="true"] { background: var(--tela-info-fundo); border-color: var(--tela-info); }
 .ui-proportion-bars__row:focus-visible { outline: 2px solid var(--tela-info); background: var(--tela-info-fundo); }
 .ui-proportion-bars__label { font-weight: 600; color: var(--tela-texto); display: flex; align-items: center; gap: 6px; width: 46%; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; }
+.ui-proportion-bars__description {
+  display: grid;
+  min-width: 0;
+  white-space: normal;
+}
+.ui-proportion-bars__description small {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+.fiscal-documents-summary {
+  display: grid;
+  grid-template-columns: minmax(300px, 1fr) minmax(0, 2.4fr);
+  gap: 16px;
+  align-items: start;
+}
+.fiscal-documents-summary .ui-proportion-bars__label { width: 64%; }
+.fiscal-documents-summary .ui-proportion-bars__value { min-width: 3ch; }
+@media (max-width: 1080px) {
+  .fiscal-documents-summary { grid-template-columns: minmax(0, 1fr); }
+}
 .ui-proportion-bars__dot { width: 7px; height: 7px; border-radius: 2px; flex-shrink: 0; }
 .ui-proportion-bars__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ui-proportion-bars__track { flex: 1; height: 6px; background: var(--tela-neutro-fundo); border-radius: 99px; overflow: hidden; min-width: 30px; }

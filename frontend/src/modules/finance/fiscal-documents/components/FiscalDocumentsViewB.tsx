@@ -1,5 +1,6 @@
 import { ProportionBars } from "../../../../components/charts";
-import { FISCAL_SITUATION, LISTED_STATUSES } from "../fiscal-documents.labels";
+import { FISCAL_SITUATION, LISTED_STATUSES, LISTED_STATUS_HELP } from "../fiscal-documents.labels";
+import { SingleDesignNotice } from "../../../appearance";
 import { FiscalDailyChart } from "./FiscalDailyChart";
 import { FiscalBlocking, FiscalHeader, FiscalKpis, FiscalListPanel, FiscalStates, isBlocking, type FiscalDocumentsViewModel } from "./fiscal-documents.shared";
 
@@ -14,6 +15,7 @@ export function FiscalDocumentsViewB(model: FiscalDocumentsViewModel) {
   return (
     <div data-aparencia="B" style={{ color: "var(--text-strong)" }}>
       <FiscalHeader model={model} />
+      <SingleDesignNotice screenKey="documentos-fiscais" />
       <FiscalStates model={model} />
       {isBlocking(model) ? (
         <FiscalBlocking model={model} />
@@ -21,7 +23,7 @@ export function FiscalDocumentsViewB(model: FiscalDocumentsViewModel) {
         <>
           <FiscalKpis model={model} columns={5} />
           <FiscalDailyChart model={model} />
-          <div style={{ display: "grid", gridTemplateColumns: "minmax(260px, 1fr) minmax(0, 2.4fr)", gap: 16, alignItems: "start" }}>
+          <div className="fiscal-documents-summary">
             <article style={{ background: "var(--surface-panel)", border: "1px solid var(--border-subtle)", borderRadius: 14, padding: 16 }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 12 }}>
                 <b style={{ fontSize: 14 }}>Situação das notas</b>
@@ -32,14 +34,23 @@ export function FiscalDocumentsViewB(model: FiscalDocumentsViewModel) {
                   ariaLabel="Situação das notas"
                   pressedKey={model.filter.status}
                   onSelect={(key) => model.onFilter({ ...model.filter, status: model.filter.status === key ? null : (key as typeof model.filter.status) })}
-                  items={LISTED_STATUSES.map((status) => ({
-                    key: status,
-                    label: FISCAL_SITUATION[status].label,
-                    value: summary.byStatus[status].count,
-                    displayValue: String(summary.byStatus[status].count),
-                    color: FISCAL_SITUATION[status].fg,
-                    ariaLabel: `${FISCAL_SITUATION[status].label}: ${summary.byStatus[status].count} — filtrar a lista`,
-                  }))}
+                  items={LISTED_STATUSES.map((status) => {
+                    const { label, fg } = FISCAL_SITUATION[status];
+                    const { count } = summary.byStatus[status];
+                    const hint = status === "PROCESSING" && summary.stuck > 0
+                      ? `${summary.stuck} ${summary.stuck === 1 ? "parada" : "paradas"} na prefeitura`
+                      : LISTED_STATUS_HELP[status];
+                    return {
+                      key: status,
+                      label,
+                      hint,
+                      value: count,
+                      displayValue: String(count),
+                      color: fg,
+                      title: `${label}: ${count}. ${hint}`,
+                      ariaLabel: `${label}: ${count}. ${hint}. Filtrar a lista`,
+                    };
+                  })}
                 />
               ) : (
                 <div aria-busy="true">

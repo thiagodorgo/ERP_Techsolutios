@@ -207,10 +207,13 @@ function seed(permissions: readonly string[]) {
   );
 }
 
-async function mount(child: React.ReactElement, permissions: readonly string[] = READ, initialEntry = "/finance/documentos-fiscais") {
+async function mount(child: React.ReactElement, permissions: readonly string[] = READ, initialEntry = "/finance/documentos-fiscais", priorDesign?: "A" | "B" | "C") {
   let navigate: (url: string) => void = () => { throw new Error("router ausente"); };
   function NavigationCapture() { navigate = useNavigate(); return null; }
   seed(permissions);
+  if (priorDesign) {
+    dom.storage.set(`techsol.aparencia.${TENANT_ID}.${mockSession.user.id}`, JSON.stringify({ "documentos-fiscais": priorDesign }));
+  }
   installFetch();
   dom.intervals.length = 0;
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
@@ -1158,22 +1161,19 @@ function loseActionAnswer(kind: ActionKind, apply: ((d: ServerDoc) => void) | nu
   };
   return state;
 }
-/** O item do menu REAL de aparências, do grupo DESTA tela (o menu lista as outras telas também). */
-async function chooseAppearance(container: MiniDomNode, letter: "A" | "B" | "C") {
-  const group = elements(container, (el) => el.getAttribute("role") === "group" && el.getAttribute("aria-labelledby") === "aparencia-documentos-fiscais")[0];
-  assert.ok(group, "o grupo da tela está no menu");
-  await press(elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(`${letter} · `))[0]);
-  assert.equal(elements(container, (el) => el.hasAttribute("data-aparencia"))[0]?.getAttribute("data-aparencia"), letter, `a aparência ${letter} está na tela`);
+function assertCurrentDesign(container: MiniDomNode) {
+  assert.equal(elements(container, (el) => el.getAttribute("aria-labelledby") === "aparencia-documentos-fiscais").length, 0);
+  assert.equal(elements(container, (el) => el.hasAttribute("data-aparencia"))[0]?.getAttribute("data-aparencia"), "B");
 }
 const actionPosts = (kind: ActionKind) => POSTS(new RegExp(`/${kind}$`));
 
-test("[CA-55] T-61: a releitura também cai — cancelar, arquivar e atualizar dizem que não deu para confirmar e conferem de novo, nas 3 aparências", async () => {
+test("[CA-55] T-61: a releitura também cai — cancelar, arquivar e atualizar dizem que não deu para confirmar e conferem de novo, com cada preferência anterior", async () => {
   for (const appearance of ["A", "B", "C"] as const) {
     // Cancelar: o servidor registrou o pedido.
     resetServer([serverDoc({ id: "doc-ok", number: "2026/77" })], { "doc-ok": ALL });
-    let mounted = await mount(h(FiscalDocumentsPage));
+    let mounted = await mount(h(FiscalDocumentsPage), READ, undefined, appearance);
     try {
-      await chooseAppearance(mounted.container, appearance);
+      assertCurrentDesign(mounted.container);
       const state = loseActionAnswer("cancel", (d) => Object.assign(d, { status: "CANCELLING", cancelReason: "Valor errado" }));
       state.rereadDown = true;
       await openCancel(mounted.container);
@@ -1189,9 +1189,9 @@ test("[CA-55] T-61: a releitura também cai — cancelar, arquivar e atualizar d
     }
     // Arquivar: o servidor arquivou.
     resetServer([serverDoc({ id: "doc-rej", status: "REJECTED" })], { "doc-rej": { ...NO_CAPS, canArchive: true } });
-    mounted = await mount(h(FiscalDocumentsPage));
+    mounted = await mount(h(FiscalDocumentsPage), READ, undefined, appearance);
     try {
-      await chooseAppearance(mounted.container, appearance);
+      assertCurrentDesign(mounted.container);
       const state = loseActionAnswer("archive", (d) => Object.assign(d, { archivedAt: "2026-12-20T10:00:00.000Z" }));
       state.rereadDown = true;
       await openDetail(mounted.container, "doc-rej");
@@ -1208,9 +1208,9 @@ test("[CA-55] T-61: a releitura também cai — cancelar, arquivar e atualizar d
     }
     // Atualizar: a prefeitura confirmou.
     resetServer([serverDoc({ id: "doc-proc", status: "PROCESSING" })], { "doc-proc": { ...NO_CAPS, canRefresh: true } });
-    mounted = await mount(h(FiscalDocumentsPage));
+    mounted = await mount(h(FiscalDocumentsPage), READ, undefined, appearance);
     try {
-      await chooseAppearance(mounted.container, appearance);
+      assertCurrentDesign(mounted.container);
       const state = loseActionAnswer("refresh", (d) => Object.assign(d, { status: "CONFIRMED", number: "2026/90" }));
       state.rereadDown = true;
       await openDetail(mounted.container, "doc-proc");
@@ -1226,15 +1226,15 @@ test("[CA-55] T-61: a releitura também cai — cancelar, arquivar e atualizar d
   }
 });
 
-test("[CA-55] T-61: com o filtro ligado, a nota sai da lista e o resultado da ação FICA, nas 3 aparências (P-2)", async () => {
+test("[CA-55] T-61: com o filtro ligado, a nota sai da lista e o resultado da ação FICA, com cada preferência anterior (P-2)", async () => {
   const filterBy = async (container: MiniDomNode, label: RegExp) => {
     await press(elements(container, (el) => el.localName === "button" && el.hasAttribute("aria-pressed") && label.test(text(el).trim()) && !/^[ABC]\b/.test(text(el).trim()))[0]);
   };
   for (const appearance of ["A", "B", "C"] as const) {
     resetServer([serverDoc({ id: "doc-ok", number: "2026/77" })], { "doc-ok": ALL });
-    let mounted = await mount(h(FiscalDocumentsPage));
+    let mounted = await mount(h(FiscalDocumentsPage), READ, undefined, appearance);
     try {
-      await chooseAppearance(mounted.container, appearance);
+      assertCurrentDesign(mounted.container);
       await filterBy(mounted.container, /Emitida/);
       override = (call) => {
         if (call.method !== "POST" || !call.url.endsWith("/cancel")) return null;
@@ -1251,9 +1251,9 @@ test("[CA-55] T-61: com o filtro ligado, a nota sai da lista e o resultado da a�
     }
     // Atualizar: a frase vai para o aviso da página, porque a linha fechou.
     resetServer([serverDoc({ id: "doc-ok", number: "2026/77" })], { "doc-ok": ALL });
-    mounted = await mount(h(FiscalDocumentsPage));
+    mounted = await mount(h(FiscalDocumentsPage), READ, undefined, appearance);
     try {
-      await chooseAppearance(mounted.container, appearance);
+      assertCurrentDesign(mounted.container);
       await filterBy(mounted.container, /Emitida/);
       override = (call) => {
         if (call.method !== "POST" || !call.url.endsWith("/refresh")) return null;
