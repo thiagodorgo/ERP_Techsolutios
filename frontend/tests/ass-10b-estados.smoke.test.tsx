@@ -80,6 +80,17 @@ function emptyMonth(): CloudBillingData {
   return fixtureData({ cost, tenant: tenantPayload(MONTH, cost, [], nullTotals), group: { ...groupPayload(MONTH, cost), lines: [], totals: nullTotals }, global: globalPayload(MONTH, cost, globalJson({ ...NULL_COSTS, subscriptionTotal: null })) });
 }
 
+test("T-UI-3 o vazio do mês é anunciado (role=status) e o anúncio começa pelo título, com e sem importação", () => {
+  const month = emptyMonth();
+  const base = model(month);
+  for (const imports of [[], [{}]]) {
+    const view = { ...base, imports } as unknown as CloudBillingView;
+    const html = renderToString(<PlatformCloudBillingScreen data={month} loading={false} month={MONTH} model={view} access={FULL} handlers={handlers} onRetry={noop} />);
+    const announced = html.split('role="status"').slice(1).map((part) => visible(part.slice(part.indexOf(">") + 1)).trim());
+    assert.ok(announced.some((text) => /^Nenhum custo nem assinatura em \S/.test(text)), "o vazio perdeu o role=status");
+  }
+});
+
 test("T-UI-3 os estados que tomam a tela: carregando, vazio, erro, acesso negado e os 3 erros 500 — nenhum R$", () => {
   assert.ok(LETTERS.includes("B"));
   const empty = emptyCloudBilling(MONTH, periodForMonth(MONTH), "api");
