@@ -1,7 +1,8 @@
-import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Eye, Mail, Monitor, Pencil, Plus, RotateCcw, ScrollText, Search, Truck } from "lucide-react";
+import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Eye, Mail, Monitor, Pencil, Plus, RotateCcw, ScrollText, Truck } from "lucide-react";
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
+import { usePaletteSource } from "../../../components/command-palette";
 import { DENSE_LIST_FETCH_LIMIT } from "../../../components/dense-list";
 import { InitialsAvatar, PageHeader, StatusPill, TablePager } from "../../../components/patterns";
 import { Button, Modal } from "../../../components/ui";
@@ -244,7 +245,7 @@ function UsersPageLayout({ appearance }: { readonly appearance: Appearance }) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can, permissions } = usePermissions();
-  const { items: loadedItems, pagination, loading, error, forbidden, stale, lastUpdatedAt, refresh, viewer } = useUsers(STABLE_FILTERS);
+  const { items: loadedItems, pagination, loading, error, forbidden, stale, readyForContext, lastUpdatedAt, refresh, viewer } = useUsers(STABLE_FILTERS);
   // B-USERS-CONCESSAO-PAINEL — a resposta do servidor à concessão atualiza a linha na hora; a próxima carga substitui a
   // correção local (o servidor é a verdade).
   const [savedUsers, setSavedUsers] = useState<Readonly<Record<string, User>>>({});
@@ -423,13 +424,24 @@ function UsersPageLayout({ appearance }: { readonly appearance: Appearance }) {
   }, [items]);
 
   const activeFilter = useMemo(() => resolveUserFilter(alvo, now, matrix ?? undefined), [alvo, now, matrix]);
-  const filtered = useMemo(() => {
-    return rows
-      .filter((row) => (activeFilter ? activeFilter.test(row) : true))
-      .filter((row) => roleFilter === "all" || row.user.roles.includes(roleFilter))
-      .filter((row) => matchesUserSearch(row, search))
-      .sort((a, b) => a.user.name.localeCompare(b.user.name, "pt-BR"));
-  }, [activeFilter, roleFilter, rows, search]);
+  const scopedRows = useMemo(() => rows
+    .filter((row) => !activeFilter || activeFilter.test(row))
+    .filter((row) => roleFilter === "all" || row.user.roles.includes(roleFilter))
+    .sort((a, b) => a.user.name.localeCompare(b.user.name, "pt-BR")), [activeFilter, roleFilter, rows]);
+  const filtered = useMemo(() => scopedRows.filter((row) => matchesUserSearch(row, search)), [scopedRows, search]);
+
+  const paletteSource = useCallback((query: string) =>
+    scopedRows.filter((row) => matchesUserSearch(row, query)).map(({ user }, index) => ({
+      id: user.id,
+      label: user.name,
+      open: () => {
+        setSearch(query);
+        setPage(Math.floor(index / pageSize));
+        setExpandedId(user.id);
+      },
+    })), [scopedRows, pageSize]);
+  const canSearchUsers = can("users.read") || can("users:read");
+  usePaletteSource(activeContext && canSearchUsers && readyForContext && !forbidden && !error ? paletteSource : null);
 
   const toggleAlvo = (key: string | null) => {
     setAlvo((current) => (key === null || current === key ? null : key));
@@ -786,18 +798,6 @@ function UsersPageLayout({ appearance }: { readonly appearance: Appearance }) {
         subtitle={header.subtitle}
         actions={
           <>
-            <div className="pat-header-search">
-              <Search size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
-              <input
-                value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value);
-                  setPage(0);
-                }}
-                placeholder="Buscar por nome ou e-mail…"
-                aria-label="Buscar por nome ou e-mail"
-              />
-            </div>
             <select
               className="pat-select"
               value={roleFilter}

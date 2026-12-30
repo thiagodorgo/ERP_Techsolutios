@@ -98,18 +98,26 @@ function installFetch({ rolesForbidden = false }: { readonly rolesForbidden?: bo
   }) as typeof fetch;
 }
 
-function seed(appearance: "A" | "B" | "C" | null, backendRoles?: string[]) {
+function seed(appearance: "A" | "B" | "C" | null, backendRoles?: string[], permissionKeys = PERMISSIONS) {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...PERMISSIONS], ...(backendRoles ? { backendRoles } : {}) } });
+  setStoredAuthSession({
+    ...mockSession,
+    user: {
+      ...mockSession.user,
+      roles: permissionKeys === PERMISSIONS ? mockSession.user.roles : ["Administrador"],
+      permissions: [...permissionKeys],
+      ...(backendRoles ? { backendRoles } : {}),
+    },
+  });
   dom.storage.set(
     "erp-techsolutions.active-context",
-    JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Administrador", permissions: PERMISSIONS, enabledModules: ["users"], scope: "tenant" }),
+    JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Administrador", permissions: permissionKeys, enabledModules: ["users"], scope: "tenant" }),
   );
   if (appearance) dom.storage.set(`techsol.aparencia.${TENANT_ID}.${mockSession.user.id}`, JSON.stringify({ usuarios: appearance }));
 }
 
-async function mount(appearance: "A" | "B" | "C" | null = null, backendRoles?: string[], rolesForbidden = false) {
-  seed(appearance, backendRoles);
+async function mount(appearance: "A" | "B" | "C" | null = null, backendRoles?: string[], rolesForbidden = false, permissionKeys = PERMISSIONS) {
+  seed(appearance, backendRoles, permissionKeys);
   installFetch({ rolesForbidden });
   dom.intervals.length = 0;
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
@@ -435,6 +443,36 @@ test("CA-14 D2 Usuários: sem acesso à definição dos perfis, matriz e capacid
     await press(rowOf(container, "Caio Unidade"));
     assert.doesNotMatch(text(detailRows(container)[0]), /O que este acesso permite/);
     assert.match(text(detailRows(container)[0]), /Sessões abertas/);
+  } finally {
+    await unmount();
+  }
+});
+
+test("Busca lateral de usuários abre o detalhe encontrado por e-mail", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const { container, unmount } = await mount("B");
+  try {
+    const found = await findPaletteItems("bia@exemplo.invalid");
+    assert.deepEqual(found.map((item) => item.label), ["Bia Consulta"]);
+    assert.equal(elements(container, (el) => el.getAttribute("aria-label") === "Buscar por nome ou e-mail").length, 0);
+    await act(async () => found[0].open());
+    assert.equal(rowOf(container, "Bia Consulta")?.getAttribute("aria-expanded"), "true");
+    assert.equal(rowOf(container, "Ana Gestora"), undefined);
+    usersMode = "forbidden";
+    await backgroundTick();
+    assert.deepEqual(await findPaletteItems("bia@exemplo.invalid"), []);
+  } finally {
+    await unmount();
+  }
+  assert.deepEqual(await findPaletteItems("bia@exemplo.invalid"), []);
+});
+
+test("Busca lateral de usuários fica vazia sem permissão de leitura", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const { unmount } = await mount("B", undefined, false, ["roles.manage"]);
+  try {
+    assert.ok(calls.some((call) => /^GET \/users(?:[?]|$)/.test(call)), "a tela recebeu a lista do dublê");
+    assert.deepEqual(await findPaletteItems("bia@exemplo.invalid"), []);
   } finally {
     await unmount();
   }

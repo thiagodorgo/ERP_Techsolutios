@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 // D-BUSCA-PADRAO — a tela aberta entrega à busca da barra lateral os itens dela (um gancho único, reutilizável). A fonte
 // só usa leituras que a própria tela já faz, então permissão, organização e pátio continuam os do servidor.
@@ -13,12 +13,34 @@ export type PaletteItem = {
 export type PaletteSource = (query: string) => readonly PaletteItem[] | Promise<readonly PaletteItem[]>;
 
 const sources = new Set<PaletteSource>();
+const listeners = new Set<() => void>();
+let sourceVersion = 0;
 const MIN_QUERY = 2;
 const MAX_ITEMS = 8;
 
+function notifySourceChange() {
+  sourceVersion += 1;
+  for (const listener of listeners) listener();
+}
+
+function subscribeToSources(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+const readSourceVersion = () => sourceVersion;
+const serverSourceVersion = () => 0;
+
+export function usePaletteSourceVersion(): number {
+  return useSyncExternalStore(subscribeToSources, readSourceVersion, serverSourceVersion);
+}
+
 export function registerPaletteSource(source: PaletteSource): () => void {
   sources.add(source);
-  return () => void sources.delete(source);
+  notifySourceChange();
+  return () => {
+    if (sources.delete(source)) notifySourceChange();
+  };
 }
 
 /** Registra enquanto a tela está montada. `source` precisa ser estável (`useCallback`); `null` não registra. */

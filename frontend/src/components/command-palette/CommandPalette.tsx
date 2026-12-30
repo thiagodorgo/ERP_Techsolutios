@@ -12,7 +12,7 @@ import {
   resolvePaletteKey,
   type CommandDestination,
 } from "./logic";
-import { findPaletteItems, type PaletteItem } from "./sources";
+import { findPaletteItems, usePaletteSourceVersion, type PaletteItem } from "./sources";
 
 const LIST_ID = "command-palette-list";
 
@@ -122,26 +122,27 @@ export function CommandPalette({
   );
   const repeated = useMemo(() => repeatedLabels(destinations), [destinations]);
   // Itens da tela aberta (vêm antes dos destinos). `for` guarda o texto a que pertencem: resposta atrasada não aparece.
-  const [found, setFound] = useState<{ readonly for: string; readonly items: readonly PaletteItem[] }>({ for: "", items: [] });
+  const sourceVersion = usePaletteSourceVersion();
+  const [found, setFound] = useState<{ readonly for: string; readonly source: number; readonly items: readonly PaletteItem[] }>({ for: "", source: 0, items: [] });
   useEffect(() => {
     if (!open) return;
     let active = true;
     const timer = setTimeout(() => {
       void findPaletteItems(query).then((items) => {
-        if (active) setFound({ for: query, items });
+        if (active) setFound({ for: query, source: sourceVersion, items });
       });
     }, 200);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [open, query]);
+  }, [open, query, sourceVersion]);
   const results = useMemo<readonly CommandDestination[]>(
     () => [
-      ...(found.for === query ? found.items.map((item) => ({ label: item.label, path: `item:${item.id}`, group: "", open: item.open })) : []),
+      ...(found.for === query && found.source === sourceVersion ? found.items.map((item) => ({ label: item.label, path: `item:${item.id}`, group: "", open: item.open })) : []),
       ...filterDestinations(destinations, query),
     ],
-    [destinations, found, query],
+    [destinations, found, query, sourceVersion],
   );
 
   // Ao abrir: limpa a busca, reseta a seleção e prende o foco no input.
