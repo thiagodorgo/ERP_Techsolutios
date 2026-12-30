@@ -1,6 +1,7 @@
 import { Building2, CheckCircle2, List, MapPin, PauseCircle, Pencil, Plus } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DENSE_LIST_FETCH_LIMIT, DenseListPagination, DenseTable, useDenseList } from "../../../../components/dense-list";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
@@ -46,6 +47,7 @@ export function GuincheirosPage() {
   const suppliers = useSuppliers(STABLE_SUPPLIER_FILTERS);
   const yards = useYards(STABLE_YARD_FILTERS);
 
+  const [foundId, setFoundId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<GuincheiroItem | null>(null);
@@ -66,6 +68,7 @@ export function GuincheirosPage() {
     if (lastTenant.current === tenantId) return;
     // Outra organização na mesma sessão: nada da anterior fica de pé.
     lastTenant.current = tenantId;
+    setFoundId(null);
     setExpandedId(null);
     setModalOpen(false);
     setEditing(null);
@@ -139,8 +142,9 @@ export function GuincheirosPage() {
     { key: "isActive", header: "Situação", width: "72px", sortable: true, sortValue: (item) => (item.isActive ? 1 : 0), render: (item) => <Chip tone={getGuincheiroStatusTone(item.isActive)}>{getGuincheiroStatusLabel(item.isActive)}</Chip> },
   ];
 
+  const foundItem = summarizedItems.find((item) => item.id === foundId);
   const dense = useDenseList({
-    items: summarizedItems,
+    items: foundItem ? [foundItem] : summarizedItems,
     columns,
     filter: (source, values) => {
       const query = values.search.toLocaleLowerCase("pt-BR").trim();
@@ -158,6 +162,7 @@ export function GuincheirosPage() {
   const stale = Boolean(error && items.length > 0);
 
   function selectSummary(next: SummaryFilter) {
+    setFoundId(null);
     setExpandedId(null);
     setSummaryFilter(summaryFilter === next ? "all" : next);
   }
@@ -171,7 +176,7 @@ export function GuincheirosPage() {
     setModalOpen(true);
   }
 
-  async function loadDetail(item: GuincheiroItem, force = false): Promise<GuincheiroItem> {
+  const loadDetail = useCallback(async (item: GuincheiroItem, force = false): Promise<GuincheiroItem> => {
     const cached = details[item.id];
     if (cached && !force) return cached;
     const startedIn = tenantRef.current;
@@ -181,10 +186,10 @@ export function GuincheirosPage() {
     const resolved = detail ?? item;
     if (tenantRef.current === startedIn && savedVersion.current === version) setDetails((current) => ({ ...current, [item.id]: resolved }));
     return resolved;
-  }
+  }, [context, details]);
 
-  async function toggleDetail(item: GuincheiroItem) {
-    if (expandedId === item.id) {
+  const toggleDetail = useCallback(async (item: GuincheiroItem, keepOpen = false) => {
+    if (!keepOpen && expandedId === item.id) {
       setExpandedId(null);
       return;
     }
@@ -197,7 +202,23 @@ export function GuincheirosPage() {
       // A linha continua utilizável mesmo sem o detalhe carregado.
       if (tenantRef.current === startedIn) setDetailFailedId(item.id);
     }
-  }
+  }, [expandedId, loadDetail]);
+
+  const paletteSource = useCallback((search: string) => {
+    const term = search.toLocaleLowerCase("pt-BR");
+    return summarizedItems.filter((item) => item.fullName && [item.fullName, supplierById.get(item.supplierId ?? ""), yardById.get(item.yardId ?? "")]
+      .filter(Boolean).join(" ").toLocaleLowerCase("pt-BR").includes(term))
+      .map((item) => ({
+        id: item.id,
+        label: [item.fullName, supplierById.get(item.supplierId ?? "")].filter(Boolean).join(" · "),
+        open: () => {
+          setFoundId(item.id);
+          dense.setSearch("");
+          void toggleDetail(item, true);
+        },
+      }));
+  }, [dense.setSearch, summarizedItems, supplierById, yardById, toggleDetail]);
+  usePaletteSource(canRead && activeContext && !loading && !error ? paletteSource : null);
 
   // Editar relê do servidor: o que está aberto pode ter mudado desde que a linha foi expandida. Resposta atrasada,
   // ou de outra organização, é descartada.
@@ -276,6 +297,7 @@ export function GuincheirosPage() {
             </Alert>
           </div>
         ) : null}
+        <FilterChip label={foundItem?.fullName ?? null} onClear={() => { setFoundId(null); setExpandedId(null); }} />
         <FilterChip label={activeFilterLabel} onClear={() => selectSummary("all")} />
         {loading && summarizedItems.length === 0 ? (
           <>

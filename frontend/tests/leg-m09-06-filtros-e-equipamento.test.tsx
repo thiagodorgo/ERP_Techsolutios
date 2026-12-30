@@ -13,7 +13,7 @@ process.env.VITE_API_BASE_URL = "/api/v1";
 const dom = installMiniDom();
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter, useLocation } = await import("react-router-dom");
+const { MemoryRouter, Route, Routes, useLocation } = await import("react-router-dom");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -135,8 +135,8 @@ async function mount(Page: () => React.ReactElement, { permissions, path = "/", 
   if (appearance) {
     dom.storage.set(`techsol.aparencia.org-1.${session.user.id}`, JSON.stringify({ processos: appearance }));
   }
-  let search = "";
-  const Probe = () => { search = useLocation().search; return null; };
+  let location: ReturnType<typeof useLocation>;
+  const Probe = () => { location = useLocation(); return null; };
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
   await act(async () => { root.render(h(MemoryRouter, { initialEntries: [path] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(Probe), h(Page)))))); });
@@ -168,7 +168,8 @@ async function mount(Page: () => React.ReactElement, { permissions, path = "/", 
   const type = (label: string, value: string) => fire(input(label), "onChange", { target: { value } });
   return {
     container, calls, all, click, fire, select, options, choose, last, input, type,
-    search: () => new URLSearchParams(search),
+    search: () => new URLSearchParams(location.search),
+    location: () => location,
     content: () => text(container),
     openRow: (name: string) => fire(all("tr").find((el) => el.hasAttribute("aria-expanded") && text(el).includes(name)), "onClick"),
     submit: () => fire(all("form")[0], "onSubmit"),
@@ -865,4 +866,104 @@ test("M09-06 Entradas e saídas: o cabeçalho do impresso espera o nome do prest
     await page.click("Imprimir");
     assert.match(sheet(), /Prestador: Prestador Um/);
   } finally { await page.unmount(); }
+});
+
+test("M09-06 busca lateral encontra registros e abre os detalhes sem uma segunda busca", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const cases = [
+    { Page: ProcessMovementsPage, permissions: ["reports:read", "screen:reports.processMovements"], term: "ABC1D23", detail: /Abrir o dossiê do processo/ },
+    { Page: ReboquesPage, permissions: ["provider_vehicles:read", "screen:registry.providerVehicles", "suppliers:read", "yard:read"], term: "AAA1A11", detail: /Placa do reboque/ },
+    { Page: GuincheirosPage, permissions: ["tow_drivers:read", "suppliers:read", "yard:read"], term: "Ana Guincheira", detail: /Equipamento usual/ },
+  ];
+  for (const { Page, permissions, term, detail } of cases) {
+    const page = await mount(Page, { permissions });
+    try {
+      const found = await findPaletteItems(term);
+      assert.equal(found.length, 1, term);
+      assert.match(found[0]!.label, new RegExp(term));
+      await act(async () => found[0]!.open());
+      await settle();
+      assert.match(page.content(), detail);
+      assert.equal(page.all("input").some((input) => input.getAttribute("type") === "search"), false);
+    } finally {
+      await page.unmount();
+    }
+  }
+});
+
+test("M09-06 busca lateral no relatório encontra pela placa fora da página atual", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const page = await mount(ProcessMovementsPage, {
+    permissions: ["reports:read", "screen:reports.processMovements"],
+    extra: (path, method, url) => {
+      if (path !== "/reports/process-movements" || method !== "GET") return undefined;
+      const searched = url.searchParams.get("plate") === "DEF4G56";
+      return report([movement(searched ? "p-2" : "p-1", searched ? "DEF4G56" : "ABC1D23")], 1, []);
+    },
+  });
+  try {
+    assert.doesNotMatch(page.content(), /DEF4G56/);
+    const found = await findPaletteItems("def-4g56");
+    assert.equal(found.length, 1);
+    assert.equal(page.last("/reports/process-movements").get("limit"), "8");
+    await act(async () => found[0]!.open());
+    await settle();
+    assert.equal(page.last("/reports/process-movements").get("plate"), "DEF4G56");
+    assert.match(page.content(), /Placa: DEF4G56/);
+    assert.match(page.content(), /Abrir o dossiê do processo/);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("M09-06 busca lateral de Processos consulta o recorte da lista e leva seu filtro ao dossiê", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const search = `?patio=${YARD}&situacao=ACTIVE_CUSTODY`;
+  const Screen = () => (
+    <Routes>
+      <Route path="/patios/processos" element={<ProcessosPage />} />
+      <Route path="*" element={null} />
+    </Routes>
+  );
+  const page = await mount(Screen, {
+    permissions: ["impound:read", "yard:read"],
+    path: `/patios/processos${search}`,
+    extra: (path, method, url) => path === "/impound-processes" && method === "GET" && url.searchParams.get("search") === "ABC1D23"
+      ? list([{ id: "proc-1", vehiclePlate: "ABC1D23", vehicleBrand: "Fiat", vehicleModel: "Uno" }])
+      : undefined,
+  });
+  try {
+    const found = await findPaletteItems("ABC1D23");
+    assert.equal(found.length, 1);
+    assert.match(found[0]!.label, /ABC1D23 · Fiat · Uno/);
+    const query = page.last("/impound-processes");
+    assert.equal(query.get("yard_id"), YARD);
+    assert.equal(query.get("status"), "ACTIVE_CUSTODY");
+    assert.equal(query.get("limit"), "8");
+    await act(async () => found[0]!.open());
+    assert.equal(page.location().pathname, "/patios/processos/proc-1");
+    const back = new URLSearchParams(page.location().state.lista);
+    assert.equal(back.get("patio"), YARD);
+    assert.equal(back.get("situacao"), "ACTIVE_CUSTODY");
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("M09-06 busca lateral fica sem fonte para telas que a navegação não concedeu", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const cases = [
+    { Page: ReboquesPage, permissions: ["provider_vehicles:read"], term: "AAA1A11" },
+    { Page: ProcessMovementsPage, permissions: ["reports:read"], term: "ABC1D23" },
+  ];
+  for (const { Page, permissions, term } of cases) {
+    const page = await mount(Page, { permissions });
+    try {
+      const requestCount = page.calls.length;
+      assert.deepEqual(await findPaletteItems(term), []);
+      assert.equal(page.calls.length, requestCount);
+    } finally {
+      await page.unmount();
+    }
+  }
 });

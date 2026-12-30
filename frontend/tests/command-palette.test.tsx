@@ -163,3 +163,13 @@ test("paleta: o que o menu lateral esconde por módulo desligado não é ofereci
   // Vale para todas as entradas: menu vazio com tudo governado não oferece nada.
   assert.deepEqual(offered([]), []);
 });
+
+test("paleta descarta registros de uma página que saiu durante a consulta", async () => {
+  const { findPaletteItems, registerPaletteSource } = await import("../src/components/command-palette/sources");
+  let finish!: (items: { id: string; label: string; open: () => void }[]) => void;
+  const unregister = registerPaletteSource(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = findPaletteItems("veículo");
+  unregister();
+  finish([{ id: "registro", label: "Veículo de teste", open: () => {} }]);
+  assert.deepEqual(await pending, []);
+});

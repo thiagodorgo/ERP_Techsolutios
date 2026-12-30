@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import {
   ColumnSelector,
   DenseListPagination,
@@ -63,7 +64,7 @@ import {
   restrictionFilterFromValue,
   showReleasedWindowNotice,
 } from "../processes.list";
-import { getProcessFiltersPreference, listProcessBranchOptions, saveProcessFiltersPreference } from "../processes.service";
+import { getProcessFiltersPreference, listProcessBranchOptions, listProcessesFromApi, saveProcessFiltersPreference } from "../processes.service";
 import type { ImpoundQueueFilter, PersonGap, ProcessBranchOption, ProcessCreateWarning, ProcessListItem, ProcessesFilters, ProcessRestrictionFilter, ProcessStatusFilter } from "../processes.types";
 import { useProcessCounts, useProcesses } from "../useProcesses";
 import { towDriversOf, useRemovalPartyOptions, withSupplier } from "../removal-parties";
@@ -154,7 +155,10 @@ export function ProcessosPage() {
     if (listQuery !== searchParams.toString()) setSearchParams(listQuery, { replace: true });
   }, [listQuery, searchParams, setSearchParams]);
   // A ficha recebe o endereço da lista para o "Voltar aos processos" devolver o que estava filtrado.
-  const backState = { lista: listQuery ? `?${listQuery}` : "" };
+  const backState = useMemo(() => ({ lista: listQuery ? `?${listQuery}` : "" }), [listQuery]);
+  const openProcess = useCallback((processId: string) => {
+    navigate(`/patios/processos/${encodeURIComponent(processId)}`, { state: backState });
+  }, [backState, navigate]);
 
   // B-LEG-M01-02 — filtros, PAGINAÇÃO e ORDENAÇÃO vão para o servidor (processes.list.ts monta offset e sort_by).
   const filters = useMemo<ProcessesFilters>(
@@ -231,6 +235,19 @@ export function ProcessosPage() {
     [activeContext, session?.accessToken],
   );
   const parties = useRemovalPartyOptions(context, permissions);
+  const paletteSource = useCallback(async (search: string) => {
+    const result = await listProcessesFromApi(context, { ...filters, search, offset: 0, limit: 8 });
+    if (result.source !== "api") return [];
+    return result.items.flatMap((item) => {
+      const label = [item.vehiclePlate, item.vehicleBrand, item.vehicleModel].filter(Boolean).join(" · ");
+      return label ? [{
+        id: item.id,
+        label,
+        open: () => openProcess(item.id),
+      }] : [];
+    });
+  }, [context, filters, openProcess]);
+  usePaletteSource(canReadProcess && !denied && activeContext ? paletteSource : null);
 
   useEffect(() => {
     // Endereço com filtro vence o filtro salvo (como em NotificacoesPage).
@@ -735,7 +752,7 @@ export function ProcessosPage() {
         <NovoProcessoModal
           context={context}
           userId={session?.user?.id}
-          onOpenProcess={(processId) => navigate(`/patios/processos/${encodeURIComponent(processId)}`, { state: backState })}
+          onOpenProcess={openProcess}
           onClose={() => setModalOpen(false)}
           onCreated={(created, warnings) => {
             setModalOpen(false);
