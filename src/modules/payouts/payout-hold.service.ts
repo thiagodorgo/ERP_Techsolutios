@@ -127,7 +127,7 @@ function hasReference(reference: unknown): reference is string {
 // -----------------------------------------------------------------------------------------------
 
 export type PayoutHoldReleaseResult =
-  | { status: "RELEASED"; releaseId: string; outboxEventId: string; releasedCents: bigint; remainingCents: bigint }
+  | { status: "REQUESTED"; releaseId: string; outboxEventId: string; releasedCents: bigint; remainingCents: bigint }
   | { status: "REPLAY"; releaseId: string; releasedCents: bigint };
 
 /**
@@ -150,10 +150,8 @@ async function payout_hold_release_rule_check(
 }
 
 /**
- * Libera o hold dentro da transação do chamador. `remaining_amount` cai a zero e a linha de
- * outbox `PENDING` é gravada no mesmo COMMIT; qualquer falha no meio não deixa metade (a
- * transação é uma só). Replay devolve o release já gravado sem novo pagamento. A regra e a
- * conta confirmada vêm do banco (nunca do corpo).
+ * Registra a solicitação e seu evento pendente na transação do chamador.
+ * O saldo permanece retido até o crédito comprovado. Replay reutiliza o mesmo pedido.
  */
 export async function releasePayoutHoldTx(
   tx: Prisma.TransactionClient,
@@ -189,8 +187,7 @@ export async function releasePayoutHoldTx(
   const release = await repo.createRelease({
     tenantId: input.tenantId, holdId: input.holdId, outboxEventId, ruleSnapshot, releasedCents,
   });
-  const remainingCents = await repo.decreaseHold(input.tenantId, input.holdId, releasedCents);
-  return { status: "RELEASED", releaseId: release.id, outboxEventId, releasedCents, remainingCents };
+  return { status: "REQUESTED", releaseId: release.id, outboxEventId, releasedCents, remainingCents: hold.remainingCents };
 }
 
 type ReachResolver = (input: { readonly tenantId: string; readonly actorUserId: string }) => Promise<EffectiveUserAccessScope>;
@@ -212,9 +209,17 @@ export class PayoutHoldService {
       if (!scope.organizationWide && ![...scope.yardIds].includes(hold.yardId)) {
         throw new PayoutError(404, "not_found", "Payout hold was not found.");
       }
+      const existing = await repo.findRelease(actor.tenantId, holdId);
+      if (existing) return { status: "REPLAY", releaseId: existing.id, releasedCents: existing.releasedCents } as const;
+
+      const provider = await repo.readReleasableProvider(hold);
+      if (!provider) throw new PayoutError(409, "hold_legacy_unconfirmed", "A posição do pagamento antigo ainda precisa ser confirmada.");
+      if (provider !== input.target) {
+        throw new PayoutError(422, "invalid_request", "O provedor informado diverge do pagamento.");
+      }
       return releasePayoutHoldTx(tx, {
-        tenantId: actor.tenantId, holdId, target: input.target,
-        idempotencyKey: input.idempotencyKey, reason: input.reason, occurredAt: this.clock(),
+        tenantId: actor.tenantId, holdId, target: provider,
+        idempotencyKey: `hold-release:${holdId}:${input.idempotencyKey}`, reason: input.reason, occurredAt: this.clock(),
       });
     });
   }

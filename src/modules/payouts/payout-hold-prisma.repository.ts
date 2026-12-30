@@ -111,18 +111,23 @@ export class PrismaPayoutHoldRepository {
     return { id: row.id, tenantId: input.tenantId, holdId: input.holdId, outboxEventId: input.outboxEventId, releasedCents: input.releasedCents };
   }
 
-  /** Reduz o retido e move o status para RELEASED quando zerar. O gatilho de ciclo de vida valida. */
-  async decreaseHold(tenantId: string, holdId: string, cents: bigint): Promise<bigint> {
-    const rows = await this.tx.$queryRaw<Array<{ remaining_cents: bigint }>>`
-      UPDATE payout_holds
-      SET remaining_amount = remaining_amount - (${cents}::numeric / 100),
-          status = CASE WHEN (remaining_amount - (${cents}::numeric / 100)) = 0 THEN 'RELEASED' ELSE status END
-      WHERE tenant_id = ${tenantId}::uuid AND id = ${holdId}::uuid AND status = 'DUE'
-      RETURNING (remaining_amount * 100)::bigint AS remaining_cents
+  /** A posição liberável é a decisão canônica do produtor do recibo daquele pagamento. */
+  async readReleasableProvider(hold: PayoutHoldRow): Promise<string | undefined> {
+    const [row] = await this.tx.$queryRaw<Array<{ provider: string }>>`
+      SELECT i.provider
+      FROM impound_payment_intents i
+      WHERE i.tenant_id = ${hold.tenantId}::uuid AND i.id = ${hold.intentId}::uuid
+        AND i.status = 'settled'
+        AND EXISTS (
+          SELECT 1 FROM impound_payment_receipts p
+          JOIN payout_obligation_receipts r ON r.tenant_id = p.tenant_id AND r.payment_ref = p.external_charge_id
+          WHERE p.tenant_id = i.tenant_id AND p.intent_id = i.id AND p.provider = i.provider
+            AND p.refunded_observed_cents = 0 AND p.dispute_id IS NULL AND NOT p.is_duplicate
+            AND r.process_id = ${hold.processId}::uuid AND r.yard_id = ${hold.yardId}::uuid
+            AND r.channel = 'NEW' AND r.kind = 'PRIMARY' AND r.payout = 'RELEASABLE'
+        )
     `;
-    const row = rows[0];
-    if (!row) throw new Error("Payout hold could not be decreased.");
-    return row.remaining_cents;
+    return row?.provider;
   }
 
   /** Estorno antes do despacho: reduz o hold na MESMA transação (sem criar release). No zero,

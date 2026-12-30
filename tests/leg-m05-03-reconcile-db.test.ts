@@ -323,7 +323,9 @@ test("T-29 · sessão e permissões persistidas nas quatro portas de conferênci
         status: 202, body: { intentId: own.intentId, recorded: false, state: "needs_review", reason: "UNVERIFIED_PAYMENT" },
       });
       assert.equal((await call(key, reconcile(foreign.intentId), assertion)).status, 404);
-      assert.equal((await call(key, release, holdBody)).status, 409);
+      const held = await call(key, release, holdBody);
+      assert.equal(held.status, 409);
+      assert.equal(held.body.error.reason, "hold_legacy_unconfirmed");
       assert.equal((await call(key, confirm, duplicateBody)).status, 200);
       assert.equal((await call(key, `/charges/${foreign.chargeId}/refunds`, refundBody)).status, 404);
       assert.equal((await call(key, refundPath, refundBody)).status, 409);

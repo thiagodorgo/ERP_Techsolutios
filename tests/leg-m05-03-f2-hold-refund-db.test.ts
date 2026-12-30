@@ -94,7 +94,7 @@ async function releasableHold(org: Organization, yardId: string, plate: string) 
   return { hold, ruled };
 }
 
-test("G2/G4 · release grava 1 release + 1 outbox PENDING, zera o hold e replay não paga de novo (regra no banco)", async () => {
+test("G2/G4 · release grava 1 pedido + 1 outbox PENDING, mantém o valor retido e replay não paga de novo (regra no banco)", async () => {
   const org = await seedOrganization();
   const yardId = await org.yard("Pátio Norte");
   const { hold, ruled } = await releasableHold(org, yardId, "ABC1D23");
@@ -103,9 +103,9 @@ test("G2/G4 · release grava 1 release + 1 outbox PENDING, zera o hold e replay 
     tenantId: org.tenantId, holdId: hold.id, target: "asaas",
     idempotencyKey: `release:${hold.id}`, reason: "Conta confirmada", occurredAt: start,
   }));
-  assert.equal(first.status, "RELEASED");
+  assert.equal(first.status, "REQUESTED");
   assert.equal(first.releasedCents, 2_790n);
-  assert.equal(first.remainingCents, 0n);
+  assert.equal(first.remainingCents, 2_790n);
 
   const second = await withTenantRls(role.client, org.tenantId, (tx) => releasePayoutHoldTx(tx, {
     tenantId: org.tenantId, holdId: hold.id, target: "asaas",
@@ -118,7 +118,7 @@ test("G2/G4 · release grava 1 release + 1 outbox PENDING, zera o hold e replay 
     assert.equal(await tx.payoutHoldRelease.count({ where: { tenant_id: org.tenantId, hold_id: hold.id } }), 1);
     assert.equal(await tx.payoutOutboxEvent.count({ where: { tenant_id: org.tenantId, aggregate_id: hold.id } }), 1);
     const released = await tx.payoutHold.findUniqueOrThrow({ where: { id: hold.id, tenant_id: org.tenantId } });
-    assert.deepEqual([released.status, released.remaining_amount.toNumber()], ["RELEASED", 0]);
+    assert.deepEqual([released.status, released.remaining_amount.toNumber()], ["DUE", 27.9]);
   });
   // O snapshot gravado veio do banco (regra ACTIVE + conta do sócio), nunca de corpo de pedido.
   await withTenantRls(role.client, org.tenantId, async (tx) => {

@@ -112,7 +112,11 @@ export class PayoutWriteController {
     const actor = requireTenantContext(request);
     parseEmptyQuery(request.query);
     const body = parseHoldReleaseBody(request.body);
-    return (await this.resolveHold()).release(actor, readRouteParam(request.params.holdId), body);
+    const holdId = parsePayoutId(readRouteParam(request.params.holdId));
+    const result = await (await this.resolveHold()).release(actor, holdId, body);
+    return result.status === "REPLAY"
+      ? { ...result, releasedCents: result.releasedCents.toString() }
+      : { ...result, releasedCents: result.releasedCents.toString(), remainingCents: result.remainingCents.toString() };
   }
 
   async requestRefund(request: Request) {

@@ -7,6 +7,7 @@ import type { LegacyObligationConfirmationPort } from "./payout-legacy-confirmat
 import { PrismaPayoutObligationRepository } from "./payout-obligation-prisma.repository.js";
 import type { NewObligationPaymentConfirmation, PayoutObligationReceiptDecision } from "./payout-obligation.types.js";
 import { persistPayoutObligationReceipt } from "./payout-settlement.service.js";
+import { PayoutError } from "./payout.types.js";
 import type { PayoutLedgerReach } from "./payout-ledger.types.js";
 import type { PayoutReceiptFact, PayoutReconciliationFacts, PayoutReconciliationReader, PayoutReconciliationWriteBody } from "./payout-reconciliation.service.js";
 
@@ -179,9 +180,11 @@ export class RlsPrismaPayoutReconciliationWriter {
       if (error instanceof BillingHttpError) return null;
       throw error;
     }
-    if (observed.status !== "confirmed" || observed.charge.paidCents !== receipt.accumulatedCents ||
-        Date.parse(observed.charge.paidAt ?? "") !== Date.parse(receipt.confirmedAt) || observed.charge.disputed ||
-        (observed.charge.refundedCents ?? 0) > 0 || receipt.expectedCents !== target.expectedCents) return null;
+    if (observed.status !== "confirmed" || observed.charge.disputed || (observed.charge.refundedCents ?? 0) > 0) return null;
+    if (observed.charge.paidCents !== receipt.accumulatedCents ||
+        Date.parse(observed.charge.paidAt ?? "") !== Date.parse(receipt.confirmedAt) || receipt.expectedCents !== target.expectedCents) {
+      throw new PayoutError(422, "unverified_return", "Official return could not be verified.");
+    }
 
     return {
       provider: target.provider, currency: receipt.currency, state: "PAID",
