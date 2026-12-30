@@ -48,6 +48,13 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
   final _fuelLitersController = TextEditingController();
   final _odometerController = TextEditingController();
   final _damageDescriptionController = TextEditingController();
+  final _maintenanceDescriptionController = TextEditingController();
+  final _notesController = TextEditingController();
+  EvidencePickerResult? _maintenanceReceipt;
+
+  bool get _isMaintenance => _categoryId == 'maintenance';
+  bool get _hasVehicleField =>
+      _categoryId == 'fuel' || _categoryId == 'damage' || _isMaintenance;
   String? _vehicleId;
   final _damageEvidence = <DamageEvidenceSlot, EvidencePickerResult>{};
   bool _restoring = true;
@@ -67,10 +74,18 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
       final evidence = await widget.repository.loadDamageEvidence(
         widget.reportId,
       );
+      final receipt = await widget.repository.loadMaintenanceReceipt(
+        widget.reportId,
+      );
       if (!mounted) return;
       setState(() {
         _damageEvidence.addAll(evidence);
-        if (evidence.isNotEmpty) _categoryId = 'damage';
+        _maintenanceReceipt = receipt;
+        if (evidence.isNotEmpty) {
+          _categoryId = 'damage';
+        } else if (receipt != null) {
+          _categoryId = 'maintenance';
+        }
         _restoreFailed = false;
       });
     } catch (_) {
@@ -88,6 +103,8 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
     _fuelLitersController.dispose();
     _odometerController.dispose();
     _damageDescriptionController.dispose();
+    _maintenanceDescriptionController.dispose();
+    _notesController.dispose();
     super.dispose();
   }
 
@@ -138,7 +155,7 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
                 decoration: const InputDecoration(labelText: 'Valor'),
                 keyboardType: TextInputType.number,
               ),
-              if (_categoryId == 'fuel' || _categoryId == 'damage') ...[
+              if (_hasVehicleField) ...[
                 const SizedBox(height: 12),
                 _VehicleField(
                   value: _vehicleId,
@@ -152,11 +169,51 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
                   decoration: const InputDecoration(labelText: 'Litros'),
                   keyboardType: TextInputType.number,
                 ),
+              ],
+              if (_categoryId == 'fuel' || _isMaintenance) ...[
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _odometerController,
-                  decoration: const InputDecoration(labelText: 'Odômetro'),
+                  decoration: const InputDecoration(labelText: 'Odômetro (km)'),
                   keyboardType: TextInputType.number,
+                ),
+              ],
+              if (_isMaintenance) ...[
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _maintenanceDescriptionController,
+                  decoration: const InputDecoration(
+                    labelText: 'O que foi feito?',
+                    hintText: 'Ex.: conserto de pneu',
+                  ),
+                  maxLength: 1000,
+                  maxLines: 2,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _notesController,
+                  decoration: const InputDecoration(labelText: 'Observação'),
+                  maxLength: 500,
+                  maxLines: 2,
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                  ),
+                  onPressed: busy
+                      ? null
+                      : () => _pickEvidence(
+                          ref,
+                          DamageEvidenceSlot.receipt,
+                          maintenance: true,
+                        ),
+                  icon: const Icon(Icons.receipt_long_outlined),
+                  label: Text(
+                    _maintenanceReceipt == null
+                        ? 'Adicionar comprovante'
+                        : 'Comprovante adicionado',
+                  ),
                 ),
               ],
               if (_categoryId == 'damage') ...[
@@ -201,7 +258,11 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
               const SizedBox(height: 12),
               TextField(
                 controller: _vendorController,
-                decoration: const InputDecoration(labelText: 'Fornecedor'),
+                decoration: InputDecoration(
+                  labelText: _isMaintenance
+                      ? 'Oficina (opcional)'
+                      : 'Fornecedor',
+                ),
               ),
               const SizedBox(height: 20),
               FilledButton(
@@ -249,21 +310,27 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
                             amount: amount,
                             city: _cityController.text,
                             vendorName: _vendorController.text,
-                            vehicleId:
-                                _categoryId == 'fuel' || _categoryId == 'damage'
-                                ? _vehicleId
-                                : null,
+                            vehicleId: _hasVehicleField ? _vehicleId : null,
                             fuelLiters: _categoryId == 'fuel'
                                 ? _fuelLitersController.text.trim().replaceAll(
                                     ',',
                                     '.',
                                   )
                                 : null,
-                            odometerKm: _categoryId == 'fuel'
+                            odometerKm: _categoryId == 'fuel' || _isMaintenance
                                 ? _odometerController.text
                                 : null,
                             damageDescription: _categoryId == 'damage'
                                 ? _damageDescriptionController.text
+                                : null,
+                            maintenanceDescription: _isMaintenance
+                                ? _maintenanceDescriptionController.text
+                                : null,
+                            notes: _isMaintenance
+                                ? _notesController.text
+                                : null,
+                            maintenanceReceipt: _isMaintenance
+                                ? _maintenanceReceipt
                                 : null,
                             damageEvidence: _categoryId == 'damage'
                                 ? Map.of(_damageEvidence)
@@ -303,6 +370,19 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
         _damageDescriptionController.text.trim().isEmpty) {
       return 'Descreva o dano.';
     }
+    if (_isMaintenance) {
+      if (_maintenanceDescriptionController.text.trim().isEmpty) {
+        return 'Informe o que foi feito na manutenção.';
+      }
+      if (_maintenanceReceipt == null) return 'Adicione o comprovante.';
+      final km = _odometerController.text.trim();
+      if (km.isNotEmpty &&
+          (!RegExp(r'^\d+$').hasMatch(km) ||
+              (int.tryParse(km) ?? 2147483648) > 2147483647)) {
+        return 'Informe o odômetro em km, sem casas decimais.';
+      }
+      return null;
+    }
     if (_categoryId != 'fuel' || _vehicleId == null) return null;
     final liters = _fuelLitersController.text.trim().replaceAll(',', '.');
     if (!RegExp(r'^\d+(\.\d{1,6})?$').hasMatch(liters) ||
@@ -315,7 +395,11 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
     return null;
   }
 
-  Future<void> _pickEvidence(WidgetRef ref, DamageEvidenceSlot slot) async {
+  Future<void> _pickEvidence(
+    WidgetRef ref,
+    DamageEvidenceSlot slot, {
+    bool maintenance = false,
+  }) async {
     final picker = ref.read(evidencePickerProvider);
     final repository = widget.repository;
     final reportId = widget.reportId;
@@ -325,8 +409,13 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
       if (source == null || !mounted) return;
       final picked = await picker.pickImage(source);
       if (picked == null) return;
-      await repository.saveDamageEvidence(reportId, slot, picked);
-      if (mounted) setState(() => _damageEvidence[slot] = picked);
+      if (maintenance) {
+        await repository.saveMaintenanceReceipt(reportId, picked);
+        if (mounted) setState(() => _maintenanceReceipt = picked);
+      } else {
+        await repository.saveDamageEvidence(reportId, slot, picked);
+        if (mounted) setState(() => _damageEvidence[slot] = picked);
+      }
     } on EvidenceTooLargeException {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -359,7 +448,8 @@ List<(String, String)> _expenseCategories(
     ..['fuel'] = 'Combustível'
     ..['meal'] = 'Alimentação'
     ..['toll'] = 'Pedágio'
-    ..['damage'] = 'Dano';
+    ..['damage'] = 'Dano'
+    ..['maintenance'] = 'Manutenção';
   const order = <String>[
     'fuel',
     'meal',
@@ -370,6 +460,7 @@ List<(String, String)> _expenseCategories(
     'materials',
     'other',
     'damage',
+    'maintenance',
   ];
   return [for (final id in order) (id, labels[id] ?? id)];
 }
@@ -391,8 +482,9 @@ class _VehicleField extends ConsumerWidget {
       initialValue: vehicles.any((v) => v.id == value) ? value : null,
       decoration: InputDecoration(
         labelText: 'Viatura',
+        helperMaxLines: 3,
         helperText: vehicles.isEmpty
-            ? 'Nenhuma viatura disponível agora; o gasto fica só no RDV.'
+            ? 'Sem viatura disponível. Você pode salvar.'
             : null,
       ),
       items: [
