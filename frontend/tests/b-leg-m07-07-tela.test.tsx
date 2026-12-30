@@ -732,7 +732,9 @@ test("P2 filtros avançados começam fechados e abrir ou fechar preserva o recor
     await click(toggle());
     assert.equal(toggle()?.getAttribute("aria-expanded"), "true");
     assert.equal(advanced().length, 1);
-    assert.match(text(advanced()[0]!), /Todos os pátios/);
+    assert.ok(byLabel(advanced()[0]!, /^Início do período$/));
+    assert.ok(byLabel(advanced()[0]!, /^Fim do período$/));
+    assert.doesNotMatch(text(advanced()[0]!), /Todos os pátios/);
     await click(toggle());
     assert.equal(advanced().length, 0);
     assert.equal(rows(view.container).length, 2);
