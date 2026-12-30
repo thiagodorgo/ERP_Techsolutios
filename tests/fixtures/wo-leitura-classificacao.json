@@ -689,6 +689,12 @@
   "GET /api/v1/insurance-policies/:id/payable": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/insurance-policies/:id/payable/installments": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/insurance-policies/:id/payable/installments/preview": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/insurance-policies/:insurancePolicyId": {
     "classe": "NAO-ALCANCADA"
   },
