@@ -84,6 +84,7 @@ async function cleanTenant(admin: PrismaClient, tenantId: string): Promise<void>
     await tx.workOrder.deleteMany({ where: { tenant_id: tenantId } });
     await tx.serviceCatalog.deleteMany({ where: { tenant_id: tenantId } });
     await tx.authorityCredential.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.authorityUnit.deleteMany({ where: { tenant_id: tenantId } });
     await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
     await tx.branch.deleteMany({ where: { tenant_id: tenantId } });
   });

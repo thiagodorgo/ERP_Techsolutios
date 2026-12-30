@@ -56,6 +56,7 @@ if (!connectionString) {
         await tx.workOrder.deleteMany({ where: { tenant_id: tenant.id } });
         await tx.userAccessScope.deleteMany({ where: { tenant_id: tenant.id } });
         await tx.authorityCredential.deleteMany({ where: { tenant_id: tenant.id } });
+        await tx.authorityUnit.deleteMany({ where: { tenant_id: tenant.id } });
         await tx.user.deleteMany({ where: { tenant_id: tenant.id } });
       });
       await admin.tenant.delete({ where: { id: tenant.id } });
