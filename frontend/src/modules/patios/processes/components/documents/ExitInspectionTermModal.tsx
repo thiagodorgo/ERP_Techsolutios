@@ -44,13 +44,15 @@ export function ExitInspectionTermModal({ context, processId, source, onClose, o
   }
 
   return (
-    <Modal open onClose={onClose} size="lg" title="Termo de vistoria de saída">
-      {failed ? <Alert title="Não foi possível preparar o termo" tone="danger">Confira se a vistoria de saída e a ciência foram concluídas.</Alert> : null}
-      {term ? <ExitInspectionTermPreview term={term} context={context} />
-        : <div className="pat-ab-detail-actions"><Button type="button" disabled={busy} onClick={() => void issue()}>
-          {busy ? "Preparando…" : source ? "Preparar reimpressão" : "Emitir termo"}
-        </Button></div>}
-    </Modal>
+    <div className="exit-inspection-term-window">
+      <Modal open onClose={onClose} size="lg" title="Termo de vistoria de saída">
+        {failed ? <Alert title="Não foi possível preparar o termo" tone="danger">Confira se a vistoria de saída e a ciência foram concluídas.</Alert> : null}
+        {term ? <ExitInspectionTermPreview term={term} context={context} />
+          : <div className="pat-ab-detail-actions"><Button type="button" disabled={busy} onClick={() => void issue()}>
+            {busy ? "Preparando…" : source ? "Preparar reimpressão" : "Emitir termo"}
+          </Button></div>}
+      </Modal>
+    </div>
   );
 }
 

@@ -85,6 +85,8 @@
 }
 
 @media screen {
+  .dossie-ficha .exit-inspection-term-window > .ui-overlay--center,
+  .dossie-ficha .comparacao-saida .ui-photo-strip > .ui-overlay--center,
   .dossie-ficha [role="presentation"]:has(> [role="dialog"] [data-exit-folha="autorizacao-transporte"]) {
     position: absolute !important;
     background: color-mix(in srgb, var(--color-neutral-900) 50%, transparent) !important;
