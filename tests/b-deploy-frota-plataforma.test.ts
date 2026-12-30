@@ -19,7 +19,7 @@ test("CA-19 rotas de Frota aceitam seleção nominal e recusam lote inválido se
   const userId = "frota-user";
   const actorId = "platform-user";
   const screens = ["screen:fleet.fuel", "screen:fleet.maintenance"];
-  const people = [{ userId, name: "Pessoa ativa", roles: ["tenant_admin"], grantedScreens: [], deniedScreens: [], inaccessibleScreens: [] }];
+  const people = [{ userId, name: "Pessoa ativa", roles: ["tenant_admin"], grantedScreens: [], revocableScreens: [], deniedScreens: [], inaccessibleScreens: [] }];
   const calls: unknown[] = [];
   const service = {
     list: async (tenant: string) => {

@@ -16,6 +16,7 @@ type FleetAccessPerson = {
   name: string;
   roles: readonly string[];
   grantedScreens: readonly string[];
+  revocableScreens: readonly string[];
   deniedScreens: readonly string[];
   inaccessibleScreens: readonly string[];
 };
@@ -81,10 +82,15 @@ export class PlatformFleetAccessService {
         const permissions = new Set<string>(authorization.permissions);
         const denials = new Set<string>(authorization.deniedPermissions);
         const grantedScreens: string[] = [];
+        const grants = new Set(person.permission_grants
+          .filter((grant) => grant.effect === "allow")
+          .map((grant) => grant.permission.key));
+        const revocableScreens: string[] = [];
         const deniedScreens: string[] = [];
         const inaccessibleScreens: string[] = [];
 
         for (const screen of fleetScreens) {
+          if (grants.has(screen.permission)) revocableScreens.push(screen.permission);
           if (denials.has(screen.permission)) deniedScreens.push(screen.permission);
           else if (!screen.actionPermissions.some((permission) => permissions.has(permission))) {
             inaccessibleScreens.push(screen.permission);
@@ -96,6 +102,7 @@ export class PlatformFleetAccessService {
           name: person.name,
           roles: [...authorization.roles].sort(),
           grantedScreens,
+          revocableScreens,
           deniedScreens,
           inaccessibleScreens,
         };
