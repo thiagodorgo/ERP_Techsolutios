@@ -1,44 +1,75 @@
 #!/usr/bin/env node
-// Operador da volta antes da abertura (F1). Fail-closed: nunca executa efeito
-// de produção a partir daqui; apenas valida o alvo (organização + lote + volta +
-// motivo) e imprime o passo. A execução real é a rota
-// POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/execute-before-open,
-// atendida pelo servidor com a alçada e a transação atômica.
-
 import { createHash } from "node:crypto";
+import { parseArgs } from "node:util";
 
-const argv = process.argv.slice(2);
-function flag(name) {
-  const index = argv.indexOf(name);
-  return index >= 0 ? argv[index + 1] : undefined;
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function endpoint(api, batch, rollback) {
+  const base = new URL(api);
+  const local = ["127.0.0.1", "localhost", "[::1]"].includes(base.hostname);
+  if (base.username || base.password || base.search || base.hash ||
+      (base.protocol !== "https:" && (base.protocol !== "http:" || !local))) {
+    throw new Error("invalid_api_origin");
+  }
+  return new URL(`/api/v1/legacy-import/batches/${batch}/rollback/${rollback}/execute-before-open`, base);
 }
 
-const tenant = flag("--tenant");
-const batch = flag("--batch");
-const rollback = flag("--rollback");
-const reason = flag("--reason");
+async function main() {
+  const { values } = parseArgs({
+    options: {
+      tenant: { type: "string" },
+      batch: { type: "string" },
+      rollback: { type: "string" },
+      reason: { type: "string" },
+      api: { type: "string" },
+      execute: { type: "boolean" },
+      "dry-run": { type: "boolean" },
+    },
+  });
+  const { tenant, batch, rollback, reason, api, execute } = values;
+  const note = reason?.trim();
+  if (![tenant, batch, rollback].every((id) => typeof id === "string" && uuid.test(id)) ||
+      !note || note.length > 500 || /[\u0000-\u001f\u007f]/.test(note) ||
+      (execute && values["dry-run"])) {
+    throw new Error("invalid_target");
+  }
 
-const UUID = /^[a-f0-9-]{36}$/i;
-const REF = /^[a-zA-Z0-9_-]{1,120}$/;
+  const [organization, batchId, rollbackId] = [tenant, batch, rollback].map((id) => id.toLowerCase());
+  const targetRef = createHash("sha256").update([organization, batchId, rollbackId].join(":")).digest("hex").slice(0, 12);
+  if (execute) {
+    const session = process.env.LEGACY_ROLLBACK_SESSION;
+    if (!api || !session || !/^[A-Za-z0-9._~-]+$/.test(session)) {
+      throw new Error("authenticated_api_required");
+    }
+    const response = await fetch(endpoint(api, batchId, rollbackId), {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
+      headers: {
+        authorization: `Bearer ${session}`,
+        "content-type": "application/json",
+        "x-screen-organization": organization,
+      },
+      body: JSON.stringify({ reasonCode: "legacy_rollback_executed", reasonNote: note }),
+    });
+    if (response.status !== 200) {
+      console.error(`A API recusou a volta (HTTP ${response.status}).`);
+      return 1;
+    }
+    const receipt = await response.json().catch(() => null);
+    if (receipt?.data?.status !== "executed") {
+      console.error("A API não confirmou a execução. Consulte o estado da volta.");
+      return 1;
+    }
+  }
 
-function fail(message) {
-  console.error(`rollback: ${message}`);
-  process.exit(2);
+  console.log(JSON.stringify({ dry_run: !execute, batch: batchId, rollback: rollbackId, target_ref: targetRef }));
+  return 0;
 }
 
-if (!tenant || !UUID.test(tenant)) fail("--tenant é obrigatório (UUID da organização, alvo estrito)");
-if (!batch || !UUID.test(batch)) fail("--batch é obrigatório (UUID do lote)");
-if (!rollback || !REF.test(rollback)) fail("--rollback é obrigatório (referência da volta)");
-if (!reason || reason.trim().length === 0 || reason.trim().length > 500) fail("--reason é obrigatório (motivo auditável, até 500 caracteres)");
-
-const digest = createHash("sha256").update([tenant, batch, rollback].join(":")).digest("hex").slice(0, 12);
-
-console.log(JSON.stringify({
-  dry_run: true,
-  organization: tenant,
-  batch,
-  rollback,
-  reason: reason.trim(),
-  target_ref: digest,
-  action: "não executado aqui: use a rota POST execute-before-open no servidor",
-}, null, 2));
+try {
+  process.exitCode = await main();
+} catch {
+  console.error("Informe organização, lote, volta e motivo válidos. Para executar, informe a API e uma sessão autorizada.");
+  process.exitCode = 2;
+}

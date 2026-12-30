@@ -17,6 +17,14 @@
    responsável técnico (decisões do dono §21 e §23). A integração desses atos
    ainda é necessária para chegar a `FINALIZED`.
 
+### Comando do operador
+
+`node scripts/legacy-import/rollback.mjs --tenant <organização> --batch <lote> --rollback <volta> --reason <motivo> --dry-run`
+valida o alvo e devolve a prévia. Para executar, troque `--dry-run` por
+`--execute --api <origem-do-ERP>` e forneça a sessão em `LEGACY_ROLLBACK_SESSION`.
+A API confere se a organização solicitada corresponde à sessão e aplica as
+mesmas checagens de papel, permissão, autorização e lote corrente.
+
 ## Depois da abertura
 
 Congelamento, captura, reentrada e reconciliação — F2, dependente de F1 verde.
