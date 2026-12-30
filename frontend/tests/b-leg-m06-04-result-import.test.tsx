@@ -286,3 +286,18 @@ test("T-04B-BATCH-04: mudança de organização descarta resposta; cada permiss�
     assert.equal(view.button("Registrar resultados em lote"), undefined);
   }
 });
+
+test("T-04B-TIMEOUT-01: limite do pedido libera a tela e preserva a seleção sem repetir a gravação", async (t) => {
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", (_path: RequestInfo | URL, init?: RequestInit) => {
+    calls++;
+    return new Promise<Response>((_resolve, reject) => { init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true }); });
+  });
+  const view = await mountBatch(t); await view.click("Registrar resultados em lote"); await view.stage("120,50"); await view.confirm(); await view.click("Confirmar resultados da seleção");
+  await act(async () => deadline.abort());
+  assert.equal(calls, 1); assert.equal(view.changed(), 0);
+  assert.match(text(view.container), /Confira os resultados antes de reenviar/);
+  assert.ok(view.button("Confirmar resultados da seleção"));
+});

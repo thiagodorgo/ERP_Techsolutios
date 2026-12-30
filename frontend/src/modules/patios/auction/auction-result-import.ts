@@ -84,6 +84,10 @@ function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+function boundedSignal(signal: AbortSignal): AbortSignal {
+  return AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
+}
+
 export function adaptResultImportReceipt(value: unknown): ResultImportReceipt {
   const data = record(record(value).data);
   const counts = [data.row_count, data.applied_count, data.replayed_count, data.rejected_count];
@@ -104,7 +108,7 @@ export function adaptResultImportReceipt(value: unknown): ResultImportReceipt {
 export async function importResultFile(context: AuctionApiContext, eventId: string, file: ResultFilePreview, signal: AbortSignal): Promise<ResultImportReceipt> {
   try {
     return adaptResultImportReceipt(await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/result-import`, {
-      ...context, method: "POST", signal, body: { file_name: file.name, content: file.content },
+      ...context, method: "POST", signal: boundedSignal(signal), body: { file_name: file.name, content: file.content },
     }));
   } catch (error) {
     if (error instanceof ApiError) throw new AuctionActionError(error.status, error.reason ?? null);
@@ -118,7 +122,7 @@ export type ResultImportHistoryPage = {
 };
 
 export async function listResultImportHistory(context: AuctionApiContext, eventId: string, page: number, signal: AbortSignal): Promise<ResultImportHistoryPage> {
-  const response = await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/result-imports?limit=20&offset=${page * 20}`, { ...context, signal });
+  const response = await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/result-imports?limit=20&offset=${page * 20}`, { ...context, signal: boundedSignal(signal) });
   const data = record(record(response).data);
   const statuses: Readonly<Record<string, string>> = { COMPLETE: "Concluída", PARTIAL: "Com linhas recusadas", PROCESSING: "Em processamento", INTERRUPTED: "Interrompida; conferir os resultados" };
   if (!Array.isArray(data.items) || typeof data.has_more !== "boolean") throw new Error("history_invalid");
@@ -142,7 +146,7 @@ export type BatchResultReceipt = {
 export async function recordResultBatch(context: AuctionApiContext, eventId: string, lines: readonly BatchResultLine[], clientActionId: string, signal: AbortSignal): Promise<BatchResultReceipt> {
   try {
     const response = await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/results`, {
-      ...context, method: "POST", signal, body: { client_action_id: clientActionId, results: lines.map((line) => ({
+      ...context, method: "POST", signal: boundedSignal(signal), body: { client_action_id: clientActionId, results: lines.map((line) => ({
         lot_id: line.lotId, outcome: line.outcome, round_number: line.roundNumber,
         winner_ref: line.winnerRef, sold_amount: line.soldAmount, sale_note_reference: line.saleNoteReference,
       })) },
