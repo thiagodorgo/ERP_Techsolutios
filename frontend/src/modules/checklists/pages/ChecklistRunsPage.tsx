@@ -104,12 +104,13 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
   const { can } = usePermissions();
   // RBAC (§2.4) — só quem pode INICIAR uma execução vê o botão (o backend valida checklist_runs:create).
   const canCreateRun = can("checklist_runs:create");
+  const canReadRuns = can("checklist_runs:read");
   // Gestor de unidade para cima também inicia a coleta/entrega pela web (só esses checklists).
   const canRunCollection = can(COLLECTION_EXCEPTION_PERMISSION);
   const canStartRun = canCreateRun || canRunCollection;
   const canSeeWorkOrder = can("work_orders:read");
   const context = useMemo(() => buildChecklistContext(session?.accessToken, activeContext), [activeContext, session?.accessToken]);
-  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
+  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}|${session?.user.id ?? ""}`;
 
   const [filter, setFilter] = useState<Filter>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -141,7 +142,7 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
 
   const loadDetail = useCallback(
     async (runId: string) => {
-      if (!context) return;
+      if (!context || !canReadRuns) return;
       // O detalhe só caduca se a organização mudar: a releitura da lista não descarta o que foi pedido.
       const mine = scopeRef.current;
       setDetails((current) => ({ ...current, [runId]: { data: current[runId]?.data } }));
@@ -154,12 +155,12 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
         else setDetails((current) => ({ ...current, [runId]: { data: current[runId]?.data, failed: true } }));
       }
     },
-    [context, refuse],
+    [canReadRuns, context, refuse],
   );
 
   const load = useCallback(
     async (background = false) => {
-      if (!context) return;
+      if (!context || !canReadRuns) return;
       const mine = ++request.current;
       if (!background) {
         setRefused(false);
@@ -184,7 +185,7 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
         else setFailed(true);
       }
     },
-    [context, query, queryKey, scope, refuse, loadDetail],
+    [canReadRuns, context, query, queryKey, scope, refuse, loadDetail],
   );
 
   // Organização ou filial nova: nada do anterior fica.
@@ -202,7 +203,7 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
     };
   }, [load]);
 
-  useAutoRefresh(load, { enabled: Boolean(context) && !refused, intervalMs: RUNS_REFRESH_MS });
+  useAutoRefresh(load, { enabled: canReadRuns && Boolean(context) && !refused, intervalMs: RUNS_REFRESH_MS });
   // Aba escondida não atualiza; ao voltar, atualiza se já passou dos 15 minutos.
   useEffect(() => {
     if (typeof document === "undefined" || !document.addEventListener) return;
@@ -221,7 +222,7 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
 
   const paletteSource = useCallback(
     async (text: string) => {
-      if (!context) return [];
+      if (!context || !canReadRuns) return [];
       const found = await getChecklistOverview(context, { range: "today", search: text, limit: 8 });
       return found.items.map((item) => ({
         id: item.runId,
@@ -233,9 +234,9 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
         },
       }));
     },
-    [context, loadDetail],
+    [canReadRuns, context, loadDetail],
   );
-  usePaletteSource(refused || !context ? null : paletteSource);
+  usePaletteSource(canReadRuns && !refused && context ? paletteSource : null);
 
   // CA-I: na janela estreita, técnico e pátio saem da linha e aparecem no detalhe.
   const tight = useNarrowScreen("(max-width: 1100px)");
@@ -327,11 +328,14 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
     </>
   );
 
-  if (refused) {
+  if (!canReadRuns || refused) {
     return (
       <div className="page-stack">
         {header}
-        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso aos checklists operacionais. Peça ao administrador da organização." />
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso à lista de vistorias. Peça ao administrador da organização." />
+        {!refused && canStartRun ? (
+          <StartChecklistModal context={context} open={starting} onClose={() => setStarting(false)} collectionOnly={!canCreateRun} />
+        ) : null}
       </div>
     );
   }
