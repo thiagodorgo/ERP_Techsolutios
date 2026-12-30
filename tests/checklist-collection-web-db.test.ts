@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 
 import { requestJson, suffix, withPostgresChecklistApi } from "./helpers/checklist-db-api.js";
 import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
@@ -221,3 +223,204 @@ test("T-01/T-02/T-03/T-05/T-06/T-08: a coleta genérica exige a justificativa na
     assert.equal(receipt.body.data.id, createdId);
   });
 });
+
+test("T-04 · CA-04: a fila de coleta sobrevive à reatribuição e ao reinício da API", { skip: !connection }, async () => {
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.LOG_LEVEL = "silent";
+  const { montarSessaoReal, novaOrganizacao, desmontarSessaoReal } = await import("./helpers/users-seg-desativado-sessao.js");
+  const { garantirPatioDaOs, novaPessoa } = await import("./helpers/work-order-yard.js");
+  const { TODOS_OS_MODULOS } = await import("./helpers/san3-18-modulos.js");
+  const { JPEG_BYTES, PNG_BYTES } = await import("./helpers/upload-fixtures.js");
+  const { createPrismaClient } = await import("../src/database/pg-connection.js");
+  let runtimeUrl = connection!;
+  const h = await montarSessaoReal(connection!, {
+    criarCliente: (url) => {
+      runtimeUrl = url;
+      return createPrismaClient(url);
+    },
+  });
+  let api: Awaited<ReturnType<typeof startCollectionApi>> | undefined;
+  try {
+    const { tenantId } = await novaOrganizacao(h, "coleta-fila");
+    const tenant = { tenant_id: tenantId };
+    await h.admin.tenant.update({ where: { id: tenantId }, data: { modules: [...TODOS_OS_MODULOS] } });
+    const { yardId } = await garantirPatioDaOs(h.admin, tenantId);
+    const gestor = await novaPessoa(h, tenantId, "manager", "empresa");
+    const legado = await novaPessoa(h, tenantId, "field_technician", "empresa");
+    const misto = await novaPessoa(h, tenantId, "technician", "empresa");
+    const papelGestao = await h.admin.role.findFirstOrThrow({ where: { ...tenant, key: "manager" } });
+    await h.admin.userRoleAssignment.create({ data: { ...tenant, user_id: misto.userId, role_id: papelGestao.id } });
+    const atual = await misto.entrarNovamente();
+    api = await startCollectionApi(runtimeUrl);
+    let baseUrl = api.baseUrl;
+
+    const call = async (headers: Record<string, string>, method: string, route: string, status: number, body?: unknown) => {
+      const response = await requestJson(baseUrl, `/api/v1${route}`, { method, headers, body });
+      assert.equal(response.status, status, `${method} ${route}: ${JSON.stringify(response.body)}`);
+      return response.body.data;
+    };
+    const model = await call(gestor.headers, "POST", "/tenant/checklists", 201, {
+      name: `Coleta na fila ${suffix()}`, type: "towing_collection", schema: {},
+      components: [
+        { type: "observation", label: "Estado do veículo", required: true },
+        { type: "signature", label: "Assinatura do condutor", required: true },
+        { type: "photo_upload", label: "Foto da coleta", required: false },
+      ],
+    });
+    const published = await call(gestor.headers, "POST", `/tenant/checklists/${model.id}/publish`, 200, {
+      expectedUpdatedAt: model.updatedAt, applicability: regraSemEfeito(),
+    });
+    const [observation, signatureField, photoField] = published.components as Array<{ id: string }>;
+    assert.ok(observation && signatureField && photoField);
+    const signed = `data:image/png;base64,${PNG_BYTES.toString("base64")}`;
+    const dispatches = "/operations/dispatches";
+    const runs = "/mobile/checklist-runs";
+    const queue = "/mobile/sync/checklist-actions";
+    const createAndDispatch = async (title: string) => {
+      const os = await call(gestor.headers, "POST", "/work-orders", 201, {
+        title, yardId, service_details: { is_vehicle: false }, checklistId: model.id,
+      });
+      const dispatch = await call(gestor.headers, "POST", dispatches, 201, {
+        workOrderId: os.id, operatorUserId: legado.userId, idempotencyKey: randomUUID(),
+      });
+      const downloaded = await call(legado.headers, "GET", `${runs}?workOrderId=${os.id}&roleAware=1`, 200);
+      assert.equal(downloaded.length, 1);
+      const [run] = downloaded;
+      assert.equal(run.collectionJustification, null);
+      assert.equal(run.isCollectionException, true);
+      const stored = await h.admin.checklistRun.findUniqueOrThrow({ where: { id: run.id } });
+      assert.equal(stored.execution_template_type, "towing_collection");
+      assert.equal(stored.collection_justification, null);
+      assert.equal(await h.admin.checklistRunAnswer.count({ where: { ...tenant, run_id: run.id } }), 0);
+      return { os, dispatch, run };
+    };
+
+    const coleta = await createAndDispatch("Coleta a reatribuir");
+    const segunda = await createAndDispatch("Coleta que continua na fila");
+    const action = (type: string, payload: Record<string, unknown>) => ({
+      client_action_id: randomUUID(), type, local_created_at: new Date().toISOString(), payload,
+    });
+    const answer = (runId: string, value: string) =>
+      action("checklist.item_answer", { run_id: runId, component_id: observation.id, value });
+    const sync = (headers: Record<string, string>, actions: readonly ReturnType<typeof action>[]) =>
+      call(headers, "POST", queue, 200, { client_batch_id: randomUUID(), actions });
+    const oldQueuedAnswer = answer(coleta.run.id, "Resposta ainda na fila do ex-técnico");
+    const eligible = answer(segunda.run.id, "Resposta da OS que continua atribuída");
+    const storedByOldDriver = action("checklist.item_answer", {
+      run_id: coleta.run.id, component_id: signatureField.id, value: signed,
+    });
+    assert.equal((await sync(legado.headers, [storedByOldDriver])).accepted[0]?.client_action_id, storedByOldDriver.client_action_id);
+
+    const runPath = `${runs}/${coleta.run.id}`;
+    const photo = new FormData();
+    photo.set("componentId", photoField.id);
+    photo.set("file", new Blob([new Uint8Array(JPEG_BYTES)], { type: "image/jpeg" }), "coleta.jpg");
+    const upload = await fetch(`${baseUrl}/api/v1${runPath}/attachments`, {
+      method: "POST", headers: legado.headers, body: photo,
+    });
+    assert.equal(upload.status, 201);
+    const uploaded = (await upload.json()).data;
+
+    const reassign = await call(gestor.headers, "PATCH", `${dispatches}/${coleta.dispatch.id}/reassign`, 200, {
+      operatorUserId: atual.userId,
+    });
+    assert.equal(reassign.operatorUserId, atual.userId);
+    const downloaded = await call(atual.headers, "GET", `${runs}?workOrderId=${coleta.os.id}&roleAware=1`, 200);
+    assert.deepEqual(downloaded.map(({ id }: { id: string }) => id), [coleta.run.id]);
+
+    await api.close();
+    api = await startCollectionApi(runtimeUrl);
+    baseUrl = api.baseUrl;
+
+    const replay = await sync(legado.headers, [storedByOldDriver, oldQueuedAnswer, eligible]);
+    assert.deepEqual(replay.already_applied.map(({ client_action_id }: { client_action_id: string }) => client_action_id), [storedByOldDriver.client_action_id]);
+    assert.deepEqual(replay.accepted.map(({ client_action_id }: { client_action_id: string }) => client_action_id), [eligible.client_action_id]);
+    assert.deepEqual(replay.conflicts.map((item: { client_action_id: string; conflict: { conflict_type: string }; error: { reason: string } }) =>
+      [item.client_action_id, item.conflict.conflict_type, item.error.reason]),
+    [[oldQueuedAnswer.client_action_id, "assignment_changed_pending_review", "not_assigned_to_actor"]]);
+    assert.equal(replay.summary.rejected, 0);
+
+    const validAnswer = answer(coleta.run.id, "Veículo recolhido sem avaria nova");
+    const validComplete = action("checklist_run.complete", { run_id: coleta.run.id, has_divergence: false });
+    const accepted = await sync(atual.headers, [validAnswer, validComplete]);
+    const ids = [validAnswer.client_action_id, validComplete.client_action_id];
+    assert.deepEqual(accepted.accepted.map(({ client_action_id }: { client_action_id: string }) => client_action_id), ids);
+
+    await api.close();
+    api = await startCollectionApi(runtimeUrl);
+    baseUrl = api.baseUrl;
+    const repeated = await sync(atual.headers, [validAnswer, validComplete]);
+    assert.deepEqual(repeated.already_applied.map(({ client_action_id }: { client_action_id: string }) => client_action_id), ids);
+    assert.equal(repeated.summary.accepted, 0);
+
+    const detail = await call(atual.headers, "GET", `${runPath}/comparison`, 200);
+    assert.equal(detail.run.status, "completed");
+    assert.equal(detail.run.collectionJustification, null);
+    assert.deepEqual(detail.answers.map(({ value }: { value: string }) => value).sort(), [signed, validAnswer.payload.value].sort());
+    assert.deepEqual(detail.attachments.map(({ id }: { id: string }) => id), [uploaded.id]);
+    const file = await fetch(baseUrl + uploaded.fileUrl, { headers: atual.headers });
+    assert.equal(file.status, 200);
+    assert.deepEqual(Buffer.from(await file.arrayBuffer()), Buffer.from(JPEG_BYTES));
+
+    const related = { ...tenant, related_entity_type: "work_order", related_entity_id: coleta.os.id };
+    const persisted = await h.admin.checklistRun.findMany({ where: related, select: { id: true } });
+    assert.deepEqual(persisted, [{ id: coleta.run.id }]);
+    await api.close();
+    api = undefined;
+    assert.equal(await h.admin.cloudUsageEvent.count({ where: { ...tenant, metric_key: "checklist_run.created", source_id: coleta.run.id } }), 1);
+    assert.equal(await h.admin.cloudUsageEvent.count({ where: { ...tenant, metric_key: "checklist_run.completed", source_id: coleta.run.id } }), 1);
+  } finally {
+    try { await api?.close(); } finally { await desmontarSessaoReal(h); }
+  }
+});
+
+// Cada instância termina antes da seguinte. O único estado compartilhado é o persistido
+// no PostgreSQL e no armazenamento local das fotos. A configuração chega pelo ambiente.
+async function startCollectionApi(databaseUrl: string) {
+  const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", `
+    import { createApp } from "./src/app.ts";
+    import { createCoreSaasService } from "./src/modules/core-saas/index.ts";
+    import { prisma } from "./src/database/prisma.ts";
+    import { configureAttachmentScannerForTests } from "./src/modules/attachments/attachment.storage.ts";
+    import { FakeEvidenceScanner } from "./src/modules/evidence/evidence-storage.ts";
+    import { drainCloudUsageBestEffortForTests } from "./src/modules/cloud-usage/cloud-usage.service.ts";
+
+    configureAttachmentScannerForTests(new FakeEvidenceScanner({ status: "clean" }));
+    const server = createApp(await createCoreSaasService()).listen(0, "127.0.0.1", () => {
+      process.send(server.address().port);
+    });
+    process.once("disconnect", () => server.close(async (error) => {
+      if (error) throw error;
+      await drainCloudUsageBestEffortForTests();
+      await prisma.$disconnect();
+    }));
+  `], {
+    env: { ...process.env, DATABASE_URL: databaseUrl, CORE_SAAS_PERSISTENCE: "prisma" },
+    stdio: ["ignore", "ignore", "inherit", "ipc"],
+  });
+  const ended = once(child, "exit");
+  try {
+    const port = await Promise.race([
+      once(child, "message", { signal: AbortSignal.timeout(45_000) }).then(([port]) => port),
+      ended.then(([code]) => { throw new Error(`API de coleta encerrou antes de iniciar (código ${code})`); }),
+    ]);
+    assert.equal(typeof port, "number");
+    return {
+      baseUrl: `http://127.0.0.1:${port}`,
+      async close() {
+        if (child.connected) child.disconnect();
+        const deadline = setTimeout(() => child.kill(), 15_000);
+        try {
+          const [code] = await ended;
+          assert.equal(code, 0, "a instância HTTP encerrou e descarregou os eventos pendentes");
+        } finally {
+          clearTimeout(deadline);
+        }
+      },
+    };
+  } catch (error) {
+    child.kill();
+    await ended.catch(() => {});
+    throw error;
+  }
+}

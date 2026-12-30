@@ -117,17 +117,17 @@ test("T-07 · CA-07: só retira a nova chave dos papéis locais e a segunda exec
     `);
 
     const grants = async () => (await db.query(`
-      SELECT r.tenant_id IS NULL AS global, p.key FROM role_permissions rp
+      SELECT r.tenant_id IS NULL AS is_global, p.key FROM role_permissions rp
       JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
-      ORDER BY global DESC, p.key
+      ORDER BY is_global DESC, p.key
     `)).rows;
     const snapshot = async (table: "roles" | "permissions" | "user_permission_grants") =>
       (await db.query(`SELECT * FROM pg_temp.${table} ORDER BY id`)).rows;
     const before = await grants();
     assert.deepEqual(before, [
-      { global: true, key: "checklist_runs:execute_collection_exception" },
-      { global: false, key: "checklist_runs:execute_collection_exception" },
-      { global: false, key: "checklist_runs:read" },
+      { is_global: true, key: "checklist_runs:execute_collection_exception" },
+      { is_global: false, key: "checklist_runs:execute_collection_exception" },
+      { is_global: false, key: "checklist_runs:read" },
     ]);
     const individual = await snapshot("user_permission_grants");
     assert.equal(individual.length, 1);
