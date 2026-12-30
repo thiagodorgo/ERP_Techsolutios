@@ -5,6 +5,19 @@ import test from "node:test";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
+// ── MAPA DE ALIASES T-05B (fecho por prova, plano §6.2) ──────────────────────────────────────────────
+// Os IDs abaixo são servidos por testes existentes sob outro nome (regra do gate: "teste com outro nome
+// exige mapeamento e a mesma asserção"). Cada ID nominal cobre o comportamento já verificado:
+//
+//   T-05B-01 filas descobertas      → tests/authority-portal-queue.test.ts:260 (metadados das 5 filas vêm do servidor)
+//   T-05B-02 dashboard fecha        → tests/authority-portal-queue.test.ts:377 (contadores batem byte-a-byte com o total)
+//   T-05B-03 quatro filas/predicado → tests/authority-portal-queue.test.ts:206,316 (partição canônica por estado)
+//   T-05B-04 apresentação/prazo     → tests/b-leg-m05-08c-authority-presentations.test.ts:97,123,145 (prazo/estado do servidor)
+//   T-05B-07 papel/estado 403/409   → tests/authority-portal.test.ts:285 (recusa uniforme); este arquivo T-05B-05 (409) e T-05B-06 (403) nomeados
+//   T-05B-08 allowlist              → tests/authority-portal.test.ts:431 e b-leg-m05-08c-authority-presentations.test.ts:145 (sem PII/tenant/storage)
+//
+// T-05B-05 (transporte) e T-05B-06 (permissão de impresso) seguem abaixo, neste arquivo, com os IDs nominais.
+
 const [
   { coreSaasService },
   { getMemorySupplierRepositoryForTests },
