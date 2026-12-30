@@ -67,6 +67,7 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
         && permission !== "screen:reports.noticeEdict"
         && permission !== "screen:finance.payouts"
         && permission !== "screen:tenant.integrations"
+        && permission !== "screen:tenant.legacyRollback" // exige legacy_import:read, que a Consulta não tem
         && permission !== "screen:patios.cash" && !Object.hasOwn(FINANCE_SUBSCREEN_READ, permission),
     ).every((permission) => ROLE_PERMISSIONS.legacy_consultation.includes(permission)),
   );
