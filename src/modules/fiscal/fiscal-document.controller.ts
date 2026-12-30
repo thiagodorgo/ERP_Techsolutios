@@ -161,6 +161,16 @@ export class FiscalDocumentController {
     };
   }
 
+  async readCteTransport(request: Request) {
+    const [service, actor] = await this.context(request);
+    return { status: 200, data: await service.readCteTransport(actor, String(request.params.processId)) };
+  }
+
+  async confirmCteTransport(request: Request) {
+    const [service, actor] = await this.context(request);
+    return { status: 200, data: await service.confirmCteTransport(actor, String(request.params.processId), request.body) };
+  }
+
   async listCteForProcess(request: Request) {
     const [service, actor] = await this.context(request);
     return { status: 200, data: await service.listCteForProcess(actor, String(request.params.processId)) };
