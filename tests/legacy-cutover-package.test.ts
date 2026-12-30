@@ -92,18 +92,6 @@ test("T-10D-02 · pacote não contém autorização de produção antecipada", (
   assert.deepEqual(verifyCutoverPackage(sealed), { status: "blocked" });
 });
 
-test("prova reprovada bloqueia o pacote", () => {
-  const input = validInput();
-  assert.ok(sealCutoverPackage({
-    ...input,
-    rollback_post_open: { ...input.rollback_post_open, status: "failed" },
-  }).blocker_codes.includes("rollback_post_open_invalid"));
-  assert.ok(sealCutoverPackage({
-    ...input,
-    comparison: { ...input.comparison, consistent: false, differences: ["counts"] },
-  }).blocker_codes.includes("comparison_invalid"));
-});
-
 test("T-10D-01 · a verificação do arquivo exige o escopo e o digest aprovados", async () => {
   const { verifyCutoverPackageForScope } = await import("../src/modules/legacy-import/cutover-package.js");
   const approved = sealCutoverPackage(validInput());
@@ -166,3 +154,15 @@ for (const [name, blocker] of Object.entries(proofBlockers)) {
     assert.deepEqual(sealed.blocker_codes, [blocker]);
   });
 }
+
+test("prova reprovada bloqueia o pacote", () => {
+  const input = validInput();
+  assert.ok(sealCutoverPackage({
+    ...input,
+    rollback_post_open: { ...input.rollback_post_open, status: "failed" },
+  }).blocker_codes.includes("rollback_post_open_invalid"));
+  assert.ok(sealCutoverPackage({
+    ...input,
+    comparison: { ...input.comparison, consistent: false, differences: ["counts"] },
+  }).blocker_codes.includes("comparison_invalid"));
+});
