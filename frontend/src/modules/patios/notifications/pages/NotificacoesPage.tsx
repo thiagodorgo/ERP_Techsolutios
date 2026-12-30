@@ -1,17 +1,19 @@
+import { usePaletteSource } from "../../../../components/command-palette/sources";
+import { fetchToNotify, fetchTrail } from "../notifications.service";
 import { Bell, Gavel, User } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
-import { StatusPill } from "../../../../components/patterns";
+import { DetailProp as Field, StatusPill } from "../../../../components/patterns";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { downloadCsv } from "../../../../lib/csv";
 import { usePermissions } from "../../../../providers/PermissionProvider";
-import { DossieLink, NotificacoesView, NotificationAnomalyNotice, type NotificacoesViewModel } from "../components/NotificacoesView";
+import { DossieLink, queueRowKey, NotificacoesView, NotificationAnomalyNotice, type NotificacoesViewModel } from "../components/NotificacoesView";
 import { NotificationActions } from "../components/NotificationActions";
 import { NotificationDispatchPanel } from "../components/NotificationDispatchPanel";
 import { RegisterPerformedNotificationButton } from "../components/RegisterPerformedNotificationModal";
-import { dueLabel, formatInstantDate, isQueueTarget, queueAvailabilityMessage, queueSituationLabel, readTarget, STATUS_TONES, vehicleLabel } from "../notifications.adapter";
+import { dueLabel, formatInstantDate, isQueueTarget, queueAvailabilityMessage, queueSituationLabel, readTarget, toNotifyQuery, trailQuery, STATUS_TONES, vehicleLabel } from "../notifications.adapter";
 import type { NotificationsTarget, ToNotifyItem, TrailItem } from "../notifications.types";
 import { SealFormModal } from "../../letter-cadastros/components/SealFormModal";
 import { useNotificationQueues } from "../useNotificationQueues";
@@ -28,14 +30,7 @@ const DEFAULT_PAGE_SIZE = 25;
 const PLATE_SEARCH_DEBOUNCE_MS = 350;
 const PREFERENCE_KEY = "patios:notificacoes:view";
 
-function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) {
-  return (
-    <div className="pat-ab-detail-field">
-      <span className="pat-ab-detail-label">{label}</span>
-      <span className="pat-ab-detail-val">{children}</span>
-    </div>
-  );
-}
+
 
 function neutralize(value: string): string {
   return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
@@ -105,6 +100,18 @@ export function NotificacoesPage() {
     setOpenKey(null);
     setSearchParams(params, { replace: true });
   };
+
+  const paletteOpen = useRef<(term: string, key: string) => void>(() => undefined);
+  paletteOpen.current = (term, key) => { write({ placa: term, pagina: 1 }); setOpenKey(key); };
+  const paletteSource = useCallback(async (term: string) => {
+    if (isQueueTarget(target)) {
+      const found = await fetchToNotify(context, toNotifyQuery(target, term, 1, pageSize));
+      return found.items.slice(0, 8).map((item) => ({ id: queueRowKey(item), label: `${item.plate ?? "Sem placa"} · ${item.kindLabel}`, open: () => paletteOpen.current(term, queueRowKey(item)) }));
+    }
+    const found = await fetchTrail(context, trailQuery(target, term, 1, pageSize));
+    return found.items.slice(0, 8).map((item) => ({ id: item.id, label: `${item.vehicle.plate ?? "Sem placa"} · ${item.kindLabel}`, open: () => paletteOpen.current(term, item.id) }));
+  }, [context, target, pageSize]);
+  usePaletteSource(status === "ready" ? paletteSource : null);
 
   const afterAction = () => {
     setOpenKey(null);

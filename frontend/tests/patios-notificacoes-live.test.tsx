@@ -412,7 +412,11 @@ test("t2-10 · filtros e aba sobrevivem à remontagem (bloco da trilha + placa)"
   try {
     await click(kpiButton(first.container, "Emitidas"));
     await settle();
-    await typeInto(searchInput(first.container), "TST9Z99");
+    assert.equal(searchInput(first.container), undefined, "busca só na barra lateral");
+    const { findPaletteItems } = await import("../src/components/command-palette/sources");
+    const found = await findPaletteItems("TST9Z99");
+    assert.ok(found.length > 0, "a busca lateral encontra a placa no servidor");
+    await act(async () => { found[0]!.open(); });
     await settle();
     const saved = JSON.parse(dom.win.localStorage.getItem("patios:notificacoes:view") ?? "null") as { bloco?: string; placa?: string };
     assert.deepEqual(saved, { bloco: "emitidas", placa: "TST9Z99" }, "a preferência foi gravada");
@@ -427,7 +431,7 @@ test("t2-10 · filtros e aba sobrevivem à remontagem (bloco da trilha + placa)"
     await settle();
     assert.equal(tabByText(second.container, "Notificações registradas").getAttribute("aria-selected"), "true", "a aba da trilha volta ativa");
     assert.match(serialize(second.container), /Filtro: Emitidas/);
-    assert.equal(propsOf(searchInput(second.container)).value, "TST9Z99", "a placa volta no campo");
+    assert.match(serialize(second.container), /Filtro: Placa TST9Z99/, "a placa volta como filtro visível");
     const trailCall = [...calls].reverse().find((call) => call.url.includes("/impound-notifications?"));
     assert.ok(trailCall, "a consulta da trilha foi refeita");
     assert.match(trailCall!.url, /status=ISSUED/);

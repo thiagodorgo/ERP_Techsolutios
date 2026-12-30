@@ -1,11 +1,10 @@
-import { AlarmClock, AlertTriangle, BellRing, CalendarClock, CheckCircle2, Download, History, Inbox, Search, type LucideIcon } from "lucide-react";
+import { AlarmClock, AlertTriangle, BellRing, CalendarClock, CheckCircle2, Download, History, Inbox, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseTable } from "../../../../components/dense-list";
-import { KpiStatCard, PageHeader, StaleDataBanner, StatusPill, TablePager } from "../../../../components/patterns";
-import { EmptyState, ErrorState } from "../../../../components/ui";
+import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill, TablePager } from "../../../../components/patterns";
 import { SingleDesignNotice } from "../../../appearance/SingleDesignNotice";
 import {
   daysSince,
@@ -125,10 +124,6 @@ function Header({ model }: { readonly model: NotificacoesViewModel }) {
       actions={
         forbidden ? undefined : (
           <>
-            <div className="pat-header-search">
-              <Search size={15} aria-hidden="true" />
-              <input type="search" value={model.plate} onChange={(event) => model.onPlate(event.target.value)} placeholder="Buscar pela placa" aria-label="Buscar pela placa" />
-            </div>
             {model.onSeals ? (
               <button type="button" className="pat-btn" onClick={model.onSeals}>Selos de autoridade</button>
             ) : null}
@@ -172,8 +167,9 @@ function kpiSpecs(model: NotificacoesViewModel): readonly KpiSpec[] {
 function Kpis({ shared }: { readonly shared: Shared }) {
   const { model, press } = shared;
   return (
-    <div className="pat-kpi-row pat-kpi-row--6" aria-busy={model.status === "loading" ? true : undefined}>
-      {kpiSpecs(model).map((spec) => (
+    <>
+    <div className="pat-kpi-row pat-kpi-row--4" aria-busy={model.status === "loading" ? true : undefined}>
+      {kpiSpecs(model).slice(0, 4).map((spec) => (
         <KpiStatCard
           key={spec.target}
           icon={spec.icon}
@@ -189,6 +185,10 @@ function Kpis({ shared }: { readonly shared: Shared }) {
         />
       ))}
     </div>
+    <div className="pat-ab-detail-actions" aria-label="Retorno das cartas">
+      {kpiSpecs(model).slice(4).map((spec) => <button key={spec.target} type="button" className="pat-btn" aria-pressed={model.target === spec.target} aria-label={`${spec.label}: ${spec.value} — filtrar a lista`} onClick={() => press(spec.target)}>{spec.label}: {spec.value}</button>)}
+    </div>
+    </>
   );
 }
 
@@ -285,15 +285,10 @@ function trailTitle(item: TrailItem, key: string): string | undefined {
 
 function ListState({ shared }: { readonly shared: Shared }): ReactNode | null {
   const { model, onQueue, total } = shared;
-  if (model.status === "forbidden") return <EmptyState title="Acesso não permitido" detail="O seu perfil não tem permissão para ver as notificações do pátio. Fale com o administrador da organização." />;
+  if (model.status === "forbidden") return <StatePanel tone="forbidden" title="Acesso não permitido" detail="O seu perfil não tem permissão para ver as notificações do pátio. Fale com o administrador da organização." />;
   if (model.status === "error")
     return (
-      <div className="pat-table__empty" role="alert">
-        <ErrorState title="Não foi possível carregar as notificações" detail="Verifique a conexão e tente novamente. Se o problema continuar, avise o suporte da organização." />
-        <button type="button" className="pat-btn" onClick={model.onRetry}>
-          Tentar novamente
-        </button>
-      </div>
+      <StatePanel tone="error" title="Não foi possível carregar as notificações" detail="Verifique a conexão e tente novamente. Se o problema continuar, avise o suporte da organização." actions={<StatePanelAction label="Tentar novamente" onClick={model.onRetry} />} />
     );
   if (model.status === "loading")
     return (
@@ -308,7 +303,7 @@ function ListState({ shared }: { readonly shared: Shared }): ReactNode | null {
     );
   if (total === 0)
     return (
-      <EmptyState
+      <StatePanel tone="empty"
         title={model.plate.trim() ? "Nenhum veículo com essa placa" : model.target && model.target !== "a-notificar" && model.target !== "registradas" ? "Nenhuma notificação com este filtro" : onQueue ? "Nenhum prazo de notificação em aberto" : "Nenhuma notificação registrada"}
         detail={onQueue ? "Os prazos aparecem aqui quando um veículo entra no pátio sob perfil normativo público." : "Emissões, envios com AR, retornos e dispensas aparecem aqui."}
       />
@@ -366,19 +361,10 @@ function QueueExtras({ shared }: { readonly shared: Shared }) {
   );
 }
 
-function FilterChip({ shared }: { readonly shared: Shared }) {
+function TargetFilter({ shared }: { readonly shared: Shared }) {
   const { model } = shared;
   if (!model.target || model.target === "a-notificar" || model.target === "registradas") return null;
-  return (
-    <div className="pat-filtro-chip-bar">
-      <span className="pat-filtro-chip" data-filtro-ativo>
-        {`Filtro: ${TARGET_LABELS[model.target]}`}
-        <button type="button" onClick={() => model.onTarget(isQueueTarget(model.target) ? null : "registradas")} aria-label={`Remover o filtro ${TARGET_LABELS[model.target]}`} title="Limpar filtro">
-          ✕
-        </button>
-      </span>
-    </div>
-  );
+  return <FilterChip label={TARGET_LABELS[model.target]} clearLabel={`Remover o filtro ${TARGET_LABELS[model.target]}`} onClear={() => model.onTarget(isQueueTarget(model.target) ? null : "registradas")} />;
 }
 
 function Legend() {
@@ -446,7 +432,8 @@ function ListCard({ shared }: { readonly shared: Shared }) {
       <Tabs shared={shared} labels={["Veículos a notificar", "Notificações registradas"]} />
       {!onQueue && situationTarget && model.status !== "forbidden" ? <SituationFilter shared={shared} /> : null}
       <QueueExtras shared={shared} />
-      <FilterChip shared={shared} />
+      <TargetFilter shared={shared} />
+      <FilterChip label={model.plate ? `Placa ${model.plate}` : null} onClear={() => model.onPlate("")} />
       <Rows shared={shared} />
       {!onQueue && model.status === "ready" && shared.total > 0 ? <Legend /> : null}
       <Pager shared={shared} />
