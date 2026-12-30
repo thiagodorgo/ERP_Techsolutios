@@ -125,9 +125,13 @@ desligado.
 | POST `/qr-session` | Somente `code` opaco válido | Sessão curta vinculada à organização, ao processo e à forma autorizada. Reabrir o mesmo QR dentro da validade retoma o pagamento sem criar outra cobrança. |
 
 A autorização da intenção usa o vínculo ativo do pagador no processo da sessão. A
-projeção separa o valor devido ao pátio, a taxa da plataforma, a tarifa do meio de pagamento
-e o total fornecido pelo servidor. A tarifa e a taxa seguem as fontes vigentes. O material Pix
-só aparece enquanto a intenção estiver apta para pagamento. O checkout retorna apenas sua
+projeção separa, para cada forma cotada, o valor devido ao pátio, a taxa da plataforma,
+a tarifa daquela forma e o total fornecido pelo servidor. O portal exibe esses valores em
+centavos convertidos para moeda de apresentação, com a tarifa identificada pela forma
+selecionada. A tarifa e a taxa seguem as fontes vigentes. Para cartão, o servidor precisa de
+região e número de parcelas verificados. Sem essas dimensões ou sem cotação válida, o
+portal apresenta a opção sem total disponível. O material Pix só aparece enquanto a
+intenção estiver apta para pagamento. O checkout retorna apenas sua
 disponibilidade no JSON. O endereço de pagamento viaja no redirecionamento 303.
 
 

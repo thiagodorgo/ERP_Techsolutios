@@ -8,7 +8,7 @@ import { ImpoundPaymentService } from "../src/modules/impound-payments/impound-p
 import type { ImpoundLedgerInputsPort } from "../src/modules/impound-payments/impound-payment.types.js";
 import type { ProviderTariff } from "../src/modules/subscription-billing/providers/provider-tariff.repository.js";
 
-function fixture(tariffSource: { paymentMethod: unknown } = { paymentMethod: "pix" }) {
+function fixture(tariffSource: { paymentMethod: unknown; fixedFeeCents?: number } = { paymentMethod: "pix" }) {
   const tenantId = randomUUID();
   const processId = randomUUID();
   const yardId = randomUUID();
@@ -33,7 +33,7 @@ function fixture(tariffSource: { paymentMethod: unknown } = { paymentMethod: "pi
           paymentMethod: tariffSource.paymentMethod as ProviderTariff["paymentMethod"],
           cardRegion: tariffSource.paymentMethod === "credit_card" ? "domestic" : "not_applicable",
           installmentCount: tariffSource.paymentMethod === "credit_card" ? 1 : 0,
-          fixedFeeCents: 100, percentageRateMicros: 0,
+          fixedFeeCents: tariffSource.fixedFeeCents ?? 100, percentageRateMicros: 0,
           calculationRule: "gross_up_minimum_net_v1", effectiveFrom: now, createdBy: null, createdAt: now,
         },
         chargeBusinessAt: input.at,
@@ -102,6 +102,25 @@ for (const { method, paymentMethod } of [
     });
   });
 }
+
+test("CA-012/022: o servidor devolve total e tarifa da forma cotada, sem criar cobrança", async () => {
+  for (const [method, providerFeeCents, totalPayableCents] of [
+    ["pix", 143, 10_143],
+    ["credit_card", 719, 10_719],
+  ] as const) {
+    const { service, repository, session } = fixture({ paymentMethod: method, fixedFeeCents: providerFeeCents });
+    assert.deepEqual(await service.projectPublicPayment(session, method), {
+      yardAmountCents: 10_000,
+      platformFeeCents: 0,
+      providerFeeCents,
+      totalPayableCents,
+      currency: "BRL",
+    });
+    assert.equal(repository.allIntentsForTests().length, 0);
+    assert.equal(repository.allRefsForTests().length, 0);
+    assert.equal(repository.outboxForTests().length, 0);
+  }
+});
 
 test("T-R2-04: concurrent replay has one intent, reference and outbox; a different method conflicts", async () => {
   const { service, repository, payer, session, changePayer, changeDue } = fixture();
