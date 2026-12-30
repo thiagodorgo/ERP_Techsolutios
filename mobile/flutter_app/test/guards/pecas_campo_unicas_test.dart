@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/ps_cores.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/campo_kit.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/ps_componentes.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -64,6 +65,36 @@ void main() {
       PsCores.altoContrasteCores,
     ),
   ]) {
+    testWidgets('o botão principal de campo passa pelo kit comum em $nome', (
+      tester,
+    ) async {
+      var toques = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: tema,
+          home: Scaffold(
+            body: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(2)),
+              child: CampoBotaoPrincipal(
+                rotulo: 'Confirmar o registro da evidência',
+                icone: Icons.check,
+                onPressed: () => toques++,
+              ),
+            ),
+          ),
+        ),
+      );
+      final botao = find.widgetWithText(
+        PsPrimaryButton,
+        'Confirmar o registro da evidência',
+      );
+      expect(botao, findsOneWidget);
+      expect(tester.getSize(botao).height, greaterThanOrEqualTo(52));
+      await tester.tap(botao);
+      expect(toques, 1);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('os selos usam o tom semântico do tema $nome', (tester) async {
       await tester.pumpWidget(
         MaterialApp(

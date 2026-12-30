@@ -753,6 +753,14 @@ class CampoBotaoPrincipal extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!secundario && !perigo) {
+      return PsPrimaryButton.material(
+        label: rotulo,
+        icon: icone,
+        onPressed: onPressed,
+        expand: expandir,
+      );
+    }
     final c = context.psCores;
     final tamanho = Size(expandir ? double.infinity : campoAlvoMinimo, 52);
     final filho = icone == null
@@ -766,19 +774,12 @@ class CampoBotaoPrincipal extends StatelessWidget {
               Flexible(child: Text(rotulo, textAlign: TextAlign.center)),
             ],
           );
-    if (secundario || perigo) {
-      return OutlinedButton(
-        style: OutlinedButton.styleFrom(
-          minimumSize: tamanho,
-          foregroundColor: perigo ? c.erro : null,
-          side: perigo ? BorderSide(color: c.erro) : null,
-        ),
-        onPressed: onPressed,
-        child: filho,
-      );
-    }
-    return FilledButton(
-      style: FilledButton.styleFrom(minimumSize: tamanho),
+    return OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        minimumSize: tamanho,
+        foregroundColor: perigo ? c.erro : null,
+        side: perigo ? BorderSide(color: c.erro) : null,
+      ),
       onPressed: onPressed,
       child: filho,
     );
