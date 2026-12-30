@@ -57,7 +57,7 @@ export async function readFleetConsumption(
     const approvedReport = { tenant_id: tenantId, status: { in: ["approved_manager", "approved_finance", "scheduled_for_payment", "paid"] } };
     const expenses = await tx.expenseItem.findMany({
       where: {
-        tenant_id: tenantId, vehicle_id: { not: null }, spent_at: period,
+        tenant_id: tenantId, withdrawn_at: null, vehicle_id: { not: null }, spent_at: period,
         OR: [
           { report: approvedReport, ...(damageIds ? { fleet_effect_kind: "damage", fleet_effect_id: { in: damageIds } } : {}) },
           { fleet_effect_kind: "maintenance_order", report: { tenant_id: tenantId, work_order_id: workOrder?.id } },
@@ -71,7 +71,7 @@ export async function readFleetConsumption(
     const repairedDamageIds = maintenance.flatMap((row) => row.damage_id ? [row.damage_id] : []);
     const damagesFromExpenses = repairedDamageIds.length === 0 ? [] : await tx.expenseItem.findMany({
       where: {
-        tenant_id: tenantId, fleet_effect_kind: "damage", fleet_effect_id: { in: repairedDamageIds }, report: approvedReport,
+        tenant_id: tenantId, withdrawn_at: null, fleet_effect_kind: "damage", fleet_effect_id: { in: repairedDamageIds }, report: approvedReport,
       },
       select: { fleet_effect_id: true },
     });

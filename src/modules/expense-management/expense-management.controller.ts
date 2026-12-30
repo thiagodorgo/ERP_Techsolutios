@@ -164,6 +164,13 @@ export class ExpenseManagementController {
       severity: "info",
       metadata: { count: result.results.length },
     });
+    for (const { type, status, replayed, resultRef } of result.results) {
+      if (type !== "expense_item.withdraw" || status !== "processed" || replayed || !resultRef) continue;
+      await recordRequestAuditBestEffort(request, {
+        action: "expense_item.withdrawn", resourceType: "expense_item", resourceId: resultRef,
+        outcome: "success", severity: "warning", metadata: { status: "withdrawn" },
+      });
+    }
 
     return { data: toSyncExpenseActionsDto(result) };
   }

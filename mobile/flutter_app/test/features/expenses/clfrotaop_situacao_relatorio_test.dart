@@ -16,6 +16,7 @@ import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.da
 import 'package:erp_techsolutions_mobile/core/sync/expense_sync_pass.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_conflict_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
@@ -23,7 +24,9 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_situation_sync.dart';
+import 'package:erp_techsolutions_mobile/features/expenses/data/expense_sync_entity_updater.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/domain/expense_models.dart';
+import 'package:erp_techsolutions_mobile/features/expenses/services/expense_totals_calculator.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/ui/expense_report_detail_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter/material.dart';
@@ -61,6 +64,16 @@ class _Api implements ExpenseSituationApi {
   }
 }
 
+class _Queue extends InMemorySyncQueueRepository {
+  bool full = false;
+
+  @override
+  Future<void> enqueue(SyncAction action) async {
+    if (full) throw StateError('disk_full');
+    await super.enqueue(action);
+  }
+}
+
 class _Scene {
   _Scene._(this.queue, this.repository, this.api)
     : service = ExpenseSituationSyncService(
@@ -70,7 +83,7 @@ class _Scene {
         now: () => _checked,
       );
 
-  final InMemorySyncQueueRepository queue;
+  final _Queue queue;
   final LocalExpenseRepository repository;
   final _Api api;
   final ExpenseSituationSyncService service;
@@ -90,11 +103,57 @@ class _Scene {
     }
   }
 
+  Future<SyncAction> withdrawal() async =>
+      (await actions(ExpenseSyncActionTypes.itemWithdraw)).single;
+
+  /// O envio de verdade, com o servidor respondendo por ação; devolve os tipos na ordem em que saíram.
+  Future<List<String>> send([
+    SyncActionResult Function(SyncAction action)? answer,
+  ]) async {
+    final sent = <String>[];
+    await SyncReplayService(
+      queue: queue,
+      supportedActionTypes: ExpenseSyncActionTypes.backendSupported,
+      entityUpdater: buildExpenseSyncEntityUpdater(repository),
+      serverIdForReport: repository.serverIdForReport,
+      api: CaptureBatchApi((batch) {
+        sent.addAll(batch.map((action) => action.type));
+        return [
+          for (final action in batch)
+            answer?.call(action) ??
+                SyncActionResult(
+                  clientActionId: action.clientActionId,
+                  status: 'processed',
+                  resultRef: 'srv-${action.payload['local_id']}',
+                ),
+        ];
+      }),
+    ).replayTenant(_tenant);
+    return sent;
+  }
+
+  Future<void> returned() async {
+    await repository.markItemSynced(reportId, itemId, 'srv-item');
+    serverSays(ExpenseReportStatus.returned, reason: 'Valor errado');
+    await service.refresh(_tenant);
+  }
+
+  Future<void> withdraw({String reason = 'Valor digitado errado'}) => repository
+      .withdrawItem(reportId: reportId, itemId: itemId, reason: reason);
+
+  Future<void> relaunch() => repository.addItem(
+    reportId: reportId,
+    categoryId: 'meal',
+    amount: 35,
+    city: '',
+    vendorName: 'Restaurante',
+  );
+
   void serverSays(ExpenseReportStatus status, {String? reason}) => api.answer =
       [ExpenseSituation(reportId: _server, status: status, reason: reason)];
 
   static Future<_Scene> submitted({ExpenseLocalStore? store}) async {
-    final queue = InMemorySyncQueueRepository();
+    final queue = _Queue();
     final scene = _Scene._(
       queue,
       LocalExpenseRepository(
@@ -321,10 +380,13 @@ void main() {
     final report = (await _Scene.submitted(
       store: DriftExpenseLocalStore(previous),
     )).report;
-    for (final column in ['review_reason', 'status_checked_at']) {
-      await previous.customStatement(
-        'ALTER TABLE expense_reports DROP COLUMN $column',
-      );
+    for (final (table, column) in [
+      ('expense_reports', 'review_reason'),
+      ('expense_reports', 'status_checked_at'),
+      ('expense_items', 'withdrawn_at'),
+      ('expense_items', 'withdrawal_reason'),
+    ]) {
+      await previous.customStatement('ALTER TABLE $table DROP COLUMN $column');
     }
     await previous.customStatement('PRAGMA user_version = 30');
     await previous.close();
@@ -338,7 +400,163 @@ void main() {
     expect(loaded.status, ExpenseReportStatus.submitted);
     expect(loaded.items.single.localId, report.items.single.localId);
     expect(loaded.statusCheckedAt, isNull);
+    expect(loaded.items.single.isWithdrawn, isFalse);
   });
+
+  test('banco 31 de verdade ganha a retirada sem perder relatório nem gasto', () async {
+    // O esquema é o que a versão 31 publicada cria, tirado dela em execução.
+    final schema = File('test/fixtures/banco_aparelho_v31.sql')
+        .readAsStringSync()
+        .split(RegExp(r';\r?\n(?:\r?\n|$)'))
+        .where((sql) => sql.trim().isNotEmpty);
+    // O segundo caso é o aparelho de teste que já tinha uma das colunas na 31.
+    for (final partial in [false, true]) {
+      final db = AppDatabase(
+        NativeDatabase.memory(
+          setup: (raw) {
+            for (final sql in schema) {
+              raw.execute(sql);
+            }
+            if (partial) {
+              raw.execute(
+                'ALTER TABLE expense_items ADD COLUMN withdrawn_at INTEGER',
+              );
+            }
+            raw.execute(
+              "INSERT INTO expense_reports (local_id, server_id, tenant_id, employee_id, title, policy_version, status, review_reason, status_checked_at) "
+              "VALUES ('PC-1', '$_server', '$_tenant', 'u-1', 'Viagem', 'v1', 'returned', 'Valor errado', 1767117900000)",
+            );
+            raw.execute(
+              "INSERT INTO expense_items (local_id, server_id, tenant_id, report_local_id, category_id, amount, city, vendor_name, date) "
+              "VALUES ('IT-1', 'srv-item', '$_tenant', 'PC-1', 'meal', 50.0, 'Campinas', 'Restaurante', 1767117900000)",
+            );
+            raw.execute('PRAGMA user_version = 31');
+          },
+        ),
+      );
+      final store = DriftExpenseLocalStore(db);
+      final report = (await store.loadReports()).single;
+      expect(
+        (report.serverId, report.status, report.reviewReason),
+        (_server, ExpenseReportStatus.returned, 'Valor errado'),
+      );
+      final item = report.items.single;
+      expect((item.serverId, item.amount), ('srv-item', 50.0));
+      expect(item.isWithdrawn, isFalse);
+
+      await store.saveReports([
+        report.copyWith(
+          items: [
+            item.copyWith(withdrawnAt: _checked, withdrawalReason: 'Errado'),
+          ],
+        ),
+      ]);
+      final again = (await store.loadReports()).single.items.single;
+      expect((again.isWithdrawn, again.withdrawalReason), (true, 'Errado'));
+      final version = await db.customSelect('PRAGMA user_version').getSingle();
+      expect(version.read<int>('user_version'), 32);
+      await db.close();
+    }
+  });
+
+  double total(_Scene s) =>
+      const ExpenseTotalsCalculator().calculate(s.report).total;
+
+  test(
+    'gasto errado sai do devolvido com motivo, sem sinal, e o certo é lançado e reenviado na ordem',
+    () async {
+      final db = AppDatabase.openInMemory();
+      addTearDown(db.close);
+      final s = await _Scene.submitted(store: DriftExpenseLocalStore(db));
+      await s.repository.markItemSynced(s.reportId, s.itemId, 'srv-item');
+      await expectLater(s.withdraw(), throwsStateError, reason: 'enviado');
+      expect(total(s), 50, reason: 'enviado: nada sai do relatório');
+      await s.returned();
+      await expectLater(s.withdraw(reason: '  '), throwsStateError);
+      expect(await s.actions(ExpenseSyncActionTypes.itemWithdraw), isEmpty);
+
+      s.queue.full = true;
+      await expectLater(s.withdraw(), throwsStateError);
+      expect(total(s), 50, reason: 'sem fila gravada, o gasto não some');
+      s.queue.full = false;
+
+      await Future.wait([s.withdraw(), s.withdraw()]);
+      final action = await s.withdrawal();
+      expect(action.payload, {
+        'report_local_id': s.reportId,
+        'item_local_id': s.itemId,
+        'report_id': _server,
+        'item_id': 'srv-item',
+        'reason': 'Valor digitado errado',
+      });
+      expect(total(s), 0);
+      await expectLater(
+        s.repository.submitReport(s.reportId),
+        throwsStateError,
+        reason: 'só o retirado: não reenvia vazio',
+      );
+      final saved = (await DriftExpenseLocalStore(db).loadReports()).single;
+      expect(saved.items.single.withdrawalReason, 'Valor digitado errado');
+      expect(
+        ExpenseReportCodec.fromJson(ExpenseReportCodec.toJson(saved)),
+        saved,
+      );
+
+      await s.relaunch();
+      expect(total(s), 35);
+      await s.repository.submitReport(s.reportId);
+
+      // Sem sinal, a retirada segura o gasto novo e o reenvio.
+      SyncActionResult offline(SyncAction _) => throw const ApiNetworkError();
+      expect(await s.send(offline), [ExpenseSyncActionTypes.itemWithdraw]);
+      expect(s.report.items.first.isWithdrawn, isTrue);
+
+      expect(await s.send(), [
+        ExpenseSyncActionTypes.itemWithdraw,
+        ExpenseSyncActionTypes.itemCreate,
+      ]);
+      expect((await s.withdrawal()).clientActionId, action.clientActionId);
+      expect(await s.send(), [ExpenseSyncActionTypes.reportSubmit]);
+      expect(total(s), 35);
+      expect(s.report.items, hasLength(2), reason: 'a linha fica no aparelho');
+    },
+  );
+
+  test(
+    'retirada recusada devolve o gasto ao total, não derruba o novo e segura o reenvio até a pessoa decidir',
+    () async {
+      final s = await _Scene.submitted();
+      await s.returned();
+      await s.withdraw();
+      await s.relaunch();
+      await s.repository.submitReport(s.reportId);
+
+      final sent = await s.send(
+        (action) => action.type == ExpenseSyncActionTypes.itemWithdraw
+            ? throw const ExpenseSyncDomainError(409, 'fleet_effect_advanced')
+            : SyncActionResult(
+                clientActionId: action.clientActionId,
+                status: 'processed',
+                resultRef: 'srv-novo',
+              ),
+      );
+      expect(sent, [
+        ExpenseSyncActionTypes.itemWithdraw,
+        ExpenseSyncActionTypes.itemCreate,
+      ]);
+      final refused = await s.withdrawal();
+      expect(refused.status, SyncStatus.conflict);
+      expect(refused.lastSafeError, contains('já deu andamento a este gasto'));
+      expect(s.report.items.map((item) => item.isWithdrawn), [false, false]);
+      expect(total(s), 85);
+      expect(await s.send(), isEmpty, reason: 'o reenvio espera a decisão');
+
+      await s.queue.update(
+        resolveConflictAction(refused, ConflictChoice.useServer),
+      );
+      expect(await s.send(), [ExpenseSyncActionTypes.reportSubmit]);
+    },
+  );
 
   test('lê a visão do próprio autor e traduz a situação do servidor', () async {
     final asked = <RequestOptions>[];
@@ -386,9 +604,10 @@ void main() {
   testWidgets('a tela mostra o motivo, a hora e só abre o que pode mudar', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(1200, 3000);
+    tester.view.physicalSize = const Size(1200, 4500);
     addTearDown(tester.view.reset);
     final s = await _Scene.submitted();
+    await s.repository.markItemSynced(s.reportId, s.itemId, 'srv-item');
     s.serverSays(ExpenseReportStatus.returned, reason: 'Falta o recibo');
     Future<void> open() async {
       await tester.pumpWidget(
@@ -431,6 +650,35 @@ void main() {
     expect(find.text('Adicionar item'), findsOneWidget);
     expect(find.text('Corrigir e reenviar'), findsOneWidget);
     expect(find.text('Alimentação · Restaurante'), findsOneWidget);
+    expect(find.text('A receber'), findsOneWidget);
+    expect(find.textContaining('A receber R'), findsNothing);
+
+    await tester.tap(find.text('Retirar gasto'));
+    await tester.pumpAndSettle();
+    final confirm = find.widgetWithText(FilledButton, 'Retirar gasto');
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+    await tester.enterText(find.byType(TextField), 'Valor digitado errado');
+    await tester.pump();
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(find.text('Sem itens'), findsOneWidget);
+    expect(find.text('Sem diferença'), findsOneWidget);
+    expect(find.text('Adicionar item'), findsOneWidget);
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.ancestor(
+              of: find.text('Corrigir e reenviar'),
+              matching: find.bySubtype<OutlinedButton>(),
+            ),
+          )
+          .onPressed,
+      isNull,
+    );
+    expect(find.text('Adicione um gasto para poder reenviar.'), findsOneWidget);
+    expect(find.text('Retirados, fora do total'), findsOneWidget);
+    expect(find.textContaining('Valor digitado errado'), findsOneWidget);
+    expect(find.text('Retirar gasto'), findsNothing);
 
     s.serverSays(ExpenseReportStatus.approvedFinance);
     await open();

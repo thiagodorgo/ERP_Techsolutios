@@ -62,6 +62,7 @@ const syncActionRoutes = <String, SyncActionRoute>{
   // Despesas (`ExpenseSyncActionTypes.backendSupported`; o comprovante sai pela rota multipart).
   ExpenseSyncActionTypes.reportCreate: SyncActionRoute.replay,
   ExpenseSyncActionTypes.itemCreate: SyncActionRoute.replay,
+  ExpenseSyncActionTypes.itemWithdraw: SyncActionRoute.replay,
   ExpenseSyncActionTypes.reportSubmit: SyncActionRoute.replay,
   ExpenseSyncActionTypes.receiptAttach: SyncActionRoute.replay,
   // Vistorias (`backendChecklistActionTypes`). A execução nasce do despacho: `runCreate` não tem produtor.

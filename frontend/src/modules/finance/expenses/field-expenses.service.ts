@@ -27,6 +27,11 @@ type FieldExpensePage = {
 
 export type ExpenseReviewAction = "approve_manager" | "approve_finance" | "return" | "reject";
 
+type ExpenseReviewItem = {
+  id: string; categoryKey: string; spentAt: string; amount: number; currency: string; notes: string | null;
+  maintenanceDescription?: string | null; damageDescription?: string | null;
+};
+
 export type ExpenseReportReview = {
   id: string;
   employeeName: string | null;
@@ -39,10 +44,9 @@ export type ExpenseReportReview = {
   advanceReturnAmount: number;
   currency: string;
   costCenter: string | null;
-  items: {
-    id: string; categoryKey: string; spentAt: string; amount: number; currency: string; notes: string | null;
-    maintenanceDescription?: string | null; damageDescription?: string | null;
-  }[];
+  items: ExpenseReviewItem[];
+  /** Gastos que o autor retirou depois da devolução: continuam no registro, fora do total. */
+  withdrawnItems?: (ExpenseReviewItem & { withdrawal: { reason: string; withdrawnAt: string } })[];
   lastDecision: { decision: string; reason: string | null; actorName: string | null; decidedAt: string | null } | null;
   reimbursement: { titleId: string; amount: number; dueDate: string; status: string } | null;
   /** O que a pessoa pode fazer agora, decidido no servidor. */

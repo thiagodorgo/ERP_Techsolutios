@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 
 import '../../../core/network/api_contracts.dart';
@@ -107,11 +109,20 @@ class ExpenseSituationSyncService {
   final ExpenseSituationApi _api;
   final bool Function() _isCurrent;
   final DateTime Function() _now;
-  Future<void>? _running;
+  Completer<void>? _running;
 
   /// Melhor esforço: sem sinal ou com falha, fica a última situação conhecida, com a hora dela.
-  Future<void> refresh(String tenantId) =>
-      _running ??= _refresh(tenantId).whenComplete(() => _running = null);
+  Future<void> refresh(String tenantId) async {
+    final running = _running;
+    if (running != null) return running.future;
+    final done = _running = Completer<void>();
+    try {
+      await _refresh(tenantId);
+    } finally {
+      _running = null;
+      done.complete();
+    }
+  }
 
   Future<void> _refresh(String tenantId) async {
     if (_api is PendingExpenseSituationApi) return;

@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import { assertExpenseNotWithdrawn } from "../expense-management/withdrawn-expense-effect.js";
 import { NO_FINANCIAL_REACH, UUID_RE } from "../financial-entries/financial-yard-scope.js";
 import type {
   CreateFuelLogInput,
@@ -16,7 +17,7 @@ import type {
   UpdateFuelLogInput,
 } from "./fuel-log.types.js";
 import { summarizeFuelLogs, type FuelLogRepository } from "./fuel-log.repository.js";
-import { FUEL_TYPE_LABELS, FUEL_TYPES } from "./fuel-log.types.js";
+import { FUEL_TYPE_LABELS, FUEL_TYPES, FuelLogError } from "./fuel-log.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -123,6 +124,10 @@ export class PrismaFuelLogRepository implements FuelLogRepository {
   }
 
   async update(input: UpdateFuelLogInput): Promise<FuelLog | undefined> {
+    if (input.isActive === true) {
+      await assertExpenseNotWithdrawn(this.client, { tenantId: input.tenantId, kind: "fuel_log", id: input.fuelLogId },
+        (reason, message) => new FuelLogError(409, "FUEL_LOG_CONFLICT", reason, message));
+    }
     const updated = await this.client.fuelLog.updateManyAndReturn({
       where: {
         tenant_id: input.tenantId,
@@ -157,6 +162,8 @@ export class PrismaFuelLogRepository implements FuelLogRepository {
       where: {
         tenant_id: tenantId,
         vehicle_id: vehicleId,
+        // Gasto retirado do relatório pelo autor: a leitura digitada errada não pode barrar a certa.
+        NOT: { is_active: false, payment_mode: "expense_report" },
       },
       _max: { odometer: true },
     });

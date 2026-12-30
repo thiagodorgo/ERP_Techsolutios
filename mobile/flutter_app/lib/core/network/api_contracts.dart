@@ -94,23 +94,26 @@ class ExpenseSyncActionTypes {
 
   static const reportCreate = 'expense_report.create';
   static const itemCreate = 'expense_item.create';
+  static const itemWithdraw = 'expense_item.withdraw';
   static const reportSubmit = 'expense_report.submit';
   static const receiptAttach = 'expense_receipt.attach';
 
   static const supported = {
     reportCreate,
     itemCreate,
+    itemWithdraw,
     reportSubmit,
     receiptAttach,
   };
 
-  // Tipos que o backend atende. Os 3 primeiros viajam no LOTE
+  // Tipos que o backend atende. Os 4 primeiros viajam no LOTE
   // (/mobile/sync/expense-actions); o comprovante (B-RDV-COMPROVANTE) tem rota
   // multipart propria e NUNCA entra no lote — o replay de lote o deixa pendente
   // para o expense_receipt_sync quando este conjunto o contem.
   static const backendSupported = {
     reportCreate,
     itemCreate,
+    itemWithdraw,
     reportSubmit,
     receiptAttach,
   };

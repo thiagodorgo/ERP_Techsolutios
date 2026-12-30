@@ -127,6 +127,7 @@ const workOrderActionReferenceKeys = <String, Set<String>>{
   // ExpenseSyncActionTypes — despesa não refere OS.
   'expense_report.create': {},
   'expense_item.create': {},
+  'expense_item.withdraw': {},
   'expense_report.submit': {},
   'expense_receipt.attach': {},
   // B-APP-ACEITE-DESPACHO — a resposta à OS recebida guarda a OS pelo `work_order_id` (serverId): resposta

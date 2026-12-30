@@ -351,6 +351,47 @@ class SyncReplayService {
       return const SyncReplayResult(synced: [], failed: [], conflicts: []);
     }
 
+    // A retirada vai antes e sozinha: a recusa dela não derruba o gasto lançado de novo, que
+    // já encontra desfeito na Frota o que o anterior tinha criado.
+    final withdrawals = <SyncAction>[];
+    for (final action in await _queue.pendingForTenant(tenantId)) {
+      if (action.type != ExpenseSyncActionTypes.itemWithdraw) continue;
+      final sent = await _replayPass(
+        tenantId,
+        release,
+        withdrawalId: action.clientActionId,
+      );
+      if (sent.pausedForPersonalData) return sent;
+      for (final settled in [...sent.synced, ...sent.conflicts]) {
+        await _entityUpdater?.call(
+          settled,
+          SyncActionResult(
+            clientActionId: settled.clientActionId,
+            status: settled.status.name,
+          ),
+          settled.status,
+        );
+      }
+      withdrawals.addAll([...sent.synced, ...sent.failed, ...sent.conflicts]);
+    }
+
+    final rest = await _replayRest(tenantId, release);
+    List<SyncAction> settledAs(SyncStatus status) => [
+      for (final action in withdrawals)
+        if (action.status == status) action,
+    ];
+    return SyncReplayResult(
+      synced: [...settledAs(SyncStatus.synced), ...rest.synced],
+      failed: [...settledAs(SyncStatus.failed), ...rest.failed],
+      conflicts: [...settledAs(SyncStatus.conflict), ...rest.conflicts],
+      pausedForPersonalData: rest.pausedForPersonalData,
+    );
+  }
+
+  Future<SyncReplayResult> _replayRest(
+    String tenantId,
+    ReceiptRelease release,
+  ) async {
     final first = await _replayPass(tenantId, release);
     final createdReport = first.synced.any(
       (action) => action.type == ExpenseSyncActionTypes.reportCreate,
@@ -366,10 +407,12 @@ class SyncReplayService {
     );
   }
 
+  /// Com [withdrawalId], só essa retirada; sem ele, tudo o que não é retirada.
   Future<SyncReplayResult> _replayPass(
     String tenantId,
-    ReceiptRelease release,
-  ) async {
+    ReceiptRelease release, {
+    String? withdrawalId,
+  }) async {
     final pending = await _queue.pendingForTenant(tenantId);
 
     final synced = <SyncAction>[];
@@ -379,6 +422,11 @@ class SyncReplayService {
 
     for (final action in pending) {
       if (action.status == SyncStatus.conflict) continue;
+      if (action.type == ExpenseSyncActionTypes.itemWithdraw
+          ? action.clientActionId != withdrawalId
+          : withdrawalId != null) {
+        continue;
+      }
 
       if (action.type == ExpenseSyncActionTypes.receiptAttach) {
         // B-RDV-COMPROVANTE: com o canal multipart LIGADO (o conjunto suportado
@@ -661,7 +709,9 @@ class SyncReplayService {
     SyncAction action,
     ReceiptRelease release,
   ) async {
-    if (action.type == ExpenseSyncActionTypes.reportCreate) {
+    // A retirada já nasce com o relatório e o gasto do servidor.
+    if (action.type == ExpenseSyncActionTypes.reportCreate ||
+        action.type == ExpenseSyncActionTypes.itemWithdraw) {
       return action;
     }
 
@@ -682,6 +732,11 @@ class SyncReplayService {
       return null;
     }
 
+    if (action.type == ExpenseSyncActionTypes.itemCreate &&
+        await _hasUnsentWithdrawal(tenantId, reportLocalId)) {
+      return null;
+    }
+
     final existingReportId = _readString(action.payload['report_id']);
     if (existingReportId != null && !_isLocalExpenseId(existingReportId)) {
       return action;
@@ -692,6 +747,17 @@ class SyncReplayService {
 
     return action.copyWith(payload: {...action.payload, 'report_id': resolved});
   }
+
+  Future<bool> _hasUnsentWithdrawal(
+    String tenantId,
+    String reportLocalId,
+  ) async => (await _queue.actionsForTenant(tenantId)).any(
+    (action) =>
+        action.type == ExpenseSyncActionTypes.itemWithdraw &&
+        action.status != SyncStatus.synced &&
+        action.status != SyncStatus.conflict &&
+        _readString(action.payload['report_local_id']) == reportLocalId,
+  );
 
   /// O envio do relatório espera os dependentes do MESMO `report_local_id`: todo item que não
   /// esteja `synced` e todo comprovante que segure o envio pelo predicado `_receiptHoldsSubmit`
@@ -706,7 +772,8 @@ class SyncReplayService {
       if (_readString(action.payload['report_local_id']) != reportLocalId) {
         continue;
       }
-      if (action.type == ExpenseSyncActionTypes.itemCreate) {
+      if (action.type == ExpenseSyncActionTypes.itemCreate ||
+          action.type == ExpenseSyncActionTypes.itemWithdraw) {
         if (action.status != SyncStatus.synced) return true;
         continue;
       }
@@ -806,6 +873,13 @@ String _domainConflictText(String? reason) {
     'locked' => 'Este lançamento não pode mais ser alterado no servidor.',
     'empty_report' =>
       'Este relatório está vazio; adicione um item antes de enviar.',
+    'fleet_effect_advanced' =>
+      'A Frota ou o Financeiro já deu andamento a este gasto. Ele continua no relatório; fale com o gestor.',
+    'period_closed' =>
+      'O mês deste gasto já foi fechado. Ele continua no relatório; fale com o gestor.',
+    'status_not_withdrawable' =>
+      'O relatório não está mais devolvido; o gasto continua nele.',
+    'item_already_withdrawn' => 'Este gasto já foi retirado do relatório.',
     'work_order_not_found' =>
       'A ordem de serviço associada não foi encontrada.',
     'unsupported_action' => 'Este tipo de envio ainda não é suportado.',

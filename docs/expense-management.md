@@ -223,6 +223,7 @@ GD-002 transforma a fundacao documental/mobile em backend inicial real para `exp
 - `expense_report.created`
 - `expense_item.created`
 - `expense_item.receipt_attached`
+- `expense_item.withdrawn`
 - `expense_report.submitted`
 - `expense_report.returned`
 - `expense_report.approved_manager`

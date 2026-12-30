@@ -395,6 +395,11 @@ export class ExpenseManagementService {
       return { resultRef: item.id, aggregateId: item.reportId };
     }
 
+    if (command.type === "expense_item.withdraw") {
+      await this.applyWithdrawItem(repository, actor, command);
+      return { resultRef: command.itemId, aggregateId: command.reportId };
+    }
+
     const report = await this.applySubmitReport(repository, actor, command.reportId);
     return { resultRef: report.id, aggregateId: report.id };
   }
@@ -441,6 +446,34 @@ export class ExpenseManagementService {
     await this.recordEvent(repository, actor, input.reportId, "expense_item.created", { itemId: item.id, amount: item.amount });
 
     return item;
+  }
+
+  /**
+   * O autor corrige um gasto do relatório DEVOLVIDO retirando-o e lançando de novo. A pessoa é travada antes do
+   * relatório, como em toda decisão; o reenvio e a aprovação disputam a mesma trava do relatório.
+   */
+  private async applyWithdrawItem(
+    repository: ExpenseSyncTransactionRepository,
+    actor: ExpenseActorContext,
+    { reportId, itemId, reason }: Extract<ExpenseSyncCommand, { type: "expense_item.withdraw" }>,
+  ): Promise<void> {
+    const context = await repository.readReviewContext({ tenantId: actor.tenantId, actorUserId: actor.userId, reportId, lockActor: true });
+    if (!context) throw notFound();
+    const report = await this.loadLockedReadableReport(repository, actor, reportId);
+    if (!isSamePerson(report.employeeUserId, actor.userId)) {
+      throw new ExpenseManagementError(403, "FORBIDDEN", "author_only", "Só o autor do relatório pode retirar um gasto.");
+    }
+    if (report.status !== "returned") {
+      throw new ExpenseManagementError(409, "EXPENSE_REPORT_LOCKED", "status_not_withdrawable", "Só dá para retirar gasto de relatório devolvido.");
+    }
+    if (report.withdrawnItems.some(({ id }) => id === itemId)) {
+      throw new ExpenseManagementError(409, "EXPENSE_REPORT_LOCKED", "item_already_withdrawn", "Este gasto já foi retirado do relatório.");
+    }
+    const withdrawn = await repository.withdrawItem({
+      tenantId: actor.tenantId, reportId, itemId, actorUserId: actor.userId, reason, withdrawnAt: new Date(), financeEnabled: context.financeEnabled,
+    });
+    if (!withdrawn) throw notFound();
+    await this.recordEvent(repository, actor, reportId, "expense_item.withdrawn", { itemId, reason });
   }
 
   async approveReportAsManager(actor: ExpenseActorContext, rawReportId: string): Promise<ExpenseReport> {

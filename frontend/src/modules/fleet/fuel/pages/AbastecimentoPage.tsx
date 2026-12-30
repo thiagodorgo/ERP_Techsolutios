@@ -35,6 +35,7 @@ import {
 import { getFuelLog, listFuelLogsFromApi, updateFuelLog } from "../fuel-logs.service";
 import type { FuelLog, FuelLogsFilters, FuelLogsStatusFilter } from "../fuel-logs.types";
 import { useFuelLogs } from "../useFuelLogs";
+import { withdrawnExpenseMessage } from "../../withdrawn-expense";
 import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 
 // F1 Abastecimento — lista densa de lançamentos ligada ao endpoint real /api/v1/fuel-logs.
@@ -213,8 +214,8 @@ export function AbastecimentoPage() {
       const saved = await updateFuelLog(context, log.id, { isActive: !log.isActive });
       if (saved) applySaved(saved);
       await refresh();
-    } catch {
-      setActionError(`Não foi possível ${log.isActive ? "desativar" : "reativar"} o lançamento. Tente novamente.`);
+    } catch (cause) {
+      setActionError(withdrawnExpenseMessage(cause, `Não foi possível ${log.isActive ? "desativar" : "reativar"} o lançamento. Tente novamente.`));
     } finally {
       setBusyId(null);
     }

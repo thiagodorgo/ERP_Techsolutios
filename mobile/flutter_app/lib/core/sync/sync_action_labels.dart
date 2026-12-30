@@ -26,6 +26,7 @@ const _actionLabels = <String, String>{
   'work_order.assign': 'Atribuição da OS',
   'expense_report.create': 'Novo relatório de despesas',
   'expense_item.create': 'Lançamento de despesa',
+  'expense_item.withdraw': 'Retirada de despesa',
   'expense_report.submit': 'Envio do relatório de despesas',
   'expense_receipt.attach': 'Comprovante de despesa',
   'checklist_run.create': 'Abertura de checklist',
