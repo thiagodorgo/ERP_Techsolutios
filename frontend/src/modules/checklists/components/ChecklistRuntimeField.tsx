@@ -36,6 +36,7 @@ export function ChecklistRuntimeField({
   validationError,
   recipientName,
   disabled,
+  viewOnly,
   onChange,
   onAttachmentUploaded,
   onAddMarker,
@@ -56,6 +57,7 @@ export function ChecklistRuntimeField({
   readonly validationError?: string;
   readonly recipientName?: string | null;
   readonly disabled?: boolean;
+  readonly viewOnly?: boolean;
   readonly onChange: (value: unknown) => void;
   readonly onAttachmentUploaded: (attachment: ChecklistAttachment) => void;
   readonly onAddMarker: (input: CreateChecklistMarkerInput) => Promise<void>;
@@ -80,6 +82,8 @@ export function ChecklistRuntimeField({
 
   function renderField() {
     if (component.type === "observation") {
+      if (viewOnly) return <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{readString(value) ?? "Sem resposta"}</p>;
+
       return (
         <label className="ui-field">
           <span>Observação operacional</span>
@@ -93,6 +97,13 @@ export function ChecklistRuntimeField({
       );
     }
 
+    if (viewOnly && (component.type === "single_choice" || component.type === "multi_choice")) {
+      const labels = isRecord(component.config.labels) ? component.config.labels : {};
+      const values = Array.isArray(value) ? value : [value];
+      const selected = values.filter((option): option is string => typeof option === "string" && option.length > 0);
+      return <p>{selected.map((option) => readString(labels[option]) ?? option).join(", ") || "Sem resposta"}</p>;
+    }
+
     if (component.type === "single_choice") {
       const options = Array.isArray(component.config.options) ? component.config.options.filter((option): option is string => typeof option === "string") : [];
       const labels = isRecord(component.config.labels) ? component.config.labels : {};
@@ -101,6 +112,24 @@ export function ChecklistRuntimeField({
           <option value="">Selecione</option>
           {options.map((option) => <option key={option} value={option}>{typeof labels[option] === "string" ? String(labels[option]) : option}</option>)}
         </Select>
+      );
+    }
+
+    if (component.type === "signature" && viewOnly) {
+      const signature = isRecord(value) ? value : {};
+      const status = signature.status === "signed" ? "Assinatura anexada" : signature.status === "refused" ? "Recusa registrada" : null;
+      const answer = [status, readString(signature.name) ?? readString(value)].filter(Boolean).join(" · ");
+      return (
+        <>
+          {answer || attachments.length === 0 ? <p>{answer || "Sem resposta"}</p> : null}
+          {attachments.length > 0 && runId ? (
+            <ChecklistEvidencePhotos
+              title={component.label}
+              attachments={attachments}
+              onDownload={(attachment) => downloadChecklistAttachment(context, runId, attachment.id)}
+            />
+          ) : null}
+        </>
       );
     }
 
@@ -115,6 +144,7 @@ export function ChecklistRuntimeField({
 
     if (component.type === "vehicle_selector") {
       const options = readVehicleOptions(component.config);
+      if (viewOnly) return <p>{options.find((option) => option.value === value)?.label ?? readString(value) ?? "Sem resposta"}</p>;
 
       return (
         <Select label="Tipo de veículo" value={typeof value === "string" ? value : ""} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
@@ -132,6 +162,12 @@ export function ChecklistRuntimeField({
       const acknowledgement = readAcknowledgementValue(value);
       const requireObservation = requiresAcknowledgementObservation(component);
       const message = readConfiguredMessage(component, "Declaro ciência das informações registradas nesta execução.");
+      if (viewOnly) return (
+        <>
+          <p>{acknowledgement.accepted ? message : "Ciência não registrada"}</p>
+          {acknowledgement.observation ? <p>{acknowledgement.observation}</p> : null}
+        </>
+      );
 
       return (
         <div className="checklist-runtime-acknowledgement">

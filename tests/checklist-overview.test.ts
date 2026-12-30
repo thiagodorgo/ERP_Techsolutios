@@ -174,6 +174,19 @@ test("PV-04 quem é de um pátio vê as OS e a custódia dele, e da avulsa só a
   assert.equal((await service.readRunOverview(actor(), oldOpen)).runId, oldOpen);
 });
 
+test("CA-04W-2 Operador abre a vistoria de custódia visível com a chave de leitura", async () => {
+  const w = world();
+  const service = w.serviceFor({ scopes: [{ scope_type: "YARD", yard_id: YARD_2 }] });
+  const operator = actor({
+    role: "legacy_yard_operator",
+    roles: ["legacy_yard_operator"],
+    permissions: ["impound:read", "checklist_runs:read", "impound:yard_exit_checklist_execute"],
+  });
+  const detail = await service.readRunOverview(operator, w.runs.custody);
+  assert.equal(detail.runId, w.runs.custody);
+  assert.equal(detail.canOpen, true);
+});
+
 test("PV-05 técnico de campo só vê as próprias", async () => {
   const w = world();
   const technician = actor({ userId: TECH_1, role: "field_technician", roles: ["field_technician"] } as never);

@@ -48,7 +48,7 @@ const DETAIL = {
 
 type Mode = "ok" | "fail" | "refused" | "hang";
 
-type Cenario = { permissions: readonly string[]; path: string; route: string; page: "runs" | "models" | "runtime" | "editor"; mode?: Mode; empty?: boolean };
+type Cenario = { permissions: readonly string[]; backendRoles?: string[]; path: string; route: string; page: "runs" | "models" | "runtime" | "editor"; mode?: Mode; empty?: boolean };
 
 async function montar(cenario: Cenario) {
   const server = { mode: cenario.mode ?? ("ok" as Mode), comparison: "ok" as Mode, writes: [] as string[], asked: [] as string[] };
@@ -66,7 +66,7 @@ async function montar(cenario: Cenario) {
       server.asked.push(url.slice(url.indexOf("/checklist-runs/overview")));
       return json({ data: overview(new URL(url, "http://x").searchParams, cenario.empty === true) });
     }
-    if (/\/checklist-runs\/[^/]+\/overview$/.test(url)) return json({ data: DETAIL });
+    if (/\/checklist-runs\/[^/]+\/overview$/.test(url)) return json({ data: { ...DETAIL, runId: url.split("/").at(-2) } });
     if (url.includes("/mobile/checklists/available")) return json({ data: cenario.empty ? [] : AVAILABLE });
     if (url.includes("/render")) {
       // Vistoria comum: coleta e entrega pela web pedem justificativa antes (tests/vistoria-coleta-web).
@@ -104,7 +104,8 @@ async function montar(cenario: Cenario) {
 
   const permissions = [...cenario.permissions];
   window.localStorage.clear();
-  setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
+  const session = mockSessionForEmail("gestor.web@techsolutions.example");
+  setStoredSessionPermissions({ ...session, user: { ...session.user, backendRoles: cenario.backendRoles ?? session.user.backendRoles } }, permissions);
   window.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify({
     tenantId: "ten-industrial-01", tenantName: "Organização", tenantStatus: "active", branchId: "fil-sp-01", branchName: "Filial",
     role: "Gestor Operacional", permissions, enabledModules: ["dashboard", "tenant_checklist"], scope: "branch",
@@ -212,7 +213,11 @@ test("vistorias: blocos que filtram sem zerar os outros, gráficos, linha que ab
 });
 
 test("vistorias: Iniciar escolhe o checklist publicado; a busca lateral pergunta ao servidor", async () => {
-  const tela = await montar(RUNS);
+  const tela = await montar({
+    ...RUNS,
+    backendRoles: ["manager"],
+    permissions: [...RUNS.permissions, "checklist_runs:execute_collection_exception"],
+  });
   await tela.clicar(tela.botao("Iniciar"));
   assert.match(tela.html(), /Coleta leve/);
   assert.equal(tela.byClass("ckl-start").length, 1);
@@ -228,13 +233,16 @@ test("vistorias: Iniciar escolhe o checklist publicado; a busca lateral pergunta
   await tela.fechar();
 });
 
-test("vistorias: sem permissão de iniciar os botões somem; vazio; erro; recusa na recarga; desatualizado", async () => {
+test("vistorias: leitor abre sem iniciar; vazio; erro; recusa na recarga; desatualizado", async () => {
   const leitura = await montar({ ...RUNS, permissions: ["checklist_runs:read"] });
-  await leitura.clicar(leitura.row("r1"));
-  assert.equal(leitura.byClass("pat-ab-detail-row").length, 1);
-  assert.equal(leitura.botao("Iniciar"), undefined);
-  assert.equal(leitura.botao("Abrir"), undefined);
-  await leitura.fechar();
+  try {
+    await leitura.clicar(leitura.row("r2"));
+    assert.equal(leitura.byClass("pat-ab-detail-row").length, 1);
+    assert.equal(leitura.botao("Iniciar"), undefined);
+    assert.ok(leitura.botao("Abrir"), "Quem pode ler abre as respostas da vistoria");
+  } finally {
+    await leitura.fechar();
+  }
 
   const vazio = await montar({ ...RUNS, empty: true });
   assert.equal(vazio.state("empty"), 1);
@@ -298,7 +306,7 @@ test("modelos: ordem dos blocos, detalhe com as ações por permissão, cartão,
   await erro.fechar();
 });
 
-const EXECUCAO = { page: "runtime", path: "/operations/checklists/a1/run", route: "/operations/checklists/:checklistId/run", permissions: ["checklist_runs:create"] } as const;
+const EXECUCAO = { page: "runtime", path: "/operations/checklists/a1/run", route: "/operations/checklists/:checklistId/run", permissions: ["checklist_runs:read", "checklist_runs:create", "checklist_runs:update", "checklist_runs:complete"] } as const;
 
 test("execução: cabeçalho, falha da comparação mantém o rascunho com o aviso, recusa tira tudo", async () => {
   const tela = await montar(EXECUCAO);

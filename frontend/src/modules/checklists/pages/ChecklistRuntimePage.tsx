@@ -76,6 +76,9 @@ function ChecklistRuntimeContent() {
   const { can, permissions } = usePermissions();
   const canException = allowsCollectionWeb(session?.user.backendRoles, permissions);
   const canCreate = can("checklist_runs:create");
+  const canRead = permissions.includes("checklist_runs:read");
+  const canUpdate = permissions.includes("checklist_runs:update");
+  const canCompleteRun = permissions.includes("checklist_runs:complete");
   const canExecuteYardExit = permissions.includes("impound:yard_exit_checklist_execute");
   const context = useMemo(() => buildChecklistContext(session?.accessToken, activeContext), [activeContext, session?.accessToken]);
   const [exit, setExit] = useState<YardExitComparison | null>(null);
@@ -161,6 +164,10 @@ function ChecklistRuntimeContent() {
         let initialComparison: ChecklistRunComparison | null = null;
         let yardExit: YardExitComparison | null = null;
         if (runId) {
+          if (!canRead) {
+            if (active) refuse();
+            return;
+          }
           const current = await getRunComparison(context, runId);
           initialComparison = current;
           const exception = current.run.isCollectionException === true;
@@ -176,11 +183,7 @@ function ChecklistRuntimeContent() {
               return;
             }
           }
-          // Fora da coleta/entrega a porta continua a mesma: só quem pode iniciar execução abre.
-          if (!exception && !canCreate && !yardExit) {
-            if (active) refuse();
-            return;
-          }
+          if (!exception && !yardExit && !canCreate) nextGate = "consult";
           rendered = current.template?.components?.length ? current.template : await renderChecklist(context, current.run.templateId);
           createdRun = { ...current.run, attachments: current.attachments, markers: current.markers };
           if (exception) {
@@ -234,7 +237,7 @@ function ChecklistRuntimeContent() {
     return () => {
       active = false;
     };
-  }, [checklistId, runId, processId, context, attempt, canException, canCreate, canExecuteYardExit]);
+  }, [checklistId, runId, processId, context, attempt, canException, canCreate, canRead, canExecuteYardExit]);
 
   if (!context) {
     return <StatePanel tone="error" title="Contexto operacional indisponível" detail="Selecione uma organização antes de executar checklists." />;
@@ -249,6 +252,9 @@ function ChecklistRuntimeContent() {
   // para um formulário mudo. A cópia vive em `checklist-run-lock` (a tela de execuções do PR-05 usa a mesma).
   const lock = describeChecklistRunLock(run?.status);
   const consulting = gate === "consult";
+  const specialExecution = Boolean(exit) || (run?.isCollectionException === true && canException);
+  const maySave = !consulting && (specialExecution || (canCreate && canUpdate));
+  const mayComplete = !consulting && (specialExecution || (canCreate && canCompleteRun));
   const confirmExit = Boolean(exit && run?.status === "pending_acknowledgement");
   const recipientStamp = exit?.recipientPartyId && exit.recipientVersion !== null
     ? { recipientPartyId: exit.recipientPartyId, recipientVersion: exit.recipientVersion }
@@ -261,7 +267,7 @@ function ChecklistRuntimeContent() {
   const progress = schema ? calculateChecklistRuntimeProgress(schema, answers, attachments, markers) : null;
 
   async function handleSave(): Promise<boolean> {
-    if (!context || !run) return false;
+    if (!context || !run || !maySave) return false;
 
     setSaving(true);
     setError(null);
@@ -296,7 +302,7 @@ function ChecklistRuntimeContent() {
   }
 
   async function handleComplete() {
-    if (!context || !run || !schema) return;
+    if (!context || !run || !schema || !mayComplete) return;
 
     const validation = validateChecklistRuntime(schema, answers, attachments, markers);
     setValidationErrors(validation);
@@ -310,8 +316,8 @@ function ChecklistRuntimeContent() {
     setMessage(null);
 
     try {
-      const saved = await handleSave();
-      if (!saved || !mounted.current) return;
+      if (maySave && !(await handleSave())) return;
+      if (!mounted.current) return;
       const details = await completeChecklistRun(context, run.id, exit ? observation.trim() : undefined);
       if (!mounted.current) return;
       setRun((current) => ({ ...current, ...details.run }));
@@ -524,7 +530,7 @@ function ChecklistRuntimeContent() {
       ) : null}
       {consulting && schema && run ? (
         <Alert title="Somente consulta" tone="warning">
-          {APP_ONLY_NOTICE}
+          {run.isCollectionException ? APP_ONLY_NOTICE : "Você pode consultar as respostas registradas nesta vistoria."}
         </Alert>
       ) : null}
       {run?.phaseUnidentified ? <p className="ckl-muted">Fase não identificada</p> : null}
@@ -644,7 +650,8 @@ function ChecklistRuntimeContent() {
             saving={saving}
             recipientName={exit?.recipientName}
             completed={locked || confirmExit}
-            readOnly={consulting || confirmExit}
+            readOnly={!maySave || confirmExit}
+            viewOnly={!maySave}
             onAnswerChange={handleAnswerChange}
             onSave={handleSave}
             onAttachmentUploaded={(attachment) => {
@@ -670,15 +677,19 @@ function ChecklistRuntimeContent() {
 
       </div>
 
-      {schema && run && !consulting && !confirmExit && (!exit || !locked) ? (
+      {schema && run && (maySave || mayComplete) && !confirmExit && (!exit || !locked) ? (
         <StickyActionBar>
-          <Button type="button" variant="secondary" onClick={handleSave} disabled={saving || locked}>
-            {saving ? "Salvando..." : "Salvar rascunho"}
-          </Button>
-          <Button type="button" onClick={handleComplete} disabled={completing || locked}>
-            <CheckCircle2 size={16} />
-            {completing ? "Concluindo..." : "Concluir checklist"}
-          </Button>
+          {maySave ? (
+            <Button type="button" variant="secondary" onClick={handleSave} disabled={saving || locked}>
+              {saving ? "Salvando..." : "Salvar rascunho"}
+            </Button>
+          ) : null}
+          {mayComplete ? (
+            <Button type="button" onClick={handleComplete} disabled={completing || locked}>
+              <CheckCircle2 size={16} />
+              {completing ? "Concluindo..." : "Concluir checklist"}
+            </Button>
+          ) : null}
         </StickyActionBar>
       ) : null}
 

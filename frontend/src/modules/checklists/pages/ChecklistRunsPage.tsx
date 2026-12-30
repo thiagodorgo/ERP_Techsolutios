@@ -108,7 +108,7 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
   const canRunCollection = allowsCollectionWeb(session?.user.backendRoles, permissions);
   const canStartRun = canCreateRun || canRunCollection;
   const canSeeWorkOrder = can("work_orders:read");
-  const canReadCollection = can("checklist_runs:read");
+  const canReadRun = permissions.includes("checklist_runs:read");
   const context = useMemo(() => buildChecklistContext(session?.accessToken, activeContext), [activeContext, session?.accessToken]);
   const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
 
@@ -438,8 +438,7 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
                       context={context}
                       item={item}
                       state={details[item.runId]}
-                      canRun={canCreateRun}
-                      canReadCollection={canReadCollection}
+                      canReadRun={canReadRun}
                       canSeeWorkOrder={canSeeWorkOrder}
                       onRetry={() => void loadDetail(item.runId)}
                     />

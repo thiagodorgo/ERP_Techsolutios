@@ -31,6 +31,7 @@ export function ChecklistRuntimeRenderer({
   saving,
   completed,
   readOnly,
+  viewOnly,
   onAnswerChange,
   onSave,
   onAttachmentUploaded,
@@ -53,6 +54,7 @@ export function ChecklistRuntimeRenderer({
   readonly completed?: boolean;
   /** Só consulta: sem botão de ação. */
   readonly readOnly?: boolean;
+  readonly viewOnly?: boolean;
   readonly onAnswerChange: (componentId: string, value: unknown) => void;
   readonly onSave: () => Promise<unknown>;
   readonly onAttachmentUploaded: (attachment: ChecklistAttachment) => void;
@@ -95,7 +97,8 @@ export function ChecklistRuntimeRenderer({
           comparison={comparison}
           comparisonLoading={comparisonLoading}
           validationError={validationErrorByComponent.get(component.id)}
-          disabled={completed}
+          disabled={completed || viewOnly}
+          viewOnly={viewOnly}
           onChange={(value) => onAnswerChange(component.id, value)}
           onAttachmentUploaded={onAttachmentUploaded}
           onAddMarker={onAddMarker}

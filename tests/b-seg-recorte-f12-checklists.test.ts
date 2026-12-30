@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import type { AddressInfo } from "node:net";
 import test from "node:test";
+import express from "express";
 
 import { InMemoryChecklistRepository } from "../src/modules/checklists/checklist.repository.js";
+import { createChecklistRouter } from "../src/modules/checklists/checklist.routes.js";
 import { ChecklistService } from "../src/modules/checklists/checklist.service.js";
 import type { UserAccessScopeReader } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import { getMemoryImpoundChecklistLinkRepositoryForTests, ImpoundChecklistLinkService } from "../src/modules/impound/impound.checklist-link.service.js";
@@ -65,6 +68,66 @@ async function setup(role: "custody_yard" | "custody_exit", actorRole: "manager"
   const b = await create(yardB);
   return { service, repository, actor, organization, a, b, componentId, actionId, moveReachToYardB: () => { yardInReach = yardB; } };
 }
+
+test("CA-04W-2 leitura da entrada do próprio pátio preserva o alcance e a escrita", async () => {
+  const { service, repository, actor, a, b, componentId } = await setup("custody_yard", "manager");
+  const server = express().use(express.json(), createChecklistRouter(async () => service)).listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve, reject) => server.once("listening", resolve).once("error", reject));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const runPath = `/mobile/checklist-runs/${a.id}`;
+    const externalUserId = randomUUID();
+    const call = async (
+      path: string, method = "GET", body?: object, role = "legacy_yard_operator", tenantId = actor.tenantId,
+    ) => {
+      const response = await fetch(base + path, {
+        method,
+        headers: {
+          "x-tenant-id": tenantId, "x-user-id": tenantId === actor.tenantId ? actor.userId : externalUserId,
+          "x-role": role, "content-type": "application/json",
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+
+    const detail = await call(runPath + "/comparison");
+    assert.equal(detail.status, 200, JSON.stringify(detail.body));
+    assert.equal(detail.body.data.run.id, a.id);
+    assert.equal(detail.body.data.template.components[0].id, componentId);
+    assert.equal(detail.body.data.answers[0].value, "Nota original");
+    assert.equal((await call(`/mobile/checklists/${a.templateId}/render`)).status, 200);
+    const missingPhoto = await call(runPath + `/attachments/${randomUUID()}/download`);
+    assert.equal(missingPhoto.status, 404);
+    assert.equal(missingPhoto.body.error.reason, "checklist_attachment_not_found");
+
+    const otherYard = await call(`/mobile/checklist-runs/${b.id}/comparison`);
+    const otherTenant = await call(runPath + "/comparison", "GET", undefined, "legacy_yard_operator", randomUUID());
+    for (const reply of [otherYard, otherTenant]) {
+      assert.equal(reply.status, 404);
+      assert.equal(reply.body.error.reason, missingRun.reason);
+    }
+
+    const before = await repository.getRun(actor.tenantId, a.id);
+    const input = { answers: [{ componentId, value: "Nota editada" }] };
+    assert.equal((await call("/mobile/checklist-runs", "POST", { checklistId: a.templateId, answers: [] })).status, 403);
+    assert.equal((await call(runPath, "PATCH", input)).status, 403);
+    assert.equal((await call(runPath + "/complete", "POST", {})).status, 403);
+    assert.deepEqual(await repository.getRun(actor.tenantId, a.id), before);
+
+    const created = await call("/mobile/checklist-runs", "POST", { checklistId: a.templateId, answers: [] }, "legacy_yard_supervisor");
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    assert.equal(created.body.data.status, "in_progress");
+    const updated = await call(runPath, "PATCH", input, "legacy_yard_supervisor");
+    assert.equal(updated.status, 200, JSON.stringify(updated.body));
+    assert.equal(updated.body.data.answers[0].value, "Nota editada");
+    const completed = await call(runPath + "/complete", "POST", {}, "legacy_yard_supervisor");
+    assert.equal(completed.status, 200, JSON.stringify(completed.body));
+    assert.equal(completed.body.data.run.status, "completed");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
 
 for (const role of ["custody_yard", "custody_exit"] as const) {
   for (const actorRole of ["manager", "field_technician"] as const) {
