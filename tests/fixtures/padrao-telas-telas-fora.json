@@ -83,9 +83,6 @@
     "/cadastros/servicos": [
       "estilo-local"
     ],
-    "/cadastros/tabelas-valores": [
-      "estilo-local"
-    ],
     "/cadastros/tarifas": [
       "estilo-local"
     ],
@@ -371,7 +368,6 @@
     "/cadastros/guincheiros": 1,
     "/cadastros/equipes": 3,
     "/cadastros/servicos": 1,
-    "/cadastros/tabelas-valores": 9,
     "/cadastros/tarifas": 10,
     "/cadastros/filiais": 5,
     "/cadastros/credenciais-autoridade": 3,

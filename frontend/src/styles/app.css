@@ -13177,3 +13177,9 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-service-catalog-table-scroll { overflow-x: auto; contain: inline-size; }
 
 .pat-service-catalog-description { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.pat-price-tables-divider { width: 1px; align-self: stretch; background: var(--border-subtle); margin: 0 var(--space-4); }
+
+.pat-price-tables-detail-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
+
+.pat-price-tables-touch-target { min-height: 44px; }
