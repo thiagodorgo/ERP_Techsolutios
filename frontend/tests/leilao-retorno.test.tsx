@@ -353,3 +353,12 @@ test("RL-11 · quem pediu ou não pode decidir não vê a decisão; leitura que 
   }
   corrections = noCorrections;
 });
+
+// As janelas do envio e do retorno ficam em paisagem: resumo e campos lado a lado, botões sempre à vista.
+test("janelas do retorno: duas colunas e rodapé preso", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
+  const rule = (selector: string) => css.split(`\n${selector} {`).slice(1).map((part) => part.slice(0, part.indexOf("}"))).join(" ");
+  assert.match(rule(".leiloes-envio-janela .leiloes-form__cols"), /display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(rule(".leiloes-envio-janela .leiloes-form__footer"), /position: sticky; bottom: 0; background: var\(--surface-panel\)/);
+});

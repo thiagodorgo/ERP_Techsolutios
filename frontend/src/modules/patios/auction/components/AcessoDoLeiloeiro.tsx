@@ -116,6 +116,15 @@ function Janela({ context, auctioneers, initialId, onClose }: Parameters<typeof 
               <span className="leiloes-field__hint">No portal ele vê, baixa e confirma só os lotes enviados a ele.</span>
             </label>
             {access?.entryUrl ? <p className="leiloes-form__aviso">Endereço do portal: {access.entryUrl}</p> : null}
+            {issued ? (
+              <div className="leiloes-envio__quadro" role="status">
+                <strong>Copie esta chave agora. Ela aparece só desta vez.</strong>
+                <output className="pat-mono" style={{ overflowWrap: "anywhere" }}>{issued}</output>
+                <div className="pat-ab-detail-actions">
+                  <button type="button" className="pat-btn" onClick={() => void copy()}><Copy size={14} aria-hidden="true" /> {copied ? "Chave copiada" : "Copiar chave"}</button>
+                </div>
+              </div>
+            ) : null}
           </section>
 
           <section className="leiloes-envio__quadro" aria-label="Chave de acesso">
@@ -172,15 +181,6 @@ function Janela({ context, auctioneers, initialId, onClose }: Parameters<typeof 
             ) : null}
           </section>
         </div>
-        {issued ? (
-          <div className="leiloes-envio__quadro" role="status">
-            <strong>Copie esta chave agora. Ela aparece só desta vez.</strong>
-            <output className="pat-mono" style={{ overflowWrap: "anywhere" }}>{issued}</output>
-            <div className="pat-ab-detail-actions">
-              <button type="button" className="pat-btn" onClick={() => void copy()}><Copy size={14} aria-hidden="true" /> {copied ? "Chave copiada" : "Copiar chave"}</button>
-            </div>
-          </div>
-        ) : null}
         {error ? <p className="leiloes-form__erro" role="alert">{error}</p> : null}
         <div className="leiloes-form__footer">
           <button type="button" className="pat-btn" disabled={busy} onClick={onClose}>Fechar</button>
