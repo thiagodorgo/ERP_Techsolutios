@@ -12,8 +12,8 @@ export function NotificationCard({
   onOpen,
 }: {
   notification: NotificationItem;
-  onArchive: (notification: NotificationItem) => void;
-  onMarkRead: (notification: NotificationItem) => void;
+  onArchive?: (notification: NotificationItem) => void;
+  onMarkRead?: (notification: NotificationItem) => void;
   onOpen: (notification: NotificationItem) => void;
 }) {
   const canOpen = isSafeInternalActionUrl(notification.actionUrl);
@@ -34,12 +34,12 @@ export function NotificationCard({
             <ExternalLink size={14} aria-hidden /> Abrir
           </button>
         ) : null}
-        {notification.status === "unread" ? (
+        {onMarkRead && notification.status === "unread" ? (
           <button type="button" className="pat-btn" onClick={() => onMarkRead(notification)}>
             <Check size={14} aria-hidden /> Marcar como lida
           </button>
         ) : null}
-        {notification.status !== "archived" ? (
+        {onArchive && notification.status !== "archived" ? (
           <button type="button" className="pat-btn" onClick={() => onArchive(notification)}>
             <Archive size={14} aria-hidden /> Arquivar
           </button>
@@ -54,9 +54,14 @@ function isSafeInternalActionUrl(actionUrl: string | undefined): boolean {
 }
 
 function sourceLabel(sourceType: string): string {
+  if (sourceType === "work_order") return "Ordem de serviço";
   if (sourceType === "checklist_run") return "Checklist";
   if (sourceType === "audit_log") return "Auditoria";
   if (sourceType === "auth") return "Acesso";
   if (sourceType === "system") return "Sistema";
-  return sourceType.replace("_", " ");
+  if (sourceType === "maintenance_order" || sourceType === "maintenance_item") return "Manutenção";
+  if (sourceType === "inventory_item") return "Estoque";
+  if (sourceType === "insurance_policy") return "Seguro";
+  if (sourceType === "fine") return "Multa";
+  return "Outra origem";
 }

@@ -47,14 +47,14 @@ const ranking = [
 ];
 const contagens = [{ id: "cont-1", status: "aberta", abcClass: "A", notes: "Rua 3", countedCount: 2, totalCount: 5, createdAt: "2026-06-01T12:00:00.000Z" }];
 
-type Rota = "fila" | "aprovacao" | "estoque" | "item";
+type Rota = "fila" | "aprovacao" | "estoque" | "item" | "os" | "central" | "avisos";
 type Pedido = { readonly metodo: string; readonly url: string; readonly corpo: string };
 type Resposta = { readonly corpo?: unknown; readonly status?: number; readonly rede?: true; readonly espera?: Promise<void> };
 type Cenario = { readonly permissoes?: readonly string[]; readonly aparencia?: "B" | "C"; readonly endereco?: string; readonly responder?: (pedido: Pedido) => Resposta | undefined };
 
-const ENDERECO: Record<Rota, string> = { fila: "/approvals", aprovacao: "/approvals/ap-1", estoque: "/inventory", item: "/inventory/itm-1" };
+const ENDERECO: Record<Rota, string> = { fila: "/approvals", aprovacao: "/approvals/ap-1", estoque: "/inventory", item: "/inventory/itm-1", os: "/work-orders/os-1", central: "/controle/notificacoes", avisos: "/notifications" };
 /** A consulta principal de cada tela: a que decide os estados. */
-const PRINCIPAL: Record<Rota, RegExp> = { fila: /^\/api\/v1\/approvals\/pending/, aprovacao: /^\/api\/v1\/approvals\/ap-1$/, estoque: /^\/api\/v1\/inventory-items(\?|$)/, item: /^\/api\/v1\/inventory-items\/itm-1$/ };
+const PRINCIPAL: Record<Rota, RegExp> = { fila: /^\/api\/v1\/approvals\/pending/, aprovacao: /^\/api\/v1\/approvals\/ap-1$/, estoque: /^\/api\/v1\/inventory-items(\?|$)/, item: /^\/api\/v1\/inventory-items\/itm-1$/, os: /^\/api\/v1\/approvals\/pending/, central: /^\/api\/v1\/notifications\/scheduled\/central/, avisos: /^\/api\/v1\/notifications(?:\?|$)/ };
 const LEITURA = ["work_orders:read", "inventory_items:read", "stock_movements:read"];
 const TODAS = [...LEITURA, "work_orders:approve", "inventory_items:create", "inventory_items:update", "stock_movements:create", "cycle_counts:read", "cycle_counts:create"];
 
@@ -92,14 +92,30 @@ async function montar(rota: Rota, cenario: Cenario = {}) {
   const { createRoot } = await import("react-dom/client");
   const { MemoryRouter, Route, Routes } = await import("react-router-dom");
   const { mockSessionForEmail } = await import("../src/mocks/auth/context");
+  const { getStoredAuthSession, setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
   const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
   const { AuthProvider } = await import("../src/providers/AuthProvider");
   const { TenantProvider } = await import("../src/providers/TenantProvider");
-  const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+  const { PermissionProvider, usePermissions } = await import("../src/providers/PermissionProvider");
   const { ApprovalsPage } = await import("../src/modules/work-orders/pages/ApprovalsPage");
   const { ApprovalDetailPage } = await import("../src/modules/work-orders/pages/ApprovalDetailPage");
   const { EstoquePage } = await import("../src/modules/inventory/pages/EstoquePage");
+  const { NotificationsPage } = await import("../src/modules/notifications/pages/NotificationsPage");
+  const { CentralNotificacoesPage } = await import("../src/modules/notifications/pages/CentralNotificacoesPage");
   const { EstoqueDetailPage } = await import("../src/modules/inventory/pages/EstoqueDetailPage");
+  const { WorkOrderDetailView } = await import("../src/modules/work-orders/pages/WorkOrderDetailPage");
+  const { adaptWorkOrderResponse } = await import("../src/modules/work-orders/work-orders.adapter");
+  function Ordem() {
+    const { permissions } = usePermissions();
+    const workOrder = adaptWorkOrderResponse({
+      data: { id: "os-1", code: "OS-2840", title: "Remoção de veículo", status: "completed", priority: "medium" },
+    });
+    return <WorkOrderDetailView workOrder={workOrder} timeline={[]} loading={false} status="ready" error={null}
+      stale={false} lastUpdatedAt={null} timelineUnavailable={false} context={approvalContext} permissions={permissions}
+      activeTab="informacoes-gerais" onSelectTab={() => {}} onRefresh={() => {}} />;
+  }
+  const approvalContext = {};
+
 
   const permissions = [...(cenario.permissoes ?? TODAS)];
   window.localStorage.clear();
@@ -131,6 +147,9 @@ async function montar(rota: Rota, cenario: Cenario = {}) {
             <Route path="/approvals/:approvalId" element={<ApprovalDetailPage />} />
             <Route path="/inventory" element={<EstoquePage />} />
             <Route path="/inventory/:id" element={<EstoqueDetailPage />} />
+            <Route path="/work-orders/os-1" element={<Ordem />} />
+            <Route path="/controle/notificacoes" element={<CentralNotificacoesPage />} />
+            <Route path="/notifications" element={<NotificationsPage />} />
           </Routes>
         </PermissionProvider></TenantProvider></AuthProvider>
       </MemoryRouter>,
@@ -172,6 +191,14 @@ async function montar(rota: Rota, cenario: Cenario = {}) {
     await act(async () => { for (const interval of intervals) interval.fn?.(); });
     await esperar();
   };
+  const trocarPessoa = async () => {
+    const current = getStoredAuthSession();
+    assert.ok(current);
+    await act(async () => {
+      setStoredAuthSession({ ...current, sessionId: "segunda-sessao", user: { ...current.user, id: "segunda-pessoa" } });
+    });
+    await esperar();
+  };
   const html = () => serialize(container);
   const texto = () => container.textContent;
   const posts = () => pedidos.filter((pedido) => pedido.metodo !== "GET");
@@ -179,7 +206,7 @@ async function montar(rota: Rota, cenario: Cenario = {}) {
     await act(async () => { root.unmount(); });
     doc.body.removeChild(container);
   };
-  return { all, byClass, acoes, rows, row, chaves, card, cardValue, bar, state, chip, detalhes, clicar, cliqueDuplo, tecla, escrever, segundoPlano, html, texto, posts, fechar, pedidos, estado, esperar };
+  return { trocarPessoa, all, byClass, acoes, rows, row, chaves, card, cardValue, bar, state, chip, detalhes, clicar, cliqueDuplo, tecla, escrever, segundoPlano, html, texto, posts, fechar, pedidos, estado, esperar };
 }
 type Tela = Awaited<ReturnType<typeof montar>>;
 
@@ -262,19 +289,22 @@ for (const rota of ["fila", "aprovacao"] as const) {
     return tela;
   };
 
-  test(`${rota}: Aprovar e Recusar aparecem com cada permissão que decide e somem sem ela`, async () => {
-    for (const permissao of ["work_orders:approve", "work_orders:cancel"]) {
-      const tela = await abrir({ permissoes: ["work_orders:read", permissao] });
-      assert.equal(tela.acoes("Aprovar").length, 1, permissao);
-      assert.equal(tela.acoes("Recusar").length, 1, permissao);
-      assert.equal(tela.acoes("Abrir ordem de serviço")[0]?.getAttribute("href"), "/work-orders/os-1");
-      await tela.fechar();
+  test(`${rota}: T-CENTRAL-PERM exige work_orders:approve para Aprovar e Recusar`, async () => {
+    const tela = await abrir({ permissoes: ["work_orders:read", "work_orders:approve"] });
+    assert.equal(tela.acoes("Aprovar").length, 1);
+    assert.equal(tela.acoes("Recusar").length, 1);
+    assert.equal(tela.acoes("Abrir ordem de serviço")[0]?.getAttribute("href"), "/work-orders/os-1");
+    await tela.fechar();
+
+    const sem = await abrir({ permissoes: ["work_orders:read", "work_orders:cancel"] });
+    try {
+      assert.equal(sem.acoes("Aprovar").length, 0, "cancel não autoriza Aprovar");
+      assert.equal(sem.acoes("Recusar").length, 0, "cancel não autoriza Recusar");
+      assert.match(sem.texto(), /Você não tem permissão para decidir esta aprovação\./);
+      assert.equal(sem.acoes("Abrir ordem de serviço").length, 1);
+    } finally {
+      await sem.fechar();
     }
-    const sem = await abrir({ permissoes: ["work_orders:read"] });
-    assert.equal(sem.acoes("Aprovar").length + sem.acoes("Recusar").length, 0);
-    assert.match(sem.texto(), /Você não tem permissão para decidir esta aprovação\./);
-    assert.equal(sem.acoes("Abrir ordem de serviço").length, 1);
-    await sem.fechar();
   });
 
   test(`${rota}: o clique duplo em Aprovar envia uma decisão só, e a aplicada não volta a ser oferecida`, async () => {
@@ -674,4 +704,105 @@ test("fila: Detalhar fica na mesma linha de Aprovar e Recusar", async () => {
   await sem.clicar(sem.row("ap-1"));
   assert.equal(sem.acoes("Detalhar").length, 1, "quem não decide também abre a página");
   await sem.fechar();
+});
+
+test("T-CENTRAL-PERM-OS: poder cancelar a ordem não oferece a decisão na ficha", async () => {
+  const tela = await montar("os", { permissoes: ["work_orders:read", "work_orders:cancel"] });
+  try {
+    assert.match(tela.texto(), /Aprovação operacional/);
+    assert.equal(tela.acoes("Aprovar").length, 0, "cancel não autoriza Aprovar");
+    assert.equal(tela.acoes("Recusar").length + tela.acoes("Reprovar").length, 0, "cancel não autoriza recusar");
+  } finally {
+    await tela.fechar();
+  }
+});
+
+test("T-CENTRAL-OS: a ficha usa os nomes e o número do servidor e atualiza após decidir", async () => {
+  const original = { ...aprovacoes[0]!, requested_by_name: "Pessoa de Campo", record_number: "OS-2840" };
+  const tela = await montar("os", {
+    responder: ({ metodo, url }) => {
+      if (url.startsWith("/api/v1/approvals/pending")) return { corpo: { data: [original] } };
+      if (metodo === "POST" && url.endsWith("/ap-1/approve")) {
+        return { corpo: { data: {
+          ...original, status: "approved", decided_by: "chave-pessoa-revisora", decided_by_name: "Pessoa Revisora",
+          decided_at: horasAtras(0), safe_message: "Aprovação registrada.",
+        } } };
+      }
+      return undefined;
+    },
+  });
+  try {
+    assert.match(tela.texto(), /Pessoa de Campo/);
+    assert.match(tela.texto(), /Número do registro\s*OS-2840/);
+    assert.doesNotMatch(tela.texto(), /solicitante-1/);
+    await tela.clicar(tela.acoes("Aprovar")[0]!);
+    assert.deepEqual(tela.posts().map(({ url }) => url), ["/api/v1/approvals/ap-1/approve"]);
+    assert.match(tela.texto(), /Pessoa Revisora/);
+    assert.match(tela.texto(), /Aprovação registrada/);
+    assert.doesNotMatch(tela.texto(), /chave-pessoa-revisora/);
+  } finally {
+    await tela.fechar();
+  }
+});
+
+test("T-CENTRAL-TROCA: a central descarta os avisos da pessoa anterior enquanto a próxima sessão carrega", async () => {
+  const title = "Revisão de viatura agendada";
+  const entry = {
+    id: "aviso-teste", title, message: "Conferir o agendamento", notifyAt: horasAtras(-24),
+    visibility: "private", status: "pending", sourceType: "manual", mine: true,
+  };
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  const tela = await montar("central", {
+    permissoes: ["notifications:read", "notifications:create"],
+    responder: ({ url }) => url.startsWith("/api/v1/notifications/scheduled/central")
+      ? { corpo: { data: [entry] } } : undefined,
+  });
+  try {
+    assert.equal(tela.texto().includes(title), true);
+    tela.estado.responder = ({ url }) => url.startsWith("/api/v1/notifications/scheduled/central")
+      ? { espera: wait, corpo: { data: [] } } : undefined;
+    await tela.trocarPessoa();
+    assert.equal(tela.texto().includes(title), false, "a resposta anterior ainda está visível");
+  } finally {
+    release();
+    await tela.fechar();
+  }
+});
+
+test("T-CENTRAL-FILTROS: a central abre as datas só pelo botão Filtrar", async () => {
+  const tela = await montar("central", { permissoes: ["notifications:create"] });
+  const datas = () => tela.all((el) => el.localName === "input" && propsOf(el).type === "date");
+  try {
+    assert.equal(datas().length, 0, "filtros de data começam fechados");
+    assert.equal(tela.acoes("Filtrar")[0]?.getAttribute("aria-expanded"), "false");
+    await tela.clicar(tela.acoes("Filtrar")[0]!);
+    assert.equal(datas().length, 2);
+    await tela.clicar(tela.acoes("Filtrar")[0]!);
+    assert.equal(datas().length, 0);
+  } finally {
+    await tela.fechar();
+  }
+});
+
+test("T-CENTRAL-PERM-AVISOS: a leitura do sino não oferece ações de atualização", async () => {
+  const entry = {
+    id: "aviso-1", type: "approval.approved", title: "Aprovação registrada", message: "A aprovação operacional foi registrada.",
+    severity: "success", status: "unread", sourceType: "work_order", createdAt: horasAtras(1), updatedAt: horasAtras(1),
+  };
+  for (const editavel of [false, true]) {
+    const tela = await montar("avisos", {
+      permissoes: editavel ? ["notifications:read", "notifications:update"] : ["notifications:read"],
+      responder: ({ url }) => PRINCIPAL.avisos.test(url) ? { corpo: { data: [entry] } } : undefined,
+    });
+    try {
+      await tela.clicar(tela.row(entry.id));
+      assert.match(tela.texto(), /A aprovação operacional foi registrada/);
+      assert.equal(tela.acoes("Marcar como lida").length, Number(editavel), "leitura não autoriza Marcar como lida");
+      assert.equal(tela.acoes("Marcar todas como lidas").length, Number(editavel), "leitura não autoriza Marcar todas como lidas");
+      assert.equal(tela.acoes("Arquivar").length, Number(editavel), "leitura não autoriza Arquivar");
+    } finally {
+      await tela.fechar();
+    }
+  }
 });

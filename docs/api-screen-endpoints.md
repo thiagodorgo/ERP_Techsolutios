@@ -421,10 +421,13 @@ somente-leitura). Legenda de status: **integrated** (consome endpoint real) ·
 | Checklists operacionais | GET /mobile/checklists/available | mock-flag | |
 | Execução de checklist | POST /mobile/checklist-runs (+/:id,/complete,/markers,/divergence,/comparison) | mock-flag | |
 | Evidências (checklist) | POST /mobile/checklist-runs/:runId/attachments; GET /download | mock-flag | UI nunca expõe path/bucket/URL |
-| Aprovação (na OS) | GET /approvals/pending; POST /approve·/reject | integrated (B-121) | dentro do Detalhe; RBAC + motivo obrigatório na reprovação |
-| Notificações | GET /notifications·/unread-count; POST /read·/read-all·/archive | mock-flag | |
+| Aprovação operacional | GET /approvals/pending e /approvals/:approvalId; POST /approvals/:approvalId/approve ou /reject | integrated (B-121) | fila, detalhe e aba Informações gerais da OS |
+| Notificações | GET /notifications e /notifications/unread-count; POST /notifications/read-all, /notifications/:notificationId/read e /notifications/:notificationId/archive | integrated | leitura com notifications:read, ações com notifications:update |
+| Central de Notificações | GET /notifications/scheduled/central; DELETE /notifications/scheduled/central/:scheduledNotificationId; POST /notifications/scheduled | integrated | gestão com notifications:create |
 | Admin de checklists | GET/POST /tenant/checklists, GET /tenant/checklist-components, PATCH/DELETE, POST /publish | mock-flag | |
 | Settings mínimo | — | planned | sem backend de settings; lacuna documentada |
+
+O servidor exige `work_orders:read` para consultar a fila ou o detalhe e `work_orders:approve` para decidir. A reprovação exige motivo. O mesmo DTO devolve `requested_by_name` e `decided_by_name` quando a pessoa pode consultar o cadastro, e `record_number` quando o número da ordem de serviço está disponível pelo recorte de leitura da ordem. Os campos podem vir nulos. A interface omite a propriedade nesses casos.
 
 ### Lacunas priorizadas (próximos PRs do B-121)
 1. ✅ **Dashboard enriquecido (B-124)**: `/operations/dispatches` + `/field-locations/latest` integrados ao Dashboard (KPIs, fila crítica combinada, despachos ativos, status de campo, alertas, eventos). Dashboard, Detalhe da OS e Aprovação já haviam sido religados no B-121.

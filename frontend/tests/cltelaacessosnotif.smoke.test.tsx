@@ -309,7 +309,7 @@ test("notificações: Abrir, Marcar como lida, Arquivar e Cancelar ficam no deta
 
   const soLe = await montar("inbox", { permissions: ["notifications:read"] });
   for (const nome of ["Nova notificação", "Gerar alertas"]) assert.equal(soLe.botao(nome), undefined, nome);
-  assert.equal(soLe.botao("Marcar todas como lidas") !== undefined, true);
+  assert.equal(soLe.botao("Marcar todas como lidas"), undefined);
   assert.doesNotMatch(soLe.texto(), /Notificações agendadas/);
   assert.equal(soLe.rows().length, 3);
   await soLe.fechar();

@@ -94,7 +94,7 @@ export function NotificationsPage() {
   const navigate = useNavigate();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const { can } = usePermissions();
+  const { permissions } = usePermissions();
   const [searchParams, setSearchParams] = useSearchParams();
   const listRequest = useRef(0);
   const [loaded, setLoaded] = useState<Loaded<NotificationItem> | null>(null);
@@ -107,9 +107,9 @@ export function NotificationsPage() {
   const [error, setError] = useState<string | null>(null);
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
   const context = useMemo(() => buildNotificationContext(session?.accessToken, activeContext), [activeContext, session?.accessToken]);
-  const canManage = can("notifications:update");
+  const canManage = permissions.includes("notifications:update");
   // Backend é a autoridade: `notifications:create` separa "criar/gerir/broadcast" de "ler as minhas".
-  const canCreate = can("notifications:create");
+  const canCreate = permissions.includes("notifications:create");
 
   // ── Notificações agendadas (motor Ω4C PR-04) — fundação do criador; central tenant-wide é PR-20 ──
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -377,10 +377,12 @@ export function NotificationsPage() {
                 Gerar alertas
               </button>
             ) : null}
-            <button type="button" className="pat-btn" onClick={handleMarkAllRead} disabled={loadedUnread === 0 || Boolean(actionLoading)}>
-              <CheckCheck size={15} aria-hidden />
-              Marcar todas como lidas
-            </button>
+            {canManage ? (
+              <button type="button" className="pat-btn" onClick={handleMarkAllRead} disabled={loadedUnread === 0 || Boolean(actionLoading)}>
+                <CheckCheck size={15} aria-hidden />
+                Marcar todas como lidas
+              </button>
+            ) : null}
             {canCreate ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={() => setDialogOpen(true)}>
                 <Plus size={15} aria-hidden />
@@ -516,8 +518,8 @@ export function NotificationsPage() {
             notifications={visibleNotifications}
             expandedId={expanded}
             onToggle={(item) => toggle(item.id)}
-            onArchive={handleArchive}
-            onMarkRead={handleMarkRead}
+            onArchive={canManage ? handleArchive : undefined}
+            onMarkRead={canManage ? handleMarkRead : undefined}
             onOpen={handleOpen}
           />
         ) : null}

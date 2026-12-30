@@ -1,4 +1,4 @@
-import { Ban, CalendarClock, List, Plus, Send, Trash2 } from "lucide-react";
+import { Ban, CalendarClock, Filter, List, Plus, Send, Trash2 } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -58,6 +58,7 @@ const LOAD_ERROR = "Não foi possível carregar as notificações agendadas.";
 type ListFilter = { readonly kind: "status"; readonly key: string } | { readonly kind: "source"; readonly key: string };
 
 const sourceKey = (item: CentralScheduledNotificationView) => item.sourceType || "none";
+const dateLabel = (value: string) => value.split("-").reverse().join("/");
 
 // ── View pura (SSR-testável; totalmente controlada pelo container) ────────────────
 export type CentralNotificacoesViewProps = {
@@ -113,17 +114,17 @@ export function CentralNotificacoesView({
   initialExpandedId = null,
 }: CentralNotificacoesViewProps) {
   const [listFilter, setListFilter] = useState<ListFilter | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(initialExpandedId);
   // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
-  const tight = useNarrowScreen("(max-width: 800px)");
+  const tight = useNarrowScreen("(max-width: 1024px)");
   const columns: DenseColumn<CentralScheduledNotificationView>[] = [
     {
       key: "title",
       header: "Título",
-      width: "23%",
       render: (item) => (
         <span style={titleRowStyle}>
-          <strong>{item.title || "—"}</strong>
+          <span>{item.title || "—"}</span>
           {item.mine ? <Chip tone="info">Você</Chip> : null}
         </span>
       ),
@@ -177,33 +178,29 @@ export function CentralNotificacoesView({
       kicker="Controle · Notificações"
       title="Central de Notificações"
       subtitle="Todas as notificações agendadas da organização — de manutenção, multas, seguros, contas a pagar e avisos avulsos."
-      actions={
-        canCreate ? (
-          <Button type="button" onClick={onCreateClick}>
-            <Plus size={16} aria-hidden /> Cadastrar notificação
-          </Button>
-        ) : undefined
-      }
+      actions={forbidden ? undefined : (
+        <>
+          <button type="button" className="pat-btn" aria-expanded={filtersOpen}
+            aria-controls={filtersOpen ? "notificacoes-filtros-avancados" : undefined}
+            onClick={() => setFiltersOpen((open) => !open)}>
+            <Filter size={15} aria-hidden /> Filtrar
+          </button>
+          {canCreate ? (
+            <Button type="button" onClick={onCreateClick}>
+              <Plus size={16} aria-hidden /> Cadastrar notificação
+            </Button>
+          ) : null}
+        </>
+      )}
     />
   );
 
-  const filters = (
-    <div style={actionsStyle}>
-      <Select
-        label="Situação"
-        value={statusFilter}
-        onChange={(event) => onStatusFilterChange(event.target.value as CentralScheduledNotificationStatusFilter)}
-      >
-        {STATUS_FILTER_OPTIONS.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </Select>
+  const advancedFilters = (
+    <div id="notificacoes-filtros-avancados" className="pat-filter-card" style={actionsStyle}>
       <Input label="De" type="date" value={from} onChange={(event) => onFromChange(event.target.value)} />
       <Input label="Até" type="date" value={to} onChange={(event) => onToChange(event.target.value)} />
       {canCreate && onInvalidSourceChange ? (
-        <label><input type="checkbox" checked={invalidSource} onChange={(event) => onInvalidSourceChange(event.target.checked)} /> Avisos com fonte inválida</label>
+        <label><input type="checkbox" checked={invalidSource} onChange={(event) => onInvalidSourceChange(event.target.checked)} /> Avisos com origem indisponível</label>
       ) : null}
     </div>
   );
@@ -224,7 +221,6 @@ export function CentralNotificacoesView({
   return (
     <section className="page-stack work-orders-page">
       {header}
-      {filters}
 
       {staleAt ? <StaleDataBanner lastUpdatedAt={staleAt} onRetry={onRetry} /> : null}
 
@@ -281,17 +277,36 @@ export function CentralNotificacoesView({
         </Card>
       ) : null}
 
+      {filtersOpen ? advancedFilters : null}
+      <FilterChip
+        label={[from ? `De ${dateLabel(from)}` : "", to ? `Até ${dateLabel(to)}` : "",
+          invalidSource ? "Origem indisponível" : ""].filter(Boolean).join(" · ") || null}
+        onClear={() => {
+          onFromChange("");
+          onToChange("");
+          onInvalidSourceChange?.(false);
+        }}
+      />
       <FilterChip label={chipLabel} onClear={() => applyFilter(null)} />
 
       <Card
         title="Notificações agendadas"
         action={
-          noData ? undefined : (
-            <span style={countStyle}>
-              {visible.length} notificação(ões){truncated ? ` · nos primeiros ${items.length}` : ""}
-              {isRefreshing ? " · atualizando…" : ""}
-            </span>
-          )
+          <div style={actionsStyle}>
+            <Select label="Situação" value={statusFilter} onChange={(event) => {
+              applyFilter(null);
+              onStatusFilterChange(event.target.value as CentralScheduledNotificationStatusFilter);
+            }}>
+              {STATUS_FILTER_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            </Select>
+            {noData ? null : (
+              <span style={countStyle}>
+                {visible.length} {visible.length === 1 ? "notificação" : "notificações"}
+                {truncated ? ` · nos primeiros ${items.length}` : ""}
+                {isRefreshing ? " · atualizando…" : ""}
+              </span>
+            )}
+          </div>
         }
       >
         {loading && items.length === 0 ? <Skeleton lines={6} /> : null}
@@ -337,7 +352,7 @@ export function CentralNotificacoesView({
                   <DetailProp label="Situação">{getScheduledStatusLabel(item.status)}</DetailProp>
                 </div>
                 {/* Excluir = soft-cancel; só faz sentido em PENDENTE (RN-NOTIFCEN-04). */}
-                {item.status === "pending" ? (
+                {canCreate && item.status === "pending" ? (
                   <div className="pat-ab-detail-actions" role="group" aria-label="Ações">
                     <button
                       type="button"
@@ -363,13 +378,18 @@ export function CentralNotificacoesView({
 export function CentralNotificacoesPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const { can } = usePermissions();
   const context = useMemo(
     () => buildCentralContext(session?.accessToken, activeContext),
     [activeContext, session?.accessToken],
   );
+  const scope = JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId]);
+  return <CentralScheduledNotifications key={scope} context={context} />;
+}
+
+function CentralScheduledNotifications({ context }: { context: ReturnType<typeof buildCentralContext> }) {
+  const { permissions } = usePermissions();
   // Backend é a autoridade: a Central é gestão/broadcast (notifications:create), NÃO o inbox (read).
-  const canCreate = can("notifications:create");
+  const canCreate = permissions.includes("notifications:create");
 
   const [statusFilter, setStatusFilter] = useState<CentralScheduledNotificationStatusFilter>("all");
   const [from, setFrom] = useState("");
@@ -393,7 +413,7 @@ export function CentralNotificacoesPage() {
   // WS-UI-REFRESH — em segundo plano (background) NÃO mostra skeleton: mantém a lista visível sem flicker.
   const load = useCallback(
     async (background = false) => {
-      if (!context) return;
+      if (!context || !canCreate) return;
 
       if (background) setIsRefreshing(true);
       else setLoading(true);
@@ -422,7 +442,7 @@ export function CentralNotificacoesPage() {
         setIsRefreshing(false);
       }
     },
-    [context, statusFilter, from, to, invalidSource, listKey],
+    [context, canCreate, statusFilter, from, to, invalidSource, listKey],
   );
 
   useEffect(() => {
@@ -430,7 +450,7 @@ export function CentralNotificacoesPage() {
   }, [load]);
 
   // O sistema recarrega sozinho em segundo plano (dados desatualizados §7); pausa se não há acesso.
-  useAutoRefresh(load, { enabled: Boolean(context) && !forbidden });
+  useAutoRefresh(load, { enabled: Boolean(context) && canCreate && !forbidden });
 
   function handleCreated() {
     setFeedback("Notificação agendada com sucesso.");
@@ -469,7 +489,7 @@ export function CentralNotificacoesPage() {
         items={items}
         loading={loading}
         isRefreshing={isRefreshing}
-        forbidden={forbidden}
+        forbidden={forbidden || !canCreate}
         error={error}
         feedback={feedback}
         statusFilter={statusFilter}

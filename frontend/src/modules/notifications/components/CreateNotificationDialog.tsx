@@ -39,6 +39,12 @@ const sectionTitleStyle: CSSProperties = {
   gap: "var(--space-6)",
 };
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "var(--space-12)" };
+const formColumns: CSSProperties = {
+  display: "grid",
+  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 190px), 1fr))",
+  alignItems: "start",
+  gap: "var(--space-16)",
+};
 const formStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-16)", padding: "var(--space-4) 0" };
 const hintStyle: CSSProperties = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", margin: 0 };
 const pickerStyle: CSSProperties = {
@@ -133,93 +139,96 @@ export function CreateNotificationForm({
         </Alert>
       ) : null}
 
-      {/* Seção 1 — Quando */}
-      <section style={sectionStyle}>
-        <SectionTitle icon={<CalendarClock size={14} aria-hidden />}>Quando</SectionTitle>
-        <div style={gridStyle}>
-          <Input
-            label="Data e Hora *"
-            type="datetime-local"
-            value={notifyAt}
-            onChange={(event) => onNotifyAtChange(event.target.value)}
-          />
-          <Select label="Antecedência" value={remindBefore} onChange={(event) => onRemindBeforeChange(event.target.value)}>
-            {REMIND_BEFORE_OPTIONS.map((option) => (
-              <option key={option.value || "none"} value={option.value}>
-                {option.label}
+      <div style={formColumns}>
+        {/* Seção 1 — Quando */}
+        <section style={sectionStyle}>
+          <SectionTitle icon={<CalendarClock size={14} aria-hidden />}>Quando</SectionTitle>
+          <div style={gridStyle}>
+            <Input
+              label="Data e Hora *"
+              type="datetime-local"
+              value={notifyAt}
+              onChange={(event) => onNotifyAtChange(event.target.value)}
+            />
+            <Select label="Antecedência" value={remindBefore} onChange={(event) => onRemindBeforeChange(event.target.value)}>
+              {REMIND_BEFORE_OPTIONS.map((option) => (
+                <option key={option.value || "none"} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <p style={hintStyle}>A antecedência gera um lembrete antes da data e hora escolhidas.</p>
+        </section>
+
+        {/* Seção 2 — Conteúdo */}
+        <section style={sectionStyle}>
+          <SectionTitle icon={<Send size={14} aria-hidden />}>Conteúdo</SectionTitle>
+          <label className="ui-field">
+            <span>Título *</span>
+            <input
+              className="ui-input"
+              value={title}
+              maxLength={200}
+              autoComplete="off"
+              ref={titleRef}
+              onChange={(event) => onTitleChange(event.target.value)}
+            />
+          </label>
+          <label className="ui-field">
+            <span>Mensagem *</span>
+            <textarea
+              className="ui-input"
+              style={textareaStyle}
+              value={message}
+              maxLength={2000}
+              rows={3}
+              onChange={(event) => onMessageChange(event.target.value)}
+            />
+          </label>
+        </section>
+
+        {/* Seção 3 — Destinatários */}
+        <section style={sectionStyle}>
+          <SectionTitle icon={<Users size={14} aria-hidden />}>Destinatários</SectionTitle>
+          <Select
+            label="Tipo *"
+            value={visibility}
+            onChange={(event) => onVisibilityChange(event.target.value as ScheduledNotificationVisibility)}
+          >
+            {VISIBILITY_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {`${option.label} — ${option.hint}`}
               </option>
             ))}
           </Select>
-        </div>
-        <p style={hintStyle}>A antecedência gera um lembrete antes da data e hora escolhidas.</p>
-      </section>
 
-      {/* Seção 2 — Conteúdo */}
-      <section style={sectionStyle}>
-        <SectionTitle icon={<Send size={14} aria-hidden />}>Conteúdo</SectionTitle>
-        <label className="ui-field">
-          <span>Título *</span>
-          <input
-            className="ui-input"
-            value={title}
-            maxLength={200}
-            autoComplete="off"
-            ref={titleRef}
-            onChange={(event) => onTitleChange(event.target.value)}
-          />
-        </label>
-        <label className="ui-field">
-          <span>Mensagem *</span>
-          <textarea
-            className="ui-input"
-            style={textareaStyle}
-            value={message}
-            maxLength={2000}
-            rows={3}
-            onChange={(event) => onMessageChange(event.target.value)}
-          />
-        </label>
-      </section>
+          {visibility === "custom" ? (
+            <div style={pickerStyle} role="group" aria-label="Selecionar destinatários">
+              {recipientsUnavailable ? (
+                <Alert title="Destinatários indisponíveis" tone="warning">
+                  Não foi possível carregar os usuários da organização agora. Tente novamente mais tarde.
+                </Alert>
+              ) : recipientsLoading ? (
+                <Skeleton lines={3} />
+              ) : recipients.length === 0 ? (
+                <EmptyState title="Nenhum usuário disponível" detail="Não há usuários ativos para selecionar nesta organização." />
+              ) : (
+                recipients.map((recipient) => (
+                  <Checkbox
+                    key={recipient.id}
+                    label={recipient.name}
+                    checked={selectedRecipientIds.includes(recipient.id)}
+                    onChange={() => onToggleRecipient(recipient.id)}
+                  />
+                ))
+              )}
+            </div>
+          ) : null}
+          {selectedHint ? <p style={hintStyle}>{selectedHint}</p> : null}
+        </section>
 
-      {/* Seção 3 — Destinatários */}
-      <section style={sectionStyle}>
-        <SectionTitle icon={<Users size={14} aria-hidden />}>Destinatários</SectionTitle>
-        <Select
-          label="Tipo *"
-          value={visibility}
-          onChange={(event) => onVisibilityChange(event.target.value as ScheduledNotificationVisibility)}
-        >
-          {VISIBILITY_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {`${option.label} — ${option.hint}`}
-            </option>
-          ))}
-        </Select>
-
-        {visibility === "custom" ? (
-          <div style={pickerStyle} role="group" aria-label="Selecionar destinatários">
-            {recipientsUnavailable ? (
-              <Alert title="Destinatários indisponíveis" tone="warning">
-                Não foi possível carregar os usuários da organização agora. Tente novamente mais tarde.
-              </Alert>
-            ) : recipientsLoading ? (
-              <Skeleton lines={3} />
-            ) : recipients.length === 0 ? (
-              <EmptyState title="Nenhum usuário disponível" detail="Não há usuários ativos para selecionar nesta organização." />
-            ) : (
-              recipients.map((recipient) => (
-                <Checkbox
-                  key={recipient.id}
-                  label={recipient.name}
-                  checked={selectedRecipientIds.includes(recipient.id)}
-                  onChange={() => onToggleRecipient(recipient.id)}
-                />
-              ))
-            )}
-          </div>
-        ) : null}
-        {selectedHint ? <p style={hintStyle}>{selectedHint}</p> : null}
-      </section>
+      </div>
 
       <div style={actionsStyle}>
         <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
@@ -348,8 +357,8 @@ export function CreateNotificationDialog({ open, onClose, context, onCreated, de
   }
 
   return (
-    <Modal title="Nova notificação" open={open} onClose={handleClose}>
-      <p>Origem: {getSourceTypeLabel(source?.sourceType ?? "manual")}</p>
+    <Modal title="Nova notificação" open={open} onClose={handleClose} size="lg">
+      {source?.sourceType && source.sourceType !== "manual" ? <p>Origem: {getSourceTypeLabel(source.sourceType)}</p> : null}
       <CreateNotificationForm
         notifyAt={notifyAt}
         remindBefore={remindBefore}
