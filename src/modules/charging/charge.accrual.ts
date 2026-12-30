@@ -112,13 +112,13 @@ function daysBetweenDateStr(from: string, to: string): number {
 }
 
 // ── Contagem por modelo ─────────────────────────────────────────────────────────────────────────────────────
-// Une somente suspensões que se sobrepõem ou se tocam, sem contar a interseção duas vezes.
+// Une suspensões sobrepostas sem contar a interseção duas vezes.
 function unionOfSuspensions(suspensions: readonly AccrualSuspension[]): AccrualSuspension[] {
   const union: AccrualSuspension[] = [];
   for (const next of [...suspensions].sort((a, b) => +a.from - +b.from)) {
     if (next.to && next.to <= next.from) continue;
     const last = union.at(-1);
-    if (!last || (last.to && last.to < next.from)) {
+    if (!last || (last.to && last.to <= next.from)) {
       union.push({ from: next.from, to: next.to });
     } else if (last.to && (!next.to || next.to > last.to)) {
       union[union.length - 1] = { from: last.from, to: next.to };
@@ -131,6 +131,7 @@ function rollingCustodySegments(params: AccrualParams): AccrualParams[] {
   const interruptions = params.suspensions
     .filter((suspension) => suspension.restartOnReturn && suspension.from <= params.asOf)
     .sort((a, b) => +a.from - +b.from);
+  if (interruptions.length === 0) return params.asOf > params.t0 ? [params] : [];
   const pauses = unionOfSuspensions(params.suspensions.filter((suspension) => !suspension.restartOnReturn));
   const segments: AccrualParams[] = [];
   let start = params.t0;
@@ -167,10 +168,11 @@ function suspendedLocalDates(params: AccrualParams): Set<string> {
   const start = localDateStr(params.t0, timezone);
   const end = localDateStr(asOf, timezone);
   const suspended = new Set<string>();
-  for (const suspension of unionOfSuspensions(suspensions)) {
+  const hasRepair = suspensions.some((suspension) => suspension.restartOnReturn && suspension.from <= asOf);
+  for (const suspension of hasRepair ? unionOfSuspensions(suspensions) : suspensions) {
     let fromDate = localDateStr(suspension.from, timezone);
     if (fromDate < start) fromDate = start;
-    if (suspension.to && suspension.to <= asOf) {
+    if (suspension.to && (!hasRepair || suspension.to <= asOf)) {
       let toDate = localDateStr(suspension.to, timezone);
       if (toDate > end) toDate = end;
       const between = daysBetweenDateStr(fromDate, toDate) - 1; // estritamente entre: os dias de ida e volta cobram
@@ -225,12 +227,13 @@ function capCountFor(params: AccrualParams): number | null {
 }
 
 // Instante real em que o relógio fora-do-leilão marca outOfAuctionMs (soma as suspensões já atravessadas).
-function instantForRollingPeriod(outOfAuctionMs: number, params: AccrualParams): Date {
+function instantForRollingPeriod(outOfAuctionMs: number, params: AccrualParams, boundedByRepair: boolean): Date {
   let instant = params.t0.getTime() + outOfAuctionMs;
   for (const suspension of params.suspensions) {
-    const from = Math.max(suspension.from.getTime(), params.t0.getTime());
-    if (from > instant) break;
-    const to = Math.min(suspension.to?.getTime() ?? params.asOf.getTime(), params.asOf.getTime());
+    const from = boundedByRepair ? Math.max(+suspension.from, +params.t0) : +suspension.from;
+    if (from > instant) continue;
+    const end = suspension.to?.getTime() ?? +params.asOf;
+    const to = boundedByRepair ? Math.min(end, +params.asOf) : end;
     const duration = to - from;
     if (duration > 0) instant += duration;
   }
@@ -245,7 +248,7 @@ function periodFor(n: number, params: AccrualParams): DuePeriod {
     for (const segment of rollingCustodySegments(params)) {
       const count = Math.floor(rollingTime(segment) / MS_PER_DAY);
       if (ordinal <= count) {
-        const refInstant = instantForRollingPeriod((ordinal - 1) * MS_PER_DAY, segment);
+        const refInstant = instantForRollingPeriod((ordinal - 1) * MS_PER_DAY, segment, segment !== params);
         return { periodSeq: n, refDate: localDateStr(refInstant, params.timezone), refInstant };
       }
       ordinal -= count;
