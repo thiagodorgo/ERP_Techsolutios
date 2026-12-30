@@ -7,6 +7,7 @@ import { projectionFromMemory, projectionItemsFromMemory } from "./report.cash-f
 import type { CashFlowProjectionItemsQuery, CashFlowProjectionItemsResult, CashFlowProjectionQuery, CashFlowProjectionRepositoryResult, ProjectionData } from "./report.types.js";
 import { parseStockSuspensions, STOCK_CAP_DAYS_SETTING_KEY, stockTermNumber } from "../charging/charge.stock.js";
 import { ENTRY_YARD_ID_SQL } from "../impound/impound-yard-transfer.js";
+import { REPAIR_DAILY_SUSPENSION } from "../impound/impound.types.js";
 import type { ProcessCharge } from "../charging/charge.types.js";
 import { toMoneyString } from "../charging/charge.validators.js";
 import { readUnconfirmedM04TitleIds } from "./report.history.repository.js";
@@ -138,7 +139,8 @@ export class PrismaReportRepository implements ReportRepository {
         LEFT JOIN LATERAL (
           SELECT jsonb_agg(jsonb_build_object(
                    'from', floor(extract(epoch FROM ids.started_at) * 1000),
-                   'to', CASE WHEN ids.ended_at IS NULL THEN NULL ELSE floor(extract(epoch FROM ids.ended_at) * 1000) END
+                   'to', CASE WHEN ids.ended_at IS NULL THEN NULL ELSE floor(extract(epoch FROM ids.ended_at) * 1000) END,
+                   'restartOnReturn', ids.reason = ${REPAIR_DAILY_SUSPENSION}
                  ) ORDER BY ids.started_at ASC) AS suspensions
           FROM impound_daily_suspensions ids
           WHERE ids.tenant_id = ip.tenant_id AND ids.process_id = ip.id

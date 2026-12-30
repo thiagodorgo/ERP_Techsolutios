@@ -128,6 +128,7 @@ function mountTransferHarness(drill: PrismaClient, tenantId: string): TransferHa
   } as unknown as AuthorityRepairPhotoDeps["impound"];
 
   const service = new AuthorityRepairPhotoService({
+    currentProcessAccess: async () => true,
     tenantId,
     credentials: new PrismaAuthorityCredentialRepository(drill),
     approvals: { findLinkedRelease: async () => ({ releaseId, alreadyApproved: true }) } as unknown as AuthorityRepairPhotoDeps["approvals"],

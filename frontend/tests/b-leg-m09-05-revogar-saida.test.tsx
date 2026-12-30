@@ -275,6 +275,27 @@ test("revogar a saída: só com as três permissões, só com o veículo já sa�
   }
 });
 
+test("T-LIB-REVOGA · quem autorizou recebe a orientação sem poder abrir a revogação", async () => {
+  const approved = {
+    ...REVOKED.data,
+    authorityApprovedAt: "2026-10-09T12:00:00Z",
+    releasedAt: "2026-10-09T13:00:00Z",
+  };
+  for (const who of [mockSession.user.id, "outra-pessoa"]) {
+    seed(ALL);
+    resetNet({ release: { ...approved, authorityApprovedBy: who } });
+    const view = await mount();
+    try {
+      const authored = who === mockSession.user.id;
+      assert.equal(Boolean(button(view.container, OPEN)), !authored, "a recusa conhecida não vira botão");
+      assert.equal(/Quem autorizou a saída não pode revogá-la/.test(text(view.container)), authored);
+      assert.equal(net.posts.length, 0);
+    } finally {
+      await view.unmount();
+    }
+  }
+});
+
 test("revogar a saída: a janela explica, manda o pedido e mostra o retorno com o link", async () => {
   seed(ALL);
   resetNet({ replies: { [REVERT_PATH]: { status: 200, body: REVOKED } } });
@@ -405,7 +426,7 @@ test("veículo liberado: a data e o comprovante aparecem ao reabrir a ficha, sem
   const view = await mount();
   assert.match(text(view.container), /Restituição definitiva concluída em 05\/10\/2026/);
   assert.ok(byAria(view.container, RECEIPT));
-  assert.doesNotMatch(text(view.container), /Consumar liberação/);
+  assert.doesNotMatch(text(view.container), /Concluir liberação/);
   assert.match(text(view.container), /A liberação foi concluída\. Não há requisito pendente/);
   await view.unmount();
 });
@@ -442,7 +463,7 @@ test("a liberação já concluída não volta a oferecer a conclusão enquanto a
   resetNet({ status: "RELEASE_IN_PROGRESS", statusLabel: "Liberação em andamento", release: EXITED });
   const view = await mount();
   try {
-    assert.doesNotMatch(text(view.container), /Consumar liberação/);
+    assert.doesNotMatch(text(view.container), /Concluir liberação/);
     assert.ok(byAria(view.container, RECEIPT));
   } finally {
     await view.unmount();
@@ -452,7 +473,7 @@ test("a liberação já concluída não volta a oferecer a conclusão enquanto a
 const OPEN_RELEASE = { ...REVOKED.data, kindLabel: "Restituição definitiva", status: "IN_PROGRESS", statusLabel: "Em andamento", version: "rel-1:1" };
 const CHECK = { id: "chk-1", releaseId: "rel-1", code: "OUTRO_ITEM", label: "Item conferido", required: true, satisfied: false, note: null };
 
-test("salvar um requisito não diz Consumando, e o servidor ocupado aparece com a orientação dele", async () => {
+test("salvar um requisito não diz Concluindo, e o servidor ocupado aparece com a orientação dele", async () => {
   seed([...ALL, "release:process", "charging:read"]);
   resetNet({
     status: "RELEASE_IN_PROGRESS",
@@ -469,8 +490,8 @@ test("salvar um requisito não diz Consumando, e o servidor ocupado aparece com 
     await act(async () => void (propsOf(box!).onChange as (event: unknown) => void)({ target: { checked: true }, currentTarget: { checked: true } }));
     await settle();
     assert.match(text(view.container), /Salvando…/);
-    assert.doesNotMatch(text(view.container), /Consumando/);
-    assert.equal(isDisabled(byAria(view.container, "Consumar liberação")), true);
+    assert.doesNotMatch(text(view.container), /Concluindo/);
+    assert.equal(isDisabled(byAria(view.container, "Concluir liberação")), true);
     free();
     await settle();
     assert.match(text(view.container), /O sistema está ocupado\. Tente de novo em instantes\./);

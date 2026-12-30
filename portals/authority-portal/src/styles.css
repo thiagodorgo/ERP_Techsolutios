@@ -907,6 +907,22 @@ body {
   margin-top: 0;
 }
 
+.repair-upload-error:empty {
+  display: none;
+}
+
+.repair-photo-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+}
+
+.repair-photo-strip .photo-thumb {
+  flex: 0 0 min(16rem, 85%);
+  scroll-snap-align: start;
+}
+
 .photo-thumb {
   margin: 0;
 }

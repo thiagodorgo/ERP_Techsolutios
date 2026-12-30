@@ -57,6 +57,10 @@ export type PortalQueueListInput = {
   readonly offset: number;
 };
 
+export type PortalProcessScope = Pick<PortalQueueListInput, "tenantId" | "unitIds"> & {
+  readonly processId: string;
+};
+
 type PortalPresentationScope = {
   readonly tenantId: string;
   readonly unitIds: readonly string[];
@@ -158,6 +162,17 @@ export class InMemoryAuthorityPortalQueueRepository implements AuthorityPortalQu
     this.serviceOrderUnits.clear();
   }
 
+  private includesServiceOrder(unitIds: readonly string[], serviceOrderId: string | undefined): boolean {
+    const unitId = serviceOrderId ? this.serviceOrderUnits.get(serviceOrderId) : undefined;
+    return unitId !== undefined && unitIds.includes(unitId);
+  }
+
+  async hasProcessInScope(input: PortalProcessScope): Promise<boolean> {
+    if (input.unitIds.length === 0) return false;
+    const process = await getMemoryImpoundRepositoryForTests().findProcessById(input.tenantId, input.processId);
+    return this.includesServiceOrder(input.unitIds, process?.serviceOrderId);
+  }
+
   async listProcesses(input: PortalQueueListInput): Promise<PortalQueuePage<PortalQueueProcessRow>> {
     if (input.unitIds.length === 0) return { items: [], total: 0 };
     const impound = getMemoryImpoundRepositoryForTests();
@@ -168,10 +183,7 @@ export class InMemoryAuthorityPortalQueueRepository implements AuthorityPortalQu
       limit: 10_000,
       offset: 0,
     });
-    const inScope = scoped.items.filter((process) => {
-      const unitId = process.serviceOrderId ? this.serviceOrderUnits.get(process.serviceOrderId) : undefined;
-      return unitId !== undefined && input.unitIds.includes(unitId);
-    });
+    const inScope = scoped.items.filter((process) => this.includesServiceOrder(input.unitIds, process.serviceOrderId));
     const rows: PortalQueueProcessRow[] = [];
     for (const process of inScope) {
       const yard = process.yardId ? await yards.findYardById(input.tenantId, process.yardId) : undefined;
@@ -207,8 +219,7 @@ export class InMemoryAuthorityPortalQueueRepository implements AuthorityPortalQu
         : input.state ? state !== input.state : item.presentation.presentedAt || item.presentation.voidedAt) continue;
       const process = await impound.findProcessById(input.tenantId, item.presentation.processId);
       if (!process) continue;
-      const unitId = process.serviceOrderId ? this.serviceOrderUnits.get(process.serviceOrderId) : undefined;
-      if (unitId === undefined || !input.unitIds.includes(unitId)) continue;
+      if (!this.includesServiceOrder(input.unitIds, process.serviceOrderId)) continue;
       rows.push({
         presentationId: item.presentation.id,
         processId: process.id,
@@ -224,10 +235,9 @@ export class InMemoryAuthorityPortalQueueRepository implements AuthorityPortalQu
   async findPresentation(input: PortalPresentationSubject, includeHistory: boolean): Promise<PresentationRead | undefined> {
     if (input.unitIds.length === 0) return undefined;
     const process = await getMemoryImpoundRepositoryForTests().findProcessById(input.tenantId, input.processId);
-    const unitId = process?.serviceOrderId ? this.serviceOrderUnits.get(process.serviceOrderId) : undefined;
-    if (unitId === undefined || !input.unitIds.includes(unitId)) return undefined;
+    if (!process || !this.includesServiceOrder(input.unitIds, process.serviceOrderId)) return undefined;
     const evidence = await getMemoryPresentationRepositoryForTests().history(input.tenantId, input.processId, input.presentationId);
-    if (!evidence || !process) return undefined;
+    if (!evidence) return undefined;
     const row = evidence.presentation;
     const issued = evidence.notification?.status === "ISSUED";
     const { state, overdue } = publicPresentationState(row, input.now, issued);
@@ -292,6 +302,22 @@ function mapPublicPresentation(row: PrismaPresentationRow): PortalQueuePresentat
 // unidade é `wo.authority_unit_id = ANY(unitIds)` (padrão medido em cycle-count-prisma.repository.ts).
 export class PrismaAuthorityPortalQueueRepository implements AuthorityPortalQueueRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
+
+  async hasProcessInScope(input: PortalProcessScope): Promise<boolean> {
+    if (input.unitIds.length === 0) return false;
+    return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      const [row] = await tx.$queryRaw<Array<{ allowed: boolean }>>`
+        SELECT EXISTS (
+          SELECT 1
+          FROM impound_processes p
+          JOIN work_orders wo ON wo.tenant_id = p.tenant_id AND wo.id = p.service_order_id
+          WHERE p.tenant_id = ${input.tenantId}::uuid AND p.id = ${input.processId}::uuid
+            AND wo.authority_unit_id = ANY(${[...input.unitIds]}::uuid[])
+        ) AS allowed
+      `;
+      return row?.allowed === true;
+    });
+  }
 
   async listProcesses(input: PortalQueueListInput): Promise<PortalQueuePage<PortalQueueProcessRow>> {
     if (input.unitIds.length === 0) return { items: [], total: 0 };

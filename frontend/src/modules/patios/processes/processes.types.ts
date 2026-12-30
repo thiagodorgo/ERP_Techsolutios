@@ -419,6 +419,7 @@ export type InspectionPhotoPositionDescriptor = {
 // Vistoria de recepção (art. 14 §1º). §2.8: fileUrl é o único link de mídia (console autenticado).
 export type InspectionPhotoItem = {
   readonly id: string;
+  readonly presentationId?: string;
   readonly stage: InspectionPhotoStage | null;
   readonly position: string | null;
   readonly set: string;

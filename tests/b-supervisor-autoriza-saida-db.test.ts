@@ -397,7 +397,7 @@ if (!connectionString) {
       }
       assert.deepEqual(reason(await approve(who, processId, number)), [422, "release_document_required"], `${label}: sem documento`);
       assert.deepEqual(reason(await approve(who, processId, { ...number, document_id: "não é id" })), [422, "release_document_required"], label);
-      for (const authority_reference of [undefined, "", "   "]) {
+      for (const authority_reference of [undefined, "", "   ", "---", " / … "]) {
         assert.deepEqual(reason(await approve(who, processId, { authority_reference, document_id: good })), [422, "authority_reference_required"], `${label}: sem número`);
       }
     }

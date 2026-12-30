@@ -8,7 +8,7 @@ import {
   type PortalAccessLogRepository,
 } from "../portal-shared/index.js";
 import { getMemoryAuthorityCredentialRepository } from "./authority-credential.repository.js";
-import { AuthorityPortalReadContextResolver } from "./authority-portal-read-context.js";
+import { AuthorityPortalReadContextResolver, createAuthorityCurrentProcessAccess } from "./authority-portal-read-context.js";
 import {
   InMemoryAuthorityPortalQueueRepository,
   type AuthorityPortalQueueCredentialReader,
@@ -232,20 +232,32 @@ export function getMemoryAuthorityPortalQueueRepositoryForTests(): InMemoryAutho
   return memoryQueueRepository;
 }
 
+async function buildQueueScope() {
+  const usePrisma = env.CORE_SAAS_PERSISTENCE === "prisma";
+  return Promise.all([
+    usePrisma
+      ? import("./authority-unit.repository.js").then((m) => m.createPrismaAuthorityUnitRepository())
+      : getMemoryAuthorityUnitRepositoryForWiring(),
+    usePrisma
+      ? import("./authority-portal-queue.repository.js").then((m) => m.createPrismaAuthorityPortalQueueRepository())
+      : Promise.resolve(memoryQueueRepository),
+  ]);
+}
+
+export async function createDefaultAuthorityCurrentProcessAccess() {
+  const [units, queue] = await buildQueueScope();
+  return createAuthorityCurrentProcessAccess(env.PORTAL_TENANT_ID, units, queue);
+}
+
 export async function createDefaultAuthorityPortalQueueService(): Promise<AuthorityPortalQueueService> {
   singleton ??= (async () => {
     const usePrisma = env.CORE_SAAS_PERSISTENCE === "prisma";
-    const [accessLog, credentials, units, queue] = await Promise.all([
+    const [accessLog, credentials, [units, queue]] = await Promise.all([
       usePrisma ? createPrismaPortalAccessLogRepository() : Promise.resolve(new InMemoryPortalAccessLogRepository()),
       usePrisma
         ? import("./authority-credential.repository.js").then((m) => m.createPrismaAuthorityCredentialRepository())
         : Promise.resolve(getMemoryAuthorityCredentialRepository()),
-      usePrisma
-        ? import("./authority-unit.repository.js").then((m) => m.createPrismaAuthorityUnitRepository())
-        : Promise.resolve(getMemoryAuthorityUnitRepositoryForWiring()),
-      usePrisma
-        ? import("./authority-portal-queue.repository.js").then((m) => m.createPrismaAuthorityPortalQueueRepository())
-        : Promise.resolve(memoryQueueRepository),
+      buildQueueScope(),
     ]);
     return new AuthorityPortalQueueService({
       tenantId: env.PORTAL_TENANT_ID,

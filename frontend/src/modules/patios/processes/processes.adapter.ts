@@ -1184,8 +1184,10 @@ function adaptPhoto(input: unknown): InspectionPhotoItem | null {
   if (!id || !fileUrl) return null;
   const stage = readString(item, ["stage"]);
   const position = readString(item, ["position"]);
+  const presentationId = readString(item, ["presentationId", "presentation_id"]);
   return {
     id,
+    ...(presentationId ? { presentationId } : {}),
     stage: coercePhotoStage(stage),
     position: position ?? null,
     set: position ?? stage ?? readString(item, ["set"]) ?? "GERAL",

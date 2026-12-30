@@ -33,7 +33,7 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
       key: "seal",
       width: "8%",
       header: "Lacre",
-      render: (process) => process.sealNumber ? <span className="pat-mono">{process.sealNumber}</span> : <span className="liberacoes__texto-secundario">Sem lacre</span>,
+      render: (process) => process.sealNumber || <span className="liberacoes__texto-secundario">Sem lacre</span>,
     },
     {
       key: "brand",
@@ -181,7 +181,7 @@ function cellText(process: ProcessListItem, key: string, yardNameById: ReadonlyM
 }
 
 // Janela menor mostra só as colunas que cabem inteiras; o resto está no detalhe da linha. Larguras em %.
-const NARROW_COLUMNS: Record<string, number> = { vehicle: 30, owner: 28, status: 26, enteredAt: 16 };
+const NARROW_COLUMNS: Record<string, number> = { vehicle: 21, owner: 19, status: 37, enteredAt: 23 };
 const MEDIUM_COLUMNS: Record<string, number> = { vehicle: 14, seal: 11, model: 12, owner: 16, status: 22, enteredAt: 11, yard: 14 };
 
 // A tabela rola dentro do `.ui-table-wrap`; o detalhe acompanha a parte visível.
@@ -226,16 +226,16 @@ export function ReleaseQueueRows({
   yardNameById,
   sort,
   onSort,
-  expandedId,
-  onToggle,
+  expandedId = null,
+  onExpand,
 }: {
   readonly rows: readonly ProcessListItem[];
   readonly columns: DenseColumn<ProcessListItem>[];
   readonly yardNameById: ReadonlyMap<string, string>;
   readonly sort: DenseListSort | null;
   readonly onSort: (key: string) => void;
-  readonly expandedId: string | null;
-  readonly onToggle: (id: string) => void;
+  readonly expandedId?: string | null;
+  readonly onExpand?: (id: string | null) => void;
 }) {
   const narrow = useNarrowScreen("(max-width: 1100px)");
   const medium = useNarrowScreen("(max-width: 1679px)");
@@ -251,7 +251,7 @@ export function ReleaseQueueRows({
           cellTitle={(process, key) => cellText(process, key, yardNameById)}
           sort={sort}
           onSort={onSort}
-          onRowClick={(process) => onToggle(process.id)}
+          onRowClick={onExpand ? (process) => onExpand(expandedId === process.id ? null : process.id) : undefined}
           expandedKey={expandedId}
           renderDetail={(process) => <ReleaseQueueDetail process={process} yardNameById={yardNameById} />}
         />

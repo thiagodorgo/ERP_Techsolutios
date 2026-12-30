@@ -206,7 +206,7 @@ if (!connectionString) {
   test("validade lida divergente e tipo inválido não alteram o reboque no banco", async () => {
     const item = await reboque(sAB, w.a.y);
     const before = (await linha(item.id)).authorized_until.toISOString();
-    for (const [expected, status, reason] of [["2030-01-14", 409, "authorization_changed"], [42, 400, "invalid_date"]] as const) {
+    for (const [expected, status, reason] of [["2030-01-14", 409, "authorization_changed"], [42, 400, "invalid_date"], ["1", 400, "invalid_date"], ["12/25/2026", 400, "invalid_date"], ["2099-02-30", 400, "invalid_date"]] as const) {
       const got = await call(amplo, "PATCH", `/provider-vehicles/${item.id}`, { expected_authorized_until: expected, authorized_until: "2030-03-01" });
       assert.equal(got.status, status, JSON.stringify(got.body));
       assert.equal(got.reason, reason);

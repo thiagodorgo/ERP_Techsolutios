@@ -13,6 +13,7 @@ import {
   getMemoryChargeRepositoryForTests,
   resetChargeRuntimeForTests,
 } from "../src/modules/charging/charge.service.js";
+import { buildAccrualParams, summarizeAccrual } from "../src/modules/charging/charge.accrual.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { verifyChain } from "../src/modules/impound/impound.hashchain.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
@@ -24,12 +25,21 @@ import {
 } from "../src/modules/release/release.service.js";
 import { setMemoryReleaseCarrierVehiclesForTests } from "../src/modules/release/release.repository.js";
 import type { ReleaseActorContext } from "../src/modules/release/release.types.js";
+import { parseRepairDeadline } from "../src/modules/release/release.validators.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import type { TariffResolver } from "../src/modules/tariffs/tariff-resolution.js";
 import type { Tariff } from "../src/modules/tariffs/tariff.types.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../src/modules/jurisdiction/jurisdiction.types.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+
+test("prazo de reapresentação aceita até o fim do 60º dia no fuso do pátio", () => {
+  const now = new Date("2026-12-30T13:00:00Z");
+  assert.equal(parseRepairDeadline("2027-02-28", now, "America/Manaus").toISOString(), "2027-03-01T03:59:59.999Z");
+  assert.equal(parseRepairDeadline("2027-03-01T03:59:59Z", now, "America/Manaus").toISOString(), "2027-03-01T03:59:59.000Z");
+  assert.throws(() => parseRepairDeadline("2027-03-01", now, "America/Manaus"), { statusCode: 422 });
+  assert.throws(() => parseRepairDeadline("2027-02-30", now, "America/Manaus"), { statusCode: 400 });
+});
 
 // B-LEG-M03-04a: o ato de quitação passou a exigir corpo completo (conta + meio + valor + client_action_id).
 // Helper de reparo: quita INTEGRALMENTE o devido do processo com conta caixa criada na hora (memória).
@@ -86,6 +96,8 @@ async function makeActiveProcess(
     t0: Date;
     scope?: ProfileScope;
     model?: DailyModel;
+    dailyDateMidnightRule?: boolean;
+    dailyDateOvernightRule?: boolean;
     cap?: DailyCap;
     requirements?: ReadonlyArray<{ code: string; label: string; required: boolean }>;
     withSpot?: boolean;
@@ -124,6 +136,8 @@ async function makeActiveProcess(
   getMemoryChargeRepositoryForTests().setProfileForTests(tenantId, profileId, {
     scope: options.scope ?? "PUBLIC_AGREEMENT",
     model: options.model ?? "ROLLING_24H",
+    dailyDateMidnightRule: options.dailyDateMidnightRule,
+    dailyDateOvernightRule: options.dailyDateOvernightRule,
     cap: options.cap ?? "SIX_MONTHS",
     dailyServiceCatalogId,
   });
@@ -224,13 +238,17 @@ async function exitForRepair(
   return release.startForRepair(who, processId, {});
 }
 
-// ── (i) saída OK → RELEASED_FOR_REPAIR + vaga liberada + frozen_at NULL + A DIÁRIA SEGUE ACUMULANDO ──────────────
-test("(i) saída p/ reparo: RELEASED_FOR_REPAIR + vaga liberada + frozen_at NULL + diária SEGUE acumulando (não congela)", async () => {
+test("(i) saída para reparo libera a vaga e a diária só volta na reentrada física", async (t) => {
+  const departure = new Date("2026-12-30T12:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now: departure });
   const tenantId = await reset();
-  const t0 = new Date("2024-05-01T12:00:00.000Z");
+  const t0 = new Date(departure.getTime() - 2 * MS_PER_DAY - 3_600_000);
   const ctx = await makeActiveProcess(tenantId, { t0, withSpot: true });
   const release = createMemoryReleaseService();
   const who = actor(tenantId);
+  const chargeRepo = getMemoryChargeRepositoryForTests();
+  const engine = createChargeServiceWithResolver(fixedResolver(10));
+  assert.equal((await engine.accrueProcess(tenantId, ctx.processId, departure)).accrued, 2);
 
   const exited = await exitForRepair(release, who, ctx.processId, { recipientName: "Transportadora Silva", deadlineDays: 30 });
   assert.equal(exited.transitioned, true);
@@ -239,27 +257,221 @@ test("(i) saída p/ reparo: RELEASED_FOR_REPAIR + vaga liberada + frozen_at NULL
 
   const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId);
   assert.equal(process?.status, "RELEASED_FOR_REPAIR");
-  assert.equal(process?.frozenAt, undefined, "frozen_at INTACTO na saída (D-Ω5P-REL-07: NÃO congela)");
 
   // vaga liberada:
   const spots = await getMemoryYardRepositoryForTests().listSpotsByYard({ tenantId, yardId: process!.yardId! });
   assert.equal(spots.find((spot) => spot.id === ctx.spotId)?.status, "FREE", "vaga liberada na saída p/ reparo");
 
-  // A DIÁRIA SEGUE ACUMULANDO enquanto o veículo está fora (custódia jurídica ativa; sweep status-agnóstico,
-  // frozen_at NULL). Prova: com o processo JÁ em RELEASED_FOR_REPAIR, avançar o relógio acumula +1 diária.
-  const chargeRepo = getMemoryChargeRepositoryForTests();
-  const engine = createChargeServiceWithResolver(fixedResolver(10));
-  await engine.accrueProcess(tenantId, ctx.processId, new Date(t0.getTime() + 3 * MS_PER_DAY + 3_600_000));
-  const dailiesA = (await chargeRepo.listCharges({ tenantId, processId: ctx.processId })).filter((c) => c.kind === "DAILY").length;
-  assert.equal(dailiesA, 3, "3 diárias acumuladas mesmo FORA (RELEASED_FOR_REPAIR)");
-  const later = await engine.accrueProcess(tenantId, ctx.processId, new Date(t0.getTime() + 4 * MS_PER_DAY + 3_600_000));
-  assert.equal(later.accrued, 1, "avançar o relógio acumula +1 diária — prova que NÃO congelou");
-  const dailiesB = (await chargeRepo.listCharges({ tenantId, processId: ctx.processId })).filter((c) => c.kind === "DAILY").length;
-  assert.equal(dailiesB, dailiesA + 1, "a diária continuou correndo durante o reparo");
+  t.mock.timers.tick(3 * MS_PER_DAY);
+  assert.equal((await engine.accrueProcess(tenantId, ctx.processId, new Date())).accrued, 0, "período fora do pátio sem diárias");
+  await release.returnFromRepair(who, ctx.processId);
+  assert.equal((await engine.accrueProcess(tenantId, ctx.processId, new Date())).accrued, 0, "sem lançamento retroativo na volta");
+  t.mock.timers.tick(MS_PER_DAY);
+  assert.equal((await engine.accrueProcess(tenantId, ctx.processId, new Date())).accrued, 1, "só o novo período de custódia é cobrado");
+  const daily = (await chargeRepo.listCharges({ tenantId, processId: ctx.processId })).filter((charge) => charge.kind === "DAILY");
+  assert.equal(daily.length, 3);
+});
 
-  // e frozen_at continua NULL após a acumulação:
-  const stillOut = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId);
-  assert.equal(stillOut?.frozenAt, undefined, "frozen_at segue NULL durante o reparo");
+test("J1-1a · o retorno começa uma nova contagem de 24 horas e preserva a diária lançada", async (t) => {
+  const departure = new Date("2026-12-30T12:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now: departure });
+  const tenantId = await reset();
+  const hour = 3_600_000;
+  const { processId } = await makeActiveProcess(tenantId, { t0: new Date(+departure - 47 * hour) });
+  const release = createMemoryReleaseService();
+  const who = actor(tenantId);
+  const engine = createChargeServiceWithResolver(fixedResolver(10));
+  const daily = async () => (await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId }))
+    .filter((charge) => charge.kind === "DAILY");
+  assert.equal((await engine.accrueProcess(tenantId, processId, departure)).accrued, 1);
+  const [original] = await daily();
+  await exitForRepair(release, who, processId, { recipientName: "Responsável pelo reparo" });
+  t.mock.timers.tick(MS_PER_DAY);
+  await release.returnFromRepair(who, processId);
+  t.mock.timers.tick(hour);
+  assert.equal((await engine.accrueProcess(tenantId, processId, new Date())).accrued, 0);
+  t.mock.timers.tick(23 * hour);
+  assert.equal((await engine.accrueProcess(tenantId, processId, new Date())).accrued, 1);
+  assert.equal((await daily()).find(({ id }) => id === original!.id)?.totalAmount, original!.totalAmount);
+});
+
+test("J1-1b · a suspensão anterior e a de reparo terminam independentemente", async (t) => {
+  const departure = new Date("2026-12-30T12:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now: departure });
+  const tenantId = await reset();
+  const impound = getMemoryImpoundRepositoryForTests();
+  const release = createMemoryReleaseService();
+  const who = actor(tenantId);
+  const engine = createChargeServiceWithResolver(fixedResolver(10));
+  for (const [suspensionFirst, closeBeforeReturn] of [[true, true], [true, false], [false, true], [false, false]]) {
+    const exitAt = new Date();
+    const hour = 3_600_000;
+    const startedAt = new Date(+exitAt + (suspensionFirst ? -hour : hour));
+    const { processId } = await makeActiveProcess(tenantId, { t0: new Date(+exitAt - hour) });
+    if (suspensionFirst) {
+      assert.equal(await impound.openDailySuspension(tenantId, processId, startedAt, "LEGACY_FREEZE"), true);
+    }
+    await exitForRepair(release, who, processId, { recipientName: "Responsável pelo reparo" });
+    if (!suspensionFirst) {
+      t.mock.timers.tick(hour);
+      assert.equal(await impound.openDailySuspension(tenantId, processId, startedAt, "LEGACY_FREEZE"), true);
+    }
+    t.mock.timers.tick(MS_PER_DAY);
+    const duringRepair = new Date();
+    if (closeBeforeReturn) assert.equal(await impound.closeDailySuspension(tenantId, processId, duringRepair), true);
+    t.mock.timers.tick(2 * MS_PER_DAY);
+    const returnedAt = new Date();
+    assert.equal((await engine.accrueProcess(tenantId, processId, returnedAt)).accrued, 0, "fora do pátio");
+    await release.returnFromRepair(who, processId);
+    t.mock.timers.tick(MS_PER_DAY);
+    const afterReturn = new Date();
+    if (!closeBeforeReturn) {
+      assert.equal((await engine.accrueProcess(tenantId, processId, afterReturn)).accrued, 0, "a suspensão anterior continua");
+      assert.equal(await impound.closeDailySuspension(tenantId, processId, afterReturn), true);
+      t.mock.timers.tick(MS_PER_DAY);
+    }
+    const legacyInterval = [startedAt, closeBeforeReturn ? duringRepair : afterReturn];
+    const repairInterval = [exitAt, returnedAt];
+    assert.deepEqual((await impound.listDailySuspensions(tenantId, processId)).map(({ from, to }) => [from, to]),
+      suspensionFirst ? [legacyInterval, repairInterval] : [repairInterval, legacyInterval]);
+    assert.equal((await engine.accrueProcess(tenantId, processId, new Date())).accrued, 1);
+  }
+});
+
+const repairDailyProfiles = [
+  { name: "24 horas corridas", model: "ROLLING_24H" },
+  { name: "calendário", model: "CALENDAR" },
+  { name: "por data", model: "DATE_BASED" },
+  { name: "por data com meia-noite", model: "DATE_BASED", dailyDateMidnightRule: true },
+  { name: "por data com pernoite", model: "DATE_BASED", dailyDateOvernightRule: true },
+] as const;
+
+for (const profile of repairDailyProfiles) {
+  test(`G1 · retorno aguarda 24 horas em ${profile.name}`, async (t) => {
+    const departure = new Date("2026-01-31T21:30:00-03:00");
+    const returnAt = new Date("2026-02-02T23:45:00-03:00");
+    t.mock.timers.enable({ apis: ["Date"], now: departure });
+    const tenantId = await reset();
+    const { processId } = await makeActiveProcess(tenantId, {
+      ...profile, t0: new Date("2026-01-29T22:30:00-03:00"),
+    });
+    const who = actor(tenantId);
+    const release = createMemoryReleaseService();
+    const charges = getMemoryChargeRepositoryForTests();
+    const engine = createChargeServiceWithResolver(fixedResolver(10));
+    const daily = async () => (await charges.listCharges({ tenantId, processId })).filter(({ kind }) => kind === "DAILY");
+    assert.ok((await engine.accrueProcess(tenantId, processId, departure)).accrued > 0);
+    const originalDailies = await daily();
+
+    await exitForRepair(release, who, processId, { recipientName: "Responsável pelo reparo" });
+    t.mock.timers.tick(+returnAt - +departure);
+    assert.equal((await engine.accrueProcess(tenantId, processId, returnAt)).accrued, 0, "fora do pátio");
+    await release.returnFromRepair(who, processId);
+    for (const offset of [0, 16 * 60_000, MS_PER_DAY - 1]) {
+      const projected = await engine.accrueProcess(tenantId, processId, new Date(+returnAt + offset));
+      assert.equal(projected.accrued, 0, `milissegundos desde o retorno: ${offset}`);
+    }
+    const dueAt = new Date(+returnAt + MS_PER_DAY);
+    assert.equal((await engine.accrueProcess(tenantId, processId, dueAt)).accrued, 1);
+    assert.equal((await engine.accrueProcess(tenantId, processId, dueAt)).accrued, 0, "repetir a varredura");
+    const finalDailies = await daily();
+    assert.deepEqual(finalDailies.slice(0, originalDailies.length), originalDailies);
+    assert.equal(finalDailies.at(-1)?.periodSeq, originalDailies.length + 1);
+  });
+}
+
+test("G2 · reparo histórico sem evento de saída conserva o saldo enquanto o veículo está fora", async () => {
+  const departure = new Date("2026-01-31T21:30:00-03:00");
+  const tenantId = await reset();
+  const { processId } = await makeActiveProcess(tenantId, { t0: new Date(+departure - 47 * 3_600_000) });
+  const impound = getMemoryImpoundRepositoryForTests();
+  const charges = getMemoryChargeRepositoryForTests();
+  const engine = createChargeServiceWithResolver(fixedResolver(10));
+  assert.equal((await engine.accrueProcess(tenantId, processId, departure)).accrued, 1);
+  const before = await charges.listCharges({ tenantId, processId });
+
+  await impound.applyTransition({
+    tenantId, processId, expectedFrom: "ACTIVE_CUSTODY", to: "RELEASED_FOR_REPAIR",
+    setEnteredAt: false, setFrozenAt: false,
+    event: {
+      type: "STATUS_CHANGE", payload: { from: "ACTIVE_CUSTODY", to: "RELEASED_FOR_REPAIR", reason: "released_for_repair" },
+      occurredAt: departure, actorId: undefined,
+    },
+  });
+  assert.deepEqual(await impound.listDailySuspensions(tenantId, processId), []);
+  assert.deepEqual(await engine.accrueProcess(tenantId, processId, new Date(+departure + 2 * MS_PER_DAY)),
+    { examined: true, accrued: 0, errors: 0 });
+  assert.deepEqual(await charges.listCharges({ tenantId, processId }), before);
+});
+
+for (const billedAway of [0, 2]) {
+  test(`G2b · volta do reparo histórico não cobra a ausência (${billedAway} diárias lançadas fora)`, async (t) => {
+    const departure = new Date("2026-01-31T21:30:00-03:00");
+    t.mock.timers.enable({ apis: ["Date"], now: departure });
+    const tenantId = await reset();
+    const { processId } = await makeActiveProcess(tenantId, { t0: new Date(+departure - 47 * 3_600_000) });
+    const who = actor(tenantId);
+    const release = createMemoryReleaseService();
+    const impound = getMemoryImpoundRepositoryForTests();
+    const charges = getMemoryChargeRepositoryForTests();
+    const engine = createChargeServiceWithResolver(fixedResolver(10));
+    assert.equal((await engine.accrueProcess(tenantId, processId, departure)).accrued, 1);
+    // A versão anterior saía sem registrar a suspensão e podia lançar diária com o veículo fora.
+    const suspend = impound.openDailySuspension;
+    impound.openDailySuspension = async () => false;
+    try {
+      await exitForRepair(release, who, processId, { recipientName: "Responsável pelo reparo" });
+    } finally {
+      impound.openDailySuspension = suspend;
+    }
+    assert.deepEqual(await impound.listDailySuspensions(tenantId, processId), []);
+    t.mock.timers.tick(billedAway * MS_PER_DAY);
+    for (let day = 0; day < billedAway; day += 1) {
+      await charges.accrueDailyCharge({
+        tenantId, processId, periodSeq: day + 2, refDate: `2026-01-${30 + day}`, unitAmount: "10.00", currency: "BRL",
+        occurredAt: new Date(),
+      });
+    }
+    const daily = async () => (await charges.listCharges({ tenantId, processId })).filter(({ kind }) => kind === "DAILY");
+    const before = await daily();
+    assert.equal(before.length, 1 + billedAway);
+    t.mock.timers.tick(5 * MS_PER_DAY);
+    await release.returnFromRepair(who, processId);
+    const returnedAt = Date.now();
+    assert.equal((await engine.accrueProcess(tenantId, processId, new Date(returnedAt))).accrued, 0, "na volta");
+    assert.deepEqual(await daily(), before, "o que já foi lançado não muda");
+    const due = summarizeAccrual(buildAccrualParams((await charges.loadAccrualContext(tenantId, processId))!, new Date(returnedAt)));
+    assert.equal(due.nDue, before.length, "a restituição pode começar");
+    assert.equal((await engine.accrueProcess(tenantId, processId, new Date(returnedAt + MS_PER_DAY))).accrued, 1);
+  });
+}
+
+test("G3 · suspensões históricas sobrepostas contam uma vez e permitem iniciar restituição sem diária", async (t) => {
+  const now = new Date("2026-02-01T12:01:00-03:00");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const tenantId = await reset();
+  const { processId } = await makeActiveProcess(tenantId, { t0: new Date("2026-01-29T22:30:00-03:00") });
+  const impound = getMemoryImpoundRepositoryForTests();
+  for (const [from, to] of [
+    ["2026-01-30T00:00:00-03:00", "2026-02-01T00:00:00-03:00"],
+    ["2026-01-31T00:00:00-03:00", "2026-02-01T12:00:00-03:00"],
+  ]) {
+    assert.equal(await impound.openDailySuspension(tenantId, processId, new Date(from), "LEGACY_FREEZE"), true);
+    assert.equal(await impound.closeDailySuspension(tenantId, processId, new Date(to)), true);
+  }
+
+  const charges = getMemoryChargeRepositoryForTests();
+  const ctx = await charges.loadAccrualContext(tenantId, processId);
+  assert.ok(ctx);
+  const due = summarizeAccrual(buildAccrualParams(ctx, now)).nDue;
+  t.diagnostic(`nDue com intervalos sobrepostos: ${due}`);
+  const engine = createChargeServiceWithResolver(fixedResolver(10));
+  assert.equal((await engine.accrueProcess(tenantId, processId, now)).accrued, 0);
+  assert.equal((await charges.listCharges({ tenantId, processId })).filter(({ kind }) => kind === "DAILY").length, 0);
+  const started = await createMemoryReleaseService().start(actor(tenantId), processId, recipientForStart);
+  assert.equal(started.release.kind, "STANDARD");
+  assert.equal(due, 0);
+  assert.equal(summarizeAccrual(buildAccrualParams(ctx, new Date(+now + MS_PER_DAY))).nDue, 1);
 });
 
 // ── (ii) saída bloqueada: sem autoridade / sem recipient / deadline ausente ou > 60d ──────────────────────────────

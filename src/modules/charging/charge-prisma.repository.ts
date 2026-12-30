@@ -12,7 +12,7 @@ import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-p
 import { BILLING_ENTRY_SQL, entryCorrectedNotice } from "../impound/impound-billing-entry.js";
 import { ENTRY_YARD_ID_SQL, YardTransferReader } from "../impound/impound-yard-transfer.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
-import { OPEN_PROCESS_STATUSES, type CanonicalValue, type CustodyEventType } from "../impound/impound.types.js";
+import { OPEN_PROCESS_STATUSES, REPAIR_DAILY_SUSPENSION, type CanonicalValue, type CustodyEventType } from "../impound/impound.types.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy-archive/legacy-archive-promotion.types.js";
 import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.repository.js";
@@ -201,8 +201,14 @@ type LockedProcessRow = {
   readonly profile_id: string;
 };
 
-function toAccrualSuspension(row: { started_at: Date; ended_at: Date | null }): AccrualSuspension {
-  return { from: row.started_at, to: row.ended_at ?? undefined };
+type AccrualSuspensionRow = { started_at: Date; ended_at: Date | null; reason: string };
+
+function toAccrualSuspension(row: AccrualSuspensionRow): AccrualSuspension {
+  return {
+    from: row.started_at,
+    to: row.ended_at ?? undefined,
+    ...(row.reason === REPAIR_DAILY_SUSPENSION ? { restartOnReturn: true } : {}),
+  };
 }
 
 // B-LEG-M03-03a (R-6) — termos congelados do retrato: DECIMAL(20,6) pode chegar como Prisma.Decimal, string
@@ -1053,8 +1059,8 @@ export class PrismaChargeRepository implements ChargeRepository {
   async loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined> {
     const [row] = await this.listAccrualBases(tenantId, [processId]);
     if (!row) return undefined;
-    const suspensionRows = await this.client.$queryRaw<Array<{ started_at: Date; ended_at: Date | null }>>`
-      SELECT started_at, ended_at
+    const suspensionRows = await this.client.$queryRaw<AccrualSuspensionRow[]>`
+      SELECT started_at, ended_at, reason
       FROM impound_daily_suspensions
       WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid
       ORDER BY started_at ASC
@@ -1107,7 +1113,7 @@ export class PrismaChargeRepository implements ChargeRepository {
   private mapAccrualContext(
     tenantId: string,
     row: Awaited<ReturnType<PrismaChargeRepository["listAccrualBases"]>>[number],
-    suspensionRows: readonly { started_at: Date; ended_at: Date | null }[],
+    suspensionRows: readonly AccrualSuspensionRow[],
     legacyBasis: Awaited<ReturnType<typeof readLegacyChargeBasisTx>>,
     ledger: readonly ProcessCharge[],
   ): AccrualContext {

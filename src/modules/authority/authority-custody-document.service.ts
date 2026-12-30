@@ -19,12 +19,14 @@ import {
   isCustodyDocumentType,
 } from "../attachments/attachment.types.js";
 import type { AuthorityCredentialConsumptionReader } from "./authority-removal.repository.js";
+import type { AuthorityCurrentProcessAccess } from "./authority-portal-read-context.js";
 import { resolveAuthoritySession } from "./authority-portal.session.js";
 import type { AuthorityCustodyDocumentScopeRepository } from "./authority-custody-document.types.js";
 
 export type AuthorityCustodyDocumentDeps = {
   readonly tenantId: string;
   readonly credentials: AuthorityCredentialConsumptionReader;
+  readonly currentProcessAccess: AuthorityCurrentProcessAccess;
   readonly scope: AuthorityCustodyDocumentScopeRepository;
   readonly attachments: AttachmentRepository;
   readonly accessLog: PortalAccessLogRepository;
@@ -36,7 +38,8 @@ export type AuthorityCustodyDocumentDeps = {
 };
 
 type RequestContext = { readonly authorization?: string; readonly ip: string; readonly userAgent?: string };
-type AuthorizedContext = { readonly credentialId: string; readonly ip: string; readonly ua?: string; readonly credKey: string };
+type AuditContext = { readonly credKey: string; readonly ip: string; readonly ua?: string };
+type AuthorizedContext = AuditContext & { readonly credentialId: string; readonly authorityUnitId: string | null };
 
 export type AuthorityDocumentResult<T> =
   | { readonly kind: "ok"; readonly value: T }
@@ -55,7 +58,7 @@ export class AuthorityCustodyDocumentService {
     const startMs = this.clock();
     const authorized = await this.authorize(ctx, "CUSTODY_DOCUMENT_LISTED");
     if ("kind" in authorized) return this.settle(startMs, authorized);
-    if (!(await this.deps.scope.hasProcessAccess(this.deps.tenantId, authorized.credentialId, ctx.processId))) {
+    if (!(await this.hasProcessAccess(authorized, ctx.processId))) {
       await this.log("CUSTODY_DOCUMENT_LISTED", "NOT_FOUND", undefined, authorized);
       return this.settle(startMs, { kind: "not_found" });
     }
@@ -74,7 +77,7 @@ export class AuthorityCustodyDocumentService {
     const startMs = this.clock();
     const authorized = await this.authorize(ctx, "CUSTODY_DOCUMENT_UPLOADED");
     if ("kind" in authorized) return this.settle(startMs, authorized);
-    if (!(await this.deps.scope.hasProcessAccess(this.deps.tenantId, authorized.credentialId, ctx.processId))) {
+    if (!(await this.hasProcessAccess(authorized, ctx.processId))) {
       await this.log("CUSTODY_DOCUMENT_UPLOADED", "NOT_FOUND", undefined, authorized);
       return this.settle(startMs, { kind: "not_found" });
     }
@@ -157,7 +160,7 @@ export class AuthorityCustodyDocumentService {
     const startMs = this.clock();
     const authorized = await this.authorize(ctx, "CUSTODY_DOCUMENT_DOWNLOADED");
     if ("kind" in authorized) return this.settle(startMs, authorized);
-    if (!(await this.deps.scope.hasProcessAccess(this.deps.tenantId, authorized.credentialId, ctx.processId))) {
+    if (!(await this.hasProcessAccess(authorized, ctx.processId))) {
       await this.log("CUSTODY_DOCUMENT_DOWNLOADED", "NOT_FOUND", undefined, authorized);
       return this.settle(startMs, { kind: "not_found" });
     }
@@ -174,6 +177,11 @@ export class AuthorityCustodyDocumentService {
     const file = await resolveAttachmentDownload(attachment);
     await this.log("CUSTODY_DOCUMENT_DOWNLOADED", "AUTHORIZED", ctx.processId, authorized);
     return this.settle(startMs, { kind: "ok", value: file });
+  }
+
+  private async hasProcessAccess(authorized: AuthorizedContext, processId: string): Promise<boolean> {
+    return await this.deps.currentProcessAccess(processId, authorized.authorityUnitId)
+      && this.deps.scope.hasProcessAccess(this.deps.tenantId, authorized.credentialId, processId);
   }
 
   private async authorize(ctx: RequestContext, action: PortalAction): Promise<AuthorizedContext | { readonly kind: "session_invalid" | "rate_limited" }> {
@@ -195,18 +203,18 @@ export class AuthorityCustodyDocumentService {
     }
     const credKey = sessionRateKey(this.deps.logSecret, session.credentialId);
     if (this.deps.antiAbuse.checkReadRate(credKey, ip, this.clock()).limited) {
-      await this.log(action, "RATE_LIMITED", undefined, { credentialId: session.credentialId, ip, ua, credKey });
+      await this.log(action, "RATE_LIMITED", undefined, { ip, ua, credKey });
       return { kind: "rate_limited" };
     }
     const credential = await this.deps.credentials.findById(this.deps.tenantId, session.credentialId);
     if (!credential || credential.status !== "ACTIVE") {
-      await this.log(action, "SESSION_INVALID", undefined, { credentialId: session.credentialId, ip, ua, credKey });
+      await this.log(action, "SESSION_INVALID", undefined, { ip, ua, credKey });
       return { kind: "session_invalid" };
     }
-    return { credentialId: session.credentialId, ip, ua, credKey };
+    return { credentialId: session.credentialId, authorityUnitId: credential.authorityUnitId, ip, ua, credKey };
   }
 
-  private async log(action: PortalAction, outcome: PortalOutcome, processId: string | undefined, ctx: AuthorizedContext): Promise<void> {
+  private async log(action: PortalAction, outcome: PortalOutcome, processId: string | undefined, ctx: AuditContext): Promise<void> {
     await this.deps.accessLog.append({
       tenantId: this.deps.tenantId,
       portal: "AUTHORITY",

@@ -13,6 +13,7 @@ import { AUTHORITY_PHOTO_UUID, AUTHORITY_REMOVAL_PHOTO_ENTITY_TYPE } from "./aut
 import { authorityRemovalReachYards } from "./authority-removal.types.js";
 
 type AuthorPrincipal = { readonly tenantId: string; readonly credentialId: string };
+type PortalAuthorPrincipal = AuthorPrincipal & { readonly unitIds: readonly string[] };
 type TriagePrincipal = { readonly tenantId: string; readonly userId: string };
 
 const logger = createLogger();
@@ -20,13 +21,15 @@ const NOT_FOUND = { error: { code: "NOT_FOUND" } };
 const UNAVAILABLE = { error: { code: "PHOTO_STORAGE_UNAVAILABLE" } };
 
 async function readAuthorPhotoOrigins(
-  tx: Prisma.TransactionClient, principal: AuthorPrincipal, targetRef: string,
+  tx: Prisma.TransactionClient, principal: AuthorPrincipal, targetRef: string, unitIds?: readonly string[],
 ): Promise<readonly string[] | undefined> {
+  if (unitIds?.length === 0) return undefined;
   const row = await tx.authorityRemovalRequest.findFirst({
     where: {
       tenant_id: principal.tenantId,
       credential_id: principal.credentialId,
       photo_target_ref: targetRef,
+      ...(unitIds && { authority_unit_id: { in: [...unitIds] } }),
       credential: { status: "ACTIVE" },
     },
     select: { id: true },
@@ -196,6 +199,13 @@ export function authorPhotoReadHandler(
   authenticate: (request: Request, response: Response) => Promise<AuthorPrincipal | undefined>,
 ): RequestHandler {
   return photoReadHandler("photoTargetRef", authenticate, readAuthorPhotoOrigins);
+}
+
+export function portalAuthorPhotoReadHandler(
+  authenticate: (request: Request, response: Response) => Promise<PortalAuthorPrincipal | undefined>,
+): RequestHandler {
+  return photoReadHandler("photoTargetRef", authenticate, (tx, principal, targetRef) =>
+    readAuthorPhotoOrigins(tx, principal, targetRef, principal.unitIds ?? []));
 }
 
 export function triagePhotoReadHandler(

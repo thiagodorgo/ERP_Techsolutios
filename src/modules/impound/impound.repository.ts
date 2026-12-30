@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 
-import type { ActiveAuctionLot } from "./impound.types.js";
+import { REPAIR_DAILY_SUSPENSION, type ActiveAuctionLot } from "./impound.types.js";
 import { releaseQueueTotals } from "./impound.release-queue-totals.js";
+import { compareReleaseQueueOwners, matchesReleaseQueueSearch, releaseQueueOwnerName } from "./impound.release-queue-selection.js";
 import { resolveYardVehicleInspectionType } from "../checklists/yard-checklist.types.js";
 import {
   assertReceptionDocumentScope,
@@ -1073,6 +1074,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => processIds === undefined || processIds.has(process.id))
       .filter((process) => input.statuses === undefined || (input.statuses as readonly string[]).includes(process.status))
       .filter((process) => input.yardId === undefined || process.yardId === input.yardId)
+      .filter((process) => !input.unassignedYard || process.yardId == null)
       .filter((process) => input.profileId === undefined || process.profileId === input.profileId)
       .filter((process) => input.branchId === undefined || process.branchId === input.branchId)
       .filter((process) => input.uopId === undefined || process.uopId === input.uopId)
@@ -1094,7 +1096,9 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       )
       .filter((process) => input.plate === undefined || (process.vehiclePlate ?? "").toUpperCase() === input.plate.toUpperCase())
       .filter((process) => search === undefined || matchesSearch(process, search))
+      .filter((process) => !input.releaseQueueSearch || matchesReleaseQueueSearch(process, input.releaseQueueSearch.term, input.releaseQueueSearch.personalDataRead))
       .filter((process) => authority === undefined || (process.originAuthority ?? "").toLowerCase().includes(authority))
+      .filter((process) => input.exactAuthority === undefined || process.originAuthority === input.exactAuthority)
       .filter((process) => photoGapIds === undefined || photoGapIds.has(process.id))
       .filter((process) => matchesPeriod(
         process,
@@ -1113,6 +1117,14 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
         return true;
       });
     const sorted = sortProcesses(filtered, input);
+    const ownerOrder = input.releaseOwnerOrder;
+    if (ownerOrder) {
+      sorted.sort((a, b) => compareReleaseQueueOwners(
+        releaseQueueOwnerName(a.ownerName, ownerOrder.personalDataRead),
+        releaseQueueOwnerName(b.ownerName, ownerOrder.personalDataRead),
+        ownerOrder.descending,
+      ) || a.id.localeCompare(b.id));
+    }
     const page = sorted.slice(input.offset, input.offset + input.limit);
     const items = input.includeListColumns ? await Promise.all(page.map((process) => this.withListColumns(process))) : page;
     const summary = input.includeQueueTotals ? this.aggregateReleaseQueue(filtered, activeIds!) : {};
@@ -2278,8 +2290,10 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
 
   // Período sem diária (leilão). Não abre um segundo período aberto no mesmo processo.
   async openDailySuspension(tenantId: string, processId: string, startedAt: Date, reason: string): Promise<boolean> {
+    const repair = reason === REPAIR_DAILY_SUSPENSION;
     const existsOpen = this.dailySuspensions.some(
-      (suspension) => suspension.tenantId === tenantId && suspension.processId === processId && suspension.endedAt === undefined,
+      (suspension) => suspension.tenantId === tenantId && suspension.processId === processId && suspension.endedAt === undefined
+        && (suspension.reason === REPAIR_DAILY_SUSPENSION) === repair,
     );
     if (existsOpen) return false;
     this.dailySuspensions.push({ tenantId, processId, startedAt, reason });
@@ -2287,10 +2301,12 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   async closeDailySuspension(
-    tenantId: string, processId: string, endedAt: Date, options?: { cancelFutureLegacyFreeze: true },
+    tenantId: string, processId: string, endedAt: Date, options?: { cancelFutureLegacyFreeze?: true; reason?: string },
   ): Promise<boolean> {
     const index = this.dailySuspensions.findIndex(
-      (suspension) => suspension.tenantId === tenantId && suspension.processId === processId && suspension.endedAt === undefined,
+      (suspension) => suspension.tenantId === tenantId && suspension.processId === processId
+        && suspension.endedAt === undefined
+        && (options?.reason === undefined ? suspension.reason !== REPAIR_DAILY_SUSPENSION : options.reason === suspension.reason),
     );
     if (index < 0) return false;
     const open = this.dailySuspensions[index]!;
@@ -2311,7 +2327,11 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return this.dailySuspensions
       .filter((suspension) => suspension.tenantId === tenantId && suspension.processId === processId)
       .sort((left, right) => left.startedAt.getTime() - right.startedAt.getTime())
-      .map((suspension) => ({ from: suspension.startedAt, to: suspension.endedAt }));
+      .map((suspension) => ({
+        from: suspension.startedAt,
+        to: suspension.endedAt,
+        ...(suspension.reason === REPAIR_DAILY_SUSPENSION ? { restartOnReturn: true as const } : {}),
+      }));
   }
 
   async clearLegacyFreeze(tenantId: string, processId: string, statusBeforeTransition?: ImpoundStatus): Promise<boolean> {
@@ -2331,7 +2351,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (!process.frozenAt) return false;
     if (!["AUCTION_PREP", "LOTTED", "AUCTIONED"].includes(process.status)) return false;
     const existsOpen = this.dailySuspensions.some(
-      (suspension) => suspension.tenantId === process.tenantId && suspension.processId === process.id && suspension.endedAt === undefined,
+      (suspension) => suspension.tenantId === process.tenantId && suspension.processId === process.id && suspension.endedAt === undefined
+        && suspension.reason !== REPAIR_DAILY_SUSPENSION,
     );
     if (existsOpen) return false;
     this.dailySuspensions.push({ tenantId: process.tenantId, processId: process.id, startedAt: process.frozenAt, reason: "LEGACY_FREEZE" });
@@ -3119,6 +3140,7 @@ export type MemoryImpoundAuctionDep = Pick<InMemoryImpoundRepository, "clearLega
 export type DailySuspension = {
   readonly from: Date;
   readonly to?: Date;
+  readonly restartOnReturn?: true;
 };
 
 type DailySuspensionRecord = {

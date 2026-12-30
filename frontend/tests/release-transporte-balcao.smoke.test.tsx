@@ -295,7 +295,7 @@ test("T-27 informar validade, trocar reboque ou conveniado na mesma liberação"
   assert.match(box(), /Autorizado até 31\/03\/2027/);
   assert.match(text(gateRow(view.container, "carrier_not_authorized")), /OK/);
   assert.match(text(gateRow(view.container, "authority_missing")), /OK/, "a autorização da autoridade não se perde");
-  assert.equal(disabled(button(view.container, "Consumar liberação")), false);
+  assert.equal(disabled(button(view.container, "Concluir liberação")), false);
   await view.unmount();
 
   const other = serve(saved, [vehicle("SEM0A00", null), vehicle("BOA0A00", "2027-01-31")]);
@@ -304,7 +304,7 @@ test("T-27 informar validade, trocar reboque ou conveniado na mesma liberação"
   await type(byId(second.container, "release-carrier-plate"), "BOA0A00");
   await click(button(second.container, "Salvar transporte"), "Salvar transporte");
   assert.equal(other.release.carrierPlate, "BOA0A00");
-  assert.equal(disabled(button(second.container, "Consumar liberação")), false);
+  assert.equal(disabled(button(second.container, "Concluir liberação")), false);
   await second.unmount();
 
   const covenant = serve(saved, [vehicle("SEM0A00", null)]);
@@ -314,7 +314,7 @@ test("T-27 informar validade, trocar reboque ou conveniado na mesma liberação"
   await click(button(third.container, "Salvar transporte"), "Salvar transporte");
   assert.deepEqual(covenant.bodies.at(-1)!.body, { transport_mode: "CONVENIADO", expected_version: "rel-1:1" });
   assert.equal(gateRow(third.container, "carrier_not_authorized"), undefined);
-  assert.equal(disabled(button(third.container, "Consumar liberação")), false);
+  assert.equal(disabled(button(third.container, "Concluir liberação")), false);
   await third.unmount();
 });
 
@@ -380,12 +380,12 @@ test("T-30 liberação antiga pede telefone e rua e não pede reboque", async ()
   const view = await mount(OPERATOR);
   assert.match(text(gateRow(view.container, "recipient_contact_missing")), /Informe o telefone e a rua de quem retira.*Pendente/);
   assert.equal(gateRow(view.container, "carrier_not_authorized"), undefined);
-  assert.equal(disabled(button(view.container, "Consumar liberação")), true);
+  assert.equal(disabled(button(view.container, "Concluir liberação")), true);
   await type(byId(view.container, "release-contact-recipientPhone"), "(81) 90000-0000");
   await type(byId(view.container, "release-contact-recipientStreet"), "Rua Exemplo");
   await click(button(view.container, "Salvar quem retira"), "Salvar quem retira");
   assert.deepEqual(server.bodies.at(-1)!.body, { recipient_phone: "(81) 90000-0000", recipient_street: "Rua Exemplo", expected_version: "rel-1:1" }, "sem escolher a pessoa de novo");
   assert.match(text(gateRow(view.container, "recipient_contact_missing")), /OK/);
-  assert.equal(disabled(button(view.container, "Consumar liberação")), false);
+  assert.equal(disabled(button(view.container, "Concluir liberação")), false);
   await view.unmount();
 });
