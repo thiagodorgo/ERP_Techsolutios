@@ -12,8 +12,8 @@
     ],
     "--radius-md": [
       "frontend/src/components/dense-list/ColumnSelector.tsx",
+      "frontend/src/modules/patios/legacy-billing/ConferenciaLoteModal.tsx",
       "frontend/src/modules/registry/tags/components/TagFormModal.tsx",
-      "frontend/src/modules/telemetry/components/TrackMapCanvas.tsx",
       "frontend/src/modules/telemetry/pages/RastreamentoPage.tsx",
       "frontend/src/styles/app.css"
     ],
@@ -36,7 +36,6 @@
       "frontend/src/modules/billing-report/BillingDailies.tsx",
       "frontend/src/modules/billing-report/BillingReportPage.tsx",
       "frontend/src/modules/billing-report/BillingServices.tsx",
-      "frontend/src/modules/finance/payouts/pages/PayoutsPage.tsx",
       "frontend/src/modules/financial-reports/FinancialReportPage.tsx",
       "frontend/src/modules/monthly-authority/MonthlyAuthorityPage.tsx",
       "frontend/src/modules/notification-edict/pages/NotificationEdictPage.tsx",

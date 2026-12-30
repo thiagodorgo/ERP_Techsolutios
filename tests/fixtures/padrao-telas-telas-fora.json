@@ -164,6 +164,7 @@
     "/patios/patios/:yardId": [
       "estado-antigo",
       "componente-local",
+      "acoes-na-linha",
       "estilo-local"
     ],
     "/patios/processos": [
@@ -180,6 +181,11 @@
     "/patios/processos/:processId": [
       "estado-antigo",
       "componente-local",
+      "acoes-na-linha",
+      "estilo-local"
+    ],
+    "/patios/liberacoes": [
+      "acoes-na-linha",
       "estilo-local"
     ],
     "/patios/caixa": [
@@ -376,7 +382,6 @@
       "erro"
     ],
     "/notifications": [
-      "vazio",
       "estado-antigo",
       "estilo-local"
     ],
@@ -399,7 +404,7 @@
     "/cadastros/servicos": 6,
     "/cadastros/tabelas-valores": 9,
     "/cadastros/tarifas": 10,
-    "/cadastros/filiais": 14,
+    "/cadastros/filiais": 17,
     "/cadastros/credenciais-autoridade": 3,
     "/cadastros/fornecedores": 7,
     "/cadastros/tags": 9,
@@ -418,19 +423,20 @@
     "/cadastros/pontos-interesse": 5,
     "/cadastros/profissionais": 10,
     "/patios/patios": 6,
-    "/patios/patios/:yardId": 227,
+    "/patios/patios/:yardId": 229,
     "/patios/processos": 8,
     "/patios/conferencia-vistorias": 11,
-    "/patios/processos/:processId": 219,
+    "/patios/processos/:processId": 221,
+    "/patios/liberacoes": 3,
     "/patios/caixa": 5,
     "/patios/outros-destinos": 7,
     "/patios/ordens-judiciais": 7,
     "/patios/pedidos": 3,
     "/patios/notificacoes": 11,
-    "/patios/apresentacoes": 18,
+    "/patios/apresentacoes": 19,
     "/patios/leiloes": 2,
     "/patios/tarifas": 9,
-    "/fleet/fuel": 12,
+    "/fleet/fuel": 13,
     "/fleet/maintenance": 61,
     "/fleet/fines": 32,
     "/fleet/insurance": 26,
@@ -443,11 +449,11 @@
     "/audit": 4,
     "/controle/usuarios/logs": 4,
     "/controle/usuarios/sessoes": 5,
-    "/telemetria/quilometragem": 4,
-    "/telemetria/acessos": 4,
-    "/telemetria/recusas": 4,
+    "/telemetria/quilometragem": 1,
+    "/telemetria/acessos": 1,
+    "/telemetria/recusas": 1,
     "/telemetria/dispositivos": 3,
-    "/telemetria/rastreamento": 10,
+    "/telemetria/rastreamento": 7,
     "/dispatch/console": 9,
     "/finance": 11,
     "/finance/cheques": 3,
@@ -458,8 +464,8 @@
     "/work-orders": 133,
     "/work-orders/new": 16,
     "/work-orders/:workOrderId": 131,
-    "/notifications": 8,
-    "/controle/notificacoes": 11
+    "/notifications": 7,
+    "/controle/notificacoes": 10
   },
   "biblioteca": []
 }

@@ -13357,8 +13357,6 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   border-block-start: 1px solid var(--border-subtle);
 }
 
-/* Cartão e trilha de Despachos. */
-
 .telemetry-track-results {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
