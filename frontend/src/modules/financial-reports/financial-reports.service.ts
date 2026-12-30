@@ -41,11 +41,19 @@ export type FinancialRow = {
   readonly paymentDate: string | null;
 };
 
+export type FinancialReportCurrencyTotals = {
+  readonly currency: string;
+  readonly totalAmount: string;
+  readonly totalPaidAmount: string;
+};
+
 export type FinancialReport = {
   readonly items: readonly FinancialRow[];
   readonly total: number;
-  readonly totalAmount: string;
-  readonly totalPaidAmount: string;
+  readonly totalAmount: string | null;
+  readonly totalPaidAmount: string | null;
+  readonly currency?: string | null;
+  readonly totalsByCurrency?: readonly FinancialReportCurrencyTotals[];
   readonly pendingReviewCount: number;
   readonly limit: number;
   readonly offset: number;
@@ -166,15 +174,28 @@ export function adaptFinancialScopes(input: unknown): FinancialScopes {
 export function adaptFinancialReport(input: unknown): FinancialReport {
   const raw = record(record(input)?.data);
   if (!raw || !Array.isArray(raw.items)) throw outOfContract();
+  const totalsByCurrency = raw.totalsByCurrency === undefined ? undefined : readCurrencyTotals(raw.totalsByCurrency);
+  const mixed = totalsByCurrency !== undefined && totalsByCurrency.length > 1;
   return {
     items: raw.items.map(adaptRow),
     total: count(raw.total),
-    totalAmount: money(raw.totalAmount),
-    totalPaidAmount: money(raw.totalPaidAmount),
+    totalAmount: mixed && raw.totalAmount === null ? null : money(raw.totalAmount),
+    totalPaidAmount: mixed && raw.totalPaidAmount === null ? null : money(raw.totalPaidAmount),
+    ...(totalsByCurrency === undefined ? {} : { currency: text(raw.currency), totalsByCurrency }),
     pendingReviewCount: count(raw.pendingReviewCount),
     limit: count(raw.limit),
     offset: count(raw.offset),
   };
+}
+
+function readCurrencyTotals(input: unknown): readonly FinancialReportCurrencyTotals[] {
+  if (!Array.isArray(input)) throw outOfContract();
+  return input.map((raw) => {
+    const group = record(raw);
+    const currency = text(group?.currency);
+    if (!group || !currency || !/^[A-Z]{3}$/.test(currency)) throw outOfContract();
+    return { currency, totalAmount: money(group.totalAmount), totalPaidAmount: money(group.totalPaidAmount) };
+  });
 }
 
 function adaptRow(input: unknown): FinancialRow {

@@ -131,11 +131,19 @@ export type FinancialReportRow = {
   readonly paymentDate: Date | null;
 };
 
+export type FinancialReportCurrencyTotals = {
+  readonly currency: string;
+  readonly totalAmount: string;
+  readonly totalPaidAmount: string;
+};
+
 export type FinancialReportResult = {
   readonly items: readonly FinancialReportRow[];
   readonly total: number;
-  readonly totalAmount: string;
-  readonly totalPaidAmount: string;
+  readonly currency: string | null;
+  readonly totalAmount: string | null;
+  readonly totalPaidAmount: string | null;
+  readonly totalsByCurrency: readonly FinancialReportCurrencyTotals[];
   readonly pendingReviewCount: number;
   readonly limit: number;
   readonly offset: number;

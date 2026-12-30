@@ -6,7 +6,7 @@ import { DenseTable, type DenseColumn } from "../../components/dense-list";
 import { DetailProp, formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../components/patterns";
 import { Button, Skeleton } from "../../components/ui";
 import { usePermissions } from "../../providers/PermissionProvider";
-import { formatMoney } from "../billing-report/BillingReportPage";
+import { formatFinancialReportMoney as formatMoney, formatFinancialReportTotal } from "./financial-report.print";
 import { formatDay } from "../process-reports/components/ProcessReportPrint";
 import { ActionAlerts, ActiveFilterChips, ExportButton, FiltersButton, PrintButton, ProcessReportStyles, unavailableReason } from "../process-reports/pages/ProcessMovementsPage";
 import { canExportProcessReport } from "../process-reports/process-reports.service";
@@ -171,7 +171,7 @@ function ViewBlocks({ filters, summaries, onFilters }: FinancialReportContentPro
         return (
           <KpiStatCard
             key={view.id} icon={BLOCK_ICONS[view.id]} iconColor="var(--color-core-primary)" iconBg="var(--surface-subtle)"
-            value={summary ? formatMoney(summary.amount, summary.currency) : "—"} label={view.short}
+            value={<span style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>{summary?.amountLabel ?? "—"}</span>} label={view.short}
             hint={summary ? `${integer(summary.total)} ${summary.total === 1 ? "título" : "títulos"}` : undefined}
             ariaLabel={`${view.label}: ver a lista`} pressed={on} border={on ? "var(--color-status-info)" : undefined}
             onClick={() => onFilters({ view: view.id })}
@@ -262,7 +262,7 @@ function FinancialList(props: FinancialReportContentProps) {
             <button key={tab.id} type="button" role="tab" aria-selected={filters.view === tab.id} className={filters.view === tab.id ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"} onClick={() => props.onFilters({ view: tab.id })}>{tab.label}</button>
           ))}
         </div>
-        {list ? <span className="pat-os-count" data-totais=""><b>{integer(list.total)}</b> {list.total === 1 ? "título" : "títulos"} · {view.paid ? "valor pago" : "valor"} <b>{formatMoney(view.paid ? list.totalPaidAmount : list.totalAmount, guaranteedCurrency(list))}</b></span> : null}
+        {list ? <span className="pat-os-count" data-totais=""><b>{integer(list.total)}</b> {list.total === 1 ? "título" : "títulos"} · {view.paid ? "valor pago" : "valor"} <b>{formatFinancialReportTotal(list, view.paid, formatMoney, guaranteedCurrency(list))}</b></span> : null}
       </div>
       {status === "loading" ? <div className="pat-skel" data-state="loading"><Skeleton lines={8} /></div> : null}
       {status === "error" ? <StatePanel embedded tone="error" title={props.online ? "Não foi possível carregar as contas" : "Sem conexão"} detail={props.errorDetail ?? (props.online ? "Tente novamente para consultar os dados do servidor." : "Conecte-se à internet para consultar as contas.")} actions={props.online ? <StatePanelAction label="Tentar novamente" onClick={props.onRetry} /> : undefined} /> : null}

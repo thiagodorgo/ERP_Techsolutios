@@ -9,15 +9,14 @@ import { loadIssuingLogo } from "../registry/branches/useIssuingBranch";
 import { listClassifications } from "../registry/financial-classifications/financial-classifications.service";
 import { collectReportPages, PRINT_MAX_ROWS, saveReportFile } from "../process-reports/process-reports.service";
 import type { ReportActionState } from "../process-reports/process-reports.types";
-import { formatMoney } from "../billing-report/BillingReportPage";
-import { buildFinancialSheet, type FinancialPrintFilters, type FinancialSheet } from "./financial-report.print";
+import { buildFinancialSheet, formatFinancialReportMoney as formatMoney, formatFinancialReportTotal, type FinancialPrintFilters, type FinancialSheet } from "./financial-report.print";
 import {
   buildFinancialPath, downloadFinancial, fetchFinancialReport, fetchFinancialScopes, NO_FINANCIAL_SCOPES, VIEWS,
   type FinancialFilters, type FinancialReport, type FinancialScopes, type FinancialView, type ScopeOption,
 } from "./financial-reports.service";
 
 export type FinancialStatus = "loading" | "ready" | "empty" | "error" | "forbidden";
-export type ViewSummary = { readonly total: number; readonly amount: string; readonly currency: string | null };
+export type ViewSummary = { readonly total: number; readonly amountLabel: string };
 export type FinancialOptions = FinancialScopes & {
   readonly accounts: readonly ScopeOption[];
   readonly documentTypes: readonly ScopeOption[];
@@ -45,7 +44,8 @@ async function collectForPrint(filters: FinancialFilters, context: Parameters<ty
     const page = await fetchFinancialReport({ ...filters, offset, limit }, context);
     first ??= page;
     if (page.total > PRINT_MAX_ROWS) throw new Error(TOO_LONG);
-    if (page.total !== first.total || page.totalAmount !== first.totalAmount || page.totalPaidAmount !== first.totalPaidAmount) throw new Error(CHANGED);
+    if (page.total !== first.total || page.totalAmount !== first.totalAmount || page.totalPaidAmount !== first.totalPaidAmount
+      || JSON.stringify(page.totalsByCurrency) !== JSON.stringify(first.totalsByCurrency)) throw new Error(CHANGED);
     return page;
   });
   const report = first as FinancialReport | null;
@@ -66,11 +66,9 @@ function printFilters(filters: FinancialFilters, options: FinancialOptions, part
     account: name(options.accounts, filters.accountId), from: filters.from, to: filters.to, basis: filters.basis, others,
   };
 }
-/**
- * O total do servidor soma todos os títulos da visão e não traz moeda. Só há símbolo quando a página carregada contém todos
- * eles e todos têm a mesma moeda; fora disso o número sai sem símbolo, nunca com o símbolo de outra visão.
- */
+/** Compatibilidade com respostas anteriores ao agrupamento por moeda. */
 export function guaranteedCurrency(report: FinancialReport | null): string | null {
+  if (report?.currency !== undefined) return report.currency;
   if (!report || report.items.length !== report.total) return null;
   const currencies = new Set(report.items.map((row) => row.currency));
   return currencies.size === 1 ? [...currencies][0] : null;
@@ -82,7 +80,8 @@ export function filtersForView(filters: FinancialFilters, view: FinancialView): 
 }
 
 const summaryOf = (view: FinancialView, report: FinancialReport): ViewSummary => ({
-  total: report.total, amount: view.endsWith("_paid") ? report.totalPaidAmount : report.totalAmount, currency: guaranteedCurrency(report),
+  total: report.total,
+  amountLabel: formatFinancialReportTotal(report, view.endsWith("_paid"), formatMoney, guaranteedCurrency(report)),
 });
 
 /**

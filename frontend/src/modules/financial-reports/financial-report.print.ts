@@ -5,6 +5,20 @@ import type { FinancialReport, FinancialRow, FinancialView } from "./financial-r
 type PrintColumn = { readonly label: string; readonly value: (row: FinancialRow, money: Money) => string; readonly align?: "right" | "center" };
 type Money = (value: string | null, currency: string | null) => string;
 
+export function formatFinancialReportMoney(value: string | null, currency: string | null): string {
+  const decimal = value === null ? null : /^(-?)(\d+)\.(\d{2})$/.exec(value);
+  if (!decimal) return "—";
+  const [, sign, whole, fraction] = decimal;
+  const units = BigInt(whole!);
+  const signed = sign ? (units === 0n ? -0 : -units) : units;
+  const formatter = new Intl.NumberFormat("pt-BR", {
+    ...(currency && /^[A-Z]{3}$/.test(currency) ? { style: "currency", currency } : {}),
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return formatter.formatToParts(signed).map((part) => part.type === "fraction" ? fraction : part.value).join("");
+}
+
 const civil = (value: string | null): string => (value ? value.slice(0, 10).split("-").reverse().join("/") : "");
 
 const DOCUMENT: PrintColumn = { label: "Documento", value: (row) => row.document ?? "" };
@@ -47,6 +61,18 @@ export type FinancialSheet = {
   readonly total: string;
 };
 
+export function formatFinancialReportTotal(
+  report: FinancialReport, paid: boolean, money: Money, singleCurrency: string | null,
+): string {
+  if (report.totalsByCurrency?.length) {
+    return report.totalsByCurrency
+      .map((group) => money(paid ? group.totalPaidAmount : group.totalAmount, group.currency))
+      .join(" · ");
+  }
+  if (report.total > 0 && singleCurrency === null) return "—";
+  return money(paid ? report.totalPaidAmount : report.totalAmount, singleCurrency);
+}
+
 export function buildFinancialSheet(input: {
   readonly view: FinancialView; readonly report: FinancialReport; readonly filters: FinancialPrintFilters;
   readonly organizationName: string; readonly now: Date; readonly money: Money; readonly totalCurrency: string | null;
@@ -77,6 +103,6 @@ export function buildFinancialSheet(input: {
     rows: report.items.map((row) => ({ id: row.id, cells: layout.columns.map((column) => column.value(row, money)) })),
     pendingReviewCount: report.pendingReviewCount,
     count: report.total,
-    total: money(paid ? report.totalPaidAmount : report.totalAmount, input.totalCurrency),
+    total: formatFinancialReportTotal(report, paid, money, input.totalCurrency),
   };
 }

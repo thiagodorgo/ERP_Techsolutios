@@ -26,7 +26,7 @@ const { PermissionProvider } = await import("../src/providers/PermissionProvider
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
 const { FinancialReportPage } = await import("../src/modules/financial-reports/FinancialReportPage");
-const { buildFinancialSheet } = await import("../src/modules/financial-reports/financial-report.print");
+const { buildFinancialSheet, formatFinancialReportMoney } = await import("../src/modules/financial-reports/financial-report.print");
 const { formatMoney } = await import("../src/modules/billing-report/BillingReportPage");
 const { buildFinancialExportPath, financialFiltersFromSearch } = await import("../src/modules/financial-reports/financial-reports.service");
 
@@ -288,4 +288,24 @@ test("falha ao consultar os tipos aparece, com tentar de novo", async () => {
   assert.match(plain(view.root), /Tipo de documentoTodos os tiposBoleto/);
   assert.doesNotMatch(plain(view.root), /Não foi possível carregar os tipos/);
   await view.close();
+});
+
+test("folha financeira apresenta cada moeda e conserva o centavo do total", () => {
+  const mixed = {
+    ...report,
+    currency: null,
+    total: 2,
+    totalAmount: null,
+    totalPaidAmount: null,
+    items: [row, { ...row, id: "t-2", amount: "15.02", currency: "USD" }],
+    totalsByCurrency: [
+      { currency: "BRL", totalAmount: "90071992547410.91", totalPaidAmount: "0.00" },
+      { currency: "USD", totalAmount: "15.02", totalPaidAmount: "0.00" },
+    ],
+  };
+  const sheet = buildFinancialSheet({
+    view: "receivable_open", report: mixed, filters: { basis: "due", others: [] },
+    organizationName: "Organização de teste", now: new Date(), money: formatFinancialReportMoney, totalCurrency: null,
+  });
+  assert.equal(nbsp(sheet.total), "R$ 90.071.992.547.410,91 · US$ 15,02");
 });
