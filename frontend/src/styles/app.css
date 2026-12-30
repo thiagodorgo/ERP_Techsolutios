@@ -10652,10 +10652,13 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .comparacao-saida__grade-indicadores > * { min-width: 0; max-width: none; }
 .comparacao-saida__propriedades .pat-ab-detail-field { flex-wrap: wrap; min-width: 0; }
 .comparacao-saida__propriedades .pat-ab-detail-val { overflow-wrap: anywhere; }
-@container (min-width: 640px) {
+@container (min-width: 480px) {
   .comparacao-saida__grade-indicadores { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
-@media (max-width: 760px) { .comparacao-saida .pat-kpi__value { font-size: 20px; letter-spacing: -0.4px; } }
+@container (max-width: 639px) {
+  .comparacao-saida__grade-indicadores .pat-kpi { padding-inline: var(--space-8); }
+  .comparacao-saida__grade-indicadores .pat-kpi__value { font-size: 20px; letter-spacing: normal; }
+}
 
 /* Partes do repasse antigo: cabem inteiras em 1366; em tela menor viram pares campo e valor. */
 .rep-ant-partes { width: 100%; font-size: 12px; }
