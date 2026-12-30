@@ -2,7 +2,7 @@ import { Activity, Building2, Info, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { KpiStatCard, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
+import { PageHeader, KpiStatCard, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
 import { Skeleton } from "../../../components/ui";
 import { usePlatformOverview } from "../usePlatformOverview";
 import {
@@ -57,12 +57,11 @@ function statusView(status: string): { label: string; token: string } {
 function PlatformHeader({ onRefresh }: { readonly onRefresh?: () => void }) {
   const navigate = useNavigate();
   return (
-    <header style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 20, flexWrap: "wrap", gap: 10 }}>
-      <div>
-        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 800, letterSpacing: "-.3px", color: "var(--text-strong)" }}>Visão Geral da Plataforma</h1>
-        <p style={{ margin: "3px 0 0", fontSize: 13, color: "var(--text-secondary)", fontWeight: 500 }}>{SUBTITLE}</p>
-      </div>
-      <div style={{ display: "flex", gap: 8 }}>
+    <PageHeader
+      kicker="Plataforma"
+      title="Visão Geral da Plataforma"
+      subtitle={SUBTITLE}
+      actions={<>
         {onRefresh ? (
           <button type="button" className="pat-btn" onClick={onRefresh}>
             <Activity size={14} aria-hidden="true" />
@@ -73,8 +72,8 @@ function PlatformHeader({ onRefresh }: { readonly onRefresh?: () => void }) {
           <Building2 size={14} aria-hidden="true" />
           Ver organizações
         </button>
-      </div>
-    </header>
+      </>}
+    />
   );
 }
 
@@ -161,7 +160,7 @@ export function PlatformOverviewView({ data, onRefresh }: { data: PlatformOvervi
                   open(org.id);
                 }
               }}
-              style={{ gridTemplateColumns: ORG_COLUMNS, padding: "9px 18px", cursor: isSystemOrg ? "default" : "pointer" }}
+              style={{ gridTemplateColumns: ORG_COLUMNS, padding: "4px 18px", minHeight: 44, boxSizing: "border-box", cursor: isSystemOrg ? "default" : "pointer" }}
             >
               <span title={org.name} style={{ fontSize: 13.5, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                 {org.name}
