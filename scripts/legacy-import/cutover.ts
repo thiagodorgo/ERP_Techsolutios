@@ -6,7 +6,7 @@ import { withTenantRls } from "../../src/database/rls.js";
 import { isCutoverIdentity } from "../../src/modules/legacy-import/cutover-gates.js";
 import { checkCutoverAuthorization, verifyCutoverPackageForScope } from "../../src/modules/legacy-import/cutover-package.js";
 import { isCutoverStage } from "../../src/modules/legacy-import/cutover-origins.js";
-import { runPrismaCutoverDryRun } from "../../src/modules/legacy-import/cutover-state-prisma.repository.js";
+import { runPrismaCutoverDryRun, type PrismaCutoverDryRunPorts } from "../../src/modules/legacy-import/cutover-state-prisma.repository.js";
 
 const tenantIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
@@ -21,10 +21,13 @@ function parseRequest(input: unknown) {
   return { tenantId, stage, identity, expectedPhase: "BEFORE_OPEN" as const };
 }
 
-export async function runCutoverCommand(client: ReturnType<typeof createPrismaClient>, input: unknown) {
+/** Sem as fontes prontas, o relatório sai com a trava e o parecer financeiro bloqueados. */
+export async function runCutoverCommand(
+  client: ReturnType<typeof createPrismaClient>, input: unknown, ports?: PrismaCutoverDryRunPorts,
+) {
   const request = parseRequest(input);
   const { report } = await withTenantRls(client, request.tenantId, unitOfWork =>
-    runPrismaCutoverDryRun({ ...request, unitOfWork }), { isolationLevel: "RepeatableRead" });
+    runPrismaCutoverDryRun({ ...request, unitOfWork }, ports), { isolationLevel: "RepeatableRead" });
   return report;
 }
 

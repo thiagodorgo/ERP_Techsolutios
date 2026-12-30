@@ -22,7 +22,15 @@ O script não acessa banco, armazenamento remoto ou serviço externo. A extraç�
 
 Execute `bash scripts/legacy-import/cutover.sh --dry-run <solicitacao.json>` com a conexão do ensaio em `DATABASE_URL`. A solicitação privada contém `tenantId`, `stage` (`T-7`, `T0` ou `opening`) e `identity` com `batch_ref`, `snapshot_sha256`, `manifest_sha256`, `approved_head`, `contract_version` e `transformer_version`. A fase esperada é `BEFORE_OPEN`.
 
-A saída é o relatório dos portões. Código 1 indica impedimentos ou falha de leitura. Código 2 indica modo, entrada ou configuração inválida. A abertura efetiva segue o rito autorizado da virada.
+A saída é o relatório dos portões. A trava dos escritores e o parecer financeiro entram por portas de `runCutoverCommand`; sem elas, os dois saem bloqueados. Código 1 indica impedimentos ou falha de leitura. Código 2 indica modo, entrada ou configuração inválida. A abertura efetiva segue o rito autorizado da virada.
+
+## Ensaio da migração
+
+`bash scripts/legacy-import/rehearsal.sh --dry-run <solicitacao.json> <recibo.json>` mede as sete fases do ensaio na ordem: origem congelada, carga, reconciliação, restauração, volta antes da abertura, volta depois da abertura e ausência de efeito externo. A solicitação privada contém só `organization_ref`, `execution_ref` e `identity`.
+
+Quem monta o ambiente descartável entrega ao comando um executor por fase e a sonda de volume (`runRehearsalCommand`). Fase sem executor, reprovada ou com resposta diferente de `true` para o ensaio, sem recibo. O recibo público não substitui outro e não traz a referência da execução. O comando não tem modo de execução real, recusa ambiente de produção e nunca autoriza a abertura.
+
+`rehearsal.sh --compare <ensaio-1.json> <ensaio-2.json>` compara os dois ensaios. Código 1 indica divergência.
 
 ## Encerramento pós-virada
 

@@ -152,14 +152,15 @@ export async function readCutoverState<UnitOfWork>(
   return measuredState(await readEvidence(source, input));
 }
 
-/** O ensaio avalia todos os portões e conserva a ausência de trava como impedimento. */
+/** Parecer do portão financeiro, produzido fora deste módulo e recebido pronto. */
 export type FinancialReadinessPort<UnitOfWork> = (
   scope: Pick<CutoverDryRunInput<UnitOfWork>, "tenantId" | "identity" | "unitOfWork">,
 ) => Promise<unknown>;
 
-async function financialReady<UnitOfWork>(
+/** Falha fechado: fonte ausente, erro, forma desconhecida ou qualquer pendência contam como bloqueio. */
+export async function financialReady<UnitOfWork>(
   read: FinancialReadinessPort<UnitOfWork> | undefined,
-  { tenantId, identity, unitOfWork }: CutoverDryRunInput<UnitOfWork>,
+  { tenantId, identity, unitOfWork }: Pick<CutoverDryRunInput<UnitOfWork>, "tenantId" | "identity" | "unitOfWork">,
 ): Promise<boolean> {
   if (!read) return false;
   try {
@@ -172,6 +173,7 @@ async function financialReady<UnitOfWork>(
   }
 }
 
+/** O ensaio avalia todos os portões e conserva a ausência de trava como impedimento. */
 export async function runCutoverDryRun<UnitOfWork>(
   source: CutoverStatePort<UnitOfWork>,
   input: CutoverDryRunInput<UnitOfWork>,
