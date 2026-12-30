@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { installMiniDom } from "./helpers/mini-dom";
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import {
   AUCTION_EVENTS,
   AUCTION_FUNNEL,
@@ -13,6 +14,8 @@ process.env.VITE_USE_MOCKS = "false";
 const dom = installMiniDom();
 const { act, createElement: h } = await import("react");
 const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
+const { ManualNotesPanel } = await import("../src/modules/finance/fiscal-documents/components/ManualNotesPanel");
 const { DEFAULT_AUTO_REFRESH_MS, useAutoRefresh } = await import("../src/hooks/useAutoRefresh");
 const { useAuctionEvents } = await import("../src/modules/patios/auction/useAuctionEvents");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
@@ -134,6 +137,55 @@ test("T-RF-1 · mantém cadência síncrona, visibilidade e callback mais recent
   }
 });
 
+test("T-RF-POLL · painel de notas manuais aguarda a recarga disparada pelo timer", async (t) => {
+  const permissions = ["fiscal_documents:read"];
+  setStoredAuthSession({
+    ...mockSession,
+    tenant: { ...mockSession.tenant, id: "org-teste" },
+    user: { ...mockSession.user, roles: ["Financeiro"], permissions },
+  });
+  dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
+    tenantId: "org-teste",
+    tenantName: "Organização de Teste",
+    tenantStatus: "active",
+    branchId: "matriz",
+    branchName: "Matriz",
+    role: "Financeiro",
+    permissions,
+    enabledModules: ["dashboard", "finance", "patios"],
+    scope: "tenant",
+  }));
+
+  const response = () => Response.json({ data: [] });
+  const pending = deferred<void>();
+  let reads = 0;
+  const fetch = t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const menu = fixtureMenuResponse(input, init?.method);
+    if (menu) return menu;
+    assert.match(String(input), /\/impound-processes\/proc-1\/manual-fiscal-documents$/);
+    reads += 1;
+    if (reads > 1) await pending.promise;
+    return response();
+  });
+  const root = createRoot(document.createElement("div"));
+  try {
+    const panel = h(ManualNotesPanel, { processId: "proc-1" });
+    await act(async () => root.render(h(MemoryRouter, null, withProviders(panel))));
+    assert.equal(reads, 1, "carga inicial");
+    await tick();
+    assert.equal(reads, 2, "primeiro tick");
+    await tick();
+    assert.equal(reads, 2, "o segundo tick deve aguardar a recarga pendente");
+    await act(async () => pending.resolve(undefined));
+    await tick();
+    assert.equal(reads, 3, "o polling retoma após a recarga");
+  } finally {
+    await act(async () => pending.resolve(undefined));
+    await act(async () => root.unmount());
+    fetch.mock.restore();
+  }
+});
+
 function prepareAuctionSession() {
   const permissions = ["impound:read"];
   setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions } });
@@ -152,7 +204,7 @@ function prepareAuctionSession() {
   return context;
 }
 
-function withAuctionProviders(probe: ReturnType<typeof h>) {
+function withProviders(probe: ReturnType<typeof h>) {
   return h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, probe)));
 }
 
@@ -200,7 +252,7 @@ test("T-RF-2 · useAuctionEvents aguarda a recarga real antes de repetir as quat
   const root = createRoot(document.createElement("div"));
   const batch = Object.keys(routes);
   try {
-    await act(async () => root.render(withAuctionProviders(h(AuctionProbe))));
+    await act(async () => root.render(withProviders(h(AuctionProbe))));
     assert.deepEqual(requests, batch, "carga inicial concluída");
     assert.equal(eventsTotal, AUCTION_EVENTS.length);
 
@@ -243,7 +295,7 @@ test("T-RF-ABORT · as quatro leituras compartilham o sinal e são canceladas po
     return null;
   }
   const root = createRoot(document.createElement("div"));
-  const render = (search: string) => act(async () => root.render(withAuctionProviders(h(AuctionProbe, { search }))));
+  const render = (search: string) => act(async () => root.render(withProviders(h(AuctionProbe, { search }))));
   function batch(index: number) {
     const signals = requests.slice(index * 4, index * 4 + 4);
     assert.equal(signals.length, 4);
@@ -299,7 +351,7 @@ test("T-RF-ORDEM · corpo antigo atrasado não publica dados, erro, aviso nem de
 
   const root = createRoot(document.createElement("div"));
   try {
-    await act(async () => root.render(withAuctionProviders(h(AuctionProbe))));
+    await act(async () => root.render(withProviders(h(AuctionProbe))));
     await act(async () => { void state.refresh(); });
     assert.equal(bodies.length, 2);
     await act(async () => bodies[1].resolve({ items: [], total: 22 }));

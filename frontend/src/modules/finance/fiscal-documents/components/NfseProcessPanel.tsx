@@ -91,7 +91,7 @@ export function NfseProcessPanel({
   const canIssue = canIssueNfse(perms);
   const query = useMemo(() => ({ page: 1, pageSize: 100, processId }), [processId]);
   const list = useFiscalDocuments(query, { enabled: canRead });
-  useAutoRefresh((background) => void list.refresh(background), { enabled: canRead });
+  useAutoRefresh((background) => list.refresh(background), { enabled: canRead });
 
   const documents = list.data?.items ?? [];
   // Antes da liberação, sem nenhuma nota, o painel mostra o vazio honesto ("Nenhuma nota ainda"), não uma lista de espera.

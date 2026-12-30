@@ -42,7 +42,7 @@ export function ManualNotesPanel({ processId, onWindowChange }: {
   const canRead = canReadFiscalDocuments(perms);
   const canWrite = canWriteManualNotes(perms);
   const list = useManualNotes(processId, { enabled: canRead });
-  useAutoRefresh(() => void list.refresh(), { enabled: canRead });
+  useAutoRefresh(() => list.refresh(), { enabled: canRead });
 
   const [filter, setFilter] = useState<ManualNoteStatus | null>(null);
   const [openKey, setOpenKey] = useState<string | null>(null);
