@@ -1477,6 +1477,100 @@
     }
   },
   "internos": {
+    "auctionPaymentBatch": {
+      "classe": "INTERNO",
+      "exige": [
+        "process_ids",
+        "payment_confirmed"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction.service.ts",
+        "funcao": "confirmPayments"
+      },
+      "tela": "frontend/src/modules/patios/auction/components/AuctionPaymentBatchAction.tsx",
+      "teste": "tests/auction-payment-batch.test.ts",
+      "rotas": [
+        "POST /api/v1/auction-events/:eventId/payments/confirm"
+      ],
+      "falta": null,
+      "motivo": "Confere pagamentos de vendas existentes por veiculo, reutilizando a transicao e a segunda pessoa; nao cria cadastro nem recebe o repasse financeiro do leiloeiro."
+    },
+    "auctionLotNoticeRetry": {
+      "classe": "INTERNO",
+      "exige": [
+        "client_action_id",
+        "reason",
+        "repeat_acknowledged"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction-lot-notice.service.ts",
+        "funcao": "retry"
+      },
+      "tela": "frontend/src/modules/patios/auction/components/AuctionLotNotices.tsx",
+      "teste": "tests/auction-lot-notices.test.ts",
+      "rotas": [
+        "POST /api/v1/auction-events/:eventId/lot-notices/:noticeId/retry"
+      ],
+      "falta": null,
+      "motivo": "Nova tentativa conserva o aviso anterior; motivo e confirmacao explicita obrigatorios. Nao envia diretamente nem altera concessoes."
+    },
+    "auctionAccountingReceipt": {
+      "classe": "INTERNO",
+      "exige": [
+        "client_action_id",
+        "statement_reference",
+        "received_cents"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction-accounting.service.ts",
+        "funcao": "receive"
+      },
+      "tela": "frontend/src/modules/patios/auction/components/AuctionAccountingPanel.tsx",
+      "teste": "tests/auction-accounting.test.ts",
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/auction/accounting"
+      ],
+      "falta": null,
+      "motivo": "Registra o repasse do leiloeiro contra a divida de um processo ja vendido. O recibo imutavel, a entrada financeira e o credito parcial confirmam na mesma unidade; nao cria cadastro de pessoa ou concessao de acesso."
+    },
+    "auctionSaleWinnerVersion": {
+      "classe": "INTERNO",
+      "exige": [
+        "process_id",
+        "sale_id",
+        "party_id",
+        "reason"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction-winner-version-prisma.ts",
+        "funcao": "writeWinnerVersionTx"
+      },
+      "tela": "frontend/src/modules/patios/auction/components/AuctionPickupPanel.tsx",
+      "teste": "tests/auction-winner-correction.test.ts",
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/auction/winner"
+      ],
+      "falta": null,
+      "motivo": "Registra um ato fundamentado sobre a venda existente, preservando a pessoa anterior, o autor e a data; nao cria cadastro de pessoa ou outra venda."
+    },
+    "auctionReceiptImport": {
+      "classe": "INTERNO",
+      "exige": [
+        "client_action_id",
+        "rows"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction-receipt-import.service.ts",
+        "funcao": "submit"
+      },
+      "tela": "frontend/src/modules/patios/auction/components/AuctionReceiptImportAction.tsx",
+      "teste": "tests/auction-receipt-import.test.ts",
+      "rotas": [
+        "POST /api/v1/auction-receipt-imports"
+      ],
+      "falta": null,
+      "motivo": "Registra recebimentos dos avisos ja enviados, com identificador do ato e espera motivada; o lote e seu recibo sao controles operacionais, sem novo cadastro de negocio."
+    },
     "legacyRollbackPreparation": {
       "classe": "INTERNO",
       "exige": [],

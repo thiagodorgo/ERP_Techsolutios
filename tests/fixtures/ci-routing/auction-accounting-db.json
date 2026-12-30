@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/auction-accounting-db.test.ts",
+  "destination": "postgres",
+  "reason": "L17: rota JWT, entrada e credito atomicos, recibo imutavel e predicado completo do lastro diferido."
+}

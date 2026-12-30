@@ -1,4 +1,7 @@
+import { chargePayableCents, isExigibleCharge } from "./charge.repository.js";
 import { randomUUID } from "node:crypto";
+import { prepareAuctionPaymentCredits } from "./charge.payment-credit.js";
+import { PrismaAuctionAccountingStore } from "../auction/auction-accounting.prisma.js";
 import { observeCutover } from "../legacy-import/cutover-write-gate.js";
 import { Prisma, type ImpoundSettlementReversal, type PrismaClient } from "@prisma/client";
 
@@ -686,7 +689,16 @@ export class PrismaChargeRepository implements ChargeRepository {
     if (!locked) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    assertSettlementBeforeAuctionList(locked.status);
+    if (input.origin !== "auctioneer") assertSettlementBeforeAuctionList(locked.status);
+    const creditBook = await this.listCharges({ tenantId: input.tenantId, processId: input.processId });
+    const paymentUpdates = prepareAuctionPaymentCredits(input, creditBook, locked.status, (row) => isExigibleCharge(row) ? chargePayableCents(row, creditBook) : 0);
+    for (const update of paymentUpdates) {
+      const rows = await this.client.$queryRaw<Array<{ id: string }>>`
+        UPDATE process_charges SET paid_amount=${update.after}::numeric, updated_at=clock_timestamp(), updated_by=${input.actorId ?? null}::uuid
+        WHERE tenant_id=${input.tenantId}::uuid AND process_id=${input.processId}::uuid AND id=${update.chargeId}::uuid
+          AND paid_amount=${update.before}::numeric AND settled_at IS NULL RETURNING id`;
+      if (rows.length !== 1) throw new ChargeError(409, "CHARGE_CONFLICT", "accounting_credit_invalid", "A cobranca mudou durante o recebimento.");
+    }
     let estornoCount = 0;
     for (const estorno of input.estornos) {
       // M1: LÍQUIDO da DAILY = total_da_DAILY + Σ(ADJUSTMENTs que a apontam), somado em Decimal EXATO no Postgres
@@ -742,11 +754,11 @@ export class PrismaChargeRepository implements ChargeRepository {
     // Mesma conta do repositório em memória, no livro já com os estornos desta transação (SETTLED_TOTAL_NO_EXCESS).
     const book = await this.listCharges({ tenantId: input.tenantId, processId: input.processId });
     const settledTotal = centsToMoney(settledLedgerCents(book));
-    if (chargeIds.length > 0 || estornoCount > 0) {
+    if (chargeIds.length > 0 || estornoCount > 0 || paymentUpdates.length > 0) {
       const head = await this.lockProcess(input.tenantId, input.processId);
       await this.appendChargeEventTx(input.tenantId, input.processId, head!, {
         type: "SETTLEMENT",
-        payload: buildSettlementEventPayload(settledTotal, chargeIds, input.origin),
+        payload: buildSettlementEventPayload(settledTotal, chargeIds, input.origin, input.accountingReceiptId),
         occurredAt: input.occurredAt,
         actorId: input.actorId,
       });
@@ -1618,6 +1630,7 @@ type ChargeRecord = {
   readonly quantity: Prisma.Decimal;
   readonly unit_amount: Prisma.Decimal;
   readonly total_amount: Prisma.Decimal;
+  readonly paid_amount: Prisma.Decimal;
   readonly currency: string;
   readonly tariff_id: string | null;
   readonly service_catalog_id: string | null;
@@ -1648,6 +1661,7 @@ function mapCharge(record: ChargeRecord): ProcessCharge {
     quantity: toMoneyString(Number(record.quantity)),
     unitAmount: toMoneyString(Number(record.unit_amount)),
     totalAmount: record.total_amount.toFixed(2),
+    ...(record.paid_amount && Number(record.paid_amount) > 0 ? { paidAmount: record.paid_amount.toFixed(2) } : {}),
     currency: record.currency,
     tariffId: record.tariff_id ?? undefined,
     serviceCatalogId: record.service_catalog_id ?? undefined,
@@ -1942,6 +1956,8 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
         observeManualCutover: () => observeCutover(tx, tenantId),
         fin: createFinancialUowContextForTx(tx, tenantId),
         charges,
+        async assertAuctionAccountingScope(actor, process) { return this.assertActorScopeAfterProcessLock(actor, process); },
+        auctionAccounting: new PrismaAuctionAccountingStore(tx),
         reversals: new PrismaSettlementReversalStore(tx),
         lockReturnSpot: async (tenant, spotId) => { await tx.$queryRaw`SELECT id FROM yard_spots WHERE tenant_id = ${tenant}::uuid AND id = ${spotId}::uuid FOR UPDATE`; },
         undoReleasedInYard: (input) => charges.undoReleasedInYard(input),

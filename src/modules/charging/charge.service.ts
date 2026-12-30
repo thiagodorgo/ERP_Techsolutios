@@ -1,3 +1,4 @@
+import { getMemoryAuctionAccountingStoreForTests } from "../auction/auction-accounting.memory.js";
 import { randomUUID } from "node:crypto";
 
 import { createLogger } from "../../infra/logging/logger.js";
@@ -48,7 +49,8 @@ import {
 import {
   countsInDailyQueue,
   createMemorySettlementUnitRunner,
-  chargePayableCents,
+  chargePaidCents,
+  chargeUnpaidCents,
   dailyNetCents,
   dailyUncoveredPeriodSeqs,
   ENTRY_CORRECTION_DAILY_REVERSAL_TEXT,
@@ -738,14 +740,14 @@ export class ChargeService {
       .map((kind) => {
         const ofKind = lines.filter((line) => line.kind === kind);
         const exigible = kind === "ADJUSTMENT" ? ofKind.filter(isRemovalExitAdjustment) : ofKind;
-        const paidCents = exigible.filter((line) => line.settledAt).reduce((acc, line) => acc + chargePayableCents(line, lines), 0);
-        const balanceCents = exigible.filter((line) => !line.settledAt).reduce((acc, line) => acc + chargePayableCents(line, lines), 0);
+        const paidCents = exigible.reduce((acc, line) => acc + chargePaidCents(line, lines), 0);
+        const balanceCents = exigible.reduce((acc, line) => acc + chargeUnpaidCents(line, lines), 0);
         return { kind, total: sumMoney(ofKind.map((line) => line.totalAmount)), paid: centsToMoneyString(paidCents), balance: centsToMoneyString(balanceCents) };
       });
     const total = sumMoney(lines.map((line) => line.totalAmount));
     const paidCents = lines
-      .filter((line) => (line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line)) && line.settledAt)
-      .reduce((acc, line) => acc + chargePayableCents(line, lines), 0);
+      .filter((line) => line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line))
+      .reduce((acc, line) => acc + chargePaidCents(line, lines), 0);
 
     let cap: ChargeStatementCap | undefined;
     const asOfSource: ChargeStatement["asOfSource"] = ctx.frozenAt ? "frozen" : requested ? "requested" : "now";
@@ -1189,8 +1191,8 @@ export class ChargeService {
       // Subtotal = LÍQUIDO REAL do kind (net COM sinal — cada linha somada aos ADJUSTMENTs que a apontam). NÃO
       // clampamos por-kind: o total é a autoridade; deixar o líquido negativo de um over-crédito insider VISÍVEL como
       // crédito é honesto e faz Σ subtotais == total (quando o global ≥ 0), sem mentir na tela do cidadão.
-      const subtotalCents = dueLines.reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0)
-        + removalExitAdjustments.reduce((acc, line) => acc + moneyToCents(line.totalAmount), 0);
+      const subtotalCents = dueLines.reduce((acc, line) => acc + dailyNetCents(line.id, lines) - moneyToCents(line.paidAmount ?? "0.00"), 0)
+        + removalExitAdjustments.reduce((acc, line) => acc + moneyToCents(line.totalAmount) - moneyToCents(line.paidAmount ?? "0.00"), 0);
       const count = kind === "REMOVAL" ? lines.filter((line) => line.kind === "REMOVAL").length : dueLines.length;
       items.push({ kind, subtotalCents, count });
     }
@@ -2245,6 +2247,7 @@ export async function createDefaultChargeService(): Promise<ChargeService> {
 }
 
 export function resetChargeRuntimeForTests(): void {
+  getMemoryAuctionAccountingStoreForTests().reset();
   memoryRepository.reset();
   getMemoryManualSettlementStoreForTests().reset();
   getMemorySettlementReversalStoreForTests().reset();
@@ -2347,4 +2350,9 @@ async function createDefaultSettlementAccountReader(): Promise<AccountReader> {
 function rethrowKeyCollision(error: unknown): never {
   if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002") throw clientActionConflictError();
   throw error;
+}
+
+export async function createChargeMoneyUnitRunner(): Promise<SettlementUnitRunner> {
+  const service = await createDefaultChargeService();
+  return createDefaultSettlementUnitRunner((tenantId, processId, now, actorId) => service.accrueProcess(tenantId, processId, now, actorId));
 }

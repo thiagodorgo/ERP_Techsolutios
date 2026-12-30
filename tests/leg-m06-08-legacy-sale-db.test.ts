@@ -1,3 +1,4 @@
+import { seedDbConfirmedWinner } from "./helpers/auction-confirmed-winner.js";
 import "./fixtures/legacy-m01/prisma-mode.js";
 import "dotenv/config";
 
@@ -271,6 +272,7 @@ test("leiloado: so o arrematante retira", async (t) => {
     ...fx.where, kind: "PERSON", display_name: "Arrematante de teste",
     document_type: "CPF", document_key: "52998224725", identity_confidence: "CONFIRMED", is_active: true,
   } });
+  await seedDbConfirmedWinner(db, fx.tenantId, process.id, winner.id);
   const body = {
     winner_party_id: winner.id, collector_party_id: winner.id,
     transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora de teste" },

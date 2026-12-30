@@ -4,6 +4,7 @@ import type { ImpoundProcess, ImpoundStatus } from "../impound/impound.types.js"
 import type { AuctionSettlementRepository } from "../auction/auction.settlement.repository.js";
 import type { ChargeRepository } from "../charging/charge.repository.js";
 import { dailyNetCents } from "../charging/charge.repository.js";
+import { getMemoryAuctionAccountingStoreForTests } from "../auction/auction-accounting.memory.js";
 // `centsToMoney` do charging (centavos inteiros → "0.00" canônico, sem float acumulado). O alias evita colidir com o
 // helper local histórico deste arquivo (usado pelo getSummary), que não é tocado por este bloco.
 import { centsToMoney as centsToCanonicalMoney } from "../charging/charge.validators.js";
@@ -265,16 +266,31 @@ export class InMemoryPatiosDashboardRepository implements PatiosDashboardReposit
         .filter((code): code is string => typeof code === "string" && code !== "")
         .sort();
       const lines = this.charge ? await this.charge.listCharges({ tenantId, processId: process.id }) : [];
+      const receipts = await getMemoryAuctionAccountingStoreForTests().list(tenantId, process.id);
+      // paidAmount é o saldo acumulado de hoje. A fotografia usa os recibos registrados antes do corte;
+      // uma quitação com receivedAt retroativo só apaga a pendência a partir do registro do recibo.
+      const credits = new Map<string, number>();
+      const creditedAfterCutoff = new Set<string>();
+      for (const receipt of receipts) {
+        for (const allocation of receipt.allocations) {
+          if (new Date(receipt.recordedAt).getTime() < cutoff.getTime()) {
+            credits.set(allocation.chargeId, (credits.get(allocation.chargeId) ?? 0) + allocation.amountCents);
+          } else {
+            creditedAfterCutoff.add(allocation.chargeId);
+          }
+        }
+      }
       const openLines = lines.filter(
         (line) =>
           line.kind !== "ADJUSTMENT" &&
           line.createdAt.getTime() < cutoff.getTime() &&
-          (line.settledAt === undefined || line.settledAt.getTime() >= cutoff.getTime()),
+          (line.settledAt === undefined || line.settledAt.getTime() >= cutoff.getTime() || creditedAfterCutoff.has(line.id)),
       );
       // Ajustes só entram no líquido se lançados ANTES do corte (M29); o líquido de cada linha vem do MESMO
       // `dailyNetCents` do charging — nunca um segundo cálculo de dinheiro (T-27).
       const adjustmentWindow = lines.filter((line) => line.kind !== "ADJUSTMENT" || line.createdAt.getTime() < cutoff.getTime());
-      const cents = openLines.reduce((total, line) => total + dailyNetCents(line.id, adjustmentWindow), 0);
+      const unpaid = openLines.map((line) => Math.max(0, dailyNetCents(line.id, adjustmentWindow) - (credits.get(line.id) ?? 0)));
+      const cents = unpaid.reduce((total, amount) => total + amount, 0);
       const financing = active.some((restriction) => restriction.type === "FINANCING");
       facts.set(process.id, {
         renajud: active.some((restriction) => restriction.type === "RENAJUD"),
@@ -282,7 +298,7 @@ export class InMemoryPatiosDashboardRepository implements PatiosDashboardReposit
         financing,
         blockCode: blockCodes[0] ?? null,
         debts: centsToCanonicalMoney(Math.max(0, cents)),
-        financialPending: financing || openLines.length > 0,
+        financialPending: financing || unpaid.some((amount) => amount > 0),
       });
     }
 

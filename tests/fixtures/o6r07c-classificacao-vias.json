@@ -1,4 +1,16 @@
 {
+  "ROTA POST /api/v1/auction-events/:eventId/payments/confirm": {
+    "classe": "SEM-ALCANCE-CAMPO",
+    "n": 1
+  },
+  "ROTA GET /api/v1/auction-events/:eventId/lot-notices": {
+    "classe": "SEM-ALCANCE-CAMPO",
+    "n": 1
+  },
+  "ROTA POST /api/v1/auction-events/:eventId/lot-notices/:noticeId/retry": {
+    "classe": "SEM-ALCANCE-CAMPO",
+    "n": 1
+  },
  "MIDDLEWARE / · corsMiddleware": {
   "classe": "MIDDLEWARE",
   "n": 1
@@ -4709,6 +4721,30 @@
  },
  "PAR /api/v1/mobile/sync/expense-actions · expense_report.submit": {
   "classe": "R",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/auction/winner": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-receipt-imports": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA GET /api/v1/auction-receipt-imports": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA GET /api/v1/auction-receipt-imports/:importId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/auction/accounting": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/auction/accounting": {
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  }
 }

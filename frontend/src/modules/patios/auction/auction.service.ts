@@ -149,7 +149,7 @@ export async function reclassifyScrap(context: AuctionApiContext, processId: str
 // POST .../auction/reclassify-unrecoverable (impound:transition, §§16-18) — SCRAP|UNRECOVERABLE + reason (req).
 export async function reclassifyUnrecoverable(context: AuctionApiContext, processId: string, input: UnrecoverableInput): Promise<AuctionView | null> {
   try {
-    const body: Record<string, unknown> = { classification: input.classification, reason: input.reason.trim() };
+    const body: Record<string, unknown> = { classification: input.classification, reason: input.reason.trim(), legal_basis: input.legalBasis, authority_reference: input.authorityReference?.trim() };
     const response = await apiRequest<unknown>(auctionPath(processId, "/reclassify-unrecoverable"), { ...context, method: "POST", body });
     return adaptAuctionView(response);
   } catch (error) {
@@ -313,6 +313,13 @@ export async function authorizeAuctionPickup(context: AuctionApiContext, process
   } catch (error) {
     rethrow(error);
   }
+}
+
+// POST .../auction/pickup-authorizations/:id/replace (+ auction:pickup_authorization_revoke). Cria a versão seguinte.
+export async function correctAuctionWinner(context: AuctionApiContext, processId: string, partyId: string, reason: string): Promise<void> {
+  try {
+    await apiRequest<unknown>(auctionPath(processId, "/winner"), { ...context, method: "POST", body: { winner_party_id: partyId, reason: reason.trim() } });
+  } catch (error) { rethrow(error); }
 }
 
 // POST .../auction/pickup-authorizations/:id/replace (+ auction:pickup_authorization_revoke). Cria a versão seguinte.

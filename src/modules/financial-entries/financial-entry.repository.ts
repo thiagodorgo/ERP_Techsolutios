@@ -505,7 +505,8 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
   // importa o financeiro, e um import estático fecharia ciclo. É o MESMO depósito que a quitação grava.
   async hasYardSettlement(tenantId: string, entryId: string): Promise<boolean> {
     const { getMemoryManualSettlementStoreForTests } = await import("../charging/charge.repository.js");
-    return getMemoryManualSettlementStoreForTests().hasEntry(tenantId, entryId);
+    const { getMemoryAuctionAccountingStoreForTests } = await import("../auction/auction-accounting.memory.js");
+    return getMemoryManualSettlementStoreForTests().hasEntry(tenantId, entryId) || getMemoryAuctionAccountingStoreForTests().hasEntry(tenantId, entryId);
   }
 
   // B-O6R-02 F4 — no InMemory a leitura travada é o próprio findById (mutex por tenant do runner de

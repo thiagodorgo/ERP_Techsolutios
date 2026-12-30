@@ -12,7 +12,7 @@ import {
 } from "../impound-payments/impound-payment.online-money.js";
 import { ChargeError } from "./charge.types.js";
 import { buildAccrualParams, effectiveAsOf, computeDuePeriods, summarizeAccrual } from "./charge.accrual.js";
-import { chargePayableCents, dailyNetCents, dailyQueue, isExigibleCharge, summarizeOpenCharges } from "./charge.repository.js";
+import { chargePaidCents, dailyNetCents, dailyQueue, isExigibleCharge, summarizeOpenCharges } from "./charge.repository.js";
 import type {
   AccrualContext,
   EstornoInstruction,
@@ -493,8 +493,7 @@ export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly P
   // um insider com charging:create) deixa líquido≠0 → NÃO consistente → 409 na consumação. Fecha o furo do gate
   // por-existência (que liberaria o cidadão cobrado acima do teto CTB §10, imutável na cadeia).
   const reconciliationConsistent = overAccruedDailyIds.every((id) => dailyNetCents(id, lines) === 0);
-  const paidCents = lines.filter((line) => isExigibleCharge(line) && line.settledAt !== undefined)
-    .reduce((sum, line) => sum + chargePayableCents(line, lines), 0);
+  const paidCents = lines.filter(isExigibleCharge).reduce((sum, line) => sum + chargePaidCents(line, lines), 0);
   const settledTotal = toMoneyString((paidCents + dueCents) / 100);
   return {
     debtsSettled,

@@ -39,6 +39,7 @@ export type ProcessCharge = {
   readonly quantity: string;
   readonly unitAmount: string;
   readonly totalAmount: string;
+  readonly paidAmount?: string;
   readonly currency: string;
   readonly tariffId?: string;
   readonly serviceCatalogId?: string;
@@ -323,7 +324,9 @@ export type EstornoInstruction = {
 
 export type SettleProcessInput = {
   readonly tenantId: string;
-  readonly origin?: "online";
+  readonly origin?: "online" | "auctioneer";
+  readonly paymentCredits?: readonly { readonly chargeId: string; readonly amountCents: number }[];
+  readonly accountingReceiptId?: string;
   readonly processId: string;
   readonly estornos: readonly EstornoInstruction[]; // DAILYs a estornar (service-computed; idempotente no repo)
   readonly note?: string;
@@ -846,6 +849,8 @@ export type SettlementReceiptListItem = {
  * ANTES de qualquer row lock financeiro (ordem global: advisory → processo → título).
  */
 export type SettlementUnitContext = {
+  assertAuctionAccountingScope?(actor: ChargeActorContext, process: SettlementProcessRef): Promise<ChargeLockedYardScope>;
+  readonly auctionAccounting?: import("../auction/auction-accounting.types.js").AuctionAccountingStore;
   observeManualCutover(): Promise<boolean>;
   readonly fin: FinancialUowContext;
   readonly onlinePayments: import("../impound-payments/impound-payment.online-apply.js").OnlinePaymentUnitStore;

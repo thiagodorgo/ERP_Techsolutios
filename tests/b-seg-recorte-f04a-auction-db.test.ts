@@ -11,6 +11,7 @@ import { ensurePermission } from "./helpers/db-permissions.js";
 // B-SEG-RECORTE-PATIO F04a corte 2: reciclagem direta ligada para as rotas reclassify-* chegarem ao portão de
 // alcance (a trava global não tem dado de processo; desligada, o 404 uniforme não é alcançável nessas duas rotas).
 env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
+env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
 
 test("T-F04a-DB/eligibility: a rota protege o processo antes da transição", async () => {
   const url = process.env.DATABASE_URL;

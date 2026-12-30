@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "af-auction-after-cutover-t13",
+  "reason": "Acessos novos do leilão após a virada por composição explícita do tx. Chaves descritas por leitura do gerador e do diff; validação do inventário integral reservada ao GitHub pelo mandato.",
+  "decisionRef": "B-LEILAO-DEPOIS-DA-VIRADA L15 L16b F4",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction.recycling-term.ts\t-.readRecyclingFactsTx\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEILAO-DEPOIS-DA-VIRADA: -.readRecyclingFactsTx recebe o cliente da transação do chamador sob withTenantRls; SQL literal filtra a organização do ator, inclusive nos vínculos. A chave registra composição por parâmetro, sem dispensar contexto nem filtro. PostgreSQL e ratchet integral ficam para o GitHub, conforme o mandato."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction.recycling-term.ts\t-.readRecyclingFactsTx\ttx\tRAW-SQL($queryRaw)\tprocess_notifications\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEILAO-DEPOIS-DA-VIRADA: -.readRecyclingFactsTx recebe o cliente da transação do chamador sob withTenantRls; SQL literal filtra a organização do ator, inclusive nos vínculos. A chave registra composição por parâmetro, sem dispensar contexto nem filtro. PostgreSQL e ratchet integral ficam para o GitHub, conforme o mandato."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction.recycling-term.ts\t-.readRecyclingFactsTx\ttx\tRAW-SQL($queryRaw)\tprocess_notification_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEILAO-DEPOIS-DA-VIRADA: -.readRecyclingFactsTx recebe o cliente da transação do chamador sob withTenantRls; SQL literal filtra a organização do ator, inclusive nos vínculos. A chave registra composição por parâmetro, sem dispensar contexto nem filtro. PostgreSQL e ratchet integral ficam para o GitHub, conforme o mandato."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-winner-version-prisma.ts\t-.currentWinnerTx\ttx\tRAW-SQL($queryRaw)\tauction_sale_winner_versions\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEILAO-DEPOIS-DA-VIRADA: -.currentWinnerTx recebe o cliente da transação do chamador sob withTenantRls; SQL literal filtra a organização do ator, inclusive nos vínculos. A chave registra composição por parâmetro, sem dispensar contexto nem filtro. PostgreSQL e ratchet integral ficam para o GitHub, conforme o mandato."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-winner-version-prisma.ts\t-.writeWinnerVersionTx\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEILAO-DEPOIS-DA-VIRADA: -.writeWinnerVersionTx recebe o cliente da transação do chamador sob withTenantRls; SQL literal filtra a organização do ator, inclusive nos vínculos. A chave registra composição por parâmetro, sem dispensar contexto nem filtro. PostgreSQL e ratchet integral ficam para o GitHub, conforme o mandato."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-winner-version-prisma.ts\t-.writeWinnerVersionTx\ttx\tRAW-SQL($queryRaw)\tauction_sale_winner_versions\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEILAO-DEPOIS-DA-VIRADA: -.writeWinnerVersionTx recebe o cliente da transação do chamador sob withTenantRls; SQL literal filtra a organização do ator, inclusive nos vínculos. A chave registra composição por parâmetro, sem dispensar contexto nem filtro. PostgreSQL e ratchet integral ficam para o GitHub, conforme o mandato."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-winner-version-prisma.ts\t-.writeWinnerVersionTx\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEILAO-DEPOIS-DA-VIRADA L16b: auditoria com tenant_id do ator, no mesmo cliente transacional da versão e do encerramento do papel anterior. O chamador RlsPrismaAuctionRepository mantém withTenantRls; o helper não abre outro cliente."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-winner-version-prisma.ts\tnew PrismaPartyRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEILAO-DEPOIS-DA-VIRADA L16b: PrismaPartyRepository recebe o mesmo tx com contexto de organização usado para travar processo, ler pessoa e gravar a versão; não há cliente raiz nem transação independente no helper."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-winner-version-prisma.ts\tnew PrismaProcessPartyRoleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEILAO-DEPOIS-DA-VIRADA L16b: PrismaProcessPartyRoleRepository recebe o mesmo tx com contexto de organização usado para travar processo, ler pessoa e gravar a versão; não há cliente raiz nem transação independente no helper."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-receipt-import.prisma.ts\tPrismaReceiptImportRepository.findTx\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEILAO-DEPOIS-DA-VIRADA: PrismaReceiptImportRepository.findTx recebe o cliente da transação do chamador sob withTenantRls; SQL literal filtra a organização do ator, inclusive nos vínculos. A chave registra composição por parâmetro, sem dispensar contexto nem filtro. PostgreSQL e ratchet integral ficam para o GitHub, conforme o mandato."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-receipt-import.prisma.ts\tPrismaReceiptImportRepository.findTx\ttx\tRAW-SQL($queryRaw)\tprocess_notifications\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEILAO-DEPOIS-DA-VIRADA: PrismaReceiptImportRepository.findTx recebe o cliente da transação do chamador sob withTenantRls; SQL literal filtra a organização do ator, inclusive nos vínculos. A chave registra composição por parâmetro, sem dispensar contexto nem filtro. PostgreSQL e ratchet integral ficam para o GitHub, conforme o mandato."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-receipt-import.prisma.ts\tPrismaReceiptImportRepository.findTx\ttx\tRAW-SQL($queryRaw)\tprocess_notification_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEILAO-DEPOIS-DA-VIRADA: PrismaReceiptImportRepository.findTx recebe o cliente da transação do chamador sob withTenantRls; SQL literal filtra a organização do ator, inclusive nos vínculos. A chave registra composição por parâmetro, sem dispensar contexto nem filtro. PostgreSQL e ratchet integral ficam para o GitHub, conforme o mandato."
+    }
+  ]
+}

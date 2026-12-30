@@ -1,3 +1,4 @@
+import { AuctionAccountingPanel } from "./AuctionAccountingPanel";
 import { Boxes, PackageCheck, Undo2, XCircle } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useMemo, useState } from "react";
@@ -30,7 +31,7 @@ import {
 import type { AppraisalInput, AuctionApiContext, AuctionView, DesertedAttemptInput, EdictInput, SaleInput, UnrecoverableInput } from "../auction.types";
 import { useAuction } from "../useAuction";
 import { AppraisalForm } from "./AppraisalForm";
-import { AuctionPickupPanel } from "./AuctionPickupPanel";
+import { AuctionPickupPanel, AuctionWinnerCorrection } from "./AuctionPickupPanel";
 import { AuctionStatePanel } from "./AuctionStatePanel";
 import { DesertedAttemptForm } from "./DesertedAttemptForm";
 import { EditalModal } from "./EditalModal";
@@ -451,6 +452,10 @@ export function AuctionPanel({
           </p>
         </Card>
       ) : null}
+
+      <AuctionAccountingPanel key={`accounting:${context.tenantId ?? ""}:${context.branchId ?? ""}:${process.id}`} context={context} processId={process.id} status={process.status} onChanged={async () => { await reload(true); onDone(); }} />
+
+      {canRecordResult && (stage === "auctioned" || stage === "closed") ? <AuctionWinnerCorrection key={`winner:${context.tenantId ?? ""}:${process.id}`} processId={process.id} context={context} auction={auction} onChanged={async () => { await reload(true); onDone(); }} /> : null}
 
       {stage === "closed" || auction.pickup ? (
         <AuctionPickupPanel

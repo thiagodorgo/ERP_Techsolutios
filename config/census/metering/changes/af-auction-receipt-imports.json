@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "af-auction-receipt-imports",
+  "reason": "Entrada e fila de espera dos avisos de recebimento em massa, por organização, com RLS obrigatório.",
+  "decisionRef": "B-LEILAO-DEPOIS-DA-VIRADA L15",
+  "operations": [{ "kind": "include", "table": "auction_receipt_imports" }]
+}

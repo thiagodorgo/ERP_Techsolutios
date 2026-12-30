@@ -1,4 +1,16 @@
 {
+  "POST /api/v1/auction-events/:eventId/payments/confirm": {
+    "escopo": "PATIO",
+    "prova": "src/modules/auction/auction.service.ts#confirmPayments"
+  },
+  "GET /api/v1/auction-events/:eventId/lot-notices": {
+    "escopo": "PATIO",
+    "prova": "src/modules/auction/auction-lot-notice.service.ts#canRead"
+  },
+  "POST /api/v1/auction-events/:eventId/lot-notices/:noticeId/retry": {
+    "escopo": "PATIO",
+    "prova": "src/modules/auction/auction-lot-notice.service.ts#canRead"
+  },
   "DELETE /api/v1/attachments/:attachmentId": {"escopo":"PATIO","prova":"src/modules/attachments/attachment.service.ts#loadOwnedAttachment"},
   "DELETE /api/v1/auth/identity-links/:id": {"escopo":"NA","motivo":"SESSAO_PROPRIA: vínculos de identidade do próprio usuário autenticado pelo JWT"},
   "DELETE /api/v1/branches/:branchId/logo": {"escopo":"PATIO","prova":"src/modules/branches/branch.service.ts#canAccessScopedResource"},
@@ -1074,5 +1086,29 @@
   "PUT /api/v1/provider-connections/:connectionId/credentials": {"escopo":"ORGANIZACAO","motivo":"REVISADO: cadastro da organização exige autoridade organizacional na transação."},
   "PUT /api/v1/tenant-settings/:key": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "PUT /api/v1/users/:userId/access-scope": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
-  "PUT /api/v1/users/:userId/organization-view": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-target-reach.ts#resolveActorAccessScope"}
+  "PUT /api/v1/users/:userId/organization-view": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-target-reach.ts#resolveActorAccessScope"},
+  "POST /api/v1/impound-processes/:processId/auction/winner": {
+    "escopo": "PATIO",
+    "prova": "src/modules/auction/auction.repository.ts#canAccessScopedResource"
+  },
+  "POST /api/v1/auction-receipt-imports": {
+    "escopo": "PATIO",
+    "prova": "src/modules/auction/auction-receipt-import.service.ts#resolveActorAccessScope"
+  },
+  "GET /api/v1/auction-receipt-imports": {
+    "escopo": "PATIO",
+    "prova": "src/modules/auction/auction-receipt-import.service.ts#resolveActorAccessScope"
+  },
+  "GET /api/v1/auction-receipt-imports/:importId": {
+    "escopo": "PATIO",
+    "prova": "src/modules/auction/auction-receipt-import.service.ts#resolveActorAccessScope"
+  },
+  "GET /api/v1/impound-processes/:processId/auction/accounting": {
+    "escopo": "PATIO",
+    "prova": "src/modules/charging/charge.repository.ts#resolveActorAccessScope"
+  },
+  "POST /api/v1/impound-processes/:processId/auction/accounting": {
+    "escopo": "PATIO",
+    "prova": "src/modules/charging/charge.repository.ts#resolveActorAccessScope"
+  }
 }

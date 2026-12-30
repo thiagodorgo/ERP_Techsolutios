@@ -1,3 +1,4 @@
+import { env } from "../../config/env.js";
 import type { Prisma } from "@prisma/client";
 import type { AuctionEligibilityCandidateData } from "./auction.service.js";
 import { buildAccrualParams, computeDuePeriods, localDateStr, type AccrualSuspension } from "../charging/charge.accrual.js";
@@ -7,10 +8,12 @@ import type { AccrueProcessResult, AccrualContext, ProcessCharge } from "../char
 import { centsToMoney } from "../charging/charge.validators.js";
 import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
 import { assertSameRecordedAuctionDay, auctionDailyStop, requireAuctionOn, type AuctionSaleCalendar } from "./auction-daily-stop.js";
+import { assertRecyclingTerm } from "./auction.recycling-term.js";
+import { assertWinnerCorrectionReason, assertWinnerMatchesAuthorization, assertWinnerRecorderIsDifferent, type AuctionWinnerVersion, type RecordAuctionWinnerInput, type RecordAuctionWinnerResult } from "./auction-winner-version.js";
 import { randomUUID } from "node:crypto";
 import { canReadBranchResource, resolveReadableBranchResourceScope, type ReadableBranchResourceScope, type YardBranchReader } from "../core-saas/access-scope/branch-resource-scope.js";
 import { canAccessRequiredYard, canAccessScopedResource, resolveActorAccessScope, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope, type ScopedResource, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
-import { AUCTION_ELIGIBILITY_REASONS, auctionRestrictionReasons } from "./auction.eligibility.js";
+import { AUCTION_ELIGIBILITY_REASONS, auctionRestrictionReasons, hasRegisteredOwnerNotice } from "./auction.eligibility.js";
 import { MemoryAuctionWinnerRepository } from "./auction-winner.repository.js";
 import { requireNewAuctionLotClassification } from "./auction-readiness-error.js";
 import type { AuctionClassification, AuctionLotCreationFields, AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord, AuctionResultDifferenceDecision, AuctionResultDifferenceProposal, AuctionResultDifferenceRecord, AuctionResultDifferenceRepository, AuctionResultImportRecord, AuctionResultImportRowRecord } from "./auction.types.js";
@@ -986,7 +989,7 @@ export function saleDebtSnapshot(context: AccrualContext, book: readonly Process
 // probatório mergeado — NÃO duplica a lógica de hash).
 export type AuctionImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent"> & MemoryImpoundAuctionDep
   & Partial<Pick<ImpoundRepository, "listLegalRestrictions" | "listActiveLegalRestrictions">>
-  & Partial<Pick<InMemoryImpoundRepository, "assertNoOpenYardTransfer" | "runEntryCorrection" | "releaseBillingEntry">>;
+  & Partial<Pick<InMemoryImpoundRepository, "assertNoOpenYardTransfer" | "runEntryCorrection" | "releaseBillingEntry" | "captureOnlineSettlementState">>;
 
 // Port da checagem de liberação em curso (dono = release), re-verificada sob o lock em markEligibleAtomic (anti-TOCTOU
 // do for-repair-montar, que cria dossiê SEM transicionar o processo). Injetado por DI (testável).
@@ -1061,6 +1064,8 @@ export interface AuctionRepository {
   recordAuctionPickupAtomic?(input: RecordAuctionPickupInput): Promise<RecordAuctionPickupResult>;
   replacePickupAuthorizationAtomic?(input: ReplacePickupAuthorizationInput): Promise<PickupReplacementResult>;
   getPickupState?(tenantId: string, processId: string): Promise<AuctionPickupState>;
+  getSaleWinner?(tenantId: string, processId: string): Promise<AuctionWinnerVersion | undefined>;
+  recordWinnerPartyAtomic?(input: RecordAuctionWinnerInput): Promise<RecordAuctionWinnerResult>;
   reset?(): void;
 }
 
@@ -1256,6 +1261,8 @@ type MemorySamePersonException = {
 };
 
 export type MemoryAuctionPickupDeps = {
+  readonly endRole?: (tenantId: string, roleId: string, actorId: string) => Promise<unknown>;
+  readonly winnerTransaction?: <T>(tenantId: string, processId: string, work: () => Promise<T>) => Promise<T>;
   readonly findParty: (tenantId: string, partyId: string) => Promise<MemoryPickupParty | undefined>;
   readonly findActiveRoles: (tenantId: string, processId: string, role: string) => Promise<readonly MemoryPickupRole[]>;
   readonly findRoleById: (tenantId: string, roleId: string) => Promise<MemoryPickupRole | undefined>;
@@ -1274,6 +1281,48 @@ const NO_PICKUP_SCOPE: EffectiveUserAccessScope = { organizationWide: false, bra
 // repo de MEMÓRIA (ler o processo + transicionar/encadear a cadeia) + a checagem de liberação em curso. Perfis são
 // injetados por teste (auction.service os lê via port, não por aqui).
 export class InMemoryAuctionRepository implements AuctionRepository, AuctionResultDifferenceRepository {
+  private readonly winnerVersions: AuctionWinnerVersion[] = [];
+  private readonly winnerLocks = new Map<string, Promise<void>>();
+
+  async getSaleWinner(tenantId: string, processId: string): Promise<AuctionWinnerVersion | undefined> {
+    const sale = findActiveSale(this.attemptsFor(tenantId, processId));
+    if (!sale) return undefined;
+    return this.winnerVersions.filter((item) => item.tenantId === tenantId && item.saleId === sale.id).at(-1);
+  }
+
+  async recordWinnerPartyAtomic(input: RecordAuctionWinnerInput): Promise<RecordAuctionWinnerResult> {
+    const key = JSON.stringify([input.tenantId, input.processId]);
+    const previousLock = this.winnerLocks.get(key) ?? Promise.resolve();
+    let unlock!: () => void;
+    const nextLock = new Promise<void>((resolve) => { unlock = resolve; });
+    this.winnerLocks.set(key, nextLock);
+    await previousLock;
+    try {
+      const process = await this.lockedPickupProcess(input.tenantId, input.processId, input.scope);
+      if (!["AUCTIONED", "AUCTION_CLOSED"].includes(process.status)) throw pickupError(409, "pickup_already_departed");
+      const sale = findActiveSale(this.attemptsFor(input.tenantId, input.processId));
+      if (!sale) throw pickupError(409, "pickup_sale_missing");
+      if (this.pickups.some((item) => item.tenantId === input.tenantId && item.processId === input.processId)) throw pickupError(409, "pickup_already_departed");
+      const deps = this.requirePickupDeps();
+      if (!deps.winnerTransaction || !deps.endRole) throw new Error("auction_winner_transaction_unavailable");
+      const party = assertPickupParty(await deps.findParty(input.tenantId, input.partyId));
+      assertPickupCollectorDocument(party);
+      const current = await this.getSaleWinner(input.tenantId, input.processId);
+      if (current?.partyId === input.partyId && current.recordedBy === input.actorId) return { winner: current, created: false };
+      const active = await deps.findActiveRoles(input.tenantId, input.processId, "AUCTION_WINNER");
+      assertWinnerCorrectionReason(current, input, active.some((role) => role.partyId !== input.partyId));
+      return await deps.winnerTransaction(input.tenantId, input.processId, async () => {
+        for (const role of active) await deps.endRole!(input.tenantId, role.id, input.actorId);
+        const role = await deps.createRole({ tenantId: input.tenantId, processId: input.processId, partyId: party.id, role: "AUCTION_WINNER", snapshot: deps.snapshotOf(party, { recordedAt: input.occurredAt }), source: "AUCTION_WINNER_CORRECTION", actorId: input.actorId });
+        const winner: AuctionWinnerVersion = { id: randomUUID(), tenantId: input.tenantId, processId: input.processId, saleId: sale.id, partyId: party.id, roleId: role.id, previousId: current?.id ?? null, reason: input.reason, recordedBy: input.actorId, recordedAt: input.occurredAt };
+        this.winnerVersions.push(winner);
+        return { winner, created: true };
+      });
+    } finally {
+      unlock();
+      if (this.winnerLocks.get(key) === nextLock) this.winnerLocks.delete(key);
+    }
+  }
   readonly winners = new MemoryAuctionWinnerRepository();
   private samePersonDeps?: MemorySamePersonDeps;
   private readonly samePersonExceptions: MemorySamePersonException[] = [];
@@ -1599,6 +1648,13 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
   // foram validados no serviço (guarda PURA); aqui re-verifica sob o lock: expectedFrom + sem liberação em curso
   // (anti-TOCTOU, como markEligible). setFrozenAt=true + STATUS_CHANGE unrecoverable_direct.
   async reclassifyUnrecoverableAtomic(input: ReclassifyUnrecoverableInput): Promise<AuctionStateSnapshot> {
+    const { createMemoryChargeService, getMemoryChargeRepositoryForTests } = await import("../charging/charge.service.js");
+    const restoreCharges = getMemoryChargeRepositoryForTests().captureProcessCharges(input.tenantId, input.processId);
+    if (!this.impound.captureOnlineSettlementState) throw saleDailiesUnpostable();
+    const restoreProcess = this.impound.captureOnlineSettlementState(input.tenantId, input.processId);
+    try {
+    const { createMemoryNotificationService, getMemoryNotificationRepositoryForTests } = await import("../impound/impound.notifications.service.js");
+    const { isOwnerInitialSatisfied } = await import("./auction.eligibility.js");
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
@@ -1609,6 +1665,17 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     if (await this.hasActiveReleaseCheck(input.tenantId, input.processId)) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "recycling_release_in_progress", "A release is in progress; the vehicle cannot be sent to direct recycling.");
     }
+    const [notices, ar] = await Promise.all([
+      getMemoryNotificationRepositoryForTests().listNotifications(input),
+      createMemoryNotificationService().dispatchService!.getOwnerArSummary(input.tenantId, input.processId),
+    ]);
+    const legalBasis = assertRecyclingTerm({ enteredAt: process.enteredAt, ownerNotified: isOwnerInitialSatisfied(notices), ownerArAt: ar.deliveryOrAttemptAt, registeredNotice: hasRegisteredOwnerNotice(notices), fromEntryEnabled: env.AUCTION_TERM_FROM_ENTRY_ENABLED }, input.legalAct, input.occurredAt);
+    await this.thawLegacyFreezeAtomic(input.tenantId, input.processId);
+    const chargeService = createMemoryChargeService();
+    const closing = await chargeService.accrueProcess(input.tenantId, input.processId, input.occurredAt, input.actorId);
+    if (closing.errors > 0) throw saleDailiesUnpostable();
+    const state = await chargeService.getReleaseChargeState(input.tenantId, input.processId, input.occurredAt);
+    if (!state || state.dailyShortfall > 0) throw saleDailiesUnpostable();
     await this.impound.applyTransition({
       tenantId: input.tenantId,
       processId: input.processId,
@@ -1618,12 +1685,13 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
       setFrozenAt: true,
       event: {
         type: "STATUS_CHANGE",
-        payload: { from: input.expectedFrom, to: "DIRECT_RECYCLING", reason: "unrecoverable_direct" },
+        payload: { from: input.expectedFrom, to: "DIRECT_RECYCLING", reason: "unrecoverable_direct", legalBasis, authorityReference: maskEdictReference(typeof input.legalAct.authorityReference === "string" ? input.legalAct.authorityReference : undefined) },
         occurredAt: input.occurredAt,
         actorId: input.actorId,
       },
     });
     return { status: "DIRECT_RECYCLING", attempts: this.attemptsFor(input.tenantId, input.processId), edicts: this.edictsFor(input.tenantId, input.processId) };
+    } catch (error) { restoreCharges(); restoreProcess(); throw error; }
   }
 
   // ── Ω5P PR-13b — máquina de VENDA (InMemory espelha o Prisma 1:1; a corrida/atomicidade REAL = teste DB-gated) ──
@@ -2505,6 +2573,7 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     const soldRound = findActiveSoldRound(attempts);
     if (soldRound === undefined) throw pickupError(409, "pickup_sale_missing");
     if (!process.frozenAt) throw pickupError(409, "pickup_payment_unconfirmed");
+    assertWinnerRecorderIsDifferent(await this.getSaleWinner(tenantId, processId), actorId);
     const exceptionReason = await resolveSecondPerson(attempts, actorId, "self_pickup_forbidden", samePerson,
       () => this.isActiveGroupManager(tenantId, actorId, occurredAt));
     return { soldRound, exceptionReason };
@@ -2520,6 +2589,7 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     const winner = assertPickupParty(await deps.findParty(input.tenantId, input.fields.winnerPartyId));
     const collector = assertPickupParty(await deps.findParty(input.tenantId, input.fields.collectorPartyId));
     assertPickupCollectorDocument(collector);
+    assertWinnerMatchesAuthorization(await this.getSaleWinner(input.tenantId, input.processId), input.fields.winnerPartyId);
     const activeWinners = await deps.findActiveRoles(input.tenantId, input.processId, "AUCTION_WINNER");
     if (activeWinners.some((role) => role.partyId !== winner.id)) throw pickupError(409, "pickup_winner_mismatch");
     const winnerRole = activeWinners[0] ?? await deps.createRole({ tenantId: input.tenantId, processId: input.processId, partyId: winner.id, role: "AUCTION_WINNER", snapshot: deps.snapshotOf(winner, { recordedAt: input.occurredAt }), source: "AUCTION_PICKUP", actorId: input.actorId });
@@ -2579,6 +2649,7 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     const authorization = this.currentPickupAuthorization(input.tenantId, input.processId);
     if (!authorization) throw pickupError(409, "pickup_authorization_missing");
     const { soldRound, exceptionReason } = await this.assertPickupSaleConsummated(input.tenantId, input.processId, input.actorId, process, input.samePerson, input.occurredAt);
+    assertWinnerMatchesAuthorization(await this.getSaleWinner(input.tenantId, input.processId), authorization.winnerPartyId);
     assertPickupRoleBinding(await deps.findRoleById(input.tenantId, authorization.winnerRoleId), { processId: input.processId, partyId: authorization.winnerPartyId, roles: ["AUCTION_WINNER"] });
     assertPickupRoleBinding(await deps.findRoleById(input.tenantId, authorization.collectorRoleId), { processId: input.processId, partyId: authorization.collectorPartyId, roles: ["AUCTION_WINNER", "RECIPIENT"] });
     assertPickupCollectorDocument(assertPickupParty(await deps.findParty(input.tenantId, authorization.collectorPartyId)));
@@ -2717,6 +2788,8 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
   }
 
   reset(): void {
+    this.winnerVersions.length = 0;
+    this.winnerLocks.clear();
     this.attempts.length = 0;
     this.edicts.length = 0;
     this.profiles.clear();

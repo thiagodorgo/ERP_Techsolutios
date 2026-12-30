@@ -1,3 +1,4 @@
+import { seedMemoryConfirmedWinner } from "./helpers/auction-confirmed-winner.js";
 // B-GRV-LEILAO-SEGREGACAO (F1) — quem registra o arremate não confirma o pagamento, e o resultado pelo evento só vale
 // para processo em lote ativo daquele evento. Suíte em memória: serviço e rotas HTTP. A corrida, o RLS e a atomicidade
 // real estão em b-grv-leilao-segregacao-db.test.ts.
@@ -439,6 +440,7 @@ test("segregacao gestor: memoria faz igual e o motivo nao vaza", async () => {
   const result = await Reflect.apply(auction.closeAuction, auction, [who, ctx.processId, { ...confirm(), same_person_reason: secret }, true]);
   assert.equal(result.status, "AUCTION_CLOSED");
   const winner = await exceptionWinner(ctx.tenantId);
+  await seedMemoryConfirmedWinner(ctx.tenantId, ctx.processId, winner);
   const pickupActor = { ...who, permissions: [...who.permissions, "auction:pickup"] };
   const authorization = await Reflect.apply(auction.authorizePickup, auction, [pickupActor, ctx.processId, {
     winner_party_id: winner, collector_party_id: winner, transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" }, same_person_reason: secret,
@@ -535,6 +537,7 @@ test("segregacao gestor: reenvios preservam uma excecao por ato", async () => {
   await Reflect.apply(auction.closeAuction, auction, [other, ctx.processId, { ...confirm(), same_person_reason: "Ignorar este motivo" }, true]);
   assert.equal(notices.length, 0, "segunda pessoa não cria exceção");
   const winner = await exceptionWinner(ctx.tenantId);
+  await seedMemoryConfirmedWinner(ctx.tenantId, ctx.processId, winner);
   const pickupActor = { ...author, permissions: [...author.permissions, "auction:pickup"] };
   const body = { winner_party_id: winner, collector_party_id: winner, transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" }, same_person_reason: "Autorização justificada" };
   const first = await Reflect.apply(auction.authorizePickup, auction, [pickupActor, ctx.processId, body, true]);
@@ -591,6 +594,7 @@ test("segregacao gestor: troca de autorizacao alheia exige motivo e nao duplica"
   const auction = createMemoryAuctionService();
   await auction.closeAuction(other, ctx.processId, confirm());
   const winner = await exceptionWinner(ctx.tenantId);
+  await seedMemoryConfirmedWinner(ctx.tenantId, ctx.processId, winner);
   const pickupActor = (actor: AuctionActorContext) => ({ ...actor, permissions: [...actor.permissions, "auction:pickup", "auction:pickup_authorization_revoke"] });
   const fields = { winner_party_id: winner, collector_party_id: winner, transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" } };
   const original = await Reflect.apply(auction.authorizePickup, auction, [pickupActor(author), ctx.processId, { ...fields, same_person_reason: "Autorização justificada" }, true]);

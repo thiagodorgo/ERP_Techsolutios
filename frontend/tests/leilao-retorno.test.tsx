@@ -61,7 +61,7 @@ let action: () => Response | Promise<Response>;
 const noCorrections = () => json(200, { differences: [], can_correct: true });
 let corrections: () => Response | Promise<Response> = noCorrections;
 
-async function withPage(run: (container: MiniDomNode) => Promise<void>, answer: () => Response | Promise<Response>, act_: () => Response | Promise<Response> = () => json(201, { id: "lanc-1", repeated: false })) {
+async function withPage(run: (container: MiniDomNode) => Promise<void>, answer: () => Response | Promise<Response>, act_: () => Response | Promise<Response> = () => json(201, { id: "lanc-1", repeated: false }), permissions = ["impound:read"]) {
   calls = [];
   read = answer;
   action = act_;
@@ -74,8 +74,8 @@ async function withPage(run: (container: MiniDomNode) => Promise<void>, answer: 
   }) as typeof fetch;
   dom.storage.clear();
   dom.intervals.length = 0;
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Gestor Operacional"], permissions: ["impound:read"] } });
-  dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-retorno", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Gestor Operacional", permissions: ["impound:read"], enabledModules: ["patios"], scope: "tenant" }));
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Gestor Operacional"], permissions } });
+  dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-retorno", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Gestor Operacional", permissions, enabledModules: ["patios"], scope: "tenant" }));
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
   await act(async () => {
@@ -362,4 +362,18 @@ test("janelas do retorno: duas colunas e rodapé preso", async () => {
   assert.match(rule(".leiloes-envio-janela .leiloes-form__cols"), /display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
   assert.match(rule("[data-retorno-correcoes]"), /margin-bottom: var\(--space-16\)/);
   assert.match(rule(".leiloes-envio-janela .leiloes-form__footer"), /position: sticky; bottom: 0; background: var\(--surface-panel\)/);
+});
+
+test("L8c pagamento em massa envia so os veiculos selecionados e mostra o resultado por veiculo", async () => {
+ const answer=()=>json(200,page([item("7","sold"),item("8","sold")],{counts:{awaiting:0,to_review:0,sold:2,out:0}}));
+ await withPage(async container=>{assert.equal(button(container,"Confirmar pagamentos"),undefined);},answer);
+ await withPage(async container=>{
+  await press(button(container,"Confirmar pagamentos"));
+  const choices=elements(dialog(container)!,el=>el.localName==="input" && propsOf(el).type==="checkbox");
+  assert.equal(choices.length,2);
+  await act(async()=>{(propsOf(choices[1]!).onChange as Function)({target:{checked:true}});});
+  await submit(container);
+  assert.deepEqual(posts().map(p=>({url:p.url,body:p.body})),[{url:"/auction-events/leilao-1/payments/confirm",body:{process_ids:["proc-8"],payment_confirmed:true}}]);
+  assert.match(text(container),/outra pessoa confirmar/);
+ },answer,()=>json(200,{rows:[{processId:"proc-8",status:"WAITING",reason:"self_confirmation_forbidden"}]}),["impound:read","impound:transition","auction:record_result"]);
 });

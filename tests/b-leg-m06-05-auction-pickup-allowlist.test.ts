@@ -1,3 +1,4 @@
+import { seedMemoryConfirmedWinner } from "./helpers/auction-confirmed-winner.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -45,6 +46,7 @@ test("T-A13 — payload e auditoria da retirada obedecem allowlist", async () =>
   await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   const service = createMemoryAuctionService();
 
+  await seedMemoryConfirmedWinner(tenantId, processId, winner.id);
   const authorization = await service.authorizePickup(actor, processId, {
     winner_party_id: winner.id, collector_party_id: third.id, collector_relationship: "Procurador", authorization_document_reference: "PROC-2026/77",
     transport: { modality: "CARRIER", plate: "ABC1D23", carrier_name: "Transportadora Teste", file_base64: "QUJD", path: "/tmp/x" }, observation: "Observação interna",

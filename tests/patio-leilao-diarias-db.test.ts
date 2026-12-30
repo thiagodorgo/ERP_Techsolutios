@@ -47,6 +47,7 @@ if (!connectionString) {
   // B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem direta nasce desligada; aqui ela é ligada para provar o código guardado.
   const { env } = await import("../src/config/env.js");
   env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
+  env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
 
   const client = createPrismaClient(connectionString);
   const auctionRepo = new RlsPrismaAuctionRepository(client);
@@ -654,7 +655,7 @@ if (!connectionString) {
 
   test("L3 · reciclagem por inservibilidade: 90 diárias, total do livro 3750.00", async () => {
     const ctx = await seed("L3");
-    const view = await (await createDefaultAuctionService()).reclassifyUnrecoverable(actor(ctx), ctx.processId, { classification: "UNRECOVERABLE", reason: "Carcaça queimada, sem condição de circular" });
+    const view = await (await createDefaultAuctionService()).reclassifyUnrecoverable(actor(ctx), ctx.processId, { legal_basis: "UNRECOVERABLE", authority_reference: "Ato de destinação sintético", classification: "UNRECOVERABLE", reason: "Carcaça queimada, sem condição de circular" });
     const statement = await (await createDefaultChargeService()).getStatement(actor(ctx), ctx.processId);
     assert.deepEqual({ estado: view.status, diarias: await count(ctx, "DAILY"), total: statement.total }, { estado: "DIRECT_RECYCLING", diarias: 90, total: "3750.00" });
     await assertChainValid(ctx);
@@ -678,7 +679,7 @@ if (!connectionString) {
     const unrec = await seed("L4r-u", { tariff: false });
     const auction = await createDefaultAuctionService();
     const scrapResult = await outcome(() => auction.reclassifyScrap(actor(scrap), scrap.processId));
-    const unrecResult = await outcome(() => auction.reclassifyUnrecoverable(actor(unrec), unrec.processId, { classification: "UNRECOVERABLE", reason: "Carcaça queimada" }));
+    const unrecResult = await outcome(() => auction.reclassifyUnrecoverable(actor(unrec), unrec.processId, { legal_basis: "UNRECOVERABLE", authority_reference: "Ato de destinação sintético", classification: "UNRECOVERABLE", reason: "Carcaça queimada" }));
     assert.deepEqual(
       {
         sucata: scrapResult,
@@ -1646,14 +1647,59 @@ ${thaw.out}`;
     );
   });
 
-  test("W4b · legado ACTIVE_CUSTODY congelado há 5 dias (5 diárias): a reciclagem por inservibilidade congela no instante do ato; 10 diárias; total do livro 550.00", async () => {
-    const ctx = await seedLegacyFrozen("W4b", "ACTIVE_CUSTODY");
-    const view = await (await createDefaultAuctionService()).reclassifyUnrecoverable(actor(ctx), ctx.processId, { classification: "UNRECOVERABLE", reason: "Carcaça queimada, sem condição de circular" });
+  test("W4b · legado ACTIVE_CUSTODY com 90 dias de pátio, 80 já suspensos e congelado há 5 dias: a reciclagem por inservibilidade congela no instante do ato; 10 diárias; total do livro 550.00", async () => {
+    const ctx = await seed("W4b", { status: "ACTIVE_CUSTODY", enteredAt: ago(90), frozenAt: ago(5, 0) });
+    await withTenantRls(client, ctx.tenantId, (tx) => tx.impoundDailySuspension.create({ data: {
+      tenant_id: ctx.tenantId, process_id: ctx.processId, started_at: ctx.enteredAt,
+      ended_at: new Date(ctx.enteredAt.getTime() + 80 * MS_PER_DAY), reason: "LEGACY_FREEZE",
+    } }));
+    await (await createDefaultChargeService()).accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
+    const view = await (await createDefaultAuctionService()).reclassifyUnrecoverable(actor(ctx), ctx.processId, { legal_basis: "UNRECOVERABLE", authority_reference: "Ato de destinação sintético", classification: "UNRECOVERABLE", reason: "Carcaça queimada, sem condição de circular" });
     const statement = await (await createDefaultChargeService()).getStatement(actor(ctx), ctx.processId);
     assert.deepEqual(
       { estado: view.status, congelamentoNoAto: (await frozenMs(ctx)) === (await lastEventAt(ctx, "STATUS_CHANGE")), diarias: await count(ctx, "DAILY"), total: statement.total },
       { estado: "DIRECT_RECYCLING", congelamentoNoAto: true, diarias: 10, total: "550.00" },
     );
+  });
+
+  test("F4 -db: erro HTTP no ultimo ato restaura livro cadeia suspensoes e congelamento", async () => {
+    const ctx = await seed("F4-atomic", { status: "ACTIVE_CUSTODY", enteredAt: ago(90), frozenAt: ago(5) });
+    await withTenantRls(client, ctx.tenantId, tx => tx.impoundDailySuspension.create({ data: { tenant_id: ctx.tenantId, process_id: ctx.processId, started_at: ctx.enteredAt, ended_at: new Date(ctx.enteredAt.getTime()+80*MS_PER_DAY), reason: "LEGACY_FREEZE" } }));
+    const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, { signAccessToken }, { ensurePermission }, { PrismaAuctionRepository }] = await Promise.all([
+      import("../src/app.js"), import("../src/modules/core-saas/services/prisma-core-saas.service.js"), import("../src/modules/core-saas/store/prisma-core-saas.store.js"), import("../src/modules/auth/index.js"), import("./helpers/db-permissions.js"), import("../src/modules/auction/auction-prisma.repository.js"),
+    ]);
+    await client.tenant.update({where:{id:ctx.tenantId},data:{modules:["patios"]}});
+    const role=await client.role.create({data:{tenant_id:ctx.tenantId,key:"manager",name:"Gestao de teste",scope:"tenant"}});
+    for(const key of ["impound:read","impound:transition"]) { const permission=await ensurePermission(client,key);await client.rolePermission.create({data:{role_id:role.id,permission_id:permission.id}}); }
+    await client.userRoleAssignment.create({data:{tenant_id:ctx.tenantId,user_id:ctx.userId,role_id:role.id}});
+    const user=await client.user.findFirstOrThrow({where:{tenant_id:ctx.tenantId,id:ctx.userId}});
+    const token=await signAccessToken({user_id:ctx.userId,tenant_id:ctx.tenantId,email:user.email!,roles:["manager"]});
+    const snap=()=>withTenantRls(client,ctx.tenantId,async tx=>({
+      process:await tx.impoundProcess.findFirst({where:{tenant_id:ctx.tenantId,id:ctx.processId}}),
+      charges:await tx.processCharge.findMany({where:{tenant_id:ctx.tenantId,process_id:ctx.processId},orderBy:{id:"asc"}}),
+      events:await tx.custodyEvent.findMany({where:{tenant_id:ctx.tenantId,process_id:ctx.processId},orderBy:{id:"asc"}}),
+      suspensions:await tx.impoundDailySuspension.findMany({where:{tenant_id:ctx.tenantId,process_id:ctx.processId},orderBy:{id:"asc"}}),
+      audits:await tx.auditLog.findMany({where:{tenant_id:ctx.tenantId},orderBy:{id:"asc"}}),
+    }));
+    const before=await snap();
+    const server=createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(client),client)).listen(0,"127.0.0.1");
+    if(!server.listening)await new Promise<void>(resolve=>server.once("listening",resolve));
+    const original=PrismaAuctionRepository.prototype.reclassifyUnrecoverableAtomic;
+    let reachedFinal=false;
+    PrismaAuctionRepository.prototype.reclassifyUnrecoverableAtomic=async function(input){const result=await original.call(this,input);if(input.processId===ctx.processId){reachedFinal=true;throw Object.assign(new Error("recusa sintetica depois do ato"),{code:"ECONNRESET"});}return result;};
+    try {
+      const address=server.address();assert.ok(address && typeof address!=="string");
+      const response=await fetch(`http://127.0.0.1:${address.port}/api/v1/impound-processes/${ctx.processId}/auction/reclassify-unrecoverable`,{method:"POST",headers:{authorization:`Bearer ${token}`,"content-type":"application/json"},body:JSON.stringify({legal_basis:"UNRECOVERABLE",authority_reference:"Ato de destinacao de teste",classification:"UNRECOVERABLE",reason:"Laudo sintetico"})});
+      assert.equal(response.status,500,await response.text());
+      assert.equal(reachedFinal,true,"o ato com diarias e cadeia foi realmente executado antes da recusa");
+      assert.deepEqual(await snap(),before);
+    } finally {
+      PrismaAuctionRepository.prototype.reclassifyUnrecoverableAtomic=original;
+      await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
+      await client.rolePermission.deleteMany({where:{role_id:role.id}});
+      await client.userRoleAssignment.deleteMany({where:{tenant_id:ctx.tenantId,role_id:role.id}});
+      await client.role.deleteMany({where:{tenant_id:ctx.tenantId,id:role.id}});
+    }
   });
 
   type ThawCapable = { thawLegacyFreezeAtomic: (tenantId: string, processId: string) => Promise<boolean> };

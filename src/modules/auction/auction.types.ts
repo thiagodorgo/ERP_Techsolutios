@@ -245,6 +245,7 @@ export type AuctionAttempt = {
 // + o teto (AUCTION_MAX_ATTEMPTS) + os editais designados por rodada. O status permite à UI saber se já reciclou
 // (DIRECT_RECYCLING).
 export type AuctionView = {
+  readonly saleWinner?: { readonly partyId: string; readonly blockedForReader: boolean };
   readonly attempts: readonly AuctionAttempt[];
   readonly edicts: readonly AuctionEdict[];
   readonly strikeCount: number;
@@ -357,10 +358,11 @@ export type ReclassifyScrapInput = {
 // expectedFrom + sem liberação em curso (hasActiveRelease). A classificação (SCRAP/UNRECOVERABLE) e o reason
 // (fundamento) já foram validados no serviço (guarda PURA). setFrozenAt=true + STATUS_CHANGE unrecoverable_direct.
 export type ReclassifyUnrecoverableInput = {
+  readonly legalAct: import("./auction.recycling-term.js").RecyclingAct;
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // ACTIVE_CUSTODY
-  readonly chargeBasis: ReleaseChargeBasis;
+  readonly chargeBasis?: ReleaseChargeBasis; // legado: a base vigente e relida na transacao
   readonly actorId?: string;
   readonly occurredAt: Date;
 };

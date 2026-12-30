@@ -14,6 +14,7 @@ import { NO_PICKUP_FILTERS, readPickupQuery, samePickupFilters, writePickupQuery
 import { AUCTION_PICKUPS_PAGE_SIZE } from "../auction-pickups.service";
 import type { AuctionPickupQuery } from "../auction-pickups.types";
 import { IncluirVeiculosModal } from "../components/IncluirVeiculosModal";
+import { AuctionReceiptImportAction } from "../components/AuctionReceiptImportAction";
 import { RetiradosFilterCard } from "../components/RetiradosPanel";
 import { useAuctionPickups } from "../useAuctionPickups";
 import { useAuctionReleased } from "../useAuctionReleased";
@@ -113,7 +114,7 @@ function LeiloesListPage() {
   // Os envios ao leiloeiro acompanham o leilão aberto; a recusa explicada pertence ao leilão em que aconteceu.
   const detail = loadedDetail?.context === context ? loadedDetail : null;
   const envio = useLotDispatches(context, tab === "ativos" || tab === "cancelados" ? openId : null);
-  const [envioNotice, setEnvioNotice] = useState<{ readonly eventId: string; readonly title: string; readonly message: string } | null>(null);
+  const [envioNotice, setEnvioNotice] = useState<{ readonly eventId: string; readonly title: string; readonly message: string; readonly canRebuild?: boolean } | null>(null);
 
   const now = new Date();
   const today = summary?.today || todayInSaoPaulo(now);
@@ -338,7 +339,7 @@ function LeiloesListPage() {
         setModalError(message);
       } else {
         closeModal();
-        setEnvioNotice({ eventId: request.event.id, title: request.kind === "montar" ? "O lote não foi montado" : request.kind === "enviar" ? "Envio não registrado" : "Reenvio não registrado", message });
+        setEnvioNotice({ eventId: request.event.id, title: request.kind === "montar" ? "O lote não foi montado" : request.kind === "enviar" ? "Envio não registrado" : "Reenvio não registrado", message, canRebuild: refusal.reason === "lot_dispatch_package_outdated" && request.kind !== "montar" });
       }
     } finally {
       setModalBusy(false);
@@ -351,6 +352,7 @@ function LeiloesListPage() {
 
   const headerActions = (
     <>
+      <AuctionReceiptImportAction key={`${context.tenantId ?? ""}:${context.branchId ?? ""}`} context={context} />
       {/* Sem acesso à aba não há o que filtrar. */}
       {status !== "forbidden" && (tab === "ativos" || (tab === "retirados" && pickupsResult.status !== "forbidden")) ? (
         <button

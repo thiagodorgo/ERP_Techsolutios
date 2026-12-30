@@ -595,18 +595,29 @@ export class PrismaPatiosDashboardRepository implements PatiosDashboardRepositor
       ),
       debito_aberto AS (
         SELECT pc.process_id,
-               GREATEST(SUM(pc.total_amount + COALESCE(ajuste.total, 0)), 0)::numeric(12, 2) AS debts
+               SUM(GREATEST(pc.total_amount + COALESCE(ajuste.total, 0) - COALESCE(credito.total, 0), 0))::numeric(12, 2) AS debts
         FROM process_charges pc
         JOIN coorte c ON c.id = pc.process_id
         LEFT JOIN LATERAL (
           SELECT SUM(a.total_amount) AS total
           FROM process_charges a
-          WHERE a.adjustment_of_charge_id = pc.id AND a.created_at < ${cutoff}
+          WHERE a.tenant_id = pc.tenant_id AND a.process_id = pc.process_id
+            AND a.adjustment_of_charge_id = pc.id AND a.created_at < ${cutoff}
         ) ajuste ON TRUE
+        -- O crédito atual pode conter recibos posteriores ao corte, inclusive quitação retroativa.
+        LEFT JOIN LATERAL (
+          SELECT SUM((allocation->>'amountCents')::numeric / 100) FILTER (WHERE r.recorded_at < ${cutoff}) AS total,
+                 bool_or(r.recorded_at >= ${cutoff}) AS after_cutoff
+          FROM auction_accounting_receipts r
+          CROSS JOIN LATERAL jsonb_array_elements(r.snapshot->'allocations') allocation
+          WHERE r.tenant_id = pc.tenant_id AND r.process_id = pc.process_id
+            AND allocation->>'chargeId' = pc.id::text
+        ) credito ON TRUE
         WHERE pc.tenant_id = ${tenantId}::uuid
           AND pc.kind IN ('REMOVAL', 'DAILY', 'ADDITIONAL')
           AND pc.created_at < ${cutoff}
-          AND (pc.settled_at IS NULL OR pc.settled_at >= ${cutoff})
+          AND (pc.settled_at IS NULL OR pc.settled_at >= ${cutoff} OR credito.after_cutoff)
+          AND pc.total_amount + COALESCE(ajuste.total, 0) - COALESCE(credito.total, 0) > 0
         GROUP BY pc.process_id
       ),
       pendencia AS (

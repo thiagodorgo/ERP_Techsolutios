@@ -1,3 +1,4 @@
+import { seedDbConfirmedWinner } from "./helpers/auction-confirmed-winner.js";
 // B-LEG-M06-05b · Liquidar o leilão DEPOIS da retirada pelo arrematante — DINHEIRO sob PostgreSQL 16 real.
 // A suíte de memória (auction-settlement-after-pickup.test.ts) prova o CONTRATO; aqui a autoridade é o banco, onde a
 // prova da saída pela retirada tem de ser relida NA MESMA TX da distribuição, sob o FOR UPDATE do processo:
@@ -191,7 +192,9 @@ if (!connectionString) {
       VALUES (${tenant.id}::uuid, 'Perfil', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS', ${dailyServiceId}::uuid, ${JSON.stringify(["FRONT"])}::jsonb) RETURNING id`);
     const userId = await createUser(tenant.id, "operador");
     const ids = await seedProcess(tenant.id, profile.id, status);
-    return { tenantId: tenant.id, userId, ...ids, winnerId: await createParty(tenant.id, "Arrematante") };
+    const winnerId = await createParty(tenant.id, "Arrematante");
+    await withTenantRls(admin, tenant.id, tx => seedDbConfirmedWinner(tx, tenant.id, ids.processId, winnerId));
+    return { tenantId: tenant.id, userId, ...ids, winnerId };
   }
 
   // Retirada pelo arrematante (o ato do M06-05a): autoriza e registra — o processo SAI para TRANSFERRED_OUT.

@@ -135,6 +135,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "impound-nfse": ["patios"],
   "impound-processes": ["patios"],
   "auction-events": ["patios"],
+  "auction-receipt-imports": ["patios"],
   "auction-pickups": ["patios"],
   "impound-presentations": ["patios"],
   "impound-late-entry-grants": ["patios"],

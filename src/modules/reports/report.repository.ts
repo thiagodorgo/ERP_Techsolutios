@@ -192,7 +192,7 @@ export class PrismaReportRepository implements ReportRepository {
         const processIds = processes.map((row) => row.processId);
         const chargeRows = await tx.$queryRaw<StockChargeDbRow[]>`
           SELECT id, tenant_id, process_id, kind, period_seq, quantity, unit_amount, total_amount,
-                 currency, adjustment_of_charge_id, settled_at, created_at, updated_at
+                 currency, adjustment_of_charge_id, paid_amount, settled_at, created_at, updated_at
           FROM process_charges
           WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ANY(${processIds}::uuid[])
           ORDER BY process_id ASC, created_at ASC, id ASC
@@ -524,6 +524,7 @@ type StockChargeDbRow = {
   readonly quantity: unknown;
   readonly unit_amount: unknown;
   readonly total_amount: unknown;
+  readonly paid_amount: unknown;
   readonly currency: string;
   readonly adjustment_of_charge_id: string | null;
   readonly settled_at: Date | null;
@@ -543,6 +544,7 @@ function mapStockCharge(record: StockChargeDbRow): ProcessCharge {
     quantity: toMoneyString(Number(record.quantity)),
     unitAmount: toMoneyString(Number(record.unit_amount)),
     totalAmount: toMoneyString(Number(record.total_amount)),
+    paidAmount: toMoneyString(Number(record.paid_amount)),
     currency: record.currency,
     adjustmentOfChargeId: record.adjustment_of_charge_id ?? undefined,
     settledAt: record.settled_at ?? undefined,
