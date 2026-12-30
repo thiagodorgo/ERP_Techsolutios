@@ -198,7 +198,7 @@ if (!connectionString) {
     }
   });
 
-  test("T-G02-db: a diária recusa desconto acima do líquido e preserva o livro histórico", async () => {
+  test("T-G02-db: a diária recusa desconto novo acima do líquido, e o histórico cobra o valor da guia", async () => {
     const processId = await openRelease(E14);
     const daily = await lastDaily(processId, "2026-06-14");
     assert.ok(daily);
@@ -213,13 +213,13 @@ if (!connectionString) {
       tenant_id: tenantId, process_id: processId, kind: "ADJUSTMENT", description: "Desconto antigo",
       adjustment_of_charge_id: daily.id, unit_amount: 60, total_amount: -60,
     } });
-    const historical = await picture(processId);
     const statement = await charge.getStatement(operator, processId);
     assert.deepEqual([statement.total, statement.balance], ["540.00", "550.00"]);
-    const error = { statusCode: 422, reason: "charge_discount_exceeds_net", message: /R\$ 50,00/ };
-    await assert.rejects(charge.getSettlementPreview(operator, processId), error);
-    await assert.rejects(pay(processId, "550.00"), error);
-    assert.deepEqual(await picture(processId), historical);
+    // Desconto antigo já lançado não trava a cobrança: a guia, a prévia e o recibo dizem o mesmo valor.
+    assert.equal((await charge.getSettlementPreview(operator, processId)).amount, "550.00");
+    const paid = await pay(processId, "550.00");
+    assert.ok(paid.kind === "settlement");
+    assert.equal(paid.receipt.amount, "550.00");
   });
 
   test("desconto: o ajuste mantido e um so, com trilha", async () => {
