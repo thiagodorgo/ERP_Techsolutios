@@ -563,9 +563,22 @@ if (!connectionString) {
           assert.equal(relatorio.rows[0]!.rateId, id, "a estimativa usa a taxa vigente da própria organização");
           // R$ 200,00 a 2,5%: R$ 5,00 estimados e nunca cobrados.
           const { rows: _linhas, ...totais } = relatorio;
-          assert.deepEqual(totais, { totalCount: 1, totalReceivedCents: 20_000, totalEstimatedMarginCents: 500 });
+          // Os totais por mês e pátio saem das mesmas linhas autorizadas: um recibo só, o mesmo valor nos quatro recortes.
+          const { month, yardId } = relatorio.rows[0]!;
+          assert.match(String(month), /^\d{4}-\d{2}$/);
+          assert.match(String(yardId), /^[0-9a-f-]{36}$/);
+          const recorte = { receivedCents: 20_000, estimatedMarginCents: 500 };
+          assert.deepEqual(totais, {
+            totalCount: 1, totalReceivedCents: 20_000, totalEstimatedMarginCents: 500,
+            scopeTotals: [
+              { month: null, yardId: null, ...recorte }, { month, yardId: null, ...recorte },
+              { month: null, yardId, ...recorte }, { month, yardId, ...recorte },
+            ],
+            emptyScopeTotal: { receivedCents: 0, estimatedMarginCents: 0 },
+          });
           assert.equal(relatorio.rows[0]!.charged, false);
-          registrarRota(`GET ${P}/vehicle-margins`, totais);
+          // Cada papel tem a própria organização: o id do pátio sai da comparação entre os dois, o resto entra inteiro.
+          registrarRota(`GET ${P}/vehicle-margins`, JSON.parse(JSON.stringify(totais).replaceAll(String(yardId), "patio")));
         }
 
         // S1 — GET /cloud-usage/summary (listEvents sem tenant)
