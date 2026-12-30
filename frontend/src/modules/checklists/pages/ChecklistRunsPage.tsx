@@ -240,6 +240,7 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
 
   // CA-I: na janela estreita, técnico e pátio saem da linha e aparecem no detalhe.
   const tight = useNarrowScreen("(max-width: 1100px)");
+  const compact = useNarrowScreen("(max-width: 800px)");
 
   if (!context) {
     return <StatePanel tone="error" title="Contexto operacional indisponível" detail="Selecione uma organização e uma filial antes de executar checklists." />;
@@ -308,7 +309,9 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
     },
     { key: "start", header: "Início", width: filter?.kind === "day" ? 100 : tight ? 62 : 72, tabular: true, render: (item) => startLabel(item.startedAt, today) },
   ];
-  const visibleColumns = tight ? columns.filter((column) => column.key !== "technician" && column.key !== "yard") : columns;
+  const visibleColumns = columns.filter(({ key }) =>
+    (!tight || (key !== "technician" && key !== "yard")) && (!compact || key !== "start"),
+  );
 
   const header = (
     <>
@@ -441,6 +444,7 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
                       context={context}
                       item={item}
                       state={details[item.runId]}
+                      startedLabel={compact ? startLabel(item.startedAt, today) : undefined}
                       canRun={canCreateRun}
                       canRunCollection={canRunCollection}
                       canSeeWorkOrder={canSeeWorkOrder}
