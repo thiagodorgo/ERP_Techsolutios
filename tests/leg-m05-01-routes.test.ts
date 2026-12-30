@@ -365,7 +365,7 @@ function createShareDoorFixture(knownOrgs: readonly string[], OrgNotFound: new (
   return { store, audits, rows: rowsByTenant };
 }
 
-async function setupPlatformShareDoor() {
+async function setupPlatformShareDoor(resolveConnect?: Parameters<typeof import("../src/modules/platform/platform.routes.js").createPlatformRouter>[7]) {
   const [{ default: express }, { createPlatformRouter }, { PayoutError }] = await Promise.all([
     import("express"),
     import("../src/modules/platform/platform.routes.js"),
@@ -379,7 +379,7 @@ async function setupPlatformShareDoor() {
   const app = express();
   app.use(express.json());
   app.use("/api/v1/platform", createPlatformRouter(
-    undefined, undefined, undefined, undefined, undefined, undefined, async () => fixture.store));
+    undefined, undefined, undefined, undefined, undefined, undefined, async () => fixture.store, resolveConnect));
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/platform`;
@@ -550,4 +550,50 @@ test("T-17a: rate_percent zero ativa sem aprovação contratual (zero/vazio desl
     assert.equal(activated.body.data.status, "ACTIVE");
     assert.equal(activated.body.data.contract_approval_present, false);
   } finally { await h.close(); }
+});
+
+test("T-7 HTTP · grava e ativa percentual com contrato e lê configuração sem credencial", async () => {
+  const { createPlatformVehicleConnectService } = await import("../src/modules/platform/platform-vehicle-connect.service.js");
+  const connect = createPlatformVehicleConnectService({
+    bindings: {
+      read: async () => null,
+      readVersion: async () => null,
+      change: async () => { throw new Error("O percentual não altera o vínculo."); },
+    },
+    credentialMetadata: async () => null,
+    isReleased: () => false,
+  });
+  const h = await setupPlatformShareDoor(async () => connect);
+  const role = "platform_admin";
+  const settings = `/tenants/${h.orgA}/vehicle-connect/test`;
+  const versions = `/tenants/${h.orgA}/payout-share-rate/versions`;
+  try {
+    const initial = await h.request(role, settings);
+    assert.equal(initial.status, 200);
+    assert.equal(initial.body.data.active_rate, null);
+    assert.equal(initial.body.data.credential, null);
+    const created = await h.request(role, versions, "POST", {
+      rate_percent: "2.500001", reason: "Cadastro inicial", client_action_id: "veiculo-taxa-1",
+    });
+    assert.equal(created.status, 201);
+    const rateId = created.body.data.id as string;
+    const rejected = await h.request(role, `${versions}/${rateId}/activate`, "POST", {
+      reason: "Publicar", client_action_id: "veiculo-publicar-sem-contrato",
+    });
+    assert.equal(rejected.status, 422);
+    assert.equal((await h.request(role, `${versions}/${rateId}/contract-approval`, "POST", {
+      reason: "Contrato conferido", approval_reference: "Exemplo", client_action_id: "veiculo-contrato",
+    })).status, 200);
+    assert.equal((await h.request(role, `${versions}/${rateId}/activate`, "POST", {
+      reason: "Publicar", client_action_id: "veiculo-publicar",
+    })).status, 200);
+    const configured = await h.request(role, settings);
+    assert.equal(configured.status, 200);
+    assert.equal(configured.body.data.active_rate.rate_percent, "2.500001");
+    assert.equal(configured.body.data.active_rate.contract_approval_present, true);
+    assert.equal(configured.body.data.credential, null);
+    assert.equal((await h.request(role, `${settings}/test-connection`, "POST")).body.error?.reason, "vehicle_connect_held");
+  } finally {
+    await h.close();
+  }
 });
