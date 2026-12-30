@@ -101,7 +101,10 @@ test("T-01 API da volta recusa Financeiro com leitura mas sem chave de tela", as
   let resolves = 0;
   app.use(attachAuthenticatedActor(), createLegacyRollbackRouter(async () => {
     resolves += 1;
-    return undefined;
+    return {
+      async readState() { throw new Error("não usada pela consulta atual"); },
+      async executeBeforeOpen() { throw new Error("não usada pela consulta atual"); },
+    };
   }, {
     resolveAuthorization: async () => ({
       roles: ["finance"], permissions: ["legacy_import:read"], source: "persistent_rbac",
