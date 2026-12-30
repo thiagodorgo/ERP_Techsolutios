@@ -10,7 +10,7 @@ import { createYardExitChecklistRun } from "../processes.service";
 import type { ChecklistRunSummaryItem, ProcessesApiContext } from "../processes.types";
 import { YardExitComparisonPanel } from "./YardExitComparisonPanel";
 
-const stylesheetUrl = new URL("../processes.css", import.meta.url).href;
+export const yardExitStylesheetUrl = new URL("../processes.css?no-inline", import.meta.url).href;
 
 type Props = {
   readonly processId: string;
@@ -71,7 +71,6 @@ function ProcessYardExitInspection({ context, processId, runs, read, denied, err
 
   return (
     <>
-      <link rel="stylesheet" href={stylesheetUrl} />
       <Card title="Vistoria de saída" action={actionButton}>
         {refused ? (
           <StatePanel tone="forbidden" embedded title="Acesso não permitido" detail="Seu perfil não pode acessar a vistoria de saída deste processo." />

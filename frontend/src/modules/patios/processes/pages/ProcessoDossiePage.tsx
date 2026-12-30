@@ -51,7 +51,7 @@ import { TransicaoFsmPanel } from "../components/TransicaoFsmPanel";
 import { VacateSpotModal } from "../components/VacateSpotModal";
 import { VehicleLookupPanel } from "../components/VehicleLookupPanel";
 import { VincularOsModal } from "../components/VincularOsModal";
-import { YardExitInspectionPanel } from "../components/YardExitInspectionPanel";
+import { YardExitInspectionPanel, yardExitStylesheetUrl } from "../components/YardExitInspectionPanel";
 import { InTransitPill, YardTransferCard } from "../components/YardTransferCard";
 import type { DossieSections, ProcessoDossieViewProps } from "../components/aparencias/processoDossie.shared";
 import { ProcessoDossieViewC } from "../components/aparencias/ProcessoDossieViewC";
@@ -562,6 +562,7 @@ function ProcessoDossiePageContent() {
 
   return (
     <section className="page-stack work-orders-page dossie-ficha">
+      <link rel="stylesheet" href={yardExitStylesheetUrl} />
       {backLink}
 
       {/* Carregando: nada lido ainda (nem ficha, nem erro, nem 403/404) — esqueleto, nenhum dado inventado. */}

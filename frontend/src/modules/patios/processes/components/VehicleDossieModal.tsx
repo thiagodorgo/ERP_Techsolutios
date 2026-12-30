@@ -54,7 +54,7 @@ import { DossiePrintDocument } from "./DossiePrintDocument";
 import { EvaluationSheet } from "./EvaluationSheet";
 import { buildInspectionVersionChain, InspectionCorrectionDialog, InspectionSection, type CorrectionSubmitResult } from "./InspectionSection";
 import { InspectionPhotosPanel } from "./InspectionPhotosPanel";
-import { YardExitInspectionPanel } from "./YardExitInspectionPanel";
+import { YardExitInspectionPanel, yardExitStylesheetUrl } from "./YardExitInspectionPanel";
 import { LegacyPhotosSection } from "./LegacyPhotosSection";
 import { IntegritySeal } from "./IntegritySeal";
 import { ProcessIdentityCard } from "./ProcessIdentityCard";
@@ -280,7 +280,12 @@ function PendingNotice({ correction }: { readonly correction: DossieCorrectionPr
 /** A comparação saída × entrada na janela: lê a liberação só para saber se o quadro precisa aparecer. */
 function LinkedYardExitInspection(props: Omit<Parameters<typeof YardExitInspectionPanel>[0], "exitRequired">) {
   const exitRequired = useYardExitRequired(props.context, props.processId);
-  return <YardExitInspectionPanel {...props} exitRequired={exitRequired} />;
+  return (
+    <>
+      <link rel="stylesheet" href={yardExitStylesheetUrl} />
+      <YardExitInspectionPanel {...props} exitRequired={exitRequired} />
+    </>
+  );
 }
 
 /**
