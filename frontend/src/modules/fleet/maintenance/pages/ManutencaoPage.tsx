@@ -40,6 +40,7 @@ import type { MaintenanceTransition } from "../maintenance-orders.adapter";
 import { getMaintenanceOrder, updateMaintenanceOrder } from "../maintenance-orders.service";
 import type { MaintenanceOrder, MaintenanceOrdersFilters, MaintenanceStatus, MaintenanceStatusFilter, MaintenanceTab } from "../maintenance-orders.types";
 import { useMaintenanceOrders } from "../useMaintenanceOrders";
+import { withdrawnExpenseMessage } from "../../withdrawn-expense";
 import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 
 // F2 Manutenção — lista densa ligada ao endpoint real /api/v1/maintenance-orders.
@@ -305,8 +306,8 @@ export function ManutencaoPage() {
     try {
       keepSaved(await updateMaintenanceOrder(context, order.id, { isActive: !order.isActive }));
       await refresh();
-    } catch {
-      setActionError(`Não foi possível ${order.isActive ? "desativar" : "reativar"} a manutenção. Tente novamente.`);
+    } catch (cause) {
+      setActionError(withdrawnExpenseMessage(cause, `Não foi possível ${order.isActive ? "desativar" : "reativar"} a manutenção. Tente novamente.`));
     } finally {
       setBusyId(null);
     }

@@ -776,6 +776,10 @@ if (!databaseUrl) {
     }
     assert.equal(after.report.total_amount.toString(), "0");
     assert.equal(await consumption(), 0);
+    for (const [route, rows] of [["fuel-logs", after.fuel], ["damages", after.damages], ["maintenance-orders", after.orders]] as const) {
+      assert.equal((await json(409, call(chief, `/${route}/${rows[0]!.id}`, "PATCH", { is_active: true }))).error.reason, "expense_withdrawn", route);
+    }
+    assert.deepEqual(await state(), after, "a reativação recusada não muda nada");
     const audits = await admin.auditLog.findMany({ where: { tenant_id: tenantId, action: "expense_item.withdrawn" } });
     assert.deepEqual(audits.map((row) => row.entity_id).sort(), [...ids].sort(), "uma auditoria por retirada, nenhuma no reenvio");
 

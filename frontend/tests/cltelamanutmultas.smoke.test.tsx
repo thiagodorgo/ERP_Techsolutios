@@ -44,7 +44,7 @@ const FINES: Row[] = [
   { ...fine, id: "fi-4", numeroAuto: "AUTO-4", dataInfracao: day(-40), orgao: "Órgão Dois", valor: 0, status: "indeferida", prazoPagamento: day(60) },
 ];
 
-type Mode = "ok" | "fail" | "hang" | "refused";
+type Mode = "ok" | "fail" | "hang" | "refused" | "withdrawn";
 type Screen = "maintenance" | "fines";
 type Cenario = { permissions?: readonly string[]; mode?: Mode; items?: readonly Row[]; total?: number; url?: string; admin?: boolean };
 
@@ -60,6 +60,7 @@ async function montar(screen: Screen, cenario: Cenario = {}) {
     const url = String(input);
     const method = init?.method ?? "GET";
     if (method !== "GET") {
+      if (server.mode === "withdrawn") return json({ error: { code: "MAINTENANCE_CONFLICT", reason: "expense_withdrawn", message: "Recusado." } }, 409);
       const id = url.split("/").pop()!;
       server.writes.push(`${method} ${id} ${String(init?.body)}`);
       // Como o servidor: a gravação devolve o registro sem a contagem nem o total dos itens.
@@ -332,6 +333,16 @@ test("manutenção: barras de viatura e de mês filtram; trocar de aba tira o fi
   const endereco = await montar("maintenance", { url: "/fleet/maintenance?tab=historico&vehicle=veh-1" });
   assert.deepEqual(endereco.rowKeys(), ["mo-5", "mo-6"]);
   await endereco.fechar();
+});
+
+test("manutenção: reativar o que nasceu de gasto retirado diz para lançar o gasto de novo", async () => {
+  const tela = await montar("maintenance", { items: [{ ...order, id: "mo-9", isActive: false }] });
+  tela.server.mode = "withdrawn";
+  await tela.clicar(tela.row("mo-9"));
+  await tela.clicar(tela.botao("Reativar"));
+  assert.match(tela.html(), /O autor retirou este gasto do relatório de despesas\. Para voltar a contar, lance o gasto de novo\./);
+  assert.doesNotMatch(tela.html(), /Tente novamente/);
+  await tela.fechar();
 });
 
 test("manutenção: cada ação de antes, no detalhe, com a mesma chamada", async () => {

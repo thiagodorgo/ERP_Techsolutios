@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { fleetAdvanceReason, type FleetEffectState } from "../src/modules/expense-management/expense-fleet-undo.js";
+import { PrismaDamageRepository } from "../src/modules/damages/damage-prisma.repository.js";
+import { PrismaFuelLogRepository } from "../src/modules/fuel-logs/fuel-log-prisma.repository.js";
 import { InMemoryFuelLogRepository } from "../src/modules/fuel-logs/fuel-log.repository.js";
+import { PrismaMaintenanceOrderRepository } from "../src/modules/maintenance-orders/maintenance-order-prisma.repository.js";
 import { InMemoryMaintenanceOrderRepository } from "../src/modules/maintenance-orders/maintenance-order.repository.js";
 
 test("a retirada só segue quando a Frota não mexeu no registro que nasceu do gasto", () => {
@@ -34,4 +37,32 @@ test("a leitura do gasto retirado não barra a certa; os demais registros inativ
   assert.deepEqual(await max(), [100, 100]);
   await seed(500, false, false);
   assert.deepEqual(await max(), [500, 500]);
+});
+
+test("o registro que nasceu de gasto retirado não volta a valer pela Frota; os demais voltam", async () => {
+  const tenantId = "t";
+  const cases = [
+    ["fuel_log", "fuel_logs", (client: never) => new PrismaFuelLogRepository(client).update({ tenantId, fuelLogId: "x", isActive: true })],
+    ["damage", "damages", (client: never) => new PrismaDamageRepository(client).update({ tenantId, damageId: "x", isActive: true })],
+    ["maintenance_order", "maintenance_orders", (client: never) => new PrismaMaintenanceOrderRepository(client).update({ tenantId, maintenanceOrderId: "x", isActive: true })],
+  ] as const;
+  for (const [kind, table, reactivate] of cases) {
+    for (const withdrawn of [true, false]) {
+      const steps: string[] = [];
+      const write = { updateManyAndReturn: async () => { steps.push("write"); return []; } };
+      const client = {
+        $queryRaw: async (sql: TemplateStringsArray) => { steps.push(sql.join("?")); return []; },
+        expenseItem: { findFirst: async ({ where }: { where: unknown }) => {
+          assert.deepEqual(where, { tenant_id: tenantId, fleet_effect_kind: kind, fleet_effect_id: "x", withdrawn_at: { not: null } });
+          steps.push("read");
+          return withdrawn ? { id: "item" } : null;
+        } },
+        fuelLog: write, damage: write, maintenanceOrder: write,
+      } as never;
+      if (withdrawn) await assert.rejects(reactivate(client), { statusCode: 409, reason: "expense_withdrawn", message: /lance o gasto de novo/ });
+      else await reactivate(client);
+      assert.match(steps[0]!, new RegExp(`FROM ${table} .*FOR UPDATE`), "a linha é travada antes da leitura");
+      assert.deepEqual(steps.slice(1), withdrawn ? ["read"] : ["read", "write"]);
+    }
+  }
 });

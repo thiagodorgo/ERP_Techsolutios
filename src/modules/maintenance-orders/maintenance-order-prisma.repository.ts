@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { assertExpenseNotWithdrawn } from "../expense-management/withdrawn-expense-effect.js";
 import type {
   CreateMaintenanceOrderInput,
   ListMaintenanceOrdersInput,
@@ -96,6 +97,10 @@ export class PrismaMaintenanceOrderRepository implements MaintenanceOrderReposit
       if (locked[0] && (locked[0].workshop_status === "confirmed" || locked[0].workshop_status === "in_service")) {
         throw new MaintenanceOrderError(409, "MAINTENANCE_CONFLICT", "workshop_active", "Finish the workshop appointment first.");
       }
+    }
+    if (input.isActive === true) {
+      await assertExpenseNotWithdrawn(this.client, { tenantId: input.tenantId, kind: "maintenance_order", id: input.maintenanceOrderId },
+        (reason, message) => new MaintenanceOrderError(409, "MAINTENANCE_CONFLICT", reason, message));
     }
     const updated = await this.client.maintenanceOrder.updateManyAndReturn({
       where: {
