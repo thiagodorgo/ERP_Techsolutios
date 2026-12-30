@@ -1,6 +1,7 @@
 import { Coffee, Download, PowerOff, Truck, UserCheck } from "lucide-react";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
+import { usePaletteSource } from "../../../components/command-palette/sources";
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
 import { Skeleton } from "../../../components/ui";
@@ -77,6 +78,16 @@ export function FieldOperatorsPage() {
   const operators = stale ? kept.operators : data.operators;
   const failed = !loading && source === "fallback" && !stale && !denied;
   const ready = !loading && !failed && !denied;
+
+  const findInSidebar = useCallback((search: string) => {
+    const sought = search.trim().toLocaleLowerCase("pt-BR");
+    return operators.filter((operator) => [operator.name, operator.team, operator.currentOs].join(" ").toLocaleLowerCase("pt-BR").includes(sought)).map((operator) => ({
+      id: operator.id,
+      label: [operator.name, operator.team, operator.currentOs === "—" ? null : operator.currentOs].filter(Boolean).join(" · "),
+      open: () => { setFilter(null); setQuery(operator.name); setOpenKey(operator.id); },
+    }));
+  }, [operators]);
+  usePaletteSource(permissions.includes("field_dispatch:read") && permissions.includes("field_location:read") && source === "api" && !loading ? findInSidebar : null);
 
   const term = query.trim().toLocaleLowerCase("pt-BR");
   const rows = operators.filter(
@@ -155,8 +166,8 @@ export function FieldOperatorsPage() {
 
       {ready && operators.length > 0 ? (
         <>
-          <input className="ui-input" type="search" aria-label="Buscar operador" placeholder="Buscar operador…" value={query} onChange={(event) => setQuery(event.target.value)} />
           <FilterChip label={CARDS.find((card) => card.key === filter)?.label ?? null} onClear={() => setFilter(null)} />
+          <FilterChip label={query.trim() ? `Busca: ${query.trim()}` : null} onClear={() => { setQuery(""); setOpenKey(null); }} />
           {rows.length === 0 ? (
             <StatePanel tone="empty" title="Nenhum operador neste recorte" detail="Ajuste a busca ou o filtro para ver os operadores." />
           ) : (

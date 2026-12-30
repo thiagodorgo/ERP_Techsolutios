@@ -503,3 +503,20 @@ test("a busca da barra lateral abre o cliente encontrado e descarta a fonte ao s
     await denied.unmount();
   }
 });
+
+test("sidebar das ondas: fornecedores abre o resultado sem campo próprio", async () => {
+  reset();
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const view = await mount(FornecedoresPage);
+  try {
+    assert.equal(elements(view.container, (el) => el.localName === "input" && (el.getAttribute("placeholder") ?? "").startsWith("Buscar")).length, 0);
+    const found = await findPaletteItems("Fornecedor Dois");
+    assert.deepEqual(found.map((item) => item.id), ["s-2"]);
+    await act(async () => found[0]!.open()); await settle();
+    assert.ok(text(detail(view.container)!).includes("Fornecedor Dois"));
+    assert.ok(byClass(view.container, "pat-filtro-chip").length > 0);
+  } finally { await view.unmount(); }
+  const denied = await mount(FornecedoresPage, []);
+  try { assert.deepEqual(await findPaletteItems("Fornecedor Dois"), []); }
+  finally { await denied.unmount(); }
+});

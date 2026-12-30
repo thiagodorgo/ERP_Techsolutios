@@ -1,9 +1,10 @@
-import { CheckCircle2, CircleOff, Pencil, Plus, Search, Truck } from "lucide-react";
+import { CheckCircle2, CircleOff, Pencil, Plus, Truck } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
@@ -180,6 +181,18 @@ function VehicleTypesContent() {
 
   const dense = useDenseList<VehicleTypeItem>({ items: listed, columns, filter: filterVehicleTypes, defaultSort: { key: "name", dir: "asc" } });
 
+  // A busca da sidebar usa a mesma janela, ordenação e filtros da lista; a escolha abre o detalhe.
+  const { firstSearchPage, setSearch } = dense;
+  const findInSidebar = useCallback((search: string) => firstSearchPage(search).map((item) => ({
+    id: item.id,
+    label: item.name,
+    open: () => {
+      setSearch(search);
+      setExpandedId(item.id);
+    },
+  })), [firstSearchPage, setSearch]);
+  usePaletteSource(canRead && source === "api" && !loading ? findInSidebar : null);
+
   function toggleRow(vehicleType: VehicleTypeItem) {
     setExpandedId((current) => (current === vehicleType.id ? null : vehicleType.id));
   }
@@ -227,15 +240,6 @@ function VehicleTypesContent() {
       actions={
         canRead ? (
         <>
-          <div className="pat-header-search">
-            <Search size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
-            <input
-              value={dense.search}
-              onChange={(event) => dense.setSearch(event.target.value)}
-              placeholder="Buscar por nome, categoria ou descrição…"
-              aria-label="Buscar tipos de veículo"
-            />
-          </div>
           {canManage ? (
             <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
               <Plus size={15} aria-hidden="true" /> Novo tipo
@@ -292,6 +296,7 @@ function VehicleTypesContent() {
       ) : null}
 
       <FilterChip label={dense.status === "all" ? null : dense.status === "active" ? "Tipos ativos" : "Tipos inativos"} onClear={() => dense.setStatus("all")} />
+      <FilterChip label={dense.search.trim() ? `Busca: ${dense.search.trim()}` : null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
       <FilterChip label={categoryFilter ? `categoria ${getVehicleCategoryLabel(categoryFilter as VehicleTypeItem["category"])}` : null} onClear={() => toggleCategory(categoryFilter!)} />
 
       <div className="pat-os-tabs" role="group" aria-label="Situação" style={{ flexWrap: "wrap" }}>

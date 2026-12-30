@@ -112,3 +112,20 @@ test("operadores: vazio, erro e sem acesso à localização em painel de estado"
   assert.equal(negado.byClass("pat-kpi").length, 0);
   await negado.fechar();
 });
+
+test("sidebar das ondas: operadores abre o resultado sem campo próprio", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const tela = await montar();
+  try {
+    assert.equal(elements(doc.body, (el) => el.localName === "input" && el.getAttribute("type") === "search").length, 0);
+    const found = await findPaletteItems("Pessoa de Campo 2");
+    assert.equal(found.length, 1);
+    await act(async () => found[0]!.open());
+    assert.equal(tela.rows().length, 1);
+    assert.ok(tela.byClass("pat-ab-detail-row")[0]?.textContent.includes("Pessoa de Campo 2"));
+    assert.ok(tela.byClass("pat-filtro-chip").length > 0);
+  } finally { await tela.fechar(); }
+  const denied = await montar({ permissions: [] });
+  try { assert.deepEqual(await findPaletteItems("Pessoa de Campo 2"), []); }
+  finally { await denied.fechar(); }
+});

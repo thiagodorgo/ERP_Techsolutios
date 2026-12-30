@@ -3,10 +3,11 @@ import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
 
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -228,6 +229,18 @@ export function TabelasValoresPage() {
   ];
 
   const dense = useDenseList<PriceTableItem>({ items: publishedFiltered, columns, filter: filterPriceTables, defaultSort: { key: "name", dir: "asc" } });
+
+  // A busca da sidebar usa a mesma janela, ordenação e filtros da lista; a escolha abre o detalhe.
+  const { firstSearchPage, setSearch } = dense;
+  const findInSidebar = useCallback((search: string) => firstSearchPage(search).map((item) => ({
+    id: item.id,
+    label: item.name,
+    open: () => {
+      setSearch(search);
+      setExpandedId(item.id);
+    },
+  })), [firstSearchPage, setSearch]);
+  usePaletteSource(can("price_tables:read") && !refused && source === "api" && !loading ? findInSidebar : null);
   const visibleColumns = narrow ? columns.filter((column) => !SECONDARY_COLUMNS.has(column.key)) : columns;
 
   // O cartão conta o que aparece ao clicar nele: mesma busca, situação, escopo e categoria.
@@ -257,7 +270,6 @@ export function TabelasValoresPage() {
       actions={
         refused ? undefined : (
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, descrição ou moeda…" />
             {canCreate ? (
               <Button type="button" onClick={openCreate}>
                 <Plus size={16} aria-hidden /> Nova tabela
@@ -322,6 +334,7 @@ export function TabelasValoresPage() {
         }
       >
         <FilterChip label={publishFilter === "all" ? null : PUBLISH_FILTER_LABEL[publishFilter]} onClear={() => applyPublishFilter("all")} />
+      <FilterChip label={dense.search.trim() ? `Busca: ${dense.search.trim()}` : null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
 
         <div style={filterRowStyle}>
           <span style={filterLabelStyle}>Situação</span>
