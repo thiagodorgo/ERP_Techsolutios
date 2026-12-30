@@ -239,6 +239,7 @@ export function WorkOrdersPage() {
     headerActions,
     filterCard: (
       <>
+        {showListActions ? <SingleDesignNotice screenKey="ordens-de-servico" /> : null}
         {yardPendingBlock || billingPendingBlock ? (
           <div className="pat-kpi-row pat-kpi-row--4">
             {yardPendingBlock}
@@ -277,7 +278,6 @@ export function WorkOrdersPage() {
 
   return (
     <>
-      {showListActions ? <SingleDesignNotice screenKey="ordens-de-servico" /> : null}
       <WorkOrdersViewB {...model} />
 
       {showListActions && state.openId ? <WorkOrderDetailWindow key={state.openId} workOrderId={state.openId} onClose={closeWindow} onChanged={() => void refresh(true)} onOpenPage={openPage} /> : null}

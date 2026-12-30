@@ -80,12 +80,7 @@ export function MySubscriptionPage() {
     services: additional.model,
   };
 
-  return (
-    <>
-      {state !== "forbidden" ? <SingleDesignNotice screenKey="minha-assinatura" /> : null}
-      <MySubscriptionViewB {...model} />
-    </>
-  );
+  return <MySubscriptionViewB {...model} notice={<SingleDesignNotice screenKey="minha-assinatura" />} />;
 }
 
 export default MySubscriptionPage;

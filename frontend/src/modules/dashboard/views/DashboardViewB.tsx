@@ -200,7 +200,7 @@ export function DashboardViewB(model: DashboardViewModel) {
     list = (
       <>
         <FilterChip label={chip} onClear={() => model.onState({ ...state, cartao: null, etapa: null })} />
-        <BlockTable widths={[84, 118, null, null, 104, 128, 40]} head={["AGENDA", "OS", "CLIENTE", "SERVIÇO", "PRIORIDADE", "SITUAÇÃO", ""]}>
+        <BlockTable widths={[76, 96, null, null, 88, 104, 40]} head={["Agenda", "OS", "Cliente", "Serviço", "Prioridade", "Situação", ""]}>
           {rows.length === 0 ? (
             <tr>
               <td colSpan={7} style={{ padding: 0 }}>
