@@ -1,12 +1,13 @@
 import { Ban, CheckCircle2, FileText, Pencil, Phone, RotateCcw, UserPlus, UserX } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
-import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
+import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, DENSE_LIST_PARAM, useDenseList } from "../../../../components/dense-list";
 import { ActivePill, DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -31,7 +32,7 @@ const STATUS_TABS: readonly { value: CustomersStatusFilter; label: string }[] = 
 ];
 
 type CardFilter = "active" | "inactive" | "no-document" | "no-phone";
-type ListFilter = { readonly kind: "card"; readonly value: CardFilter } | { readonly kind: "city"; readonly value: string };
+type ListFilter = { readonly kind: "card"; readonly value: CardFilter } | { readonly kind: "city" | "customer"; readonly value: string };
 
 const CARD_LABELS: Record<CardFilter, string> = { active: "Ativos", inactive: "Inativos", "no-document": "Sem documento", "no-phone": "Sem telefone" };
 const CARD_MATCHES: Record<CardFilter, (customer: Customer) => boolean> = {
@@ -44,8 +45,10 @@ const TOP_CITIES = 8;
 
 /** Trocar de organização recomeça a tela: nada da anterior fica na lista, no filtro ou na janela aberta. */
 export function ClientesPage() {
+  const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  return <ClientesScreen key={activeContext?.tenantId ?? ""} />;
+  const scope = JSON.stringify([session?.sessionId, session?.user.id, activeContext?.tenantId, activeContext?.branchId, activeContext?.role]);
+  return <ClientesScreen key={scope} />;
 }
 
 function ClientesScreen() {
@@ -56,6 +59,7 @@ function ClientesScreen() {
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
+  const [, setSearchParams] = useSearchParams();
   const [filter, setFilter] = useState<ListFilter | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<Customer | null>(null);
@@ -105,6 +109,7 @@ function ClientesScreen() {
   const baseItems = useMemo(() => {
     if (!filter) return items;
     if (filter.kind === "card") return items.filter(CARD_MATCHES[filter.value]);
+    if (filter.kind === "customer") return items.filter((customer) => customer.id === filter.value);
     return items.filter((customer) => formatCustomerLocation(customer) === filter.value);
   }, [filter, items]);
 
@@ -159,7 +164,30 @@ function ClientesScreen() {
     setExpandedId(null);
     dense.setPage(1);
   }
+  const findCustomers = useCallback((search: string) =>
+    filterCustomers(items, { search, isActive: "all" }).map((customer) => ({
+      id: customer.id,
+      label: customer.name,
+      open: () => {
+        setFilter({ kind: "customer", value: customer.id });
+        setExpandedId(customer.id);
+        setSearchParams((current) => {
+          const next = new URLSearchParams(current);
+          next.delete(DENSE_LIST_PARAM.search);
+          next.delete(DENSE_LIST_PARAM.status);
+          next.delete(DENSE_LIST_PARAM.page);
+          return next;
+        }, { replace: true });
+      },
+    })), [items, setSearchParams]);
+  usePaletteSource(canRead && !failed && !loading ? findCustomers : null);
+
   const pressed = (card: CardFilter) => filter?.kind === "card" && filter.value === card;
+
+  const filterLabel = filter?.kind === "card" ? CARD_LABELS[filter.value]
+    : filter?.kind === "city" ? `Cidade: ${filter.value}`
+    : filter?.kind === "customer" ? (baseItems[0]?.name ?? "Cliente selecionado")
+    : dense.search || null;
 
   const header = (
     <PageHeader
@@ -167,15 +195,10 @@ function ClientesScreen() {
       title="Clientes"
       subtitle="Cadastro central de clientes da organização — contato, endereço e situação de atendimento."
       actions={
-        canRead ? (
-          <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, documento ou cidade…" />
-            {canCreate ? (
-              <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
-                <UserPlus size={15} aria-hidden /> Novo cliente
-              </button>
-            ) : null}
-          </>
+        canRead && canCreate ? (
+          <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
+            <UserPlus size={15} aria-hidden /> Novo cliente
+          </button>
         ) : null
       }
     />
@@ -219,7 +242,7 @@ function ClientesScreen() {
         </Card>
       ) : null}
 
-      <FilterChip label={filter ? (filter.kind === "card" ? CARD_LABELS[filter.value] : `Cidade: ${filter.value}`) : null} onClear={() => applyFilter(null)} />
+      <FilterChip label={filterLabel} onClear={() => { if (filter) applyFilter(null); else dense.setSearch(""); }} />
 
       <Card title="Clientes cadastrados" action={<span>{noData ? "—" : `${dense.total} registro(s)${truncatedHint ? ` · ${truncatedHint} de ${total}` : ""}`}</span>}>
         <div className="pat-os-tabs" role="tablist" aria-label="Filtrar clientes por situação">

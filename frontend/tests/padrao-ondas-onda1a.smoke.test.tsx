@@ -362,3 +362,29 @@ test("Fornecedores: a linha mostra o registro salvo mesmo com a lista falhando a
   });
   await page.unmount();
 });
+
+test("a busca da barra lateral abre o cliente encontrado e descarta a fonte ao sair", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const page = await mount(ClientesPage);
+  try {
+    await press(card(page.container, "Ativos"), "Ativos");
+    assert.deepEqual(rowIds(page.container), ["c-1", "c-3"]);
+    assert.deepEqual(await findPaletteItems("/.-"), []);
+    const results = await findPaletteItems("12345678000195");
+    assert.deepEqual(results.map(({ label }) => label), ["Cliente Dois"]);
+    await act(async () => results[0]!.open());
+    await settle();
+    assert.deepEqual(rowIds(page.container), ["c-2"]);
+    assert.match(text(detail(page.container)!), /Anotação do detalhe/);
+    assert.equal(elements(page.container, (el) => el.localName === "input" && (el.getAttribute("placeholder") ?? "").startsWith("Buscar")).length, 0);
+  } finally {
+    await page.unmount();
+  }
+  assert.deepEqual(await findPaletteItems("Cliente Dois"), []);
+  const denied = await mount(ClientesPage, []);
+  try {
+    assert.deepEqual(await findPaletteItems("Cliente Dois"), []);
+  } finally {
+    await denied.unmount();
+  }
+});

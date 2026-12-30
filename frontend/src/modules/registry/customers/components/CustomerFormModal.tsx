@@ -236,13 +236,13 @@ function Field({
         maxLength={maxLength}
         inputMode={inputMode}
         autoComplete={autoComplete}
-        helper={helper}
         required={required}
         aria-required={required || undefined}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `${id}-error` : undefined}
+        aria-describedby={[helper ? `${id}-helper` : undefined, error ? `${id}-error` : undefined].filter(Boolean).join(" ") || undefined}
         onChange={(event) => onChange(event.target.value)}
       />
+      {helper ? <small id={`${id}-helper`} style={{ color: "var(--text-secondary)", fontWeight: "normal" }}>{helper}</small> : null}
       {error ? (
         <small className="form-error" id={`${id}-error`}>
           {error}
