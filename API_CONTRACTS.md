@@ -99,7 +99,7 @@ montado em **`/portal/v1/owner/*`** (`app.use("/portal/v1/owner", createOwnerPor
 | Método | Caminho | Autorização | Descrição |
 |---|---|---|---|
 | POST | `/portal/v1/owner/challenge` | Pública (emite PoW) | Emite desafio Proof-of-Work (dificuldade progressiva por IP); registra acesso. |
-| POST | `/portal/v1/owner/lookup` | PoW + rate-limit + 2 fatores | Consulta placa e CPF ou CNPJ do proprietário ativo. Corpo: `plate`, `ownerDocument`, `challengeId`, `solution`. Em caso de sucesso, retorna a projeção com iniciais e a JWE de sessão. A negativa é uniforme: `200` com `data: { found: false, process: null, session: null }`. |
+| POST | `/portal/v1/owner/lookup` | PoW + rate-limit + 2 fatores | Consulta placa e CPF ou CNPJ do proprietário ativo. Corpo: `plate`, `ownerDocument`, `challengeId`, `solution`. Em caso de sucesso, retorna a projeção com `ownerNameMasked` (só iniciais) e a JWE de sessão. A negativa é uniforme: `200` com `data: { found: false, process: null, session: null }`. |
 | GET | `/portal/v1/owner/dossier` | Sessão de portal (JWE) | Dossiê minimizado do processo (processId vem da sessão, não do cliente). |
 | POST | `/portal/v1/owner/release-request` | Sessão de portal (JWE) | Registra a **intenção** de liberação (nota curta opcional; sem upload). |
 | POST | `/portal/v1/owner/payer` | Sessão de portal (JWE) | Registra o pagador do processo da sessão. Recebe `payerName`, `payerDocument`, `phone`, `postalCode`, `street`, `number`, `neighborhood`, `city`, `state` e `complement` opcional. Sucesso ou repetição equivalente: `200` com `data: { received: true }`. Entrada inválida: `400`. Sessão inválida: `401`. Pagador vigente divergente: recusa genérica `409`, com vínculo preservado. Limite de tentativas: `429`. |

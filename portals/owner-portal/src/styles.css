@@ -564,3 +564,83 @@ body {
   font-size: 24px;
   font-weight: 700;
 }
+
+/* Cadastro do pagador */
+.payer-dialog {
+  width: min(90vw, 56rem);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.payer-dialog::backdrop {
+  background: var(--navy);
+  opacity: 0.55;
+}
+
+.payer-dialog__form {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: 90dvh;
+}
+
+.payer-dialog__header,
+.payer-dialog__fields,
+.payer-dialog__footer {
+  padding: 16px;
+}
+
+.payer-dialog__header {
+  border-bottom: 1px solid var(--line);
+}
+
+.payer-dialog__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  overflow: auto;
+}
+
+.payer-dialog__field {
+  display: grid;
+  gap: 4px;
+}
+
+.payer-dialog__field .field-label {
+  margin-top: 0;
+}
+
+.payer-dialog__footer {
+  border-top: 1px solid var(--line);
+}
+
+.payer-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (min-width: 900px) {
+  .payer-dialog__fields {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 639px) {
+  .payer-dialog {
+    width: calc(100% - 20px);
+  }
+
+  .payer-dialog__fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .payer-dialog__actions {
+    flex-wrap: wrap;
+  }
+}
