@@ -183,6 +183,7 @@ export function toChecklistRunDetailDto(run: ChecklistRun) {
     ...toChecklistRunDto(run),
     role: run.role ?? null,
     isCollectionException: isCollectionExceptionRun(run),
+    phaseUnidentified: (run.role == null || run.role === "generic") && run.executionTemplateType == null,
     // Trio imutável gravado pelo servidor (CHECK/trigger no banco: ou os três, ou nenhum). `justifiedBy` é o
     // UUID do ator — mesmo dado que `startedBy`/`completedBy` já expõem neste DTO.
     collectionJustification: run.collectionJustifiedAt

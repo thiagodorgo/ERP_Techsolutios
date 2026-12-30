@@ -18,7 +18,7 @@ export const CHECKLIST_PERMISSIONS = {
   reopenRuns: "checklist_runs:reopen",
   // d15colsrv (D-DONO-2912-VISTORIA-DE-COLETA-PELA-WEB) — executar a vistoria de coleta/entrega pela web (Gestor
   // de unidade para cima), com justificativa obrigatória. É a chave da branch de exceção; NÃO abre as demais
-  // fases (custódia/genérica) — o serviço reexige a chave antiga da ação nelas.
+  // fases (custódia ou vistoria sem evidência de coleta/entrega) — nelas, vale a chave da ação.
   executeCollectionExceptionRuns: "checklist_runs:execute_collection_exception",
 } as const;
 

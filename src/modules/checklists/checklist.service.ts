@@ -49,6 +49,7 @@ import {
   assertChecklistRunStatusTransition,
 } from "./checklist.run-lifecycle.js";
 import {
+  COLLECTION_START_KEY_PREFIX,
   ChecklistTemplateInUseError,
   ChecklistTemplateStaleError,
   InMemoryChecklistRepository,
@@ -576,26 +577,34 @@ export class ChecklistService {
     }
 
     // d15colsrv (F2) — criação pública de coleta/entrega: só a gestão com a chave + justificativa, e execução
-    // VAZIA (a justificativa entra antes da primeira resposta). A fase gravada (role) prevalece; criação sem
-    // role classifica pelo tipo publicado do modelo. Para criação EXTERNA (sem role) de fase não-exceção,
+    // VAZIA (a justificativa entra antes da primeira resposta). A criação usa o mesmo predicado da execução.
+    // Para criação EXTERNA (sem role) de fase não-exceção,
     // reexige a chave antiga `checklist_runs:create` (a rota foi alargada para admitir a chave nova). A criação
     // de custódia (role custódia, via impound) é composição interna e não passa pelo gate.
-    if (collectionGate) {
-      const isExceptionCreation = input.role !== undefined
-        ? input.role === "collection" || input.role === "delivery"
-        : template.type === "towing_collection" || template.type === "towing_delivery";
-      if (isExceptionCreation) {
+    const authorizeCreation = (executionTemplateType: ChecklistTemplate["type"]): void => {
+      const exception = isCollectionExceptionRun({ role: input.role, executionTemplateType });
+      if (input.collectionStartActionId && (!collectionGate || !exception)) throw collectionJustificationNotApplicable();
+      if (!collectionGate) return;
+      if (exception) {
         if (input.answers.length > 0) throw collectionExecutionEmptyRunRequired();
         if (!this.canExecuteCollectionException(actor)) throw collectionExecutionPermissionRequired();
         if (!input.collectionJustification?.trim()) throw collectionJustificationRequired();
       } else if (input.role === undefined && !(actor.permissions ?? []).includes("checklist_runs:create")) {
         throw checklistRunActionPermissionRequired("checklist_runs:create");
       }
+    };
+    authorizeCreation(template.type);
+    if (input.clientRunKey?.startsWith(COLLECTION_START_KEY_PREFIX)) {
+      throw new ChecklistError(422, "CHECKLIST_RUN_KEY_INVALID", "checklist_run_key_invalid", "Chave de vistoria inválida.");
     }
-
+    const clientRunKey = input.collectionStartActionId
+      ? `${COLLECTION_START_KEY_PREFIX}${actor.userId}:${input.collectionStartActionId}`
+      : input.clientRunKey;
     const { run, created } = await this.repository.createRun(
       {
         ...input,
+        clientRunKey,
+        authorizeCreation,
         tenantId: actor.tenantId,
         actorUserId: actor.userId,
       },
@@ -659,6 +668,7 @@ export class ChecklistService {
   // do lote (answer/marker/divergence/ack/attachment) usam para referenciar a run recém-criada. tenant-scoped.
   async findRunByClientKey(actor: ActorContext, clientRunKey: string): Promise<ChecklistRun | null> {
     this.assertCustodyScopeConfigured();
+    if (clientRunKey.startsWith(COLLECTION_START_KEY_PREFIX)) return null;
     return this.repository.getRunByClientKey(actor.tenantId, clientRunKey);
   }
 

@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { randomUUID } from "node:crypto";
+
+import { requestJson, suffix, withPostgresChecklistApi } from "./helpers/checklist-db-api.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
+
+const connection = process.env.DATABASE_URL;
+
+test("T-01/T-03: Supervisor consulta a coleta genérica e a API recusa alterações sem gravar", { skip: !connection }, async () => {
+  await withPostgresChecklistApi(connection!, async ({ baseUrl, client, headers, tenantId }) => {
+    const model = await requestJson(baseUrl, "/api/v1/tenant/checklists", {
+      method: "POST",
+      headers,
+      body: {
+        name: `Coleta ${suffix()}`,
+        type: "towing_collection",
+        schema: {},
+        components: [{ type: "observation", label: "Observação", required: false }],
+      },
+    });
+    assert.equal(model.status, 201);
+    const template = model.body.data;
+    const published = await requestJson(baseUrl, `/api/v1/tenant/checklists/${template.id}/publish`, {
+      method: "POST", headers,
+      body: { expectedUpdatedAt: template.updatedAt, applicability: regraSemEfeito() },
+    });
+    assert.equal(published.status, 200);
+
+    const user = await client.user.create({
+      data: { tenant_id: tenantId, name: "Supervisor do teste", email: `supervisor-${suffix()}@example.com` },
+    });
+    const role = await client.role.create({
+      data: { tenant_id: tenantId, key: "legacy_yard_supervisor", name: "Supervisor de pátio", scope: "tenant" },
+    });
+    await client.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: user.id, role_id: role.id } });
+    await client.userAccessScope.create({
+      data: { tenant_id: tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id },
+    });
+    for (const key of ["checklist_runs:read", "checklist_runs:update", "checklist_runs:complete", "screen:operations.checklists", "screen:operations.checklistRun"]) {
+      const permission = await client.permission.upsert({ where: { key }, update: {}, create: { key, description: key } });
+      await client.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
+    }
+    const { signAccessToken } = await import("../src/modules/auth/index.js");
+    const token = await signAccessToken({ user_id: user.id, tenant_id: tenantId, email: user.email, roles: ["legacy_yard_supervisor"] });
+    const supervisor = { authorization: `Bearer ${token}`, "x-screen-path": "/operations/checklists" };
+    const manager = { ...headers, "x-screen-path": "/operations/checklists" };
+
+    const run = await client.checklistRun.create({
+      data: {
+        tenant_id: tenantId, template_id: template.id, template_version: published.body.data.version,
+        role: "generic", execution_template_type: "towing_collection", status: "in_progress", started_by: user.id,
+      },
+    });
+    const path = `/api/v1/mobile/checklist-runs/${run.id}`;
+    const observed = await requestJson(baseUrl, `${path}/comparison`, { headers: supervisor });
+    assert.equal(observed.status, 200);
+    assert.equal(observed.body.data.run.isCollectionException, true);
+    const patch = { answers: [{ componentId: published.body.data.components[0].id, value: "Sem avarias" }] };
+
+    for (const [method, route, body] of [
+      ["PATCH", path, patch],
+      ["POST", `${path}/complete`, { hasDivergence: false }],
+    ] as const) {
+      const denied = await requestJson(baseUrl, route, { headers: supervisor, method, body });
+      assert.deepEqual([denied.status, denied.body.error?.reason], [403, "collection_execution_permission_required"]);
+    }
+    const missing = await requestJson(baseUrl, path, { headers: manager, method: "PATCH", body: patch });
+    assert.deepEqual([missing.status, missing.body.error?.reason], [409, "collection_justification_required"]);
+    assert.deepEqual(await client.checklistRun.findUnique({ where: { id: run.id } }), run);
+    assert.equal(await client.checklistRunAnswer.count({ where: { tenant_id: tenantId, run_id: run.id } }), 0);
+
+    const reason = "Sem sinal para enviar a vistoria no local.";
+    const recorded = await requestJson(baseUrl, `${path}/collection-justification`, {
+      headers: manager, method: "POST", body: { reason },
+    });
+    assert.equal(recorded.status, 201);
+    const replayRecorded = await requestJson(baseUrl, `${path}/collection-justification`, {
+      headers: manager, method: "POST", body: { reason },
+    });
+    assert.equal(replayRecorded.status, 200);
+    const conflict = await requestJson(baseUrl, `${path}/collection-justification`, {
+      headers: manager, method: "POST", body: { reason: "Outra justificativa válida." },
+    });
+    assert.deepEqual([conflict.status, conflict.body.error?.reason], [409, "collection_justification_conflict"]);
+    const audit = await client.auditLog.findMany({
+      where: { tenant_id: tenantId, entity_id: run.id, action: "checklist_run.collection_justification_recorded" },
+    });
+    assert.equal(audit.length, 1);
+    assert.doesNotMatch(JSON.stringify(audit[0].metadata), /Sem sinal para enviar/);
+    const saved = await requestJson(baseUrl, path, { headers: manager, method: "PATCH", body: patch });
+    assert.equal(saved.status, 200);
+    const detail = await requestJson(baseUrl, `${path}/comparison`, { headers: supervisor });
+    assert.equal(detail.body.data.run.collectionJustification.reason, reason);
+    assert.equal(detail.body.data.answers[0].value, "Sem avarias");
+
+    const body = { checklistId: template.id, collectionJustification: reason, clientActionId: randomUUID() };
+    const created = await requestJson(baseUrl, "/api/v1/mobile/checklist-runs", { headers: manager, method: "POST", body });
+    assert.equal(created.status, 201);
+    const replay = await requestJson(baseUrl, "/api/v1/mobile/checklist-runs", { headers: manager, method: "POST", body });
+    assert.equal(replay.status, 201);
+    assert.equal(replay.body.data.id, created.body.data.id);
+    const divergent = await requestJson(baseUrl, "/api/v1/mobile/checklist-runs", {
+      headers: manager, method: "POST", body: { ...body, collectionJustification: "Outro motivo para o mesmo pedido." },
+    });
+    assert.deepEqual([divergent.status, divergent.body.error?.reason], [409, "collection_start_conflict"]);
+    assert.equal(await client.checklistRun.count({ where: { tenant_id: tenantId, template_id: template.id } }), 2);
+  });
+});

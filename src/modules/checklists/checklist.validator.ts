@@ -21,6 +21,7 @@ const jsonRecordSchema = z
 
 const checklistTypeSchema = z.enum(CHECKLIST_TYPES);
 const checklistStatusSchema = z.enum(CHECKLIST_STATUSES);
+const collectionJustificationSchema = z.string().trim().min(5).max(500);
 const checklistRunStatusSchema = z.enum(CHECKLIST_RUN_STATUSES);
 const componentTypeSchema = z.enum(CHECKLIST_COMPONENT_TYPES);
 
@@ -96,6 +97,7 @@ export type CreateChecklistRunInput = {
   // P0a — quando presente, amarra a run ao `local_run_id` do mobile para idempotência DURÁVEL do replay de
   // `checklist.run_create` (unique [tenant_id, client_run_key]). Ausente no caminho REST/web (parser não o lê).
   readonly clientRunKey?: string;
+  readonly collectionStartActionId?: string;
   // d15colsrv (F2) — justificativa da vistoria de COLEÇÃO/ENTREGA aberta pela web. Só no INSERT do rascunho
   // manual (nunca via PATCH). Ausente na criação por despacho/sync de campo.
   readonly collectionJustification?: string;
@@ -221,7 +223,8 @@ export function parseCreateChecklistRunDto(body: Record<string, unknown>): Creat
     relatedEntityType: z.string().trim().min(1).optional(),
     relatedEntityId: z.string().trim().min(1).optional(),
     // d15colsrv (F2) — justificativa opcional no INSERT manual da vistoria de coleta/entrega pela web.
-    collectionJustification: z.string().trim().min(1).optional(),
+    collectionJustification: collectionJustificationSchema.optional(),
+    clientActionId: z.string().uuid().optional(),
     answers: z.array(answerSchema).default([]),
   }).transform((value, context) => {
     const checklistId = value.checklistId ?? value.templateId;
@@ -242,6 +245,7 @@ export function parseCreateChecklistRunDto(body: Record<string, unknown>): Creat
       relatedEntityType: value.relatedEntityType ?? (workOrderId ? "work_order" : undefined),
       relatedEntityId: value.relatedEntityId ?? workOrderId,
       collectionJustification: value.collectionJustification,
+      collectionStartActionId: value.clientActionId,
       answers: value.answers,
     };
   }).parse(body);
@@ -249,7 +253,7 @@ export function parseCreateChecklistRunDto(body: Record<string, unknown>): Creat
 
 export function parseCreateCollectionJustificationDto(body: Record<string, unknown>): CreateCollectionJustificationInput {
   return z.object({
-    reason: z.string().trim().min(1),
+    reason: collectionJustificationSchema,
   }).parse(body);
 }
 

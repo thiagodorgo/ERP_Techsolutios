@@ -205,14 +205,14 @@ export class ChecklistError extends Error {
  * sync e no multipart (nota (c) da crítica).
  *
  * Regra de precedência (plano C2):
- *   - fase gravada (`role`) PREVALECE: `collection`/`delivery` são fase de exceção; `custody_yard`,
- *     `custody_exit` e `generic` NÃO (o tipo reutilizado do modelo não muda a fase);
- *   - fase nula (vistoria legada, anterior à fase): o recorte simplificado usa o TIPO DO MODELO congelado na
- *     criação (`execution_template_type`) — sem máquina de evidência histórica, sem backfill.
+ *   - coleta e entrega explícitas são exceção, inclusive quando usam um modelo de outro tipo;
+ *   - custódia explícita conserva sua fase;
+ *   - sem fase específica (nula ou genérica), vale o tipo congelado na criação. Isso inclui a OS
+ *     vinculada pelo `checklistId` antigo, sem consultar o tipo atual do modelo ou alterar o histórico.
  */
 export function isCollectionExceptionRun(
   run: Pick<ChecklistRun, "role" | "executionTemplateType">,
 ): boolean {
-  if (run.role != null) return run.role === "collection" || run.role === "delivery";
+  if (run.role != null && run.role !== "generic") return run.role === "collection" || run.role === "delivery";
   return run.executionTemplateType === "towing_collection" || run.executionTemplateType === "towing_delivery";
 }
