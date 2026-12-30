@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { Prisma, type PrismaClient } from "@prisma/client";
 
+import { authSessionStorageKey } from "../../frontend/src/modules/auth/auth.storage.js";
 import { createE2ePrisma, resetSecondFactorEnrollment } from "./apoio/banco.js";
 import { generateTotp } from "../../src/modules/auth/services/account-security.crypto.js";
 import {
@@ -92,6 +94,131 @@ test.beforeAll(async () => {
   } finally {
     await prisma.$disconnect();
   }
+});
+
+test("T-J4-08: baixa agrupada, cheque, caixa e extrato preservam a jornada do Financeiro", async ({ page }) => {
+  const suffix = randomUUID().slice(0, 8);
+  const yardName = `Pátio E2E J4 ${suffix}`;
+  const customer = "Cliente E2E J4";
+  const installment = `J4-${suffix}-1`;
+  const chequeInstallment = `J4-${suffix}-2`;
+  const prisma = createE2ePrisma();
+  const { yard, account, firstTitle, chequeTitle } = await test.step("Prepara pátio, conta e duas parcelas no banco do E2E", async () => {
+    try {
+      const branch = await prisma.branch.findFirstOrThrow({
+        where: { tenant_id: demoTenantId, users: { some: { email: DEMO_EMAIL } } },
+        select: { id: true },
+      });
+      const account = await prisma.financialAccount.create({
+        data: { tenant_id: demoTenantId, name: yardName, kind: "cash", currency: "BRL" },
+      });
+      const yard = await prisma.yard.create({
+        data: { tenant_id: demoTenantId, branch_id: branch.id, financial_account_id: account.id, name: yardName, address: "Endereço de teste" },
+      });
+      const now = new Date();
+      const title = (document: string, amount: number) => prisma.financialTitle.create({
+        data: {
+          tenant_id: demoTenantId, yard_id: yard.id, account_id: account.id, direction: "receivable",
+          party_type: "customer", party_name: customer, document, amount, issue_date: now, due_date: now,
+          competencia: new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit" }).format(now),
+        },
+        select: { id: true },
+      });
+      const firstTitle = await title(installment, 100);
+      const chequeTitle = await title(chequeInstallment, 70);
+      return { yard, account, firstTitle, chequeTitle };
+    } finally {
+      await prisma.$disconnect();
+    }
+  });
+
+  await page.goto("/finance");
+  await expect(page.getByRole("group", { name: "Atalhos do Financeiro" })).toBeVisible();
+  const token = await page.evaluate((key) => {
+    const stored = localStorage.getItem(key);
+    return stored ? (JSON.parse(stored) as { accessToken: string }).accessToken : null;
+  }, authSessionStorageKey);
+  expect(Boolean(token), "sessão autenticada do preparo E2E").toBe(true);
+  const headers = { Authorization: `Bearer ${token}` };
+  const sessionId = await test.step("Abre a gaveta do pátio com R$ 100", async () => {
+    const response = await page.request.post(`${apiBaseUrl}/financial-cash-sessions/open`, {
+      headers, data: { yard_id: yard.id, account_id: account.id, opening_amount: 100 },
+    });
+    expect(response.status()).toBe(201);
+    const body = await response.json() as { data: { id: string } };
+    return body.data.id;
+  });
+
+  const batch = await test.step("Registra uma parcela em dinheiro e Pix e a outra em cheque", async () => {
+    await page.reload();
+    await page.getByRole("group", { name: "Atalhos do Financeiro" }).getByRole("button", { name: "Baixa agrupada" }).click();
+    const modal = page.getByRole("dialog", { name: "Baixa agrupada" });
+    await modal.getByRole("combobox", { name: /^Pátio/ }).selectOption(yard.id);
+    await modal.getByRole("checkbox", { name: `Marcar ${installment} · ${customer}` }).check();
+    await modal.getByRole("checkbox", { name: `Marcar ${chequeInstallment} · ${customer}` }).check();
+    await modal.getByRole("button", { name: "Continuar" }).click();
+    await modal.getByLabel("Conta que recebeu").selectOption(account.id);
+    await modal.locator(`tr[data-row-key="${firstTitle.id}"]`).click();
+    await modal.getByLabel("Como esta parcela é paga").selectOption("dividir");
+    await modal.getByLabel("Primeiro valor (R$)").fill("60,00");
+    await modal.getByLabel("Primeiro meio").selectOption("cash");
+    await modal.getByLabel("Segundo meio").selectOption("pix");
+
+    await modal.locator(`tr[data-row-key="${chequeTitle.id}"]`).click();
+    await modal.getByLabel("Como esta parcela é paga").selectOption("cheque");
+    await modal.getByLabel("Número do cheque").fill(suffix);
+    await modal.getByLabel("Banco", { exact: true }).fill("001");
+    await modal.getByLabel("Liquidação").selectOption("sight");
+    const posted = page.waitForResponse((response) =>
+      response.url() === `${apiBaseUrl}/financial-title-settlement-batches` && response.request().method() === "POST");
+    await modal.getByRole("button", { name: "Confirmar baixa" }).click();
+    const response = await posted;
+    expect(response.status()).toBe(201);
+    await expect(modal.getByRole("status").filter({ hasText: `Baixa registrada em ${yardName}.` })).toBeVisible();
+    const { data } = await response.json() as { data: { id: string; status: string; chequeIds: string[]; entryIds: string[] } };
+    expect(data.status).toBe("pending_cheque");
+    expect(data.entryIds).toHaveLength(2);
+    expect(data.chequeIds).toHaveLength(1);
+    return data;
+  });
+
+  await test.step("Confere os três meios no lote e o cheque ainda pendente", async () => {
+    const response = await page.request.get(`${apiBaseUrl}/financial-title-settlement-batches/${batch.id}`, { headers });
+    expect(response.status()).toBe(200);
+    expect((await response.json()).data).toMatchObject({
+      id: batch.id, yardId: yard.id, total: 170,
+      lines: expect.arrayContaining([
+        expect.objectContaining({ financialTitleId: firstTitle.id, paymentMethod: "cash", amount: 60 }),
+        expect.objectContaining({ financialTitleId: firstTitle.id, paymentMethod: "pix", amount: 40 }),
+        expect.objectContaining({ financialTitleId: chequeTitle.id, paymentMethod: "check", amount: 70, chequeStatus: "registered" }),
+      ]),
+    });
+  });
+
+  await test.step("Lança R$ 5 e fecha a gaveta em R$ 165, sem diferença", async () => {
+    const movement = await page.request.post(`${apiBaseUrl}/financial-entries`, {
+      headers, data: { yard_id: yard.id, account_id: account.id, direction: "in", payment_method: "cash", amount: 5 },
+    });
+    expect(movement.status()).toBe(201);
+    const closed = await page.request.post(`${apiBaseUrl}/financial-cash-sessions/${sessionId}/close`, {
+      headers, data: { counted_amount: 165 },
+    });
+    expect(closed.status()).toBe(200);
+    expect((await closed.json()).data).toMatchObject({ status: "closed", expected_amount: 165, difference_amount: 0 });
+  });
+
+  await test.step("Extrato conserva o lote e só carimba a gaveta nas entradas em dinheiro", async () => {
+    const response = await page.request.get(`${apiBaseUrl}/financial-accounts/${account.id}/statement`, { headers });
+    expect(response.status()).toBe(200);
+    const { data } = await response.json() as { data: { items: { entry: Record<string, unknown> }[] } };
+    const entries = data.items.map(({ entry }) => entry);
+    expect(entries).toHaveLength(3);
+    expect(entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ settlement_batch_id: batch.id, paymentMethod: "cash", amount: 60, cashSessionId: sessionId }),
+      expect.objectContaining({ settlement_batch_id: batch.id, paymentMethod: "pix", amount: 40, cashSessionId: null }),
+      expect.objectContaining({ settlement_batch_id: null, paymentMethod: "cash", amount: 5, cashSessionId: sessionId }),
+    ]));
+  });
 });
 
 test.describe("entrada pela tela", () => {
