@@ -55,6 +55,12 @@ export type PayoutDispatchResult =
   | { status: "FAILED"; reason: string; finalNoDebit?: true }
   | { status: "PENDING"; reason: string; retryAt: Date; operationFingerprint?: string };
 
+export type ObservedRefundRecovery = {
+  role: SplitRole;
+  recoveredCents: number | null;
+  referenceHash: string | null;
+};
+
 export interface PayoutDispatchStore {
   claim(tenantId: string, targets: readonly string[], now: Date): Promise<PayoutDispatchLease | undefined>;
   readCommand(lease: PayoutDispatchLease): Promise<PayoutDispatchCommand | undefined>;
@@ -62,7 +68,7 @@ export interface PayoutDispatchStore {
   checkRefundCounters(lease: PayoutDispatchLease, command: Extract<PayoutDispatchCommand, { kind: "refund" }>): Promise<void>;
   beginRefundObservation(lease: PayoutDispatchLease, now: Date): Promise<boolean>;
   /** Persiste evidência e resolve a observação juntas, inclusive após perder a concessão. */
-  endRefundObservation(lease: PayoutDispatchLease, recoverySeen: boolean): Promise<void>;
+  endRefundObservation(lease: PayoutDispatchLease, evidence: readonly ObservedRefundRecovery[]): Promise<void>;
   finish(lease: PayoutDispatchLease, command: PayoutDispatchCommand | undefined, result: PayoutDispatchResult, now: Date): Promise<boolean>;
 }
 
@@ -224,15 +230,20 @@ export class PayoutOutboxDispatcher {
     beginSend: () => Promise<boolean>, clock: () => Date,
   ): Promise<Observation> {
     if (!await this.deps.store.beginRefundObservation(lease, clock())) return { status: "LEASE_LOST" };
-    let recoverySeen = false;
+    let evidence: ObservedRefundRecovery[] = [];
     try {
       return await this.observeRefund(lease, port, command, beginSend, (parts) => {
-        recoverySeen ||= parts.some(showsRecovery);
-        return recoverySeen;
+        evidence = parts.filter(showsRecovery).map((part) => ({
+          role: part.role,
+          recoveredCents: part.recoveredCents !== undefined && Number.isSafeInteger(part.recoveredCents)
+            ? part.recoveredCents : null,
+          referenceHash: validRef(part.recoveryRef) ? payoutProofHash(part.recoveryRef) : null,
+        }));
+        return evidence.length > 0;
       });
     } finally {
       // Se o COMMIT falhar, a observação continua registrada e impede recompor a retenção.
-      await this.deps.store.endRefundObservation(lease, recoverySeen);
+      await this.deps.store.endRefundObservation(lease, evidence);
     }
   }
 

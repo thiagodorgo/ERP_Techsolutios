@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import {
-  PayoutOutboxDispatcher, type PayoutDispatchCommand, type PayoutDispatchLease, type PayoutDispatchResult, type PayoutDispatchStore,
+  PayoutOutboxDispatcher, type ObservedRefundRecovery, type PayoutDispatchCommand, type PayoutDispatchLease, type PayoutDispatchResult, type PayoutDispatchStore,
 } from "../src/modules/payouts/payout-outbox.dispatcher.js";
 import type { RecoveryPart, SplitPart, SplitPaymentProviderPort } from "../src/modules/subscription-billing/providers/payment/split-payment-provider.port.js";
 import { PAYOUT_REFUND_RECOVERY_SEEN, PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN } from "../src/modules/payouts/payout-outbox.types.js";
@@ -63,9 +63,9 @@ function fixture(command: PayoutDispatchCommand, enabled?: boolean, priorAttempt
     },
     async checkRefundCounters() {},
     async beginRefundObservation() { return true; },
-    async endRefundObservation(current, recoverySeen) {
+    async endRefundObservation(current, evidence) {
       assert.equal(current.id, "event");
-      if (!terminal && recoverySeen) fingerprint = PAYOUT_REFUND_RECOVERY_SEEN;
+      if (!terminal && evidence.length) fingerprint = PAYOUT_REFUND_RECOVERY_SEEN;
     },
     async finish(current, input, result) {
       assert.equal(open, false);
@@ -469,6 +469,7 @@ test("DIN-02 · fechamento chega antes da anotação de uma consulta antiga", as
   let owner = "";
   let attempt = 0;
   let sends = 0;
+  let recordedEvidence: unknown;
   let status: PayoutDispatchResult["status"] = "PENDING";
   let fingerprint = PAYOUT_SEND_OUTCOME_UNKNOWN;
   const store = {
@@ -487,8 +488,11 @@ test("DIN-02 · fechamento chega antes da anotação de uma consulta antiga", as
       observations.add(lease.token);
       return true;
     },
-    async endRefundObservation(lease: PayoutDispatchLease, recovered: boolean) {
-      if (status === "PENDING" && observations.delete(lease.token) && recovered) fingerprint = PAYOUT_REFUND_RECOVERY_SEEN;
+    async endRefundObservation(lease: PayoutDispatchLease, recovered: readonly ObservedRefundRecovery[]) {
+      if (status === "PENDING" && observations.delete(lease.token) && recovered.length) {
+        fingerprint = PAYOUT_REFUND_RECOVERY_SEEN;
+        if (lease.token === "1") recordedEvidence = recovered;
+      }
     },
     async finish(lease: PayoutDispatchLease, _command: PayoutDispatchCommand | undefined, result: PayoutDispatchResult) {
       if (lease.token !== owner || status !== "PENDING") return false;
@@ -521,6 +525,11 @@ test("DIN-02 · fechamento chega antes da anotação de uma consulta antiga", as
   reply.resolve([recovered[0]!, refused[1]!]);
   outcomes.push(await old);
   assert.equal(sends, 0);
+  assert.deepEqual(recordedEvidence, [{
+    role: recovered[0]!.role,
+    recoveredCents: recovered[0]!.recoveredCents,
+    referenceHash: createHash("sha256").update(recovered[0]!.recoveryRef!).digest("hex"),
+  }]);
   assert.deepEqual({ outcomes, status, fingerprint }, {
     outcomes: ["PENDING", "PENDING", "LEASE_LOST"],
     status: "PENDING",

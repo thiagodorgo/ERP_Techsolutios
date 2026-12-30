@@ -1,7 +1,7 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
@@ -986,6 +986,14 @@ for (const [action, name] of refusalScenarios) test(name, async () => {
     const marker = () => withTenantRls(role.client, org.tenantId, async (tx) =>
       (await tx.payoutOutboxEvent.findUniqueOrThrow({ where: { id: refund.outboxEventId, tenant_id: org.tenantId } })).operation_fingerprint);
     assert.equal(await marker(), PAYOUT_REFUND_RECOVERY_SEEN);
+    const [document] = await withTenantRls(role.client, org.tenantId, (tx) => tx.$queryRaw<Array<{ refund_recovery_evidence: unknown }>>`
+      SELECT refund_recovery_evidence FROM payout_outbox_events
+      WHERE tenant_id = ${org.tenantId}::uuid AND id = ${refund.outboxEventId}::uuid
+    `);
+    assert.deepEqual(document?.refund_recovery_evidence, [{
+      role: "MANAGER", recoveredCents: 1,
+      referenceHash: createHash("sha256").update("late-recovery-fixture").digest("hex"),
+    }]);
     assert.ok(staleRefusal);
     assert.equal(await store.finish(staleRefusal, undefined, {
       status: "FAILED", reason: "recipient_recovery_refused",
