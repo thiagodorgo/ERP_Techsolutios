@@ -244,9 +244,6 @@
     "/controle/usuarios/sessoes": [
       "estilo-local"
     ],
-    "/telemetria/acessos": [
-      "estilo-local"
-    ],
     "/telemetria/recusas": [
       "estilo-local"
     ],
@@ -396,7 +393,6 @@
     "/audit": 4,
     "/controle/usuarios/logs": 4,
     "/controle/usuarios/sessoes": 5,
-    "/telemetria/acessos": 4,
     "/telemetria/recusas": 4,
     "/telemetria/dispositivos": 3,
     "/telemetria/rastreamento": 10,

@@ -1,5 +1,4 @@
 import { CalendarDays, Download, SlidersHorizontal, LogIn, LogOut } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ProportionBars } from "../../../components/charts/ProportionBars";
@@ -16,10 +15,6 @@ import { DEFAULT_TELEMETRY_PERIOD } from "../telemetry.types";
 import type { TelemetryAccessView, TelemetryPeriod } from "../telemetry.types";
 import { useTelemetryAccess } from "../useTelemetryAccess";
 
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
-const fieldStyle: CSSProperties = { minWidth: 220 };
-const noteStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", marginTop: "var(--space-6)" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
@@ -108,13 +103,13 @@ export function AcessosTelemetriaPage() {
       {!loaded.forbidden && filtersOpen ? (
         <div id="telemetria-filtros">
           <Card title="Filtros">
-            <div style={filterRowStyle}>
-              <div style={fieldStyle}>
+            <div className="pat-fuel-filter-row">
+              <div className="pat-telemetry-field">
                 <ProfessionalPicker value={professionalId} onChange={setProfessionalId} />
               </div>
               <TelemetryPeriodFilter period={period} onChange={setPeriod} />
             </div>
-            <p style={noteStyle}>{TELEMETRY_PERIOD_NOTE}</p>
+            <p className="pat-telemetry-note">{TELEMETRY_PERIOD_NOTE}</p>
           </Card>
         </div>
       ) : null}
@@ -252,7 +247,7 @@ function AccessResult({
         title="Acessos do aplicativo"
         action={
           noData ? null : (
-            <span style={countStyle}>
+            <span className="pat-vehicles-count">
               {dense.total} evento(s){isRefreshing ? " · atualizando…" : ""}
             </span>
           )
