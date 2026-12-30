@@ -30,12 +30,14 @@ export function YardTransferCard({
   reach,
   context,
   extra,
+  onArrival,
   onChanged,
 }: {
   readonly transfer: YardTransferView;
   readonly reach: YardTransferReach;
   readonly context: ProcessesApiContext;
   readonly extra?: ReactNode;
+  readonly onArrival?: (transfer: YardTransferView) => void;
   readonly onChanged: () => void;
 }) {
   const [gesture, setGesture] = useState<null | "receive" | "cancel">(null);
@@ -66,7 +68,7 @@ export function YardTransferCard({
       </div>
       <div className="pat-ab-detail-actions">
         {canReceive ? (
-          <Button type="button" onClick={() => setGesture("receive")} data-acao="confirmar-chegada">
+          <Button type="button" onClick={() => onArrival ? onArrival(transfer) : setGesture("receive")} data-acao="confirmar-chegada">
             <PackageCheck size={15} aria-hidden /> Confirmar chegada
           </Button>
         ) : null}

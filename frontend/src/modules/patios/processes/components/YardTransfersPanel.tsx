@@ -10,6 +10,7 @@ import { formatDateTime } from "../processes.adapter";
 import type { ProcessesApiContext, YardTransferView } from "../processes.types";
 import { useYardTransferReach, useYardTransfers } from "../useYardTransfers";
 import { YardTransferCard } from "./YardTransferCard";
+import { YardTransferArrivalModal } from "./YardTransferModals";
 
 const vehicleText = (transfer: YardTransferView) => [transfer.vehicleBrand, transfer.vehicleModel].filter(Boolean).join(" ") || "Não informado";
 const COLUMNS: readonly (DenseColumn<YardTransferView> & { readonly value: (transfer: YardTransferView) => string })[] = (
@@ -30,9 +31,15 @@ const COLUMNS: readonly (DenseColumn<YardTransferView> & { readonly value: (tran
 export function YardTransfersPanel({ context, onChanged }: { readonly context: ProcessesApiContext; readonly onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  // A releitura pode remover a linha enquanto a observação está sendo digitada.
+  const [arrival, setArrival] = useState<{ context: ProcessesApiContext; transfer: YardTransferView } | null>(null);
   const { items, problem, stale, reload } = useYardTransfers(context);
   const reach = useYardTransferReach(context, open && Boolean(items?.length));
   const count = items?.length;
+  const refresh = () => {
+    void reload();
+    onChanged();
+  };
 
   return (
     <div data-painel="trocas-de-patio" style={{ marginBottom: "var(--space-12)" }}>
@@ -78,10 +85,8 @@ export function YardTransfersPanel({ context, onChanged }: { readonly context: P
                     reach={reach}
                     context={context}
                     extra={reach.reachesOrigin(transfer) ? <Link to={`/patios/processos/${encodeURIComponent(transfer.processId)}`} className="pat-btn">Abrir ficha do processo</Link> : null}
-                    onChanged={() => {
-                      void reload();
-                      onChanged();
-                    }}
+                    onArrival={(selected) => setArrival({ context, transfer: selected })}
+                    onChanged={refresh}
                   />
                 )}
               />
@@ -89,6 +94,17 @@ export function YardTransfersPanel({ context, onChanged }: { readonly context: P
           </>
         )}
       </Card>
+      {arrival?.context === context && problem !== "forbidden" ? (
+        <YardTransferArrivalModal
+          key={arrival.transfer.id}
+          transfer={arrival.transfer}
+          context={context}
+          onClose={() => {
+            setArrival(null);
+            refresh();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

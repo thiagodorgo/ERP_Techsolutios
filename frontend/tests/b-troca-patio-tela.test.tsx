@@ -414,6 +414,31 @@ test("confirmar a chegada exige a placa conferida e envia a observação", async
   });
 });
 
+test("a atualização das chegadas não apaga a observação de uma troca encerrada", async () => {
+  reset();
+  openTransfer = TRANSFER;
+  reach = [TO];
+  await withApp("/patios/processos", RECEIVER, async (page) => {
+    const panel = await openArrival(page);
+    await press(panel, "confirmar-chegada");
+    await change(campo(dialog(page)!, "plateConfirmed"), { checked: true });
+    await change(campo(dialog(page)!, "divergenceNote"), { value: "Retrovisor quebrado" });
+    openTransfer = null;
+    await act(async () => { for (const tick of dom.intervals) tick.fn?.(); });
+    await until(panel, "Nenhum veículo a caminho");
+    const window = dialog(page);
+    assert.ok(window, "a atualização automática não fecha a janela");
+    assert.equal(propsOf(campo(window, "divergenceNote")!).value, "Retrovisor quebrado");
+    write = () => refuse(409, "yard_transfer_closed");
+    await submit(window);
+    assert.match(seen(window), /Esta troca já foi encerrada/);
+    assert.equal(propsOf(campo(window, "divergenceNote")!).value, "Retrovisor quebrado");
+    assert.equal(Boolean(propsOf(action(window, "gravar-chegada")!).disabled), true);
+    await submit(window);
+    assert.equal(posts().length, 1);
+  });
+});
+
 test("cancelar a troca exige o motivo e a ficha volta ao normal", async () => {
   reset();
   openTransfer = TRANSFER;
