@@ -448,7 +448,7 @@ test("T-11 db · somente a concessão ativa pode finalizar evento, e falta de ev
   });
 });
 
-test("T-09 db · duas alocações creditadas, uma retenção e RESIDUAL rateiam o estorno no COMMIT", async () => {
+test("T-09/T-11/T-12 db · rateio multiparte e teto de estornos simultâneos no COMMIT", async () => {
   const org = await seedOrganization();
   const yardId = await org.yard("Pátio Norte");
   const ruled = await seedReleaseRule(org, yardId, [0, 1]);
@@ -477,11 +477,15 @@ test("T-09 db · duas alocações creditadas, uma retenção e RESIDUAL rateiam 
       [byRecipient.get(ruled.partners[1]!), "13.95"],
     ]);
   });
-  const refund = await withTenantRls(role.client, org.tenantId, (tx) => requestPayoutRefundTx(tx, {
+  const request = (refundRef: string, amountCents: bigint) => withTenantRls(role.client, org.tenantId, (tx) => requestPayoutRefundTx(tx, {
     tenantId: org.tenantId, chargeId: payment.chargeId, yardIds: [yardId],
-    refundRef: "estorno-multiparte", reason: "Estorno de 50,00", amountCents: 5_000n, occurredAt: businessAt,
+    refundRef, reason: "Estorno solicitado", amountCents, occurredAt: businessAt,
   }));
-  assert.equal(refund.status, "CREATED");
+  const repeated = await Promise.all([request("estorno-multiparte", 5_000n), request("estorno-multiparte", 5_000n)]);
+  assert.deepEqual(repeated.map((result) => result.status).sort(), ["CREATED", "REPLAY"]);
+  assert.equal(repeated[0].refundId, repeated[1].refundId);
+  const refund = repeated[0];
+
   await withTenantRls(role.client, org.tenantId, async (tx) => {
     const saved = await tx.payoutRefund.findUniqueOrThrow({
       where: { id: refund.refundId, tenant_id: org.tenantId },
@@ -491,6 +495,17 @@ test("T-09 db · duas alocações creditadas, uma retenção e RESIDUAL rateiam 
     assert.deepEqual(new Map(saved.parts.map((part) => [part.allocation_id, part.amount.toFixed(2)])), expectedParts);
     assert.deepEqual(saved.hold_parts.map((part) => [part.amount.toFixed(2), part.hold.remaining_amount.toFixed(2)]), [["9.30", "9.30"]]);
   });
+
+  const concurrent = await Promise.allSettled([request("estorno-saldo-a", 3_500n), request("estorno-saldo-b", 3_500n)]);
+  const accepted = concurrent.filter((item) => item.status === "fulfilled");
+  const rejected = concurrent.filter((item) => item.status === "rejected");
+  assert.equal(accepted.length, 1);
+  assert.equal(rejected.length, 1);
+  assert.equal(rejected[0]!.reason.reason, "invalid_refund_balance");
+  const heads = await withTenantRls(role.client, org.tenantId, (tx) => tx.payoutRefund.findMany({
+    where: { tenant_id: org.tenantId, charge_id: payment.chargeId }, select: { amount: true },
+  }));
+  assert.deepEqual(heads.map((row) => row.amount.toFixed(2)).sort(), ["35.00", "50.00"]);
 });
 
 test("T-18 db · REFUNDED sem prova de cada parte é rejeitado no COMMIT", async () => {
@@ -601,4 +616,35 @@ test("T-13 db · crédito por recebedor fecha a retenção no worker e preserva 
   assert.equal(await dispatcher.dispatchOne(org.tenantId), "SENT");
   assert.deepEqual(await snapshot(), ["SENT", "RELEASED", "0.00", "7.00"]);
   assert.equal(transfers, 1);
+});
+
+test("T-16 db · operação de acerto e estorno concorrentes consomem a retenção uma vez", async () => {
+  const org = await seedOrganization();
+  const { hold } = await releasableHold(org, await org.yard("Pátio Norte"), "CNL8A16");
+  const [request, refund] = await Promise.all([
+    withTenantRls(role.client, org.tenantId, (tx) => releasePayoutHoldTx(tx, {
+      tenantId: org.tenantId, holdId: hold.id, target: "asaas",
+      idempotencyKey: "acerto-concorrente", reason: "Pedido de acerto", occurredAt: start,
+    })),
+    withTenantRls(role.client, org.tenantId, (tx) => createPayoutRefundTx(tx, {
+      tenantId: org.tenantId, chargeId: hold.charge_id, intentId: hold.intent_id, processId: hold.process_id,
+      refundRef: "estorno-concorrente", reason: "Estorno parcial", target: "asaas", occurredAt: start,
+      parts: [{ kind: "hold", holdId: hold.id, cents: 900n }],
+    })),
+  ]);
+  assert.equal(request.status, "REQUESTED");
+  assert.equal(refund.status, "CREATED");
+  await withTenantRls(role.client, org.tenantId, async (tx) => {
+    const after = await tx.payoutHold.findUniqueOrThrow({ where: { tenant_id: org.tenantId, id: hold.id } });
+    const releases = await tx.payoutHoldRelease.findMany({
+      where: { tenant_id: org.tenantId, hold_id: hold.id }, include: { outbox_event: true },
+    });
+    const refunds = await tx.payoutHoldRefundPart.findMany({ where: { tenant_id: org.tenantId, hold_id: hold.id } });
+    assert.equal(after.remaining_amount.toFixed(2), "18.90");
+    assert.equal(releases.length, 1);
+    assert.deepEqual(refunds.map((part) => part.amount.toFixed(2)), ["9.00"]);
+    const release = releases[0]!;
+    assert.deepEqual([release.outbox_event.status, release.released_amount.toFixed(2)],
+      request.releasedCents === 2_790n ? ["CANCELLED", "27.90"] : ["PENDING", "18.90"]);
+  });
 });
