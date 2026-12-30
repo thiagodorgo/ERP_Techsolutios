@@ -3,7 +3,8 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { EnterpriseAuditLogService } from "../core-saas/audit/audit-log.service.js";
 import type { AuditOutcome, AuditSeverity } from "../core-saas/audit/audit-log.types.js";
-import type { ApprovalRepository } from "./approval.repository.js";
+import { PrismaNotificationRepository } from "../notifications/notification-prisma.repository.js";
+import type { ApprovalDecisionNotice, ApprovalRepository } from "./approval.repository.js";
 import type {
   ApprovalAuditContext,
   ApprovalEntityType,
@@ -265,8 +266,18 @@ export class RlsPrismaApprovalRepository implements ApprovalRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaApprovalRepository(tx).listPending(input));
   }
 
-  decide(input: DecideOperationalApprovalInput, context?: ApprovalAuditContext): Promise<OperationalApproval | null> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaApprovalRepository(tx).decide(input, context));
+  // Decisão, trilha e aviso numa transação só: a falha do aviso desfaz as três.
+  decide(
+    input: DecideOperationalApprovalInput,
+    context?: ApprovalAuditContext,
+    notify?: ApprovalDecisionNotice,
+  ): Promise<OperationalApproval | null> {
+    return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      const approval = await new PrismaApprovalRepository(tx).decide(input, context);
+      const notices = new PrismaNotificationRepository(tx);
+      if (approval) await notify?.(approval, (notice) => notices.create(notice)); // APROV-AVISO:mesma-transacao
+      return approval;
+    });
   }
 
   // A recusa numa transação curta própria, sob o contexto da organização da aprovação.

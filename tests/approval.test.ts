@@ -151,3 +151,38 @@ function isApprovalError(error: unknown, statusCode: number, reason: string): bo
     error.reason === reason
   );
 }
+
+test("T-CENTRAL-ATOMICIDADE: falha do aviso deixa aprovação pendente e sem trilha de decisão", async () => {
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  const { ApprovalService, getApprovalAuditEventsForTests } = await import("../src/modules/work-orders/approval.service.js");
+  const { InMemoryApprovalRepository } = await import("../src/modules/work-orders/approval.repository.js");
+  const { InMemoryNotificationRepository } = await import("../src/modules/notifications/notification.repository.js");
+  const { NotificationService } = await import("../src/modules/notifications/notification.service.js");
+  const repository = new InMemoryApprovalRepository();
+  const inbox = new InMemoryNotificationRepository();
+  const unavailable = new Error("inbox unavailable");
+  let fail = true;
+  const notificationService = new NotificationService(inbox);
+  const create = notificationService.createNotification.bind(notificationService);
+  notificationService.createNotification = async (input) => {
+    if (fail) throw unavailable;
+    return create(input);
+  };
+  const service = new ApprovalService(repository, notificationService);
+  const tenantId = randomUUID();
+  const requestedByUserId = randomUUID();
+  const actor = approvalActor(tenantId, randomUUID());
+  const approval = await service.request({
+    tenantId, requestedByUserId, entityType: "evidence", entityId: randomUUID(), pendingReason: "Conferir fotos.",
+  });
+
+  await assert.rejects(service.approve(actor, approval.id, {}), (error) => error === unavailable);
+  assert.equal((await repository.findById(tenantId, approval.id))?.status, "pending_approval");
+  assert.equal(getApprovalAuditEventsForTests().filter(({ approvalId, action }) => approvalId === approval.id && action === "approval.approved").length, 0);
+  assert.equal((await inbox.listByRecipient({ tenantId, recipientUserId: requestedByUserId })).length, 0);
+
+  fail = false;
+  assert.equal((await service.approve(actor, approval.id, {})).status, "approved");
+  assert.equal(getApprovalAuditEventsForTests().filter(({ approvalId, action }) => approvalId === approval.id && action === "approval.approved").length, 1);
+  assert.equal((await inbox.listByRecipient({ tenantId, recipientUserId: requestedByUserId })).length, 1);
+});
