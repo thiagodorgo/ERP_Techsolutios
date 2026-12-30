@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "portal-leiloeiro",
+  "reason": "Registra as chaves do portal do leiloeiro e a trilha de acessos, com tenant_id obrigatório e RLS forçado, no censo de medição.",
+  "decisionRef": "R-MED-9",
+  "operations": [
+    { "kind": "include", "table": "auctioneer_portal_accesses" },
+    { "kind": "include", "table": "auctioneer_portal_keys" }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/auctioneer-portal-db.test.ts",
+  "destination": "postgres",
+  "reason": "Isolamento por organização e por leiloeiro, corrida de emissão e confirmação e trilha são conferidos no PostgreSQL."
+}

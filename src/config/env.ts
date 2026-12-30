@@ -442,6 +442,8 @@ export const envSchema = z.object({
   // B-RECICLAGEM-DIRETA-DESLIGA — condução interna do leilão. Nasce desligada e só liga com ordem do dono; hoje guarda as
   // duas reciclagens diretas. Ausente, vazia ou escrita errada = desligada.
   AUCTION_INTERNAL_CONDUCT_ENABLED: booleanFlag(false),
+  // Portal do leiloeiro com chave própria. Nasce desligado: a porta pública responde 404 e nenhuma chave é emitida.
+  AUCTIONEER_PORTAL_ENABLED: booleanFlag(false),
   AUCTION_TERM_FROM_ENTRY_ENABLED: z.union([z.boolean(), z.enum(["true", "false"])]).default(false)
     .transform((value) => value === true || value === "true"),
   // Chave do cofre: base64 de 32 bytes, NUNCA no banco nem no código. Vazia → cofre `unavailable` (gravar
@@ -652,6 +654,13 @@ export const envSchema = z.object({
     });
   }
   // O binding de tenant do portal é obrigatório em produção (sem ele o portal não resolve qual operador serve).
+  if (value.NODE_ENV === "production" && value.AUCTIONEER_PORTAL_ENABLED && !value.PORTAL_AUCTIONEER_LINK_SECRET) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["PORTAL_AUCTIONEER_LINK_SECRET"],
+      message: "PORTAL_AUCTIONEER_LINK_SECRET é obrigatório em produção para ligar o portal do leiloeiro.",
+    });
+  }
   if (value.NODE_ENV === "production" && !value.PORTAL_TENANT_ID) {
     context.addIssue({
       code: z.ZodIssueCode.custom,

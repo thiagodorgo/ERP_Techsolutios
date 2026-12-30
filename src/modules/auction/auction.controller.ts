@@ -167,6 +167,42 @@ export class AuctionEventController {
     return { status, body: toImportResultsDto(result) };
   }
 
+  // B-LEILAO-ENVIO-E-RETORNO (V2) — lista as diferenças pendentes do evento (só as dos pátios da pessoa).
+  async listResultDifferences(request: Request) {
+    const actor = requireTenantContext(request);
+    if (!this.resolveAuctionService) throw new Error("AuctionService resolver not configured");
+    const result = await (await this.resolveAuctionService()).listResultDifferences(actor, readRouteParam(request.params.eventId));
+    return { body: result };
+  }
+
+  // B-LEILAO-ENVIO-E-RETORNO (V2) — pede a correção pela tela. §2.8: só identificadores no audit, sem valor.
+  async proposeResultDifference(request: Request) {
+    const actor = requireTenantContext(request);
+    if (!this.resolveAuctionService) throw new Error("AuctionService resolver not configured");
+    const result = await (await this.resolveAuctionService()).proposeResultDifference(actor, readRouteParam(request.params.eventId), request.body ?? {});
+    if (result.created) await recordRequestAuditBestEffort(request, {
+      action: "auction.result_difference.proposed", resourceType: "auction_result_difference", resourceId: result.id,
+      outcome: "success", severity: "warning", metadata: { eventId: result.eventId, processId: result.processId },
+    });
+    return { status: result.created ? 201 : 200, body: { id: result.id, repeated: !result.created } };
+  }
+
+  // B-LEILAO-ENVIO-E-RETORNO (V2) — confirma ou recusa o conjunto, com motivo. §2.8: só contagens e motivo no audit.
+  async decideResultDifferences(request: Request) {
+    const actor = requireTenantContext(request);
+    if (!this.resolveAuctionService) throw new Error("AuctionService resolver not configured");
+    const result = await (await this.resolveAuctionService()).decideResultDifferences(actor, readRouteParam(request.params.eventId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "auction.result_difference.decided",
+      resourceType: "auction_event",
+      resourceId: readRouteParam(request.params.eventId),
+      outcome: "success",
+      severity: "warning",
+      metadata: { eventId: readRouteParam(request.params.eventId), decided: result.decided, decision: result.status, reason: readAuditReason(request.body) },
+    });
+    return { body: result };
+  }
+
   // B-LEG-M06-04 — retirada de lote (tela + manage + transition). §2.8: só lotId no audit.
   async withdrawLot(request: Request) {
     const actor = requireTenantContext(request);

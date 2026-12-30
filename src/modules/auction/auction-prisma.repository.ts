@@ -864,6 +864,16 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     };
   }
 
+  // B-LEILAO V2 (M-E09) — pagamento não passa com diferença pendente (409 result_difference_pending).
+  private async assertNoPendingDifferenceTx(tenantId: string, processId: string): Promise<void> {
+    const [row] = await this.client.$queryRaw<Array<{ n: bigint }>>`
+      SELECT count(*)::bigint AS n FROM auction_result_differences
+      WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid AND status = 'PENDING'`;
+    if (Number(row?.n ?? 0) > 0) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "result_difference_pending", "Payment cannot be confirmed while a result difference is pending.");
+    }
+  }
+
   private async reverseDailiesAfterStopTx(input: RecordSaleInput, saleStopAt: Date): Promise<void> {
     const charges = new PrismaChargeRepository(this.client);
     const context = await charges.loadAccrualContext(input.tenantId, input.processId);
@@ -995,6 +1005,8 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     const attempts = await this.listAttempts(input.tenantId, input.processId);
     const manager = () => this.isActiveGroupManager(input.tenantId, input.actorId ?? "", input.occurredAt);
     const exceptionReason = await resolveSecondPerson(attempts, input.actorId, "self_confirmation_forbidden", input.samePerson, manager);
+    // B-LEILAO V2 (CA-E07): com diferença pendente, o pagamento NÃO se confirma — a segunda pessoa decide antes.
+    await this.assertNoPendingDifferenceTx(input.tenantId, input.processId);
     // B-LEG-M06-04 §2.2: frozen_at já foi setado no arremate; o close NÃO recomputa — usa o do arremate.
     if (locked.frozen_at === null) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_not_frozen_at_sale", "Process was not frozen at sale time; ensure recordSale was called first.");

@@ -10,6 +10,7 @@ import { elements, installMiniDom, MiniDomElement, propsOf, text, type MiniDomNo
 //   RL-04 conferir e devolver chamam a rota do lançamento, e a lista é relida;
 //   RL-05 indicador filtra no servidor, um detalhe por vez, linha sem botão;
 //   RL-06 carregando, vazio, erro, sem acesso, desatualizado; resposta fora do formato é erro;
+//   RL-09 a RL-11 a correção de uma venda gravada: uma pessoa pede, outra decide;
 //   RL-07 o valor digitado: ponto é milhar, nunca casa decimal.
 process.env.VITE_USE_MOCKS = "false";
 
@@ -57,6 +58,8 @@ type Call = { readonly method: string; readonly url: string; readonly body: any 
 let calls: Call[] = [];
 let read: () => Response | Promise<Response>;
 let action: () => Response | Promise<Response>;
+const noCorrections = () => json(200, { differences: [], can_correct: true });
+let corrections: () => Response | Promise<Response> = noCorrections;
 
 async function withPage(run: (container: MiniDomNode) => Promise<void>, answer: () => Response | Promise<Response>, act_: () => Response | Promise<Response> = () => json(201, { id: "lanc-1", repeated: false })) {
   calls = [];
@@ -64,6 +67,8 @@ async function withPage(run: (container: MiniDomNode) => Promise<void>, answer: 
   action = act_;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const call = { method: init?.method ?? "GET", url: String(input).replace(/^.*\/api\/v1/, ""), body: init?.body ? JSON.parse(String(init.body)) : undefined };
+    // As correções pendentes têm leitura própria: não entram na conta de releituras da lista.
+    if (call.method === "GET" && call.url.endsWith("/result-differences")) return corrections();
     calls.push(call);
     return call.method === "GET" ? read() : action();
   }) as typeof fetch;
@@ -260,4 +265,91 @@ test("RL-08 · resposta fora do formato é falha de leitura, nunca lista vazia n
   const page = { event, items: [], total: 0, page: 1, limit: 25, counts };
   assert.equal(adaptReturnPage(page).items.length, 0);
   for (const broken of [{ ...page, items: null }, { ...page, counts: { ...counts, sold: "2" } }, { ...page, event: null }]) assert.throws(() => adaptReturnPage(broken));
+});
+
+const correction = (extra: object = {}) => ({
+  id: "corr-1", process_id: "proc-9", round_number: 1, plate: "ABC9D23", vehicle: "Fiat Uno", saved: { outcome: "SOLD", sold_amount: "1500.00" },
+  proposed: { outcome: "SOLD", sold_amount: "1800.00" }, changed: ["sold_amount"], status: "PENDING", proposed_at: "2026-12-30T13:00:00.000Z", is_mine: false, ...extra,
+});
+const withCorrections = (rows: unknown[], can_correct = true) => () => json(200, { differences: rows, can_correct });
+const sold = () => json(200, page([item("9", "sold", { sale_amount: "1500.00" })]));
+const pendingRow = (container: MiniDomNode) => row(container, "corr-1");
+
+test("RL-09 · pedir a correção: valor conferido na janela, nada prometido, e sem lance vai sem valor", async () => {
+  corrections = withCorrections([]);
+  await withPage(async (container) => {
+    await press(row(container, "9"));
+    await press(button(container, "Corrigir resultado"));
+    await type(container, "correcao-valor", "99,99");
+    await submit(container);
+    assert.match(text(dialog(container)!), /R\$ 100,00 ou mais/);
+    await type(container, "correcao-valor", "1.500,00");
+    await submit(container);
+    assert.match(text(dialog(container)!), /já é o valor gravado/);
+    assert.equal(posts().length, 0);
+    await type(container, "correcao-valor", "1.800");
+    await submit(container);
+    assert.deepEqual(posts().map((call) => [call.url, call.body]), [["/auction-events/leilao-1/result-differences", { process_id: "proc-9", outcome: "SOLD", sold_amount: "1800.00" }]]);
+    assert.match(text(container), /Falta outra pessoa decidir\. A venda continua como estava/);
+    await press(button(container, "Corrigir resultado"));
+    await type(container, "correcao-resultado", "DESERTED");
+    assert.match(text(dialog(container)!), /a venda é desfeita/);
+    await submit(container);
+    assert.deepEqual(posts()[1]!.body, { process_id: "proc-9", outcome: "DESERTED" });
+  }, sold);
+});
+
+test("RL-10 · a decisão é de outra pessoa, com motivo; com correção em aberto não se pede outra", async () => {
+  corrections = withCorrections([correction()]);
+  await withPage(async (container) => {
+    assert.match(text(container), /Correções para conferir \(1\)/);
+    assert.equal(elements(pendingRow(container)!, (el) => el.localName === "button").length, 0);
+    await press(row(container, "9"));
+    assert.equal(button(container, "Corrigir resultado"), undefined);
+    assert.match(text(container), /correção deste resultado à espera de decisão/);
+    await press(pendingRow(container));
+    await press(button(container, "Confirmar correção"));
+    assert.match(text(dialog(container)!), /Vendido por R\$\s1\.500,00[\s\S]*Vendido por R\$\s1\.800,00/);
+    await submit(container);
+    assert.equal(posts().length, 0, "sem motivo não vai");
+    await type(container, "correcao-motivo", " Valor trocado ");
+    corrections = withCorrections([]);
+    await submit(container);
+    assert.deepEqual(posts().map((call) => [call.url, call.body]), [["/auction-events/leilao-1/result-differences/decide", { difference_ids: ["corr-1"], decision: "confirm", reason: "Valor trocado" }]]);
+    assert.equal(dialog(container), undefined);
+    assert.equal(pendingRow(container), undefined, "a lista de correções é relida depois da decisão");
+  }, sold);
+  corrections = withCorrections([correction()]);
+  await withPage(async (container) => {
+    await press(pendingRow(container));
+    await press(button(container, "Recusar correção"));
+    await type(container, "correcao-motivo", "Documento confere");
+    await submit(container);
+    assert.equal(posts()[0]!.body.decision, "reject");
+    assert.match(text(container), /Nada foi gravado[\s\S]*seguiu adiante/);
+    assert.doesNotMatch(text(container), /texto interno/);
+  }, sold, () => refusal(409, "vehicle_moved_on"));
+});
+
+test("RL-11 · quem pediu ou não pode decidir não vê a decisão; leitura que falha vira aviso", async () => {
+  for (const [answer, hint] of [
+    [withCorrections([correction({ is_mine: true })]), /Você pediu esta correção/],
+    [withCorrections([correction({ saved: { outcome: "SOLD", sold_amount: null }, proposed: { outcome: "DESERTED", sold_amount: null } })], false), /A decisão fica com quem registra resultados/],
+  ] as const) {
+    corrections = answer;
+    await withPage(async (container) => {
+      await press(pendingRow(container));
+      assert.equal(button(container, "Confirmar correção") ?? button(container, "Recusar correção"), undefined);
+      assert.match(text(container), hint);
+    }, sold);
+  }
+  for (const failure of [() => refusal(500, "interno"), () => json(200, { differences: null })]) {
+    corrections = failure;
+    await withPage(async (container) => {
+      assert.match(text(container), /Não foi possível ler as correções pendentes/);
+      await press(row(container, "9"));
+      assert.equal(button(container, "Corrigir resultado"), undefined);
+    }, sold);
+  }
+  corrections = noCorrections;
 });

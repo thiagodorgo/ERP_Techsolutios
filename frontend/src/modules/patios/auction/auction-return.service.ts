@@ -1,7 +1,7 @@
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
 import type { AuctionApiContext } from "./auction.types";
-import { adaptReturnPage, type LaunchReturnInput, type ReturnPage, type ReturnSituation } from "./auction-return.adapter";
+import { adaptResultCorrections, adaptReturnPage, type LaunchReturnInput, type ResultCorrections, type ReturnPage, type ReturnSituation } from "./auction-return.adapter";
 
 // B-LEG-M06-07 — cliente do retorno do leilão. A leitura deixa o erro subir (o hook classifica); as ações carregam o
 // motivo do servidor, e a situação nova vem sempre da releitura da lista.
@@ -47,6 +47,23 @@ export function confirmReturn(context: AuctionApiContext, eventId: string, entry
 
 export function sendBackReturn(context: AuctionApiContext, eventId: string, entryId: string, reason: string): Promise<void> {
   return post(context, returnPath(eventId, `/entries/${encodeURIComponent(entryId)}/send-back`), { reason });
+}
+
+// Correção de um resultado já gravado: uma pessoa pede, outra decide.
+export type ResultCorrectionInput = { readonly process_id: string; readonly outcome: "SOLD" | "DESERTED"; readonly sold_amount?: string };
+const correctionsPath = (eventId: string, suffix = ""): string => `/auction-events/${encodeURIComponent(eventId)}/result-differences${suffix}`;
+
+export async function getResultCorrections(context: AuctionApiContext, eventId: string): Promise<ResultCorrections> {
+  if (isMockMode()) return { items: [], canCorrect: false };
+  return adaptResultCorrections(await apiRequest<unknown>(correctionsPath(eventId), context));
+}
+
+export function requestResultCorrection(context: AuctionApiContext, eventId: string, input: ResultCorrectionInput): Promise<void> {
+  return post(context, correctionsPath(eventId), { ...input });
+}
+
+export function decideResultCorrection(context: AuctionApiContext, eventId: string, id: string, decision: "confirm" | "reject", reason: string): Promise<void> {
+  return post(context, correctionsPath(eventId, "/decide"), { difference_ids: [id], decision, reason });
 }
 
 // Envio por fora do sistema: a marca do lote. Nada é enviado ao leiloeiro.

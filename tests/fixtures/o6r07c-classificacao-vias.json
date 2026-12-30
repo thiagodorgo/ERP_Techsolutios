@@ -1335,6 +1335,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/letter-cadastros/auctioneers/:id/portal-access": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/letter-cadastros/authority-seals": {
   "classe": "LEITURA",
   "n": 1
@@ -2719,6 +2723,18 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA GET /api/v1/auction-events/:eventId/result-differences": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-events/:eventId/result-differences": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-events/:eventId/result-differences/decide": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/auction-events/:eventId/result-import": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3620,6 +3636,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/letter-cadastros/auctioneers": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/letter-cadastros/auctioneers/:id/portal-access": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/letter-cadastros/auctioneers/:id/portal-access/revoke": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
