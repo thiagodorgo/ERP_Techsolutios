@@ -2,6 +2,7 @@ import type { LegacyCutoverEvent, Prisma, PrismaClient } from "@prisma/client";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { withTenantRls } from "../../database/rls.js";
+import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 import { readPrismaCutoverDrain } from "./cutover-admission-prisma.js";
 import { validateCutoverEventMetadata, type CutoverEventType, type CutoverPhase } from "./cutover-events.js";
 import {
@@ -138,8 +139,13 @@ const priorIntakeStatus = {
   FINANCE_APPROVED: "GROUP_APPROVED",
 } as const;
 
+function rollbackUnavailable(): CoreSaasError {
+  const reason = "legacy_rollback_unavailable";
+  return new CoreSaasError(503, reason, reason, reason);
+}
+
 function runPrismaRollbackIntake(
-  client: PrismaClient, scope: Scope, context: RollbackExecuteContext, action: IntakeAction, authority: RollbackIntakeAuthority,
+  client: PrismaClient, scope: Scope, context: RollbackExecuteContext, action: IntakeAction, authority?: RollbackIntakeAuthority,
 ): Promise<IntakeResult> {
   return withTenantRls(client, scope.tenantId, async (tx) => {
     const policy = await readCutoverPolicy(tx, scope.tenantId, "exclusive");
@@ -155,6 +161,7 @@ function runPrismaRollbackIntake(
       if (phase !== observedPhase) throw new LegacyRollbackConflict("idempotency_conflict");
       return result;
     }
+    if (!authority) throw rollbackUnavailable();
     if (!policy || policy.import_batch_id !== scope.importBatchId) {
       throw new LegacyRollbackConflict("legacy_rollback_batch_conflict");
     }
@@ -249,7 +256,7 @@ async function appendAfterOpenEvents(
 }
 
 function runPrismaRollbackAfterOpen(
-  client: PrismaClient, scope: Scope, context: RollbackExecuteContext, action: AfterOpenAction, resolve: ResolveAfterOpenRollbackSources,
+  client: PrismaClient, scope: Scope, context: RollbackExecuteContext, action: AfterOpenAction, resolve?: ResolveAfterOpenRollbackSources,
 ): Promise<AfterOpenResult> {
   return withTenantRls(client, scope.tenantId, async (tx) => {
     const policy = await readCutoverPolicy(tx, scope.tenantId, "exclusive");
@@ -257,6 +264,7 @@ function runPrismaRollbackAfterOpen(
     const events = ledgerEvents(rows);
     if (replayAfterOpen(rows, scope, action, context)) return { phase: "AFTER_OPEN", status: action.eventType };
     if (rows.length && rows[0]?.phase !== "AFTER_OPEN") throw new LegacyRollbackConflict("legacy_rollback_invalid_transition");
+    if (!resolve) throw rollbackUnavailable();
     const sources = resolve(tx, scope, context.actorUserId);
     return executeAfterOpenRollback({
       ...sources,
@@ -362,16 +370,16 @@ export function createPrismaLegacyRollbackService(
   intake?: RollbackIntakeAuthority,
 ) {
   return {
-    requestRollback: intake ? (
+    requestRollback: (
       tenantId: string, batchId: string, phase: CutoverPhase, context: RollbackExecuteContext,
     ) => {
       const rollbackId = requestRollbackId(tenantId, batchId, validateRollbackClientActionId(context.clientActionId));
       const scope = { tenantId, importBatchId: batchId, rollbackId };
       return runPrismaRollbackIntake(client, scope, context, { eventType: "REQUESTED", phase }, intake);
-    } : undefined,
-    approveRollback: intake ? (
+    },
+    approveRollback: (
       tenantId: string, batchId: string, rollbackId: string, eventType: RollbackStamp, context: RollbackExecuteContext,
-    ) => runPrismaRollbackIntake(client, { tenantId, importBatchId: batchId, rollbackId }, context, { eventType }, intake) : undefined,
+    ) => runPrismaRollbackIntake(client, { tenantId, importBatchId: batchId, rollbackId }, context, { eventType }, intake),
     async readState(tenantId: string, batchId: string, rollbackId: string) {
       const scope = { tenantId, importBatchId: batchId, rollbackId };
       const rows = await withTenantRls(client, tenantId, (tx) => readRollbackEvents(tx, scope));
@@ -406,8 +414,8 @@ export function createPrismaLegacyRollbackService(
         }, scope, action);
       }, { isolationLevel: "ReadCommitted" });
     },
-    executeAfterOpen: afterOpen ? (
+    executeAfterOpen: (
       tenantId: string, batchId: string, rollbackId: string, action: AfterOpenAction, context: RollbackExecuteContext,
-    ) => runPrismaRollbackAfterOpen(client, { tenantId, importBatchId: batchId, rollbackId }, context, action, afterOpen) : undefined,
+    ) => runPrismaRollbackAfterOpen(client, { tenantId, importBatchId: batchId, rollbackId }, context, action, afterOpen),
   };
 }

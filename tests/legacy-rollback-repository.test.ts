@@ -118,5 +118,64 @@ test("T-07 · solicitação e carimbos mantêm a chave e recusam atos fora de or
   }), { reason: "legacy_rollback_not_approved", statusCode: 409 });
   const approved = await service.approveRollback!(scope.tenantId, scope.importBatchId, first.rollbackId, "GROUP_APPROVED", group);
   assert.deepEqual(await service.approveRollback!(scope.tenantId, scope.importBatchId, first.rollbackId, "GROUP_APPROVED", group), approved);
+  const offline = createPrismaLegacyRollbackService(client);
+  assert.deepEqual(await offline.requestRollback(scope.tenantId, scope.importBatchId, "BEFORE_OPEN", context), first);
+  assert.deepEqual(await offline.approveRollback(scope.tenantId, scope.importBatchId, first.rollbackId, "GROUP_APPROVED", group), approved);
+  await assert.rejects(offline.requestRollback(scope.tenantId, scope.importBatchId, "BEFORE_OPEN", {
+    ...context, clientActionId: "request-new",
+  }), { reason: "legacy_rollback_unavailable", statusCode: 503 });
   assert.equal(events.length, 3);
+});
+
+test("A-07 · replay persistido continua disponível quando a fonte operacional sai do ar", async () => {
+  const { createPrismaLegacyRollbackService } = await import("../src/modules/legacy-import/rollback-prisma.repository.js");
+  const context = { actorUserId: "platform", reasonCode: "drill", reasonNote: "", clientActionId: "recorded_action" };
+  let mode = "OPEN";
+  let previousHash: string | null = null;
+  const events: unknown[] = ["REQUESTED", "PLATFORM_APPROVED", "GROUP_APPROVED"].map((eventType, index) => {
+    const integrity = String(index + 1).repeat(64);
+    const event = {
+      ...expected, ...request, phase: "AFTER_OPEN", event_type: eventType, client_action_id: eventType,
+      sequence_no: index + 1, previous_hash: previousHash, integrity_sha256: integrity,
+    };
+    previousHash = integrity;
+    return event;
+  });
+  const tx = {
+    async $executeRaw() {},
+    async $queryRaw() {
+      return [{
+        phase: "AFTER_OPEN", operational_mode: mode, import_batch_id: scope.importBatchId,
+        t0: "2027-01-01T00:00:00Z",
+      }];
+    },
+    legacyCutoverState: {
+      async updateMany() { mode = "FROZEN_FOR_ROLLBACK"; return { count: 1 }; },
+    },
+    legacyCutoverEvent: {
+      async findMany() { return events; },
+      async createMany({ data }: { data: unknown[] }) { events.push(...data); return { count: data.length }; },
+    },
+  };
+  const client = {
+    async $transaction(run: (executor: typeof tx) => unknown) { return run(tx); },
+  } as never;
+  const online = createPrismaLegacyRollbackService(client, undefined, undefined, () => ({
+    async revalidateApprovals() { return true; },
+    async verifyDrain() { return false; },
+    async readFacts() { return []; },
+    async verifyReentry() { return false; },
+    async readReconciliation() { return undefined; },
+  }));
+  const freeze = { eventType: "WRITES_FROZEN" } as const;
+  const args = [scope.tenantId, scope.importBatchId, scope.rollbackId] as const;
+  const recorded = await online.executeAfterOpen(...args, freeze, context);
+  assert.deepEqual(recorded, { phase: "AFTER_OPEN", status: "WRITES_FROZEN" });
+  const service = createPrismaLegacyRollbackService(client);
+  assert.deepEqual(await service.executeAfterOpen(...args, freeze, context), recorded);
+  await assert.rejects(service.executeAfterOpen(...args, freeze, { ...context, reasonNote: "divergente" }),
+    { statusCode: 409, reason: "idempotency_conflict" });
+  await assert.rejects(service.executeAfterOpen(...args, { eventType: "EVENTS_CAPTURED" },
+    { ...context, clientActionId: "new_action" }), { statusCode: 503, reason: "legacy_rollback_unavailable" });
+  assert.equal(events.length, 4);
 });
