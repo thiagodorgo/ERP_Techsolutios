@@ -79,6 +79,12 @@ test("T-01 consulta CT-e do processo oferece cancelamento só a quem tem a açã
     tenantContext: { ...scoped.actor, permissions: ["fiscal_documents:read", "fiscal_documents:cancel"] },
   } as Request);
   assert.equal(scopedRead.data[0]?.canCancel, false);
+
+  const originalList = f.repo.listForProcess.bind(f.repo);
+  const originalYard = randomUUID();
+  f.repo.listForProcess = async (...args) => (await originalList(...args)).map((row) => ({ ...row, yardId: originalYard }));
+  const transferred = await read(["fiscal_documents:read", "fiscal_documents:cancel"]);
+  assert.equal(transferred.data[0]?.canCancel, false);
 });
 
 test("T04B-01 cancela o CT-e confirmado direto para CANCELLED", async () => {

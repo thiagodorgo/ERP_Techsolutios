@@ -617,13 +617,12 @@ export class FiscalDocumentService {
     if (!this.cteCancellation) return [];
 
     const rows = await this.cteCancellation.repository.listForProcess(actor.tenantId, processId, yardId);
-    const canCancelInYard = actor.permissions.includes("fiscal_documents:cancel")
-      && rows.some((row) => row.status === "CONFIRMED")
-      && await this.personalYardScope.canActInYard(actor, yardId);
-    return rows.map(({ id, documentType, number, status, issuedAt }) => ({
+    const canCancel = actor.permissions.includes("fiscal_documents:cancel");
+    return Promise.all(rows.map(async ({ id, documentType, number, status, issuedAt, yardId: documentYardId }) => ({
       id, documentType, number, status, issuedAt,
-      canCancel: canCancelInYard && status === "CONFIRMED",
-    }));
+      canCancel: canCancel && status === "CONFIRMED"
+        && await this.personalYardScope.canActInYard(actor, documentYardId),
+    })));
   }
 
   async listForProcess(actor: FiscalActor, processId: string): Promise<readonly (FiscalDocumentListItem | CteProcessDocument)[]> {
@@ -640,7 +639,9 @@ export class FiscalDocumentService {
     const yardId = rows.length > 0 ? currentYardId : listContext.yardId;
     if (!this.cteCancellation || !yardId) return nfse;
     const ctes = await this.cteCancellation.repository.listForProcess(actor.tenantId, processId, yardId);
-    return [...nfse, ...ctes];
+    return [...nfse, ...ctes.map(({ id, documentType, number, status, issuedAt, chargeId, canOpen }) => ({
+      id, documentType, number, status, issuedAt, chargeId, canOpen,
+    }))];
   }
 
   async summarizeForProcesses(actor: FiscalActor, rawProcessIds: readonly string[]) {

@@ -12,7 +12,7 @@ import {
   type CteCancelReservation,
   type CteCancelTransaction,
   type CteDocument,
-  type CteProcessDocument,
+  type CteProcessReadRow,
 } from "./cte-cancel.repository.js";
 
 const documentFields = {
@@ -30,15 +30,15 @@ export class PrismaCteCancelRepository extends CteCancelRepository {
     }));
   }
 
-  async listForProcess(tenantId: string, processId: string, yardId: string): Promise<CteProcessDocument[]> {
+  async listForProcess(tenantId: string, processId: string, yardId: string): Promise<CteProcessReadRow[]> {
     const rows = await withTenantRls(this.client, tenantId, (tx) => tx.fiscalCteDocument.findMany({
       where: { tenant_id: tenantId, process_id: processId, process: { tenant_id: tenantId, yard_id: yardId } },
       orderBy: [{ created_at: "desc" }, { id: "asc" }],
-      select: { id: true, status: true, number: true, confirmed_at: true },
+      select: { id: true, status: true, number: true, confirmed_at: true, yard_id: true },
     }));
-    return rows.map(({ id, status, number, confirmed_at }) => ({
+    return rows.map(({ id, status, number, confirmed_at, yard_id }) => ({
       id, documentType: "CTE", status, number, canOpen: false, chargeId: null,
-      issuedAt: confirmed_at?.toISOString() ?? null,
+      issuedAt: confirmed_at?.toISOString() ?? null, yardId: yard_id,
     }));
   }
 
