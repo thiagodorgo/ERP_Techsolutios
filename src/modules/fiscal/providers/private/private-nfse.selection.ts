@@ -23,10 +23,11 @@ export function privateNfseBinding(setting: TenantFiscalSetting, tenantId: strin
 }
 
 /** Roda com a seleção lida na transação, antes de alocar qualquer número. Não lê o cofre. */
-export function assertPrivateNfseReservation(setting: TenantFiscalSetting, tenantId: string, enabled: boolean, credentialAvailable = false): void {
+export function assertPrivateNfseReservation(setting: TenantFiscalSetting, tenantId: string, enabled: boolean, credentialAvailable = false, nationalServiceCode?: string): void {
   if (setting.providerCode === undefined || setting.providerCode === "NATIONAL") return;
   if (!enabled) throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "private_channel_disabled", "O canal privado de emissão de nota está desligado.");
   const binding = privateNfseBinding(setting, tenantId);
+  if (binding?.providerCode === "FOCUSNFE" && binding.route === "national" && (!nationalServiceCode || !/^\d{6}$/.test(nationalServiceCode))) throw closedSelection();
   if (!binding?.active || !credentialAvailable || !privateNfseProfileReady(binding) || !binding.credentialSecretRef || PRIVATE_NFSE_CONTRACTS[binding.providerCode] !== binding.contractVersion
     || (binding.providerCode === "NFEIO" && !binding.emitterId)) throw closedSelection();
 }

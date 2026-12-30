@@ -170,9 +170,12 @@ export async function resolveNewIssue(
   const recipient = buildRecipientFromRole(role);
   const now = new Date();
   const settings = await input.resolveSettings(yard.id, now);
+  if (isPrivateNfseProvider(settings.issuerSetting.providerCode)) {
+    assertPrivateNfseReservation(settings.issuerSetting, input.actor.tenantId, env.NFSE_PRIVATE_PROVIDERS_ENABLED, true, classification.nationalServiceCode);
+  }
   const privateCredentialVerified = isPrivateNfseProvider(settings.issuerSetting.providerCode)
     && env.NFSE_PRIVATE_PROVIDERS_ENABLED && await input.isPrivateProviderReady?.(settings.issuerSetting) === true;
-  assertPrivateNfseReservation(settings.issuerSetting, input.actor.tenantId, env.NFSE_PRIVATE_PROVIDERS_ENABLED, privateCredentialVerified);
+  assertPrivateNfseReservation(settings.issuerSetting, input.actor.tenantId, env.NFSE_PRIVATE_PROVIDERS_ENABLED, privateCredentialVerified, classification.nationalServiceCode);
   return {
     tenantId: input.actor.tenantId,
     actorId: input.actor.userId,

@@ -42,6 +42,10 @@ export function createPrivateNfseRuntime(deps: PrivateNfseRuntimeDependencies) {
   }
   const runtime = {
     cancelIdempotent: false,
+    capabilities(selection?: PrivateNfseBinding) {
+      const closed = new ClosedNfseIssuer().capabilities();
+      try { return registry.resolve(selection).capabilities?.() ?? closed; } catch { return closed; }
+    },
     async assertReady(selection?: PrivateNfseBinding) { await resolve(selection); },
     async issue(request: NfseIssueRequest, document?: FiscalDocument, gate?: AssertNfseChannelOpen) {
       if (document && document.providerCode !== "NATIONAL" && document.providerCode != null && !request.providerSelection) throw new NfseDispatchClosedError();

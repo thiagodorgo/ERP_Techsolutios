@@ -11,13 +11,13 @@ import type { PrivateNfseBinding, PrivateNfseRequest, PrivateNfseResponse } from
 const binding: PrivateNfseBinding = {
   tenantId: "org-test", issuerSettingId: "setting-v1", providerCode: "FOCUSNFE", environment: "sandbox",
   contractVersion: "focus-v2", credentialSecretRef: "vault-ref", active: true,
-  emitterId: "company-test", route: "municipal",
+  emitterId: "company-test", route: "municipal", taxProfile: { municipalRegistration: "12345" },
 };
 const request = {
   stableKey: "nfse-document-test", issuer: { document: "00000000000191", municipalityCode: "3550308", credentialSecretRef: "vault-ref" },
   recipient: { role: "OWNER" as const, partyId: "party-test", displayName: "Empresa de teste", documentType: "CNPJ" as const,
     documentKey: "00000000000191", street: "Rua de teste", number: "1", neighborhood: "Centro", city: "Cidade de teste", state: "SP", postalCode: "01000000", ibgeCode: "3550308" },
-  service: { serviceCode: "010101", municipalServiceCode: "1.01", description: "Serviço de teste", amountCents: "12345", issCents: "246", ratePercent: "2", isWithheld: false, regime: "normal", taxCode: "ISS", provisionMunicipalityCode: "3550308", issuerMunicipalityCode: "3550308", businessDate: "2026-12-30", competence: "2026-12-30" },
+  service: { serviceCode: "010101", nationalServiceCode: "010101", municipalServiceCode: "1.01", description: "Serviço de teste", amountCents: "12345", issCents: "246", ratePercent: "2", isWithheld: false, regime: "normal", taxCode: "ISS", provisionMunicipalityCode: "3550308", issuerMunicipalityCode: "3550308", businessDate: "2026-12-30", competence: "2026-12-30" },
 };
 function rig(provider: "FOCUSNFE" | "NFEIO" | "PLUGNOTAS", responses: PrivateNfseResponse[] = [], enabled = true, overrides: Partial<PrivateNfseBinding> = {}) {
   const calls: PrivateNfseRequest[] = []; let secrets = 0;
@@ -131,4 +131,12 @@ test("T-F-03 PDF Focus aceita URL do host contratado e conserva bytes", async ()
   const r = rig("FOCUSNFE", [{ status: 200, body: { status: "autorizado", numero: "42", url_danfse: "https://api.focusnfe.com.br/arquivos/fixture-test.pdf" } }, { status: 200, bytes: new TextEncoder().encode("%PDF-test"), contentType: "application/pdf" }], true, { environment: "production" });
   const result = await r.issuer.fetchPdf({ tenantId: binding.tenantId, issuerSettingId: binding.issuerSettingId, yardId: "yard-test", externalId: "invoice-test" });
   assert.equal(Buffer.from(result.bytes).toString(), "%PDF-test"); assert.equal(r.calls[1].path, "/arquivos/fixture-test.pdf");
+});
+
+test("T-F-03 código nacional vem do serviço congelado e não do padrão do emitente", async () => {
+  const r = rig("FOCUSNFE", [{ status: 202, body: { ref: request.stableKey } }], true, { route: "national", taxProfile: { regimeTributario: "simples_nacional", codigoOpcaoSimplesNacional: "3", regimeEspecialTributacao: "0", tributacaoIss: "1", cTribNac: "999999", ibsCbs: { enviar: false } } });
+  const input = { ...request, service: { ...request.service, nationalServiceCode: "010101" } };
+  const document = { dpsNumber: "17", dpsSeries: "1" } as import("../src/modules/fiscal/fiscal-document.types.js").FiscalDocument;
+  await r.issuer.issue(input, document);
+  assert.equal((r.calls[0].body as any).codigo_tributacao_nacional_iss, "010101");
 });

@@ -32,3 +32,11 @@ test("T-ORIG-07 runtime consulta a empresa congelada e não depende da seleção
   await assert.rejects(r.port.queryStatus({ ...context, tenantId: "other-org" }, { externalId: "invoice-test" }), { code: "nfse_dispatch_closed" });
   assert.equal(r.paths.length, 1);
 });
+
+test("T-PORT-01 runtime expõe capacidades sem abrir o cofre", () => {
+  const r = runtime(true);
+  assert.equal(typeof r.port.capabilities, "function");
+  assert.equal(r.port.capabilities(selection).xml, true);
+  assert.equal(runtime(true, false).port.capabilities(selection).xml, false);
+  assert.equal(r.metadata(), 0); assert.equal(r.secrets(), 0); assert.equal(r.paths.length, 0);
+});

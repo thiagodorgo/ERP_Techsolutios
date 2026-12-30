@@ -51,6 +51,7 @@ export type FiscalDocumentRecipient = {
 };
 
 export type FiscalDocumentServiceSnapshot = {
+  readonly nationalServiceCode?: string;
   readonly isWithheld?: boolean;
   readonly serviceCode: string;
   readonly chargeKind?: string;

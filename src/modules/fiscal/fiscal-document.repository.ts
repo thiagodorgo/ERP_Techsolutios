@@ -491,6 +491,7 @@ export function buildFiscalDocumentRecord(
   const amountCents = parseCanonicalAmountCents(context.charge.totalAmount);
   const issCents = calculateIssCents(amountCents, input.taxRule, businessDate);
   const serviceSnapshot: FiscalDocumentServiceSnapshot = {
+    ...(input.classification.nationalServiceCode ? { nationalServiceCode: input.classification.nationalServiceCode } : {}),
     isWithheld: input.classification.isWithheld,
     serviceCode: input.classification.serviceCode,
     ...(context.charge.fiscalOrigin ? {
@@ -858,7 +859,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
   }
 
   private persistReservation(input: ReserveFiscalDocumentInput, record: FiscalDocument): FiscalDocument {
-    assertPrivateNfseReservation(input.issuerSetting, input.tenantId, env.NFSE_PRIVATE_PROVIDERS_ENABLED, input.privateCredentialVerified === true);
+    assertPrivateNfseReservation(input.issuerSetting, input.tenantId, env.NFSE_PRIVATE_PROVIDERS_ENABLED, input.privateCredentialVerified === true, input.classification.nationalServiceCode);
     const privateProvider = isPrivateNfseProvider(input.issuerSetting.providerCode);
     if (privateProvider && input.issuerSetting.providerRoute !== "national") {
       const document = { ...record, providerCode: input.issuerSetting.providerCode, providerContractVersion: input.issuerSetting.providerContractVersion };

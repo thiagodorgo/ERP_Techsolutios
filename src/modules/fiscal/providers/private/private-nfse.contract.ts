@@ -82,6 +82,6 @@ export function privateNfseProfileReady(binding: PrivateNfseBinding): boolean {
   const p = binding.taxProfile;
   if (binding.providerCode === "PLUGNOTAS") return Boolean(p?.issTipoTributacao && p.issExigibilidade);
   if (binding.providerCode === "FOCUSNFE") return binding.route === "municipal" ? Boolean(p?.municipalRegistration)
-    : Boolean(p?.regimeTributario && p.codigoOpcaoSimplesNacional && p.regimeEspecialTributacao && p.tributacaoIss && p.cTribNac);
+    : Boolean(p?.regimeTributario && p.codigoOpcaoSimplesNacional && p.regimeEspecialTributacao && p.tributacaoIss);
   return true;
 }

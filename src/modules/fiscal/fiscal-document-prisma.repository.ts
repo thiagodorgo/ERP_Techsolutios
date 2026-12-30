@@ -715,7 +715,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     record: FiscalDocument,
     initialProvider: InvoiceProvider | null,
   ): Promise<FiscalDocument> {
-    assertPrivateNfseReservation(input.issuerSetting, input.tenantId, env.NFSE_PRIVATE_PROVIDERS_ENABLED, input.privateCredentialVerified === true);
+    assertPrivateNfseReservation(input.issuerSetting, input.tenantId, env.NFSE_PRIVATE_PROVIDERS_ENABLED, input.privateCredentialVerified === true, input.classification.nationalServiceCode);
     const changed = () => new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "provider_changed", "O provedor de nota mudou durante a reserva.");
     const provider = await (input.issuerSetting.providerCode ? Promise.resolve(null) : this.resolveReservationProvider(tx, record.tenantId, record.yardId)).catch((error: unknown) => {
       if (error instanceof FiscalDocumentError && error.code === "FISCAL_DOCUMENT_PENDING") throw changed();

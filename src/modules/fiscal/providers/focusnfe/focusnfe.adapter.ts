@@ -12,7 +12,7 @@ export class FocusNfseIssuer extends PrivateNfseAdapter {
     const { issuer, recipient: r, service: s } = input;
     if (this.deps.binding.route === "national") {
       const p = this.deps.binding.taxProfile;
-      if (!p?.regimeTributario || !p.codigoOpcaoSimplesNacional || !p.regimeEspecialTributacao || !p.tributacaoIss || !p.cTribNac
+      if (!p?.regimeTributario || !p.codigoOpcaoSimplesNacional || !p.regimeEspecialTributacao || !p.tributacaoIss || !s.nationalServiceCode || !/^\d{6}$/.test(s.nationalServiceCode)
         || !document?.dpsNumber || !document.dpsSeries || !/^\d{1,15}$/.test(document.dpsNumber) || !/^\d{1,5}$/.test(document.dpsSeries)) throw new PrivateNfseFailure("private_fiscal_data_incomplete");
       let ibsCbs: ReturnType<typeof ibsCbsPayloadFor>;
       try {
@@ -25,7 +25,7 @@ export class FocusNfseIssuer extends PrivateNfseAdapter {
       cnpj_prestador: issuer.document, [r.documentType === "CPF" ? "cpf_tomador" : "cnpj_tomador"]: r.documentKey,
       codigo_municipio_emissora: issuer.municipalityCode, codigo_municipio_prestacao: s.provisionMunicipalityCode,
       codigo_opcao_simples_nacional: p.codigoOpcaoSimplesNacional, regime_especial_tributacao: p.regimeEspecialTributacao,
-      tributacao_iss: p.tributacaoIss, codigo_tributacao_nacional_iss: p.cTribNac,
+      tributacao_iss: p.tributacaoIss, codigo_tributacao_nacional_iss: s.nationalServiceCode,
       descricao_servico: s.description, valor_servico: Number(value),
       ...(ibsCbs ? { ibs_cbs: { cst: ibsCbs.cst, c_class_trib: ibsCbs.cClassTrib, indicador_destinatario: ibsCbs.indicadorDestinatario, finalidade_emissao: ibsCbs.finalidadeEmissao } } : {}),
       };
