@@ -431,7 +431,12 @@ const eventLotColumns: readonly DenseColumn<AuctionLotRow>[] = [
     if (lot.processRestricted) return <span><Lock size={12} aria-hidden="true" /> Veículo de outro pátio</span>;
     if (lot.closeReason === "DESERTED") return <Chip tone="warning">Sem lance</Chip>;
     const withdrawal = eventLotWithdrawalLabel(lot);
-    if (withdrawal) return <span>{withdrawal}</span>;
+    if (withdrawal) return (
+      <>
+        <span className="leiloes-retirada-completa">{withdrawal}</span>
+        <span className="leiloes-retirada-curta">{lot.withdrawReason === "owner_settled_before_auction" ? "Débitos quitados" : "Retirado"}</span>
+      </>
+    );
     if (!isActiveEventLot(lot)) return <Chip tone="default">Cancelado</Chip>;
     return <Chip tone={lot.restrictionAlerts.length > 0 ? "warning" : "info"}>{lot.restrictionAlerts.length > 0 ? "Com alerta" : "No lote"}</Chip>;
   } },
