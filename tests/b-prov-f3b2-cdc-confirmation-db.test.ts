@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import express from "express";
 import { Client } from "pg";
+import type { PrismaClient } from "@prisma/client";
 import { openPrismaKit } from "./helpers/ass-08c3-prisma-kit.js";
 import { closeServer, getBaseUrl, requestJson } from "./helpers/auth-identity-fixture.js";
 import { grantStatements, provisionMigrationGrants } from "./helpers/migration-grant-statements.js";
@@ -32,7 +33,7 @@ test("T-CDC banco: rota entrega, confirma e preserva a trilha por designação",
     import("../src/modules/provider-connections/provider.routes.js"),
   ]);
   env.CORE_SAAS_PERSISTENCE = "prisma";
-  const { owner } = kit;
+  const owner: PrismaClient = kit.owner;
   // A base própria nasce do prefixo migrado. A volta abaixo ocorre vazia, antes das linhas de produto.
   const definitionsSql = `SELECT conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint
     WHERE conrelid = 'provider_change_requests'::regclass AND conname IN
