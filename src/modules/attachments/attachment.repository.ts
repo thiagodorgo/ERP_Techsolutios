@@ -345,6 +345,16 @@ export class InMemoryAttachmentRepository implements AttachmentRepository, Attac
   private async findLiveReference(attachment: Attachment, recalculate = false): Promise<string | null> {
     const { id, tenantId, entityId, entityType, metadata } = attachment;
     const retained = "attachment_retained_by_reference";
+    const isCustodyDocument = entityType === CUSTODY_DOCUMENT_ENTITY_TYPE;
+    const releases = await this.resolveReleases();
+    if (isCustodyDocument && releases.documentsInUse(tenantId).has(id)) return "attachment_supports_release";
+    const { documentType } = metadata;
+    const recalculateType =
+      isCustodyDocument && recalculate && typeof documentType === "string" && isCustodyDocumentType(documentType)
+        ? documentType
+        : undefined;
+    if (releases.hasRetainedRequirementAttachment(attachment, recalculateType)) return retained;
+
     if (entityType === "impound_presentation" || entityType === "process_notification") {
       const { getMemoryNotificationRepositoryForTests } = await import("../impound/impound.notifications.service.js");
       const notices = getMemoryNotificationRepositoryForTests();
@@ -370,14 +380,7 @@ export class InMemoryAttachmentRepository implements AttachmentRepository, Attac
         ? await records.findSignatory(tenantId, entityId) : await records.findSeal(tenantId, entityId);
       return record?.attachmentId === id ? retained : null;
     }
-    if (entityType === CUSTODY_DOCUMENT_ENTITY_TYPE) {
-      const releases = await this.resolveReleases();
-      if (releases.documentsInUse(tenantId).has(id)) return "attachment_supports_release";
-      const { documentType } = metadata;
-      const recalculateType = recalculate && typeof documentType === "string" && isCustodyDocumentType(documentType)
-        ? documentType
-        : undefined;
-      if (releases.hasRetainedRequirementAttachment(attachment, recalculateType)) return retained;
+    if (isCustodyDocument) {
       const { getMemoryImpoundRepositoryForTests } = await import("../impound/impound.service.js");
       if (getMemoryImpoundRepositoryForTests().exitDocumentsInUse(tenantId).has(id)) return "attachment_supports_release";
     }

@@ -258,6 +258,29 @@ test("T-ANX-MEM-ORIGEM a projeção não substitui um vínculo explícito do che
   assert.deepEqual(await h.attachments.findById(tenantId, file.id), file);
 });
 
+test("T-ANX-MEM-RETENCAO checklist protege anexo de outra entidade", async () => {
+  const h = harness();
+  const tenantId = randomUUID();
+  const processId = randomUUID();
+  await h.start(tenantId, processId, requirements);
+  const { release } = await h.view(tenantId, processId);
+  const file = await h.attachments.createAttachment({
+    tenantId, entityType: "maintenance_order", entityId: randomUUID(),
+    fileUrl: "internal://fixture", status: "stored",
+  });
+  assert.ok(file);
+  const linked = await h.releases.setRequirementCheck({
+    tenantId, releaseId: release.id, code: "OWNER_ID", satisfied: true,
+    attachmentId: file.id, occurredAt: new Date(),
+  });
+
+  await assert.rejects(h.attachments.requestPurge(tenantId, file.id), {
+    statusCode: 409, reason: "attachment_retained_by_reference",
+  });
+  assert.deepEqual(await h.attachments.findById(tenantId, file.id), file);
+  assert.deepEqual((await h.view(tenantId, processId)).checks.find(({ code }) => code === "OWNER_ID"), linked);
+});
+
 test("isolamento por organização: documento de outra organização nunca satisfaz o checklist", async () => {
   const h = harness();
   const tenantA = randomUUID();
