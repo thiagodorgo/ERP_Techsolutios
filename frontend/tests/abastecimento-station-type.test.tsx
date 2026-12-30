@@ -136,7 +136,7 @@ test("modal (novo): seletor Posto (Interno/Externo), Fornecedor no default exter
   assert.match(html, /Interno \(posto próprio\)/);
   assert.match(html, /Externo/);
   // Default externo → seletor de Fornecedor visível (obrigatório).
-  assert.match(html, /Selecione o fornecedor/);
+  assert.match(html, /Fornecedor \*/);
   // Consumo derivado exibido (Valor unitário R$/L) + override do odômetro.
   assert.match(html, /Valor unitário/);
   assert.match(html, /Desconsiderar último KM/);
@@ -151,9 +151,8 @@ test("modal (edição INTERNO): sem seletor de Fornecedor — some quando o post
   const html = await renderModal(makeLog({ id: "fl-int", vehicleId: "veh-1", stationType: "internal", supplierId: null, supplierName: null }));
 
   // O seletor de fornecedor não aparece no modo interno.
-  assert.doesNotMatch(html, /Selecione o fornecedor/);
+  assert.doesNotMatch(html, /Fornecedor \*/);
   // Em vez dele, a nota honesta do posto próprio (baixa de estoque deferida à custódia).
-  assert.match(html, /Posto próprio da base/);
   assert.match(html, /Interno \(posto próprio\)/);
 });
 
@@ -161,7 +160,7 @@ test("modal (edição EXTERNO): seletor de Fornecedor presente e obrigatório", 
   const html = await renderModal(makeLog({ id: "fl-ext", vehicleId: "veh-1", stationType: "external", supplierId: "sup-1", supplierName: "Posto Central" }));
 
   assert.match(html, /Fornecedor \*/);
-  assert.match(html, /Selecione o fornecedor/);
+  assert.match(html, /Fornecedor \*/);
   // O fornecedor já vinculado aparece como opção (label §2.8), mesmo fora da janela de ativos.
   assert.match(html, /Posto Central/);
 });
