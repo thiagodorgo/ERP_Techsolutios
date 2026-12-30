@@ -18,6 +18,10 @@ O fechamento é um registro `append-only` na auditoria existente (`action=legacy
 6. `activeFlowCount` igual a 89, com recibo.
 7. Incidentes: grave só atravessa como `resolved` ou `accepted_pending` com responsável e prazo.
 
+## Medida diária e conferência da semana
+
+`post-cutover-followup.ts <pedido.json>` mede as cinco áreas do dia na cópia restaurada nesta máquina e mostra cada pendência com quantidade e motivo. Com `--record`, grava o recibo diário quando toda pendência tem responsável e prazo. `--review <lista.json>` confere a lista do encerramento sem encerrar nada.
+
 ## Porta estreita
 
 `scripts/legacy-import/closeout.mjs` expõe `closeLegacyImport(service, actor, input)`. O adaptador não abre conexão, não lê segredo e não executa backup/restore/corte/rollback. Execução direta do arquivo é proibida — exige o serviço autenticado.

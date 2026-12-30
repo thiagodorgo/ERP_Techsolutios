@@ -8,6 +8,7 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Prisma } from "@prisma/client";
 import { createPrismaClient } from "../../src/database/pg-connection.js";
+import { setTenantRlsContext } from "../../src/database/rls.js";
 import {
   OperationalEvidenceError, recordMeasuredRestore, recordRehearsal,
   type DatabaseCounts, type EvidenceClock, type EvidenceCommand, type RehearsalContext,
@@ -57,16 +58,26 @@ export function readLocalDatabase(value: string | undefined, use: "source" | "re
   return url;
 }
 
-async function readOnly<T>(url: URL, work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+async function readOnly<T>(
+  url: URL, work: (tx: Prisma.TransactionClient) => Promise<T>, options?: Parameters<ReturnType<typeof createPrismaClient>["$transaction"]>[1],
+): Promise<T> {
   const client = createPrismaClient(url.href);
   try {
     return await client.$transaction(async (tx) => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
       return work(tx);
-    });
+    }, options);
   } finally {
     await client.$disconnect();
   }
+}
+
+/** Leitura de uma organização só: um retrato único do banco, sem poder gravar, com a organização fixada antes da primeira consulta. */
+export function readOnlyTenant<T>(url: URL, tenantId: string, work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  return readOnly(url, async (tx) => {
+    await setTenantRlsContext(tx, tenantId);
+    return work(tx);
+  }, { isolationLevel: "RepeatableRead", timeout: 10 * 60_000 });
 }
 
 const countTables = (url: URL) => readOnly(url, async (tx) => {
