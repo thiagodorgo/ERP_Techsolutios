@@ -32,7 +32,7 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
   const [formOpen, setFormOpen] = useState(false);
-  const registrationKey = useRef<string>();
+  const registrationKey = useRef<string | undefined>(undefined);
   const [role, setRole] = useState<ProcessPartyRole>("OWNER");
   const [name, setName] = useState("");
   const [documentType, setDocumentType] = useState<"CPF" | "CNPJ" | "FOREIGN">("CPF");
