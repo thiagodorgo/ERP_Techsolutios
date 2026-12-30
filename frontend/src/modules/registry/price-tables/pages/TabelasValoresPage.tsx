@@ -241,7 +241,9 @@ export function TabelasValoresPage() {
     },
   })), [firstSearchPage, setSearch]);
   usePaletteSource(can("price_tables:read") && !refused && source === "api" && !loading ? findInSidebar : null);
-  const visibleColumns = narrow ? columns.filter((column) => !SECONDARY_COLUMNS.has(column.key)) : columns;
+  // Na janela estreita, larguras proporcionais reservam espaço para nome, valor e situação.
+  const narrowWidths: Readonly<Record<string, string>> = {name: "36%",validity: "30%",status: "20%",isActive: "14%"};
+  const visibleColumns = narrow ? columns.filter((column) => !SECONDARY_COLUMNS.has(column.key)).map((column) => ({ ...column, width: narrowWidths[column.key] ?? column.width })) : columns;
 
   // O cartão conta o que aparece ao clicar nele: mesma busca, situação, escopo e categoria.
   const counted = useMemo(() => filterPriceTables(scoped, { search: dense.search, isActive: dense.status }), [scoped, dense.search, dense.status]);

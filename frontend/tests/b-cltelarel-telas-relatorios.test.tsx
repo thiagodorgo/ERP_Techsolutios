@@ -65,7 +65,7 @@ const queryOf = (call: string) => Object.fromEntries(new URL(call, "http://x").s
 
 const title = (id: string, extra: Record<string, unknown> = {}) => ({ id, partyName: "Cliente Fictício", document: "NF 1", installment: "1", documentType: "Nota", history: "Guarda", costCenter: null, origin: null, account: "Caixa", amount: "100.00", paidAmount: null, currency: "BRL", issueDate: "2026-12-01", dueDate: "2026-12-10", paymentDate: null, ...extra });
 // Os totais NÃO são a soma das linhas, de propósito: a tela só pode mostrar o que o servidor mandou.
-const financialBody = (query: URLSearchParams) => ({ items: [title("t-1")], total: query.get("view") === "payable_open" ? 3 : 41, totalAmount: query.get("view") === "payable_open" ? "777.77" : "98765.43", totalPaidAmount: "55.55", pendingReviewCount: 4, limit: Number(query.get("limit")), offset: Number(query.get("offset")) });
+const financialBody = (query: URLSearchParams) => ({ items: [title("t-1")], total: query.get("view") === "payable_open" ? 3 : 41, totalAmount: query.get("view") === "payable_open" ? "777.77" : "98765.43", totalPaidAmount: "55.55", currency: "USD", totalsByCurrency: [{ currency: "USD", totalAmount: query.get("view") === "payable_open" ? "777.77" : "98765.43", totalPaidAmount: "55.55" }], pendingReviewCount: 4, limit: Number(query.get("limit")), offset: Number(query.get("offset")) });
 const financial = (path: string, query: URLSearchParams) => path === "/reports/financial-titles" ? json(financialBody(query)) : path === "/reports/scopes" ? json({ branches: [], yards: [], uops: [], authorities: [] }) : json({ items: [] });
 
 test("sem a permissão de ver valores, nada é consultado nas três telas", async () => {
@@ -90,7 +90,7 @@ test("contas: os blocos mostram o total do servidor, filtram a vista e a linha a
   const view = await mount(FinancialReportPage as never, MONEY);
   assert.match(plain(view.root), /98\.765,43/);
   assert.match(plain(view.root), /777,77/);
-  assert.doesNotMatch(plain(view.root), /R\$ (98\.765,43|777,77)/, "a página não traz todos os títulos: a moeda do total não é garantida");
+  assert.doesNotMatch(plain(view.root), /R\$ (98\.765,43|777,77)/, "o total em dólares informado pelo servidor não é reescrito em reais");
   assert.match(plain(view.root), /4 títulos do acervo em revisão ficam fora/);
   assert.equal(button(view.root, "Exportar"), undefined, "sem reports:export não há arquivo");
   await press(card(view.root, "Contas a pagar"), "bloco a pagar");
@@ -103,15 +103,15 @@ test("contas: os blocos mostram o total do servidor, filtram a vista e a linha a
   await view.close();
 });
 
-test("contas: cada total usa a moeda da própria visão; sem garantia de uma moeda só, não há símbolo", async () => {
-  const one = (currency: string, amount: string) => ({ items: [title(currency, { currency, amount })], total: 1, totalAmount: amount, totalPaidAmount: amount });
+test("contas: cada total usa a moeda informada pelo servidor e mantém moedas separadas", async () => {
+  const one = (currency: string, amount: string) => ({ items: [title(currency, { currency, amount })], total: 1, totalAmount: amount, totalPaidAmount: amount, currency, totalsByCurrency: [{ currency, totalAmount: amount, totalPaidAmount: amount }] });
   handler = (path, query) => {
     if (path !== "/reports/financial-titles") return financial(path, query);
     const asked = query.get("view");
     const body = asked === "receivable_open" ? one("BRL", "200.00")
       : asked === "payable_open" ? one("USD", "100.00")
-      : asked === "payable_paid" ? { items: [title("a"), title("b", { currency: "USD" })], total: 2, totalAmount: "300.00", totalPaidAmount: "300.00" }
-      : { items: [title("c")], total: 7, totalAmount: "400.00", totalPaidAmount: "400.00" };
+      : asked === "payable_paid" ? { items: [title("a", { currency: "EUR", amount: "200.00", paidAmount: "300.00" }), title("b", { currency: "GBP", amount: "100.00", paidAmount: "50.00" })], total: 2, totalAmount: null, totalPaidAmount: null, currency: null, totalsByCurrency: [{ currency: "EUR", totalAmount: "200.00", totalPaidAmount: "300.00" }, { currency: "GBP", totalAmount: "100.00", totalPaidAmount: "50.00" }] }
+      : { ...one("EUR", "400.00"), total: 7 };
     return json({ ...body, pendingReviewCount: 0, limit: Number(query.get("limit")), offset: 0 });
   };
   const view = await mount(FinancialReportPage as never, MONEY);
@@ -122,6 +122,9 @@ test("contas: cada total usa a moeda da própria visão; sem garantia de uma moe
     for (const label of ["Contas recebidas", "Contas pagas"]) assert.doesNotMatch(value(label), /R\$|US\$/, label);
     assert.match(value("Contas recebidas"), /400,00/);
     assert.match(value("Contas pagas"), /300,00/);
+    assert.match(value("Contas pagas"), /€/);
+    assert.match(value("Contas pagas"), /£/);
+    assert.match(value("Contas pagas"), /50,00/);
   };
   const totals = () => plain(elements(view.root, (el) => el.getAttribute("data-totais") !== null)[0]);
   check();
@@ -181,4 +184,30 @@ test("diárias do mês: pede a competência, mostra os totais do servidor e a li
   assert.match(plain(view.root), /17/);
   assert.equal(rows(view.root).length, 1);
   await view.close();
+});
+
+test("M13 padrão: cartões usam a linha da biblioteca e não há atualizar manual", async () => {
+  handler = financial;
+  const view = await mount(FinancialReportPage as never, MONEY);
+  try {
+    assert.equal(elements(view.root, (el) => (el.getAttribute("class") ?? "").split(/\s+/).includes("pat-kpi-row--4")).length, 1);
+    assert.equal(button(view.root, "Atualizar"), undefined);
+    assert.equal(cards(view.root).length, 4);
+  } finally { await view.close(); }
+});
+
+test("M13 padrão: atualização automática conserva a lista com aviso quando a rede falha", async () => {
+  let failed = false;
+  handler = (path, query) => failed ? json(null, 500) : financial(path, query);
+  const view = await mount(FinancialReportPage as never, MONEY);
+  try {
+    assert.equal(rows(view.root).length, 1);
+    const before = calls.filter((call) => call.startsWith("/reports/financial-titles")).length;
+    failed = true;
+    await act(async () => { for (const interval of dom.intervals) interval.fn?.(); });
+    await idle();
+    assert.ok(calls.filter((call) => call.startsWith("/reports/financial-titles")).length > before, "a própria tela renova a lista");
+    assert.equal(rows(view.root).length, 1, "falha depois da leitura boa conserva a lista");
+    assert.equal(elements(view.root, (el) => el.getAttribute("data-state") === "stale").length, 1);
+  } finally { await view.close(); }
 });

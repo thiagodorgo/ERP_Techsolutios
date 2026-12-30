@@ -317,7 +317,9 @@ export function OrcamentosPage() {
   })), [firstSearchPage, setSearch, references.serviceLabelById]);
   usePaletteSource(permissions.includes("service_quotes:read") && !refused && source === "api" && !loading ? findInSidebar : null);
 
-  const visibleColumns = narrow ? columns.filter((column) => !SECONDARY_COLUMNS.has(column.key)) : columns;
+  // Na janela estreita, larguras proporcionais reservam espaço para nome, valor e situação.
+  const narrowWidths: Readonly<Record<string, string>> = {serviceCatalogId: "28%",customerId: "26%",frozenTotal: "25%",status: "21%"};
+  const visibleColumns = narrow ? columns.filter((column) => !SECONDARY_COLUMNS.has(column.key)).map((column) => ({ ...column, width: narrowWidths[column.key] ?? column.width })) : columns;
 
   // Cartões e barras contam o mesmo recorte da busca: o número é o de linhas que aparecem ao clicar.
   const counted = useMemo(() => filterWithLabels(items, { search: dense.search, isActive: "all" }), [filterWithLabels, items, dense.search]);
