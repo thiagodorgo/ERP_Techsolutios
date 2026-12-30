@@ -13347,3 +13347,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-inventory-chip-row { display: flex; align-items: center; gap: var(--space-8); flex-wrap: wrap; justify-content: space-between; margin-bottom: 14px; }
 
 .pat-inventory-clear-button { border: none; background: transparent; cursor: pointer; color: inherit; display: inline-flex; padding: 2px; }
+
+.pat-yards-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-12); }
+
+.pat-yards-section { grid-column: 1 / -1; margin-top: var(--space-8); font-size: var(--text-sm); font-weight: 700; color: var(--tela-texto); }
