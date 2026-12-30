@@ -172,6 +172,15 @@ export type PatioEventPage = Readonly<{
   nextCursor?: string;
 }>;
 
+/**
+ * O vínculo de um aviso, provado pela releitura no provedor (só o job chama; o ingresso não usa rede).
+ * `pending`: ainda sem prova, o recibo segue retomável. `foreign`: nenhuma cobrança do pátio. `mismatch`: a referência do
+ * aviso não é a que o provedor guardou.
+ */
+export type PatioNoticeBinding =
+  | { readonly kind: "bound"; readonly resourceId: string; readonly externalReference: string }
+  | { readonly kind: "pending" | "foreign" | "mismatch" };
+
 /** Observação de captura para reconsulta. A aplicação usa o evt_ original pelo recibo comum. */
 export type PatioPaymentObservation =
   | { readonly status: "pending" }
@@ -184,6 +193,7 @@ export interface PaymentProviderPort {
   listChargesByExternalReference(ref: string): Promise<readonly ExternalChargeCandidate[]>;
   listPatioEvents?(input: PatioEventSearch): Promise<PatioEventPage>;
   readPatioEvent?(target: PatioEventTarget, eventId: string): Promise<PatioProviderEvent | null>;
+  resolvePatioNotice?(eventId: string, externalReference?: string): Promise<PatioNoticeBinding>;
   observePatioPayment?(target: PatioEventTarget, eventId?: string): Promise<PatioPaymentObservation>;
   cancelCharge(chargeId: string): Promise<{ readonly chargeId: string; readonly status: ChargeStatus }>;
   /** No Stripe, um valor explícito exige a mesma chave da operação original a cada nova tentativa. */

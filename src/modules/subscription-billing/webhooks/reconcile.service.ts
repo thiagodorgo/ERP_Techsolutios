@@ -64,14 +64,22 @@ function validProviderFeeCents(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
+/** Devolução ou contestação do Stripe recebida sem referência: o vínculo ainda depende da reconsulta. */
+function awaitsPatioBinding(event: BillingWebhookEvent): boolean {
+  return event.provider === PATIO_CHARGE_PROVIDER && event.externalReference === null;
+}
+
 export function paymentPortForEvent(deps: Pick<ReconcileDeps, "ports" | "patioPorts">, event: BillingWebhookEvent) {
-  const ports = event.externalReference?.startsWith("patio:") ? deps.patioPorts ?? deps.ports : deps.ports;
+  const ports = event.externalReference?.startsWith("patio:") || awaitsPatioBinding(event) ? deps.patioPorts ?? deps.ports : deps.ports;
   return ports[event.provider];
 }
 
 export async function reconcileWebhookEvent(deps: ReconcileDeps, input: { provider: string; externalEventId: string }): Promise<ReconcileOutcome> {
-  const event = await deps.events.find(input.provider, input.externalEventId);
+  let event = await deps.events.find(input.provider, input.externalEventId);
   if (!event) return "no_op";
+  const bound = await bindPatioNotice(deps, event);
+  if (typeof bound === "string") return bound;
+  event = bound;
   if (await deps.holdVerifiedNotice?.(event)) return "pending_reconciliation";
   if (event.status !== "received") {
     if (event.status === "processed" && event.provider === PATIO_CHARGE_PROVIDER && event.externalReference?.startsWith("patio:") &&
@@ -126,6 +134,40 @@ export async function reconcileWebhookEvent(deps: ReconcileDeps, input: { provid
     await deps.events.markStatus(event.id, { status: "processed", ...resolved });
   }
   return applied.outcome;
+}
+
+/**
+ * O ingresso não usa rede: guarda o que o aviso assinado disse. Aqui o job relê o evt_ no provedor, troca a intenção de
+ * pagamento pela sessão da cobrança e descobre a referência da devolução e da contestação. O vínculo provado fica gravado
+ * com a organização, e as próximas rodadas não repetem a releitura. Sem prova, o recibo segue `received`.
+ */
+async function bindPatioNotice(deps: ReconcileDeps, event: BillingWebhookEvent): Promise<BillingWebhookEvent | ReconcileOutcome> {
+  const reference = event.externalReference;
+  if (event.provider !== PATIO_CHARGE_PROVIDER || event.status !== "received" || event.provenance !== "webhook" ||
+      event.resolvedTenantId !== null || (reference !== null && !reference.startsWith("patio:")) ||
+      (reference !== null && event.externalResourceId?.startsWith("cs_"))) return event;
+  const known = reference !== null ? await deps.resolveImpoundPaymentReference?.(reference) : undefined;
+  if (known === null) return event;
+  const port = known && deps.resolvePatioPort
+    ? await deps.resolvePatioPort(known, event.provider)
+    : paymentPortForEvent(deps, event);
+  if (!port?.resolvePatioNotice) return reference === null ? "pending_reconciliation" : event;
+  const binding = await port.resolvePatioNotice(event.externalEventId, reference ?? undefined);
+  if (binding.kind === "foreign") {
+    await deps.events.markStatus(event.id, { status: "ignored", error: "no_reference", incrementAttempts: true });
+    return "ignored";
+  }
+  if (binding.kind === "mismatch") {
+    await deps.events.markStatus(event.id, { status: "rejected", error: "reference_mismatch", incrementAttempts: true });
+    return "rejected";
+  }
+  if (binding.kind !== "bound") return "pending_reconciliation";
+  const owner = await deps.resolveImpoundPaymentReference?.(binding.externalReference);
+  return await deps.events.markStatus(event.id, {
+    externalReference: binding.externalReference,
+    externalResourceId: binding.resourceId,
+    ...(owner ? { resolvedTenantId: owner.tenantId } : {}),
+  }) ?? event;
 }
 
 /** A perna do PÁTIO (06a): `patio:<intentId>` → vínculo interno → reconsulta server-side → consumidor do pátio (R3.6/R4.5).

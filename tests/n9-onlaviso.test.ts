@@ -59,6 +59,7 @@ function stripeFixture(reference: string, captureAt = captured, ids = { intent: 
         ? { id: "cs_yard", currency: "brl", amount_total: 1100, metadata: {
             external_reference: state.reference, ledger_reference: state.ledgerReference,
           }, payment_intent: intent.id }
+        : request.op === "resolveSession" ? { data: [], has_more: false }
         : request.op === "getCaptureEvent"
         ? { id: state.eventId ?? request.path.split("/").at(-1),
             type: state.eventType ?? (state.previousCaptured === undefined ? "payment_intent.succeeded" : "charge.updated"),
@@ -319,7 +320,8 @@ test("provedor indisponível e bruto zero deixam recebido sem sequer chamar a un
   n.stripe.state.amount = 1100;
   assert.equal(await n.run(), "settled");
   assert.equal(await n.status(), "processed");
-  assert.equal(n.stripe.requests.filter(request => request.op === "getCharge").length, 3);
+  // A 1ª tentativa parou na releitura do vínculo, antes da cobrança.
+  assert.equal(n.stripe.requests.filter(request => request.op === "getCharge").length, 2);
   assert.equal((await w.entries("2027-02")).length, 1);
 });
 

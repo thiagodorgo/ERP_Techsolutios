@@ -2824,6 +2824,12 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
     `process_yard_missing`. Se o bruto calculado não fechar com o
     devido, a margem e a tarifa ao centavo, a criação responde 500 e nada é gravado. A página de pagamento vence junto
     com a cobrança, com teto de 24 horas; prazo menor que 30 minutos não abre página no provedor.
+  - **Aviso do provedor (B-GRV-PAGAMENTOS-PLATAFORMA).** A rota do aviso só confere a assinatura do corpo cru (qualquer
+    assinatura `v1` do cabeçalho, até 300 segundos de diferença para mais ou para menos), grava o recibo e enfileira:
+    não consulta o provedor. A tarefa em segundo plano liga o aviso à cobrança relendo o provedor; aviso de ajuste que
+    não é de cobrança do pátio termina sem efeito, e o que ainda não dá para ligar fica para nova tentativa. A baixa
+    exige cobrança paga e a composição do serviço com o destino da tarifa e a forma de repasse declarados; sem isso o
+    recibo fica pendente, sem lançamento.
   - `cadastros-1-005` não vira tela nova: taxa e prazo de pagamento pertencem ao M04. O vínculo fiscal pertence ao M07.
   - Ato singular com valor **acima ou abaixo** do devido continua `409 amount_mismatch`, sem escrita e **sem troco
     automático** (o troco da baixa agrupada pertence só ao acervo).

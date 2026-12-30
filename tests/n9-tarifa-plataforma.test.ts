@@ -387,6 +387,9 @@ for (const { label, refundCents, laterCaptureCents, outcomes, unlinked } of [
             latest_charge: { ...capture, amount_captured: capturedTotal, amount_refunded: amountRefunded },
             metadata: { external_reference: reference },
           },
+          // O job liga o aviso ao pedido relendo a intenção e a página dela.
+          getEventIntent: { id: providerIntentId, currency: "brl", metadata: { external_reference: reference } },
+          resolveSession: { has_more: false, data: [] },
           getBalanceTransaction: capture.balance_transaction,
           listChargeRefunds: {
             has_more: false,

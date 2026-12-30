@@ -17,6 +17,7 @@ import type { StatementRepository } from "../statements/statement.repository.js"
 import type { StatementSettlementService } from "../statements/statement-settlement.service.js";
 import type { WebhookEventRepository } from "../webhooks/webhook-events.repository.js";
 import type { StatementRefRepository } from "../webhooks/statement-refs.repository.js";
+import { PATIO_CHARGE_PROVIDER } from "../../impound-payments/patio-charge.dispatch.js";
 import type { ImpoundSettlementPort, ResolvedImpoundPayment } from "../../impound-payments/impound-payment.types.js";
 import {
   applyReconsultedChargeState,
@@ -231,7 +232,9 @@ export async function runBillingPollPending(
       count(await reconcileWebhookEvent(reconcile, { provider: event.provider, externalEventId: event.externalEventId }));
       events += 1;
     } catch (error) {
-      if (!event.externalReference?.startsWith("patio:")) throw error;
+      const patio = event.externalReference?.startsWith("patio:") ||
+        (event.provider === PATIO_CHARGE_PROVIDER && event.externalReference === null);
+      if (!patio) throw error;
       failures.push({ tenantId: event.resolvedTenantId, code: pollFailureCode(error) });
     }
   }

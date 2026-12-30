@@ -84,7 +84,9 @@ export class PrismaWebhookEventRepository implements WebhookEventRepository {
              resolved_tenant_id = CASE WHEN $3::boolean THEN $4::uuid ELSE resolved_tenant_id END,
              resolved_statement_id = CASE WHEN $5::boolean THEN $6::uuid ELSE resolved_statement_id END,
              error = CASE WHEN $7::boolean THEN $8 ELSE error END,
-             job_attempts = job_attempts + CASE WHEN $9::boolean THEN 1 ELSE 0 END
+             job_attempts = job_attempts + CASE WHEN $9::boolean THEN 1 ELSE 0 END,
+             external_reference = COALESCE($10, external_reference),
+             external_resource_id = COALESCE($11, external_resource_id)
          WHERE id = $1::uuid RETURNING *`,
       id,
       patch.status ?? null,
@@ -95,6 +97,8 @@ export class PrismaWebhookEventRepository implements WebhookEventRepository {
       patch.error !== undefined,
       patch.error ?? null,
       patch.incrementAttempts === true,
+      patch.externalReference ?? null,
+      patch.externalResourceId ?? null,
     )) as Row[];
     return toDomain(rows[0]!);
   }
