@@ -12,6 +12,7 @@ import {
   isListFailure,
   PriorityMark,
   PRIORITY_ORDER,
+  scheduledTime,
   SlaCell,
   STATUS_ORDER,
   STATUS_TONE,
@@ -45,6 +46,7 @@ const AGENDA_COLUMNS: readonly { readonly target: string; readonly band: AgendaB
   { target: "ag-hoje", band: "hoje", label: "Ainda hoje", tone: "agenda-today" },
   { target: "ag-depois", band: "depois", label: "Amanhã em diante", tone: "agenda-later" },
   { target: "ag-sem-agenda", band: "semagenda", label: "Sem agenda", tone: "agenda-none" },
+  { target: "ag-finalizadas", band: "finalizadas", label: "Finalizadas", tone: "agenda-none" },
 ];
 
 const PRIORITY_COLOR = { urgent: "var(--tela-perigo)", high: "var(--tela-laranja)", medium: "var(--tela-aviso-vivo)", low: "var(--tela-texto-4)" } as const;
@@ -127,6 +129,9 @@ function AnalyticStrip({ model, counts }: { readonly model: WorkOrdersViewModel;
 export function WorkOrdersViewB(model: WorkOrdersViewModel) {
   const counts = countWorkOrders(model.items, model.now);
   const rows = filterWorkOrderList(model.items, model.state, model.now);
+  if (model.state.target?.startsWith("ag-")) {
+    rows.sort((left, right) => scheduledTime(left.scheduledFor) - scheduledTime(right.scheduledFor));
+  }
   const failure = isListFailure(model.status);
   const resetKey = `${model.state.tab}|${model.state.target ?? ""}|${model.state.q}|${model.items.length}`;
   const { pageRows, pager } = usePagedRows(rows, resetKey);

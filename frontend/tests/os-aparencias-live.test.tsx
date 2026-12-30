@@ -419,3 +419,23 @@ test("[L11] A11 — Shift+Tab no primeiro controle vai ao último DA CAMADA ABER
     await unmount();
   }
 });
+
+test("CA-14: o painel analitico filtra OS finalizadas em ordem de horario e preserva as etapas", async () => {
+  const { container, unmount } = await mount();
+  try {
+    await press(menuItem(container, "B · Analítica"));
+    const finalizadas = elements(container, (el) => el.localName === "button" && (el.getAttribute("aria-label") ?? "").startsWith("Finalizadas:"))[0];
+    assert.ok(finalizadas, "a agenda inclui as ordens finalizadas");
+    await press(finalizadas);
+    assert.match(currentLocation, /alvo=ag-finalizadas/);
+    assert.deepEqual(rows(container).map((el) => el.getAttribute("data-row-key")), [
+      "os-124", "os-115", "os-110", "os-117", "os-116", "os-105", "os-121",
+    ]);
+    await press(row(container, "os-105"));
+    const lifecycle = elements(detailRows(container)[0], (el) => el.getAttribute("aria-label") === "Ciclo de vida da OS")[0];
+    assert.ok(lifecycle, "o detalhe conserva as etapas");
+    assert.ok(elements(lifecycle, (el) => el.getAttribute("role") === "listitem").length > 3);
+  } finally {
+    await unmount();
+  }
+});

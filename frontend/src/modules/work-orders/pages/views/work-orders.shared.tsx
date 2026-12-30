@@ -111,6 +111,11 @@ export function agendaInfo(iso: string | null | undefined, status: WorkOrderStat
 /** "Próximas 2 h": a mesma janela da cor âmbar da AGENDA de hoje. */
 export const SOON_MINUTES = 120;
 
+export function scheduledTime(iso: string | null | undefined): number {
+  const time = iso ? new Date(iso).getTime() : Number.NaN;
+  return Number.isNaN(time) ? 0 : time;
+}
+
 export type AgendaBand = "atrasadas" | "prox2h" | "hoje" | "depois" | "semagenda" | "finalizadas";
 
 /** Faixa da agenda (referência `faixaAgenda`): finalizada · sem agenda · vencida · ≤ 2 h · ainda hoje · amanhã em diante. */
@@ -792,7 +797,7 @@ function Field({ label, children }: { readonly label: string; readonly children:
  * O resumo da OS (referência `resumoHTML`): três colunas de propriedades e os alvos que a linha de hoje oferecia, com as
  * MESMAS regras de exibição — "Dar andamento" e "Revogar envio" pelos predicados de `work-orders-row.logic.ts` (os
  * mesmos que `WorkOrderRowActions` liga), "Atribuir técnico" pelo gate `field_dispatch:create`, "Vincular cliente" só
- * para OS sem cliente, "Abrir OS" sempre. A C acrescenta a linha do ciclo de vida; a B, o prazo de SLA.
+ * para OS sem cliente, "Abrir OS" sempre. B e C mostram o ciclo de vida. A B também mostra o prazo de SLA.
  */
 export function WorkOrderSummary({ order, model, variant }: { readonly order: WorkOrderListItem; readonly model: WorkOrdersViewModel; readonly variant: "a" | "b" | "c" }) {
   const { now, access } = model;
@@ -808,7 +813,7 @@ export function WorkOrderSummary({ order, model, variant }: { readonly order: Wo
 
   return (
     <div className="pat-ab-detail-content">
-      {variant === "c" ? <LifecycleSteps order={order} /> : null}
+      {variant !== "a" ? <LifecycleSteps order={order} /> : null}
       <div className="pat-ab-detail-grid">
         <div className="pat-ab-detail-col">
           <Field label="Cliente">{order.customerName ? order.customerName : <span className="pat-os-noclient">Sem cliente vinculado</span>}</Field>

@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { PageHeader } from "../../../../components/patterns";
 import {
   agendaBand,
+  scheduledTime,
   agendaInfo,
   ClientCell,
   clientCellTitle,
@@ -45,11 +46,6 @@ const GROUPS: readonly { readonly band: AgendaBand; readonly label: string; read
   { band: "semagenda", label: "Sem agenda", color: "var(--tela-texto-2)", bg: "var(--tela-neutro-fundo)" },
   { band: "finalizadas", label: "Finalizadas", color: "var(--tela-texto-2)", bg: "var(--tela-neutro-fundo)" },
 ];
-
-const scheduledTime = (iso: string | null | undefined) => {
-  const time = iso ? new Date(iso).getTime() : Number.NaN;
-  return Number.isNaN(time) ? 0 : time;
-};
 
 function Blocks({ model, counts }: { readonly model: WorkOrdersViewModel; readonly counts: WorkOrdersCounts }) {
   const soon = new Date(model.now.getTime() + SOON_MINUTES * 60000);
