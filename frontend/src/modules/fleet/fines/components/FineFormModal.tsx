@@ -1,5 +1,6 @@
+import { StatePanel } from "../../../../components/patterns";
 import { Printer } from "lucide-react";
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useState } from "react";
 
 import { Alert, Button, Chip, Input, Modal, Select } from "../../../../components/ui";
@@ -39,9 +40,6 @@ const FIELD_ID: Record<string, string> = {
   prazoPagamento: "fine-field-prazo-pagamento",
 };
 
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const footerSplitStyle: CSSProperties = { ...footerStyle, justifyContent: "space-between" };
 
 // ISO/date -> valor de <input type="date"> (YYYY-MM-DD).
 function toDateInputValue(iso: string | null | undefined): string {
@@ -214,13 +212,11 @@ export function FineFormModal({
     <Modal title={isEdit ? "Editar multa" : "Nova multa"} open onClose={onClose}>
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
-          <Alert title="Não foi possível salvar" tone="danger">
-            {serverError}
-          </Alert>
+          <StatePanel embedded tone="error" title="Não foi possível salvar" detail={serverError} />
         ) : null}
 
         {isEdit && fine ? (
-          <div style={{ ...fullWidth, marginBottom: "var(--space-12)" }}>
+          <div className="pat-fines-style-03af0656">
             <span className="pat-maintenance-muted">Situação atual</span>
             <div className="pat-maintenance-read-only-row">
               <Chip tone={getFineStatusTone(fine.status)}>{getFineStatusLabel(fine.status)}</Chip>
@@ -357,13 +353,13 @@ export function FineFormModal({
             helper="Data-limite para pagar (opcional)."
           />
 
-          <div style={fullWidth}>
+          <div className="pat-fines-style-ce2a0497">
             <label className="ui-field">
               <span>Descrição</span>
               <textarea
                 id={FIELD_ID.descricao}
-                className="ui-input"
-                style={{ minHeight: 84, padding: "var(--space-10)", resize: "vertical" }}
+                className="ui-input pat-fines-style-63f1cdf4"
+
                 rows={3}
                 value={descricao}
                 maxLength={2000}
@@ -445,13 +441,13 @@ export function FineFormModal({
           )}
         </section>
 
-        <footer style={isEdit ? footerSplitStyle : footerStyle}>
+        <footer className={isEdit ? "pat-fines-form-footer pat-fines-form-footer--split" : "pat-fines-form-footer"}>
           {isEdit && fine ? (
             <Button type="button" variant="secondary" onClick={() => setPrintOpen(true)} aria-label={`Imprimir multa ${fine.numeroAuto}`}>
               <Printer size={16} aria-hidden /> Imprimir multa
             </Button>
           ) : null}
-          <div style={{ display: "flex", gap: "var(--space-8)" }}>
+          <div className="pat-fines-style-d9076083">
             <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
               Cancelar
             </Button>

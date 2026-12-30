@@ -1,5 +1,4 @@
 import { AlarmClock, Ban, ChevronDown, ListChecks, Pencil, Plus, Receipt, RotateCcw } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -8,7 +7,7 @@ import type { DenseColumn } from "../../../../components/dense-list";
 import { useDenseListPalette } from "../../../../components/dense-list/useDenseListPalette";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
+import { Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -67,19 +66,6 @@ const MAX_BARS = 8;
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
-
-const wrapTabsStyle: CSSProperties = { flexWrap: "wrap" };
-
-const menuItemStyle: CSSProperties = {
-  textAlign: "left",
-  padding: "var(--space-6) var(--space-8)",
-  borderRadius: "var(--radius-4)",
-  border: "none",
-  background: "transparent",
-  color: "var(--text-primary)",
-  font: "inherit",
-  cursor: "pointer",
-};
 
 // O mesmo órgão digitado com caixa ou espaço diferentes é um grupo só.
 function agencyKey(fine: Fine): string {
@@ -444,9 +430,7 @@ export function MultasPage() {
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
       {actionError ? (
-        <Alert title="Ação não concluída" tone="danger">
-          {actionError}
-        </Alert>
+        <StatePanel embedded tone="error" title="Ação não concluída" detail={actionError} />
       ) : null}
 
       <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
@@ -518,7 +502,7 @@ export function MultasPage() {
         }
       >
         <div className="pat-fines-tabs-row">
-          <div className="pat-os-tabs" role="tablist" aria-label="Filtrar multas por situação" style={wrapTabsStyle}>
+          <div className="pat-os-tabs pat-fines-style-f3cc7a95" role="tablist" aria-label="Filtrar multas por situação" >
             {[{ value: undefined, label: "Todas" }, ...FINE_STATUS_OPTIONS].map((option) => (
               <button
                 key={option.label}
@@ -845,8 +829,8 @@ function StatusTransitionMenu({
                 ref={index === 0 ? firstItemRef : undefined}
                 type="button"
                 role="menuitem"
-                className="ui-menu-item"
-                style={menuItemStyle}
+                className="ui-menu-item pat-fines-style-cad05242"
+
                 onClick={() => {
                   setOpen(false);
                   onPick(transition);
