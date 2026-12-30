@@ -7,6 +7,8 @@ import { OWNER_ANTI_ABUSE_DEFAULTS } from "../portal-shared/anti-abuse.js";
 import { ipHash } from "../portal-shared/portal-crypto.js";
 import { InMemoryTokenBucketStore, TokenBucket } from "../portal-shared/token-bucket.js";
 import { withTenantRls } from "../../database/rls.js";
+import type { CutoverAdmission } from "../legacy-import/cutover-work.js";
+import { PORTAL_PAUSED, runPortalWrite } from "../portal-shared/portal-cutover.js";
 import { createLogger } from "../../infra/logging/logger.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { containSourceFailure, pipeFileToResponse } from "../evidence/serve-verified-file.js";
@@ -94,6 +96,10 @@ function unavailable(response: import("express").Response): void {
   response.set(SAFE_HEADERS).status(LINK_UNAVAILABLE_STATUS).json({ error: { reason: "link_unavailable" } });
 }
 
+function paused(response: import("express").Response): void {
+  response.set(SAFE_HEADERS).status(PORTAL_PAUSED.status).json(PORTAL_PAUSED.body);
+}
+
 function equalHash(left: string, right: string): boolean {
   const a = Buffer.from(left, "hex");
   const b = Buffer.from(right, "hex");
@@ -122,6 +128,7 @@ export function createAuctioneerLinkRouter(
   repository: AuctionLotPublicRepository,
   store: AuctionLotArtifactStore,
   rateClock: () => number = Date.now,
+  cutoverAdmission?: CutoverAdmission,
 ): Router {
   const router = Router();
   const config = OWNER_ANTI_ABUSE_DEFAULTS.ipBucket;
@@ -165,9 +172,11 @@ export function createAuctioneerLinkRouter(
     }
     const stream = containSourceFailure(source);
     try {
-      if (!(await repository.countDownload(resolved.tenantId, resolved.row.token_id))) {
+      const counted = await runPortalWrite<boolean | null>(resolved.tenantId,
+        () => repository.countDownload(resolved.tenantId, resolved.row.token_id), () => null, () => true, cutoverAdmission);
+      if (!counted) {
         stream.destroy();
-        return unavailable(response);
+        return counted === null ? paused(response) : unavailable(response);
       }
     } catch (error) {
       stream.destroy();
@@ -179,7 +188,10 @@ export function createAuctioneerLinkRouter(
   router.post("/links/:envelope/confirm", limitByOrigin, handleAsyncRoute(async (request, response) => {
     const resolved = await resolveToken(repository, request.params.envelope as string);
     if (!resolved || resolved.row.kind !== "CONFIRM") return unavailable(response);
-    if (!(await repository.confirm(resolved.tenantId, resolved.row.token_id, ipPrefix(request)))) return unavailable(response);
+    const confirmed = await runPortalWrite<boolean | null>(resolved.tenantId,
+      () => repository.confirm(resolved.tenantId, resolved.row.token_id, ipPrefix(request)), () => null, () => true, cutoverAdmission);
+    if (confirmed === null) return paused(response);
+    if (!confirmed) return unavailable(response);
     response.set(SAFE_HEADERS).status(200).json({ status: "confirmed" });
   }));
   return router;

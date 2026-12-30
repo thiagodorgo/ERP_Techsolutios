@@ -756,3 +756,17 @@ test("B3: rito fiscal obrigatório impede o estorno da diária e preserva o ingr
   const ledger = await w.charges.listCharges({ tenantId: w.tenantId, processId: w.process.id });
   assert.equal(ledger.filter(row => row.kind === "ADJUSTMENT").length, 0);
 });
+
+test("virada em andamento: o pagamento confirmado espera sem efeito e é aplicado depois da abertura", async () => {
+  const w = await world();
+  let frozen = true;
+  const gated: Pick<SettlementUnitRunner, "run"> = {
+    run: (tenantId, work) => w.runner.run(tenantId, unit => work({ ...unit, observeManualCutover: async () => frozen })),
+  };
+  assert.deepEqual(await applyOnlinePayment(gated, w.input), { outcome: "pending_reconciliation" });
+  assert.deepEqual([(await w.entries("2027-01")).length, (await w.acts()).length], [0, 0]);
+  frozen = false;
+  const result = await applyOnlinePayment(gated, w.input);
+  assert.ok(result.outcome === "applied" && result.kind === "settled", JSON.stringify(result));
+  assert.equal((await w.acts()).length, 1);
+});

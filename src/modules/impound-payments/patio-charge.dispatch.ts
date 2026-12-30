@@ -1,3 +1,4 @@
+import { CutoverInProgress, runCutoverWork, type CutoverAdmission } from "../legacy-import/cutover-work.js";
 import type { CreateChargeInput, PaymentProviderPort } from "../subscription-billing/providers/payment/payment-provider.port.js";
 import {
   PATIO_CHARGE_LEASE_MS,
@@ -22,6 +23,7 @@ export type PatioChargeDispatchDeps = {
   readonly resolvePort?: (payment: { tenantId: string; intentId: string }, provider: string) => Promise<PaymentProviderPort | undefined>;
   readonly now?: () => Date;
   readonly leaseMs?: number;
+  readonly admission?: CutoverAdmission;
 };
 
 export type PatioChargeDispatchRunResult = {
@@ -89,9 +91,20 @@ export async function runPatioChargeDispatch(deps: PatioChargeDispatchDeps): Pro
     const row = await deps.repo.claimNext(clock(), leaseMs);
     if (!row) break;
     processed += 1;
-    outcomes[await dispatchOne(deps, row, clock)] += 1;
+    outcomes[await dispatchAdmitted(deps, row, clock)] += 1;
   }
   return { processed, outcomes };
+}
+
+/** O recibo da virada só sai quando o resultado no provedor é conhecido; congelada, a linha fica para depois. */
+async function dispatchAdmitted(deps: PatioChargeDispatchDeps, row: PatioChargeOutboxRow, clock: () => Date): Promise<PatioChargeDispatchOutcome> {
+  try {
+    return await runCutoverWork(row.tenantId, "dispatch", () => dispatchOne(deps, row, clock),
+      (outcome) => outcome !== "retry" && outcome !== "lease_lost", deps.admission);
+  } catch (error) {
+    if (error instanceof CutoverInProgress) return "lease_lost";
+    throw error;
+  }
 }
 
 async function dispatchOne(deps: PatioChargeDispatchDeps, row: PatioChargeOutboxRow, clock: () => Date): Promise<PatioChargeDispatchOutcome> {
