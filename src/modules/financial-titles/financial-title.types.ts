@@ -88,6 +88,10 @@ export type FinancialTitle = {
   // Ω4C PR-02 — proveniência GENÉRICA (frota). Coexiste com workOrderId/serviceQuoteId.
   readonly sourceType?: string;
   readonly sourceId?: string;
+  // B-FROTA-INTERLIGADA F4-SEGURO — número da parcela (1..99) na agenda da ORIGEM; undefined = título sem
+  // parcela. Âncora da idempotência por parcela (migration 20270118140000). Não é o installmentNumber do
+  // lançamento B-LEG-M04-02b (esse vive com launchId/installmentTotal).
+  readonly sourceInstallment?: number;
   // B-SAN3-02 (D-SAN3-02-TITULO-COMPLEMENTAR) — undefined = ORIGINAL; id = COMPLEMENTAR do original ativo da MESMA OS
   // e direção (delta de itens lançados depois do 1º faturamento). Só o caminho de faturamento popula.
   readonly parentTitleId?: string;
@@ -132,6 +136,8 @@ export type CreateFinancialTitleInput = {
   // Ω4C PR-02 — par genérico de proveniência (frota); só o caminho createForSource os popula.
   readonly sourceType?: string;
   readonly sourceId?: string;
+  // B-FROTA-INTERLIGADA F4-SEGURO — só a agenda de parcelas da Frota (launchFleetCostScheduleInUnit) popula.
+  readonly sourceInstallment?: number;
   // B-SAN3-02 — só o faturamento (createForWorkOrderInUnit) popula; o create público NUNCA.
   readonly parentTitleId?: string;
   readonly clientActionId?: string;

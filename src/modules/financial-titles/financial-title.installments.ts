@@ -89,7 +89,9 @@ export function centavosToAmount(centavos: number): number {
   return Math.round(centavos) / 100;
 }
 
-function parseDateOnly(value: unknown, missingReason: "invalid_due_date" | "due_date_required"): string {
+// B-FROTA-INTERLIGADA F4-SEGURO — exportado para a agenda do seguro revalidar a 1ª data pelo MESMO
+// predicado (uma função, um lugar só); o uso interno (grade gerada/informada) não muda.
+export function parseDateOnly(value: unknown, missingReason: "invalid_due_date" | "due_date_required"): string {
   if (value === undefined || value === null || value === "") {
     throw invalid(missingReason, "due_date must be a date-only value in YYYY-MM-DD format.");
   }

@@ -36,6 +36,13 @@ export type CreatePayableSourceRoutesOptions = {
   readonly resolveOwnership: PayableSourceOwnershipResolver;
   readonly beforeLaunch?: PayableSourceOwnershipResolver;
   readonly launchPayable?: (service: FinancialTitleService, actor: FinancialTitleActorContext, sourceId: string, amount: number, dueDate: Date, yardId?: string) => Promise<FinancialTitle>;
+  // B-FROTA-INTERLIGADA F4-SEGURO — origem com AGENDA DE PARCELAS: a retirada é resolvida pelo módulo-fonte
+  // (todas as parcelas não pagas, ou nenhuma; parcela paga fica de pé), não pelo removeForSource de título
+  // único. A resposta vira { removed, kept }; sem a opção, o comportamento de título único não muda.
+  readonly removePayable?: (
+    actor: FinancialTitleActorContext,
+    sourceId: string,
+  ) => Promise<{ readonly removed: readonly FinancialTitle[]; readonly kept: readonly FinancialTitle[] }>;
   // Injetável nos testes; default = serviço financeiro padrão (memory/prisma conforme env).
   readonly resolveService?: () => Promise<FinancialTitleService>;
 };
@@ -87,14 +94,28 @@ export function createPayableSourceRoutes(options: CreatePayableSourceRoutesOpti
 
   // DELETE /:id/payable — RETIRA (soft-delete reversível) a conta a pagar da fonte. 200 com o título já
   // com deleted_at (active=false). 404 se não houver título ATIVO; 422 period_closed pelo chokepoint.
+  // Com removePayable (F4-SEGURO), a retirada é da AGENDA inteira: todas as parcelas não pagas, ou
+  // nenhuma; parcelas pagas ficam de pé e voltam em kept (desativação parcial é recusada).
   router.delete(
     "/:id/payable",
     requirePermission(PAYABLE_PERMISSIONS.update),
     handleAsyncRoute(async (request, response) => {
       const [service, actor, sourceId] = await resolveContext(request, resolveService, resolveOwnership);
+      const personal = actor.permissions.includes("parties:read_personal");
+      if (options.removePayable) {
+        const result = await options.removePayable(actor, sourceId);
+        for (const removed of result.removed) await audit(request, "financial_title.source_retracted", removed, sourceType);
+        response.json({
+          data: {
+            removed: result.removed.map((title) => toFinancialTitleDto(title, personal)),
+            kept: result.kept.map((title) => toFinancialTitleDto(title, personal)),
+          },
+        });
+        return;
+      }
       const title = await service.removeForSource(actor, sourceType, sourceId);
       await audit(request, "financial_title.source_retracted", title, sourceType);
-      response.json({ data: toFinancialTitleDto(title, actor.permissions.includes("parties:read_personal")) });
+      response.json({ data: toFinancialTitleDto(title, personal) });
     }),
   );
 

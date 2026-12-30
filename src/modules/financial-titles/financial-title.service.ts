@@ -31,6 +31,7 @@ import {
   invalidParentTitleReferenceError,
   overpaymentError,
   periodClosedError,
+  sourceAlreadyLaunchedError,
   titleAlreadyPaidError,
   titleCancelledError,
   titleHasPaymentsError,
@@ -794,6 +795,17 @@ export class FinancialTitleService {
   }
 
   async createForSource(actor: FinancialTitleActorContext, input: CreateFinancialTitleForSourceInput): Promise<FinancialTitle> {
+    // B-FROTA-INTERLIGADA F4-SEGURO — a porta única NÃO se mistura com a agenda de parcelas: qualquer título
+    // ATIVO da fonte (único OU parcela da agenda) barra o lançamento (409 source_already_launched). A
+    // pré-checa é do APLICATIVO porque os dois índices parciais da migration 20270118140000 só colidem entre
+    // chaves iguais (título único contra parcela NÃO colide no banco); na memória a simulação já recusava.
+    const existing = await this.repository.findActiveBySource(
+      actor.tenantId,
+      parseSourceType(input.sourceType),
+      parseRequiredUuid(input.sourceId, "sourceId"),
+      parseDirection(input.direction),
+    );
+    if (existing) throw sourceAlreadyLaunchedError();
     const issueDate = input.issueDate ?? new Date();
     const competencia = deriveCompetencia(issueDate);
     await this.assertPeriodOpen(actor.tenantId, competencia);

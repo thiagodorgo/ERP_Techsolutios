@@ -1313,6 +1313,14 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
+    // B-FROTA-INTERLIGADA F4-SEGURO — leitura da agenda de parcelas: as MESMAS três permissões da rota
+    // (medida na rota: insurance_policies:read + tela da Frota + leitura financeira).
+    reach: ["financial_titles:read", "insurance_policies:read", "screen:fleet.insurance"], evidence: null,
+  }, [
+    "GET /insurance-policies/:id/payable/installments",
+  ]),
+  ...area({
+    area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
     reach: ["financial_titles:create", "fuel_logs:read", "screen:fleet.fuel"], evidence: null,
   }, [
     "GET /fuel-logs/payable-review",
@@ -1330,6 +1338,10 @@ export const YARD_AREAS: readonly YardArea[] = [
     reach: ["financial_titles:create", "insurance_policies:read", "screen:fleet.insurance"], evidence: null,
   }, [
     "GET /insurance-policies/payable-review",
+    // B-FROTA-INTERLIGADA F4-SEGURO — prévia e lançamento da agenda: as MESMAS três permissões da rota
+    // (medida na rota), e o lançamento roda na transação da conferência (alcance da organização inteira).
+    "GET /insurance-policies/:id/payable/installments/preview",
+    "POST /insurance-policies/:id/payable/installments",
   ]),
   ...area({
     area: "valores-da-os-e-da-frota", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
