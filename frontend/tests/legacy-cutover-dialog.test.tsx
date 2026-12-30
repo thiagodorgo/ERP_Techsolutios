@@ -26,6 +26,11 @@ function render(): string {
   return renderToString(<LegacyRollbackDialog open current={current} onClose={() => undefined} />);
 }
 
+/** O texto como a pessoa lê: o React separa número e rótulo com `<!-- -->`, que não aparece na tela. */
+function visibleText(html: string): string {
+  return html.replaceAll("<!-- -->", "").replace(/<[^>]+>/g, "\n");
+}
+
 test("T5: o modal é paisagem, com cabeçalho/rodapé fixos e ações à vista", () => {
   const html = render();
   assert.match(html, /ui-modal--landscape/);
@@ -36,7 +41,7 @@ test("T5: o modal é paisagem, com cabeçalho/rodapé fixos e ações à vista",
   assert.ok(html.includes("Fechar"));
   // Rodapé fixo com a contagem e a ação.
   assert.match(html, /ui-modal__footer/);
-  assert.match(html, /2 capturados · 1 confirmados/);
+  assert.match(visibleText(html), /2 capturados · 1 confirmados/);
 });
 
 test("T5: o modal separa carimbos, fatos com destino e conciliação", () => {
