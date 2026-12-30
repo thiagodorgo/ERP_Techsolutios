@@ -1,0 +1,14 @@
+{
+  "provider": "FOCUSNFE",
+  "contractVersion": "focus-v2",
+  "source": "https://doc.focusnfe.com.br/reference/consultar_nfse.md",
+  "studiedAt": "2026-12-19",
+  "synthetic": true,
+  "responses": [
+    { "status": 200, "body": { "status": "processando_autorizacao" }, "kind": "processing" },
+    { "status": 200, "body": { "status": "autorizado", "numero": "42" }, "kind": "confirmed" },
+    { "status": 200, "body": { "status": "erro_autorizacao", "erros": [{ "mensagem": "Texto livre sintético" }] }, "kind": "rejected" },
+    { "status": 200, "body": { "status": "cancelado" }, "kind": "cancelled" },
+    { "status": 200, "body": { "status": "autorizado" }, "kind": "other" }
+  ]
+}

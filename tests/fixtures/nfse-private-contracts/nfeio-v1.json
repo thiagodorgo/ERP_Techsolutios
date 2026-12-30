@@ -1,0 +1,14 @@
+{
+  "provider": "NFEIO",
+  "contractVersion": "nfeio-v1",
+  "source": "https://nfe.io/docs/desenvolvedores/bibliotecas/nodejs/recursos/notas-fiscais-de-servico/index.md",
+  "studiedAt": "2026-12-19",
+  "synthetic": true,
+  "responses": [
+    { "status": 200, "body": { "flowStatus": "WaitingSend" }, "kind": "processing" },
+    { "status": 200, "body": { "flowStatus": "Issued", "number": "42" }, "kind": "confirmed" },
+    { "status": 200, "body": { "flowStatus": "IssueFailed" }, "kind": "rejected" },
+    { "status": 200, "body": { "flowStatus": "Cancelled" }, "kind": "cancelled" },
+    { "status": 200, "body": { "flowStatus": "FutureStatus" }, "kind": "other" }
+  ]
+}

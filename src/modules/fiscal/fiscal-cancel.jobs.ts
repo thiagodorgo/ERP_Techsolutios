@@ -1,4 +1,5 @@
 import type { FiscalDocumentRepository } from "./fiscal-document.repository.js";
+import { assertPrivateNfseDocumentBinding, isPrivateNfseProvider } from "./providers/private/private-nfse.selection.js";
 import { readProviderStamp } from "./nfse-dispatch.jobs.js";
 import type { FiscalDocumentActionRepository } from "./fiscal-document-action.repository.js";
 import { fiscalStatusTarget } from "./fiscal-document.types.js";
@@ -45,9 +46,12 @@ export async function resolveStalledNfseCancel(
     if (options.assertChannelOpen) await options.assertChannelOpen();
     const providerStamp = national ? undefined : await readProviderStamp(dependencies.documents, document);
     const issuerContext = providerStamp ? { ...context, providerStamp } : context;
+    const configuredPrivate = isPrivateNfseProvider(document.providerCode);
+    if (configuredPrivate) assertPrivateNfseDocumentBinding(document, issuerContext.providerSelection);
     const lookup = national
       ? await dependencies.issuer.lookupCancel({ ...context, tenantId }, action.stableKey!, target, options.assertChannelOpen)
-      : await dependencies.issuer.lookupCancel(issuerContext, action.stableKey!);
+      : configuredPrivate ? await dependencies.issuer.lookupCancel({ ...issuerContext, tenantId }, action.stableKey!, target, options.assertChannelOpen)
+        : await dependencies.issuer.lookupCancel(issuerContext, action.stableKey!);
     if (lookup.found) return finish(lookup.outcome === "accepted"
       ? { kind: "accepted", providerEventId: lookup.providerEventId } : { kind: "rejected", code: lookup.code ?? "cancel_refused" });
     if (national || options.providerCode === "NATIONAL" || !dependencies.issuer.cancelIdempotent || !dependencies.issuer.cancel) {

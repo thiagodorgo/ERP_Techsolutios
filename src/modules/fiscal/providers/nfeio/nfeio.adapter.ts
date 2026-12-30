@@ -7,7 +7,7 @@ export class NfeIoNfseIssuer extends PrivateNfseAdapter {
   protected issueBody(input: NfseIssueRequest, value: string) {
     const r = input.recipient;
     return { externalId: input.stableKey, cityServiceCode: input.service.municipalServiceCode,
-      description: input.service.description, servicesAmount: value,
+      description: input.service.description, servicesAmount: Number(value),
       borrower: { federalTaxNumber: r.documentKey, name: r.displayName,
         address: { street: r.street, number: r.number, district: r.neighborhood, city: { code: r.ibgeCode, name: r.city }, state: r.state, postalCode: r.postalCode } } };
   }

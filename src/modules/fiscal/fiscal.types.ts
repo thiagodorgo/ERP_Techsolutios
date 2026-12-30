@@ -62,6 +62,12 @@ export type FiscalTaxRule = {
 };
 
 export type TenantFiscalSetting = {
+  readonly providerCode?: "NATIONAL" | import("./providers/private/private-nfse.contract.js").PrivateNfseProvider;
+  readonly providerEnvironment?: "sandbox" | "production";
+  readonly providerEmitterId?: string;
+  readonly providerContractVersion?: string;
+  readonly providerRoute?: "municipal" | "national";
+  readonly providerFiscalProfile?: import("./providers/private/private-nfse.contract.js").PrivateNfseTaxProfile;
   readonly id: string;
   readonly tenantId: string;
   readonly economicGroupId?: string;

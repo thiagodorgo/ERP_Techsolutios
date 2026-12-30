@@ -4,6 +4,9 @@
 // resposta do dono (plano §11): estrangeiro ⇒ 422 revisão fiscal; nenhum grant novo (rota fail-closed pela
 // permissão). O vínculo explícito do encargo determina a classificação. O emissor de produção permanece FECHADO.
 import { env } from "../../config/env.js";
+import { assertPrivateNfseDocumentBinding, isPrivateNfseProvider, privateNfseBinding } from "./providers/private/private-nfse.selection.js";
+import { handlePrivateNfseWebhook } from "./providers/private/private-nfse.webhook.js";
+import type { NfseWebhookRequest, PrivateNfseBinding } from "./providers/private/private-nfse.contract.js";
 import { buildFiscalDailySummary, fiscalDailyWindow, type FiscalDailySummary } from "./fiscal-document-daily.js";
 import { prismaCteTransportRouteWork, type CteTransportRouteAction, type CteTransportRouteWork } from "./cte-transport-route.repository.js";
 import { confirmCteTransportRoute, CTE_TRANSPORT_PERMISSIONS, resolveLatestCteTransportRoute, sameMunicipality } from "./cte-transport-route.js";
@@ -401,6 +404,17 @@ export class FiscalDocumentService {
     }, options);
   }
 
+  /** Chamador interno resolve a conexão pela rota opaca antes de fornecer a seleção. */
+  async receivePrivateWebhook(selection: PrivateNfseBinding, input: NfseWebhookRequest) {
+    if (!this.issuer.verifyWebhook) return "unauthorized" as const;
+    return handlePrivateNfseWebhook(selection, input, {
+      verify: (request) => this.issuer.verifyWebhook!(request),
+      find: (tenantId, id) => this.documents.findById(tenantId, id),
+      claim: (tenantId, id) => this.documents.claimRefresh(tenantId, id, new Date(), 30_000),
+      refresh: async (tenantId, document) => { await this.refreshClaimed(tenantId, document, null); },
+    });
+  }
+
   async refreshClaimed(tenantId: string, claimed: FiscalDocument, actorId: string | null, assertChannelOpen?: AssertNfseChannelOpen): Promise<FiscalDocument> {
     const generation = claimed.refreshGeneration!;
     try {
@@ -517,6 +531,12 @@ export class FiscalDocumentService {
       attempt,
       assertYard: (yardId) => this.assertYardScope(actor, yardId, processNotFound),
       nationalMunicipality: this.nationalMunicipality,
+      isPrivateProviderReady: async (setting) => {
+        if (!this.issuer.assertReady) return false;
+        const binding = privateNfseBinding(setting, actor.tenantId);
+        if (!binding) return false;
+        try { await this.issuer.assertReady(binding); return true; } catch { return false; }
+      },
       ...this.nfseIssueReaders(actor, target.processId),
     };
   }
@@ -601,8 +621,11 @@ export class FiscalDocumentService {
       }
       try {
         const providerStamp = await readProviderStamp(this.documents, document);
+        const providerSelection = isPrivateNfseProvider(document.providerCode)
+          ? (await this.resolveProviderIssuerContext(actor.tenantId, document)).providerSelection : undefined;
         bytes = (await this.issuer.fetchPdf({
           ...(providerStamp ? { providerStamp } : {}),
+          ...(providerSelection ? { providerSelection } : {}),
           tenantId: actor.tenantId, externalId, issuerSettingId: document.issuerSettingId, yardId: document.yardId,
         })).bytes;
       } catch (error) {
@@ -766,6 +789,7 @@ export class FiscalDocumentService {
   }
 
   async buildIssueRequest(tenantId: string, document: FiscalDocument): Promise<NfseIssueRequest> {
+    if (document.tenantId !== tenantId) throw new NfseDispatchClosedError();
     // Despacho e reserva exigem o mesmo predicado: ACTIVE + vigente + referência de credencial,
     // antes de markSent e de qualquer chamada externa (422 issuer_setting_not_active).
     const { chargeKind: _chargeKind, chargeServiceCatalogId: _chargeServiceCatalogId, ...serviceSnapshot } = document.serviceSnapshot;
@@ -775,7 +799,9 @@ export class FiscalDocumentService {
         "O retrato fiscal não contém código municipal para despacho.");
     }
     const setting = await this.fiscal.resolveDocumentIssuer(tenantId, document.issuerSettingId, true);
+    if (isPrivateNfseProvider(document.providerCode)) assertPrivateNfseDocumentBinding(document, setting.providerSelection);
     return {
+      ...(setting.providerSelection ? { providerSelection: setting.providerSelection } : {}),
       stableKey: stableNfseDispatchKey(document.id),
       issuer: {
         document: setting.document,
@@ -789,6 +815,10 @@ export class FiscalDocumentService {
 
   private async resolveProviderIssuerContext(tenantId: string, document: FiscalDocument) {
     const context = await this.fiscal.resolveDocumentIssuer(tenantId, document.issuerSettingId);
+    if (isPrivateNfseProvider(document.providerCode)) {
+      assertPrivateNfseDocumentBinding(document, context.providerSelection);
+      return { ...context, tenantId };
+    }
     if (document.providerCode === "NATIONAL") return { ...context, tenantId };
     const providerStamp = await readProviderStamp(this.documents, document);
     return providerStamp ? { ...context, providerStamp } : context;

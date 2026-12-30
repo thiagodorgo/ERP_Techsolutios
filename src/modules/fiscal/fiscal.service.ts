@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { isPrivateNfseProvider, privateNfseBinding } from "./providers/private/private-nfse.selection.js";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { withTenantRls } from "../../database/rls.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
@@ -327,14 +328,16 @@ export class FiscalService {
       throw new FiscalError(422, "FISCAL_SETTING_PENDING", "document_issuer_unavailable", "The original issuer setting is unavailable for this fiscal document.");
     }
     const today = new Date().toISOString().slice(0, 10);
-    if (requireActive && (setting.status !== "ACTIVE" || !setting.credentialSecretRef || (setting.effectiveFrom && setting.effectiveFrom > today) || (setting.effectiveTo && setting.effectiveTo <= today))) {
+    if (requireActive && !isPrivateNfseProvider(setting.providerCode) && (setting.status !== "ACTIVE" || !setting.credentialSecretRef || (setting.effectiveFrom && setting.effectiveFrom > today) || (setting.effectiveTo && setting.effectiveTo <= today))) {
       throw new FiscalError(422, "FISCAL_SETTING_PENDING", "issuer_setting_not_active", "The original issuer setting is not active for dispatch.");
     }
     if (!setting.credentialSecretRef) {
       throw new FiscalError(422, "FISCAL_SETTING_PENDING", "document_issuer_unavailable", "The original issuer setting is unavailable for this fiscal document.");
     }
+    const providerSelection = privateNfseBinding(setting, tenantId, true);
     return {
       issuerSettingId: setting.id,
+      ...(providerSelection ? { providerSelection } : {}),
       document: setting.issuerDocument,
       municipalityCode: setting.issuerMunicipalityCode,
       credentialSecretRef: setting.credentialSecretRef,

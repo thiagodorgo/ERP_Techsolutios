@@ -24,7 +24,7 @@ export function toTaxRuleDto(item: FiscalTaxRule) {
 }
 
 export function toIssuerSettingDto(item: TenantFiscalSetting) {
-  return { id: item.id, economicGroupId: item.economicGroupId, supersedesSettingId: item.supersedesSettingId, scopeType: item.scopeType, issuerDocument: item.issuerDocument, ...(item.dpsSeries ? { dpsSeries: item.dpsSeries } : {}), issuerMunicipalityCode: item.issuerMunicipalityCode, status: item.status, effectiveFrom: item.effectiveFrom, effectiveTo: item.effectiveTo, needsCompletion: !item.effectiveFrom || !item.credentialSecretRef, createdBy: item.createdBy, createdAt: item.createdAt.toISOString(), credentialConfigured: true };
+  return { providerFiscalProfile: item.providerFiscalProfile, providerCode: item.providerCode ?? "NATIONAL", providerEnvironment: item.providerEnvironment ?? "sandbox", providerEmitterId: item.providerEmitterId, providerContractVersion: item.providerContractVersion ?? "1.02", providerRoute: item.providerRoute ?? "national", id: item.id, economicGroupId: item.economicGroupId, supersedesSettingId: item.supersedesSettingId, scopeType: item.scopeType, issuerDocument: item.issuerDocument, ...(item.dpsSeries ? { dpsSeries: item.dpsSeries } : {}), issuerMunicipalityCode: item.issuerMunicipalityCode, status: item.status, effectiveFrom: item.effectiveFrom, effectiveTo: item.effectiveTo, needsCompletion: !item.effectiveFrom || !item.credentialSecretRef, createdBy: item.createdBy, createdAt: item.createdAt.toISOString(), credentialConfigured: true };
 }
 
 // B-LEG-M07-02a — allowlist ESTRITA da resposta pública do documento fiscal (plano §2): id, status, valor e

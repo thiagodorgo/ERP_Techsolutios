@@ -4,6 +4,7 @@
 // Emissor padrão FECHADO em produção: nada sai do servidor até regra/credencial aprovadas (P3: despacho parado).
 import { runCutoverWork, type CutoverAdmission } from "../legacy-import/cutover-work.js";
 import type { FiscalDocumentRepository } from "./fiscal-document.repository.js";
+import { assertPrivateNfseDocumentBinding, isPrivateNfseProvider } from "./providers/private/private-nfse.selection.js";
 import {
   ClosedNfseIssuer,
   NfseDispatchClosedError,
@@ -104,8 +105,15 @@ async function resolveStalledNfseDispatchAdmitted(
       }
     } else {
       const stamp = await readProviderStamp(dependencies.repository, leased);
-      if (!stamp) throw new NfseDispatchClosedError();
-      lookup = await issuer.lookup(stableNfseDispatchKey(leased.id), stamp);
+      const selection = isPrivateNfseProvider(leased.providerCode)
+        ? (await dependencies.buildRequest(leased)).providerSelection : undefined;
+      if (selection) {
+        assertPrivateNfseDocumentBinding(leased, selection);
+        if (!issuer.assertReady) throw new NfseDispatchClosedError();
+        await issuer.assertReady(selection);
+      }
+      if (!stamp && !selection) throw new NfseDispatchClosedError();
+      lookup = await issuer.lookup(stableNfseDispatchKey(leased.id), stamp, selection);
     }
     if ("kind" in lookup && lookup.kind === "confirmed") {
       const outcome = await confirmNational(dependencies.repository, tenantId, leased, generation, lookup);
@@ -184,7 +192,7 @@ async function runDispatch(
 ): Promise<NfseDispatchOutcome> {
   const generation = document.dispatchGeneration!;
   const national = isNationalNfse(document);
-  if (national ? !hasNationalDpsIdentity(document) : !document.providerConnectionId) {
+  if (national ? !hasNationalDpsIdentity(document) : !document.providerConnectionId && !isPrivateNfseProvider(document.providerCode)) {
     const changed = await dependencies.repository.markUnknown(tenantId, document.id, now, generation);
     return changed ? "closed" : "already_resolved";
   }
@@ -200,6 +208,11 @@ async function runDispatch(
   let request: NfseIssueRequest;
   try {
     request = await dependencies.buildRequest(document);
+    if (isPrivateNfseProvider(document.providerCode)) {
+      assertPrivateNfseDocumentBinding(document, request.providerSelection);
+      if (!dependencies.issuer.assertReady) throw new NfseDispatchClosedError();
+      await dependencies.issuer.assertReady(request.providerSelection);
+    }
     if (!national) {
       const stamp = await readProviderStamp(dependencies.repository, document);
       if (stamp) request = { ...request, providerStamp: stamp };
@@ -217,7 +230,7 @@ async function runDispatch(
     if (assertChannelOpen) await assertChannelOpen();
     const result = national
       ? await dependencies.issuer.issue(request, document, assertChannelOpen)
-      : await dependencies.issuer.issue(request);
+      : await dependencies.issuer.issue(request, document, assertChannelOpen);
     if (result.kind === "confirmed") {
       const outcome = await confirmNational(dependencies.repository, tenantId, document, generation, result);
       if (outcome) return outcome;

@@ -3776,3 +3776,28 @@ de recebimentos por fora.
 | `adjustmentCents` | inteiro com sinal. Soma dos ajustes, em centavos. |
 | `receivedMarginCents` | inteiro. Margem conciliada com o provedor, em centavos. Zero enquanto em conciliação ou em disputa. |
 | `state` | `reconciling` (em conciliação), `received` (recebida) ou `disputed` (em contestação). |
+
+## NFS-e — seleção fiscal de provedor privado
+
+O cadastro versionado do emitente fiscal aceita `providerCode` (`NATIONAL`, `FOCUSNFE`,
+`NFEIO`, `PLUGNOTAS`), `providerEnvironment` (`sandbox`, `production`),
+`providerEmitterId`, `providerContractVersion`, `providerRoute` (`municipal`, `national`)
+e `providerFiscalProfile`. Os nomes com sublinhado também são aceitos na entrada.
+Na ausência de seleção, o padrão é `NATIONAL`, contrato `1.02`, em `sandbox`.
+As versões privadas reconhecidas são `focus-v2`, `nfeio-v1` e `2.4.2`, respectivamente.
+A NFE.io exige o identificador não secreto da empresa no provedor.
+
+A configuração nasce `DRAFT`. Trocar provedor, ambiente ou perfil fiscal exige uma nova
+versão; documentos anteriores conservam a versão e o provedor da reserva. O perfil
+aceita somente códigos fiscais e inscrição municipal, incluindo os códigos de ISS e
+IBS/CBS aprovados pelo contador. Credenciais continuam sendo referências ao cofre e
+não aparecem no DTO. O controle de acesso é o já existente de configuração fiscal;
+nenhuma permissão ou concessão nova é criada.
+
+O canal privado nasce desligado. Canal desligado, versão incompleta ou falta de evidência
+de credencial disponível recusam antes da reserva de número. Um timeout não autoriza
+reenviar: o worker consulta a referência original. Aceite assíncrono de cancelamento
+mantém a nota em `CANCELLING`; somente a consulta posterior confirma `CANCELLED`.
+O aviso de retorno autenticado provoca consulta ao provedor e não aplica o estado
+informado no corpo. Valores são obtidos do snapshot fiscal em centavos e convertidos
+apenas na borda da API do fornecedor.
