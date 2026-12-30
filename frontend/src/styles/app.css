@@ -8089,6 +8089,20 @@ button.opmap-os--atd {
 .pat-ab-row[aria-expanded="true"] { background: var(--tela-info-fundo); border-bottom-color: var(--tela-info-borda); }
 .pat-ab-row[aria-current="true"] td:first-child { box-shadow: inset 3px 0 0 var(--tela-info); }
 .pat-ab-row td { padding: 0 12px; height: 40px; max-height: 40px; line-height: 40px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; color: var(--tela-texto-2); }
+@media (max-width: 1040px) {
+  .field-expenses-list {
+    --field-expense-type: 99px;
+    --field-expense-day: 80px;
+    --field-expense-plate: 75px;
+    --field-expense-author: auto;
+    --field-expense-status: 95px;
+    --field-expense-amount: 93px;
+  }
+  .field-expenses-list .pat-ab-table thead th,
+  .field-expenses-list .pat-ab-row td {
+    padding-inline: 8px;
+  }
+}
 .pat-ab-row td:last-child { padding: 0 8px; text-overflow: clip; }
 /* Colunas de dinheiro à direita e tabulares, espelho das regras de .dense-table (B-SAN3-12b, E3/R-E3-4) */
 .pat-ab-table th.dense-col-right, .pat-ab-row td.dense-col-right { text-align: right; }
