@@ -271,7 +271,19 @@ test("T-15 · CA-13: bloco Sem autorização usa o total do servidor e o filtro 
     assert.match(text(blockOf(page.container, "Sem autorização")!), /130\s*Sem autorização/, "o bloco mostra os 130, não os 100 carregados");
     assert.ok(server.listCalls().some((c) => c.url.includes("authorization=none") && c.url.includes("limit=100")), "o endereço abre a lista já filtrada no servidor");
     assert.equal(propsOf(blockOf(page.container, "Sem autorização")!)["aria-pressed"], true);
-    assert.equal(text(elements(page.container, (el) => hasClass(el, "fleet-list-note") && text(el).endsWith("registro(s)"))[0]!), "100 registro(s)", "a janela carregada é a de 100 (a lista pagina no cliente)");
+    assert.equal(text(elements(page.container, (el) => hasClass(el, "fleet-list-note") && text(el).startsWith("mostrando"))[0]!), "mostrando os primeiros 100 de 131 — refine a busca", "a janela carregada é a de 100 e a tela avisa o corte");
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("T-15 · CA-13: lista que cabe na janela segue com a contagem simples, sem aviso de corte", async () => {
+  installServer([vehicle(1, null), vehicle(2, addDays(TODAY, 30))]);
+  const page = await mount(ALL_PERMISSIONS);
+  try {
+    const notes = elements(page.container, (el) => hasClass(el, "fleet-list-note")).map(text);
+    assert.ok(notes.includes("2 registro(s)"), `contagem da lista: ${notes.join(" | ")}`);
+    assert.ok(notes.every((note) => !note.includes("mostrando os primeiros")), "sem corte, sem aviso");
   } finally {
     await page.unmount();
   }
