@@ -19,7 +19,7 @@ const reason = "Documento emitido em duplicidade";
 const code = (status: number, reason: string) => (error: unknown) =>
   error instanceof FiscalDocumentError && error.statusCode === status && error.reason === reason;
 
-function fixture(port: Partial<CTeIssuerPort> = {}, status = "CONFIRMED") {
+function fixture(port: Partial<CTeIssuerPort> = {}, status = "CONFIRMED", personalYard = true) {
   const repo = new InMemoryCteCancelRepository();
   const issuer = Object.assign(new ClosedCTeIssuer(), port);
   const document: CteDocument = {
@@ -37,7 +37,7 @@ function fixture(port: Partial<CTeIssuerPort> = {}, status = "CONFIRMED") {
       listByProcessIds: async () => [],
     } as never, {} as never, {} as never,
     { assertAccess: async () => undefined }, undefined, undefined,
-    { canActInYard: async (_actor, yard) => yard === document.yard_id },
+    { canActInYard: async (_actor, yard) => personalYard && yard === document.yard_id },
     undefined, new CteCancellationService(repo, issuer),
   );
   const controller = new FiscalDocumentController(async () => service);
@@ -54,6 +54,31 @@ test("T-01 GET do processo lista o CT-e com a projeção pública", async () => 
     id: f.document.id, documentType: "CTE", status: "CONFIRMED", number: 7, canOpen: false,
     chargeId: null, issuedAt: null,
   }]);
+});
+
+test("T-01 consulta CT-e do processo oferece cancelamento só a quem tem a ação efetiva", async () => {
+  const f = fixture();
+  const read = (permissions: string[]) => f.controller.listCteForProcess({
+    ...f.request({}),
+    params: { processId: f.document.process_id },
+    tenantContext: { ...f.actor, permissions },
+  } as Request);
+  assert.deepEqual(await read(["fiscal_documents:read", "fiscal_documents:cancel"]), {
+    status: 200,
+    data: [{
+      id: f.document.id, documentType: "CTE", number: 7, status: "CONFIRMED",
+      issuedAt: null, canCancel: true,
+    }],
+  });
+  const readOnly = await read(["fiscal_documents:read"]);
+  assert.equal(readOnly.data[0]?.canCancel, false);
+  const scoped = fixture({}, "CONFIRMED", false);
+  const scopedRead = await scoped.controller.listCteForProcess({
+    ...scoped.request({}),
+    params: { processId: scoped.document.process_id },
+    tenantContext: { ...scoped.actor, permissions: ["fiscal_documents:read", "fiscal_documents:cancel"] },
+  } as Request);
+  assert.equal(scopedRead.data[0]?.canCancel, false);
 });
 
 test("T04B-01 cancela o CT-e confirmado direto para CANCELLED", async () => {

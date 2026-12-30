@@ -158,6 +158,14 @@ export function createFiscalRouter(
     handleAsyncRoute(async (request, response) => send(response, await documentController.readNfseSummary(request))),
   );
   router.get(
+    "/impound-processes/:processId/cte",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      response.setHeader("Cache-Control", "private, no-store");
+      send(response, await documentController.listCteForProcess(request));
+    }),
+  );
+  router.get(
     "/impound-processes/:processId/fiscal-documents",
     requirePermission(FISCAL_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => send(response, await documentController.listForProcess(request))),

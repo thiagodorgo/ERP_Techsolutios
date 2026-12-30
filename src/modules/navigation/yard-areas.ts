@@ -857,6 +857,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/b-leg-m07-02c0-nfse-read-db.test.ts",
   }, [
     "GET /impound-processes/:processId/nfse",
+    "GET /impound-processes/:processId/cte",
   ]),
   ...area({
     area: "notas-fiscais", class: "SEPARA", owner: null,

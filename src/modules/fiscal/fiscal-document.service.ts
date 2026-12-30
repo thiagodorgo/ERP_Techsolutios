@@ -608,6 +608,24 @@ export class FiscalDocumentService {
     return { document: printedDocument, file: { body: Buffer.from(bytes), fileName: `nfse-${document.id}.pdf`, sizeBytes: bytes.byteLength } };
   }
 
+  async listCteForProcess(actor: FiscalActor, processId: string) {
+    if (!UUID.test(processId)) throw processNotFound();
+    const process = await this.documents.loadProcessContext(actor.tenantId, processId);
+    if (!process?.yardId) throw processNotFound();
+    const yardId = process.yardId;
+    await this.assertYardScope(actor, yardId, processNotFound);
+    if (!this.cteCancellation) return [];
+
+    const rows = await this.cteCancellation.repository.listForProcess(actor.tenantId, processId, yardId);
+    const canCancelInYard = actor.permissions.includes("fiscal_documents:cancel")
+      && rows.some((row) => row.status === "CONFIRMED")
+      && await this.personalYardScope.canActInYard(actor, yardId);
+    return rows.map(({ id, documentType, number, status, issuedAt }) => ({
+      id, documentType, number, status, issuedAt,
+      canCancel: canCancelInYard && status === "CONFIRMED",
+    }));
+  }
+
   async listForProcess(actor: FiscalActor, processId: string): Promise<readonly (FiscalDocumentListItem | CteProcessDocument)[]> {
     if (!UUID.test(processId)) throw processNotFound();
     const listContext = await this.documents.loadProcessContext(actor.tenantId, processId);
