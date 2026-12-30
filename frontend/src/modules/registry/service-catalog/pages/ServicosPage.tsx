@@ -1,5 +1,4 @@
 import { Ban, CheckCircle2, FileWarning, Pencil, Plus, RotateCcw, ShieldCheck } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useEffect, useMemo, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
@@ -50,9 +49,6 @@ const STATUS_CARD_LABEL: Record<ServiceCatalogStatusFilter, string | null> = { a
 // O indicador ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
-// Painel estreito: só a tabela rola para o lado, sem apagar a coluna de texto (mesmo padrão de Processos e Reboques).
-
-const tableWidthStyle: CSSProperties = { minWidth: 780 };
 
 // A mesma categoria digitada com caixa ou espaço diferentes é um grupo só.
 function categoryKey(service: ServiceItem): string {
@@ -445,7 +441,7 @@ export function ServicosPage() {
         {dense.total > 0 ? (
           <>
             <div className="pat-service-catalog-table-scroll">
-              <div style={narrow ? undefined : tableWidthStyle}>
+              <div className={narrow ? undefined : "pat-service-table-wide"}>
                 <DenseTable
                   rows={dense.visibleItems}
                   keyForRow={(service) => service.id}

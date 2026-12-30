@@ -13150,7 +13150,8 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   grid-template-columns: repeat(auto-fit, minmax(min(100%, max(200px, 22%)), 1fr));
   gap: var(--space-12);
 }
-.pat-customer-notes { min-height: 56px; padding: var(--space-10); resize: vertical; }
+.pat-customer-notes,
+.pat-service-notes { min-height: 56px; padding: var(--space-10); resize: vertical; }
 .pat-customer-helper { color: var(--text-secondary); font-weight: normal; }
 
 .pat-supplier-scopes,
@@ -13189,6 +13190,9 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-teams-member-detail-list { padding-left: var(--space-16); }
 
 .pat-teams-filter-row { display: flex; align-items: center; gap: var(--space-8); flex-wrap: wrap; }
+
+.pat-service-options { display: flex; align-items: center; gap: var(--space-24); flex-wrap: wrap; }
+.pat-service-table-wide { min-width: 780px; }
 
 .pat-branches-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-12); }
 

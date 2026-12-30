@@ -308,7 +308,7 @@ function sessao(chaves, plataforma) {
 }
 
 // Roda no navegador.
-function medirGeometria(janelaLarga) {
+function medirGeometria({ janelaLarga, colunaValor }) {
   const falhas = [];
   const visivel = (el) => el.getClientRects().length > 0;
   const rotulo = (el) => (el.textContent ?? "").trim().slice(0, 40);
@@ -332,6 +332,7 @@ function medirGeometria(janelaLarga) {
   }
   const de = document.documentElement;
   if (de.scrollWidth > innerWidth + 1) falhas.push(`página rola de lado (${de.scrollWidth} > ${innerWidth})`);
+  let encontrouColunaValor = false;
   for (const tabela of [...document.querySelectorAll(".pat-ab-table, .pat-table")].filter(visivel)) {
     for (let el = tabela.parentElement; el && el !== document.body; el = el.parentElement) {
       if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "visible") {
@@ -342,13 +343,19 @@ function medirGeometria(janelaLarga) {
     // Coluna ilegível: menos de 40 px e o valor cortado (a principal sumiria; uma sigla de duas letras cabe e passa).
     [...tabela.querySelectorAll("thead th")].forEach((th, indice) => {
       const titulo = (th.textContent ?? "").trim();
-      if (!titulo || th.getBoundingClientRect().width >= 40) return;
+      const medeValor = titulo === colunaValor;
+      encontrouColunaValor ||= medeValor;
+      if (!titulo || (!medeValor && th.getBoundingClientRect().width >= 40)) return;
       const celulas = [...tabela.querySelectorAll(`tbody tr:not(.pat-ab-detail-row) > td:nth-child(${indice + 1})`)];
-      if (celulas.some((c) => c.scrollWidth > c.clientWidth + 1)) falhas.push(`coluna ilegível: ${titulo} (${Math.round(th.getBoundingClientRect().width)} px)`);
+      const temCorte = (el) => el.scrollWidth > el.clientWidth + 1;
+      if (celulas.some((c) => temCorte(c) || (medeValor && [...c.querySelectorAll("*")].some((el) => el.clientWidth > 0 && temCorte(el))))) {
+        falhas.push(`coluna ilegível: ${titulo} (${Math.round(th.getBoundingClientRect().width)} px)`);
+      }
     });
     const r = tabela.getBoundingClientRect();
     if (r.right > innerWidth + 1) falhas.push(`lista passa da janela (${Math.round(r.right)} > ${innerWidth})`);
   }
+  if (colunaValor && !encontrouColunaValor) falhas.push(`coluna ausente: ${colunaValor}`);
   const alturas = [...document.querySelectorAll(".pat-ab-row, .pat-table__row")].filter(visivel).map((el) => el.getBoundingClientRect().height);
   if (alturas.some((h) => h > 44.5)) falhas.push(`linha da lista com ${Math.round(Math.max(...alturas))} px (máximo 44)`);
   return [...new Set(falhas)];
@@ -386,6 +393,7 @@ async function main(filtros) {
     browser = await chromium.launch();
     for (const [fatia, nome, rota, opcoes = {}] of escolhidas) {
       const { lista = true, cartoes = true, plataforma = false, pronto, profissional = false, navega = false, fechar, menuPath = rota, linha: seletor = ".pat-ab-row, .pat-table__row" } = opcoes;
+      const colunaValor = { servicos: "Preço base", extrato: "Valor" }[nome];
       const contexto = await browser.newContext({
         viewport: { width: JANELAS[0][0], height: JANELAS[0][1] },
         serviceWorkers: "block",
@@ -471,7 +479,7 @@ async function main(filtros) {
         for (const janela of process.env.CAPTURAS ? [...JANELAS, [1366, 768]] : JANELAS) {
           await page.setViewportSize({ width: janela[0], height: janela[1] });
           await page.waitForTimeout(250);
-          for (const motivo of await page.evaluate(medirGeometria, janela[0] >= 1280)) falha(nomeJanela(janela), motivo);
+          for (const motivo of await page.evaluate(medirGeometria, { janelaLarga: janela[0] >= 1280, colunaValor })) falha(nomeJanela(janela), motivo);
           // CAPTURAS=<pasta> grava uma imagem por rota e janela, para conferência visual.
           if (process.env.CAPTURAS) await page.screenshot({ path: path.join(process.env.CAPTURAS, `${fatia}-${nome}-${janela[0]}x${janela[1]}.png`) });
         }

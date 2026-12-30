@@ -1,4 +1,4 @@
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useEffect, useMemo, useState } from "react";
 
 import { ChoiceField } from "../../../../components/patterns/ChoiceField";
@@ -30,7 +30,6 @@ const SERVER_FIELD_ERRORS: Record<string, { readonly field: ServiceItemField; re
   duplicate_name: { field: "name", message: "Já existe um serviço com este nome." },
 };
 
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 
 export function ServiceFormModal({
   service,
@@ -283,16 +282,15 @@ export function ServiceFormModal({
               )}
             </div>
           ) : null}
-          <div style={{ ...fullWidth, display: "flex", alignItems: "center", gap: "var(--space-24)", flexWrap: "wrap" }}>
+          <div className="pat-form-span pat-service-options">
             <Checkbox label="Exige endereço de destino" checked={requiresDestination} onChange={(event) => setRequiresDestination(event.target.checked)} />
             {isEdit ? <Checkbox label="Serviço ativo" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} /> : null}
           </div>
-          <label className="ui-field" style={fullWidth}>
+          <label className="ui-field pat-form-span">
             <span>Descrição</span>
             <textarea
               id={FIELD_ID.description}
-              className="ui-input"
-              style={{ minHeight: 56, padding: "var(--space-10)", resize: "vertical" }}
+              className="ui-input pat-service-notes"
               rows={2}
               value={description}
               maxLength={2000}
