@@ -9,8 +9,8 @@ import { PRIVATE_NFSE_CONTRACTS, privateNfseDecimal, type PrivateNfseProvider } 
 
 const frozen = [
   ["FOCUSNFE", "focus-v2", "7d2f2701c41afa3c2a0688795daba21ce28423c31ea6f8cb3d5a04bea3084b51"],
-  ["NFEIO", "nfeio-v1", "4655c0bc0894d114041f83decf16e926d50bc099a8ca826338243ee6cb244bbd"],
-  ["PLUGNOTAS", "plugnotas-2.4.2", "eb5e8cbfaabbfe54d740888e96f2d63604ab796986f19931bf536a4bd39973af"],
+  ["NFEIO", "nfeio-v1", "03060236628c725d0973c3f77303205d0b8733902d8d0c7d254aa9da35e2af87"],
+  ["PLUGNOTAS", "plugnotas-2.4.2", "bfe5775d235813f1195b20b4d119bf80f370eaf8d8b9fef3d8c1ca65f8ebaff7"],
 ] as const;
 for (const [provider, file, hash] of frozen) {
   test(`T-CONTRACT-12 ${provider} fixture sintética congelada e mapeamento completo`, async () => {

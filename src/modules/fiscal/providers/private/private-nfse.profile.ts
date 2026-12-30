@@ -11,7 +11,7 @@ export function parsePrivateNfseTaxProfile(value: unknown): PrivateNfseTaxProfil
     regimeTributario: /^(simples_nacional|normal|lucro_real|lucro_presumido|mei)$/,
     codigoOpcaoSimplesNacional: /^[123]$/, regimeEspecialTributacao: /^\d{1,2}$/, tributacaoIss: /^[1234]$/,
     municipioIbge: /^\d{7}$/, cTribNac: /^\d{6}$/, codigoNbs: /^\d{9}$/,
-    issAliquota: /^\d{1,2}(\.\d{1,4})?$/, issTipoTributacao: /^\d{1,2}$/, issExigibilidade: /^\d{1,2}$/,
+    issAliquota: /^\d{1,2}(\.\d{1,4})?$/, issTipoTributacao: /^[0-8]$/, issExigibilidade: /^[1-7]$/,
   };
   const output: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(input)) {

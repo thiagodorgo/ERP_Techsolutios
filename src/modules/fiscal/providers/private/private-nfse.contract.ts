@@ -33,6 +33,7 @@ export type PrivateNfseRequest = Readonly<{
 }>;
 export type PrivateNfseResponse = Readonly<{
   status: number;
+  location?: string;
   body?: unknown;
   bytes?: Uint8Array;
   contentType?: string;

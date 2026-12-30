@@ -5,10 +5,43 @@
   "studiedAt": "2026-12-19",
   "synthetic": true,
   "responses": [
-    { "status": 200, "body": { "situacao": "PROCESSANDO" }, "kind": "processing" },
-    { "status": 200, "body": { "situacao": "CONCLUIDO", "numero": "42" }, "kind": "confirmed" },
-    { "status": 200, "body": { "situacao": "REJEITADO" }, "kind": "rejected" },
-    { "status": 200, "body": { "situacao": "CANCELADO", "protocolo": "protocol-test" }, "kind": "cancelled" },
-    { "status": 200, "body": { "situacao": "CONCLUIDO" }, "kind": "other" }
-  ]
+    {
+      "status": 200,
+      "body": {
+        "situacao": "PROCESSANDO"
+      },
+      "kind": "processing"
+    },
+    {
+      "status": 200,
+      "body": {
+        "situacao": "CONCLUIDO",
+        "numeroNfse": "42"
+      },
+      "kind": "confirmed"
+    },
+    {
+      "status": 200,
+      "body": {
+        "situacao": "REJEITADO"
+      },
+      "kind": "rejected"
+    },
+    {
+      "status": 200,
+      "body": {
+        "situacao": "CANCELADO",
+        "protocoloPrefeitura": "protocol-test"
+      },
+      "kind": "cancelled"
+    },
+    {
+      "status": 200,
+      "body": {
+        "situacao": "CONCLUIDO"
+      },
+      "kind": "other"
+    }
+  ],
+  "publicSpecSha256": "10463c8780fcf972dfbb610a4bbd8cef497e18ef1919ddc694b2070b46f10102"
 }

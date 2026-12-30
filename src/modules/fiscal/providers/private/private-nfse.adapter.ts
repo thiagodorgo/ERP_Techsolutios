@@ -48,13 +48,13 @@ export abstract class PrivateNfseAdapter {
     try { response = await this.deps.transport({ provider: this.provider, environment: this.deps.binding.environment, method, path, headers, ...(body !== undefined ? { body } : {}) }); }
     catch { throw new PrivateNfseFailure("private_provider_unavailable"); }
     if (response.status === 429) throw new PrivateNfseFailure("private_provider_rate_limited", response.retryAfterMs);
-    if (response.status >= 500 || response.status < 200 || (response.status >= 300 && response.status < 400)) throw new PrivateNfseFailure("private_provider_unavailable");
+    if (response.status >= 500 || response.status === 408 || response.status === 425 || response.status < 200 || (response.status >= 300 && response.status < 400)) throw new PrivateNfseFailure("private_provider_unavailable");
     if (response.status === 401 || response.status === 403) throw new NfseDispatchClosedError();
     return response;
   }
   protected status(response: PrivateNfseResponse): NfseStatusResult {
     if (response.status === 404) return { kind: "other", text: "private_provider_not_found" };
-    if (response.status >= 400) return rejection();
+    if (response.status >= 400) throw new PrivateNfseFailure("private_provider_lookup_failed");
     const b = object(response.body);
     const state = this.provider === "FOCUSNFE" ? b.status : this.provider === "NFEIO" ? b.flowStatus : b.situacao;
     const states = this.provider === "FOCUSNFE"
@@ -65,7 +65,7 @@ export abstract class PrivateNfseAdapter {
     if (state === states.cancelled) return { kind: "cancelled", ...(string(b.protocolo) ? { providerEventId: string(b.protocolo) } : {}) };
     if (state === states.rejected) return rejection();
     if (state === states.confirmed) {
-      const number = string(this.provider === "NFEIO" ? b.number : b.numero);
+      const number = string(this.provider === "NFEIO" ? b.number : this.provider === "PLUGNOTAS" ? b.numeroNfse : b.numero);
       return number ? { kind: "confirmed", number } : { kind: "other", text: "private_provider_incomplete" };
     }
     if (states.processing.includes(String(state))) return { kind: "processing" };
@@ -79,18 +79,34 @@ export abstract class PrivateNfseAdapter {
     if (!input.issuer.document || !input.issuer.municipalityCode || !input.recipient.documentKey || !input.service.municipalServiceCode || !input.service.description) throw new PrivateNfseFailure("private_fiscal_data_incomplete");
     const body = this.issueBody(input, value, document);
     const response = await this.send("POST", this.provider === "FOCUSNFE" ? `${this.root}?ref=${ref}` : this.root, body);
-    if (response.status >= 400) return { kind: "rejected", code: "private_provider_rejected" };
     const b = object(response.body);
+    if (response.status === 409 || (this.provider === "FOCUSNFE" && response.status === 422
+      && /j[aá]\s+(?:existe|foi\s+(?:emitid[ao]|utilizad[ao]))/i.test(String(b.mensagem ?? "").slice(0, 1024)))) return { kind: "unknown" };
+    if (response.status >= 400) return { kind: "rejected", code: "private_provider_rejected" };
     const documents = Array.isArray(b.documents) ? b.documents : [];
     if (this.provider === "PLUGNOTAS" && documents.length !== 1) return { kind: "unknown" };
-    const externalId = this.provider === "FOCUSNFE" ? input.stableKey : this.provider === "NFEIO" ? string(b.id) : string(object(documents[0]).id);
+    const externalId = this.provider === "FOCUSNFE" ? input.stableKey : this.provider === "NFEIO" ? this.nfeIoReceipt(response) : string(object(documents[0]).id);
     return externalId ? { kind: "accepted", externalId } : { kind: "unknown" };
+  }
+  private nfeIoReceipt(response: PrivateNfseResponse): string | undefined {
+    const bodyId = string(object(response.body).id);
+    if (response.status === 201) return bodyId && /^[a-zA-Z0-9_-]{1,160}$/.test(bodyId) ? bodyId : undefined;
+    if (response.status !== 202 || !response.location) return undefined;
+    try {
+      const origin = new URL(PROVIDER_CATALOG.nfeio.hosts[this.deps.binding.environment]).origin;
+      const location = new URL(response.location, origin);
+      if (location.origin !== origin || location.username || location.password || location.search || location.hash) return undefined;
+      const match = /^\/(?:v1\/)?companies\/([a-zA-Z0-9_-]+)\/serviceinvoices\/([a-zA-Z0-9_-]{1,160})$/.exec(location.pathname);
+      if (!match || match[1] !== this.deps.binding.emitterId || (bodyId && bodyId !== match[2])) return undefined;
+      return match[2];
+    } catch { return undefined; }
   }
   protected abstract issueBody(input: NfseIssueRequest, value: string, document?: FiscalDocument): unknown;
   protected targetPath(target: NfseStatusTarget) {
+    if (this.provider === "PLUGNOTAS" && "externalId" in target) return `/nfse/consultar/${segment(target.externalId)}`;
     if ("externalId" in target) return `${this.root}/${segment(target.externalId)}`;
     if (this.provider === "FOCUSNFE") return `${this.root}/${segment(target.stableKey)}`;
-    if (this.provider === "NFEIO") return `${this.root}?externalId=${segment(target.stableKey)}`;
+    if (this.provider === "NFEIO") return `${this.root}/external/${segment(target.stableKey)}`;
     throw new PrivateNfseFailure("private_lookup_requires_issuer");
   }
   async lookup(stableKey: string): Promise<NfseLookupResult> {
@@ -102,7 +118,15 @@ export abstract class PrivateNfseAdapter {
     const response = await this.send("GET", path);
     if (response.status === 404) return { found: false };
     if (response.status >= 400) throw new PrivateNfseFailure("private_provider_lookup_failed");
-    const rows = Array.isArray(response.body) ? response.body : undefined;
+    const list = this.provider === "NFEIO" ? object(response.body).serviceInvoices : undefined;
+    let rows = Array.isArray(response.body) ? response.body : Array.isArray(list) ? list : undefined;
+    if (this.provider === "NFEIO" && rows) {
+      const matches = rows.filter((row) => object(row).externalId === stableKey);
+      if (matches.length === 0) return { found: false };
+      const live = matches.filter((row) => object(row).flowStatus !== "IssueFailed");
+      if (live.length > 1) throw new PrivateNfseFailure("private_provider_ambiguous_lookup");
+      rows = live.length ? live : [matches[0]];
+    }
     if (rows && rows.length === 0 && this.provider === "NFEIO") return { found: false };
     if (rows && rows.length !== 1) throw new PrivateNfseFailure("private_provider_ambiguous_lookup");
     const b = object(rows ? rows[0] : response.body);
@@ -128,17 +152,26 @@ export abstract class PrivateNfseAdapter {
     const path = this.provider === "PLUGNOTAS"
       ? `/nfse/cancelar/${segment("externalId" in input.target ? input.target.externalId : "")}`
       : this.targetPath(input.target);
-    const response = await this.send(this.provider === "PLUGNOTAS" ? "POST" : "DELETE", path, this.provider === "NFEIO" ? undefined : { justificativa: input.reason });
+    const response = await this.send(this.provider === "PLUGNOTAS" ? "POST" : "DELETE", path,
+      this.provider === "NFEIO" ? undefined : this.provider === "PLUGNOTAS" ? { motivo: input.reason } : { justificativa: input.reason });
+    if (response.status === 409) return { kind: "unknown" };
     if (response.status >= 400) return { kind: "rejected", code: "private_provider_cancel_rejected" };
-    const protocol = string(object(response.body).protocolo);
+    const body = object(response.body);
+    const protocol = this.provider === "PLUGNOTAS" ? string(object(body.data).protocol) ?? string(body.protocol) : string(body.protocolo);
     if (this.provider === "PLUGNOTAS" && !protocol) return { kind: "unknown" };
     return { kind: "accepted", ...(protocol ? { providerEventId: protocol } : {}) };
   }
   async lookupCancel(context: NfseIssuerContext, stableKey: string, target?: NfseStatusTarget): Promise<NfseCancelLookupResult> {
     this.assertOpen(context);
-    const status = this.provider === "PLUGNOTAS" && !(stableKey.startsWith("nfse-cancel-") && target)
-      ? this.status(await this.send("GET", `/nfse/cancelar/status/${segment(stableKey)}`))
-      : target ? await this.queryStatus(context, target) : undefined;
+    if (this.provider === "PLUGNOTAS" && !(stableKey.startsWith("nfse-cancel-") && target)) {
+      const response = await this.send("GET", `/nfse/cancelar/status/${segment(stableKey)}`);
+      const data = object(object(response.body).data);
+      if (data.protocol !== undefined && data.protocol !== stableKey) throw new PrivateNfseFailure("private_provider_reference_mismatch");
+      if (data.status === "CONCLUIDO") return { found: true, outcome: "accepted", providerEventId: string(data.protocol) ?? stableKey };
+      if (data.status === "REJEITADO") return { found: true, outcome: "rejected", code: "private_provider_cancel_rejected" };
+      return { found: false };
+    }
+    const status = target ? await this.queryStatus(context, target) : undefined;
     if (status?.kind === "cancelled") return { found: true, outcome: "accepted", ...(status.providerEventId ? { providerEventId: status.providerEventId } : {}) };
     if (status?.kind === "cancel_refused") return { found: true, outcome: "rejected", code: status.code };
     return { found: false };
@@ -179,7 +212,11 @@ export abstract class PrivateNfseAdapter {
       const secret = await this.deps.readSecret(this.deps.binding.credentialSecretRef, "webhook_secret");
       if (!secret) return { ok: false };
       const expected = this.provider === "NFEIO" ? `sha1=${createHmac("sha1", secret).update(input.rawBody).digest("hex")}` : secret;
-      const received = input.headers[this.provider === "NFEIO" ? "x-hub-signature" : "authorization"] ?? "";
+      let received = input.headers[this.provider === "NFEIO" ? "x-hub-signature" : "authorization"] ?? "";
+      if (this.provider === "NFEIO") {
+        if (!/^sha1=[a-fA-F0-9]{40}$/.test(received)) return { ok: false };
+        received = received.toLowerCase();
+      }
       if (!timingSafeEqual(createHash("sha256").update(expected).digest(), createHash("sha256").update(received).digest())) return { ok: false };
       const body = object(JSON.parse(Buffer.from(input.rawBody).toString("utf8")));
       const externalRef = string(this.provider === "FOCUSNFE" ? body.ref : this.provider === "NFEIO" ? body.externalId : body.idIntegracao);

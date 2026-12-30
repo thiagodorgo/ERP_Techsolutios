@@ -8,11 +8,11 @@ export class PlugNotasNfseIssuer extends PrivateNfseAdapter {
   protected issueBody(input: NfseIssueRequest, value: string) {
     const r = input.recipient;
     const profile = this.deps.binding.taxProfile;
-    if (!profile?.issTipoTributacao || !profile.issExigibilidade) throw new PrivateNfseFailure("private_fiscal_data_incomplete");
+    if (!profile?.issTipoTributacao || !profile.issExigibilidade || typeof input.service.isWithheld !== "boolean") throw new PrivateNfseFailure("private_fiscal_data_incomplete");
     return [{ idIntegracao: input.stableKey, prestador: { cpfCnpj: input.issuer.document },
       tomador: { cpfCnpj: r.documentKey, razaoSocial: r.displayName,
         endereco: { logradouro: r.street, numero: r.number, bairro: r.neighborhood, codigoCidade: r.ibgeCode, estado: r.state, cep: r.postalCode } },
       servico: [{ codigo: input.service.municipalServiceCode, discriminacao: input.service.description,
-        valor: { servico: Number(value) }, iss: { aliquota: input.service.ratePercent, tipoTributacao: profile.issTipoTributacao, exigibilidade: profile.issExigibilidade } }] }];
+        valor: { servico: Number(value) }, iss: { aliquota: Number(input.service.ratePercent), tipoTributacao: Number(profile.issTipoTributacao), exigibilidade: Number(profile.issExigibilidade), retido: input.service.isWithheld } }] }];
   }
 }

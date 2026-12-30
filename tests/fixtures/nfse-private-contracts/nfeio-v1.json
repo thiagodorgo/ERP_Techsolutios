@@ -5,10 +5,47 @@
   "studiedAt": "2026-12-19",
   "synthetic": true,
   "responses": [
-    { "status": 200, "body": { "flowStatus": "WaitingSend" }, "kind": "processing" },
-    { "status": 200, "body": { "flowStatus": "Issued", "number": "42" }, "kind": "confirmed" },
-    { "status": 200, "body": { "flowStatus": "IssueFailed" }, "kind": "rejected" },
-    { "status": 200, "body": { "flowStatus": "Cancelled" }, "kind": "cancelled" },
-    { "status": 200, "body": { "flowStatus": "FutureStatus" }, "kind": "other" }
-  ]
+    {
+      "status": 200,
+      "body": {
+        "flowStatus": "WaitingSend"
+      },
+      "kind": "processing"
+    },
+    {
+      "status": 200,
+      "body": {
+        "flowStatus": "Issued",
+        "number": "42"
+      },
+      "kind": "confirmed"
+    },
+    {
+      "status": 200,
+      "body": {
+        "flowStatus": "IssueFailed"
+      },
+      "kind": "rejected"
+    },
+    {
+      "status": 200,
+      "body": {
+        "flowStatus": "Cancelled"
+      },
+      "kind": "cancelled"
+    },
+    {
+      "status": 200,
+      "body": {
+        "flowStatus": "FutureStatus"
+      },
+      "kind": "other"
+    }
+  ],
+  "sdkSource": "https://github.com/nfe/client-nodejs/blob/master/src/core/resources/service-invoices.ts",
+  "sdkBlob": "6ef6d1694a352dc1ee28338180d12405fa3457a3",
+  "asyncReceipt": {
+    "status": 202,
+    "location": "/v1/companies/company-test/serviceinvoices/invoice-test"
+  }
 }

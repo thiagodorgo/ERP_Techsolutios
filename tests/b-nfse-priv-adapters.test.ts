@@ -54,20 +54,20 @@ test("T-F-03 Focus congela rota municipal/nacional e ciclo completo", async () =
   assert.equal(r.calls[2].method, "DELETE");
 });
 test("T-N-04 NFE.io recupera 202 por externalId e baixa bytes", async () => {
-  const r = rig("NFEIO", [{ status: 202, body: { id: "invoice-test", flowStatus: "WaitingSend" } },
+  const r = rig("NFEIO", [{ status: 202, location: "/v1/companies/company-test/serviceinvoices/invoice-test", body: { id: "invoice-test", flowStatus: "WaitingSend" } },
     { status: 200, body: [{ id: "invoice-test", externalId: request.stableKey, flowStatus: "Issued", number: "42" }] },
     { status: 200, bytes: new TextEncoder().encode("%PDF-test"), contentType: "application/pdf" }]);
   assert.deepEqual(await r.issuer.issue(request), { kind: "accepted", externalId: "invoice-test" });
   assert.equal((r.calls[0].body as any).externalId, request.stableKey);
   assert.equal((r.calls[0].body as any).servicesAmount, 123.45);
   assert.deepEqual(await r.issuer.lookup(request.stableKey), { found: true, externalId: "invoice-test" });
-  assert.match(r.calls[1].path, /externalId=nfse-document-test/);
+  assert.equal(r.calls[1].path, "/v1/companies/company-test/serviceinvoices/external/nfse-document-test");
   const pdf = await r.issuer.fetchPdf({ tenantId: binding.tenantId, issuerSettingId: binding.issuerSettingId, yardId: "yard-test", externalId: "invoice-test" });
   assert.equal(new TextDecoder().decode(pdf.bytes), "%PDF-test"); assert.equal(r.calls.filter(c => c.method === "POST").length, 1);
 });
 test("T-P-05 PlugNotas preserva idIntegracao e protocolo", async () => {
   const r = rig("PLUGNOTAS", [{ status: 201, body: { documents: [{ id: "invoice-test", idIntegracao: request.stableKey }] } },
-    { status: 200, body: { protocolo: "protocol-test" } }, { status: 200, body: { situacao: "CANCELADO", protocolo: "protocol-test" } }]);
+    { status: 200, body: { data: { protocol: "protocol-test" } } }, { status: 200, body: { data: { status: "CONCLUIDO", protocol: "protocol-test" } } }]);
   assert.deepEqual(await r.issuer.issue(request), { kind: "accepted", externalId: "invoice-test" });
   assert.equal((r.calls[0].body as any[]).length, 1); assert.equal((r.calls[0].body as any[])[0].idIntegracao, request.stableKey);
   assert.deepEqual(await r.issuer.cancel({ issuer: r.context, target: { externalId: "invoice-test" }, stableKey: "cancel-test", reason: "Cancelamento solicitado no teste" }), { kind: "accepted", providerEventId: "protocol-test" });
@@ -77,8 +77,8 @@ test("T-P-05 PlugNotas preserva idIntegracao e protocolo", async () => {
 test("T-AUD-09 resposta desconhecida ou incompleta não autoriza nem vaza texto livre", async () => {
   for (const provider of ["FOCUSNFE", "NFEIO", "PLUGNOTAS"] as const) {
     const r = rig(provider, [{ status: 400, body: { message: "synthetic-secret <xml> Dados pessoais" } }]);
-    const status = await r.issuer.queryStatus(r.context, { externalId: "invoice-test" });
-    assert.deepEqual(status, { kind: "rejected", code: "private_provider_rejected", message: "O provedor recusou a nota. Confira os dados fiscais com o contador." });
+    const status = await r.issuer.issue(request);
+    assert.deepEqual(status, { kind: "rejected", code: "private_provider_rejected" });
     assert.doesNotMatch(JSON.stringify(status), /synthetic-secret|<xml>|Dados pessoais/);
   }
 });
@@ -139,4 +139,62 @@ test("T-F-03 código nacional vem do serviço congelado e não do padrão do emi
   const document = { dpsNumber: "17", dpsSeries: "1" } as import("../src/modules/fiscal/fiscal-document.types.js").FiscalDocument;
   await r.issuer.issue(input, document);
   assert.equal((r.calls[0].body as any).codigo_tributacao_nacional_iss, "010101");
+});
+
+test("T-P-05 PlugNotas serializa os tipos de ISS da especificação 2.4.2", async () => {
+  const r = rig("PLUGNOTAS", [{ status: 201, body: { documents: [{ id: "invoice-test" }] } }]);
+  await r.issuer.issue(request);
+  const iss = (r.calls[0].body as any[])[0].servico[0].iss;
+  assert.equal(iss.aliquota, 2); assert.equal(iss.tipoTributacao, 1); assert.equal(iss.exigibilidade, 1); assert.equal(iss.retido, false);
+});
+test("T-P-05 consulta resumida usa numeroNfse e não o número do RPS", async () => {
+  const r = rig("PLUGNOTAS", [{ status: 200, body: [{ situacao: "CONCLUIDO", numero: 99, numeroNfse: "42" }] }]);
+  assert.deepEqual(await r.issuer.queryStatus(r.context, { externalId: "invoice-test" }), { kind: "confirmed", number: "42" });
+  assert.equal(r.calls[0].path, "/nfse/consultar/invoice-test");
+});
+test("T-P-05 cancelamento usa motivo e lê data.protocol e data.status", async () => {
+  const r = rig("PLUGNOTAS", [{ status: 200, body: { data: { protocol: "protocol-test" } } }, { status: 200, body: { data: { status: "CONCLUIDO", protocol: "protocol-test" } } }]);
+  const reason = "Cancelamento solicitado no teste";
+  assert.deepEqual(await r.issuer.cancel({ issuer: r.context, target: { externalId: "invoice-test" }, stableKey: "cancel-test", reason }), { kind: "accepted", providerEventId: "protocol-test" });
+  assert.deepEqual(r.calls[0].body, { motivo: reason });
+  assert.deepEqual(await r.issuer.lookupCancel(r.context, "protocol-test", { externalId: "invoice-test" }), { found: true, outcome: "accepted", providerEventId: "protocol-test" });
+});
+
+test("T-N-04 aceite 202 sem corpo usa Location da empresa congelada", async () => {
+  const r = rig("NFEIO", [{ status: 202, location: "/v1/companies/company-test/serviceinvoices/invoice-test" }]);
+  assert.deepEqual(await r.issuer.issue(request), { kind: "accepted", externalId: "invoice-test" });
+  const missing = rig("NFEIO", [{ status: 202, body: { id: "invoice-test" } }]);
+  assert.deepEqual(await missing.issuer.issue(request), { kind: "unknown" });
+  assert.equal(missing.calls.length, 1);
+});
+test("T-N-04 recuperação usa endpoint external e filtra serviceInvoices", async () => {
+  const r = rig("NFEIO", [{ status: 200, body: { serviceInvoices: [{ id: "not-the-invoice", externalId: "different-ref", flowStatus: "Issued" }, { id: "invoice-test", externalId: request.stableKey, flowStatus: "WaitingSend" }], page: 1 } }]);
+  assert.deepEqual(await r.issuer.lookup(request.stableKey), { found: true, externalId: "invoice-test" });
+  assert.equal(r.calls[0].path, "/v1/companies/company-test/serviceinvoices/external/nfse-document-test");
+});
+
+test("T-IDEM-11 conflito 409 permanece incerto até consultar o provedor", async () => {
+  for (const provider of ["FOCUSNFE", "NFEIO", "PLUGNOTAS"] as const) {
+    const r = rig(provider, [{ status: 409, body: { message: "synthetic private response" } }]);
+    assert.deepEqual(await r.issuer.issue(request), { kind: "unknown" }); assert.equal(r.calls.length, 1);
+  }
+});
+test("T-WH-08 NFE.io aceita o hexadecimal maiúsculo documentado sem alterar os bytes", async () => {
+  const rawBody = Buffer.from(JSON.stringify({ id: "invoice-test", externalId: request.stableKey, flowStatus: "Issued" }));
+  const signature = `sha1=${createHmac("sha1", "synthetic-secret").update(rawBody).digest("hex").toUpperCase()}`;
+  const r = rig("NFEIO");
+  assert.equal((await r.issuer.verifyWebhook({ rawBody, headers: { "x-hub-signature": signature } })).ok, true);
+});
+
+test("T-AUD-09 erro HTTP na consulta não declara a nota rejeitada", async () => {
+  const r = rig("NFEIO", [{ status: 400, body: { message: "synthetic-secret <xml> Dados pessoais" } }]);
+  await assert.rejects(r.issuer.queryStatus(r.context, { externalId: "invoice-test" }), (error: unknown) => {
+    assert.equal((error as { code: string }).code, "private_provider_lookup_failed");
+    assert.match(String(error), /Não foi possível confirmar/);
+    assert.doesNotMatch(String(error), /synthetic-secret|<xml>|Dados pessoais/); return true;
+  });
+});
+test("T-IDEM-11 referência Focus já existente exige consulta sem rejeitar a emissão", async () => {
+  const r = rig("FOCUSNFE", [{ status: 422, body: { mensagem: "Esta referência já existe" } }]);
+  assert.deepEqual(await r.issuer.issue(request), { kind: "unknown" });
 });

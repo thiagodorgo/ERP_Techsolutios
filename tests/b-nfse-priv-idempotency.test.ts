@@ -36,7 +36,7 @@ test("T-IDEM-11 timeout consulta antes de reenviar e conserva o provedor da rese
 test("T-IDEM-11 limite 429 devolve à fila e respeita Retry-After sem consumir outra tentativa", async () => {
   const { repository, request, document, now } = fixture(); let calls = 0;
   const issuer = createPrivateNfseRuntime({ enabled: true, national: new ClosedNfseIssuer(), credentialsAvailable: async () => true, readSecret: async () => "synthetic-secret", transport: async () => {
-    calls++; return calls === 1 ? { status: 429, retryAfterMs: 12000 } : { status: 202, body: { id: "invoice-test", flowStatus: "WaitingSend" } };
+    calls++; return calls === 1 ? { status: 429, retryAfterMs: 12000 } : { status: 202, location: "/v1/companies/company-test/serviceinvoices/invoice-test", body: { id: "invoice-test", flowStatus: "WaitingSend" } };
   } });
   const deps = { repository, issuer, buildRequest: async () => request };
   await dispatchNextPendingNfse("org-test", deps, { now });

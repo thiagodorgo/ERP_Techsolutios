@@ -31,3 +31,9 @@ test("T-CONTRACT-12 arquivo Focus usa a raiz do host sem prefixar v2", async () 
   await transport({ provider: "FOCUSNFE", environment: "production", method: "GET", path: "/arquivos/fixture-test.pdf", headers: {} });
   assert.deepEqual(urls, ["https://api.focusnfe.com.br/arquivos/fixture-test.pdf"]);
 });
+
+test("T-N-04 transporte conserva Location de 202 com JSON vazio", async () => {
+  const location = "/v1/companies/company-test/serviceinvoices/invoice-test";
+  const transport = createPrivateNfseTransport({ enabled: true, fetch: async () => new Response(null, { status: 202, headers: { location, "content-type": "application/json" } }) });
+  assert.deepEqual(await transport({ provider: "NFEIO", environment: "sandbox", method: "POST", path: "/v1/companies/company-test/serviceinvoices", headers: {}, body: {} }), { status: 202, location });
+});

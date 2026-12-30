@@ -47,10 +47,13 @@ export function createPrivateNfseTransport(options: { readonly enabled?: boolean
       let offset = 0;
       for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
       const contentType = response.headers.get("content-type") ?? "";
+      const location = response.headers.get("location");
+      const receipt = location ? { location } : {};
+      if (bytes.length === 0) return { status: response.status, ...receipt };
       if (contentType.split(";")[0].trim().toLowerCase() === "application/json") {
-        return { status: response.status, body: JSON.parse(Buffer.from(bytes).toString("utf8")) };
+        return { status: response.status, ...receipt, body: JSON.parse(Buffer.from(bytes).toString("utf8")) };
       }
-      return { status: response.status, bytes, contentType };
+      return { status: response.status, ...receipt, bytes, contentType };
     } catch (error) {
       if (error instanceof PrivateNfseFailure) throw error;
       throw new PrivateNfseFailure("private_provider_unavailable");
