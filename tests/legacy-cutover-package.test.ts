@@ -6,11 +6,10 @@ import {
   CUTOVER_PACKAGE_VERSION,
   sealCutoverPackage,
   verifyCutoverPackage,
-  type CutoverPackage,
-  type CutoverPackageInput,
 } from "../src/modules/legacy-import/cutover-package.js";
 
-const identity: CutoverPackageInput["identity"] = {
+const identity = {
+  organization_ref: "organization-approved",
   batch_ref: "batch-approved",
   snapshot_sha256: "a".repeat(64),
   manifest_sha256: "b".repeat(64),
@@ -19,14 +18,11 @@ const identity: CutoverPackageInput["identity"] = {
   transformer_version: "v2",
 };
 
-function rollbackProof(mode: "pre_open" | "post_open"): Record<string, unknown> {
+function rollbackProof(mode: "pre_open" | "post_open", scope: Partial<typeof identity>) {
   const payload = {
+    ...scope,
     mode,
     status: "passed",
-    snapshot_sha256: identity.snapshot_sha256,
-    approved_head: identity.approved_head,
-    contract_version: identity.contract_version,
-    batch_ref: identity.batch_ref,
     started_at: "2027-01-02T03:00:00.000Z",
     finished_at: "2027-01-02T03:02:00.000Z",
     source_frozen: true,
@@ -44,63 +40,117 @@ function rollbackProof(mode: "pre_open" | "post_open"): Record<string, unknown> 
   };
 }
 
-function validInput(): CutoverPackageInput {
+function proofs(scope: Partial<typeof identity> = identity) {
+  const receipt = { ...scope, status: "passed" as const, integrity_sha256: "e".repeat(64) };
   return {
-    identity,
-    acceptance_rehearsal: { execution_ref: "rehearsal-2", integrity_sha256: "d".repeat(64) },
-    comparison: { consistent: true, differences: [] },
-    restore: { status: "passed", integrity_sha256: "e".repeat(64) },
-    rollback_pre_open: rollbackProof("pre_open"),
-    rollback_post_open: rollbackProof("post_open"),
-    final_manifest_sha256: "f".repeat(64),
-    window_ms: 5400000,
+    acceptance_rehearsal: { ...receipt, execution_ref: "rehearsal-2" },
+    comparison: { ...scope, consistent: true, differences: [] },
+    restore: receipt,
+    rollback_pre_open: rollbackProof("pre_open", scope),
+    rollback_post_open: rollbackProof("post_open", scope),
+    load: receipt,
+    counts: receipt,
+    approvals: receipt,
+    final_manifest: { ...scope, integrity_sha256: identity.manifest_sha256 },
+    window: { ...scope, window_ms: 5400000 },
   };
 }
 
-test("T-10D-01: pacote fechado é imutável e qualquer divergência de um único hash falha fechado", () => {
+function validInput() {
+  return {
+    identity,
+    ...proofs(),
+  };
+}
+
+test("T-10D-01 · pacote fechado é imutável e qualquer divergência de hash bloqueia", () => {
   const sealed = sealCutoverPackage(validInput());
   assert.equal(sealed.schema_version, CUTOVER_PACKAGE_VERSION);
   assert.equal(sealed.status, "ready");
   assert.deepEqual(sealed.blocker_codes, []);
   assert.equal(sealed.sealed, true);
   assert.deepEqual(verifyCutoverPackage(sealed), { status: "ready" });
-
-  // Determinístico: fechar duas vezes produz o MESMO resumo criptográfico.
   assert.equal(sealCutoverPackage(validInput()).integrity_sha256, sealed.integrity_sha256);
-
-  // Somente leitura depois de fechado.
   assert.equal(Object.isFrozen(sealed), true);
   assert.equal(Object.isFrozen(sealed.identity), true);
   assert.equal(Object.isFrozen(sealed.rollback), true);
-
-  // Altera um único hash (formato ainda válido): a verificação derruba.
-  const tampered = {
+  assert.deepEqual(verifyCutoverPackage({
     ...sealed,
     identity: { ...sealed.identity, snapshot_sha256: "9".repeat(64) },
-  } as CutoverPackage;
-  assert.deepEqual(verifyCutoverPackage(tampered), { status: "blocked" });
-
-  // Altera a própria assinatura: derruba.
+  }), { status: "blocked" });
   assert.deepEqual(verifyCutoverPackage({ ...sealed, integrity_sha256: "0".repeat(64) }), { status: "blocked" });
 });
 
-test("T-10D-02: pacote não contém autorização de produção antecipada", () => {
-  const withAuthorization = {
-    ...validInput(),
-    acceptance_rehearsal: { execution_ref: "rehearsal-2", integrity_sha256: "d".repeat(64), owner_order: true },
-  };
-  const sealed = sealCutoverPackage(withAuthorization);
+test("T-10D-02 · pacote não contém autorização de produção antecipada", () => {
+  const input = validInput();
+  const sealed = sealCutoverPackage({
+    ...input,
+    acceptance_rehearsal: { ...input.acceptance_rehearsal, owner_order: true },
+  });
   assert.equal(sealed.status, "blocked");
   assert.ok(sealed.blocker_codes.includes("production_authorization_forbidden"));
   assert.deepEqual(verifyCutoverPackage(sealed), { status: "blocked" });
 });
 
-test("prova ausente ou divergente bloqueia o pacote", () => {
-  const withoutPostOpen = { ...validInput(), rollback_post_open: { ...rollbackProof("post_open"), status: "failed" } };
-  const sealed = sealCutoverPackage(withoutPostOpen);
-  assert.equal(sealed.status, "blocked");
-  assert.ok(sealed.blocker_codes.includes("rollback_post_open_invalid"));
-
-  const comparisonDivergent = { ...validInput(), comparison: { consistent: false, differences: ["counts"] } };
-  assert.ok(sealCutoverPackage(comparisonDivergent).blocker_codes.includes("comparison_invalid"));
+test("prova reprovada bloqueia o pacote", () => {
+  const input = validInput();
+  assert.ok(sealCutoverPackage({
+    ...input,
+    rollback_post_open: { ...input.rollback_post_open, status: "failed" },
+  }).blocker_codes.includes("rollback_post_open_invalid"));
+  assert.ok(sealCutoverPackage({
+    ...input,
+    comparison: { ...input.comparison, consistent: false, differences: ["counts"] },
+  }).blocker_codes.includes("comparison_invalid"));
 });
+
+const proofBlockers = {
+  acceptance_rehearsal: "acceptance_rehearsal_invalid",
+  comparison: "comparison_invalid",
+  restore: "restore_proof_invalid",
+  rollback_pre_open: "rollback_pre_open_invalid",
+  rollback_post_open: "rollback_post_open_invalid",
+  load: "load_proof_invalid",
+  counts: "counts_proof_invalid",
+  approvals: "approvals_proof_invalid",
+  final_manifest: "final_manifest_invalid",
+  window: "window_invalid",
+} as const;
+
+const otherIdentity = {
+  organization_ref: "organization-other",
+  batch_ref: "batch-other",
+  snapshot_sha256: "9".repeat(64),
+  manifest_sha256: "8".repeat(64),
+  approved_head: "7".repeat(40),
+  contract_version: "v3",
+  transformer_version: "v4",
+};
+
+for (const [name, blocker] of Object.entries(proofBlockers)) {
+  const proof = name as keyof typeof proofBlockers;
+  test(`T-10D-01 · ${proof} de outro escopo bloqueia`, () => {
+    for (const key of Object.keys(otherIdentity) as (keyof typeof identity)[]) {
+      const replacement = proofs({ ...identity, [key]: otherIdentity[key] })[proof];
+      const sealed = sealCutoverPackage({ ...validInput(), [proof]: replacement });
+      assert.equal(sealed.status, "blocked", key);
+      assert.deepEqual(sealed.blocker_codes, [blocker], key);
+    }
+  });
+
+  test(`T-10D-01 · ${proof} sem identidade bloqueia`, () => {
+    for (const key of Object.keys(identity) as (keyof typeof identity)[]) {
+      const partial: Partial<typeof identity> = { ...identity };
+      delete partial[key];
+      const sealed = sealCutoverPackage({ ...validInput(), [proof]: proofs(partial)[proof] });
+      assert.equal(sealed.status, "blocked", key);
+      assert.deepEqual(sealed.blocker_codes, [blocker], key);
+    }
+  });
+
+  test(`T-10D-01 · ${proof} ausente bloqueia`, () => {
+    const sealed = sealCutoverPackage({ ...validInput(), [proof]: undefined });
+    assert.equal(sealed.status, "blocked");
+    assert.deepEqual(sealed.blocker_codes, [blocker]);
+  });
+}
