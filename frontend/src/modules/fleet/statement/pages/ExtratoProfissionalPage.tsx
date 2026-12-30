@@ -16,7 +16,6 @@ import { useTenantContext } from "../../../../providers/TenantProvider";
 import { getOperatorProfileDisplayName } from "../../../registry/operator-profiles/operator-profiles.adapter";
 import { useOperatorProfiles } from "../../../registry/operator-profiles/useOperatorProfiles";
 import type { OperatorProfilesFilters } from "../../../registry/operator-profiles/operator-profiles.types";
-import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 import { StatementAdjustmentModal } from "../components/StatementAdjustmentModal";
 import {
   describeBalance,
@@ -101,7 +100,6 @@ function filterText(filter: ListFilter): string {
 // real /api/v1/professional-statements. Comportamento AutEM (linha = parcela, saldo corrente, badge
 // liquidado/pendente) no design system do ERP. §2.8/LGPD: NUNCA CNH/dado sensível — só nome/id do profissional.
 export function ExtratoProfissionalPage() {
-  const compactKpis = useNarrowScreen();
   const { operatorProfileId: paramId } = useParams();
   const navigate = useNavigate();
   // Trocar o profissional recomeça a tela; quem veio do seletor (setas do teclado) continua com o foco nele.
@@ -435,7 +433,7 @@ export function ExtratoProfissionalPage() {
         />
       ) : (
         <>
-          <div className={kpiRowClass(compactKpis ? 2 : 4)} aria-busy={loading || undefined}>
+          <div className={kpiRowClass(narrow ? 2 : 4)} aria-busy={loading || undefined}>
             {kpiCards.map((card, index) => {
               // "Lançamentos" ligado é a tela sem filtro: publica o estado, sem o selo.
               const marked = card.pressed && index < kpiCards.length - 1;
