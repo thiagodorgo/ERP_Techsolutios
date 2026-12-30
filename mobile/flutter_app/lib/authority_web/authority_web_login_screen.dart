@@ -190,6 +190,13 @@ class _AuthorityWebLoginScreenState
               tone: PillTone.danger,
             ),
           ),
+          if (error == kAuthorityLoginRefusedMessage) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Guincheiros entram pelo aplicativo no celular.',
+              style: TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo),
+            ),
+          ],
           const SizedBox(height: 14),
         ] else if (notice != null && !_checking) ...[
           _live(
