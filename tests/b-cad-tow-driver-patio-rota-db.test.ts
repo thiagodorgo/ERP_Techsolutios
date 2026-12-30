@@ -161,4 +161,36 @@ if (!connectionString) {
       (error: any) => error.statusCode === 403 && error.reason === "branch_scope_forbidden",
     );
   });
+
+  test("P-VOTOS-2512-6: o repositório confere o pátio informado antes de gravar o PATCH", async () => {
+    const { RlsPrismaTowDriverRepository } = await import("../src/modules/tow-drivers/tow-driver-prisma.repository.js");
+    const { TowDriverError } = await import("../src/modules/tow-drivers/tow-driver.types.js");
+    const { insertFilialSql } = await import("./helpers/yard-branch-seed.js");
+    const { admin, client } = h!;
+    const actor = await novoUsuario(h!, org, "gestor-filial", "manager");
+    const { branch_id: filial } = await admin.yard.findUniqueOrThrow({ where: { id: patioA }, select: { branch_id: true } });
+    assert.ok(filial);
+    await admin.userAccessScope.create({
+      data: { tenant_id: org, user_id: actor.userId, scope_type: "BRANCH", branch_id: filial, created_by: actor.userId, updated_by: actor.userId },
+    });
+    const outraFilial = await insertFilialSql(admin, org);
+    const outroPatio = await admin.yard.create({
+      data: { tenant_id: org, branch_id: outraFilial, name: "Pátio da segunda filial", address: "Endereço sintético" },
+    });
+    const { id: driverId } = await admin.towDriver.create({
+      data: { tenant_id: org, branch_id: filial, supplier_id: prestador, full_name: "Guincheiro da primeira filial", yard_id: patioA },
+    });
+    const repository = new RlsPrismaTowDriverRepository(client);
+    const input = { tenantId: org, driverId, updatedBy: actor.userId };
+    const nominal = await repository.update({ ...input, yardId: patioA, fullName: "Nome confirmado" });
+    assert.equal(nominal?.fullName, "Nome confirmado");
+
+    const persisted = () => admin.towDriver.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: org, id: driverId } } });
+    const before = await persisted();
+    await assert.rejects(
+      () => repository.update({ ...input, yardId: outroPatio.id, fullName: "Nome que seria gravado" }),
+      (error: unknown) => error instanceof TowDriverError && error.statusCode === 404 && error.reason === "yard_not_found",
+    );
+    assert.deepEqual(await persisted(), before, "a recusa não altera nenhum campo do guincheiro");
+  });
 }

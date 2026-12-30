@@ -26,7 +26,6 @@ const READ_ONLY: ImpoundActorContext["permissions"] = ["impound:read"];
 
 type Admin = ReturnType<typeof createPrismaClient>;
 type Service = import("../src/modules/impound/impound.service.js").ImpoundService;
-type Repository = import("../src/modules/impound/impound-prisma.repository.js").RlsPrismaImpoundRepository;
 type TenantCtx = {
   readonly tenantId: string;
   readonly profileId: string;
@@ -40,12 +39,24 @@ function uniq(): string {
   return randomUUID().replaceAll("-", "").slice(0, 12);
 }
 
-async function bootstrap(connection: string): Promise<{ admin: Admin; service: Service; repository: Repository }> {
+async function bootstrap(connection: string) {
   const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
   const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
   const admin = createPrismaClient(connection);
-  const repository = new RlsPrismaImpoundRepository(admin);
-  return { admin, service: new ImpoundService(repository), repository };
+  try {
+    const role = await createEphemeralRole(admin, connection);
+    const repository = new RlsPrismaImpoundRepository(role.client);
+    return {
+      admin,
+      role,
+      service: new ImpoundService(repository),
+      repository,
+      predicateRepository: new RlsPrismaImpoundRepository(admin),
+    };
+  } catch (error) {
+    await admin.$disconnect();
+    throw error;
+  }
 }
 
 async function seedTenant(admin: Admin, suffix: string): Promise<TenantCtx> {
@@ -119,18 +130,31 @@ if (!connectionString) {
     skip: "Defina DATABASE_URL, suba o PostgreSQL 16 e aplique as migrações para executar esta suíte.",
   });
 } else {
-  const { admin, service, repository } = await bootstrap(connectionString);
+  const { admin, role, service, repository, predicateRepository } = await bootstrap(connectionString);
   test.after(async () => {
-    await admin.$disconnect();
+    try {
+      await role.drop();
+    } finally {
+      await admin.$disconnect();
+    }
+  });
+
+  test.before(async () => {
+    const [posture] = await role.client.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
+      SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user
+    `;
+    assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
   });
 
   // ── T-05 · o CHECK real recusa o que a validação da rota também recusa ────────────────────────────────────
   test("T-05 -db: CHECK do banco recusa intervalo invertido, km negativo, valor negativo e enum inválido", async () => {
     const ctx = await seedTenant(admin, uniq());
     const processId = await openProcess(service, ctx);
+    const execute = (sql: string, ...params: unknown[]) =>
+      withTenantRls(role.client, ctx.tenantId, (tx) => tx.$executeRawUnsafe(sql, ...params));
 
     await assert.rejects(
-      admin.$executeRawUnsafe(
+      execute(
         `INSERT INTO process_legal_restrictions (tenant_id, process_id, type, reason, origin, valid_from, valid_to, closure_reason)
          VALUES ($1::uuid, $2::uuid, 'RENAJUD', 'Motivo', 'MANUAL', '2026-12-10T00:00:00Z', '2026-12-01T00:00:00Z', 'Baixa')`,
         ctx.tenantId,
@@ -140,14 +164,13 @@ if (!connectionString) {
       "valid_to anterior a valid_from tem de ser recusado pelo CHECK",
     );
 
-    const [row] = (await admin.$queryRawUnsafe(
-      `INSERT INTO process_legal_restrictions (tenant_id, process_id, type, reason, origin, valid_from)
-       VALUES ($1::uuid, $2::uuid, 'BLOCK', 'Motivo', 'MANUAL', '2026-12-01T00:00:00Z') RETURNING id::text`,
-      ctx.tenantId,
-      processId,
-    )) as Array<{ id: string }>;
+    const [row] = await withTenantRls(role.client, ctx.tenantId, (tx) => tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO process_legal_restrictions (tenant_id, process_id, type, reason, origin, valid_from)
+      VALUES (${ctx.tenantId}::uuid, ${processId}::uuid, 'BLOCK', 'Motivo', 'MANUAL', '2026-12-01T00:00:00Z')
+      RETURNING id::text
+    `);
     await assert.rejects(
-      admin.$executeRawUnsafe(
+      execute(
         `UPDATE process_legal_restrictions SET valid_to = '2026-11-01T00:00:00Z', closure_reason = 'Baixa' WHERE id = $1::uuid`,
         row!.id,
       ),
@@ -156,7 +179,7 @@ if (!connectionString) {
     );
 
     await assert.rejects(
-      admin.$executeRawUnsafe(
+      execute(
         `INSERT INTO process_legal_restrictions (tenant_id, process_id, type, reason, origin, valid_from)
          VALUES ($1::uuid, $2::uuid, 'GRAVAME', 'Motivo', 'MANUAL', '2026-12-01T00:00:00Z')`,
         ctx.tenantId,
@@ -166,7 +189,7 @@ if (!connectionString) {
       "tipo fora da allowlist tem de ser recusado pelo CHECK",
     );
     await assert.rejects(
-      admin.$executeRawUnsafe(
+      execute(
         `INSERT INTO process_legal_restrictions (tenant_id, process_id, type, reason, origin, valid_from)
          VALUES ($1::uuid, $2::uuid, 'RENAJUD', 'Motivo', 'CONSULTA', '2026-12-01T00:00:00Z')`,
         ctx.tenantId,
@@ -176,7 +199,7 @@ if (!connectionString) {
       "origem fora da allowlist tem de ser recusada pelo CHECK",
     );
     await assert.rejects(
-      admin.$executeRawUnsafe(
+      execute(
         `INSERT INTO process_legal_restrictions (tenant_id, process_id, type, reason, origin, valid_from, valid_to, closure_reason)
          VALUES ($1::uuid, $2::uuid, 'RENAJUD', 'Motivo', 'MANUAL', '2026-12-01T00:00:00Z', '2026-12-05T00:00:00Z', NULL)`,
         ctx.tenantId,
@@ -187,7 +210,7 @@ if (!connectionString) {
     );
 
     await assert.rejects(
-      admin.$executeRawUnsafe(
+      execute(
         `INSERT INTO process_operational_profiles (tenant_id, process_id, removal_km) VALUES ($1::uuid, $2::uuid, -1)`,
         ctx.tenantId,
         processId,
@@ -196,7 +219,7 @@ if (!connectionString) {
       "km negativo tem de ser recusado pelo CHECK",
     );
     await assert.rejects(
-      admin.$executeRawUnsafe(
+      execute(
         `INSERT INTO process_operational_profiles (tenant_id, process_id, declared_vehicle_value) VALUES ($1::uuid, $2::uuid, -0.01)`,
         ctx.tenantId,
         processId,
@@ -253,17 +276,17 @@ if (!connectionString) {
     // M1 — o predicado tenant_id do repositório é a ÚLTIMA barreira: chamada DIRETA (sem o portão 404 do
     // serviço) sob cliente superuser, onde o RLS não atua. Sem o predicado, a restrição de A vaza para B.
     assert.deepEqual(
-      await repository.listLegalRestrictions(b.tenantId, processA),
+      await predicateRepository.listLegalRestrictions(b.tenantId, processA),
       [],
       "a busca direta de B não alcança a restrição de A",
     );
     assert.deepEqual(
-      await repository.listActiveLegalRestrictions(b.tenantId, [processA]),
+      await predicateRepository.listActiveLegalRestrictions(b.tenantId, [processA]),
       [],
       "os alertas diretos de B não alcançam a restrição de A",
     );
     assert.equal(
-      await repository.updateLegalRestriction({
+      await predicateRepository.updateLegalRestriction({
         tenantId: b.tenantId,
         processId: processA,
         restrictionId: criada.id,
@@ -511,8 +534,6 @@ if (!connectionString) {
     await assert.rejects(() => service.listLegalRestrictions(outro.manager, processId), isImpoundError(404));
     assert.deepEqual(await repository.listLegalRestrictions(outro.tenantId, processId), [],
       "a leitura no contexto de outra organização não devolve a linha");
-    // A prova de que o RLS FORÇADO segura a leitura adversa (e não só o predicado do repositório) está no
-    // T-07, sob papel de aplicação NOSUPERUSER NOBYPASSRLS: aqui o cliente é superuser e atravessaria o RLS.
   });
 
   // ── T-23 · restrição não muda estado, eventos nem a trava existente (P-D6 = A) ───────────────────────────
