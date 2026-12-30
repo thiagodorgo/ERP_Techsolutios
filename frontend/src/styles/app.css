@@ -10031,9 +10031,18 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   .cx-forma { border-bottom: 1px solid var(--border-subtle); }
   .cx-movimento { overflow-x: auto; }
 }
-/* Troca de pátio — as janelas de confirmar a chegada e de cancelar: em paisagem, duas colunas e o botão sempre à vista. */
+/* Troca de pátio — resumo da viagem e confirmação nas janelas de chegada e cancelamento. */
 .ui-modal--lg:has(> .ui-modal__body > .troca-patio-janela) { width: min(760px, 96vw); }
 .troca-patio-janela { display: grid; gap: var(--space-12); }
+.troca-patio-janela__campos { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); }
+.troca-patio-janela .ui-field > small { font-weight: 400; }
+[data-painel="trocas-de-patio"] .pat-ab-table thead th,
+[data-painel="trocas-de-patio"] .pat-ab-row > td { padding-inline: var(--space-8); }
+.troca-patio-janela__campos .pat-ab-detail-field,
+[data-painel="trocas-de-patio"] .pat-ab-detail-field { flex-wrap: wrap; column-gap: var(--space-6); }
+@media (max-width: 600px) {
+  .troca-patio-janela__campos { grid-template-columns: minmax(0, 1fr); }
+}
 /* Nota lançada à mão — na grade da janela em paisagem, a chave/link e os arquivos ocupam duas colunas. */
 .nota-mao__dobro { grid-column: span 2; min-width: 0; }
 @media (max-width: 720px) { .nota-mao__dobro { grid-column: 1 / -1; } }

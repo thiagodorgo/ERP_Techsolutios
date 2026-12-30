@@ -51,14 +51,26 @@ function TransferWindow({ title, transfer, failure, saving, submitLabel, submitA
     <Modal title={title} open onClose={saving ? undefined : onClose} size="lg">
       <form className="troca-patio-janela" noValidate onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); onSubmit(); }}>
         {failure ? <div role="alert"><Alert title="Nada foi gravado" tone="danger">{failure}</Alert></div> : null}
-        <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+        <div className="pat-ab-detail-grid troca-patio-janela__campos">
           <div className="pat-ab-detail-col">
-            {[["Veículo", vehicle], ["De", transfer.fromYardName], ["Para", transfer.toYardName], ["Vaga reservada", transfer.toSpotCode]].map(([label, value]) => (
-              <div key={label} className="pat-ab-detail-field">
-                <span className="pat-ab-detail-label">{label}</span>
-                <span className="pat-ab-detail-val">{value}</span>
-              </div>
-            ))}
+            <div className="pat-ab-detail-field">
+              <span className="pat-ab-detail-label">Veículo</span>
+              <span className="pat-ab-detail-val">{vehicle}</span>
+            </div>
+            <div className="pat-ab-detail-field">
+              <span className="pat-ab-detail-label">De</span>
+              <span className="pat-ab-detail-val">{transfer.fromYardName}</span>
+            </div>
+          </div>
+          <div className="pat-ab-detail-col">
+            <div className="pat-ab-detail-field">
+              <span className="pat-ab-detail-label">Para</span>
+              <span className="pat-ab-detail-val">{transfer.toYardName}</span>
+            </div>
+            <div className="pat-ab-detail-field">
+              <span className="pat-ab-detail-label">Vaga reservada</span>
+              <span className="pat-ab-detail-val">{transfer.toSpotCode}</span>
+            </div>
           </div>
           <div className="pat-ab-detail-col">{children}</div>
         </div>

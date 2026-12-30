@@ -14,14 +14,14 @@ import { YardTransferCard } from "./YardTransferCard";
 const vehicleText = (transfer: YardTransferView) => [transfer.vehicleBrand, transfer.vehicleModel].filter(Boolean).join(" ") || "Não informado";
 const COLUMNS: readonly (DenseColumn<YardTransferView> & { readonly value: (transfer: YardTransferView) => string })[] = (
   [
-    ["plate", "Placa", (transfer) => transfer.vehiclePlate ?? "Sem placa"],
-    ["vehicle", "Veículo", vehicleText],
-    ["from", "De", (transfer) => transfer.fromYardName],
-    ["to", "Para", (transfer) => transfer.toYardName],
-    ["spot", "Vaga", (transfer) => transfer.toSpotCode],
-    ["since", "Desde", (transfer) => formatDateTime(transfer.startedAt)],
-  ] as const satisfies readonly (readonly [string, string, (transfer: YardTransferView) => string])[]
-).map(([key, header, value]) => ({ key, header, value, render: (transfer) => (key === "plate" ? <strong className="pat-mono">{value(transfer)}</strong> : value(transfer)) }));
+    ["plate", "Placa", "12%", (transfer) => transfer.vehiclePlate ?? "Sem placa"],
+    ["vehicle", "Veículo", "17%", vehicleText],
+    ["from", "De", "17%", (transfer) => transfer.fromYardName],
+    ["to", "Para", "17%", (transfer) => transfer.toYardName],
+    ["spot", "Vaga", "8%", (transfer) => transfer.toSpotCode],
+    ["since", "Desde", undefined, (transfer) => formatDateTime(transfer.startedAt)],
+  ] as const satisfies readonly (readonly [string, string, string | undefined, (transfer: YardTransferView) => string])[]
+).map(([key, header, width, value]) => ({ key, header, width, value, render: value }));
 
 /**
  * A lista de chegadas, na tela Processos. É por ela que quem trabalha só no pátio de destino confirma a chegada: até lá a
