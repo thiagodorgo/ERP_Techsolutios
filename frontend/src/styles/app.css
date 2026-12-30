@@ -10694,6 +10694,13 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   gap: 12px;
 }
 
+@media (min-width: 900px) and (max-width: 1180px) {
+  .financeiro-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-8); }
+  .financeiro-kpis .pat-kpi { min-width: 0; padding: var(--space-8); }
+  .financeiro-kpis .pat-kpi__value { font-size: 12px; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+  .financeiro-kpis .pat-kpi__label { font-size: 11px; }
+  .financeiro-kpis .pat-kpi__tag { display: none; }
+}
 .financeiro-atalhos-menu { position: relative; }
 .financeiro-atalhos-menu > summary { cursor: pointer; list-style: none; }
 .financeiro-atalhos-menu > summary::-webkit-details-marker { display: none; }
