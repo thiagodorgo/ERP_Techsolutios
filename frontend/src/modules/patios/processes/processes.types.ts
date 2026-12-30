@@ -228,6 +228,7 @@ export type YardTransferView = {
   readonly fromYardName: string;
   readonly toYardId: string;
   readonly toYardName: string;
+  readonly toSpotId: string;
   readonly toSpotCode: string;
   readonly authorizedByName: string | null;
   readonly startedAt: string;

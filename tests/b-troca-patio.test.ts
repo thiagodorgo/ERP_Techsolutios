@@ -280,7 +280,7 @@ test("T-TP-01/02/03/04/07/14 M: início exige documento e preserva a passagem", 
         method, headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "tenant_admin", "x-permissions": permissions },
         ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
       });
-      const body = await response.json() as { data?: any; error?: { reason?: string } };
+      const body = await response.json() as { data?: any; error?: { reason?: string; details?: { current?: unknown } } };
       return { status: response.status, body, why: [response.status, body.error?.reason] };
     };
     const [listed, ...others] = (await api("GET", "/yard-transfers?status=in_transit")).body.data;
@@ -295,9 +295,43 @@ test("T-TP-01/02/03/04/07/14 M: início exige documento e preserva a passagem", 
     assert.deepEqual((await api("POST", `${path}/cancel`, { reason: "abc" })).why, [422, "cancel_reason_required"]);
     assert.deepEqual((await api("POST", `/${processId}/yard-transfers/${randomUUID()}/receive`, { plate_confirmed: true })).why, [404, "not_found"]);
     assert.equal((await repo.findProcessById(tenant.id, processId))?.yardId, from.yard.id);
+    // J1-3: a pessoa conferiu a placa anterior. A correção veio antes de Confirmar chegada.
+    repo.seedProcessForTests({ ...(await repo.findProcessById(tenant.id, processId))!, vehiclePlate: "ABC1D24" });
+    const stale = await api("POST", `${path}/receive`, {
+      plate_confirmed: true, confirmed_plate: null, confirmed_spot_id: to.spot.id, confirmed_spot_code: "1",
+      client_action_id: randomUUID(), divergence_note: "Retrovisor quebrado",
+    });
+    assert.deepEqual(stale.why, [409, "yard_transfer_arrival_changed"], JSON.stringify(stale.body));
+    assert.deepEqual(stale.body.error?.details?.current, {
+      vehiclePlate: "ABC1D24", toSpotId: to.spot.id, toSpotCode: "1", available: true,
+    });
+    assert.equal((await repo.findProcessById(tenant.id, processId))?.yardId, from.yard.id);
+    assert.equal((await repo.findYardTransfer(tenant.id, processId, listed.id))?.status, "IN_TRANSIT");
+    assert.equal((await yards.findSpotById(tenant.id, to.spot.id))?.currentProcessId, processId);
+    const confirmed = {
+      plate_confirmed: true, confirmed_plate: "ABC1D24", confirmed_spot_id: to.spot.id, confirmed_spot_code: "1",
+      client_action_id: randomUUID(),
+    };
+    await yards.updateSpot({ tenantId: tenant.id, spotId: to.spot.id, code: "2" });
+    const changedSpot = await api("POST", `${path}/receive`, confirmed);
+    assert.deepEqual(changedSpot.why, [409, "yard_transfer_arrival_changed"]);
+    assert.deepEqual(changedSpot.body.error?.details?.current, {
+      vehiclePlate: "ABC1D24", toSpotId: to.spot.id, toSpotCode: "2", available: true,
+    });
+    await yards.vacate({ tenantId: tenant.id, spotId: to.spot.id, expectedProcessId: processId });
+    const lostReservation = await api("POST", `${path}/receive`, { ...confirmed, confirmed_spot_code: "2" });
+    assert.deepEqual(lostReservation.why, [409, "yard_transfer_arrival_changed"]);
+    assert.deepEqual(lostReservation.body.error?.details?.current, {
+      vehiclePlate: "ABC1D24", toSpotId: to.spot.id, toSpotCode: "2", available: false,
+    });
+    assert.equal((await repo.findProcessById(tenant.id, processId))?.yardId, from.yard.id);
+    assert.equal((await repo.findYardTransfer(tenant.id, processId, listed.id))?.status, "IN_TRANSIT");
+    await yards.allocate({ tenantId: tenant.id, spotId: to.spot.id, processId });
+    await yards.updateSpot({ tenantId: tenant.id, spotId: to.spot.id, code: "1" });
+
     const restriction = await repo.createLegalRestriction({ tenantId: tenant.id, processId, type: "RENAJUD", reason: "Restrição de trânsito",
       origin: "MANUAL", validFrom: new Date(Date.now() - 60_000), createdBy: user.id } as never);
-    assert.deepEqual((await api("POST", `${path}/receive`, { plate_confirmed: true })).why, [409, "exit_blocked_by_renajud"]);
+    assert.deepEqual((await api("POST", `${path}/receive`, confirmed)).why, [409, "exit_blocked_by_renajud"]);
     assert.equal((await api("GET", "/yard-transfers")).body.data.length, 1, "a chegada recusada não fecha a troca");
     assert.deepEqual(movedCalls, []);
     // O cancelamento passa com a restrição; o veículo fica na saída, sem vaga.
@@ -307,7 +341,7 @@ test("T-TP-01/02/03/04/07/14 M: início exige documento e preserva a passagem", 
     assert.equal((await yards.findSpotById(tenant.id, to.spot.id))?.status, "FREE");
     assert.equal((await yards.findSpotById(tenant.id, from.spot.id))?.status, "FREE");
     assert.equal((await repo.findProcessById(tenant.id, processId))?.yardId, from.yard.id);
-    for (const [step, payload] of [["receive", { plate_confirmed: true }], ["cancel", { reason: "Viagem cancelada" }]] as const) {
+    for (const [step, payload] of [["receive", confirmed], ["cancel", { reason: "Viagem cancelada" }]] as const) {
       assert.deepEqual((await api("POST", `${path}/${step}`, payload)).why, [409, "yard_transfer_closed"]);
     }
     assert.deepEqual((await api("GET", "/yard-transfers")).body.data, []);
@@ -318,7 +352,19 @@ test("T-TP-01/02/03/04/07/14 M: início exige documento e preserva a passagem", 
     const document = (await authorizedExit({ tenantId: tenant.id }, processId)).document_id;
     assert.deepEqual(await post(to.yard.id, to.spot.id, { document_id: document, same_person_reason: "Somente uma pessoa no plantão" }), [201, undefined]);
     const again = (await api("GET", "/yard-transfers")).body.data[0];
-    const arrived = await api("POST", `/${processId}/yard-transfers/${again.id}/receive`, { plate_confirmed: true, divergence_note: "Retrovisor quebrado" });
+    const arrivalPath = `/${processId}/yard-transfers/${again.id}/receive`;
+    const arrival = { ...confirmed, client_action_id: randomUUID(), divergence_note: "Retrovisor quebrado" };
+    const [arrived, simultaneousReplay] = await Promise.all([
+      api("POST", arrivalPath, arrival),
+      api("POST", arrivalPath, arrival),
+    ]);
+    assert.equal(simultaneousReplay.status, 200, JSON.stringify(simultaneousReplay.body));
+    assert.deepEqual(simultaneousReplay.body, arrived.body);
+    assert.deepEqual((await api("POST", arrivalPath, arrival)).body, arrived.body);
+    assert.deepEqual((await api("POST", arrivalPath, { ...arrival, client_action_id: randomUUID() })).why, [409, "yard_transfer_closed"]);
+    const receivedEvents = await repo.listEvents(tenant.id, processId);
+    assert.equal(receivedEvents.filter((event) => event.type === "YARD_TRANSFER" &&
+      (event.payload as { phase?: string }).phase === "received").length, 1);
     assert.deepEqual([arrived.status, arrived.body.data.status, arrived.body.data.divergenceNote], [200, "RECEIVED", "Retrovisor quebrado"]);
     assert.equal("debtOpenAmount" in arrived.body.data, false, "sem ver valores, a chegada não mostra a dívida");
     const settled = await repo.findProcessById(tenant.id, processId);

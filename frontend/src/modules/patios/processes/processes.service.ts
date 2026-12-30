@@ -781,6 +781,8 @@ const EXIT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   yard_transfer_closed: "Esta troca já foi encerrada.",
   yard_transfer_forbidden: "Você não trabalha no pátio desta troca. Peça a quem trabalha nele.",
   plate_confirmation_required: "Confira a placa antes de confirmar a chegada.",
+  arrival_confirmation_required: "Confira a placa e a vaga indicadas antes de confirmar a chegada.",
+  yard_transfer_arrival_changed: "Os dados da chegada mudaram. Confira a placa e a vaga atualizadas.",
   cancel_reason_required: "Escreva o motivo do cancelamento, com pelo menos 5 letras.",
   spot_not_free: "Esta vaga acabou de ser ocupada. Escolha outra.",
   destination_yard_not_found: "O pátio de destino não está disponível. Escolha outro.",
