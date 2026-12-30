@@ -73,7 +73,10 @@ test("T-32: pessoa confere a seleção antes de gravar e vê a recusa por veícu
     await act(task);
     const send = button("Confirmar 2 veículos");
     assert.ok(send);
-    const table = elements(container, (el) => el.localName === "table").at(-1)!;
+    const dialog = elements(container, (el) => el.getAttribute("role") === "dialog")[0]!;
+    assert.ok(dialog);
+    const table = elements(dialog, (el) => el.localName === "table")[0]!;
+    assert.ok(table);
     const paidRow = elements(table, (el) => el.localName === "tr" && text(el).includes("TST2A22"))[0]!;
     assert.match(text(paidRow), /14\/06\/2026/);
     assert.match(text(paidRow), /R\$\s61,75/);
