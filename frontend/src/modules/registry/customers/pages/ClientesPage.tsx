@@ -163,13 +163,13 @@ function ClientesScreen() {
 
   const columns: DenseColumn<Customer>[] = [
     { key: "name", header: "Nome", sortable: true, render: (customer) => customer.name },
-    { key: "document", header: "Documento", width: "25%", tabular: true, render: (customer) => customer.document ?? "—" },
-    { key: "phone", header: "Telefone", width: "21%", tabular: true, render: (customer) => formatPhoneBr(customer.phone) || "—" },
+    { key: "document", header: "Documento", width: "24%", tabular: true, render: (customer) => customer.document ?? "—" },
+    { key: "phone", header: "Telefone", width: "20%", tabular: true, render: (customer) => formatPhoneBr(customer.phone) || "—" },
     { key: "location", header: "Cidade/UF", width: "16%", sortable: true, render: (customer) => formatCustomerLocation(customer) },
     {
       key: "status",
       header: "Situação",
-      width: "82px",
+      width: "96px",
       sortable: true,
       render: (customer) => <ActivePill active={customer.isActive} label={getCustomerStatusLabel(customer.isActive)} />,
     },
