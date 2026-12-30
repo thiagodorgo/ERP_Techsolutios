@@ -140,9 +140,6 @@
       "acoes-na-linha",
       "estilo-local"
     ],
-    "/patios/tarifas": [
-      "estilo-local"
-    ],
     "/fleet/fuel": [
       "acoes-na-linha"
     ],
@@ -296,7 +293,6 @@
     "/patios/notificacoes": 11,
     "/patios/apresentacoes": 18,
     "/patios/leiloes": 2,
-    "/patios/tarifas": 9,
     "/fleet/maintenance": 23,
     "/fleet/fines": 8,
     "/fleet/insurance": 8,

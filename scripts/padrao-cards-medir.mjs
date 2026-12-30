@@ -28,6 +28,7 @@ export const ROTAS = [
   ["2B", "filiais", "/cadastros/filiais"],
   ["1B", "tipos", "/cadastros/tipos-veiculo"],
   ["1B", "tabelas", "/cadastros/tabelas-valores"],
+  ["1B", "tabelas-patio", "/patios/tarifas"],
   ["1B", "tarifas", "/cadastros/tarifas"],
   ["0B", "financeiras", "/cadastros/financeiras"],
   ["1A", "clientes", "/cadastros/clientes"],
