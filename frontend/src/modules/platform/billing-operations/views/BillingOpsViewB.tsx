@@ -6,7 +6,7 @@ import { formatBRL } from "../billing-ops.money";
 import { FILTERS, type KpiKey, type Row } from "../billing-ops.state";
 import type { QueueLine } from "../billing-ops.types";
 import { queueReason } from "../components/queueText";
-import { BillingOpsBanners, BillingOpsHeader, BucketLegend, Card, isPressed, KpiBlock, MonthsChart, plain, StatementList, type BillingOpsViewProps } from "./billingOps.shared";
+import { BillingOpsBanners, BillingOpsHeader, BucketLegend, BillingSection, isPressed, KpiBlock, MonthsChart, plain, StatementList, type BillingOpsViewProps } from "./billingOps.shared";
 
 // B-ASS-10c-OPERACAO — aparência B · Mesa de revisão (a maquete aprovada, `viewB`): 5 indicadores no alto; à esquerda, a
 // mesa com o canal e o que pede ação (em revisão, com falha, em atraso, notas, perfil), cada item filtra a lista; à
@@ -131,10 +131,10 @@ export function BillingOpsViewB(props: BillingOpsViewProps) {
           </MesaSection>
         </aside>
         <div style={{ minWidth: 0, display: "grid", gap: 14 }}>
-          <Card title="Últimos 6 meses" hint="Quantidade de demonstrativos por situação · clique num mês">
+          <BillingSection title="Últimos 6 meses" hint="Quantidade de demonstrativos por situação · clique num mês">
             <MonthsChart model={model} onMonth={onMonth} height={130} />
             <BucketLegend model={model} onTarget={onTarget} />
-          </Card>
+          </BillingSection>
           <StatementList {...props} wide={false} />
         </div>
       </div>

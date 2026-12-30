@@ -5,7 +5,7 @@ import {
   BillingOpsBanners,
   BillingOpsHeader,
   BucketLegend,
-  Card,
+  BillingSection,
   ChannelBlock,
   isPressed,
   KpiBlock,
@@ -36,22 +36,22 @@ export function BillingOpsViewA(props: BillingOpsViewProps) {
       </div>
       {canOpenChannel && model.ui.canal ? channelPanel : null}
       <div className="cb-charts-a">
-        <Card
+        <BillingSection
           title="Demonstrativos por mês e situação"
           hint={`Últimos 6 meses · quantidade · clique num mês para abri-lo${model.partial ? ` · ${model.orgLoaded} de ${model.orgTotal} organizações` : ""}`}
           side={<MissingTag title="A série em reais por mês depende da rota de resumo no servidor (pendência P-ASS10C-RESUMO-ENTRE-ORGANIZACOES)." />}
         >
           <MonthsChart model={model} onMonth={onMonth} height={170} />
           <BucketLegend model={model} onTarget={onTarget} />
-        </Card>
-        <Card title={`Situação de ${monthName(model.month)}`} hint="Quantidade de demonstrativos · filtra a lista">
+        </BillingSection>
+        <BillingSection title={`Situação de ${monthName(model.month)}`} hint="Quantidade de demonstrativos · filtra a lista">
           <SituationBars model={model} onTarget={onTarget} />
-        </Card>
-        <Card title="Cobranças por forma" hint="Quantidade · filtra a lista" side={<MissingTag title="A forma de cada cobrança (Pix, boleto, cartão) ainda não vem nas respostas do servidor (pendência P-ASS10C-FORMA-DA-COBRANCA)." />}>
+        </BillingSection>
+        <BillingSection title="Cobranças por forma" hint="Quantidade · filtra a lista" side={<MissingTag title="A forma de cada cobrança (Pix, boleto, cartão) ainda não vem nas respostas do servidor (pendência P-ASS10C-FORMA-DA-COBRANCA)." />}>
           <p className="pat-ab-detail-note" style={{ margin: 0 }}>
             A forma de cada cobrança de {capitalize(monthLabel(model.month))} ainda não vem do servidor. Quando vier, este quadro conta Pix, boleto e cartão e filtra a lista.
           </p>
-        </Card>
+        </BillingSection>
       </div>
       <div className="cb-consolidated-panels">
         <BillingRoutineCard model={model} onTarget={onTarget} canOpenChannel={canOpenChannel} />

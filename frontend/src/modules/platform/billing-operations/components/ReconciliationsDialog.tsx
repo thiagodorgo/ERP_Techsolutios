@@ -1,7 +1,7 @@
 import { CheckCircle2, Hourglass, Scale } from "lucide-react";
 import { Fragment, useEffect, useState, type FormEvent } from "react";
 
-import { FilterChip, KpiStatCard, StatusPill } from "../../../../components/patterns";
+import { StatePanel, FilterChip, KpiStatCard, StatusPill } from "../../../../components/patterns";
 import { Alert, Button, Input, Modal } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { formatCents } from "../../../patios/payments/impound-payments.format";
@@ -61,7 +61,7 @@ export function ReconciliationsDialog({ canDecide, canReadOrganizations, onClose
     <Modal title="Conferência de tarifas" size="lg" open onClose={onClose}>
       <div className="acessos-tela">
         {state.status === "loading" ? <p role="status">Consultando as conferências…</p> : null}
-        {state.status === "denied" ? <Alert title="Acesso não permitido" tone="warning">Seu perfil não pode ver a conferência de tarifas.</Alert> : null}
+        {state.status === "denied" ? <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode ver a conferência de tarifas." /> : null}
         {state.status === "error" ? (
           <Alert title="Não foi possível consultar as conferências" tone="danger">
             <Button type="button" variant="secondary" onClick={() => { setState({ status: "loading" }); setRevision((value) => value + 1); }}>Tentar de novo</Button>

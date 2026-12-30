@@ -3,7 +3,7 @@ import { ALERT_LABEL, alertLabelOf, monthName } from "../cloud-billing.labels";
 import { formatBRL, formatCount, formatRate, geometryNumber, marginBandOf, type Geometry, type MarginBand } from "../cloud-billing.money";
 import type { CloudBillingView, SeriesPoint } from "../cloud-billing.state";
 import type { AlertKind } from "../cloud-billing.types";
-import { buildKpis, Card, ChartLegend, CloudBillingBanners, CloudBillingHeader, CostShareBars, KpiBlock, ListPanel, plain, SixMonthsChart, TopCostBars, type CloudBillingViewProps, type KpiKey, type KpiModel } from "./cloudBilling.shared";
+import { buildKpis, BillingSection, ChartLegend, CloudBillingBanners, CloudBillingHeader, CostShareBars, KpiBlock, ListPanel, plain, SixMonthsChart, TopCostBars, type CloudBillingViewProps, type KpiKey, type KpiModel } from "./cloudBilling.shared";
 import { AttentionPanel } from "./CloudBillingViewA";
 import { BridgeCard, ClosingCard, GroupsPanel, MarginMonthCard } from "./CloudBillingClosingPanels";
 
@@ -99,7 +99,7 @@ function scatterPoints(model: CloudBillingView): ScatterPoint[] {
 
 function ScatterCard({ model, onTarget }: Pick<CloudBillingViewProps, "model" | "onTarget">) {
   return (
-    <Card
+    <BillingSection
       className="cb-card--wide"
       title="Assinatura × custo por organização"
       hint="acima da linha vermelha, o custo passou da assinatura; entre as linhas, passou de 80 % · clique no ponto"
@@ -131,7 +131,7 @@ function ScatterCard({ model, onTarget }: Pick<CloudBillingViewProps, "model" | 
           <div className="pat-table__empty-detail">A dispersão volta quando o mês tiver custo em reais.</div>
         </div>
       )}
-    </Card>
+    </BillingSection>
   );
 }
 
@@ -186,7 +186,7 @@ function bandItems(model: CloudBillingView): ColumnBarsItem[] {
 
 function SituationCard({ model, onTarget }: Pick<CloudBillingViewProps, "model" | "onTarget">) {
   return (
-    <Card title="Situação das organizações" hint="regra de 80 % e 100 % da assinatura">
+    <BillingSection title="Situação das organizações" hint="regra de 80 % e 100 % da assinatura">
       <CategoryDonut
         segments={situationSegments(model)}
         centerValue={model.counts.lineCount}
@@ -205,7 +205,7 @@ function SituationCard({ model, onTarget }: Pick<CloudBillingViewProps, "model" 
       <div className="cb-bands">
         <ColumnBars items={bandItems(model)} ariaLabel="Organizações por faixa de margem" pressedKey={model.ui.alvo} onSelect={onTarget} height={140} barHeight={86} />
       </div>
-    </Card>
+    </BillingSection>
   );
 }
 
@@ -232,7 +232,7 @@ export function CloudBillingViewB(props: CloudBillingViewProps) {
       <div className="cb-ana">
         <ScatterCard model={model} onTarget={onTarget} />
         <SituationCard model={model} onTarget={onTarget} />
-        <Card
+        <BillingSection
           className="cb-card--wide"
           title="6 meses: assinaturas, custo e margem"
           hint="clique no mês para trocar o mês da tela · a % embaixo é a margem"
@@ -246,14 +246,14 @@ export function CloudBillingViewB(props: CloudBillingViewProps) {
           }
         >
           <SixMonthsChart model={model} mode="bars" onMonth={onMonth} onRetrySeries={onRetrySeries} />
-        </Card>
-        <Card title="Para onde vai o custo" hint="parcelas do custo total">
+        </BillingSection>
+        <BillingSection title="Para onde vai o custo" hint="parcelas do custo total">
           <CostShareBars model={model} onTarget={onTarget} short />
           <div className="cb-fx-note">
             Dólar de {monthName(model.month)}: <b className="pat-mono">{formatRate(model.fx?.rate ?? null, 6)}</b>
             {model.fx ? ` (versão ${model.fx.version})` : ""}
           </div>
-        </Card>
+        </BillingSection>
       </div>
       <div className="cb-consolidated-panels">
         <ClosingCard model={model} access={access} onTarget={onTarget} onAction={onAction} />
@@ -263,9 +263,9 @@ export function CloudBillingViewB(props: CloudBillingViewProps) {
       <div className="cb-consolidated-panels">
         <BridgeCard model={model} onTarget={onTarget} />
         <MarginMonthCard model={model} onMonth={onMonth} onRetrySeries={onRetrySeries} />
-        <Card title="Maior custo por organização">
+        <BillingSection title="Maior custo por organização">
           <TopCostBars model={model} onTarget={onTarget} />
-        </Card>
+        </BillingSection>
         <GroupsPanel model={model} access={access} onTarget={onTarget} onAction={onAction} />
       </div>
     </div>

@@ -10,14 +10,13 @@ import {
   BillingOpsBanners,
   BillingOpsHeader,
   BucketLegend,
-  Card,
+  BillingSection,
   ChargeCell,
-  FilterChip,
+  BillingFilterSummary,
   InvoiceCell,
   MonthsChart,
   NotLoadedRows,
   rowTitle,
-  SearchBox,
   StatementDetail,
   StatementPill,
   TotalsNote,
@@ -142,7 +141,7 @@ export function BillingRoutineCard({ model, onTarget, canOpenChannel }: Pick<Bil
   const liveOnUnpaid = rows.filter((row) => row.backlog === "live_on_unpaid").length;
   const alvo = model.ui.alvo;
   return (
-    <Card title={`Rotina de ${monthLabel(model.month)}`} hint="Cada passo filtra a lista de organizações">
+    <BillingSection title={`Rotina de ${monthLabel(model.month)}`} hint="Cada passo filtra a lista de organizações">
       <div className="cb-checks">
         <Step target="todos" ok={rows.length > 0 && closed === rows.length} title="Demonstrativos fechados" sub={model.month === model.currentMonth ? "o mês ainda está em aberto" : "fechamento do mês"} right={value(`${closed} de ${rows.length}`)} pressed={alvo === null} onTarget={onTarget} />
         <Step target="perfil" ok={profileMissing === 0} title="Perfis de cobrança completos" sub={profileMissing ? "sem perfil a cobrança não sai" : "todas podem ser cobradas"} right={value(`${rows.length - profileMissing} de ${rows.length}`)} pressed={alvo === "perfil"} onTarget={onTarget} />
@@ -154,7 +153,7 @@ export function BillingRoutineCard({ model, onTarget, canOpenChannel }: Pick<Bil
           <Step target="canal" ok={model.channel.state === "ok" && model.channel.on} title="Canal de cobrança" sub={model.channel.hint} right={model.channel.value} pressed={model.ui.canal} onTarget={onTarget} />
         ) : null}
       </div>
-    </Card>
+    </BillingSection>
   );
 }
 
@@ -167,21 +166,20 @@ export function BillingOpsViewC(props: BillingOpsViewProps) {
       <BillingOpsBanners model={model} onRefresh={onRefresh} onTarget={onTarget} />
       <div className="cb-charts-a" style={{ gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)" }}>
         <BillingRoutineCard model={model} onTarget={onTarget} canOpenChannel={canOpenChannel} />
-        <Card title="Demonstrativos por mês" hint="Quantidade por situação · clique num mês">
+        <BillingSection title="Demonstrativos por mês" hint="Quantidade por situação · clique num mês">
           <MonthsChart model={model} onMonth={onMonth} height={190} />
           <BucketLegend model={model} onTarget={onTarget} />
-        </Card>
+        </BillingSection>
       </div>
       {canOpenChannel && model.ui.canal ? channelPanel : null}
       <section className="cb-panel" aria-label={`Organizações · ${monthLabel(model.month)}`} data-lista="">
         <div className="cb-panel__toolbar">
           <b style={{ fontSize: 14, fontWeight: 800, color: "var(--text-strong)" }}>Organizações · {monthLabel(model.month)}</b>
-          <SearchBox model={model} onSearch={props.onSearch} />
           <span className="pat-os-count">
             {model.rows.length} de {model.monthRows.length}
           </span>
         </div>
-        <FilterChip model={model} onClearTarget={props.onClearTarget} />
+        <BillingFilterSummary model={model} onClearTarget={props.onClearTarget} />
         <NotLoadedRows model={model} onRetryOrg={props.onRetryOrg} />
         {model.rows.length ? (
           <DenseTable

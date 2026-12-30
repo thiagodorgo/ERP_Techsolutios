@@ -6,7 +6,7 @@ import { ALERT_TONE, capitalize, currencyName, formatDateTime, formatDay, format
 import { formatBRL, formatCount, formatOriginal, formatPct, formatRate, geometryNumber, isNegative } from "../cloud-billing.money";
 import { canCreateGroup } from "../cloud-billing.access";
 import type { CloudBillingView, GroupRow, SeriesPoint } from "../cloud-billing.state";
-import { AlertPill, Card, plain, SeriesStatus, type CloudBillingAction, type CloudBillingViewProps } from "./cloudBilling.shared";
+import { AlertPill, BillingSection, plain, SeriesStatus, type CloudBillingAction, type CloudBillingViewProps } from "./cloudBilling.shared";
 
 // B-ASS-10b (T5, F6) — aparência C · Fechamento e grupos (referência `screen-refs/platform-cloud-billing-3opcoes.reference.html`,
 // `renderC`): a rotina do mês e a margem do cliente pelo grupo (3.Q2). A ponte "da assinatura à margem" (7 degraus, o
@@ -93,7 +93,7 @@ export function BridgeCard({ model, onTarget }: Pick<CloudBillingViewProps, "mod
   const g = model.global;
   const tone = ALERT_TONE[g?.alert ?? "unknown"];
   return (
-    <Card
+    <BillingSection
       title={`Da assinatura à margem · ${monthName(model.month)}`}
       hint="cada degrau é um valor do mês; clique para ver na lista"
       legend={
@@ -117,7 +117,7 @@ export function BridgeCard({ model, onTarget }: Pick<CloudBillingViewProps, "mod
           <MiniColumn key={item.alvo} item={item} pressed={model.ui.alvo === item.alvo} onTarget={onTarget} />
         ))}
       </div>
-    </Card>
+    </BillingSection>
   );
 }
 
@@ -224,7 +224,7 @@ function closingItems(model: CloudBillingView, access: CloudBillingViewProps["ac
 
 export function ClosingCard({ model, access, onTarget, onAction }: Pick<CloudBillingViewProps, "model" | "access" | "onTarget" | "onAction">) {
   return (
-    <Card title={`Fechamento de ${monthName(model.month)}`} hint="o que precisa estar certo para a margem valer">
+    <BillingSection title={`Fechamento de ${monthName(model.month)}`} hint="o que precisa estar certo para a margem valer">
       <div className="cb-checks">
         {closingItems(model, access).map((item) => {
           const Icon = CHECK_ICON[item.state];
@@ -266,7 +266,7 @@ export function ClosingCard({ model, access, onTarget, onAction }: Pick<CloudBil
           );
         })}
       </div>
-    </Card>
+    </BillingSection>
   );
 }
 
@@ -363,9 +363,9 @@ export function GroupsPanel({ model, access, onTarget, onAction }: Pick<CloudBil
 // ---- a aparência ------------------------------------------------------------------------------------------------------
 export function MarginMonthCard({ model, onMonth, onRetrySeries }: Pick<CloudBillingViewProps, "model" | "onMonth" | "onRetrySeries">) {
   return (
-    <Card title="Margem mês a mês" hint="com o dólar usado em cada mês · clique para trocar o mês da tela">
+    <BillingSection title="Margem mês a mês" hint="com o dólar usado em cada mês · clique para trocar o mês da tela">
       <MonthSeriesChart mode="margin" points={marginPoints(model)} pressedKey={model.month} onSelect={onMonth} ariaLabel="Margem dos últimos 6 meses" />
       <SeriesStatus model={model} onRetrySeries={onRetrySeries} />
-    </Card>
+    </BillingSection>
   );
 }

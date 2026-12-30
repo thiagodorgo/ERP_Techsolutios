@@ -1,5 +1,6 @@
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import { RefreshCw, Scale } from "lucide-react";
-import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { PlatformVehicleCollectionPage } from "./VehicleCollectionPage";
 
@@ -8,7 +9,7 @@ import { Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { SingleDesignNotice } from "../../../appearance";
 import { billingOpsAccess, type BillingOpsAccess } from "../billing-ops.access";
-import { buildBillingOpsView, clearTarget, INITIAL_UI, selectTarget, setSearch, toggleRow, type BillingOpsUi, type BillingOpsView, type Row } from "../billing-ops.state";
+import { buildBillingOpsView, clearTarget, INITIAL_UI, selectTarget, toggleRow, type BillingOpsUi, type BillingOpsView, type Row } from "../billing-ops.state";
 import { currentMonthInSaoPaulo, shiftMonth, todayInSaoPaulo } from "../billing-ops.service";
 import type { BillingOpsData } from "../billing-ops.types";
 import { useBillingOps, type DetailReading } from "../useBillingOps";
@@ -80,6 +81,7 @@ export function PlatformBillingOpsScreen({ data, model, access, appearance, deta
       {data.stale ? (
         <div className="cb-stale">
           <StaleDataBanner lastUpdatedAt={data.readAt} onRetry={handlers.onRefresh} />
+          <p className="cb-card__hint">A atualização falhou e nada foi alterado. Os valores são da última consulta.</p>
         </div>
       ) : null}
       <View model={model} access={access} details={details} channelPanel={channelPanel} {...handlers} />
@@ -111,6 +113,18 @@ function BillingOpsContent() {
   const actions = useBillingOpsActions(access);
   const model = useMemo(() => buildBillingOpsView({ data: reading.data, month, ui, today, currentMonth, serverOff }), [reading.data, month, ui, today, currentMonth, serverOff]);
 
+  const searchStatements = useCallback((term: string) => {
+    const query = term.trim().toLocaleLowerCase("pt-BR");
+    return model.monthRows
+      .filter(({ org }) => org.name.toLocaleLowerCase("pt-BR").includes(query))
+      .map(({ key, org }) => ({
+        id: key,
+        label: org.name,
+        open: () => setUi((current) => ({ ...clearTarget(current), aberta: key })),
+      }));
+  }, [model.monthRows]);
+  usePaletteSource(access.read && reading.data.listState === "ok" ? searchStatements : null);
+
   // A linha que abre lê o detalhe e as cobranças do demonstrativo (uma vez; depois de uma escrita, de novo).
   const openRow = model.rows.find((row) => row.key === ui.aberta) ?? null;
   const { loadDetail, details } = reading;
@@ -130,7 +144,6 @@ function BillingOpsContent() {
     },
     onToggleRow: (key) => setUi((current) => toggleRow(current, key)),
     onClearTarget: () => setUi((current) => clearTarget(current)),
-    onSearch: (text) => setUi((current) => setSearch(current, text)),
     onMonth: (next) => {
       setMonth(next);
       setUi((current) => ({ ...current, aberta: null }));

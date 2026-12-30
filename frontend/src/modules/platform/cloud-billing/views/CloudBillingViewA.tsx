@@ -3,7 +3,7 @@ import { AlertTriangle, Building2, Clock, DollarSign, Layers, TrendingUp, type L
 import { formatCount, formatBRL, formatRate } from "../cloud-billing.money";
 import { monthName, reasonLabel } from "../cloud-billing.labels";
 import type { CloudBillingView } from "../cloud-billing.state";
-import { buildKpis, Card, ChartLegend, CloudBillingBanners, CloudBillingHeader, CostShareBars, KpiBlock, ListPanel, SixMonthsChart, TopCostBars, type CloudBillingAction, type CloudBillingViewProps, type KpiKey } from "./cloudBilling.shared";
+import { buildKpis, BillingSection, ChartLegend, CloudBillingBanners, CloudBillingHeader, CostShareBars, KpiBlock, ListPanel, SixMonthsChart, TopCostBars, type CloudBillingAction, type CloudBillingViewProps, type KpiKey } from "./cloudBilling.shared";
 
 // B-ASS-10b (T5) — aparência A · Fiel à referência (o padrão-ouro `Cloud Billing.reference.html`): 8 indicadores em 4 × 2;
 // "Assinaturas × custo · 6 meses", "Para onde vai o custo" e "Maior custo por organização"; o painel "O que pede atenção"
@@ -122,7 +122,7 @@ export function CloudBillingViewA(props: CloudBillingViewProps) {
         ))}
       </div>
       <div className="cb-charts-a">
-        <Card
+        <BillingSection
           title="Assinaturas × custo · 6 meses"
           hint="clique no mês para trocar o mês da tela · faixa verde = margem"
           legend={
@@ -135,13 +135,13 @@ export function CloudBillingViewA(props: CloudBillingViewProps) {
           }
         >
           <SixMonthsChart model={model} mode="lines" onMonth={onMonth} onRetrySeries={onRetrySeries} />
-        </Card>
-        <Card title="Para onde vai o custo" hint="as 5 parcelas fecham o custo total">
+        </BillingSection>
+        <BillingSection title="Para onde vai o custo" hint="as 5 parcelas fecham o custo total">
           <CostShareBars model={model} onTarget={onTarget} />
-        </Card>
-        <Card title="Maior custo por organização" hint="cor = situação da margem">
+        </BillingSection>
+        <BillingSection title="Maior custo por organização" hint="cor = situação da margem">
           <TopCostBars model={model} onTarget={onTarget} />
-        </Card>
+        </BillingSection>
       </div>
       <div className="cb-base-a">
         <AttentionPanel model={model} onTarget={onTarget} onAction={onAction} />
