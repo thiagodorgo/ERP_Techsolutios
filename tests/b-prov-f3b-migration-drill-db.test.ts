@@ -5,8 +5,6 @@ import test from "node:test";
 import { Client } from "pg";
 import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 
-const migration = "20270110135000_provider_change_requests";
-const table = "provider_change_requests";
 // Use the same PostgreSQL deparser for both definitions, independently of the migration.
 const constraints = {
   action_key: "UNIQUE (tenant_id, proposed_by, client_action_id)",
@@ -53,7 +51,12 @@ const indexes = {
   tenant_status_expiry_idx: { unique: "", definition: "(tenant_id, status, expires_at)" },
 };
 
-test("F3b: a migração dos pedidos reverte cada prefixo, reaplica e grava os nomes e os textos combinados", async () => {
+async function drillMigration(
+  migration: string,
+  table: string,
+  expectedChecks: Record<string, string>,
+  expectedIndexes: Record<string, { unique: string; definition: string }>,
+) {
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL é obrigatório");
   const url = new URL(`../prisma/migrations/${migration}/migration.sql`, import.meta.url);
   const statements = splitStatements(await readFile(url, "utf8"));
@@ -70,6 +73,7 @@ test("F3b: a migração dos pedidos reverte cada prefixo, reaplica e grava os no
     await db.query("SELECT set_config('search_path', $1, true)", [schema]);
     await db.query(`
       CREATE TABLE tenants (id uuid PRIMARY KEY);
+      CREATE TABLE economic_groups (id uuid PRIMARY KEY);
       CREATE TABLE users (tenant_id uuid, id uuid, PRIMARY KEY (tenant_id, id));
       CREATE TABLE provider_connections (
         tenant_id uuid, id uuid, kind text, environment text,
@@ -89,12 +93,12 @@ test("F3b: a migração dos pedidos reverte cada prefixo, reaplica e grava os no
     for (const statement of body) await db.query(statement.text);
     assert.equal(await tableExists(), true);
 
-    const reference = "expected_provider_change_requests";
+    const reference = "expected_" + table;
     await db.query(`CREATE TABLE ${reference} (LIKE ${table})`);
-    for (const [suffix, definition] of Object.entries(constraints)) {
+    for (const [suffix, definition] of Object.entries(expectedChecks)) {
       await db.query(`ALTER TABLE ${reference} ADD CONSTRAINT ${reference}_${suffix} ${definition}`);
     }
-    for (const [suffix, { unique, definition }] of Object.entries(indexes)) {
+    for (const [suffix, { unique, definition }] of Object.entries(expectedIndexes)) {
       await db.query(`CREATE ${unique}INDEX ${reference}_${suffix} ON ${reference} ${definition}`);
     }
 
@@ -108,7 +112,7 @@ test("F3b: a migração dos pedidos reverte cada prefixo, reaplica e grava os no
     }));
     assert.deepEqual(await constraintDefinitions(table), expectedConstraints);
 
-    for (const suffix of Object.keys(indexes)) {
+    for (const suffix of Object.keys(expectedIndexes)) {
       const indexDefinition = async (relation: string) => {
         const result = await db.query<{ definition: string }>(`
           SELECT pg_get_indexdef(indexrelid) AS definition FROM pg_index
@@ -139,4 +143,32 @@ test("F3b: a migração dos pedidos reverte cada prefixo, reaplica e grava os no
       await db.end();
     }
   }
-});
+}
+
+test("F3b: a migração dos pedidos reverte cada prefixo, reaplica e grava os nomes e os textos combinados", () =>
+  drillMigration("20270110135000_provider_change_requests", "provider_change_requests", constraints, indexes));
+
+test("T-CDA-01: a migração de confirmadores reverte cada prefixo e preserva RLS, chaves e índices", () =>
+  drillMigration("20270113030001_provider_change_confirmers", "provider_change_confirmers", {
+    basis_ck: "CHECK (designated_basis IN ('group_manager', 'platform'))",
+    designated_group_id_fkey: "FOREIGN KEY (designated_group_id) REFERENCES economic_groups(id) ON DELETE RESTRICT",
+    designator_ck: `CHECK (((designated_basis = 'group_manager') = (designated_by IS NOT NULL))
+      AND ((designated_basis = 'group_manager') = (designated_group_id IS NOT NULL)))`,
+    designator_fkey: "FOREIGN KEY (tenant_id, designated_by) REFERENCES users(tenant_id, id) ON DELETE RESTRICT",
+    not_self_ck: "CHECK (designated_by IS NULL OR designated_by <> user_id)",
+    pkey: "PRIMARY KEY (id)",
+    reason_ck: `CHECK (char_length(reason) BETWEEN 10 AND 500 AND
+      (revoke_reason IS NULL OR char_length(revoke_reason) BETWEEN 10 AND 500))`,
+    revocation_ck: `CHECK (((revoked_at IS NULL) = (revoked_basis IS NULL))
+      AND ((revoked_at IS NULL) = (revoke_reason IS NULL))
+      AND (revoked_basis IS NULL OR revoked_basis IN ('group_manager', 'platform'))
+      AND ((revoked_basis IS NOT DISTINCT FROM 'group_manager') = (revoked_by IS NOT NULL))
+      AND (revoked_at IS NULL OR revoked_at >= designated_at))`,
+    revoker_fkey: "FOREIGN KEY (tenant_id, revoked_by) REFERENCES users(tenant_id, id) ON DELETE RESTRICT",
+    tenant_id_fkey: "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT",
+    tenant_id_key: "UNIQUE (tenant_id, id)",
+    user_fkey: "FOREIGN KEY (tenant_id, user_id) REFERENCES users(tenant_id, id) ON DELETE RESTRICT",
+  }, {
+    one_live_key: { unique: "UNIQUE ", definition: "(tenant_id, user_id) WHERE revoked_at IS NULL" },
+    tenant_revoked_idx: { unique: "", definition: "(tenant_id, revoked_at)" },
+  }));
