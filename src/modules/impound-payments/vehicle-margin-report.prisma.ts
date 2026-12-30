@@ -23,9 +23,9 @@ export function createVehicleMarginReportRepository(client: PrismaClient): Vehic
       return withTenantRls(client, tenantId, async (tx) => {
         const [rateRows, settlements] = await Promise.all([
           tx.platformPayoutShareRate.findMany({
-            where: { tenant_id: tenantId, status: "ACTIVE" },
+            where: { tenant_id: tenantId, status: { in: ["ACTIVE", "ARCHIVED"] } },
             select: {
-              id: true, version: true, rate_percent: true,
+              id: true, version: true, status: true, rate_percent: true,
               effective_from: true, effective_to: true, contract_approved_at: true,
             },
           }),
@@ -47,7 +47,7 @@ export function createVehicleMarginReportRepository(client: PrismaClient): Vehic
         const rules: PayoutPlatformMarginRule[] = rateRows.map((row) => ({
           id: row.id,
           version: row.version,
-          status: "ACTIVE",
+          status: row.status,
           percentage: row.rate_percent.toFixed(6),
           validFrom: row.effective_from ?? new Date(0),
           validTo: row.effective_to,
@@ -55,7 +55,7 @@ export function createVehicleMarginReportRepository(client: PrismaClient): Vehic
         }));
 
         const rateAt = (paidAt: Date): VehicleMarginReportRate => {
-          const snapshot = resolvePlatformMarginSnapshot(rules, paidAt);
+          const snapshot = resolvePlatformMarginSnapshot(rules, paidAt, { includeArchived: true });
           if (snapshot.platformMarginRuleId === null) {
             return { rateId: null, version: null, ratePercent: null };
           }

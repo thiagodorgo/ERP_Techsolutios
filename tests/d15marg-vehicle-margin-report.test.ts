@@ -3,6 +3,9 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Prisma, PrismaClient } from "@prisma/client";
+
+import { createVehicleMarginReportRepository } from "../src/modules/impound-payments/vehicle-margin-report.prisma.js";
 
 import {
   buildVehicleMarginReport,
@@ -68,4 +71,53 @@ test("T-5 · percentual ausente num único pagamento do grupo invalida a estimat
   const row = report.rows.find((r) => r.yardId === "yard-1")!;
   assert.equal(row.count, 2);
   assert.equal(row.estimatedMarginCents, null, "grupo sem percentual em todos os pagamentos = vazio");
+});
+test("T-MARGEM-TAXA-ARQUIVADA conserva a taxa historica e usa a nova a partir da ativacao", async () => {
+  const tenantId = "10000000-0000-4000-8000-000000000001";
+  const cutover = new Date("2026-02-01T12:00:00Z");
+  const previous = {
+    id: "old", tenant_id: tenantId, version: 1, status: "ACTIVE" as const,
+    rate_percent: { toFixed: () => "2.500000" },
+    effective_from: new Date("2026-01-01T12:00:00Z"), effective_to: null,
+    contract_approved_at: new Date("2026-01-01T11:00:00Z"),
+  };
+  type RateRow = Omit<typeof previous, "status" | "effective_to"> & {
+    status: "ACTIVE" | "ARCHIVED" | "DRAFT";
+    effective_to: Date | null;
+  };
+  let rates: RateRow[] = [previous];
+  const oldPayment = {
+    paid_at: new Date(cutover.getTime() - 1), amount: { toFixed: () => "100.00" },
+    payment_method: "counter_received", process: { yard_id: "yard-1" },
+  };
+  let payments = [oldPayment];
+  const tx = {
+    $executeRaw: async () => 0,
+    platformPayoutShareRate: {
+      findMany: async ({ where }: Prisma.PlatformPayoutShareRateFindManyArgs) => {
+        const status = where?.status;
+        return rates.filter(row => row.tenant_id === where?.tenant_id && (
+          typeof status === "string" ? row.status === status : status?.in?.includes(row.status)
+        ));
+      },
+    },
+    impoundManualSettlement: { findMany: async () => payments },
+  };
+  const client = { $transaction: async (run: (db: typeof tx) => unknown) => run(tx) } as unknown as PrismaClient;
+  const report = createVehicleMarginReportRepository(client);
+  const before = await report.read(tenantId);
+  rates = [
+    { ...previous, status: "ARCHIVED", effective_to: cutover },
+    { ...previous, id: "new", version: 2, rate_percent: { toFixed: () => "5.000000" }, effective_from: cutover },
+    { ...previous, id: "draft", version: 3, status: "DRAFT" },
+  ];
+  payments = [oldPayment, { ...oldPayment, paid_at: cutover, process: { yard_id: "yard-2" } }];
+  const after = await report.read(tenantId);
+
+  assert.equal(before.totalEstimatedMarginCents, 250);
+  assert.deepEqual(after.rows.map(row => [row.rateId, row.receivedCents, row.estimatedMarginCents, row.charged]), [
+    ["old", 10000, 250, false],
+    ["new", 10000, 500, false],
+  ]);
+  assert.equal(after.totalEstimatedMarginCents, 750);
 });
