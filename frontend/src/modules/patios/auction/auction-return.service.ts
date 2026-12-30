@@ -41,10 +41,28 @@ export function launchReturn(context: AuctionApiContext, eventId: string, input:
   return post(context, returnPath(eventId, "/entries"), { ...input });
 }
 
-export function confirmReturn(context: AuctionApiContext, eventId: string, entryId: string): Promise<void> {
-  return post(context, returnPath(eventId, `/entries/${encodeURIComponent(entryId)}/confirm`), {});
+export function confirmReturn(context: AuctionApiContext, eventId: string, entryId: string, soleReason?: string): Promise<void> {
+  return post(context, returnPath(eventId, `/entries/${encodeURIComponent(entryId)}/confirm`), soleReason ? { sole_reason: soleReason } : {});
 }
 
 export function sendBackReturn(context: AuctionApiContext, eventId: string, entryId: string, reason: string): Promise<void> {
   return post(context, returnPath(eventId, `/entries/${encodeURIComponent(entryId)}/send-back`), { reason });
+}
+
+// Envio por fora do sistema: a marca do lote. Nada é enviado ao leiloeiro.
+export type SentOutside = { readonly sentOn: string | null; readonly reason: string | null; readonly markedByName: string | null; readonly canMark: boolean };
+
+const sentOutsidePath = (eventId: string, lotId: string): string =>
+  `/auction-events/${encodeURIComponent(eventId)}/lots/${encodeURIComponent(lotId)}/sent-outside`;
+
+export async function getSentOutside(context: AuctionApiContext, eventId: string, lotId: string): Promise<SentOutside | null> {
+  if (isMockMode()) return null;
+  const raw = (await apiRequest<unknown>(sentOutsidePath(eventId, lotId), context)) as Record<string, unknown> | null;
+  if (!raw || typeof raw.can_mark !== "boolean") return null;
+  const text = (value: unknown) => (typeof value === "string" && value.trim() ? value : null);
+  return { sentOn: text(raw.sent_on), reason: text(raw.reason), markedByName: text(raw.marked_by_name), canMark: raw.can_mark };
+}
+
+export function markSentOutside(context: AuctionApiContext, eventId: string, lotId: string, sentOn: string, reason: string): Promise<void> {
+  return post(context, sentOutsidePath(eventId, lotId), { sent_on: sentOn, reason });
 }

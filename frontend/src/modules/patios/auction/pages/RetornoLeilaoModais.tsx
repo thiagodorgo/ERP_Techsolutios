@@ -107,15 +107,17 @@ export function LancarValorModal({ item, busy, error, onClose, onSubmit }: Modal
   );
 }
 
-export function ConferirValorModal({ item, busy, error, onClose, onSubmit }: ModalProps & { readonly onSubmit: () => void }) {
+export function ConferirValorModal({ item, busy, error, onClose, onSubmit }: ModalProps & { readonly onSubmit: (soleReason?: string) => void }) {
   const entry = item.entry!;
+  const alone = entry.isMine && entry.canConfirmAlone;
+  const [reason, setReason] = useState("");
   return (
     <Modal title="Conferir o valor lançado" open onClose={onClose} size="lg">
       <form
         className="leiloes-form leiloes-envio-janela"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!busy) onSubmit();
+          if (!busy && (!alone || reason.trim())) onSubmit(alone ? reason.trim() : undefined);
         }}
       >
         <div className="leiloes-envio__colunas">
@@ -137,8 +139,15 @@ export function ConferirValorModal({ item, busy, error, onClose, onSubmit }: Mod
             <p>Compare com o documento do leiloeiro. Ao confirmar, a venda é gravada e as diárias param na data do leilão.</p>
           </section>
         </div>
+        {alone ? (
+          <label className="leiloes-field" htmlFor="retorno-motivo-sozinho">
+            <span className="leiloes-field__label">Motivo para conferir sem outra pessoa</span>
+            <textarea id="retorno-motivo-sozinho" rows={3} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} disabled={busy} required />
+            <span className="leiloes-field__hint">Não há outra pessoa habilitada neste pátio. O motivo fica registrado.</span>
+          </label>
+        ) : null}
         {error ? <p className="leiloes-form__erro" role="alert">{error}</p> : null}
-        <Rodape busy={busy} onClose={onClose} label="Confirmar venda" />
+        <Rodape busy={busy} onClose={onClose} label="Confirmar venda" disabled={alone && !reason.trim()} />
       </form>
     </Modal>
   );

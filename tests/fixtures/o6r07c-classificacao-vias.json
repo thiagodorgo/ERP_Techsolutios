@@ -359,6 +359,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/auction-events/:eventId/lots/:lotId/sent-outside": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/auction-events/summary": {
   "classe": "LEITURA",
   "n": 1
@@ -2652,19 +2656,23 @@
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/lot-dispatches": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "LOTE",
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/lot-dispatches/:dispatchId/resend": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "LOTE",
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/lot-dispatches/:dispatchId/send": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "LOTE",
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/lots": {
   "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-events/:eventId/lots/:lotId/sent-outside": {
+  "classe": "LOTE",
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/lots/:lotId/withdraw": {
@@ -2684,15 +2692,15 @@
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/return/entries": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "LOTE",
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/return/entries/:entryId/confirm": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "LOTE",
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/return/entries/:entryId/send-back": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "LOTE",
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/results": {

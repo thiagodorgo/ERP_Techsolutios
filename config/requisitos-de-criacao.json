@@ -1357,7 +1357,7 @@
       "tela": null,
       "teste": "tests/b-leg-m06-02-portas-db.test.ts",
       "rotas": [
-        "POST /api/v1/auction-events/:eventId/lots"
+        "POST /api/v1/auction-events/:eventId/lots", "POST /api/v1/auction-events/:eventId/lots/:lotId/sent-outside"
       ],
       "falta": null
     },
@@ -2147,7 +2147,7 @@
     },
     "auction_return_entries": {
       "classe": "INTERNO",
-      "exige": ["tenant_id", "event_id", "dispatch_item_id", "client_action_id", "sale_amount", "created_by"],
+      "exige": ["tenant_id", "event_id", "lot_id", "client_action_id", "sale_amount", "created_by"],
       "conferidoEm": {
         "arquivo": "src/modules/auction/auction-return-prisma.repository.ts",
         "funcao": "launch"
