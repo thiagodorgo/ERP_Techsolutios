@@ -139,7 +139,7 @@ function CompleteConfirm({ item, context, onCancel, onDone, onBusy }: { readonly
       instant.release(caught);
       if (mounted.current) {
         const stale = caught instanceof ApiError && caught.reason === "presentation_version_conflict";
-        setError(stale ? "O prazo mudou. Seu motivo e comprovante continuam aqui." : presentationErrorText(caught));
+        setError(stale ? "A obrigação foi atualizada. Seu motivo e comprovante continuam aqui." : presentationErrorText(caught));
         if (stale) await closure.refresh();
       }
     } finally {
@@ -284,7 +284,7 @@ function VoidDialog({ item, context, onCancel, onDone, onBusy }: { readonly item
       instant.release(caught);
       if (mounted.current) {
         const stale = caught instanceof ApiError && caught.reason === "presentation_version_conflict";
-        setError(stale ? "O prazo mudou. Seu motivo e comprovante continuam aqui." : presentationErrorText(caught));
+        setError(stale ? "A obrigação foi atualizada. Seu motivo e comprovante continuam aqui." : presentationErrorText(caught));
         if (stale) await closure.refresh();
       }
     } finally {

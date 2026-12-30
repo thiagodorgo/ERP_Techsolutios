@@ -8109,6 +8109,9 @@ button.opmap-os--atd {
 .pat-ab-detail-field { font-size: 12px; color: var(--tela-texto); display: flex; align-items: baseline; gap: 6px; line-height: 1.4; }
 .pat-ab-detail-label { font-weight: 700; color: var(--tela-texto-3); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; flex-shrink: 0; }
 .pat-ab-detail-val { color: var(--text-strong); min-width: 0; overflow-wrap: anywhere; }
+.pat-ab-detail-grid.yard-payout-example { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px 16px; }
+.yard-payout-example .pat-ab-detail-field { flex-direction: column; gap: 2px; }
+.yard-payout-example .pat-ab-detail-val { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pat-ab-detail-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pat-ab-detail-actions a.pat-btn { text-decoration: none; }
 .pat-nome-patio { font-size: 13px; font-weight: 700; color: var(--text-strong); vertical-align: middle; }

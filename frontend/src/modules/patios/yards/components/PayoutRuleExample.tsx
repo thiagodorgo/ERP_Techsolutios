@@ -9,14 +9,14 @@ export function RuleExample({ example }: { readonly example: Example }) {
     ["Imposto da nota", example.invoiceTax],
     ["Imposto do município", example.municipalTax],
     ["Base do repasse", example.distributableBase],
-    ["Margem da plataforma nesta cobrança", example.platformMargin],
+    ["Margem da plataforma", example.platformMargin],
     ["Total pago com tarifa", example.gross],
     [`Parte do pátio (${formatPayoutPercentage(example.yardPercentage)})`, example.yardAmount],
   ] as const;
   return (
     <section className="pat-ab-detail-col" aria-label="Exemplo da regra em vigor">
       <h3 className="pat-table__title">De cada {formatMoney(example.serviceDue)} em serviços pagos por Pix</h3>
-      <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 170px), 1fr))" }}>
+      <div className="pat-ab-detail-grid yard-payout-example">
         {amounts.map(([label, value]) => <DetailProp key={label} label={label}>{formatMoney(value)}</DetailProp>)}
       </div>
     </section>
