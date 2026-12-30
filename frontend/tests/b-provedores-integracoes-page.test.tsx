@@ -155,3 +155,22 @@ test("delegado consulta o catálogo e atribui somente no pátio autorizado", asy
   assert.doesNotMatch(plain(dialog(dom.doc.body)!), /Pátio Sul/);
   await screen.unmount();
 });
+
+test("P-PROV-HIGIENE-DE-SEGREDO-NA-TELA exibe a chave de avisos somente na janela que a gerou", async () => {
+  const key = "chave-sintetica-nao-persistida";
+  const screen = await open(MANAGE, call => call.path.endsWith("/webhook-key") ? json(201, { webhookKey: key }) : server(call));
+  await press(row(screen.container, `c|${uuid(1)}`));
+  await press(button(screen.container, "Gerar chave de avisos"));
+  assert.equal(writes().length, 0);
+  await submit(all(dialog(dom.doc.body)!, "form")[0]);
+  assert.equal(writes().length, 1);
+  assert.equal(writes()[0]?.path, `/provider-connections/${uuid(1)}/webhook-key`);
+  assert.equal(propsOf(byLabel(dom.doc.body, "Chave de avisos", "input")).value, key);
+  assert.equal(propsOf(byLabel(dom.doc.body, "Chave de avisos", "input")).readOnly, true);
+  await press(button(dialog(dom.doc.body)!, "Concluir"));
+  assert.equal(all(dom.doc.body, "input").some(input => propsOf(input).value === key), false);
+  await press(button(screen.container, "Gerar chave de avisos"));
+  assert.equal(all(dialog(dom.doc.body)!, "input").some(input => propsOf(input).value === key), false);
+  assert.equal(writes().length, 1);
+  await screen.unmount();
+});

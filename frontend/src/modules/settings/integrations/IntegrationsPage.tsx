@@ -18,6 +18,7 @@ import {
   confirmProviderChange,
   createProviderConnection,
   endProviderAssignments,
+  generateProviderWebhookKey,
   listProviderAssignments,
   listProviderChangeRequests,
   readProviderConnectionCatalog,
@@ -254,6 +255,17 @@ export function IntegrationsPage() {
     };
   }
 
+  function webhookKey(item: ProviderConnection): ModalSpec {
+    return {
+      record: `webhook-key:${item.id}`,
+      title: "Gerar chave de avisos",
+      confirm: "Gerar chave",
+      note: `A nova chave de ${item.label} substitui a anterior. Guarde-a antes de fechar a janela.`,
+      fields: [],
+      generateWebhookKey: async () => (await generateProviderWebhookKey(context, item.id)).webhookKey,
+    };
+  }
+
   function lifecycle(item: ProviderConnection, operation: "activate_connection" | "set_default"): void {
     const label = operation === "activate_connection" ? "Ativar" : "Tornar padrão";
     if (needsSecondConfirmation(item.kind, item.environment)) {
@@ -406,6 +418,11 @@ export function IntegrationsPage() {
                     {item.status === "active" && !item.isDefault ? (
                       <Button type="button" size="sm" onClick={() => lifecycle(item, "set_default")}>
                         {needsSecondConfirmation(item.kind, item.environment) ? "Pedir para tornar padrão" : "Tornar padrão"}
+                      </Button>
+                    ) : null}
+                    {item.kind === "payment" && item.provider === "stripe" ? (
+                      <Button type="button" size="sm" variant="secondary" onClick={() => setModal(webhookKey(item))}>
+                        Gerar chave de avisos
                       </Button>
                     ) : null}
                     <Button type="button" size="sm" variant="danger" onClick={() => setModal(retire(item))}>Aposentar</Button>

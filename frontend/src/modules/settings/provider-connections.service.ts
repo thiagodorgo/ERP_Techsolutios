@@ -49,6 +49,12 @@ export function saveProviderCredential(
   });
 }
 
+export function generateProviderWebhookKey(context: ProviderApiContext, id: string) {
+  return apiRequest<{ webhookKey: string }>(`${connections}/${encodeURIComponent(id)}/webhook-key`, {
+    ...context, method: "POST",
+  });
+}
+
 export function activateProviderConnection(context: ProviderApiContext, id: string) {
   return apiRequest<LifecycleResult>(`${connections}/${encodeURIComponent(id)}/activate`, { ...context, method: "POST" });
 }
