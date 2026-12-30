@@ -1721,7 +1721,7 @@ class AwaitingDispatchView extends StatelessWidget {
           ),
           Expanded(
             child: Center(
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(24),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -1735,7 +1735,7 @@ class AwaitingDispatchView extends StatelessWidget {
                     Text(
                       deliveryUnverified
                           ? 'Entrega não verificada'
-                          : 'Aguardando despacho do checklist',
+                          : 'Aguardando liberação da vistoria',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
@@ -1743,10 +1743,9 @@ class AwaitingDispatchView extends StatelessWidget {
                     Text(
                       deliveryUnverified
                           ? 'Entrega não verificada — conecte-se para atualizar.'
-                          : 'A vistoria ainda não foi liberada para esta ordem '
-                                'de serviço. Assim que a central despachar o '
-                                'checklist, ele aparece aqui para você '
-                                'responder.\n\n'
+                          : 'A vistoria ainda não foi liberada para esta OS. '
+                                'Assim que a central liberar, ela aparece aqui '
+                                'para você responder.\n\n'
                                 'Se você já deveria ter recebido, pode ser uma '
                                 'falha ao preparar a vistoria — tente atualizar '
                                 'em instantes.',

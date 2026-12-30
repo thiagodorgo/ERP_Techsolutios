@@ -697,7 +697,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Aguardando despacho do checklist'), findsOneWidget);
+      expect(find.text('Aguardando liberação da vistoria'), findsOneWidget);
       // Acentuação PT-BR correta (§11): serviço/não/você.
       expect(find.textContaining('serviço'), findsOneWidget);
 
