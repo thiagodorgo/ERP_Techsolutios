@@ -229,7 +229,7 @@ function PedidosAutoridadeQueue() {
         <FocusChipBar focus={{ key: focus, label: INDICATOR_LABELS[focus], filters: {} }} onClear={() => setFocus(null)} />
       ) : null}
 
-      <Card title="Fila de pedidos" action={<span style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 }}>{loading || error ? "—" : `${filtered.length} pedido(s)`}</span>}>
+      <Card title="Fila de pedidos" action={<span style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 }}>{loading || error ? "—" : `${filtered.length} ${filtered.length === 1 ? "pedido" : "pedidos"}`}</span>}>
         <div className="pat-filter-grid">
           <div className="pat-filter-field">
             <label htmlFor="pedidos-situacao">Situação</label>
