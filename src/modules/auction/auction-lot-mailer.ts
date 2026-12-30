@@ -35,12 +35,11 @@ export class DisabledAuctionLotMailer implements AuctionLotMailer {
   }
 }
 
-// Composição autorizada do remetente do lote. Sem provider=smtp e host credenciado, retorna o remetente
+// Composição autorizada do remetente do lote. Sem provider=smtp e credenciais completas, retorna o remetente
 // DESLIGADO — produção fica fechada (CA-X4-L4-MAIL: "ausência de transporte mantém produção fechada").
-// Nunca ligamos por acidente: o runtime continua com providerAvailable=false até esta função devolver um
-// remetente real.
+// O runtime e o consumidor usam esta mesma composição para decidir se o envio está disponível.
 export function createAuctionLotMailerFromEnv(): AuctionLotMailer {
-  if (env.AUCTION_LOT_EMAIL_PROVIDER !== "smtp" || !env.AUCTION_LOT_SMTP_HOST || !env.AUCTION_LOT_SMTP_USERNAME) {
+  if (env.AUCTION_LOT_EMAIL_PROVIDER !== "smtp" || !env.AUCTION_LOT_SMTP_HOST || !env.AUCTION_LOT_SMTP_USERNAME || !env.AUCTION_LOT_SMTP_PASSWORD) {
     return new DisabledAuctionLotMailer();
   }
   return new SmtpAuctionLotMailer({
