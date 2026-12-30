@@ -847,14 +847,19 @@ export class PrismaChecklistRepository implements ChecklistRepository {
     data: Pick<RecordCollectionJustificationData, "tenantId" | "actorUserId">,
     run: ChecklistRun,
   ): Promise<void> {
-    await this.createAuditEvent({
-      tenantId: data.tenantId,
-      actorUserId: data.actorUserId,
-      action: CHECKLIST_AUDIT_ACTIONS.runCollectionJustificationRecorded,
-      entity: "checklist_run",
-      entityId: run.id,
-      metadata: { templateVersion: run.templateVersion },
-    });
+    try {
+      await this.createAuditEvent({
+        tenantId: data.tenantId,
+        actorUserId: data.actorUserId,
+        action: CHECKLIST_AUDIT_ACTIONS.runCollectionJustificationRecorded,
+        entity: "checklist_run",
+        entityId: run.id,
+        metadata: { templateVersion: run.templateVersion },
+      });
+    } catch (error) {
+      logger.error({ runId: run.id, code: databaseErrorCodes(error).join("/") || "unknown" }, "checklist.collection-justification: falha ao gravar auditoria");
+      throw new ChecklistError(500, "CHECKLIST_COLLECTION_JUSTIFICATION_FAILED", "checklist_collection_justification_failed", "Não foi possível registrar a justificativa da vistoria.");
+    }
   }
 
   async listRuns(tenantId: string): Promise<readonly ChecklistRun[]> {
