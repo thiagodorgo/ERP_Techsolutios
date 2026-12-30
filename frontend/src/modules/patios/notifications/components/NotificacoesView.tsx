@@ -2,6 +2,7 @@ import { AlarmClock, AlertTriangle, BellRing, CalendarClock, CheckCircle2, Downl
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
+import { useCompactOperationalTable } from "../../../../hooks/useCompactOperationalTable";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseTable } from "../../../../components/dense-list";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill, TablePager } from "../../../../components/patterns";
@@ -245,8 +246,8 @@ function SituationFilter({ shared }: { readonly shared: Shared }) {
   );
 }
 
-function queueColumns(): readonly DenseColumn<ToNotifyItem>[] {
-  return [
+function queueColumns(compact: boolean): readonly DenseColumn<ToNotifyItem>[] {
+  const columns: readonly DenseColumn<ToNotifyItem>[] = [
     { key: "placa", header: "PLACA", width: 110, render: (item) => <PlateCell plate={item.plate} /> },
     { key: "veiculo", header: "VEÍCULO", render: (item) => vehicleLabel(item) },
     { key: "tipo", header: "NOTIFICAÇÃO", width: "26%", render: (item) => item.kindLabel },
@@ -254,10 +255,13 @@ function queueColumns(): readonly DenseColumn<ToNotifyItem>[] {
     { key: "prazo", header: "PRAZO", width: 150, tabular: true, render: (item) => <ShortDue item={item} /> },
     { key: "situacao", header: "SITUAÇÃO", width: 104, render: (item) => <QueueSituation item={item} /> },
   ];
+  if (!compact) return columns;
+  const widths: Record<string, string> = { placa: "22%", tipo: "28%", prazo: "28%", situacao: "22%" };
+  return columns.filter((column) => column.key in widths).map((column) => ({ ...column, width: widths[column.key] }));
 }
 
-function trailColumns(now: Date): readonly DenseColumn<TrailItem>[] {
-  return [
+function trailColumns(now: Date, compact: boolean): readonly DenseColumn<TrailItem>[] {
+  const columns: readonly DenseColumn<TrailItem>[] = [
     { key: "alerta", header: "", width: 30, render: (item) => <DeliveryAlert delivery={item.delivery} now={now} /> },
     { key: "placa", header: "PLACA", width: 92, render: (item) => <PlateCell plate={item.vehicle.plate} /> },
     { key: "veiculo", header: "VEÍCULO", width: 170, render: (item) => vehicleLabel(item.vehicle) },
@@ -273,6 +277,9 @@ function trailColumns(now: Date): readonly DenseColumn<TrailItem>[] {
       render: (item) => <StatusPill sm label={item.statusLabel} bg={STATUS_TONES[item.status].bg} fg={STATUS_TONES[item.status].fg} />,
     },
   ];
+  if (!compact) return columns;
+  const widths: Record<string, string> = { placa: "22%", tipo: "28%", retorno: "28%", situacao: "22%" };
+  return columns.filter((column) => column.key in widths).map((column) => ({ ...column, width: widths[column.key], ...(column.key === "retorno" ? { header: "RETORNO" } : {}), ...(column.key === "placa" ? { render: (item: TrailItem) => <span className="nt-placa-compacta"><DeliveryAlert delivery={item.delivery} now={now} /><PlateCell plate={item.vehicle.plate} /></span> } : {}) }));
 }
 
 function queueTitle(item: ToNotifyItem, key: string): string | undefined {
@@ -394,12 +401,13 @@ function Pager({ shared }: { readonly shared: Shared }) {
 }
 
 function Rows({ shared }: { readonly shared: Shared }) {
+  const compact = useCompactOperationalTable();
   const { model, onQueue, now } = shared;
   const state = ListState({ shared });
   if (state) return <>{state}</>;
   return onQueue ? (
     <DenseTable
-      columns={queueColumns()}
+      columns={queueColumns(compact)}
       rows={model.queue.items}
       keyForRow={queueRowKey}
       sort={null}
@@ -411,7 +419,7 @@ function Rows({ shared }: { readonly shared: Shared }) {
     />
   ) : (
     <DenseTable
-      columns={trailColumns(now)}
+      columns={trailColumns(now, compact)}
       rows={model.trail.items}
       keyForRow={(item) => item.id}
       sort={null}
