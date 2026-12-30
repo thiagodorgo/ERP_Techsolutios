@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Alert, Button, Chip, Input, Modal, Select } from "../../../../components/ui";
 import { PayableToggle, launchPayable } from "../../../finance/payable-source";
 import type { Vehicle } from "../../../registry/vehicles/vehicles.types";
+import { InsuranceInstallmentsPanel } from "./InsuranceInstallmentsPanel";
 import {
   getPolicyStatusLabel,
   getPolicyStatusTone,
@@ -294,13 +295,16 @@ export function InsurancePolicyFormModal({
           </Alert>
           <div>
           {isEdit && activePolicy ? (
-            <PayableToggle
-              mode="edit"
-              module="insurance-policies"
-              id={activePolicy.id}
-              canLaunch={canLaunchPayable}
+            // F4-SEGURO (D-DONO-3012-SEGURO-PARCELAS): na edição, o fluxo de contas a pagar do seguro é a
+            // AGENDA DE PARCELAS — 1ª data + quantidade → sugestão do servidor → grade corrigível → grava
+            // uma conta por parcela (uma vez só). O painel também exibe/retira título único já existente.
+            <InsuranceInstallmentsPanel
+              context={context}
+              policyId={activePolicy.id}
+              valor={activePolicy.valor}
+              vigenciaInicio={activePolicy.vigenciaInicio}
+              canCreate={canLaunchPayable}
               canRemove={canRemovePayable}
-              defaults={{ partyName: activePolicy.seguradora, amount: activePolicy.valor }}
             />
           ) : (
             <PayableToggle mode="create" checked={payableChecked} onChange={setPayableChecked} disabled={saving} />
