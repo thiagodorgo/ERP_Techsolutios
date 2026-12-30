@@ -48,6 +48,12 @@ async function montar(opts: Opts) {
         answers: [], attachments: [], markers: [], comparison: { status: "in_progress", divergence: false },
       } });
     }
+    if (url.includes("/available")) {
+      return json({ data: [
+        { id: "a1", name: "Coleta na via", type: "towing_collection", components: [] },
+        { id: "b1", name: "Vistoria técnica", type: "technical_evidence", components: [] },
+      ] });
+    }
     if (url.includes("/render")) {
       return json({ data: { id: "a1", name: "Coleta leve", type, version: 1, schema: {}, components: [{ id: "obs", type: "observation", label: "Observações", required: false, orderIndex: 0, config: {} }] } });
     }
@@ -63,6 +69,7 @@ async function montar(opts: Opts) {
   const { AuthProvider } = await import("../src/providers/AuthProvider");
   const { TenantProvider } = await import("../src/providers/TenantProvider");
   const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+  const { StartChecklistModal } = await import("../src/modules/checklists/components/StartChecklistModal");
   const { ChecklistRuntimePage } = await import("../src/modules/checklists/pages/ChecklistRuntimePage");
 
   const permissions = [...opts.permissions];
@@ -88,6 +95,9 @@ async function montar(opts: Opts) {
             <Route path="/operations/checklists/:checklistId/run" element={<ChecklistRuntimePage />} />
             <Route path="/operations/checklists/vistoria/:runId" element={<ChecklistRuntimePage />} />
             <Route path="/operations/checklists" element={<div>lista</div>} />
+            <Route path="/selecionar-modelo" element={
+              <StartChecklistModal context={{ tenantId: "ten-industrial-01" }} open onClose={() => {}} canCreate canExecuteCollection={false} />
+            } />
           </Routes>
         </PermissionProvider></TenantProvider></AuthProvider>
       </MemoryRouter>,
@@ -174,6 +184,16 @@ test("Supervisor com chave individual continua somente em consulta", async () =>
     assert.equal(tela.dialog(), undefined);
     assert.equal(tela.botao("Salvar rascunho"), undefined);
     assert.match(tela.html(), /Somente consulta/);
+  } finally {
+    await tela.fechar();
+  }
+});
+
+test("o seletor omite coleta de quem só pode iniciar outros tipos", async () => {
+  const tela = await montar({ permissions: SUPERVISOR, path: "/selecionar-modelo" });
+  try {
+    assert.ok(tela.botao("Vistoria técnica"));
+    assert.equal(tela.botao("Coleta na via"), undefined);
   } finally {
     await tela.fechar();
   }

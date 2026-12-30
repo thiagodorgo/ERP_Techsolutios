@@ -460,7 +460,7 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
         </>
       )}
 
-      {canStartRun ? <StartChecklistModal context={context} open={starting} onClose={() => setStarting(false)} collectionOnly={!canCreateRun} /> : null}
+      {canStartRun ? <StartChecklistModal context={context} open={starting} onClose={() => setStarting(false)} canCreate={canCreateRun} canExecuteCollection={canRunCollection} /> : null}
     </div>
   );
 }
