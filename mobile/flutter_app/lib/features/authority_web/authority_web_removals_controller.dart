@@ -180,8 +180,9 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
     String? targetRef,
     List<AuthorityRemovalPhotoInput> photos,
   ) async {
-    if (photos.isEmpty || !session.canUploadPhotos || targetRef == null)
+    if (photos.isEmpty || !session.canUploadPhotos || targetRef == null) {
       return 0;
+    }
 
     final attempts = [
       for (final (index, photo) in photos.indexed)
