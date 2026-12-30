@@ -5,6 +5,8 @@ import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
+import { recordPayoutCounterEntryInUnit } from "../src/modules/financial-entries/financial-entry.service.js";
+import { createFinancialUowContextForTx } from "../src/modules/financial-uow/financial-uow-prisma.js";
 import { createPrismaPayoutOutboxDispatcher, PrismaPayoutDispatchStore } from "../src/modules/payouts/payout-outbox-dispatch-prisma.repository.js";
 import { appendPayoutOutboxEventTx } from "../src/modules/payouts/payout-outbox-prisma.repository.js";
 import { releasePayoutHoldTx } from "../src/modules/payouts/payout-hold.service.js";
@@ -654,5 +656,35 @@ test("T-16 db · operação de acerto e estorno concorrentes consomem a retenç�
     const release = releases[0]!;
     assert.deepEqual([release.outbox_event.status, release.released_amount.toFixed(2)],
       request.releasedCents === 2_790n ? ["CANCELLED", "27.90"] : ["PENDING", "18.90"]);
+  });
+});
+
+test("T-20 db · dois contra-lançamentos do mesmo original preservam um só reversal_of", async () => {
+  const org = await seedOrganization();
+  const yardId = await org.yard("Pátio Norte");
+  const account = await admin.financialAccount.create({ data: {
+    tenant_id: org.tenantId, name: "Conta do pátio", kind: "bank", currency: "BRL",
+    opening_balance: "250.00", created_by: org.actorId, updated_by: org.actorId,
+  } });
+  await admin.financialAccountYard.create({ data: { tenant_id: org.tenantId, account_id: account.id, yard_id: yardId } });
+  const original = await withTenantRls(role.client, org.tenantId, async (tx) =>
+    createFinancialUowContextForTx(tx, org.tenantId).entries.create({
+      tenantId: org.tenantId, accountId: account.id, yardId, direction: "out", amount: 73.60, currency: "BRL",
+      paymentMethod: "transfer", occurredAt: businessAt, competencia: "2026-06",
+      createdBy: org.actorId, updatedBy: org.actorId, description: "Repasse confirmado",
+    }));
+  const record = () => withTenantRls(role.client, org.tenantId, (tx) =>
+    recordPayoutCounterEntryInUnit(createFinancialUowContextForTx(tx, org.tenantId), {
+      tenantId: org.tenantId, userId: org.actorId, entryId: original.id, accountId: account.id,
+      amountCents: 7_360, currency: "BRL", occurredAt: businessAt,
+    }));
+  const [first, second] = await Promise.all([record(), record()]);
+  assert.equal(first.id, second.id);
+  assert.deepEqual([first.reversalOf, first.accountId, first.direction, first.amount], [original.id, account.id, "in", 73.60]);
+  await withTenantRls(role.client, org.tenantId, async (tx) => {
+    const ledger = createFinancialUowContextForTx(tx, org.tenantId);
+    assert.deepEqual(await ledger.entries.findById(org.tenantId, original.id), original);
+    const rows = await tx.financialEntry.count({ where: { tenant_id: org.tenantId, reversal_of: original.id, deleted_at: null } });
+    assert.equal(rows, 1);
   });
 });
