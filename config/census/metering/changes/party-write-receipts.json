@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "party-write-receipts",
+  "reason": "Recibo durável da criação, edição e vinculação de pessoas, por organização e com RLS forçada.",
+  "decisionRef": "prisma/migrations/20270117080100_party_write_receipts/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "party_write_receipts" }
+  ]
+}
