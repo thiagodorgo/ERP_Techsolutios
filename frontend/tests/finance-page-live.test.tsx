@@ -856,11 +856,11 @@ test("F14: a página pede cada rota e cada URL de agregado UMA vez por carga, se
   }
 });
 
-test("R-D: a preferência pessoal seleciona B e C sem duplicar as consultas comuns", async () => {
+test("R-D: preferências antigas convergem para A sem duplicar as consultas comuns", async () => {
   for (const appearance of ["B", "C"] as const) {
     const probe = await mount({ appearance });
     try {
-      assert.equal(pageRoot(probe.container)?.getAttribute("data-aparencia"), appearance);
+      assert.equal(pageRoot(probe.container)?.getAttribute("data-aparencia"), "A");
       assert.equal(countCalls("GET", /^\/financial-summary$/), 1);
       assert.equal(countCalls("GET", /^\/financial-entries\?/), 1);
     } finally {
@@ -869,11 +869,17 @@ test("R-D: a preferência pessoal seleciona B e C sem duplicar as consultas comu
   }
 });
 
-test("R-B: B sem conta na URL adota a primeira ativa também nas consultas e no extrato", async () => {
+test("R-B: escolher uma conta aplica o mesmo recorte ao extrato e à série mensal", async () => {
   const probe = await mount({ appearance: "B", url: "/finance?aba=ext" });
   try {
+    assert.equal(byLabel(probe.container, "Conta em foco: Banco do Brasil"), undefined);
+    const first = calls.find((call) => call.method === "GET" && call.url.startsWith("/financial-entries?"));
+    assert.ok(first);
+    assert.doesNotMatch(first.url, /account_id=/);
+    const before = calls.length;
+    await press(byLabel(probe.container, "Banco do Brasil: saldo"));
     assert.ok(byLabel(probe.container, "Conta em foco: Banco do Brasil"));
-    const entryUrls = calls.filter((call) => call.method === "GET" && call.url.startsWith("/financial-entries?")).map((call) => call.url);
+    const entryUrls = calls.slice(before).filter((call) => call.method === "GET" && call.url.startsWith("/financial-entries?")).map((call) => call.url);
     assert.ok(entryUrls.length >= 1, entryUrls.join(" | "));
     assert.ok(entryUrls.every((url) => /account_id=acc-banco/.test(url)), `extrato fora da conta efetiva: ${entryUrls.join(" | ")}`);
     const focused = calls.filter((call) => call.method === "GET" && call.url.startsWith("/financial-entries/aggregate?") && /account_id=acc-banco/.test(call.url));
@@ -905,23 +911,23 @@ test("R-B: conta inativa pedida na URL permanece em consulta e não volta para a
   }
 });
 
-test("R-B: B sem aba na URL abre no extrato da conta; aba pedida continua valendo", async () => {
+test("R-B: o desenho único respeita as abas padrão e pedida", async () => {
   const probe = await mount({ appearance: "B", url: "/finance" });
   try {
-    assert.equal(tab(probe.container, "Extrato da conta")?.getAttribute("aria-selected"), "true");
-    assert.ok(calls.some((call) => call.method === "GET" && /^\/financial-entries\?.*account_id=acc-banco/.test(call.url)));
+    assert.equal(tab(probe.container, "A receber")?.getAttribute("aria-selected"), "true");
+    assert.equal(calls.some((call) => call.method === "GET" && /^\/financial-entries\?.*account_id=acc-banco/.test(call.url)), false);
   } finally {
     await probe.unmount();
   }
-  const titles = await mount({ appearance: "B", url: "/finance?aba=rec" });
+  const titles = await mount({ appearance: "B", url: "/finance?aba=pag" });
   try {
-    assert.equal(tab(titles.container, "Títulos a baixar")?.getAttribute("aria-selected"), "true");
+    assert.equal(tab(titles.container, "A pagar")?.getAttribute("aria-selected"), "true");
   } finally {
     await titles.unmount();
   }
 });
 
-test("R-B: o trilho consulta saldo e pendência da conta desativada, sem misturar com a A", async () => {
+test("R-B: o extrato consulta saldo e pendência da conta desativada", async () => {
   const inactive = { id: "acc-inactive", name: "Conta encerrada", kind: "bank", currency: "BRL", openingBalance: 0, bankName: null, status: "inactive", isActive: false, createdAt: "2026-01-01T12:00:00.000Z" };
   const override: Override = (call) => {
     if (call.method === "GET" && /^\/financial-accounts\?/.test(call.url)) return json(200, { items: [...ACCOUNTS.items, inactive], pagination: { limit: 100, offset: 0, total: 3 } });
@@ -935,9 +941,9 @@ test("R-B: o trilho consulta saldo e pendência da conta desativada, sem mistura
   } finally {
     await probe.unmount();
   }
-  const a = await mount({ appearance: "A", url: "/finance?aba=ext", override });
+  const a = await mount({ appearance: "A", url: "/finance?aba=rec", override });
   try {
-    assert.equal(calls.some((call) => /acc-inactive/.test(call.url)), false, "a A segue só com as contas ativas");
+    assert.equal(calls.some((call) => /acc-inactive/.test(call.url)), false, "a aba A receber dispensa a consulta à conta desativada");
   } finally {
     await a.unmount();
   }
@@ -966,7 +972,7 @@ test("R-B: clicar no mês filtra o extrato no servidor, na conta em foco, e o fi
   }
 });
 
-test("R-T5: na B a conciliação abre dentro do detalhe, sem janela, e envia uma vez", async () => {
+test("R-T5: no extrato de uma conta a conciliação abre dentro do detalhe e envia uma vez", async () => {
   const probe = await mount({
     appearance: "B",
     url: "/finance?aba=ext&conta=acc-banco",
@@ -975,7 +981,7 @@ test("R-T5: na B a conciliação abre dentro do detalhe, sem janela, e envia uma
   try {
     await press(rowFor(probe.container, "Recebimento NF 0900"));
     await press(buttonByText(detailRows(probe.container)[0]!, "Conciliar"));
-    assert.equal(Boolean(dialog(probe.container)), false, "sem janela na B");
+    assert.equal(Boolean(dialog(probe.container)), false, "o formulário está dentro do detalhe");
     await submit(formsIn(detailRows(probe.container)[0]!)[0]);
     const patch = calls.filter((call) => call.method === "PATCH");
     assert.equal(patch.length, 1);
@@ -1004,10 +1010,11 @@ const conferenceOverride =
 test("R-C: Começar a conferência leva às pendências e abre a primeira linha com o formulário no detalhe", async () => {
   const probe = await mount({ appearance: "C", override: conferenceOverride(() => undefined) });
   try {
-    assert.equal(tab(probe.container, "1 · Baixar")?.getAttribute("aria-selected"), "true");
+    assert.equal(tab(probe.container, "A receber")?.getAttribute("aria-selected"), "true");
+    await press(tab(probe.container, "Conciliação"));
     await press(buttonByText(probe.container, "Começar a conferência"));
     await settle();
-    assert.equal(tab(probe.container, "2 · Conciliar")?.getAttribute("aria-selected"), "true");
+    assert.equal(tab(probe.container, "Conciliação")?.getAttribute("aria-selected"), "true");
     assert.ok(calls.some((call) => call.method === "GET" && /^\/financial-entries\?.*reconciled=false/.test(call.url)));
     assert.equal(detailRows(probe.container).length, 1);
     assert.match(text(detailRows(probe.container)[0]!), /Lançamento um/);
@@ -1022,7 +1029,7 @@ test("R-C: Começar a conferência leva às pendências e abre a primeira linha 
 test("R-C: conciliar avança para a próxima linha só depois do sucesso, uma requisição por lançamento", async () => {
   const probe = await mount({ appearance: "C", url: "/finance?aba=conc&filtro=conc:pendente", override: conferenceOverride(() => undefined) });
   try {
-    await press(rowFor(probe.container, "Lançamento um"));
+    await press(buttonByText(probe.container, "Começar a conferência"));
     await submit(formsIn(detailRows(probe.container)[0]!)[0]);
     await settle();
     assert.deepEqual(calls.filter((call) => call.method === "PATCH").map((call) => call.url), ["/financial-entries/e-um/reconcile"]);
@@ -1037,7 +1044,7 @@ test("R-C: conciliar avança para a próxima linha só depois do sucesso, uma re
 test("R-C: erro de rede ou recusa mantém a mesma linha aberta e não conta como conferido", async () => {
   const probe = await mount({ appearance: "C", url: "/finance?aba=conc&filtro=conc:pendente", override: conferenceOverride(() => apiError(422, "period_closed")) });
   try {
-    await press(rowFor(probe.container, "Lançamento um"));
+    await press(buttonByText(probe.container, "Começar a conferência"));
     await submit(formsIn(detailRows(probe.container)[0]!)[0]);
     await settle();
     assert.match(text(detailRows(probe.container)[0]!), /Lançamento um/);
@@ -1051,7 +1058,7 @@ test("R-C: erro de rede ou recusa mantém a mesma linha aberta e não conta como
 test("R-C: Pular troca de linha sem enviar nada", async () => {
   const probe = await mount({ appearance: "C", url: "/finance?aba=conc&filtro=conc:pendente", override: conferenceOverride(() => undefined) });
   try {
-    await press(rowFor(probe.container, "Lançamento um"));
+    await press(buttonByText(probe.container, "Começar a conferência"));
     await press(buttonByText(detailRows(probe.container)[0]!, "Pular"));
     assert.match(text(detailRows(probe.container)[0]!), /Lançamento dois/);
     assert.equal(calls.filter((call) => call.method === "PATCH").length, 0);
@@ -1064,10 +1071,12 @@ test("R-C: Pular troca de linha sem enviar nada", async () => {
 test("R-C: filtrar pela idade consulta a faixa no servidor e trocar de passo fecha o formulário", async () => {
   const probe = await mount({ appearance: "C", url: "/finance?aba=conc&filtro=conc:pendente", override: conferenceOverride(() => undefined) });
   try {
-    await press(rowFor(probe.container, "Lançamento um"));
-    await press(tab(probe.container, "Extrato completo"));
+    await press(buttonByText(probe.container, "Começar a conferência"));
+    await press(tab(probe.container, "Contas e extrato"));
     assert.equal(detailRows(probe.container).length, 0);
-    await press(all(probe.container, (el) => el.getAttribute("class") === "ui-column-bars__column")[0]);
+    await press(tab(probe.container, "Conciliação"));
+    const age = all(probe.container, (el) => el.getAttribute("aria-label")?.includes("lançamentos a conciliar há") === true)[0];
+    await press(age);
     const last = calls.filter((call) => call.method === "GET" && call.url.startsWith("/financial-entries?")).at(-1)?.url ?? "";
     assert.match(last, /reconciled=false/);
     assert.match(last, /from=/);
@@ -2164,7 +2173,7 @@ test("[M13-01 01c] o Financeiro abre o relatório com os filtros da aba, só par
   }
 });
 
-test("[M13-01 01c] o relatório leva a busca aplicada e o recorte da lista nas três visões", async () => {
+test("[M13-01 01c] o relatório leva a busca aplicada e o recorte da lista com preferências antigas", async () => {
   const permissions = [...FINANCE, "reports:read", "reports:money:read"];
   // As chaves `screen:*` vêm do menu do servidor; sem a resposta dele a página cai na visão A.
   const menu: Override = (call) => call.url.startsWith("/navigation/menu")
@@ -2173,19 +2182,35 @@ test("[M13-01 01c] o relatório leva a busca aplicada e o recorte da lista nas t
   for (const appearance of ["A", "B", "C"] as const) {
     const probe = await mount({ appearance, url: "/finance?aba=rec", permissions, override: menu, sameTenant: true });
     try {
-      assert.equal(pageRoot(probe.container)?.getAttribute("data-aparencia"), appearance);
+      assert.equal(pageRoot(probe.container)?.getAttribute("data-aparencia"), "A");
       const box = all(probe.container, (el) => el.localName === "input" && /pat-os-search/.test(el.parentNode && "getAttribute" in el.parentNode ? ((el.parentNode as MiniElement).getAttribute("class") ?? "") : ""))[0];
       await type(box, "Alfa");
       await press(all(probe.container, (el) => el.localName === "button" && /Relatório e exportação/.test(text(el)))[0]);
       const opened = new URL(lastLocation, "http://x");
       assert.equal(opened.pathname, "/relatorios/financeiro", appearance);
       assert.ok([...opened.searchParams.values()].includes("Alfa"), `${appearance}: ${lastLocation}`);
-      // Só a visão C recorta a lista (vencidos, hoje e 7 dias) sem indicador escolhido.
-      // O dia é o de São Paulo: das 21h à meia-noite o relógio UTC do CI já está no dia seguinte.
       const limit = new Date(Date.now() + 7 * 86_400_000).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
-      assert.equal(opened.search.includes(limit), appearance === "C", `${appearance}: ${lastLocation}`);
+      assert.equal(opened.search.includes(limit), false, `${appearance}: ${lastLocation}`);
     } finally {
       await probe.unmount();
     }
+  }
+});
+
+test("CA-14 D3 Financeiro: extrato explica o saldo e conciliação permite abrir e pular sem alterar o lançamento", async () => {
+  const { container, unmount } = await mount({ url: "/finance?aba=ext" });
+  try {
+    await press(byLabel(container, "Caixa da loja: saldo"));
+    assert.match(text(container), /De onde vem o saldo/);
+    assert.match(text(container), /Movimento por mês nesta conta/);
+    await press(tab(container, "Conciliação"));
+    assert.match(text(container), /Últimos 14 dias/);
+    const action = (name: string) => all(container, (el) => el.localName === "button" && text(el).trim() === name)[0];
+    await press(action("Começar a conferência"));
+    assert.ok(action("Pular"), "a conferência abre um lançamento apto e permite pular");
+    await press(action("Pular"));
+    assert.equal(calls.some(({ method }) => method !== "GET"), false);
+  } finally {
+    await unmount();
   }
 });

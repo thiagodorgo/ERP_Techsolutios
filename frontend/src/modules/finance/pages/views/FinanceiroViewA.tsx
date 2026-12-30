@@ -1,5 +1,5 @@
-import { Search, AlertTriangle, ArrowDownRight, ArrowUpRight, Banknote, CheckCircle2, Clock, Plus, Wallet } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { Search, AlertTriangle, ArrowDownRight, ArrowUpRight, Banknote, CheckCircle2, Clock, Play, Plus, SkipForward, Wallet } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { TrendChart } from "../../../../components/charts";
 import { DenseTable } from "../../../../components/dense-list";
@@ -21,8 +21,10 @@ import type { EntriesAggregate, FinancialEntry, ReconciliationPolicy } from "../
 import { paymentMethodLabel, titleOpenBalance } from "../../entries/useFinanceActions";
 import { formatBRL, formatCompactBRL, formatDueDate, getTitleSourceLabel, getTitleStatusLabel, getTitleStatusTone } from "../../titles/financial-titles.adapter";
 import type { FinancialTitle } from "../../titles/financial-titles.types";
-import { daysUntil, isOpenTitle, isTitleFocusTarget, monthName, targetLabel, titleMatchesTarget, type FinanceState, type FinanceTab } from "../financeiro.state";
-import { ClassificationNotice, FleetCard } from "./financeiro.shared";
+import { AGGREGATE_KEYS, daysUntil, isOpenTitle, isTitleFocusTarget, monthName, targetLabel, titleMatchesTarget, type FinanceState, type FinanceTab } from "../financeiro.state";
+import { ClassificationNotice, EntryPanel, FleetCard } from "./financeiro.shared";
+import { FinanceAccountSummary, FinanceReconciliationSummary } from "./FinanceiroSummaryPanels";
+import { SingleDesignNotice } from "../../../appearance";
 import { PaymentMethodSettlementBlocks } from "./financeiro.shared";
 import { YardStampsEntryLink } from "../../yard-stamps/YardStampsAccess";
 
@@ -76,6 +78,8 @@ export type FinanceiroViewModel = {
   readonly entries: FinanceListState<FinancialEntry>;
   readonly focusedEntryId?: string | null;
   readonly aggregates: Readonly<Record<string, EntriesAggregate | null>>;
+  readonly focusedAggregatesLoading?: boolean;
+  readonly routineAggregatesLoading?: boolean;
   readonly policy: ReconciliationPolicy;
   readonly access: {
     readonly readEntries: boolean;
@@ -125,21 +129,7 @@ const cardTitle = { fontSize: 14, fontWeight: 800, color: "var(--text-strong)", 
 const cardSub = { fontSize: 11.5, color: "var(--tela-texto-4)", marginBottom: 12 } as const;
 const MONTH_SHORT = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
 
-/** Nomes das consultas de agregado que o `FinanceiroPage` pede (chaves do `aggregates`). */
-export const AGGREGATE_KEYS = {
-  pending: "pendente",
-  reconciled: "conciliado",
-  value: "valor",
-  date: "data",
-  account: (accountId: string) => `conta:${accountId}`,
-  accountReconciled: (accountId: string) => `conta:${accountId}:conciliado`,
-  accountValue: (accountId: string) => `conta:${accountId}:valor`,
-  accountDate: (accountId: string) => `conta:${accountId}:data`,
-  accountMonths: (accountId: string) => `conta:${accountId}:meses`,
-  routineDays: (accountId: string | null) => `rotina:dias:${accountId ?? "organizacao"}`,
-  routineDaysPending: (accountId: string | null) => `rotina:dias-pendentes:${accountId ?? "organizacao"}`,
-  routineAge: (key: string, accountId: string | null) => `rotina:idade:${key}:${accountId ?? "organizacao"}`,
-} as const;
+export { AGGREGATE_KEYS } from "../financeiro.state";
 
 function countOf(aggregate: EntriesAggregate | null | undefined): number | null {
   return aggregate && aggregate.items.length === 1 ? aggregate.items[0].count : null;
@@ -234,12 +224,73 @@ export function FinanceiroViewA({
   // volta à primeira página em todo go(); trocar de página fecha o detalhe aberto.
   const [titlePage, setTitlePage] = useState(0);
   const [titlePageSize, setTitlePageSize] = useState(20);
+  const [startingConference, setStartingConference] = useState(false);
+  const [confirmedCount, setConfirmedCount] = useState<number | null>(null);
+  const startedFromPending = useRef(false);
+  const sawLoading = useRef(false);
+  const conferenceEntry = useRef<string | null>(null);
+  const financePage = useRef<HTMLDivElement>(null);
+  const panelId = model.reconcilePanel?.entryId ?? null;
+  const closeConference = () => {
+    conferenceEntry.current = null;
+    setStartingConference(false);
+    model.onCloseReconcile?.();
+  };
   const go = (next: Partial<FinanceState>) => {
+    closeConference();
     setOpenKey(null);
     setTitlePage(0);
     onState({ ...state, ...next });
   };
-  const toggleRow = (key: string) => setOpenKey((current) => (current === key ? null : key));
+  const toggleRow = (key: string) => {
+    if (model.reconcilePanel || startingConference) closeConference();
+    setOpenKey((current) => (current === key ? null : key));
+  };
+  const openConference = (entry: FinancialEntry) => {
+    conferenceEntry.current = entry.id;
+    setOpenKey(entry.id);
+    model.onReconcile(entry, () => {
+      if (conferenceEntry.current !== entry.id) return;
+      setConfirmedCount((count) => (count ?? 0) + 1);
+      advanceConference(entry);
+    }, true);
+  };
+  const advanceConference = (entry: FinancialEntry) => {
+    const index = model.entries.items.findIndex((row) => row.id === entry.id);
+    const next = index >= 0 ? model.entries.items.slice(index + 1).find((row) => !row.reconciled) : undefined;
+    if (next) openConference(next);
+    else {
+      closeConference();
+      setOpenKey(null);
+    }
+  };
+  const startConference = () => {
+    startedFromPending.current = state.target === "conc:pendente";
+    sawLoading.current = false;
+    go({ target: "conc:pendente" });
+    setStartingConference(true);
+    setConfirmedCount(0);
+  };
+  useEffect(() => {
+    if (!startingConference || !readReconciliation || !access.reconcile || state.tab !== "conc") return;
+    if (model.entries.loading) {
+      sawLoading.current = true;
+      return;
+    }
+    if (!startedFromPending.current && !sawLoading.current) return;
+    setStartingConference(false);
+    if (model.entries.failed) return;
+    const first = model.entries.items.find((entry) => !entry.reconciled);
+    if (first) openConference(first);
+    // A conferência inicia ao receber a primeira página já filtrada.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startingConference, readReconciliation, access.reconcile, state.tab, model.entries.loading, model.entries.failed, model.entries.items]);
+
+  useEffect(() => {
+    if (panelId && conferenceEntry.current === panelId) {
+      financePage.current?.querySelector<HTMLButtonElement>('.financeiro-bc__inline-form button[type="submit"]')?.focus();
+    }
+  }, [panelId]);
 
   const header = (
     <>
@@ -286,6 +337,7 @@ export function FinanceiroViewA({
   }
 
   const activeAccounts = model.accounts.items.filter((account) => account.active);
+  const selectedAccount = model.accounts.items.find((account) => account.id === state.accountId);
   const selectedAccountName = state.accountId ? (model.accounts.items.find((account) => account.id === state.accountId)?.name ?? "Conta selecionada") : null;
   const accountsReady = !model.accounts.loading && !model.accounts.failed;
   const pendingCount = countOf(model.aggregates[AGGREGATE_KEYS.pending]);
@@ -668,10 +720,10 @@ export function FinanceiroViewA({
   } else {
     const accountName = (id: string) => model.accounts.items.find((account) => account.id === id)?.name ?? null;
     if (state.tab === "ext") {
-      intro =
-        access.readAccounts && activeAccounts.length > 0 ? (
+      intro = readStatement && access.readAccounts && access.readEntries && model.accounts.items.length > 0 ? (
+        <>
           <div role="group" aria-label="Contas — clique para ver o extrato da conta" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: 10, padding: "12px 18px 0" }}>
-            {activeAccounts.map((account) => (
+            {model.accounts.items.map((account) => (
               <AccountCard
                 key={account.id}
                 account={account}
@@ -682,10 +734,33 @@ export function FinanceiroViewA({
               />
             ))}
           </div>
-        ) : null;
+          {selectedAccount ? (
+            <div className="financeiro-conta-detalhe">
+              {!selectedAccount.active ? <p className="pat-banner pat-banner--info">Conta desativada, disponível para consulta.</p> : null}
+              <FinanceAccountSummary model={model} selected={selectedAccount} go={go} showReconciliation={readReconciliation} />
+            </div>
+          ) : null}
+        </>
+      ) : null;
     } else {
       intro = (
-        <BlockGroup label="Situação da conciliação — clique para filtrar">
+        <>
+          {readReconciliation && access.readEntries ? (
+            <section className="financeiro-conta-detalhe" aria-label="Conferência dos lançamentos">
+              {access.reconcile && !model.entries.failed && !model.entries.loading ? (
+                <button type="button" className="pat-btn pat-btn--primary" onClick={startConference}>
+                  <Play size={14} aria-hidden="true" /> Começar a conferência
+                </button>
+              ) : null}
+              {confirmedCount !== null ? (
+                <p className="pat-cell-muted" role="status">
+                  {pendingCount === null ? `Conferidos nesta sessão: ${confirmedCount}` : `Conferidos nesta sessão: ${confirmedCount} de ${confirmedCount + pendingCount}`}
+                </p>
+              ) : null}
+              <FinanceReconciliationSummary model={model} canOpenStatement={readStatement && access.readAccounts} go={go} />
+            </section>
+          ) : null}
+          <BlockGroup label="Situação da conciliação — clique para filtrar">
           {[
             ["conc:pendente", "A conciliar", AGGREGATE_KEYS.pending],
             ["conc:valor", "Com ressalva · valor", AGGREGATE_KEYS.value],
@@ -694,7 +769,8 @@ export function FinanceiroViewA({
           ].map(([target, label, key]) => (
             <Block key={target} label={label} count={countOf(model.aggregates[key])} pressed={state.target === target} onClick={() => go({ target: state.target === target ? null : target })} />
           ))}
-        </BlockGroup>
+          </BlockGroup>
+        </>
       );
     }
     counter = plural(model.entries.items.length, "lançamento", "lançamentos");
@@ -711,7 +787,18 @@ export function FinanceiroViewA({
         />
       );
       counter = "";
-    } else if (state.tab === "ext" && accountsReady && activeAccounts.length === 0) {
+    } else if (state.tab === "ext" && state.accountId && accountsReady && !selectedAccount) {
+      body = (
+        <StatePanel
+          tone="error"
+          embedded
+          title="Conta não encontrada"
+          detail="Não foi possível localizar a conta indicada no endereço."
+          actions={<StatePanelAction label="Tentar novamente" onClick={model.onRetry} />}
+        />
+      );
+      counter = "";
+    } else if (state.tab === "ext" && accountsReady && model.accounts.items.length === 0) {
       body = (
         <StatePanel
           tone="empty"
@@ -771,7 +858,17 @@ export function FinanceiroViewA({
           openKey={openKey}
           onToggle={toggleRow}
           renderDetail={(entry) => (
-            <EntryDetail
+            access.reconcile && model.reconcilePanel?.entryId === entry.id ? (
+              <EntryPanel model={model} entry={entry} accountName={accountName(entry.accountId)} onReconcile={() => openConference(entry)}>
+                {conferenceEntry.current === entry.id ? (
+                  <div className="pat-ab-detail-actions">
+                    <button type="button" className="pat-btn" onClick={() => advanceConference(entry)}>
+                      <SkipForward size={14} aria-hidden="true" /> Pular
+                    </button>
+                  </div>
+                ) : null}
+              </EntryPanel>
+            ) : <EntryDetail
               entry={entry}
               accountName={accountName(entry.accountId)}
               canReconcile={access.reconcile}
@@ -780,7 +877,7 @@ export function FinanceiroViewA({
               canDelete={access.deleteEntry}
               busy={model.entryBusyId === entry.id}
               message={model.entryMessage?.entryId === entry.id ? model.entryMessage.text : null}
-              onReconcile={() => model.onReconcile(entry)}
+              onReconcile={() => model.onReconcile(entry, undefined, state.tab === "ext" && state.accountId !== null)}
               onUnreconcile={() => model.onUnreconcile(entry)}
               undoReasonFor={model.entryMessage?.entryId === entry.id ? model.entryMessage.undoReasonFor : undefined}
               onReverse={(reason) => model.onReverse(entry, reason)}
@@ -829,8 +926,9 @@ export function FinanceiroViewA({
   }
 
   return (
-    <div data-aparencia="A" style={{ color: "var(--text-strong)" }}>
+    <div data-aparencia="A" ref={financePage} style={{ color: "var(--text-strong)" }}>
       {header}
+      <SingleDesignNotice screenKey="financeiro" />
       {model.stale ? <StaleDataBanner lastUpdatedAt={model.lastUpdatedAt} onRetry={model.onRetry} /> : null}
       {access.readAccounts && accountsReady && activeAccounts.length === 0 && state.tab !== "ext" ? (
         <div className="pat-banner pat-banner--warning" role="status">

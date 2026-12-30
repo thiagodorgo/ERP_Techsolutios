@@ -10739,3 +10739,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 @media (max-width: 720px) { .pat-form-colunas { grid-template-columns: minmax(0, 1fr); } .pat-form-colunas__dupla { grid-column: auto; } }
 /* detalhe que reflui em janela estreita, sem partir data e texto letra a letra */
 .pat-ab-detail-grid.pat-detalhe-fluido { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+
+.financeiro-conta-detalhe { padding: var(--space-16); }
+.financeiro-conta-detalhe > .pat-btn { margin-bottom: var(--space-12); }
+.financeiro-conta-detalhe .financeiro-b__months { grid-column: 1 / -1; }

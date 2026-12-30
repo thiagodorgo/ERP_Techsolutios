@@ -24,15 +24,6 @@ export type AppearanceScreen = {
 };
 
 export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
-  {
-    key: "financeiro",
-    label: "Financeiro",
-    options: [
-      { value: "A", label: "Abas do Financeiro" },
-      { value: "B", label: "Conta em foco" },
-      { value: "C", label: "Conferência do caixa" },
-    ],
-  },
   // B-NFSE-TELA (F2) — Documentos fiscais (`/finance/documentos-fiscais`; referência `screen-refs/nfse-3opcoes.reference.html`).
   // Na ficha do processo, o painel "Notas fiscais de serviço" segue a aparência da ficha (`processo-dossie`).
   {
@@ -122,6 +113,7 @@ export const READY_SCREENS: Readonly<Record<string, Appearance>> = Object.freeze
   "ordens-de-servico": "B",
   "dashboard": "B",
   "os-vistorias": "A",
+  "financeiro": "A",
   "usuarios": "B",
   "checklist-editor": "A",
 });
