@@ -143,7 +143,7 @@ const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
   screen("platform.tenantDetail", "/platform/tenants/:tenantId", ["platform:tenants:read"]),
   screen("platform.tenantModules", "/platform/tenants/:tenantId/modules", ["platform:modules:manage"]),
   screen("platform.billingOperations", "/platform/billing", ["platform:billing:read"]),
-  screen("platform.legacyCutover", "/platform/legacy-cutover", ["legacy_import:read"]),
+  screen("platform.legacyCutover", "/platform/legacy-cutover", ["legacy_import:read", "screen:tenant.legacyRollback"]),
   screen("operations.approvalDetail", "/approvals/:approvalId", ["work_orders:read"], [
     "GET /api/v1/approvals/:approvalId",
     "POST /api/v1/approvals/:approvalId/approve",
