@@ -67,9 +67,10 @@ export async function listFleetCardOptions(context: FinanceApiContext, fueledAt:
 }
 
 export async function saveFleetCard(context: FinanceApiContext, id: string | null, input: Partial<FleetCardInput> & { readonly is_active?: boolean }): Promise<FleetCard> {
-  const response = await apiRequest<{ readonly data: FleetCard }>(id ? `/fleet-cards/${encodeURIComponent(id)}` : "/fleet-cards", {
-    ...context, method: id ? "PATCH" : "POST", body: input,
-  });
+  type Saved = { readonly data: FleetCard };
+  const response = id
+    ? await apiRequest<Saved>(`/fleet-cards/${encodeURIComponent(id)}`, { ...context, method: "PATCH", body: input })
+    : await apiRequest<Saved>("/fleet-cards", { ...context, method: "POST", body: input });
   return response.data;
 }
 
