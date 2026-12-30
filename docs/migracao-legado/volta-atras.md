@@ -1,5 +1,16 @@
 # Volta atrás por organização (M14-11 · F1)
 
+## Solicitação e carimbos
+
+`POST /api/v1/legacy-import/batches/:batchId/rollback/requests` recebe a fase
+esperada em `expectedPhase`, o motivo e o `clientActionId`. A plataforma
+recebe o identificador opaco da volta. Repetir o pedido devolve a mesma volta.
+
+`POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/approvals`
+recebe `kind` (`platform`, `group` ou `finance`), o motivo e a chave da ação.
+A autoridade vem da sessão e da fonte vigente de carimbos. A prontidão antes
+da abertura depende também da referência do ensaio confirmada pela fonte.
+
 ## Antes da abertura
 
 1. `POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/execute-before-open`

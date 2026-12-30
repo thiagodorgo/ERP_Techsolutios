@@ -11,6 +11,8 @@ export type RollbackExecuteContext = {
   readonly sourceOccurredAt?: Date;
 };
 
+export type RollbackStamp = "PLATFORM_APPROVED" | "GROUP_APPROVED" | "FINANCE_APPROVED";
+
 /**
  * Contrato do repositório da volta (F1). O executor do banco recebe a unidade
  * transacional do chamador — nunca abre transação própria. A atomicidade da

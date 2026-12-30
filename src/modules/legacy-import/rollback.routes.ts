@@ -10,6 +10,7 @@ import { isPlatformRole, type Permission } from "../core-saas/permissions/catalo
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 import {
+  readRollbackBatchId,
   readRollbackParams,
   type LegacyRollbackServiceResolver,
 } from "./rollback.controller.js";
@@ -20,11 +21,18 @@ import {
   validateRollbackRef,
 } from "./rollback.validators.js";
 import type { AfterOpenAction, BeforeOpenReopeningAction } from "./rollback.service.js";
+import type { RollbackStamp } from "./rollback.repository.js";
 
 export const LEGACY_ROLLBACK_PERMISSIONS = {
   read: "legacy_import:read",
   run: "platform:legacy-import:run",
 } as const satisfies Record<string, Permission>;
+
+const stamps = {
+  platform: "PLATFORM_APPROVED",
+  group: "GROUP_APPROVED",
+  finance: "FINANCE_APPROVED",
+} as const satisfies Record<string, RollbackStamp>;
 
 /** Rota da volta. A escrita nasce recusada: sem o serviço resolvido, 409/503. */
 export function createLegacyRollbackRouter(
@@ -34,6 +42,61 @@ export function createLegacyRollbackRouter(
   const router = Router();
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware(options));
+
+  router.post(
+    "/legacy-import/batches/:batchId/rollback/requests",
+    requirePermission(LEGACY_ROLLBACK_PERMISSIONS.run),
+    handleAsyncRoute(async (request, response) => {
+      const actor = request.actor;
+      if (!actor || !request.tenantContext?.roles.some(isPlatformRole)) {
+        throw new CoreSaasError(403, "FORBIDDEN", "platform_role_required", "Acesso não permitido.");
+      }
+      const body = request.body;
+      if (!body || typeof body !== "object" || Array.isArray(body)) throw new TypeError("legacy_rollback_invalid_request");
+      assertNoForbiddenRollbackField(body, ["expectedPhase", "reasonCode", "reasonNote", "clientActionId"]);
+      if (body.expectedPhase !== "BEFORE_OPEN" && body.expectedPhase !== "AFTER_OPEN") {
+        throw new TypeError("legacy_rollback_invalid_phase");
+      }
+      const batchId = readRollbackBatchId(request);
+      const service = await resolveService?.();
+      if (!service?.requestRollback) return sendError(response, 503, "legacy_rollback_unavailable");
+      const result = await service.requestRollback(actor.tenantId, batchId, body.expectedPhase, {
+        actorUserId: actor.userId,
+        clientActionId: validateRollbackClientActionId(body.clientActionId),
+        ...sanitizeRollbackReason(body.reasonCode, body.reasonNote),
+      });
+      sendResult(response, { data: result }, 200);
+    }),
+  );
+
+  router.post(
+    "/legacy-import/batches/:batchId/rollback/:rollbackId/approvals",
+    handleAsyncRoute(async (request, response) => {
+      const actor = request.actor;
+      if (!actor) throw new CoreSaasError(403, "FORBIDDEN", "session_required", "Acesso não permitido.");
+      const body = request.body;
+      if (!body || typeof body !== "object" || Array.isArray(body)) throw new TypeError("legacy_rollback_invalid_request");
+      assertNoForbiddenRollbackField(body, ["kind", "reasonCode", "reasonNote", "clientActionId"]);
+      if (typeof body.kind !== "string" || !Object.hasOwn(stamps, body.kind)) {
+        throw new TypeError("legacy_rollback_invalid_stamp");
+      }
+      const stamp = stamps[body.kind as keyof typeof stamps];
+      if (stamp === "PLATFORM_APPROVED" &&
+          (!request.tenantContext?.roles.some(isPlatformRole) ||
+          !request.tenantContext.permissions.includes(LEGACY_ROLLBACK_PERMISSIONS.run))) {
+        throw new CoreSaasError(403, "FORBIDDEN", "platform_approval_required", "Acesso não permitido.");
+      }
+      const { batchId, rollbackId } = readRollbackParams(request);
+      const service = await resolveService?.();
+      if (!service?.approveRollback) return sendError(response, 503, "legacy_rollback_unavailable");
+      const result = await service.approveRollback(actor.tenantId, batchId, rollbackId, stamp, {
+        actorUserId: actor.userId,
+        clientActionId: validateRollbackClientActionId(body.clientActionId),
+        ...sanitizeRollbackReason(body.reasonCode, body.reasonNote),
+      });
+      sendResult(response, { data: result });
+    }),
+  );
 
   router.get(
     "/legacy-import/batches/:batchId/rollback/:rollbackId",

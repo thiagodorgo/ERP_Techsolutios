@@ -1,10 +1,11 @@
 import type { Request } from "express";
 
 import { UUID_PATTERN } from "../auth/services/session-liveness.service.js";
+import type { CutoverPhase } from "./cutover-events.js";
 import {
   foldRollbackState, type AfterOpenAction, type AfterOpenResult, type BeforeOpenReopeningAction, type LegacyRollbackState,
 } from "./rollback.service.js";
-import type { RollbackExecuteContext } from "./rollback.repository.js";
+import type { RollbackExecuteContext, RollbackStamp } from "./rollback.repository.js";
 
 export type LegacyRollbackReadModel = {
   readonly batchId: string;
@@ -13,6 +14,12 @@ export type LegacyRollbackReadModel = {
 };
 
 export type LegacyRollbackService = {
+  requestRollback?(
+    tenantId: string, batchId: string, phase: CutoverPhase, context: RollbackExecuteContext,
+  ): Promise<{ readonly batchId: string; readonly rollbackId: string; readonly phase: CutoverPhase; readonly status: "REQUESTED" | RollbackStamp }>;
+  approveRollback?(
+    tenantId: string, batchId: string, rollbackId: string, stamp: RollbackStamp, context: RollbackExecuteContext,
+  ): Promise<{ readonly batchId: string; readonly rollbackId: string; readonly phase: CutoverPhase; readonly status: "REQUESTED" | RollbackStamp }>;
   readState(tenantId: string, batchId: string, rollbackId: string): Promise<LegacyRollbackReadModel>;
   executeBeforeOpen(tenantId: string, batchId: string, rollbackId: string, context: RollbackExecuteContext): Promise<{ readonly status: "executed" }>;
   advanceBeforeOpen?(
@@ -35,11 +42,15 @@ export function foldLegacyRollbackState(
 }
 
 export function readRollbackParams(request: Request): { readonly batchId: string; readonly rollbackId: string } {
-  const batchId = request.params.batchId;
   const rollbackId = request.params.rollbackId;
-  if (typeof batchId !== "string" || typeof rollbackId !== "string" ||
-      !UUID_PATTERN.test(batchId) || !UUID_PATTERN.test(rollbackId)) {
+  if (typeof rollbackId !== "string" || !UUID_PATTERN.test(rollbackId)) {
     throw new TypeError("legacy_rollback_missing_target");
   }
-  return { batchId: batchId.toLowerCase(), rollbackId: rollbackId.toLowerCase() };
+  return { batchId: readRollbackBatchId(request), rollbackId: rollbackId.toLowerCase() };
+}
+
+export function readRollbackBatchId(request: Request): string {
+  const batchId = request.params.batchId;
+  if (typeof batchId !== "string" || !UUID_PATTERN.test(batchId)) throw new TypeError("legacy_rollback_missing_target");
+  return batchId.toLowerCase();
 }

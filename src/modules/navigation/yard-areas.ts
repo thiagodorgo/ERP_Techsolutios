@@ -1432,6 +1432,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /legacy-import/batches/:batchId/reconciliation",
     "POST /legacy-import/batches/:batchId/reconciliation/m10",
     "GET /legacy-import/batches/:batchId/rollback/:rollbackId",
+    "POST /legacy-import/batches/:batchId/rollback/requests",
+    "POST /legacy-import/batches/:batchId/rollback/:rollbackId/approvals",
     "POST /legacy-import/batches/:batchId/rollback/:rollbackId/execute-before-open",
     "POST /legacy-import/batches/:batchId/rollback/:rollbackId/authorize-legacy-reopen",
     "POST /legacy-import/batches/:batchId/rollback/:rollbackId/confirm-legacy-reopen",

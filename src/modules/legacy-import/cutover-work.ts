@@ -52,7 +52,7 @@ export function sendCutoverConflict(response: Response): void {
 // Somente caminhos de leitura verificados. GET que grava ou emite URL passa pela admissão.
 const reads = new Set(["/roles", "/navigation/menu"]);
 const rollbackReadPath = /^\/legacy-import\/batches\/[^/]+\/rollback\/[^/]+\/?$/i;
-const rollbackActionPath = /^\/legacy-import\/batches\/[^/]+\/rollback\/[^/]+\/(execute-before-open|authorize-legacy-reopen|confirm-legacy-reopen|finalize-before-open|freeze-after-open|capture-after-open|events\/[^/]+\/confirm-reentry|finalize-after-open)\/?$/i;
+const rollbackActionPath = /^\/legacy-import\/batches\/[^/]+\/rollback\/(requests|[^/]+\/(approvals|execute-before-open|authorize-legacy-reopen|confirm-legacy-reopen|finalize-before-open|freeze-after-open|capture-after-open|events\/[^/]+\/confirm-reentry|finalize-after-open))\/?$/i;
 const loadPath = /^\/legacy-import\/run\/?$/i;
 
 function usesCutoverUnit(method: string, path: string): boolean {

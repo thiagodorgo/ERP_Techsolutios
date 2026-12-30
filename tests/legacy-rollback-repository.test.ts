@@ -81,3 +81,42 @@ test("T-07 · executar duas vezes devolve o resultado gravado e conteúdo diverg
   assert.equal(effects, 1);
   assert.equal(events.length, 5);
 });
+
+test("T-07 · solicitação e carimbos mantêm a chave e recusam atos fora de ordem", async () => {
+  const { createPrismaLegacyRollbackService } = await import("../src/modules/legacy-import/rollback-prisma.repository.js");
+  const events: unknown[] = [];
+  const tx = {
+    async $executeRaw() {},
+    async $queryRaw() { return [{
+      phase: "BEFORE_OPEN", operational_mode: "FROZEN_FOR_LOAD", import_batch_id: scope.importBatchId, t0: "2027-01-01T00:00:00Z",
+    }]; },
+    legacyCutoverEvent: {
+      async findMany() { return events; },
+      async create({ data }: { data: unknown }) { events.push(data); return data; },
+    },
+  };
+  const client = {
+    async $transaction(run: (executor: typeof tx) => unknown) { return run(tx); },
+  } as never;
+  const service = createPrismaLegacyRollbackService(client, undefined, undefined, undefined, {
+    async revalidateStamp(_tx, _scope, input) { return input.actorUserId !== "invalid_manager"; },
+    async readPreOpenRehearsal() { return undefined; },
+  });
+  const context = { actorUserId: "platform", reasonCode: "legacy_rollback_requested", reasonNote: "", clientActionId: "request-1" };
+  const first = await service.requestRollback!(scope.tenantId, scope.importBatchId, "BEFORE_OPEN", context);
+  assert.equal(first.status, "REQUESTED");
+  assert.deepEqual(await service.requestRollback!(scope.tenantId, scope.importBatchId, "BEFORE_OPEN", context), first);
+  await assert.rejects(() => service.requestRollback!(scope.tenantId, scope.importBatchId, "AFTER_OPEN", context),
+    { reason: "idempotency_conflict", statusCode: 409 });
+  const group = { ...context, actorUserId: "manager", clientActionId: "group-1" };
+  await assert.rejects(() => service.approveRollback!(scope.tenantId, scope.importBatchId, first.rollbackId, "GROUP_APPROVED", group),
+    { reason: "legacy_rollback_invalid_transition", statusCode: 409 });
+  const platform = { ...context, clientActionId: "platform-1" };
+  await service.approveRollback!(scope.tenantId, scope.importBatchId, first.rollbackId, "PLATFORM_APPROVED", platform);
+  await assert.rejects(() => service.approveRollback!(scope.tenantId, scope.importBatchId, first.rollbackId, "GROUP_APPROVED", {
+    ...group, actorUserId: "invalid_manager",
+  }), { reason: "legacy_rollback_not_approved", statusCode: 409 });
+  const approved = await service.approveRollback!(scope.tenantId, scope.importBatchId, first.rollbackId, "GROUP_APPROVED", group);
+  assert.deepEqual(await service.approveRollback!(scope.tenantId, scope.importBatchId, first.rollbackId, "GROUP_APPROVED", group), approved);
+  assert.equal(events.length, 3);
+});
