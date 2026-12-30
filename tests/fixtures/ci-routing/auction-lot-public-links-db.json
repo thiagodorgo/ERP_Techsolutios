@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/auction-lot-public-links-db.test.ts",
+  "destination": "postgres",
+  "reason": "A confirmação, o download, a expiração e a revogação são conferidos sobre os registros persistidos."
+}

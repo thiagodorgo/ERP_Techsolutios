@@ -78,10 +78,10 @@ export type ActiveFilter = {
 
 /** O detalhe aberto de um leilão (trilha + lote), buscado ao abrir a linha. */
 export type OpenEventDetail = {
-  readonly tenantId: string | undefined;
-  readonly failure?: "unavailable" | "forbidden";
   readonly eventId: string;
   readonly changes: readonly AuctionEventChange[];
+  readonly historyFailed: boolean;
+  readonly lotsError: "error" | "forbidden" | null;
   readonly lots: readonly AuctionLotRow[];
   readonly loading: boolean;
   /** Quantos veículos o servidor tem no lote (no lote e retirados) e a última página lida. */
@@ -130,7 +130,7 @@ export type LeiloesViewModel = {
   readonly selectedAuctionId?: string;
   readonly detail: OpenEventDetail | null;
   readonly onMoreLots: () => void;
-  readonly onRetryDetail?: () => void;
+  readonly onRetryLots: () => void;
   readonly envio: EnvioModel;
   readonly access: { readonly manage: boolean; readonly sendLot: boolean };
   readonly lotAccess?: EventLotAccess;

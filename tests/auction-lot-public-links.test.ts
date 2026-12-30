@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { Server } from "node:http";
+import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import test from "node:test";
@@ -57,6 +57,33 @@ test("link vale sete dias exatos", async () => {
   assert.equal(issued.expiresAt.getTime(), now.getTime() + sevenDays);
   assert.ok(await links.openLotLink(issued.envelope, new Date(now.getTime() + sevenDays - 1)));
   assert.equal(await links.openLotLink(issued.envelope, new Date(now.getTime() + sevenDays)), null);
+});
+
+test("T-5-COTA limita a origem antes de abrir o ZIP e repõe a cota pelo relógio", async () => {
+  let now = 0;
+  const fixture = await createPublicFixture("DOWNLOAD", () => now);
+  await fixture.withServer(async (baseUrl) => {
+    const path = `${baseUrl}/portal/v1/auctioneer/links/${fixture.issued.envelope}`;
+    for (let index = 0; index < 30; index++) {
+      assert.equal((await fetch(path)).status, 200);
+    }
+    const blocked = await fetch(`${path}/download`, { method: "POST" });
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.headers.get("cache-control"), "private, no-store");
+    assert.equal(blocked.headers.get("retry-after"), "10");
+    assert.equal(fixture.lookupCount, 30);
+    assert.equal(fixture.downloadCount, 0);
+    assert.equal((await fetch(`${path}/confirm`, { method: "POST" })).status, 429);
+    assert.equal(fixture.lookupCount, 30, "a confirmação compartilha a cota antes de ler o link");
+    assert.equal((await fetch(path, { headers: { "x-test-ip": "198.51.100.22", connection: "close" } })).status, 200);
+    assert.equal(fixture.lookupCount, 31, "a outra origem tem orçamento próprio");
+    assert.equal((await fetch(path)).status, 429);
+    now += 10_000;
+    const download = await fetch(`${path}/download`, { method: "POST" });
+    assert.equal(download.status, 200);
+    assert.equal(await download.text(), "zip-bytes");
+    assert.equal(fixture.downloadCount, 1);
+  });
 });
 
 test("GET do link não consome e download sai com cabeçalhos seguros", async () => {
@@ -124,7 +151,7 @@ test("auditoria e logs do envio não carregam segredo nem PII", async () => {
   });
 });
 
-async function createPublicFixture(kind: "DOWNLOAD" | "CONFIRM") {
+async function createPublicFixture(kind: "DOWNLOAD" | "CONFIRM", rateClock?: () => number) {
   const now = new Date();
   const tokenId = "22222222-2222-4222-8222-222222222222";
   const tenantId = "11111111-1111-4111-8111-111111111111";
@@ -135,9 +162,12 @@ async function createPublicFixture(kind: "DOWNLOAD" | "CONFIRM") {
     dispatch_id: "33333333-3333-4333-8333-333333333333", artifact_ref: "artifact.zip",
     event_id: "44444444-4444-4444-8444-444444444444", version: 1,
   };
-  const state = { downloadCount: 0, confirmCount: 0, confirmedIp: "", audit: [] as string[] };
+  const state = { downloadCount: 0, confirmCount: 0, lookupCount: 0, confirmedIp: "", audit: [] as string[] };
   const repository = {
-    findToken: async (tid: string, lid: string) => tid === tenantId && lid === tokenId ? row : undefined,
+    findToken: async (tid: string, lid: string) => {
+      state.lookupCount++;
+      return tid === tenantId && lid === tokenId ? row : undefined;
+    },
     countDownload: async () => { state.downloadCount += 1; state.audit.push("downloaded"); return true; },
     confirm: async (_tid: string, _lid: string, ip: string) => {
       if (row.used_at) return true;
@@ -152,15 +182,20 @@ async function createPublicFixture(kind: "DOWNLOAD" | "CONFIRM") {
     open: async () => Readable.from(["zip-bytes"]),
     assertPermanentRetention: async () => undefined,
   };
-  const router = createAuctioneerLinkRouter(repository, store);
+  const router = createAuctioneerLinkRouter(repository, store, rateClock);
   return {
     issued, row, audit: state.audit,
+    get lookupCount() { return state.lookupCount; },
     get downloadCount() { return state.downloadCount; },
     get confirmCount() { return state.confirmCount; },
     get confirmedIp() { return state.confirmedIp; },
     async withServer(callback: (baseUrl: string) => Promise<void>) {
       const app = createPortalApp({ auctioneerRouter: router });
-      const server: Server = app.listen(0, "127.0.0.1");
+      const server = createServer((req, res) => {
+        const fakeIp = req.headers["x-test-ip"];
+        if (typeof fakeIp === "string") Object.defineProperty(req.socket, "remoteAddress", { value: fakeIp, configurable: true });
+        app(req, res);
+      }).listen(0, "127.0.0.1");
       await new Promise<void>((resolve) => server.once("listening", resolve));
       try { await callback(`http://127.0.0.1:${(server.address() as AddressInfo).port}`); }
       finally { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
@@ -170,7 +205,6 @@ async function createPublicFixture(kind: "DOWNLOAD" | "CONFIRM") {
 
 
 test("F5: resumo de IP (IPv4 /24, IPv4-mapeado, IPv6 /56 e desconhecido) e uso único no HTTP", async () => {
-  const { createServer } = await import("node:http");
   const { createPortalApp } = await import("../src/portal-app.js");
   const { createAuctioneerLinkRouter } = await import("../src/modules/auction/auction-lot-public.routes.js");
   const { issueLotLink } = await import("../src/modules/auction/auction-lot-link.js");

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/auction-lot-dispatch-db.test.ts",
+  "destination": "postgres",
+  "reason": "O preparo verificado e o histórico de tentativas e datas usam persistência PostgreSQL."
+}

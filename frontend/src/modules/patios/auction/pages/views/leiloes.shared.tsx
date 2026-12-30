@@ -385,19 +385,24 @@ export function EventDetail({ model, item }: { readonly model: LeiloesViewModel;
           <div className="dcol-tit">
             <History size={14} aria-hidden="true" /> Histórico de alterações
           </div>
-          <EventHistory detail={detail} />
+          <EventHistory detail={detail} onRetry={model.onRetryLots} />
         </div>
       </div>
-      <EventLotTable key={item.id} eventId={item.id} access={item.status === "CANCELLED" ? undefined : model.lotAccess} detail={detail} lotCount={item.lotCount} onMore={model.onMoreLots} onRetry={model.onRetryDetail} />
+      <EventLotTable key={item.id} eventId={item.id} access={item.status === "CANCELLED" ? undefined : model.lotAccess} detail={detail} lotCount={item.lotCount} onMore={model.onMoreLots} onRetry={model.onRetryLots} />
       <EnvioLeiloeiro model={model} item={item} vehicleCount={vehicleCount} />
       <EventActions model={model} item={item} situation={situation} />
     </div>
   );
 }
 
-function EventHistory({ detail }: { readonly detail: LeiloesViewModel["detail"] }) {
+function EventHistory({ detail, onRetry }: { readonly detail: LeiloesViewModel["detail"]; readonly onRetry: () => void }) {
   if (!detail || detail.loading) return <p className="rnota">Carregando o histórico…</p>;
-  if (detail.failure) return <p className="rnota">Histórico indisponível.</p>;
+  if (detail.historyFailed) return (
+    <div role="alert" className="leiloes-envio__erro">
+      <span>Não foi possível carregar o histórico.</span>
+      <button type="button" className="pat-btn" onClick={onRetry}>Tentar de novo</button>
+    </div>
+  );
   if (detail.changes.length === 0) return <p className="rnota">Sem alterações registradas.</p>;
   return (
     <ul className="hist">
@@ -415,7 +420,7 @@ function EventHistory({ detail }: { readonly detail: LeiloesViewModel["detail"] 
   );
 }
 
-type EventLotTableProps = { readonly detail: LeiloesViewModel["detail"]; readonly lotCount: number | null; readonly onMore: () => void; readonly onRetry?: () => void };
+type EventLotTableProps = { readonly detail: LeiloesViewModel["detail"]; readonly lotCount: number | null; readonly onMore: () => void; readonly onRetry: () => void };
 
 function isActiveEventLot(lot: AuctionLotRow): boolean {
   return lot.status === "PLANNED" && !lot.withdrawnAt;
@@ -450,30 +455,28 @@ function EventLotTable({ eventId, access, detail, lotCount, onMore, onRetry }: E
   const [openLotId, setOpenLotId] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const canAct = Boolean(access && (access.canRecordResult || access.canWithdraw));
-  if (detail?.failure) {
-    return (
-      <div className="leiloes-lote" role="alert">
-        <Alert tone="danger" title={detail.failure === "forbidden" ? "Acesso não permitido" : "Não foi possível carregar os veículos do leilão"}>{null}</Alert>
-        {detail.failure === "unavailable" && onRetry ? (
-          <button type="button" className="pat-btn" onClick={onRetry}>Tentar de novo</button>
-        ) : null}
-      </div>
-    );
-  }
-  if (detail && !detail.loading && detail.lotsTotal === 0 && !lotCount) {
-    return (
-      <div className="leiloes-lote">
-        <div className="leiloes-lote__top">Veículos do leilão <span>nenhum ainda</span></div>
-        <p className="rnota">Nenhum veículo foi incluído neste leilão.</p>
-      </div>
-    );
-  }
+  const sectionTitle = "Veículos do leilão";
   if (!detail || detail.loading) {
     return (
-      <div className="leiloes-lote">
-        <div className="leiloes-lote__top">Veículos do leilão</div>
+      <section className="leiloes-lote" aria-label={sectionTitle} aria-busy="true">
+        <div className="leiloes-lote__top">{sectionTitle}</div>
         <p className="rnota"><span className="pat-skel" style={{ width: 160, height: 12 }} /></p>
-      </div>
+      </section>
+    );
+  }
+  if (detail.lotsError) {
+    return (
+      <section className="leiloes-lote" aria-label={sectionTitle}>
+        <div className="leiloes-lote__top">{sectionTitle}</div>
+        {detail.lotsError === "forbidden" ? (
+          <p className="rnota">Acesso não permitido. O seu perfil não vê os veículos deste leilão.</p>
+        ) : (
+          <div role="alert" className="leiloes-envio__erro">
+            <span>Não foi possível carregar os veículos do leilão.</span>
+            <button type="button" className="pat-btn" onClick={onRetry}>Tentar de novo</button>
+          </div>
+        )}
+      </section>
     );
   }
   const activeCount = detail.lots.filter(isActiveEventLot).length;
@@ -481,9 +484,9 @@ function EventLotTable({ eventId, access, detail, lotCount, onMore, onRetry }: E
   const withdrawnCount = detail.lots.filter((lot) => Boolean(lot.withdrawnAt)).length;
   const partial = detail.lots.length < detail.lotsTotal;
   return (
-    <div className="leiloes-lote">
+    <section className="leiloes-lote" aria-label={sectionTitle}>
       <div className="leiloes-lote__top">
-        Veículos do leilão{" "}
+        {sectionTitle}{" "}
         {partial ? (
           <span>{lotCount === null ? "" : `${lotCount} no lote · `}{detail.lots.length} de {detail.lotsTotal} na lista</span>
         ) : (
@@ -491,48 +494,52 @@ function EventLotTable({ eventId, access, detail, lotCount, onMore, onRetry }: E
         )}
       </div>
       {done ? <div role="status"><Alert title="Feito">{done}</Alert></div> : null}
-      <DenseTable
-        rows={detail.lots}
-        keyForRow={(lot) => lot.id}
-        columns={eventLotColumns}
-        sort={null}
-        onSort={() => undefined}
-        isRowExpandable={(lot) => !lot.processRestricted}
-        expandedKey={openLotId}
-        onRowClick={(lot) => { setDone(null); setOpenLotId(openLotId === lot.id ? null : lot.id); }}
-        cellTitle={(lot, key) => {
-          if (key === "veiculo") return lot.vehicleLabel ?? undefined;
-          if (key === "situacao") return eventLotWithdrawalLabel(lot);
-        }}
-        renderDetail={(lot) => (
-          <div className="pat-ab-detail-content">
-            <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
-              <div className="pat-ab-detail-col">
-                <Field label="Tipo">{lot.vehicleTypeName ?? "—"}</Field>
-                <Field label="Entrada no pátio">{formatDateBr(lot.enteredAt)}</Field>
+      {detail.lotsTotal === 0 ? (
+        <p className="rnota">Nenhum veículo foi incluído neste leilão.</p>
+      ) : (
+        <DenseTable
+          rows={detail.lots}
+          keyForRow={(lot) => lot.id}
+          columns={eventLotColumns}
+          sort={null}
+          onSort={() => undefined}
+          isRowExpandable={(lot) => !lot.processRestricted}
+          expandedKey={openLotId}
+          onRowClick={(lot) => { setDone(null); setOpenLotId(openLotId === lot.id ? null : lot.id); }}
+          cellTitle={(lot, key) => {
+            if (key === "veiculo") return lot.vehicleLabel ?? undefined;
+            if (key === "situacao") return eventLotWithdrawalLabel(lot);
+          }}
+          renderDetail={(lot) => (
+            <div className="pat-ab-detail-content">
+              <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+                <div className="pat-ab-detail-col">
+                  <Field label="Tipo">{lot.vehicleTypeName ?? "—"}</Field>
+                  <Field label="Entrada no pátio">{formatDateBr(lot.enteredAt)}</Field>
+                </div>
+                <div className="pat-ab-detail-col">
+                  {lot.closedAt ? <Field label="Resultado em">{formatDateBr(lot.closedAt)}</Field> : null}
+                  {lot.withdrawnAt ? <Field label="Retirado em">{formatDateBr(lot.withdrawnAt)}</Field> : null}
+                  {lot.withdrawReason === "owner_settled_before_auction" ? <Field label="Motivo">Débitos quitados</Field> : null}
+                  <Field label="Alertas">{lot.restrictionAlerts.join(" · ") || "Nada registrado"}</Field>
+                </div>
               </div>
-              <div className="pat-ab-detail-col">
-                {lot.closedAt ? <Field label="Resultado em">{formatDateBr(lot.closedAt)}</Field> : null}
-                {lot.withdrawnAt ? <Field label="Retirado em">{formatDateBr(lot.withdrawnAt)}</Field> : null}
-                {lot.withdrawReason === "owner_settled_before_auction" ? <Field label="Motivo">Débitos quitados</Field> : null}
-                <Field label="Alertas">{lot.restrictionAlerts.join(" · ") || "Nada registrado"}</Field>
-              </div>
+              {canAct && access && isActiveEventLot(lot) ? (
+                <EventLotActions eventId={eventId} lot={lot} access={access} onDone={(message) => { setOpenLotId(null); setDone(message); }} />
+              ) : null}
             </div>
-            {canAct && access && isActiveEventLot(lot) ? (
-              <EventLotActions eventId={eventId} lot={lot} access={access} onDone={(message) => { setOpenLotId(null); setDone(message); }} />
-            ) : null}
-          </div>
-        )}
-      />
+          )}
+        />
+      )}
       {partial ? (
         <div className="pat-ab-detail-actions">
           <button type="button" className="pat-btn" disabled={detail.loadingMore} onClick={onMore}>
-            {detail.loadingMore ? "Carregando…" : "Carregar mais"}
+            {detail.loadingMore ? "Carregando…" : detail.moreFailed ? "Tentar de novo" : "Carregar mais"}
           </button>
-          {detail.moreFailed ? <span className="acao-dica" role="alert">Não foi possível carregar mais veículos. Tente novamente.</span> : null}
+          {detail.moreFailed ? <span className="acao-dica" role="alert">Não foi possível carregar mais veículos.</span> : null}
         </div>
       ) : null}
-    </div>
+    </section>
   );
 }
 
