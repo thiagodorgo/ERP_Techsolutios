@@ -14,6 +14,7 @@ const { createRoot } = await import("react-dom/client");
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { EventDetail } = await import("../src/modules/patios/auction/pages/views/leiloes.shared");
 const { EventResultImport } = await import("../src/modules/patios/auction/components/EventResultImport");
+const { EventResultBatch } = await import("../src/modules/patios/auction/components/EventResultBatch");
 const { previewResultFile, adaptResultImportReceipt } = await import("../src/modules/patios/auction/auction-result-import");
 const { parseCsv } = await import("../../src/infra/csv");
 const { createElement } = React;
@@ -24,7 +25,7 @@ const item = adaptAuctionEventList({ items: AUCTION_EVENTS, total: 3 }).items[0]
 const noop = () => {};
 function detail(allowed: boolean, cancelled = false) {
   const model = {
-    today: "2026-12-30", detail: null, openId: item.id,
+    today: "2026-12-30", detail: { eventId: item.id, loading: false, changes: [], lots: [], lotsTotal: 0, historyFailed: false, lotsError: null }, openId: item.id,
     access: { manage: false, sendLot: false },
     envio: { status: "ready", dispatches: [], notice: null, stale: false, onRetry: noop },
     lotAccess: { context: { tenantId: "org-ficticia", permissions: allowed ? ["screen:patios.auctions", "auction:record_result", "impound:transition"] : [] }, canRecordResult: allowed, canWithdraw: false, onChanged: noop },
@@ -158,6 +159,12 @@ test("T-04B-HIST-UI-01: o detalhe autorizado oferece a consulta ao histórico pe
   assert.doesNotMatch(detail(false), /Histórico de importações/);
 });
 
+test("T-04B-BATCH-01: o detalhe oferece resultado manual em lote só a quem pode registrá-lo", () => {
+  assert.match(detail(true), /Registrar resultados em lote/);
+  assert.doesNotMatch(detail(false), /Registrar resultados em lote/);
+  assert.doesNotMatch(detail(true, true), /Registrar resultados em lote/);
+});
+
 test("T-04B-HIST-UI-02: consulta sob demanda usa páginas do servidor e não expõe o arquivo privado", async (t) => {
   const paths: string[] = [];
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
@@ -195,4 +202,87 @@ test("T-04B-IMPORT-08: leitura atrasada de arquivo não substitui a escolha mais
   await view.upload(csv + "outro-lote,SOLD,2,140.00,outra-pessoa,outra-nota\r\n");
   await act(async () => finish(csv));
   assert.match(text(view.container), /Prévia: 2 linha/);
+});
+
+async function mountBatch(t: TestContext) {
+  const container = dom.doc.createElement("div"); dom.doc.body.appendChild(container);
+  const root = createRoot(container as unknown as Element);
+  t.after(async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(container); });
+  let changed = 0;
+  const lots = [{ id: "lot-a", plate: "SYN1A11", status: "PLANNED" }, { id: "lot-b", plate: "SYN2A22", status: "PLANNED" }, { id: "lot-restrito", plate: "RESTRITO", status: "PLANNED", processRestricted: true }];
+  const render = (tenantId = "org-ficticia", keys = permissions) => act(async () => root.render(createElement(EventResultBatch, {
+    eventId: "evento-ficticio", lots: lots as never, access: { context: { tenantId, permissions: keys }, canRecordResult: true, canWithdraw: false, onChanged: () => { changed++; } },
+  })));
+  await render();
+  const button = (label: string) => elements(container, (el) => el.localName === "button" && text(el).trim() === label)[0];
+  const click = async (label: string) => { const el = button(label); assert.ok(el, label); await act(async () => el.click()); };
+  const stage = async (amount: string) => {
+    for (const [label, value] of [["Arrematante *", "Arrematante fictício"], ["Valor arrematado", amount], ["Nota do leilão", "Nota fictícia"]]) {
+      const field = elements(container, (el) => el.localName === "label" && text(el).includes(label!))[0]; assert.ok(field, label);
+      const input = elements(field, (el) => el.localName === "input")[0] ?? elements(container, (el) => el.localName === "input" && el.getAttribute("id") === field.getAttribute("for"))[0]; assert.ok(input);
+      await act(async () => (propsOf(input).onChange as (event: unknown) => void)({ target: { value }, currentTarget: { value } }));
+    }
+    const form = elements(container, (el) => el.localName === "form")[0]; assert.ok(form);
+    await act(async () => (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
+  };
+  const confirm = async () => {
+    const input = elements(container, (el) => el.localName === "input" && propsOf(el).type === "checkbox")[0]; assert.ok(input);
+    await act(async () => (propsOf(input).onChange as (event: unknown) => void)({ currentTarget: { checked: true } }));
+  };
+  return { container, button, click, stage, confirm, render, changed: () => changed };
+}
+
+test("T-04B-BATCH-02: prepara dois resultados sem gravar e só envia uma vez após conferir a seleção", async (t) => {
+  const writes: { path: string; body: Record<string, unknown> }[] = [];
+  let finish!: (response: Response) => void;
+  t.mock.method(globalThis, "fetch", (path: RequestInfo | URL, init?: RequestInit) => {
+    writes.push({ path: String(path), body: JSON.parse(String(init?.body)) });
+    return new Promise<Response>((resolve) => { finish = resolve; });
+  });
+  const view = await mountBatch(t); await view.click("Registrar resultados em lote");
+  assert.doesNotMatch(text(view.container), /RESTRITO/);
+  await view.stage("120,50"); await view.stage("250,00");
+  assert.equal(writes.length, 0);
+  assert.equal(propsOf(view.button("Confirmar resultados da seleção")!).disabled, true);
+  await view.confirm();
+  const send = propsOf(view.button("Confirmar resultados da seleção")!).onClick as () => void;
+  await act(async () => { send(); send(); });
+  assert.equal(writes.length, 1);
+  assert.ok(writes[0]!.path.endsWith("/auction-events/evento-ficticio/results"));
+  assert.deepEqual(writes[0]!.body.results, [
+    { lot_id: "lot-a", outcome: "SOLD", round_number: 1, winner_ref: "Arrematante fictício", sold_amount: "120.50", sale_note_reference: "Nota fictícia" },
+    { lot_id: "lot-b", outcome: "SOLD", round_number: 1, winner_ref: "Arrematante fictício", sold_amount: "250.00", sale_note_reference: "Nota fictícia" },
+  ]);
+  await act(async () => finish(answer({ applied_count: 1, failed_count: 1, rows: [{ row: 1, created: true }, { row: 2, code: "LOT_NOT_IN_EVENT", reason: "private server detail" }] }, 207)));
+  assert.match(text(view.container), /1 confirmado.*1 recusado/);
+  assert.match(text(view.container), /O veículo não está no lote ativo/);
+  assert.doesNotMatch(text(view.container), /private server detail/);
+  assert.equal(view.changed(), 1);
+});
+
+test("T-04B-BATCH-03: falha mantém a seleção sem reenvio automático e conserva a chave da mesma tentativa", async (t) => {
+  const bodies: Record<string, unknown>[] = [];
+  t.mock.method(globalThis, "fetch", async (_path: RequestInfo | URL, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    if (bodies.length === 1) throw new TypeError("network");
+    return answer({ applied_count: 1, failed_count: 0, rows: [{ row: 1, created: false }] }, 207);
+  });
+  const view = await mountBatch(t); await view.click("Registrar resultados em lote"); await view.stage("120,50"); await view.confirm(); await view.click("Confirmar resultados da seleção");
+  assert.equal(bodies.length, 1); assert.match(text(view.container), /Confira os resultados antes de reenviar/);
+  await view.confirm(); await view.click("Confirmar resultados da seleção");
+  assert.equal(bodies.length, 2); assert.equal(bodies[1]!.client_action_id, bodies[0]!.client_action_id);
+  assert.match(text(view.container), /Já registrado/);
+});
+
+test("T-04B-BATCH-04: mudança de organização descarta resposta; cada permissão retirada oculta o gesto", async (t) => {
+  let finish!: (response: Response) => void;
+  t.mock.method(globalThis, "fetch", () => new Promise<Response>((resolve) => { finish = resolve; }));
+  const view = await mountBatch(t); await view.click("Registrar resultados em lote"); await view.stage("120,50"); await view.confirm(); await view.click("Confirmar resultados da seleção");
+  await view.render("outra-org");
+  await act(async () => finish(answer({ applied_count: 1, failed_count: 0, rows: [{ row: 1, created: true }] }, 207)));
+  assert.equal(view.changed(), 0); assert.doesNotMatch(text(view.container), /Recibo dos resultados/);
+  for (const missing of permissions) {
+    await view.render("outra-org", permissions.filter((key) => key !== missing));
+    assert.equal(view.button("Registrar resultados em lote"), undefined);
+  }
 });

@@ -1,7 +1,7 @@
 import { ApiError, apiRequest } from "../../../services/api/client";
 import { auctionActionErrorMessage } from "./auction.adapter";
 import { AuctionActionError } from "./auction.service";
-import type { AuctionApiContext } from "./auction.types";
+import type { AuctionApiContext, EventLotResultInput } from "./auction.types";
 
 export const RESULT_FILE_MAX_BYTES = 1_048_576;
 export class ResultFileError extends Error {}
@@ -130,4 +130,40 @@ export async function listResultImportHistory(context: AuctionApiContext, eventI
       applied: row.applied_count as number, replayed: row.replayed_count as number, rejected: row.rejected_count as number };
   });
   return { items, hasMore: data.has_more };
+}
+
+export type BatchResultLine = Omit<EventLotResultInput, "clientActionId"> & { readonly vehicleLabel: string };
+export type BatchResultReceipt = {
+  readonly accepted: number;
+  readonly rejected: number;
+  readonly rows: readonly { readonly row: number; readonly vehicleLabel: string; readonly label: string; readonly message: string | null }[];
+};
+
+export async function recordResultBatch(context: AuctionApiContext, eventId: string, lines: readonly BatchResultLine[], clientActionId: string, signal: AbortSignal): Promise<BatchResultReceipt> {
+  try {
+    const response = await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/results`, {
+      ...context, method: "POST", signal, body: { client_action_id: clientActionId, results: lines.map((line) => ({
+        lot_id: line.lotId, outcome: line.outcome, round_number: line.roundNumber,
+        winner_ref: line.winnerRef, sold_amount: line.soldAmount, sale_note_reference: line.saleNoteReference,
+      })) },
+    });
+    const data = record(record(response).data);
+    const invalid = () => new Error("Não foi possível confirmar o recibo dos resultados.");
+    if (!Array.isArray(data.rows) || data.rows.length !== lines.length) throw invalid();
+    const rows = data.rows.map((value) => {
+      const row = record(value);
+      if (typeof row.row !== "number" || !Number.isSafeInteger(row.row) || row.row < 1 || row.row > lines.length) throw invalid();
+      const rejected = typeof row.code === "string" && row.code.length > 0;
+      if (!rejected && typeof row.created !== "boolean") throw invalid();
+      return { row: row.row, vehicleLabel: lines[row.row - 1]!.vehicleLabel,
+        label: rejected ? "Recusado" : row.created === false ? "Já registrado" : "Registrado",
+        message: rejected ? LINE_MESSAGES[String(row.code)] ?? auctionActionErrorMessage(String(row.code), 409) : null };
+    });
+    const rejected = rows.filter((row) => row.label === "Recusado").length;
+    if (new Set(rows.map((row) => row.row)).size !== rows.length || data.applied_count !== lines.length - rejected || data.failed_count !== rejected) throw invalid();
+    return { accepted: lines.length - rejected, rejected, rows: rows.sort((a, b) => a.row - b.row) };
+  } catch (error) {
+    if (error instanceof ApiError) throw new AuctionActionError(error.status, error.reason ?? null);
+    throw error;
+  }
 }
