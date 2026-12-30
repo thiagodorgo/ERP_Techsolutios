@@ -47,7 +47,7 @@ export type VehicleDirectAttempt = VehicleConnectScope & DirectGuide & {
 };
 
 export type VehicleDirectResult =
-  | { status: "found"; providerIntentId: string; accountId: string; currency: "brl"; amountCents: number; applicationFeeCents: number }
+  | { status: "found"; attemptId: string; providerIntentId: string; accountId: string; currency: "brl"; amountCents: number; applicationFeeCents: number }
   | { status: "not_found" }
   | { status: "refused"; code: "method_unavailable" | "invalid_request" };
 
@@ -185,7 +185,7 @@ export async function dispatchVehicleDirectCharge(
   }
   const outcome: VehicleDirectDispatchOutcome = result.status === "found"
     ? /^pi_[A-Za-z0-9]+$/.test(result.providerIntentId) &&
-      result.accountId === attempt.accountId && result.currency === "brl" &&
+      result.attemptId === attempt.id && result.accountId === attempt.accountId && result.currency === "brl" &&
       result.amountCents === attempt.amountCents && result.applicationFeeCents === attempt.marginCents
       ? { state: "sent", providerIntentId: result.providerIntentId }
       : { state: "divergent" }

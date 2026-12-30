@@ -60,7 +60,7 @@ test("T-8 · quatro meios cobram 10350 uma vez na conta da empresa, com margem 2
     const port: VehicleDirectChargeProvider = {
       async create(request) {
         requests.push(request);
-        return confirmed;
+        return { ...confirmed, attemptId: attempt.id };
       },
       async find() { throw new Error("consulta inesperada"); },
     };
@@ -91,7 +91,7 @@ test("T-8 · tempo esgotado só permite consulta na conta original, inclusive de
     async find(request) {
       finds++;
       assert.deepEqual(request, { stripeAccount: "acct_Exemplo", environment: "test", attemptId: attempt.id });
-      return finds === 1 ? { status: "not_found" } : confirmed;
+      return finds === 1 ? { status: "not_found" } : { ...confirmed, attemptId: attempt.id };
     },
   };
   assert.equal(await dispatchVehicleDirectCharge(store, port, scope, attempt.id, now, settings.release), "uncertain");
@@ -107,4 +107,13 @@ test("T-8 · cotação divergente e canal OFF recusam antes da escrita", () => {
     () => prepareVehicleDirectAttempt({ ...settings, method: "pix", quote: { ...settings.quote, amountCents: 10250 } }),
     { code: "quote_invalid" },
   );
+});
+
+test("T-8 · outra referência de tentativa fica em divergência mesmo com conta e centavos iguais", async () => {
+  const { attempt, store } = harness("pix");
+  const port: VehicleDirectChargeProvider = {
+    async create() { return { ...confirmed, attemptId: "outra-tentativa" }; },
+    async find() { return { status: "not_found" }; },
+  };
+  assert.equal(await dispatchVehicleDirectCharge(store, port, scope, attempt.id, now, settings.release), "divergent");
 });
