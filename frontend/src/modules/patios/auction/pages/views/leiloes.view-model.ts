@@ -136,7 +136,7 @@ export type LeiloesViewModel = {
   readonly exportEnabled: boolean;
   readonly exportHint: string;
   readonly onTab: (tab: LeiloesTab) => void;
-  readonly onFilter: (filter: ActiveFilter) => void;
+  readonly onFilter: (filter: ActiveFilter | null) => void;
   readonly onClearFilter: () => void;
   readonly onFunnelStage: (stage: string | null) => void;
   readonly onAptos: () => void;

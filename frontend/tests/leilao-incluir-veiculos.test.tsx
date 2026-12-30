@@ -189,7 +189,7 @@ test("[IV-02] cartões filtram, cada linha diz o motivo, e quem já está no lei
     assert.match(all, /Até 500 veículos por vez/);
     assert.match(all, /Aviso Renajud/);
     assert.match(all, /Já está neste leilão/);
-    assert.match(all, /SALDO NA DATA/);
+    assert.match(all, /Saldo na data/);
     assert.match(all, /1\.234,50/);
     assert.equal(boxes(container).length, 2, "p-ja sem caixa");
     await press(buttons(dialog(container), /Faltando algo/)[0], "faltando");
@@ -206,7 +206,7 @@ test("[IV-02] cartões filtram, cada linha diz o motivo, e quem já está no lei
   });
   await withPage(MANAGE, async (container) => {
     await openWindow(container);
-    assert.doesNotMatch(text(dialog(container)), /SALDO NA DATA/, "sem saldo do servidor não há coluna");
+    assert.doesNotMatch(text(dialog(container)), /Saldo na data/, "sem saldo do servidor não há coluna");
   }, () => { aptos = [vehicle("p-9", "GGG7G77", { balance_restricted: true })]; });
 });
 

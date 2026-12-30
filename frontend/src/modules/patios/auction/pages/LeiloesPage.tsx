@@ -184,7 +184,7 @@ export function LeiloesPage() {
   );
 
   const onFilter = useCallback(
-    (next: ActiveFilter) => {
+    (next: ActiveFilter | null) => {
       setOpenId(null);
       setFilter(next);
       writeParams((params) => {

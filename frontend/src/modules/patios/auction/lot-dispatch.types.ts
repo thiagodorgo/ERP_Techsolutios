@@ -16,6 +16,11 @@ export type LotDispatch = {
   readonly downloadedAt: string | null;
   readonly confirmedAt: string | null;
   readonly lotsWithoutPhotos: readonly string[] | null;
+  readonly vehiclesWithoutPhotos?: readonly {
+    readonly lotNumber: string;
+    readonly plate: string | null;
+    readonly model: string | null;
+  }[] | null;
   /** Presente só quando a falha foi ao montar o pacote (não há pacote para enviar). */
   readonly prepareError: string | null;
 };

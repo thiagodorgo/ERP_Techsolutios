@@ -70,6 +70,9 @@ export function IncluirVeiculosModal({ context, eventId, eventName, onClose, onI
 
   const selection = showBalance && !result && status === "ready" && chosen.length > 0
     ? JSON.stringify(chosen.map(({ processId }) => processId)) : null;
+  const inclusionHint = status === "ready" && !busy
+    ? chosen.length === 0 ? "Escolha os veículos." : !classification ? "Escolha a classificação." : null
+    : null;
 
   const toggle = (id: string) => setSelected((current) => {
     const next = new Set(current);
@@ -132,18 +135,18 @@ export function IncluirVeiculosModal({ context, eventId, eventName, onClose, onI
         </label>
       ) : null,
     },
-    { key: "placa", header: "PLACA", width: 100, render: (vehicle) => <strong className="pat-mono">{vehicle.plate ?? "—"}</strong> },
-    { key: "veiculo", header: "VEÍCULO", render: (vehicle) => vehicle.label ?? "—" },
-    { key: "dias", header: "DIAS NO PÁTIO", width: 112, align: "right", tabular: true, render: (vehicle) => vehicle.daysInYard },
+    { key: "placa", header: "Placa", width: 100, render: (vehicle) => vehicle.plate ?? "—" },
+    { key: "veiculo", header: "Veículo", render: (vehicle) => vehicle.label ?? "—" },
+    { key: "dias", header: "Dias no pátio", width: 112, align: "right", tabular: true, render: (vehicle) => vehicle.daysInYard },
     {
-      key: "situacao", header: "SITUAÇÃO", width: 240,
+      key: "situacao", header: "Situação", width: 240,
       render: (vehicle) => (
         <span>
           {vehicle.alerts.some((alert) => alert.type === "RENAJUD") ? <Chip tone="warning">Aviso Renajud</Chip> : null} {situation(vehicle)}
         </span>
       ),
     },
-    ...(showBalance ? [{ key: "saldo", header: "SALDO NA DATA", width: 128, align: "right" as const, tabular: true, render: (vehicle: EligibleVehicle) => (vehicle.balance === null ? "—" : formatMoney(vehicle.balance)) }] : []),
+    ...(showBalance ? [{ key: "saldo", header: "Saldo na data", width: 128, align: "right" as const, tabular: true, render: (vehicle: EligibleVehicle) => (vehicle.balance === null ? "—" : formatMoney(vehicle.balance)) }] : []),
   ];
 
   const cards: readonly { readonly key: Group; readonly label: string; readonly icon: typeof CheckCircle2; readonly tone: string }[] = [
@@ -188,7 +191,10 @@ export function IncluirVeiculosModal({ context, eventId, eventName, onClose, onI
                     <KpiStatCard key={card.key} icon={card.icon} iconColor={card.tone} iconBg="var(--surface-panel-muted)" value={groups[card.key].length} label={card.label} pressed={group === card.key} onClick={() => showGroup(card.key)} />
                   ))}
                 </div>
-                <ProportionBars items={yardStays} ariaLabel="Tempo no pátio" pressedKey={yardStayKey} onSelect={filterYardStay} />
+                <div className="leiloes-incluir__dias">
+                  <h3>Dias no pátio</h3>
+                  <ProportionBars items={yardStays} ariaLabel="Tempo no pátio" pressedKey={yardStayKey} onSelect={filterYardStay} />
+                </div>
                 <div className="leiloes-incluir__barra">
                   <span className="leiloes-form__aviso">Até {AUCTION_LOTS_PER_REQUEST} veículos por vez. {plural(chosen.length, "escolhido", "escolhidos")}.</span>
                   {yardStay ? <button type="button" className="pat-btn" onClick={() => filterYardStay(null)}>Limpar filtro</button> : null}
@@ -234,27 +240,42 @@ export function IncluirVeiculosModal({ context, eventId, eventName, onClose, onI
                 </div>
               </>
             )}
-            {chosen.length > 0 && status === "ready" ? (
-              <Select
-                label="Classificação dos lotes"
-                aria-label="Classificação dos lotes"
-                required
-                disabled={busy}
-                value={classification}
-                onChange={(event) => setClassification(CLASSIFICATIONS.find((value) => value === event.target.value) ?? "")}
-              >
-                <option value="">Selecione</option>
-                {CLASSIFICATIONS.map((value) => <option key={value} value={value}>{getClassificationLabel(value)}</option>)}
-              </Select>
-            ) : null}
             <div className="leiloes-form__footer">
               {selection !== null ? (
-                <SelectedLotsBalance key={selection} context={context} eventId={eventId} selection={selection} />
+                <div className="leiloes-incluir__saldo">
+                  <SelectedLotsBalance key={selection} context={context} eventId={eventId} selection={selection} />
+                </div>
               ) : null}
-              <button type="button" className="pat-btn" disabled={busy} onClick={onClose}>Fechar</button>
-              <button type="button" className="pat-btn pat-btn--primary" disabled={busy || chosen.length === 0 || status !== "ready" || !classification} onClick={() => void include()}>
-                {busy ? "Incluindo…" : chosen.length > 0 ? `Incluir ${plural(chosen.length, "veículo", "veículos")}` : "Incluir"}
-              </button>
+              {chosen.length > 0 && status === "ready" ? (
+                <div className="leiloes-incluir__classe">
+                  <Select
+                    label="Classificação dos lotes"
+                    aria-label="Classificação dos lotes"
+                    required
+                    disabled={busy}
+                    value={classification}
+                    onChange={(event) => setClassification(CLASSIFICATIONS.find((value) => value === event.target.value) ?? "")}
+                  >
+                    <option value="">Selecione</option>
+                    {CLASSIFICATIONS.map((value) => <option key={value} value={value}>{getClassificationLabel(value)}</option>)}
+                  </Select>
+                </div>
+              ) : null}
+              <div className="leiloes-incluir__confirmar">
+                {inclusionHint ? (
+                  <p id="leiloes-incluir-orientacao" className="leiloes-form__aviso">{inclusionHint}</p>
+                ) : null}
+                <button type="button" className="pat-btn" disabled={busy} onClick={onClose}>Fechar</button>
+                <button
+                  type="button"
+                  className="pat-btn pat-btn--primary"
+                  disabled={busy || chosen.length === 0 || status !== "ready" || !classification}
+                  aria-describedby={inclusionHint ? "leiloes-incluir-orientacao" : undefined}
+                  onClick={() => void include()}
+                >
+                  {busy ? "Incluindo…" : chosen.length > 0 ? `Incluir ${plural(chosen.length, "veículo", "veículos")}` : "Incluir"}
+                </button>
+              </div>
             </div>
           </>
         )}

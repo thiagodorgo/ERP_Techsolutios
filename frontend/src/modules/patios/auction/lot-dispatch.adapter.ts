@@ -22,6 +22,9 @@ export function adaptLotDispatchList(response: unknown): readonly LotDispatch[] 
     const attempts = Array.isArray(raw.attempts) ? raw.attempts.map(record) : [];
     const lastSent = attempts.reverse().find((attempt) => attempt.status === "SENT" && text(attempt.completedAt));
     const missingPhotos = raw.lotsWithoutPhotos;
+    const lotNumbers = Array.isArray(missingPhotos) && missingPhotos.every((lot) => typeof lot === "string" && /^\d{1,20}$/.test(lot))
+      ? missingPhotos : null;
+    const vehicles = Array.isArray(raw.vehiclesWithoutPhotos) ? raw.vehiclesWithoutPhotos.map(record) : null;
     return [
       {
         id,
@@ -34,8 +37,11 @@ export function adaptLotDispatchList(response: unknown): readonly LotDispatch[] 
         lastSentAt: text(lastSent?.completedAt),
         downloadedAt: text(raw.downloadedAt),
         confirmedAt: text(raw.confirmedAt),
-        lotsWithoutPhotos: Array.isArray(missingPhotos) && missingPhotos.every((lot) => typeof lot === "string" && /^\d{1,20}$/.test(lot))
-          ? missingPhotos : null,
+        lotsWithoutPhotos: lotNumbers,
+        vehiclesWithoutPhotos: lotNumbers && vehicles && vehicles.length === lotNumbers.length
+          && vehicles.every((vehicle, index) => vehicle.lotNumber === lotNumbers[index])
+          ? vehicles.map((vehicle, index) => ({ lotNumber: lotNumbers[index], plate: text(vehicle.plate), model: text(vehicle.model) }))
+          : null,
         prepareError: text(raw.prepareError),
       },
     ];
