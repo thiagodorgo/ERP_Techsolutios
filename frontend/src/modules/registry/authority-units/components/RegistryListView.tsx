@@ -1,5 +1,6 @@
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { LucideIcon } from "lucide-react";
-import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { DENSE_LIST_PARAM, DenseListPagination, DenseTable, useDenseList, type DenseColumn } from "../../../../components/dense-list";
@@ -22,6 +23,7 @@ export function RegistryListView<T extends { readonly id: string }>({
   columns,
   searchText,
   searchPlaceholder,
+  sidebarSearch,
   filters,
   cards,
   charts,
@@ -39,7 +41,8 @@ export function RegistryListView<T extends { readonly id: string }>({
   /** `flat` = há busca, filtro ou outra ordem: a lista deixa de seguir a ordem em que veio. */
   readonly columns: (flat: boolean) => DenseColumn<T>[];
   readonly searchText: (item: T) => string;
-  readonly searchPlaceholder: string;
+  readonly searchPlaceholder?: string;
+  readonly sidebarSearch?: boolean;
   readonly filters: (key: string) => ListFilter<T>;
   readonly cards: readonly ListCard[];
   readonly charts: (controls: ListControls<T>) => readonly ReactNode[];
@@ -56,22 +59,39 @@ export function RegistryListView<T extends { readonly id: string }>({
 }) {
   const [, setSearchParams] = useSearchParams();
   const [filter, setFilter] = useState<string | null>(null);
+  const [foundId, setFoundId] = useState<string | null>(null);
   const known = source.items !== null;
   const visible = useMemo(() => (filter ? rows.filter(filters(filter).test) : rows), [filter, filters, rows]);
   const sortable = useMemo(() => columns(false), [columns]);
   const dense = useDenseList<T>({
-    items: visible,
+    items: foundId ? visible.filter((item) => item.id === foundId) : visible,
     columns: sortable,
     filter: (items, { search }) => {
       const wanted = normalizeText(search);
       return wanted ? items.filter((item) => normalizeText(searchText(item)).includes(wanted)) : [...items];
     },
   });
-  const flat = Boolean(filter || dense.search.trim() || dense.sort);
+  const found = rows.find((item) => item.id === foundId);
+  const flat = Boolean(filter || found || dense.search.trim() || dense.sort);
+  const selectSearchResult = useCallback(async (term: string) => {
+    const wanted = normalizeText(term);
+    if (!wanted) return [];
+    return visible.filter((item) => normalizeText(searchText(item)).includes(wanted)).slice(0, 8).map((item) => ({
+      id: item.id,
+      label: searchText(item),
+      open: () => {
+        setFoundId(item.id);
+        dense.setSearch("");
+        onExpand(item.id);
+      },
+    }));
+  }, [visible, searchText, dense.setSearch, onExpand]);
+  usePaletteSource(sidebarSearch && known && !source.loading && !source.error && !source.denied ? selectSearchResult : null);
 
   function toggle(key: string) {
     setFilter((current) => (current === key ? null : key));
     onExpand(null);
+    setFoundId(null);
     dense.setPage(1);
   }
   function restoreOrder() {
@@ -94,10 +114,12 @@ export function RegistryListView<T extends { readonly id: string }>({
     <>
       {source.error ? <StaleDataBanner lastUpdatedAt={source.lastUpdatedAt} onRetry={() => void source.refresh()} /> : null}
       {notice?.({ rows, pressed, toggle })}
-      <div style={toolbar}>
-        <SearchBar value={dense.search} onChange={(value) => { onExpand(null); dense.setSearch(value); }} placeholder={searchPlaceholder} />
-        {action}
-      </div>
+      {searchPlaceholder || action ? (
+        <div style={{ ...toolbar, justifyContent: searchPlaceholder ? "space-between" : "flex-end" }}>
+          {searchPlaceholder ? <SearchBar value={dense.search} onChange={(value) => { onExpand(null); dense.setSearch(value); }} placeholder={searchPlaceholder} /> : null}
+          {action}
+        </div>
+      ) : null}
       <div className="pat-kpi-row pat-kpi-row--4" aria-busy={source.loading || undefined}>
         {cards.map((card) => (
           <KpiStatCard key={card.filter} icon={card.icon} iconBg={card.iconBg} iconColor={card.iconColor} label={card.label} value={known ? rows.filter(filters(card.filter).test).length : "—"} pressed={filter === card.filter} onClick={() => toggle(card.filter)} />
@@ -112,6 +134,11 @@ export function RegistryListView<T extends { readonly id: string }>({
           ))}
         </div>
       ) : null}
+      {sidebarSearch ? <FilterChip label={found ? searchText(found) : dense.search || null} onClear={() => {
+        setFoundId(null);
+        dense.setSearch("");
+        onExpand(null);
+      }} /> : null}
       <FilterChip label={filter ? filters(filter).label : null} onClear={() => { setFilter(null); onExpand(null); }} />
       <Card title={title} action={known ? <span style={{ color: "var(--text-secondary)" }}>{naturalOrder && dense.sort ? <button type="button" className="pat-link" onClick={restoreOrder}>{naturalOrder}</button> : null} {dense.total} registro(s)</span> : undefined}>
         {!known ? (

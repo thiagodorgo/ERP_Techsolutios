@@ -1,10 +1,11 @@
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import { Camera, CheckCircle2, MailWarning, MapPin, MapPinOff, PauseCircle, Plus, Send, ShieldX, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, useDenseList } from "../../../../components/dense-list";
-import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Card, SearchBar, Skeleton } from "../../../../components/ui";
+import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
+import { Alert, Button, Card, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { availableCredentialActions, credentialAccess, type AuthorityCredentialAccess, type AuthorityCredentialAction } from "../authority-credentials.actions";
@@ -61,13 +62,30 @@ function AuthorityCredentialsView() {
   const filtered = useMemo(() => items.filter((item) => !filter || (filter === "PHOTO" ? item.canUploadPhotos : filter === "NO_YARD" ? isWithoutYard(item) : filter === "AWAITING" ? isAwaitingSend(item) : item.status === filter)), [filter, items]);
   const counts = useMemo(() => ({ ACTIVE: items.filter((item) => item.status === "ACTIVE").length, SUSPENDED: items.filter((item) => item.status === "SUSPENDED").length, REVOKED: items.filter((item) => item.status === "REVOKED").length, PHOTO: items.filter((item) => item.canUploadPhotos).length, NO_YARD: items.filter(isWithoutYard).length, AWAITING: items.filter(isAwaitingSend).length }), [items]);
   const columns: DenseColumn<AuthorityCredentialItem>[] = [
-    { key: "agent", header: "Agente", width: "20%", sortable: true, sortValue: (item) => item.agentName ?? item.username, render: (item) => <strong title={item.agentName ?? item.username}>{item.agentName ?? item.username}</strong> },
+    { key: "agent", header: "Agente", width: "20%", sortable: true, sortValue: (item) => item.agentName ?? item.username, render: (item) => <span title={item.agentName ?? item.username}>{item.agentName ?? item.username}</span> },
     { key: "authority", header: "Órgão", width: "18%", sortable: true, sortValue: (item) => item.authorityName, render: (item) => <span title={item.authorityName}>{item.authorityName}</span> },
     { key: "unit", header: "Unidade", width: "18%", sortable: true, sortValue: (item) => item.authorityUnitName ?? "", render: (item) => <span title={item.authorityUnitName ?? undefined}>{item.authorityUnitName ?? "—"}</span> },
     { key: "access", header: "Acesso", width: "24%", sortable: true, sortValue: (item) => accessLabels[credentialAccess(item)], render: (item) => <CredentialAccess item={item} /> },
     { key: "status", header: "Situação", width: "16%", sortable: true, sortValue: (item) => item.status, render: (item) => <CredentialStatus status={item.status} /> },
   ];
   const dense = useDenseList({ items: filtered, columns, filter: (source, values) => { const query = values.search.toLocaleLowerCase("pt-BR").trim(); return source.filter((item) => [item.agentName, item.username, item.authorityName, item.authorityUnitName, item.agentEmail].filter(Boolean).join(" ").toLocaleLowerCase("pt-BR").includes(query)); }, defaultSort: { key: "agent", dir: "asc" } });
+
+  const findCredential = useCallback(async (query: string) => {
+    const wanted = query.trim().toLocaleLowerCase("pt-BR");
+    if (!wanted) return [];
+    return filtered
+      .filter((item) => [item.agentName, item.username, item.authorityName, item.authorityUnitName, item.registrationNumber].some((value) => value?.toLocaleLowerCase("pt-BR").includes(wanted)))
+      .slice(0, 8)
+      .map((item) => ({
+        id: item.id,
+        label: [item.agentName ?? item.username, item.authorityUnitName].filter(Boolean).join(" · "),
+        open: () => {
+          dense.setSearch(item.username);
+          setExpandedId(item.id);
+        },
+      }));
+  }, [dense.setSearch, filtered]);
+  usePaletteSource(canManage && can("screen:registry.authorityCredentials") && !loading && !error ? findCredential : null);
 
   async function runAction(item: AuthorityCredentialItem, action: AuthorityCredentialAction) {
     if (busyId || action === "photoUpload") return;
@@ -97,19 +115,25 @@ function AuthorityCredentialsView() {
   if (!canManage) return <section className="page-stack work-orders-page"><PageHeader kicker="Administração" title="Credenciais da autoridade" subtitle="Acesso das autoridades aos serviços do pátio." /><StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode administrar credenciais da autoridade. Peça ao administrador da organização." /></section>;
 
   return <section className="page-stack work-orders-page">
-    <PageHeader kicker="Administração" title="Credenciais da autoridade" subtitle="Cadastre e administre o acesso de agentes e órgãos." actions={<><SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar agente ou órgão…" /><button type="button" className="pat-btn pat-btn--primary" onClick={() => { setNotice(null); setModalOpen(true); }}><Plus size={15} aria-hidden /> Nova credencial</button></>} />
+    <PageHeader kicker="Administração" title="Credenciais da autoridade" subtitle="Cadastre e administre o acesso de agentes e órgãos." actions={<><button type="button" className="pat-btn pat-btn--primary" onClick={() => { setNotice(null); setModalOpen(true); }}><Plus size={15} aria-hidden /> Nova credencial</button></>} />
     {error && stale ? <div aria-label="Dados desatualizados"><StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /></div> : null}
     {actionError ? <div role="alert" ref={feedbackRef}><Alert title="Ação não concluída" tone="danger">{actionError}</Alert></div> : null}
     {notice ? <div role="status" ref={feedbackRef}><Alert title={notice.title}>{notice.detail}</Alert></div> : null}
-    <div className="pat-kpi-row pat-kpi-row--patios" aria-busy={loading || undefined}>
+    <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
       <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={unknown ? "—" : counts.ACTIVE} label="Ativas" hint="credenciais em uso" pressed={filter === "ACTIVE"} onClick={() => setFilter(filter === "ACTIVE" ? null : "ACTIVE")} />
       <KpiStatCard icon={MailWarning} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={unknown ? "—" : counts.AWAITING} label="Aguardando envio" hint="o link ainda não saiu" pressed={filter === "AWAITING"} onClick={() => setFilter(filter === "AWAITING" ? null : "AWAITING")} />
       <KpiStatCard icon={PauseCircle} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={unknown ? "—" : counts.SUSPENDED} label="Suspensas" hint="podem ser reativadas" pressed={filter === "SUSPENDED"} onClick={() => setFilter(filter === "SUSPENDED" ? null : "SUSPENDED")} />
       <KpiStatCard icon={ShieldX} iconBg="var(--ps-perigo-fundo)" iconColor="var(--ps-perigo)" value={unknown ? "—" : counts.REVOKED} label="Revogadas" hint="encerradas definitivamente" pressed={filter === "REVOKED"} onClick={() => setFilter(filter === "REVOKED" ? null : "REVOKED")} />
-      <KpiStatCard icon={Camera} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={unknown ? "—" : counts.PHOTO} label="Com envio de foto" hint="autorizadas a anexar imagens" pressed={filter === "PHOTO"} onClick={() => setFilter(filter === "PHOTO" ? null : "PHOTO")} />
-      <KpiStatCard icon={MapPinOff} iconBg="var(--ps-perigo-fundo)" iconColor="var(--ps-perigo)" value={unknown ? "—" : counts.NO_YARD} label="Sem pátio" hint="o pedido de remoção é recusado" pressed={filter === "NO_YARD"} onClick={() => setFilter(filter === "NO_YARD" ? null : "NO_YARD")} />
     </div>
     {filter ? <div className="pat-filtro-chip-bar"><span className="pat-filtro-chip">{filterLabels[filter]}<button type="button" aria-label={`Limpar o filtro ${filterLabels[filter]}`} onClick={() => setFilter(null)}><X size={11} aria-hidden /></button></span></div> : null}
+    <details className="fleet-authorization-filters">
+      <summary>Mais filtros</summary>
+      <div className="pat-kpi-row pat-kpi-row--2">
+      <KpiStatCard icon={Camera} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={unknown ? "—" : counts.PHOTO} label="Com envio de foto" hint="autorizadas a anexar imagens" pressed={filter === "PHOTO"} onClick={() => setFilter(filter === "PHOTO" ? null : "PHOTO")} />
+      <KpiStatCard icon={MapPinOff} iconBg="var(--ps-perigo-fundo)" iconColor="var(--ps-perigo)" value={unknown ? "—" : counts.NO_YARD} label="Sem pátio" hint="o pedido de remoção é recusado" pressed={filter === "NO_YARD"} onClick={() => setFilter(filter === "NO_YARD" ? null : "NO_YARD")} />
+      </div>
+    </details>
+    {dense.search ? <FilterChip label={dense.search} onClear={() => { dense.setSearch(""); setExpandedId(null); }} /> : null}
     <Card title="Credenciais cadastradas" action={unknown ? undefined : <span>{dense.total} registro(s)</span>}>
       {loading && items.length === 0 ? <><span className="sr-only">Carregando</span><Skeleton lines={7} /></> : null}
       {!loading && error && !stale ? <StatePanel embedded tone="error" title="Não foi possível carregar as credenciais" detail={error} actions={<StatePanelAction label="Tentar novamente" onClick={() => void refresh()} />} /> : null}

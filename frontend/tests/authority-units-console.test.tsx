@@ -28,6 +28,7 @@ const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
+const { findPaletteItems } = await import("../src/components/command-palette/sources");
 const { AuthorityUnitsPage } = await import("../src/modules/registry/authority-units/pages/AuthorityUnitsPage");
 
 type Json = Record<string, unknown>;
@@ -136,8 +137,10 @@ test("T-02B-03 — a lista segue a hierarquia; cartão, gráfico e busca filtram
   await act(async () => press(one((el) => el.localName === "button" && text(el).startsWith("Órgão2"), "fatia Órgão")));
   assert.deepEqual(names(), ["Órgão A", "Órgão B"]);
   await click("Limpar filtro");
-  const search = one((el) => el.localName === "input" && String(el.getAttribute("placeholder")).startsWith("Buscar unidade"), "busca");
-  await act(async () => (propsOf(search).onChange as (event: unknown) => void)({ target: { value: "patio sul" } }));
+  assert.equal(all((el) => el.localName === "input" && String(el.getAttribute("placeholder")).startsWith("Buscar unidade")).length, 0);
+  const results = await findPaletteItems("patio sul");
+  assert.deepEqual(results.map((item) => item.id), ["u-b"], "a busca lateral encontra a unidade pelo pátio, sem acento");
+  await act(async () => results[0]!.open());
   await settle();
   assert.deepEqual(names(), ["Órgão B"], "busca sem acento e pelo pátio");
   await unmount();
