@@ -19,7 +19,12 @@ const reason = "Documento emitido em duplicidade";
 const code = (status: number, reason: string) => (error: unknown) =>
   error instanceof FiscalDocumentError && error.statusCode === status && error.reason === reason;
 
-function fixture(port: Partial<CTeIssuerPort> = {}, status = "CONFIRMED", personalYard = true) {
+function fixture(
+  port: Partial<CTeIssuerPort> = {},
+  status = "CONFIRMED",
+  personalYard = true,
+  scope?: { currentYard(): string; allows(yardId: string): boolean },
+) {
   const repo = new InMemoryCteCancelRepository();
   const issuer = Object.assign(new ClosedCTeIssuer(), port);
   const document: CteDocument = {
@@ -33,11 +38,19 @@ function fixture(port: Partial<CTeIssuerPort> = {}, status = "CONFIRMED", person
     {
       findById: async () => null,
       loadProcessContext: async (tenantId: string, processId: string) => tenantId === document.tenant_id
-        && processId === document.process_id ? { yardId: document.yard_id } : undefined,
+        && processId === document.process_id ? { yardId: scope?.currentYard() ?? document.yard_id } : undefined,
       listByProcessIds: async () => [],
     } as never, {} as never, {} as never,
-    { assertAccess: async () => undefined }, undefined, undefined,
-    { canActInYard: async (_actor, yard) => personalYard && yard === document.yard_id },
+    {
+      assertAccess: async (_actor, yard) => {
+        if (scope && !scope.allows(yard)) throw new Error("yard_scope_forbidden");
+      },
+      resolveAccessScope: async () => ({
+        organizationWide: !scope, branchIds: new Set(), yardIds: new Set(), teamIds: new Set(), authorityIds: new Set(),
+      }),
+      accessibleYardIds: scope && (async (_actor, yards) => new Set(yards.filter(scope.allows))),
+    }, undefined, undefined,
+    { canActInYard: async (_actor, yard) => personalYard && (scope?.allows(yard) ?? yard === document.yard_id) },
     undefined, new CteCancellationService(repo, issuer),
   );
   const controller = new FiscalDocumentController(async () => service);
@@ -89,6 +102,62 @@ test("T-01 consulta CT-e do processo oferece cancelamento só a quem tem a açã
   f.repo.listForProcess = async (...args) => (await originalList(...args)).map((row) => ({ ...row, yardId: originalYard }));
   const transferred = await read(["fiscal_documents:read", "fiscal_documents:cancel"]);
   assert.equal(transferred.data[0]?.canCancel, false);
+});
+
+test("T-G1 transferência A→B e B→A: listagens e cancelamento respeitam o pátio gravado no CT-e", async () => {
+  const yardA = randomUUID();
+  const yardB = randomUUID();
+  let currentYard = yardA;
+  let allowedYards = new Set([yardA]);
+  let issuerCalls = 0;
+  const f = fixture({ cancel: async () => { issuerCalls += 1; return { kind: "accepted" }; } }, "CONFIRMED", true, {
+    currentYard: () => currentYard,
+    allows: (yardId) => allowedYards.has(yardId),
+  });
+  f.actor.permissions.push("fiscal_documents:read");
+  const atA = { ...f.document, id: randomUUID(), yard_id: yardA, number: 17 };
+  const atB = { ...f.document, id: randomUUID(), yard_id: yardB, number: 28 };
+  f.repo.seed(atA);
+  f.repo.seed(atB);
+
+  // Reproduz o contrato da consulta Prisma: documentos de ambos os pátios continuam vinculados ao processo.
+  const listAtYard = f.repo.listForProcess.bind(f.repo);
+  f.repo.listForProcess = async (tenantId, processId, yardId) => {
+    if (yardId !== currentYard) return [];
+    const rows = await Promise.all([yardA, yardB].map((yard) => listAtYard(tenantId, processId, yard)));
+    return rows.flat();
+  };
+
+  const listRequest = () => ({ ...f.request({}), params: { processId: f.document.process_id } }) as Request;
+  const listDetails = () => f.controller.listCteForProcess(listRequest());
+  const listSummary = async () => (await f.controller.listForProcess(listRequest())).data;
+  const cancel = (document: CteDocument) => f.controller.cancel(f.request({
+    reason, client_action_id: "transfer-cancel",
+  }, document.id));
+
+  for (const [previous, current] of [[atA, atB], [atB, atA]] as const) {
+    currentYard = current.yard_id;
+    allowedYards = new Set([current.yard_id]);
+    await assert.rejects(cancel(previous), code(404, "not_found"));
+    assert.equal(issuerCalls, 0);
+    assert.deepEqual(await f.repo.findById(f.actor.tenantId, previous.id), previous);
+
+    const details = await listDetails();
+    assert.equal(details.status, 200);
+    assert.deepEqual(details.data.map(({ id, number }) => ({ id, number })), [{ id: current.id, number: current.number }]);
+    assert.equal(details.data[0]?.canCancel, true);
+
+    const summary = await listSummary();
+    assert.deepEqual(summary.map(({ id, number }) => ({ id, number })), [{ id: current.id, number: current.number }]);
+
+    allowedYards = new Set([yardA, yardB]);
+    const both = await listDetails();
+    const historical = both.data.find(({ id }) => id === previous.id);
+    assert.ok(historical?.details);
+    assert.ok(historical.details.accessKey === previous.access_key);
+    assert.equal(historical.canCancel, true);
+    assert.deepEqual(new Set((await listSummary()).map(({ id }) => id)), new Set([atA.id, atB.id]));
+  }
 });
 
 test("T04B-01 cancela o CT-e confirmado direto para CANCELLED", async () => {
