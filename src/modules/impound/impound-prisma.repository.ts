@@ -18,7 +18,8 @@ import { endOfBusinessDay } from "../../config/business-time.js";
 import type { ActiveAuctionLot } from "./impound.types.js";
 import { releaseQueueTotals } from "./impound.release-queue-totals.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
-import { canAccessRequiredYard, resolveActorAccessScope, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import { canAccessRequiredYard, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import { enqueueAuctionLotRestrictionNotice } from "../auction/auction-lot-restriction-outbox.js";
 import { nextM01CalendarDay } from "../legacy-import/contracts/m01-load-contract.js";
@@ -1423,10 +1424,10 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     `;
     const order = orders[0];
     if (!order) throw serviceOrderLinkNotFound();
-    const scope = await resolveActorAccessScope(
-      { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(this.client as Prisma.TransactionClient, userId, tenantId) },
-      { tenantId: input.tenantId, userId: input.actorId },
-    );
+    const scope = await readEffectiveReachInTx(this.client as Prisma.TransactionClient, {
+      tenantId: input.tenantId,
+      userId: input.actorId,
+    });
     if (!canAccessRequiredYard(scope, locked.yard_id) || !canAccessRequiredYard(scope, order.yard_id)) throw serviceOrderLinkNotFound();
     if (order.yard_id && order.yard_id !== locked.yard_id) throw serviceOrderLinkConflict("yard_mismatch");
     const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: input.tenantId, id: input.processId } });
@@ -1461,10 +1462,10 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       select: { id: true, yard_id: true, profile_id: true, status: true, service_order_id: true },
     });
     if (!process) throw serviceOrderLinkNotFound();
-    const scope = await resolveActorAccessScope(
-      { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(this.client as Prisma.TransactionClient, userId, tenantId) },
-      { tenantId: input.tenantId, userId: input.actorId },
-    );
+    const scope = await readEffectiveReachInTx(this.client as Prisma.TransactionClient, {
+      tenantId: input.tenantId,
+      userId: input.actorId,
+    });
     // O mesmo recorte do PUT: processo fora do alcance do ator é recurso inexistente.
     if (!canAccessRequiredYard(scope, process.yard_id)) throw serviceOrderLinkNotFound();
     // Processo já vinculado: o PUT só aceitaria replay da mesma OS; não há opção de vínculo novo.
