@@ -63,7 +63,7 @@ export type AuctionAttemptDto = {
 
 // GET /impound-processes/:id/auction → { data:{strikeCount,maxAttempts,status,strikesRemaining}, attempts[], edicts[] }.
 export type AuctionView = {
-  readonly saleWinner?: { readonly partyId: string; readonly blockedForReader: boolean } | null;
+  readonly saleWinner?: { readonly partyId?: string; readonly blockedForReader: boolean } | null;
   readonly strikeCount: number;
   readonly maxAttempts: number;
   readonly strikesRemaining: number;

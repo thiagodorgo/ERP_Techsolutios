@@ -362,7 +362,7 @@ export type ReclassifyUnrecoverableInput = {
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // ACTIVE_CUSTODY
-  readonly chargeBasis: ReleaseChargeBasis;
+  readonly chargeBasis?: ReleaseChargeBasis; // legado: a base vigente e relida na transacao
   readonly actorId?: string;
   readonly occurredAt: Date;
 };

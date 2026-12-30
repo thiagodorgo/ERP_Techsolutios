@@ -75,7 +75,7 @@ function authorizationState(overrides: Record<string, unknown> = {}, pickedUp = 
   } as unknown as AuctionPickupState;
 }
 
-const fake = (overrides: Partial<Fake> = {}): Fake => ({ status: "AUCTION_CLOSED", parties: [OWNER_PERSON], events: [], registry: [], sent: [], ...overrides });
+const fake = (overrides: Partial<Fake> = {}): Fake => ({ status: "AUCTION_CLOSED", saleWinner: { partyId: WINNER, blockedForReader: false }, parties: [OWNER_PERSON], events: [], registry: [], sent: [], ...overrides });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 function installFetch(server: Fake) {
@@ -507,5 +507,13 @@ test("L17: ficha mostra o saldo do servidor e envia repasse sem calcular a divid
     assert.equal(Reflect.get(input, "debt_before_cents"), undefined);
     assert.equal(Reflect.get(input, "remaining_debt_cents"), undefined);
     assert.equal(propsOf(field(dialogOf(screen.container), "Valor recebido")).value, "333,33");
+  } finally { await screen.unmount(); }
+});
+
+test("sem arrematante confirmado as acoes de retirada ficam ocultas", async () => {
+  const screen = await mount(fake({ saleWinner: undefined }), [...GRANTED, "auction:record_result"]);
+  try {
+    for (const name of ["Autorizar retirada", "Registrar retirada", "Corrigir autoriza\u00e7\u00e3o"]) assert.equal(button(screen.container, name), undefined);
+    assert.ok(button(screen.container, "Corrigir arrematante"));
   } finally { await screen.unmount(); }
 });

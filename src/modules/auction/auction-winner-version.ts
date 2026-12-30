@@ -25,6 +25,7 @@ export function assertWinnerRecorderIsDifferent(winner: AuctionWinnerVersion | u
 }
 
 export function assertWinnerMatchesAuthorization(winner: AuctionWinnerVersion | undefined, partyId: string): void {
+  if (!winner) throw new AuctionError(409, "AUCTION_CONFLICT", "sale_winner_party_missing", "Confirme a pessoa do arrematante antes de autorizar ou registrar a retirada.");
   if (winner && winner.partyId !== partyId) {
     throw new AuctionError(409, "AUCTION_CONFLICT", "pickup_winner_mismatch", "O arrematante foi corrigido. Troque a autorização antes da retirada.");
   }

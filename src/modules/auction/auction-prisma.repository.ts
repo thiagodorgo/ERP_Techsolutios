@@ -38,6 +38,7 @@ import {
   requireLottedSaleAmount,
   assertSaleChargeContext,
   assertSaleDailiesAccrued,
+  saleDailiesUnpostable,
   auctionDailiesAfterStop,
   auctionSuspensionEnd,
   checkedSaleStop,
@@ -556,8 +557,12 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "recycling_release_in_progress", "A release is in progress; the vehicle cannot be sent to direct recycling.");
     }
     const unrecoverableFrozenAt = input.occurredAt;
-    await this.assertDailiesClosedTx(input.tenantId, input.processId, locked, unrecoverableFrozenAt, input.chargeBasis);
     const legalBasis = assertRecyclingTerm({ ...await readRecyclingFactsTx(this.client, input.tenantId, input.processId), fromEntryEnabled: env.AUCTION_TERM_FROM_ENTRY_ENABLED }, input.legalAct, input.occurredAt);
+    // Preparacao e ato final usam o mesmo cliente e a mesma transacao RLS.
+    await this.thawLegacyFreezeAtomic(input.tenantId, input.processId);
+    const closing = await closeDailiesInReleaseTransaction({ tenantId: input.tenantId, processId: input.processId, occurredAt: input.occurredAt, actorId: input.actorId }, this.client, undefined, true);
+    if (closing.errors > 0) throw saleDailiesUnpostable();
+    await this.assertDailiesClosedTx(input.tenantId, input.processId, locked, unrecoverableFrozenAt);
     await this.client.auditLog.create({ data: {
       tenant_id: input.tenantId, actor_user_id: input.actorId, action: "auction.recycling.legal_act",
       entity: "impound_process", entity_id: input.processId,
@@ -1560,10 +1565,10 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     const { buildPartySnapshot } = await import("../parties/process-party.service.js");
     const parties = new PrismaPartyRepository(this.client);
     const roles = new PrismaProcessPartyRoleRepository(this.client);
-    assertWinnerMatchesAuthorization(await this.getSaleWinner(input.tenantId, input.processId), input.fields.winnerPartyId);
     const winner = assertPickupParty(await parties.findById(input.tenantId, input.fields.winnerPartyId));
     const collector = assertPickupParty(await parties.findById(input.tenantId, input.fields.collectorPartyId));
     assertPickupCollectorDocument(collector);
+    assertWinnerMatchesAuthorization(await this.getSaleWinner(input.tenantId, input.processId), input.fields.winnerPartyId);
     const activeWinners = await roles.findActiveByRole(input.tenantId, input.processId, "AUCTION_WINNER");
     if (activeWinners.some((role) => role.partyId !== winner.id)) throw pickupError(409, "pickup_winner_mismatch");
     const winnerRole = activeWinners[0] ?? await roles.create({

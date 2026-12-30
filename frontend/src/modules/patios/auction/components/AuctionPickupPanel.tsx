@@ -469,7 +469,7 @@ export function AuctionPickupPanel({ process, auction, activeHold, context, onCh
   const pickupState = { authorization: auction.pickupAuthorization ?? null, pickup: auction.pickup ?? null, hasActiveCourtOrder: activeHold !== null };
   const { authorization, pickup } = pickupState;
   const blockedByCourt = pickupState.hasActiveCourtOrder;
-  const canOperate = can("auction:pickup") && can("impound:transition") && auction.saleWinner?.blockedForReader !== true;
+  const canOperate = can("auction:pickup") && can("impound:transition") && Boolean(auction.saleWinner) && auction.saleWinner?.blockedForReader !== true;
   // Estas duas chaves nascem bloqueadas até para o administrador: valem só se estiverem escritas na sessão.
   const canReplace = canOperate && permissions.includes("auction:pickup_authorization_revoke");
   const canHold = permissions.includes("impound:hold");
@@ -548,6 +548,7 @@ export function AuctionPickupPanel({ process, auction, activeHold, context, onCh
           ) : null}
 
           {summary}
+          {!pickup && !auction.saleWinner ? <Alert title="Confirme o arrematante" tone="warning">Informe ou confira a pessoa do arrematante antes de autorizar ou registrar a retirada.</Alert> : null}
           {!pickup && auction.saleWinner?.blockedForReader ? <Alert title="Outra pessoa deve autorizar a retirada" tone="info">Você registrou o arrematante vigente. Peça a outra pessoa para conferir a autorização e registrar a saída.</Alert> : null}
 
           {!pickup && (canOperate || canHold) ? (

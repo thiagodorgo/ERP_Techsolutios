@@ -101,3 +101,13 @@ test("não corrige depois da saída e falha ao registrar papel restaura a pessoa
     assert.equal(JSON.stringify(await roles.listByProcess(ctx.tenantId, ctx.processId)), before);
   } finally { await ctx.close(); }
 });
+
+test("venda legada sem pessoa confirmada nao permite autorizar retirada", async () => {
+  const ctx = await fixture();
+  try {
+    const actor = { tenantId: ctx.tenantId, userId: ctx.otherId, roles: ["manager"] as const, permissions: ["impound:read", "impound:transition", "auction:pickup"] as const };
+    await assert.rejects(ctx.service.authorizePickup(actor, ctx.processId, { winner_party_id: ctx.first.id, collector_party_id: ctx.first.id }), { statusCode: 409, reason: "sale_winner_party_missing" });
+    assert.equal((await getMemoryAuctionRepositoryForTests().getPickupState(ctx.tenantId, ctx.processId)).authorization, undefined);
+    assert.equal((await getMemoryProcessPartyRoleRepositoryForTests().listByProcess(ctx.tenantId, ctx.processId)).length, 0);
+  } finally { await ctx.close(); }
+});

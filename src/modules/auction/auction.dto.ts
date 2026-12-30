@@ -166,7 +166,7 @@ export function toAuctionViewDto(view: AuctionView, canAppraise = false, directR
       resalePending: view.resalePending,
       custodySeq: view.custodySeq ?? null,
       closeBlockedReason: view.closeBlockedReason ?? null,
-      ...(view.saleWinner ? { saleWinner: view.saleWinner } : {}),
+      ...(view.saleWinner ? { saleWinner: { blockedForReader: view.saleWinner.blockedForReader } } : {}),
       ...(view.samePersonExceptionAvailable === undefined ? {} : { samePersonExceptionAvailable: view.samePersonExceptionAvailable }),
       financialInstitutionId: view.financialInstitutionId ?? null,
       financialInstitutionName: view.financialInstitutionName ?? null,

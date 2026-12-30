@@ -457,3 +457,23 @@ test("I8: DIRECT_RECYCLING sem aresta de circulação (só →CLOSED, DEFERIDA p
     (error: unknown) => (error as { reason?: string }).reason === "transition_not_enabled_yet",
   );
 });
+
+test("recusa final da reciclagem restaura diarias e congelamento legado", async () => {
+  const tenantId = await reset(), ctx = await makeActiveCustodyProcess(tenantId);
+  const impound = getMemoryImpoundRepositoryForTests(), charges = getMemoryChargeRepositoryForTests();
+  const originalProcess = (await impound.findProcessById(tenantId, ctx.processId))!;
+  impound.seedProcessForTests({ ...originalProcess, frozenAt: new Date(originalProcess.enteredAt!.getTime() + MS_PER_DAY) });
+  const beforeProcess = JSON.stringify(await impound.findProcessById(tenantId, ctx.processId));
+  const beforeBook = JSON.stringify(await charges.listCharges({ tenantId, processId: ctx.processId }));
+  const beforeEvents = JSON.stringify(await impound.listEvents(tenantId, ctx.processId));
+  const original = impound.applyTransition;
+  impound.applyTransition = async function(input) {
+    if (input.processId === ctx.processId && input.to === "DIRECT_RECYCLING") throw new Error("recusa sintetica no ultimo ato");
+    return original.call(this, input);
+  };
+  try { await assert.rejects(createMemoryAuctionService().reclassifyUnrecoverable(actor(tenantId), ctx.processId, { legal_basis: "OVER_ONE_YEAR", classification: "UNRECOVERABLE", reason: "Laudo de teste" }), /recusa sintetica/); }
+  finally { impound.applyTransition = original; }
+  assert.equal(JSON.stringify(await charges.listCharges({ tenantId, processId: ctx.processId })), beforeBook);
+  assert.equal(JSON.stringify(await impound.findProcessById(tenantId, ctx.processId)), beforeProcess);
+  assert.equal(JSON.stringify(await impound.listEvents(tenantId, ctx.processId)), beforeEvents);
+});

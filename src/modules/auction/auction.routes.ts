@@ -190,6 +190,12 @@ export function createAuctionRouter(
     sendResult(response, await dispatchController.send(request))));
   router.post("/auction-events/:eventId/lot-dispatches/:dispatchId/resend", eventScreen, sendLot, handleAsyncRoute(async (request, response) =>
     sendResult(response, await dispatchController.resend(request))));
+  router.post("/auction-events/:eventId/payments/confirm", eventScreen, eventRead,
+    requirePermission(AUCTION_PERMISSIONS.recordResult), requirePermission(AUCTION_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => {
+      const data = await (await resolveService()).confirmPayments(requireTenantContext(request), readRouteParam(request.params.eventId), request.body ?? {});
+      sendResult(response, { body: data });
+    }));
   // B-LEG-M06-07 — retorno do leilão. Ler: tela + impound:read. Lançar, conferir e devolver: tela + record_return + transition.
   const recordReturn = requirePermission(AUCTION_PERMISSIONS.recordReturn);
   router.get("/auction-events/:eventId/return", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>

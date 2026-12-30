@@ -1,3 +1,4 @@
+import { seedMemoryConfirmedWinner } from "./helpers/auction-confirmed-winner.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -86,7 +87,9 @@ async function setup(options: { status?: ImpoundStatus; frozen?: boolean; sold?:
     const fixed = options.clock;
     service.setPickupClockForTests(() => fixed);
   }
-  return { tenantId, processId: base.id, spotId: spot.id, actor, service, winnerId: await party(tenantId, "A"), thirdId: await party(tenantId, "B"), noDocumentId: await party(tenantId, "C", false) };
+  const winnerId = await party(tenantId, "A");
+  await seedMemoryConfirmedWinner(tenantId, base.id, winnerId);
+  return { tenantId, processId: base.id, spotId: spot.id, actor, service, winnerId, thirdId: await party(tenantId, "B"), noDocumentId: await party(tenantId, "C", false) };
 }
 
 function selfBody(ctx: Fixture, overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -195,6 +198,7 @@ test("segregacao: quem registrou o arremate nao autoriza nem registra a saida (m
   const ctx = await setup({ sold: false });
   const now = new Date();
   getMemoryAuctionRepositoryForTests().seedAttemptForTests({ id: randomUUID(), tenantId: ctx.tenantId, processId: ctx.processId, roundNumber: 1, outcome: "SOLD", winnerRef: "Arrematante 01", soldAmount: "9500.00", recordedBy: ctx.actor.userId, createdAt: now, updatedAt: now });
+  await seedMemoryConfirmedWinner(ctx.tenantId, ctx.processId, ctx.winnerId);
   const other: AuctionActorContext = { ...ctx.actor, userId: randomUUID() };
   await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: ctx.tenantId, userId: other.userId, actorUserId: other.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
 

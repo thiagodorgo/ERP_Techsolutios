@@ -488,14 +488,11 @@ export class AuctionService {
       this.ownerArSummary?.(actor.tenantId, normalizedId),
     ]);
     assertRecyclingTerm({ enteredAt: process.enteredAt, ownerNotified: isOwnerInitialSatisfied(notices), ownerArAt: ar?.deliveryOrAttemptAt, registeredNotice: hasRegisteredOwnerNotice(notices), fromEntryEnabled: env.AUCTION_TERM_FROM_ENTRY_ENABLED }, legalAct, now);
-    const unrecoverableThawed = await this.repository.thawLegacyFreezeAtomic(actor.tenantId, normalizedId);
-    const unrecoverableChargeBasis = await this.freezeChargeBasis(actor.tenantId, normalizedId, now, actor.userId);
     const snapshot = await this.repository.reclassifyUnrecoverableAtomic({
       legalAct,
       tenantId: actor.tenantId,
       processId: normalizedId,
       expectedFrom: decision.from,
-      chargeBasis: unrecoverableChargeBasis,
       actorId: actor.userId,
       occurredAt: now,
     });
@@ -978,6 +975,41 @@ export class AuctionService {
       return { ...stored, status: "REJECTED", code: RESULT_DIFFERS_LINE_CODE, reason: error.message, changed: error.changed };
     }
     return stored;
+  }
+
+  async confirmPayments(actor: AuctionActorContext, eventId: string, body: RawRecord) {
+    assertPickupPermissions(actor, ["impound:read", "auction:record_result", "impound:transition"]);
+    const id = parseRequiredUuid(eventId, "eventId");
+    const event = await this.requireEventInScope(actor, id);
+    if (event.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "O leilao foi cancelado.");
+    if (body.payment_confirmed !== true || Object.keys(body).some(key => !["process_ids", "payment_confirmed"].includes(key)) || !Array.isArray(body.process_ids) || body.process_ids.length === 0 || body.process_ids.length > 100) {
+      throw new AuctionError(422, "AUCTION_INVALID", "payment_batch_invalid", "Confirme o recebimento e selecione de 1 a 100 veiculos.");
+    }
+    const processIds = body.process_ids.map(value => parseRequiredUuid(value, "process_id"));
+    if (new Set(processIds).size !== processIds.length) throw new AuctionError(422, "AUCTION_INVALID", "payment_batch_invalid", "Selecione cada veiculo uma unica vez.");
+    const rows: { processId: string; status: "APPLIED" | "REPLAYED" | "WAITING"; reason?: string }[] = [];
+    let interrupted = false;
+    for (const processId of processIds) {
+      if (interrupted) { rows.push({ processId, status: "WAITING", reason: "payment_confirmation_not_attempted" }); continue; }
+      try {
+        const ref = await this.resolveEventLot(actor, id, { processId });
+        if ("code" in ref) { rows.push({ processId, status: "WAITING", reason: ref.code }); continue; }
+        await this.assertAuctionProcessScope(actor, processId);
+        const state = await this.repository.getState(actor.tenantId, processId), sale = findActiveSale(state?.attempts ?? []);
+        if (!sale || !state?.edicts.some(edict => edict.roundNumber === sale.roundNumber && edict.eventId === id)) {
+          rows.push({ processId, status: "WAITING", reason: "payment_sale_not_in_event" }); continue;
+        }
+        if (["AUCTION_CLOSED", "TRANSFERRED_OUT"].includes(state.status)) {
+          rows.push({ processId, status: "REPLAYED" }); continue;
+        }
+        await this.closeAuction(actor, processId, { round_number: sale.roundNumber, payment_confirmed: true });
+        rows.push({ processId, status: "APPLIED" });
+      } catch (error) {
+        if (error instanceof AuctionError || error instanceof ImpoundError || error instanceof ChargeError) rows.push({ processId, status: "WAITING", reason: error.reason });
+        else { interrupted = true; rows.push({ processId, status: "WAITING", reason: "payment_confirmation_interrupted" }); }
+      }
+    }
+    return { rows, interrupted };
   }
 
   // B-LEG-M06-04 §2.4 — POST /auction-events/:eventId/results (resultado em lote)

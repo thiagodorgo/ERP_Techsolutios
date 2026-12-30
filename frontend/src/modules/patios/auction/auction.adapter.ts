@@ -459,7 +459,7 @@ export function adaptAuctionView(response: unknown): AuctionView | null {
   const winner = readRecord(dataRecord.saleWinner);
   const winnerPartyId = winner && readString(winner, ["partyId"]);
   return {
-    ...(winnerPartyId ? { saleWinner: { partyId: winnerPartyId, blockedForReader: winner?.blockedForReader === true } } : {}),
+    ...(winner ? { saleWinner: { ...(winnerPartyId ? { partyId: winnerPartyId } : {}), blockedForReader: winner.blockedForReader === true } } : {}),
     status,
     strikeCount,
     maxAttempts,

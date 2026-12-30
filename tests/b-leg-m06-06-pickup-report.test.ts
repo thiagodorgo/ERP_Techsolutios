@@ -1,3 +1,4 @@
+import { seedMemoryConfirmedWinner } from "./helpers/auction-confirmed-winner.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -101,6 +102,7 @@ async function fixture(includeYearBoundary = false) {
       });
     }
     service.setPickupClockForTests(() => date);
+    await seedMemoryConfirmedWinner(tenant, id, winner.id);
     await service.authorizePickup(writer, id, {
       winner_party_id: winner.id, collector_party_id: winner.id,
       transport: { modality: "TOWED", plate: "XYZ1A23", carrier_name: "Transportador Sintético" },
@@ -142,6 +144,8 @@ test("sold_amount é exclusivo da projeção de retiradas no roteador do leilão
   const moduleDir = new URL("../src/modules/auction/", import.meta.url);
   // Usos internos da chave: rótulo de divergência, escrita Prisma e entradas de lote/CSV.
   const internal: Record<string, string[]> = {
+    "auction-return-prisma.repository.ts": ["sold_amount: string | null;"],
+    "auction-return.service.ts": ["sold_amount: entry.saleAmount,"],
     "auction-result-compare.ts": ['sold_amount: "valor",'],
     "auction-prisma.repository.ts": ["sold_amount: soldAmount,"],
     "auction.service.ts": ["sold_amount: item.sold_amount,", 'sold_amount: getCol(cols, "sold_amount"),'],
