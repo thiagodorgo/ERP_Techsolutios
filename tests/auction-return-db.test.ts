@@ -116,6 +116,49 @@ if (!connectionString) {
     assert.deepEqual(await state(ctx), { process: "LOTTED", sales: [], entries: [["PENDING", ctx.ana, null]] });
   });
 
+  // Barreira: outra transação segura o processo até os dois pedidos passarem da primeira consulta da chave e esperarem a trava.
+  async function behindProcessLock<T>(ctx: Ctx, start: (repository: InstanceType<typeof PrismaAuctionReturnRepository>) => Promise<T>): Promise<T> {
+    const application = `retorno-${randomUUID()}`;
+    const url = new URL(connectionString!);
+    url.searchParams.set("application_name", application);
+    const racing = createPrismaClient(url.toString());
+    try {
+      let work: Promise<T> | undefined;
+      await client.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM impound_processes WHERE id = ${ctx.processId}::uuid FOR UPDATE`;
+        work = start(new PrismaAuctionReturnRepository(racing));
+        work.catch(() => undefined);
+        let blocked = 0;
+        for (let attempt = 0; attempt < 2_000 && blocked < 2; attempt += 1) {
+          const [row] = await client.$queryRaw<Array<{ n: number }>>`
+            SELECT count(*)::int AS n FROM pg_stat_activity
+             WHERE datname = current_database() AND application_name = ${application} AND cardinality(pg_blocking_pids(pid)) > 0`;
+          blocked = row!.n;
+        }
+        assert.equal(blocked, 2, "barreira não atingida");
+      }, { timeout: 60_000 });
+      return await work!;
+    } finally {
+      await racing.$disconnect();
+    }
+  }
+
+  test("retorno DB: dois pedidos presos na mesma trava: o idêntico repete o gravado; o diferente é recusado", async () => {
+    const race = async (second: { clientActionId?: string; saleAmount?: string }) => {
+      const ctx = await seed();
+      const first = {
+        tenantId: ctx.tenantId, eventId: ctx.eventId, itemId: ctx.itemId, clientActionId: randomUUID(), saleAmount: "1500.00",
+        actorId: ctx.ana, scope: { organizationWide: true } as never,
+      };
+      const results = await behindProcessLock(ctx, (repository) => Promise.allSettled([repository.launch(first), repository.launch({ ...first, ...second })]));
+      assert.equal((await state(ctx)).entries.length, 1);
+      return results.map((row) => (row.status === "fulfilled" ? (row.value.created ? "gravou" : "repetiu") : (row.reason as { reason?: string }).reason)).sort();
+    };
+    assert.deepEqual(await race({}), ["gravou", "repetiu"]);
+    assert.deepEqual(await race({ saleAmount: "1600.00" }), ["gravou", "idempotency_conflict"]);
+    assert.deepEqual(await race({ clientActionId: randomUUID() }), ["gravou", "return_entry_pending"]);
+  });
+
   test("retorno DB: a conferência simultânea grava uma venda, com a autoria de quem lançou", async () => {
     const service = await createDefaultAuctionReturnService();
     const ctx = await seed();

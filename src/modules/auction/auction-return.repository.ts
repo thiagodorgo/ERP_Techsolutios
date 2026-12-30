@@ -31,6 +31,10 @@ export class InMemoryAuctionReturnRepository implements AuctionReturnRepository 
   }
 
   async listItems(tenantId: string, eventId: string): Promise<readonly ReturnItem[]> {
+    return this.readItems(tenantId, eventId);
+  }
+
+  private readItems(tenantId: string, eventId: string): readonly ReturnItem[] {
     return this.items.filter((item) => item.tenantId === tenantId && item.eventId === eventId).map((item) => {
       const entry = this.entries.filter((row) => row.tenantId === tenantId && row.itemId === item.itemId).at(-1);
       const situation = returnSituation({
@@ -47,13 +51,14 @@ export class InMemoryAuctionReturnRepository implements AuctionReturnRepository 
     return entry && item ? { entry, yardId: item.yardId } : undefined;
   }
 
+  // Nenhum 'await' entre conferir e gravar: é o que faz aqui o papel da trava do processo no banco.
   async launch(input: LaunchReturnInput) {
     const saved = this.entries.find((row) => row.tenantId === input.tenantId && row.clientActionId === input.clientActionId);
     if (saved) {
       assertSameLaunch(saved, input);
       return { entryId: saved.id, created: false };
     }
-    const item = (await this.listItems(input.tenantId, input.eventId)).find((row) => row.itemId === input.itemId);
+    const item = this.readItems(input.tenantId, input.eventId).find((row) => row.itemId === input.itemId);
     assertCanLaunch(item, input.scope);
     const entry = {
       id: randomUUID(), tenantId: input.tenantId, eventId: input.eventId, itemId: input.itemId, processId: item.processId,

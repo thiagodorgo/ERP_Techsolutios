@@ -166,6 +166,9 @@ export class PrismaAuctionReturnRepository implements AuctionReturnRepository {
       const [seen] = await readItems(tx, tenantId, eventId, itemId);
       if (!seen) throw returnItemNotFound();
       await lockProcess(tx, tenantId, seen.processId);
+      // A chamada idêntica que segurava a trava pode ter acabado de gravar: repete a resposta em vez de acusar pendência.
+      const repeated = await this.savedLaunch(tx, input);
+      if (repeated) return repeated;
       const [item] = await readItems(tx, tenantId, eventId, itemId);
       assertCanLaunch(item, input.scope);
       const [row] = await tx.$queryRaw<Array<{ id: string }>>`

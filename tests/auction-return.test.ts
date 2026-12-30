@@ -150,6 +150,28 @@ test("retorno: repetir o lançamento ou a conferência não duplica nada", async
   assert.deepEqual([sold.status, sold.reason], [409, "return_item_sold"]);
 });
 
+// A barreira é o próprio laço de eventos: as duas chamadas começam antes de qualquer uma terminar.
+test("retorno: dois lançamentos ao mesmo tempo: o idêntico repete o gravado; o diferente é recusado", async (t) => {
+  const s = await scenario(t);
+  const scope = { organizationWide: true } as never;
+  const launch = (itemId: string, clientActionId: string, saleAmount: string) => s.returns.launch(
+    { tenantId: s.tenantId, eventId: s.eventId, itemId, clientActionId, saleAmount, actorId: s.people.ana, scope });
+  const race = async (second: { key?: string; amount?: string }) => {
+    const { itemId } = await s.lot("1", "ABC1D23");
+    const key = randomUUID();
+    const results = await Promise.allSettled([launch(itemId, key, "1500.00"), launch(itemId, second.key ?? key, second.amount ?? "1500.00")]);
+    const pending = (await s.returns.listItems(s.tenantId, s.eventId)).find((item) => item.itemId === itemId)!;
+    return { results, entryId: pending.entry!.id };
+  };
+
+  const same = await race({});
+  assert.deepEqual(same.results.map((row) => row.status === "fulfilled" && row.value), [{ entryId: same.entryId, created: true }, { entryId: same.entryId, created: false }]);
+  for (const [second, reason] of [[{ amount: "1600.00" }, "idempotency_conflict"], [{ key: randomUUID() }, "return_entry_pending"]] as const) {
+    const { results } = await race(second);
+    assert.deepEqual(results.map((row) => (row.status === "fulfilled" ? "ok" : (row.reason as { reason: string }).reason)), ["ok", reason]);
+  }
+});
+
 test("retorno: se a conferência não pode ser gravada, a venda também não fica", async (t) => {
   const s = await scenario(t);
   const { itemId, processId } = await s.lot("1", "ABC1D23");
