@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 
 import { Alert, Button, Input, Modal } from "../../../../components/ui";
+import { RefusedFormDraft } from "../../RefusedFormDraft";
 import { findSimilarFinancialInstitutions } from "../financial-institutions.adapter";
 import { describeFinancialInstitutionError, isDuplicateFinancialInstitution, normalizeFinancialInstitutionName } from "../financial-institutions.errors";
 import { createFinancialInstitution, updateFinancialInstitution } from "../financial-institutions.service";
@@ -8,6 +9,7 @@ import type { FinancialInstitutionApiContext, FinancialInstitutionItem } from ".
 
 type Props = {
   readonly institution: FinancialInstitutionItem | null;
+  readonly accessRefused?: boolean;
   readonly context: FinancialInstitutionApiContext;
   readonly suggestions: readonly FinancialInstitutionItem[];
   readonly onClose: () => void;
@@ -16,7 +18,7 @@ type Props = {
   readonly onUseExisting?: (existing: FinancialInstitutionItem) => void;
 };
 
-export function FinancialInstitutionFormModal({ institution, context, suggestions, onClose, onSaved, onUseExisting }: Props) {
+export function FinancialInstitutionFormModal({ institution, accessRefused = false, context, suggestions, onClose, onSaved, onUseExisting }: Props) {
   const [name, setName] = useState(institution?.name ?? "");
   const [aliases, setAliases] = useState(institution?.aliases.join(", ") ?? "");
   const [saving, setSaving] = useState(false);
@@ -28,6 +30,7 @@ export function FinancialInstitutionFormModal({ institution, context, suggestion
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (accessRefused || saving) return;
     setDuplicate(null);
     if (!name.trim()) {
       setError("Informe o nome da financeira.");
@@ -37,9 +40,18 @@ export function FinancialInstitutionFormModal({ institution, context, suggestion
     setSaving(true);
     setError(null);
     const payload = { name: name.trim(), aliases: aliases.split(",").map((value) => value.trim()).filter(Boolean) };
+    const patch = institution ? {
+      ...(payload.name !== institution.name ? { name: payload.name } : {}),
+      ...(aliases !== institution.aliases.join(", ") ? { aliases: payload.aliases } : {}),
+    } : null;
+    if (patch && Object.keys(patch).length === 0) {
+      setSaving(false);
+      onClose();
+      return;
+    }
     try {
-      const saved = institution
-        ? await updateFinancialInstitution(context, institution.id, payload)
+      const saved = institution && patch
+        ? await updateFinancialInstitution(context, institution.id, patch)
         : await createFinancialInstitution(context, payload);
       onSaved(saved);
     } catch (cause) {
@@ -53,8 +65,15 @@ export function FinancialInstitutionFormModal({ institution, context, suggestion
     }
   }
 
+  if (accessRefused) {
+    return <RefusedFormDraft onClose={onClose} fields={[
+      { id: "financial-institution-name", label: "Nome", value: name, changed: name !== (institution?.name ?? "") },
+      { id: "financial-institution-aliases", label: "Outros nomes", value: aliases, changed: aliases !== (institution?.aliases.join(", ") ?? "") },
+    ]} />;
+  }
+
   return (
-    <Modal open title={institution ? "Editar financeira" : "Nova financeira"} onClose={onClose}>
+    <Modal open title={institution ? "Editar financeira" : "Nova financeira"} onClose={onClose} size="lg">
       <form onSubmit={submit} noValidate className="page-stack">
         {error ? (
           <div role="alert">
@@ -64,7 +83,10 @@ export function FinancialInstitutionFormModal({ institution, context, suggestion
             </Alert>
           </div>
         ) : null}
-        <Input id="financial-institution-name" label="Nome *" maxLength={160} value={name} onChange={(event) => setName(event.target.value)} helper="Até 160 caracteres. O nome não pode repetir o de outra financeira." />
+        <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+          <Input id="financial-institution-name" label="Nome *" maxLength={160} value={name} onChange={(event) => setName(event.target.value)} helper="Até 160 caracteres. O nome não pode repetir o de outra financeira." />
+          <Input label="Outros nomes" value={aliases} onChange={(event) => setAliases(event.target.value)} helper="Como aparece em contratos e documentos. Separe por vírgula." />
+        </div>
         {similar.length ? (
           <Alert title="Parecidas com o que você digitou" tone="info">
             <span className="page-stack" style={{ gap: "var(--space-6)" }}>
@@ -79,8 +101,7 @@ export function FinancialInstitutionFormModal({ institution, context, suggestion
             </span>
           </Alert>
         ) : null}
-        <Input label="Outros nomes" value={aliases} onChange={(event) => setAliases(event.target.value)} helper="Como aparece em contratos e documentos. Separe por vírgula." />
-        <div className="pat-ab-detail-actions">
+        <div className="pat-ab-detail-actions" style={{ justifyContent: "flex-end" }}>
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>Cancelar</Button>
           <Button type="submit" disabled={saving}>{saving ? "Salvando…" : "Salvar"}</Button>
         </div>

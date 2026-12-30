@@ -4,10 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
+import { RefusedFormDraft } from "../../RefusedFormDraft";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { listBranchesFromApi } from "../../branches/branches.service";
 import type { BranchItem } from "../../branches/branches.types";
-import { TEAM_STATUS_OPTIONS, isAdministrativeTeam, teamLeaderOutsideScopeLabel, teamMissingFields, validateTeam } from "../teams.adapter";
+import { TEAM_STATUS_OPTIONS, getTeamOperationalStatusLabel, getTeamStatusLabel, getTeamTypeLabel, isAdministrativeTeam, teamLeaderOutsideScopeLabel, teamMissingFields, validateTeam } from "../teams.adapter";
 import { addTeamMember, createTeam, getTeam, removeTeamMember, updateTeam } from "../teams.service";
 import type { Team, TeamCreatePayload, TeamField, TeamMember, TeamUpdatePayload, TeamsApiContext, TenantUser } from "../teams.types";
 
@@ -126,7 +127,6 @@ export function TeamFormModal({
     setOpened((previous) => ({ ...previous, leaderUserId: "" }));
     setMemberError(null);
     setNewMemberUserId("");
-    setNewMemberRole("");
     setRemovingUserId(null);
   }, []);
 
@@ -170,6 +170,7 @@ export function TeamFormModal({
   );
 
   useEffect(() => {
+    if (membersRefused) return;
     let active = true;
     void listBranchesFromApi(context, { kind: "FILIAL", limit: 100 }).then((data) => {
       if (active) setBranches(data.items.filter((item) => item.kind === "FILIAL" && item.status === "active"));
@@ -177,7 +178,7 @@ export function TeamFormModal({
     return () => {
       active = false;
     };
-  }, [context]);
+  }, [context, membersRefused]);
 
   const branchOptions = useMemo(() => {
     const options = branches.map((item) => ({ value: item.id, label: item.name }));
@@ -228,6 +229,7 @@ export function TeamFormModal({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canWrite || membersRefused || readRefused.current || saving) return;
     setServerError(null);
 
     const payload = buildPayload();
@@ -329,13 +331,23 @@ export function TeamFormModal({
     return member.userName ?? usersById.get(member.userId) ?? "Usuário";
   }
 
-  const missing = team ? teamMissingFields(team).filter((field) => !membersRefused || field !== "líder") : [];
-  const outsideScopeLabel = team && !membersRefused && teamLeaderOutsideScopeLabel(team);
+  if (membersRefused) {
+    return <RefusedFormDraft onClose={onClose} fields={[
+      { id: FIELD_ID.name, label: "Nome", value: name, changed: name !== opened.name },
+      { id: FIELD_ID.type, label: "Tipo", value: getTeamTypeLabel(type), changed: type !== opened.type },
+      { id: FIELD_ID.status, label: "Situação operacional", value: getTeamOperationalStatusLabel(status), changed: status !== opened.status },
+      { id: FIELD_ID.notes, label: "Observações", value: notes, changed: notes !== opened.notes },
+      { id: "team-field-active", label: "Situação cadastral", value: getTeamStatusLabel(isActive), changed: isActive !== opened.isActive },
+      { id: "team-member-role-draft", label: "Função na equipe", value: newMemberRole, changed: newMemberRole !== "" },
+    ]} />;
+  }
+
+  const missing = team ? teamMissingFields(team) : [];
+  const outsideScopeLabel = team && teamLeaderOutsideScopeLabel(team);
 
   return (
     <Modal title={!team ? "Nova equipe" : isAdministrativeTeam(team) ? "Editar departamento" : "Editar equipe"} open onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} noValidate>
-        {membersRefused ? <div role="alert">Acesso recusado na atualização. Seu texto foi mantido; confira seu acesso antes de salvar.</div> : null}
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
             {serverError}
