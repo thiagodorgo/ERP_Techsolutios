@@ -55,7 +55,7 @@ const OPERATIONAL_PERMS = [
   "work_orders:status",
   "work_orders:cancel",
   "logistics:dispatch",
-  "audit:view",
+  "audit.read",
   "users:read",
   "tenant:manage",
   "tenant_checklists:read",
@@ -86,7 +86,7 @@ const MOCK_PROFILES: Record<string, MockProfile> = {
   dispatcher: { name: "Diego Rocha", roles: ["Operador Logistico"], permissions: OPERATIONAL_PERMS },
   finance: { name: "Fernanda Dias", roles: ["Financeiro"], permissions: OPERATIONAL_PERMS },
   admin: { name: "Alice Prado", roles: ["Administrador"], permissions: OPERATIONAL_PERMS },
-  auditor: { name: "Auro Lima", roles: ["Auditor"], permissions: ["dashboard:read", "work_orders:read", "audit:view"] },
+  auditor: { name: "Auro Lima", roles: ["Auditor"], permissions: ["dashboard:read", "work_orders:read", "audit.read"] },
 };
 
 function profileForEmail(email: string): MockProfile {
@@ -132,7 +132,7 @@ export const mockTenantContexts: TenantContext[] = [
       "work_orders:status",
       "work_orders:cancel",
       "logistics:dispatch",
-      "audit:view",
+      "audit.read",
       "users:read",
       "tenant:manage",
       "tenant_checklists:read",
@@ -168,7 +168,7 @@ export const mockTenantContexts: TenantContext[] = [
     branchId: "fil-mg-02",
     branchName: "Contagem - Planta",
     role: "Auditor",
-    permissions: ["dashboard:read", "work_orders:read", "audit:view"],
+    permissions: ["dashboard:read", "work_orders:read", "audit.read"],
     enabledModules: ["dashboard", "work-orders"],
     scope: "tenant",
   },

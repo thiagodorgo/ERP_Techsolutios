@@ -56,7 +56,7 @@ const COLUMNS: readonly DenseColumn<RemovalItem>[] = [
       </span>
     ),
   },
-  { key: "vehicle", header: "Veículo", width: "14%", render: (item) => cell([item.vehicleModel, item.vehicleColor].filter(Boolean).join(" · ") || null) },
+  { key: "vehicle", header: "Veículo", width: "14%", render: (item) => cell(item.vehicleModel) },
   { key: "owner", header: "Proprietário", width: "15%", render: (item) => cell(item.ownerName) },
   { key: "authority", header: "Órgão", width: "16%", render: (item) => cell([item.authorityName, item.authorityUnitName].filter(Boolean).join(" · ") || null) },
   { key: "yard", header: "Pátio", width: "12%", render: (item) => cell(item.yardName, "Sem pátio") },

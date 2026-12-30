@@ -8,15 +8,16 @@ import { usePermissions } from "../providers/PermissionProvider";
 export function PermissionGuard({
   children,
   permissions,
+  navigationAllowed,
 }: {
   children: ReactNode;
-  permissions: string[];
+  permissions?: string[];
+  navigationAllowed?: boolean;
 }) {
   const { isAuthenticated, isLoading } = useAuth();
   const { hasAny, screenAccessLoading, screenAccessError, retryScreenAccess } = usePermissions();
   const [retrying, setRetrying] = useState(false);
-  // Só as guardas de tela esperam o menu (fail-closed): chave de ação continua decidida pela sessão.
-  const guardsScreen = permissions.some((permission) => permission.startsWith("screen:"));
+  const guardsScreen = navigationAllowed !== undefined || permissions?.some((permission) => permission.startsWith("screen:"));
 
   if (isLoading) {
     return null;
@@ -40,7 +41,7 @@ export function PermissionGuard({
     return (
       <ErrorState
         title="Não foi possível carregar seus acessos"
-        detail={screenAccessError.message}
+        detail="Confira a conexão e tente novamente."
         actionLabel={retrying ? "Tentando…" : "Tentar novamente"}
         onAction={() => {
           setRetrying(true);
@@ -50,7 +51,7 @@ export function PermissionGuard({
     );
   }
 
-  if (!hasAny(permissions)) {
+  if (navigationAllowed === false || (permissions && !hasAny(permissions))) {
     return (
       <ErrorState
         title="Acesso não autorizado"

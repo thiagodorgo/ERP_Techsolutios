@@ -307,3 +307,19 @@ test("regras: consulta por indicador, números só com a fila inteira, filtros, 
     assert.doesNotMatch(message, /_|recusou/, reason);
   }
 });
+
+test("a situação fica na fila e pátio e período abrem pelo comando Filtrar", async () => {
+  const { container, unmount } = await mountPage(READ_AND_RECEIVE);
+  const field = (id: string) => elements(container, (item) => item.getAttribute("id") === id);
+  try {
+    assert.equal(field("pedidos-situacao").length, 1);
+    assert.equal(field("pedidos-patio").length, 0);
+    await fire(button(container, /^Filtrar$/), "onClick");
+    assert.equal(field("pedidos-patio").length, 1);
+    assert.equal(field("pedidos-de").length, 1);
+    await fire(button(container, /^Filtrar$/), "onClick");
+    assert.equal(field("pedidos-de").length, 0);
+  } finally {
+    await unmount();
+  }
+});

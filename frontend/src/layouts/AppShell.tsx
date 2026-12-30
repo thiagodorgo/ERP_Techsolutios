@@ -8,7 +8,8 @@ import { RecordBoundary, Sidebar, activeSidebarPath, type SidebarCount } from ".
 import { ACCOUNT_PATH, TextSizeFrame, useAccountShell } from "../modules/account";
 import type { ReportNavigationOutletContext } from "../modules/navigation/report-navigation.access";
 import { useGroupPanelMenuScope } from "../modules/group-panel/useGroupPanelMenuScope";
-import { useNavigationMenu } from "../modules/navigation/useNavigationMenu";
+import { PermissionGuard } from "../guards/PermissionGuard";
+import { hasOrganizationNavigation, navigationScreenAllows } from "../modules/navigation/navigation-screen.access";
 import { getUnreadNotificationCount } from "../modules/notifications/notification.service";
 import { listAllPendingApprovals } from "../modules/work-orders/approval.service";
 import { useAuth } from "../providers/AuthProvider";
@@ -24,7 +25,7 @@ import { buildSidebarNav, computeHiddenNavPaths, roleSubtitleFor } from "./appSi
 export function AppShell() {
   const { isAuthenticated, isLoading, session, signOut } = useAuth();
   const { activeContext, clearContext } = useTenantContext();
-  const { permissions, can } = usePermissions();
+  const { permissions, can, navigation: menu } = usePermissions();
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
@@ -32,9 +33,6 @@ export function AppShell() {
   // Paleta de comandos (Ctrl+K / ⌘K) — destinos filtrados pela permissão do papel.
   const { open: paletteOpen, openPalette, closePalette } = useCommandPalette();
 
-  // Navegação vem de GET /api/v1/navigation/menu (mock atrás do flag; fallback local),
-  // usada para ocultar itens marcados "planned"; a allowlist MVP garante o escopo (§4.3).
-  const menu = useNavigationMenu();
   // B-GRUPO-GESTOR-1b (Emenda 1b §2.3) — o Painel do grupo só entra no menu com 2 ou mais pátios no /group-panel/scope.
   // Mesmo molde do `approvalContext`: sem `financial_entries:read` na organização ativa, nem lê. O servidor é a autoridade.
   const groupPanelContext = useMemo(() => {
@@ -51,17 +49,25 @@ export function AppShell() {
   const reportSession = useMemo(() => ({
     backendRoles: session?.user.backendRoles,
     permissions,
-    menu: { items: menu.items, governedPaths: menu.governedPaths, enabledModules: menu.enabledModules },
-  }), [session?.user.backendRoles, permissions, menu.items, menu.governedPaths, menu.enabledModules]);
+    menu: {
+      items: menu.items ?? [],
+      governedPaths: menu.governedPaths ?? [],
+      enabledModules: menu.enabledModules ?? [],
+      allowedScreenIds: menu.allowedScreenIds,
+      screenRoutes: menu.screenRoutes,
+      hasMetadata: menu.hasMetadata,
+    },
+  }), [session?.user.backendRoles, permissions, menu]);
+  const noOrganizationNavigation = !menu.loading && !menu.error && !hasOrganizationNavigation(reportSession.menu);
   const nav = useMemo(() => {
     // A lista por papel só entra depois de ler o menu da sessão atual.
-    if (menu.loading) return [];
+    if (menu.loading || menu.error) return [];
     // Ω-ACESSO — esconde "planned" + gating dinâmico por provisionamento (governedPaths não visíveis).
     // B-LEG-M06-01 01c-R — Leilões usa o predicado único alimentado pelos papéis técnicos da sessão.
-    const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, permissions, session?.user?.backendRoles);
+    const hidden = computeHiddenNavPaths(reportSession.menu.items, reportSession.menu.governedPaths, permissions, session?.user?.backendRoles);
     // Quem não abre a rota não vê o item: a mesma decisão da busca (`route-access.ts`).
     return openableNav(buildSidebarNav(session?.user?.roles ?? [], hidden, groupPanelOrganizations, [], reportSession), can, reportSession);
-  }, [session?.user?.roles, session?.user?.backendRoles, menu.items, menu.governedPaths, menu.loading, permissions, can, groupPanelOrganizations, reportSession]);
+  }, [session?.user?.roles, session?.user?.backendRoles, menu.loading, menu.error, permissions, can, groupPanelOrganizations, reportSession]);
 
   const notificationContext = useMemo(() => {
     if (!activeContext || !permissions.includes("notifications:read")) return null;
@@ -114,7 +120,7 @@ export function AppShell() {
           counts={counts}
           userName={nickname ?? session?.user?.name}
           photoUrl={photoUrl}
-          settingsHref={ACCOUNT_PATH}
+          settingsHref={noOrganizationNavigation ? undefined : ACCOUNT_PATH}
           roleLabel={roleSubtitleFor(session?.user?.roles ?? [])}
           collapsed={collapsed}
           onToggleCollapsed={() => setCollapsed((value) => !value)}
@@ -124,13 +130,19 @@ export function AppShell() {
             navigate("/login", { replace: true });
           }}
           onOpenSearch={openPalette}
-          searchPanel={<CommandPalette open={paletteOpen} onClose={closePalette} destinations={menu.loading ? [] : undefined} reportSession={reportSession} groupPanelOrganizations={groupPanelOrganizations} />}
-          bell={notificationContext ? { href: "/notifications", unread } : null}
+          searchPanel={<CommandPalette open={paletteOpen} onClose={closePalette} destinations={menu.loading || menu.error ? [] : undefined} reportSession={reportSession} groupPanelOrganizations={groupPanelOrganizations} />}
+          bell={notificationContext && !menu.loading && !menu.error && navigationScreenAllows(reportSession.menu, "/notifications")
+            ? { href: "/notifications", unread }
+            : null}
         />
         <div className="ps-conteudo">
           <div className="scrl ps-conteudo__rolagem">
             <ScreenRefusalBanner page={location.pathname} />
-            <RecordBoundary><Outlet context={{ reportSession, navigationLoading: menu.loading, identity: `${activeContext?.tenantId}|${session?.user.id}` } satisfies ReportNavigationOutletContext} /></RecordBoundary>
+            <PermissionGuard navigationAllowed={!noOrganizationNavigation && location.pathname === ACCOUNT_PATH
+              ? undefined
+              : navigationScreenAllows(reportSession.menu, location.pathname + location.search)}>
+              <RecordBoundary><Outlet context={{ reportSession, navigationLoading: menu.loading, identity: `${activeContext?.tenantId}|${session?.user.id}` } satisfies ReportNavigationOutletContext} /></RecordBoundary>
+            </PermissionGuard>
           </div>
         </div>
       </div>

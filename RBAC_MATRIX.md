@@ -348,6 +348,34 @@ O `B-LEG-M11-02` mantém `legacy_archive:read_people` para `tenant_admin` e `aud
 
 O `B-LEG-M11-03` ativa o catálogo fixo aprovado: dez categorias (o administrador reutiliza `tenant_admin`; o portal de autoridade não recebe papel/token ERP), dez complementos cumulativos e ajustes individuais por permissão. Não existe criação de papel livre por organização.
 
+| Categoria do sistema antigo | Chave |
+| --- | --- |
+| Consulta | `legacy_consultation` |
+| Consulta gerencial | `legacy_management_consultation` |
+| Operação de pátio | `legacy_yard_operator` |
+| Liberação | `legacy_release_operator` |
+| Supervisão de pátio | `legacy_yard_supervisor` |
+| Gestão de unidade | `legacy_unit_manager` |
+| Gestão de unidade / autoridade | `legacy_unit_authority_manager` |
+| Financeiro | `legacy_finance` |
+
+O Administrador da organização usa `tenant_admin`. O portal da autoridade usa a sessão da credencial do órgão, sem papel no ERP.
+
+| Complemento cumulativo | Chave |
+| --- | --- |
+| Anular lançamento | `legacy_complement_void_impound` |
+| Estornar liberação | `legacy_complement_revert_release` |
+| Emitir nota do veículo | `legacy_complement_issue_fiscal_document` |
+| Documentos fiscais — ver e cancelar | `legacy_complement_manage_fiscal_documents` |
+| Ver documentos fiscais | `legacy_complement_read_fiscal_documents` |
+| Contas a pagar/receber — lançar títulos | `legacy_complement_manage_financial_titles` |
+| Gestão de usuários | `legacy_complement_manage_users` |
+| Notificar e veículos a apresentar | `legacy_complement_notify_presentations` |
+| Veículos autorizados a transportar | `legacy_complement_transport_authorizations` |
+| Relatórios gerenciais | `legacy_complement_management_reports` |
+
+O catálogo de ações e telas dessas chaves está em `src/modules/core-saas/permissions/legacy-access.catalog.ts`.
+
 A autorização efetiva é a união das categorias, complementos e concessões individuais `allow`, menos toda negação individual `deny` vigente. `deny` vence. **B-GRAVE-HIERARQUIA-ACESSO B1:** atribuir o perfil `tenant_admin` (em criação e em edição de usuário) exige que o ator seja `tenant_admin` ou papel de plataforma; manter `tenant_admin` em quem já o tem não é atribuir. Alterações exigem a autoridade definida pelo bloco, motivo, organização do ator e auditoria; validade futura, expirada ou revogada não concede acesso. Financeiro não recebe `charging:settle` por categoria: somente pessoas explicitamente designadas o recebem por ajuste individual. O domínio de notificação é fixo: devido, emitido, dispensado e falhou.
 
 **B-LEG-M04-05a — quitação no balcão (D-DONO-2612-BALCAO-QUITA):** quem atende também quita, no pátio dele. O POST de quitação exige `charging:settle` e `screen:impound_settlement`, e não pede `financial_entries:create`. Quitam por perfil: administrador da organização, Gestor, Liberação, Supervisor de pátio e Gestor de unidade. O acesso é calculado pelas permissões efetivas, inclusive negações individuais. O detalhe do recibo exige `impound:read` e `screen:financial_receipt_detail`; organização e pátio são conferidos no servidor.
@@ -398,3 +426,15 @@ Cada tela exige sua chave de tela e a leitura existente. A concessão inicial ao
 | Arquivo financeiro | `screen:finance.archive` | `legacy_archive:read` + `legacy_archive:read_yard` + `legacy_archive:read_financial` | super_admin, tenant_admin, manager, finance, auditor |
 
 O pseudo-papel `platform_admin` segue as leituras no catálogo e continua sem linha provisionada no banco. A alteração de conciliação continua exigindo `financial_entries:update`. Classificações e Remoções exigem também suas chaves de tela no menu e na rota web e preservam as APIs de leitura compartilhadas.
+
+### Acesso por tela na web
+
+O menu, a busca lateral, a preferência de tela inicial e os endereços das telas de módulo usam os IDs efetivos de `/navigation/menu`. As rotas também conferem as ações exigidas. O controle da plataforma continua usando as ações e o papel do console.
+
+| Superfície | Tela e ação |
+| --- | --- |
+| Pedidos das autoridades | `screen:patios.authorityRemovals` com `authority_removals:read` ou `authority_removals:receive`, conforme a operação da fila. A tomada do chamado no app continua regida pela rota de `work_orders:claim`. |
+| Restrições legais e perfil operacional | Operações do dossiê com `impound:read` na lista e `impound:update` nas escritas. Perfis do sistema antigo passam também pelo portão do dossiê. |
+| Histórico de Repasse | Lista geral e detalhe exigem `screen:finance.payouts`. Na lista filtrada por processo, o portão de Repasse (`screen:finance.payouts`) vale primeiro — quem o tem lê pela tela de Repasse; sem ele, a lista de um processo exige `screen:patios.processDetail` e `impound:read`. As três ações de leitura do acervo e o recorte da pessoa continuam em ambas. |
+| Filtros de Remoções | Quem só tem `reports:yard_removals` precisa de Pátios. `reports:read` mantém a leitura comum de filtros. |
+| Auditoria financeira | Exige `audit.read`, inclusive dentro da organização acessada por uma conta da plataforma. |

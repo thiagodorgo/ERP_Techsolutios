@@ -132,8 +132,8 @@ const knownInlineDifferences: Readonly<Record<string, Readonly<Record<string, st
   "tenant.billing": { "011": "manager" },
   // Menu do núcleo sem ação; a rota exige users.read ou users:read.
   "tenant.usersWeb": { "011": "manager viewer", "010": "field_dispatcher field_technician technician" },
-  // Menu do núcleo sem ação; a rota exige leitura de auditoria.
-  "tenant.userAccess": { 110: "legacy_management_consultation", "011": "manager", "010": "field_dispatcher field_technician technician viewer" },
+  // Menu e rota exigem audit.read. A entrada é do núcleo e o diagnóstico do gestor não deriva chave de tela.
+  "tenant.userAccess": { "011": "manager" },
   // Menu do núcleo sem ação; a rota exige sessions:read.
   "tenant.userSessions": { 110: "legacy_management_consultation", "010": "field_dispatcher field_technician manager technician viewer" },
   // Entrada só de rota sem módulo para derivar gate individual; rota exige legacy_archive:read_media.
@@ -148,8 +148,6 @@ const knownInlineDifferences: Readonly<Record<string, Readonly<Record<string, st
   "inventory.items": { 110: "field_dispatcher field_technician legacy_management_consultation technician" },
   // Menu pelo Financeiro; a rota exige commissions:read ou commissions:read_own.
   "finance.commissions": { 110: "field_dispatcher legacy_management_consultation viewer" },
-  // Menu pelo módulo Auditoria; a rota exige ação de leitura de auditoria.
-  "tenant.auditWeb": { 110: "field_dispatcher field_technician legacy_management_consultation technician viewer" },
   // Menu pelo módulo Aprovações; a rota exige work_orders:read.
   "operations.approvals": { 110: "legacy_management_consultation" },
   // Menu pelo módulo Clientes; a rota exige customers:read.
@@ -196,7 +194,7 @@ const knownAdditionalDifferences: typeof knownInlineDifferences = {
   "patios.yards": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "patios.processes": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "patios.inspectionReview": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
-  "patios.authorityRemovals": { "sem:001": "field_dispatcher legacy_management_consultation manager tenant_admin viewer" },
+  "patios.authorityRemovals": { "sem:001": "legacy_management_consultation tenant_admin" },
   "patios.releases": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "patios.cash": { "sem:001": "manager tenant_admin" },
   "patios.otherDestinations": { "sem:001": "manager tenant_admin", "todos:110": "field_dispatcher field_technician legacy_management_consultation technician viewer" },
@@ -248,7 +246,7 @@ const knownAdditionalDifferences: typeof knownInlineDifferences = {
   "tenant.settings": { "sem:011": "manager" },
   "tenant.billing": { "sem:011": "manager" },
   "tenant.usersWeb": { "sem:011": "manager viewer", "sem:010": "field_dispatcher field_technician technician" },
-  "tenant.userAccess": { "sem:011": "manager", "sem:010": "field_dispatcher field_technician technician viewer", "sem:110": "legacy_management_consultation" },
+  "tenant.userAccess": { "sem:011": "manager" },
   "tenant.userSessions": { "sem:010": "field_dispatcher field_technician manager technician viewer", "sem:110": "legacy_management_consultation" },
   "tenant.legacyArchiveMedia": { "sem:0-1": "manager" },
 };

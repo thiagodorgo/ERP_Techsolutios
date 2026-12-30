@@ -786,7 +786,9 @@ export function App() {
               path="/patios/pedidos"
               element={
                 <PermissionGuard permissions={["authority_removals:read"]}>
-                  <PedidosAutoridadePage />
+                  <PermissionGuard permissions={["screen:patios.authorityRemovals"]}>
+                    <PedidosAutoridadePage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />
@@ -958,7 +960,7 @@ export function App() {
             <Route
               path="/audit"
               element={
-                <PermissionGuard permissions={["audit:read", "audit.read", "audit:view"]}>
+                <PermissionGuard permissions={["audit.read"]}>
                   <AuditTenantPage />
                 </PermissionGuard>
               }
@@ -968,7 +970,7 @@ export function App() {
             <Route
               path="/controle/usuarios/logs"
               element={
-                <PermissionGuard permissions={["audit:read", "audit.read", "audit:view"]}>
+                <PermissionGuard permissions={["audit.read"]}>
                   <AuditTenantPage />
                 </PermissionGuard>
               }
@@ -976,7 +978,7 @@ export function App() {
             <Route
               path="/controle/usuarios/acessos"
               element={
-                <PermissionGuard permissions={["audit:read", "audit.read", "audit:view"]}>
+                <PermissionGuard permissions={["audit.read"]}>
                   <AcessosPage />
                 </PermissionGuard>
               }

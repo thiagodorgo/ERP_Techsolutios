@@ -2,7 +2,6 @@
 // página das listas padrão. Grava com o Salvar da página.
 import { useMemo } from "react";
 
-import { useNavigationMenu } from "../../navigation/useNavigationMenu";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import type { PageSize } from "../account.service";
@@ -20,15 +19,21 @@ export type WorkSectionProps = {
 
 export function WorkSection({ startPage, pageSize, onStartPageChange, onPageSizeChange }: WorkSectionProps) {
   const { session } = useAuth();
-  const { permissions } = usePermissions();
-  const menu = useNavigationMenu();
+  const { permissions, navigation: menu } = usePermissions();
   const groups = useMemo(
     () =>
-      startPageGroups(
+      menu.loading || menu.error ? [] : startPageGroups(
         { roles: session?.user?.roles ?? [], permissions, backendRoles: session?.user?.backendRoles },
-        menu,
+        {
+          items: menu.items ?? [],
+          governedPaths: menu.governedPaths ?? [],
+          enabledModules: menu.enabledModules ?? [],
+          allowedScreenIds: menu.allowedScreenIds,
+          screenRoutes: menu.screenRoutes,
+          hasMetadata: menu.hasMetadata,
+        },
       ),
-    [session?.user?.roles, session?.user?.backendRoles, permissions, menu.items, menu.governedPaths, menu.enabledModules],
+    [session?.user?.roles, session?.user?.backendRoles, permissions, menu],
   );
   const listed = groups.some((group) => group.items.some((item) => item.path === startPage));
 

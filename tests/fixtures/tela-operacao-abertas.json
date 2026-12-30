@@ -581,6 +581,7 @@
     "POST /api/v1/yards/:yardId/areas"
   ],
   "telaDesligadaSegueRecusando": [
+    "screen:finance.accounts :: GET /api/v1/financial-accounts/:financialAccountId",
     "screen:patios.processDetail :: GET /api/v1/impound-processes/:processId/inspection/suggestion",
     "screen:patios.yardDetail :: PATCH /api/v1/yards/:yardId",
     "screen:patios.yards :: PATCH /api/v1/yards/:yardId",
@@ -590,7 +591,8 @@
     "screen:registry.providerVehicles :: PATCH /api/v1/provider-vehicles/:vehicleId",
     "screen:tenant.legacyArchive :: GET /api/v1/legacy-archive/records",
     "screen:tenant.legacyArchiveAccessLog :: GET /api/v1/legacy-archive/records",
-    "screen:tenant.legacyArchiveMedia :: GET /api/v1/legacy-archive/records"
+    "screen:tenant.legacyArchiveMedia :: GET /api/v1/legacy-archive/records",
+    "screen:tenant.usersWeb :: GET /api/v1/users"
   ],
   "residuoSomaSemModulo": [
     "legacy_complement_void_impound+auditor GET /api/v1/sessions",

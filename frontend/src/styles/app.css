@@ -3846,6 +3846,11 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
 .pat-audit-grid {
   grid-template-columns: 120px minmax(0, 1.6fr) minmax(0, 2fr) 96px;
 }
+@media (max-width: 1100px) {
+  .pat-audit-grid {
+    grid-template-columns: 84px minmax(0, 1fr) minmax(0, 1.85fr) 50px;
+  }
+}
 
 /* Botão-ícone 30px das linhas (Editar/Desativar/Auditoria/Filtrar por usuário) */
 .pat-icon-btn {
@@ -10071,10 +10076,11 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 @media (max-width: 1100px) {
   .pedidos-table col:nth-child(4), .pedidos-table col:nth-child(5) { width: 0 !important; }
   .pedidos-table col:nth-child(1) { width: 21% !important; }
-  .pedidos-table col:nth-child(2) { width: 17% !important; }
-  .pedidos-table col:nth-child(3), .pedidos-table col:nth-child(6) { width: 16% !important; }
-  .pedidos-table col:nth-child(7) { width: 10% !important; }
-  .pedidos-table col:nth-child(8) { width: 16% !important; }
+  .pedidos-table col:nth-child(2) { width: 12% !important; }
+  .pedidos-table col:nth-child(3) { width: 20% !important; }
+  .pedidos-table col:nth-child(6) { width: 14% !important; }
+  .pedidos-table col:nth-child(7) { width: 9% !important; }
+  .pedidos-table col:nth-child(8) { width: 20% !important; }
   .pedidos-table .pat-ab-table > thead th:nth-child(4), .pedidos-table .pat-ab-table > thead th:nth-child(5),
   .pedidos-table .pat-ab-row > td:nth-child(4), .pedidos-table .pat-ab-row > td:nth-child(5) { padding: 0; font-size: 0; overflow: hidden; }
   .pedidos-table .pat-ab-table > thead th, .pedidos-table .pat-ab-row > td { padding-inline: 6px; }

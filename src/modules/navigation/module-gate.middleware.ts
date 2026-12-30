@@ -44,36 +44,43 @@ export function createModuleGate(service: ICoreSaasService): RequestHandler {
       return;
     }
 
-    if (actor.tenantId === "platform") {
-      deny(response, 403, "FORBIDDEN", "platform_actor_on_tenant_route", "Platform actors cannot use organization module routes.");
-      return;
-    }
-
-    if (!actor.tenantId?.trim()) {
-      deny(response, 403, "FORBIDDEN", "tenant_not_found", "The organization of the authenticated actor was not found.");
-      return;
-    }
-
-    let enabledModules: readonly string[];
-    try {
-      const tenant = await service.getTenantForActor(actor.tenantId, actor.tenantId);
-      enabledModules = normalizeModuleKeys(tenant.modules);
-    } catch (error) {
-      if (error instanceof CoreSaasError && error.statusCode === 404) {
-        deny(response, 403, "FORBIDDEN", "tenant_not_found", "The organization of the authenticated actor was not found.");
-        return;
-      }
-      deny(response, 503, "SERVICE_UNAVAILABLE", "tenant_modules_unavailable", "The modules of the organization could not be read.");
-      return;
-    }
-
-    if (routeClass.modules.some((moduleKey) => enabledModules.includes(moduleKey))) {
-      next();
-      return;
-    }
-
-    deny(response, 403, "FORBIDDEN", "module_not_enabled", "This module is not enabled for the organization.");
+    if (await checkEnabledModule(service, actor.tenantId, routeClass.modules, response)) next();
   };
+}
+
+export async function checkEnabledModule(
+  service: ICoreSaasService,
+  tenantId: string,
+  requiredModules: readonly string[],
+  response: Response,
+): Promise<boolean> {
+  if (tenantId === "platform") {
+    deny(response, 403, "FORBIDDEN", "platform_actor_on_tenant_route", "Platform actors cannot use organization module routes.");
+    return false;
+  }
+
+  if (!tenantId?.trim()) {
+    deny(response, 403, "FORBIDDEN", "tenant_not_found", "The organization of the authenticated actor was not found.");
+    return false;
+  }
+
+  let enabledModules: readonly string[];
+  try {
+    const tenant = await service.getTenantForActor(tenantId, tenantId);
+    enabledModules = normalizeModuleKeys(tenant.modules);
+  } catch (error) {
+    if (error instanceof CoreSaasError && error.statusCode === 404) {
+      deny(response, 403, "FORBIDDEN", "tenant_not_found", "The organization of the authenticated actor was not found.");
+      return false;
+    }
+    deny(response, 503, "SERVICE_UNAVAILABLE", "tenant_modules_unavailable", "The modules of the organization could not be read.");
+    return false;
+  }
+
+  if (requiredModules.some((moduleKey) => enabledModules.includes(moduleKey))) return true;
+
+  deny(response, 403, "FORBIDDEN", "module_not_enabled", "This module is not enabled for the organization.");
+  return false;
 }
 
 function deny(response: Response, status: number, code: string, reason: string, message: string): void {

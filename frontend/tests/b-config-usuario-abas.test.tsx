@@ -78,7 +78,7 @@ const { resolveStartRoute, startPageGroups } = await import("../src/modules/acco
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
-const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+const { getStoredAuthSession, setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
 
 const h = React.createElement;
@@ -262,9 +262,17 @@ test("Troca de senha: sessão inteira sem o pedido continua indo para o início"
 
 test("Preferências: grava só o que mudou, e a tela inicial vale só para tela que a pessoa acessa", async () => {
   seed();
+  const session = getStoredAuthSession();
+  assert.ok(session);
+  setStoredAuthSession({ ...session, tenant: { id: "org-1", name: "Organização Exemplo" } });
+  menu = {
+    data: [{ id: "operations.workOrders", path: "/work-orders", label: "Ordens de Serviço", status: "implemented" }],
+    metadata: { allowedScreenPermissions: [] },
+  };
   const view = await openSection("Preferências de trabalho");
   try {
     const select = elements(view.container, (el) => el.localName === "select")[0];
+    assert.ok(elements(select, (el) => el.localName === "option" && propsOf(el).value === "/work-orders").length);
     await type(select, "/work-orders");
     await click(button(view.container, "Salvar"));
     assert.deepEqual(called("/me/preferences").filter((call) => call.method === "PATCH").at(-1)?.body, { startPage: "/work-orders" });
@@ -299,6 +307,22 @@ test("P-CONTA-TELA-INICIAL: a tela que o menu do servidor não dá à pessoa cai
   } finally {
     menu = { data: [] };
     failures = {};
+  }
+});
+
+test("T-AC-TELA-INICIAL · a preferência segue os metadados efetivos do menu", async () => {
+  seed();
+  const user = { roles: ["Gestor Operacional"], permissions: ["dashboard:read", "work_orders:read"] };
+  const context = { token: "sessao-nova", tenantId: "org-1" };
+  const data = [{ id: "operations.workOrders", label: "Ordens de Serviço", path: "/work-orders", status: "implemented" }];
+  preferences = { startPage: "/work-orders" };
+  try {
+    menu = { data, metadata: { allowedScreenPermissions: [] } };
+    assert.equal(await resolveStartRoute(context, user, "/dashboard"), "/work-orders");
+    menu = { data, metadata: {} };
+    assert.equal(await resolveStartRoute(context, user, "/dashboard"), "/dashboard");
+  } finally {
+    menu = { data: [] };
   }
 });
 

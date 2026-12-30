@@ -1,7 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware, type PersistentAuthorizationResolver } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requirePermission, requireScreen, usesProcessDetailForLegacyPayoutHistory } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
@@ -65,8 +65,19 @@ export function createLegacyArchiveRouter(resolveService?: LegacyArchiveServiceR
     requirePermission(LEGACY_ARCHIVE_PERMISSIONS.yard),
     requirePermission(LEGACY_ARCHIVE_PERMISSIONS.readFinancial),
   ];
-  router.get("/legacy-archive/payouts", ...payoutHistoryGates, handleAsyncRoute(async (request, response) => sendResult(response, await payoutHistory.list(request))));
-  router.get("/legacy-archive/payouts/:groupId", ...payoutHistoryGates, handleAsyncRoute(async (request, response) => sendResult(response, await payoutHistory.get(request))));
+  const requirePayoutScreen = requireScreen("screen:finance.payouts");
+  const requireProcessDetailScreen = requireScreen("screen:patios.processDetail", usesProcessDetailForLegacyPayoutHistory);
+  const requireProcessRead = requirePermission("impound:read");
+  router.get("/legacy-archive/payouts", ...payoutHistoryGates,
+    requireScreen("screen:finance.payouts", (request) => !usesProcessDetailForLegacyPayoutHistory(request)),
+    requireProcessDetailScreen,
+    (request, response, next) => {
+      if (usesProcessDetailForLegacyPayoutHistory(request)) return requireProcessRead(request, response, next);
+      next();
+    },
+    handleAsyncRoute(async (request, response) => sendResult(response, await payoutHistory.list(request))));
+  router.get("/legacy-archive/payouts/:groupId", ...payoutHistoryGates, requirePayoutScreen,
+    handleAsyncRoute(async (request, response) => sendResult(response, await payoutHistory.get(request))));
   // B-LEG-M02-15c — vistorias antigas vinculadas ao processo: as chaves do acervo + a do processo, somente
   // leitura. O alcance de organização e pátio é resolvido no serviço, antes de ler o mapa histórico.
   const m02ProcessGates = [requirePermission(LEGACY_ARCHIVE_PERMISSIONS.read), requirePermission(LEGACY_ARCHIVE_PERMISSIONS.yard), requirePermission("impound:read")];

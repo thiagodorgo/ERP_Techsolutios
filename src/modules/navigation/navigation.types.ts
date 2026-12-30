@@ -44,6 +44,7 @@ export type NavigationMenuContext = {
   readonly tenantId?: string;
   readonly roles: readonly string[];
   readonly permissions: readonly string[];
+  readonly deniedPermissions?: readonly string[];
   readonly enabledModules?: readonly string[];
   readonly scope?: NavigationScope;
 };
