@@ -182,7 +182,9 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
 
   const [tab, setTab] = useState<PeopleTab>("usuarios");
   const [filter, setFilter] = useState<PeopleListFilter>({});
-  const [q, setQ] = useState("");
+  const [peopleQuery, setPeopleQuery] = useState("");
+  const [archiveQuery, setArchiveQuery] = useState("");
+  const q = isPeople ? peopleQuery : archiveQuery;
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [pendingProfile, setPendingProfile] = useState<PeopleProfileRef | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
@@ -204,12 +206,15 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
         : recordTitle(record),
       open: () => {
         if (query === q) firstSearchPage();
-        setQ(query);
+        if (isPeople) setPeopleQuery(query);
+        else setArchiveQuery(query);
         setExpandedId(record.id);
       },
     }));
   }, [filtersForQuery, firstSearchPage, isPeople, list.context, list.pageSize, q, tab]);
-  usePaletteSource(list.context.tenantId && list.data.source === "api" && !list.data.stale ? paletteSource : null);
+  usePaletteSource(
+    list.context.tenantId && list.data.source === "api" && !list.data.stale && (isPeople || !list.loading) ? paletteSource : null,
+  );
 
   const refresh = useCallback(async () => {
     await Promise.all([list.refresh(), isPeople ? summary.refresh() : Promise.resolve()]);
@@ -247,18 +252,18 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
   };
   const onScreen = (next: LegacyArchiveScreen) => {
     setScreen(next);
-    setQ("");
+    setArchiveQuery("");
     setSourceTable(availableArchiveSources(next, permissions)[0] ?? "");
     setExpandedId(null);
   };
-  const clearSearch = () => {
-    setQ("");
+  const clearArchiveSearch = () => {
+    setArchiveQuery("");
     setExpandedId(null);
   };
   const onToggleRow = (id: string) => setExpandedId((current) => (current === id ? null : id));
   const onTab = (next: PeopleTab) => {
     setTab(next);
-    setQ("");
+    setPeopleQuery("");
     setFilter({});
     setExpandedId(null);
   };
@@ -364,7 +369,7 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
     headerActions,
     filterCard,
     situationFilter,
-    onClearSearch: clearSearch,
+    onClearSearch: () => setPeopleQuery(""),
     columnSelector: <ColumnSelector menu options={USER_COLUMN_OPTIONS} visible={visibleColumns} onToggle={toggleUserColumn} saveError={columnSaveError} />,
     otherScreen: isPeople ? null : (
       <OtherScreenList
@@ -372,10 +377,10 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
         sourceTable={sourceTable}
         onSource={(source) => {
           setSourceTable(source);
-          clearSearch();
+          clearArchiveSearch();
         }}
         q={q}
-        onClearSearch={clearSearch}
+        onClearSearch={clearArchiveSearch}
         expandedId={expandedId}
         onToggleRow={onToggleRow}
         data={list.data}
@@ -400,7 +405,7 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
       applyFilter(same ? {} : next);
     },
     onFilter: applyFilter,
-    onClearFilter: () => { setQ(""); applyFilter({}); },
+    onClearFilter: () => { setPeopleQuery(""); applyFilter({}); },
     onToggleRow,
     onOpenProfile: (profile) => {
       onTab("perfil");
