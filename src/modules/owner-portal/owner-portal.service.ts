@@ -25,7 +25,8 @@ import {
 } from "../portal-shared/index.js";
 import { formatDateLabelPtBr, toOwnerDossierDto, toOwnerPortalProcessDto, type OwnerDossierDto, type OwnerPortalLookupProcessDto } from "./owner-portal.dto.js";
 import { PhotoConcurrencySaturatedError, type PhotoConcurrencyGuard } from "./photo-concurrency-guard.js";
-import { runPipeline as runPhotoPipeline, withTimeout as withPhotoPipelineTimeout, PHOTO_PIPELINE_TIMEOUT_MS } from "./owner-portal.photo-pipeline.js";
+import { PHOTO_MAX_SOURCE_BYTES, PhotoPipelineError } from "./owner-portal.photo-pipeline.js";
+import { runPhotoInWorker } from "./owner-portal.photo-worker.js";
 import type { PhotoLruCache } from "./owner-portal.photo-cache.js";
 import type { OwnerPortalPartyRepository, OwnerPortalPayer, OwnerPortalPayerWriteResult } from "./owner-portal.party.types.js";
 import { resolveOwnerSession } from "./owner-portal.session.js";
@@ -174,15 +175,17 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// Ω5P PR-17b — resolveAttachmentDownload pode devolver Readable (provider s3); o pipeline de minimização exige
-// Buffer (buffer-in/buffer-out, zero disco). Consome o stream inteiro em memória — condizente com o cap de bytes
-// (PHOTO_MAX_SOURCE_BYTES) já aplicado pelo pipeline logo em seguida.
+// O storage pode devolver um stream. Limita a acumulação antes de enviá-lo ao filho.
 async function streamToBuffer(stream: NodeJS.ReadableStream): Promise<Buffer> {
   const chunks: Buffer[] = [];
+  let size = 0;
   for await (const chunk of stream) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    if (size > PHOTO_MAX_SOURCE_BYTES) throw new PhotoPipelineError();
+    chunks.push(buffer);
   }
-  return Buffer.concat(chunks);
+  return Buffer.concat(chunks, size);
 }
 
 export class OwnerPortalService {
@@ -452,18 +455,7 @@ export class OwnerPortalService {
       const download = await resolveAttachmentDownload(attachmentForDownload);
       const sourceBuffer = Buffer.isBuffer(download.body) ? download.body : await streamToBuffer(download.body);
 
-      // S2+C2 — semáforo GLOBAL de concorrência: além dele, 503 IMEDIATO (nunca enfileira). COMPOSIÇÃO CORRIGIDA
-      // (conserto pós-junta, achado do crítico-adversarial): o guard envolve DIRETAMENTE o trabalho REAL
-      // (`runPhotoPipeline`, SEM timeout embutido) — `inFlight` só decrementa quando a decodificação de fato
-      // termina (resolve OU rejeita). O timeout de resposta HTTP envolve o RESULTADO de `guard.run(...)`, nunca
-      // o inverso — se compuséssemos `guard.run(() => withTimeout(...))`, o `finally` do guard dispararia no que
-      // resolvesse PRIMEIRO (o timeout de 4s OU o trabalho real), devolvendo o slot ao pool enquanto a
-      // decodificação síncrona (jimp puro-JS) continua consumindo CPU em background sem ser contada — anulando a
-      // garantia central do semáforo (N=3 decodificações reais simultâneas).
-      const result = await withPhotoPipelineTimeout(
-        this.deps.photoConcurrencyGuard.run(() => runPhotoPipeline(sourceBuffer, () => new Date(this.clock()))),
-        PHOTO_PIPELINE_TIMEOUT_MS,
-      );
+      const result = await runPhotoInWorker(sourceBuffer, new Date(this.clock()), this.deps.photoConcurrencyGuard);
       this.deps.photoCache.set(matchedAttachmentId, result.buffer, result.contentType);
       await this.logPortal("PHOTO_VIEWED", "AUTHORIZED", { ip, ua, processId: process.id });
       return this.settle(startMs, { kind: "ok", buffer: result.buffer, contentType: result.contentType });

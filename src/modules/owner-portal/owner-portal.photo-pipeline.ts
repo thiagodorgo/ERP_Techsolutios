@@ -6,8 +6,7 @@
 //   (1) cap de BYTES do buffer de origem (≤12MB) — defensivo, ANTES de qualquer parse.
 //   (2) header-guard (S1+C1, image-header-guard.ts) — rejeita dimensão absurda ANTES de `Jimp.read()`.
 //   (3) `Jimp.read()` só roda DEPOIS de (1)+(2) — nunca aloca o bitmap de um arquivo já rejeitado pelo header.
-//   (4) timeout de 4000ms (trava de RESPOSTA HTTP — NÃO é a defesa primária de CPU; quem contém o CPU-bound
-//       síncrono é o semáforo de concorrência em photo-concurrency-guard.ts, chamado pelo owner-portal.service).
+//   (4) no portal, prazo de 4000ms com encerramento do filho (owner-portal.photo-worker.ts).
 //
 // Marca-d'água FIXA "PÁTIO — CONSULTA PÚBLICA · <data servidor>" — deliberadamente SEM placa/Renavam/processId/
 // órgão (não aumentar PII na imagem, LGPD art.11). Resize maior lado ≤1024px + JPEG quality 70 — nunca full-res
@@ -41,19 +40,12 @@ function loadWatermarkFont(): ReturnType<typeof loadFont> {
   return cachedFontPromise;
 }
 
-// Ponto de entrada para chamadores DIRETOS (sem semáforo — ex.: testes de pipeline isolado): decodifica +
-// timeout de resposta em volta do trabalho real. NÃO é o caminho usado pelo owner-portal.service — ver
-// `runPhotoPipeline` + `withTimeout` abaixo, compostos na ORDEM CORRIGIDA (guard por fora, timeout por fora do
-// guard) para não mentir sobre o slot do semáforo estar livre enquanto o trabalho real ainda roda (C2 — ver
-// photo-concurrency-guard.ts).
+// Mantém o contrato dos chamadores diretos. O serviço do portal usa o processo dedicado.
 export async function minimizePhotoBuffer(sourceBuffer: Buffer, now: () => Date = () => new Date()): Promise<PhotoPipelineResult> {
   return withTimeout(runPipeline(sourceBuffer, now), PHOTO_PIPELINE_TIMEOUT_MS);
 }
 
-// Trabalho REAL, SEM timeout embutido — é isto que o semáforo de concorrência precisa envolver diretamente
-// (owner-portal.service.ts: `withTimeout(guard.run(() => runPipeline(...)), PHOTO_PIPELINE_TIMEOUT_MS)`), para
-// que `inFlight` só decremente quando a decodificação de fato terminar (resolve OU rejeita) — nunca quando um
-// timeout de resposta HTTP externo dispara antes dela.
+// Transformação executada pelo filho no caminho de leitura de foto do portal.
 export async function runPipeline(sourceBuffer: Buffer, now: () => Date): Promise<PhotoPipelineResult> {
   try {
     if (sourceBuffer.length > PHOTO_MAX_SOURCE_BYTES) {
@@ -85,8 +77,6 @@ export async function runPipeline(sourceBuffer: Buffer, now: () => Date): Promis
   }
 }
 
-// Exportado — reusado pelo owner-portal.service.ts para envolver o RESULTADO de `guard.run(...)` (timeout de
-// resposta HTTP), nunca o trabalho real que o guard já está medindo (C2, ver comentário acima).
 export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new PhotoPipelineError()), ms);
