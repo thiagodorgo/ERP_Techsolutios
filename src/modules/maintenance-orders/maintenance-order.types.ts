@@ -29,6 +29,7 @@ export type MaintenanceOrder = {
   readonly tenantId: string;
   readonly vehicleId: string;
   readonly damageId?: string;
+  readonly expenseItemId?: string;
   readonly accountingPosting?: { readonly incurredPeriod: string; readonly postedPeriod: string };
   readonly workshopStatus?: WorkshopStatus;
   readonly vehicleStoppedAt?: Date;

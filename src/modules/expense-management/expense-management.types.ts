@@ -114,7 +114,7 @@ export type ExpenseItem = {
   readonly odometerKm?: string;
   readonly damageDescription?: string;
   readonly maintenanceDescription?: string;
-  readonly fleetEffectKind?: "fuel_log" | "damage";
+  readonly fleetEffectKind?: "fuel_log" | "damage" | "maintenance_order";
   readonly fleetEffectId?: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
@@ -181,6 +181,7 @@ export type ListFuelExpensesInput = {
   readonly yardId?: string;
   readonly fieldCategories?: readonly FieldExpenseCategory[];
   readonly fieldItemId?: string;
+  readonly fieldMaintenanceOrderId?: string;
   readonly fieldDateOrder?: "asc" | "desc";
   readonly limit: number;
   readonly offset: number;

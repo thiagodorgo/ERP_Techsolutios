@@ -181,6 +181,7 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
     const items: FuelExpenseRow[] = input.yardId ? [] : [...this.items.values()]
       .filter((item) => item.tenantId === input.tenantId && categories.includes(item.categoryKey)
         && (!input.fieldItemId || input.fieldItemId === item.id)
+        && (!input.fieldMaintenanceOrderId || (item.fleetEffectKind === "maintenance_order" && item.fleetEffectId === input.fieldMaintenanceOrderId))
         && (!input.fieldCategories || FIELD_EXPENSE_ORIGINS.includes(this.reports.get(item.reportId)?.origin ?? "")))
       .sort((left, right) => dateDirection * (left.spentAt.getTime() - right.spentAt.getTime()) || left.id.localeCompare(right.id))
       .map(({ id, reportId, spentAt, amount, currency, categoryKey }) => ({

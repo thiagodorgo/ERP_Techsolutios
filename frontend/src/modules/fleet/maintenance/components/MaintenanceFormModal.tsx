@@ -604,7 +604,7 @@ export function MaintenanceFormModal({
           />
         ) : null}
 
-        {isEdit && order ? (
+        {isEdit && order && order.origin !== "expense_report" ? (
           <div style={{ marginTop: "var(--space-16)" }}>
             <PayableToggle
               mode="edit"

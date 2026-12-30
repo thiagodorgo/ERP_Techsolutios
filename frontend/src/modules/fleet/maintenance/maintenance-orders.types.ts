@@ -16,6 +16,7 @@ export type WorkshopTransitionTarget = Exclude<WorkshopStatus, "scheduled">;
 export type MaintenanceItemType = "service" | "product" | "stock";
 
 export type MaintenanceOrder = {
+  readonly origin?: "expense_report";
   readonly id: string;
   readonly vehicleId: string;
   // B-FROTA-COMPRAS (d) — etapa da oficina e parada/liberação da viatura exatamente como o servidor devolve

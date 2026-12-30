@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { FIELD_EXPENSE_ORIGINS } from "./expense-management.types.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
@@ -10,6 +9,10 @@ import { financialYardSlice } from "../financial-entries/financial-yard-scope.js
 import { PrismaFuelLogRepository } from "../fuel-logs/fuel-log-prisma.repository.js";
 import { FuelLogService } from "../fuel-logs/fuel-log.service.js";
 import { FuelLogError } from "../fuel-logs/fuel-log.types.js";
+import { MaintenanceOrderService } from "../maintenance-orders/maintenance-order.service.js";
+import { MaintenanceOrderError } from "../maintenance-orders/maintenance-order.types.js";
+import { PrismaMaintenanceOrderRepository } from "../maintenance-orders/maintenance-order-prisma.repository.js";
+import { listVehicleTraccarOdometerSamplesPrisma } from "../maintenance-orders/maintenance-order.fleet-odometer.js";
 import {
   SyncActionAlreadyClaimedError,
   findCompatibleSyncReceipts,
@@ -42,8 +45,8 @@ import type {
   MobileActionReceipt,
   UpdateExpenseReportInput,
 } from "./expense-management.types.js";
-import { ExpenseManagementError, expenseReportBalance } from "./expense-management.types.js";
-import { expensePolicyNotFound, expensePolicySuperseded } from "./expense-management.repository.js";
+import { ExpenseManagementError, expenseReportBalance, FIELD_EXPENSE_ORIGINS } from "./expense-management.types.js";
+import { expensePolicyNotFound, expensePolicySuperseded, hashExpensePayload } from "./expense-management.repository.js";
 import type {
   ExpenseManagementRepository,
   ExpenseSyncTransactionRepository,
@@ -143,6 +146,7 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
     const where: Prisma.ExpenseItemWhereInput = {
       tenant_id: tenantId,
       id: input.fieldItemId,
+      ...(input.fieldMaintenanceOrderId ? { fleet_effect_kind: "maintenance_order", fleet_effect_id: input.fieldMaintenanceOrderId } : {}),
       category_key: input.fieldCategories ? { in: [...input.fieldCategories] } : "fuel",
       report: {
         ...(input.fieldCategories ? { origin: { in: [...FIELD_EXPENSE_ORIGINS] } } : {}),
@@ -159,19 +163,31 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
           id: true, report_id: true, spent_at: true, amount: true, currency: true,
           category_key: true,
           vehicle: { select: { plate: true } },
-          report: { select: { status: true, employee: { select: { name: true } }, work_order: { select: { yard_id: true } } } },
+          report: { select: { status: true, work_order: { select: { yard_id: true } } } },
           receipts: { where: { upload_status: "uploaded", file_key: { not: null } }, select: { id: true }, take: 1 },
         },
       }),
       this.client.expenseItem.count({ where }),
     ]);
+    const eventHash = (row: typeof rows[number]) => hashExpensePayload({ itemId: row.id, amount: row.amount.toNumber() });
+    const actors = input.fieldCategories && rows.length > 0 ? await this.client.expenseEvent.findMany({
+      where: {
+        tenant_id: tenantId, event_type: "expense_item.created",
+        aggregate_id: { in: [...new Set(rows.map((row) => row.report_id))] },
+        payload_hash: { in: rows.map(eventHash) },
+      },
+      select: { aggregate_id: true, payload_hash: true, actor_user: { select: { name: true } } },
+    }) : [];
+    const nameByEvent = new Map(actors.map((event) => [
+      `${event.aggregate_id}/${event.payload_hash}`, event.actor_user?.name ?? null,
+    ]));
     return {
       items: rows.map((row) => ({
         id: row.id, reportId: row.report_id, spentAt: row.spent_at,
         amount: row.amount.toNumber(), currency: row.currency, yardId: row.report.work_order?.yard_id ?? null,
         category: row.category_key === "maintenance" ? "maintenance" : "fuel",
         plate: row.vehicle?.plate ?? null,
-        employeeName: row.report.employee.name,
+        employeeName: nameByEvent.get(`${row.report_id}/${eventHash(row)}`) ?? null,
         reportStatus: row.report.status,
         hasReceipt: row.receipts.length > 0,
       })),
@@ -713,8 +729,8 @@ async function routeExpenseDestination(
     }
   }
 
-  if (!hasVehicles || !vehicleId || isMaintenance) return expenseOnly;
-  let fleetEffect: { readonly kind: "fuel_log" | "damage"; readonly id: string };
+  if (!hasVehicles || !vehicleId) return expenseOnly;
+  let fleetEffect: { readonly kind: NonNullable<ExpenseItem["fleetEffectKind"]>; readonly id: string };
   if (input.categoryKey === "fuel") {
     if (!input.fuelLiters || !input.odometerKm) {
       throw new ExpenseManagementError(422, "EXPENSE_INVALID", "fuel_fields_required", "fuelLiters and odometerKm are required for a fleet fuel expense.");
@@ -757,6 +773,40 @@ async function routeExpenseDestination(
       throw error;
     }
     fleetEffect = { kind: "fuel_log", id: fuelLog.id };
+  } else if (isMaintenance) {
+    if (!input.maintenanceDescription) {
+      throw new ExpenseManagementError(422, "EXPENSE_INVALID", "maintenance_description_required", "Informe o serviço realizado.");
+    }
+    const orders = new MaintenanceOrderService(new PrismaMaintenanceOrderRepository(tx), {
+      resolveVehicle: async (actor, id) => (await tx.vehicle.findFirst({
+        where: { tenant_id: actor.tenantId, id }, select: { id: true },
+      })) !== null,
+      maxFuelLogOdometer: (actor, id) => new PrismaFuelLogRepository(tx).maxOdometerForVehicle(actor.tenantId, id),
+      enabledModulesForTenant: async () => modules,
+      listTraccarOdometerSamples: (actor, id) => listVehicleTraccarOdometerSamplesPrisma(tx, actor.tenantId, id),
+    });
+    try {
+      const order = await orders.createFromExpenseReport(
+        { tenantId: input.tenantId, userId: input.actorUserId, roles: [], permissions: [] },
+        {
+          itemId: item.id, vehicleId,
+          description: input.maintenanceDescription,
+          spentAt: input.spentAt, amount: input.amount, supplier: input.vendorName,
+          odometer: input.odometerKm === undefined ? undefined : Number(input.odometerKm),
+        },
+      );
+      fleetEffect = { kind: "maintenance_order", id: order.id };
+    } catch (error) {
+      if (error instanceof MaintenanceOrderError) {
+        if (error.reason === "invalid_vehicle_reference") {
+          throw new ExpenseManagementError(404, "EXPENSE_NOT_FOUND", "not_found", "Expense resource was not found.");
+        }
+        if (error.reason === "odometer_regressive") {
+          throw new ExpenseManagementError(error.statusCode, "FUEL_LOG_INVALID", error.reason, error.message);
+        }
+      }
+      throw error;
+    }
   } else {
     if (!input.damageDescription) {
       throw new ExpenseManagementError(422, "EXPENSE_INVALID", "damage_description_required", "damageDescription is required for a fleet damage expense.");

@@ -306,6 +306,57 @@ if (!connectionString) {
     assert.deepEqual(await h.footprint(t.tenantId), before, "erro de destino: zero estado parcial");
   });
 
+  test("Manutenção do RDV grava uma ordem concluída e reverte os dois registros se o sync falhar", async () => {
+    const t = await h.seedTenant("maintenance-field", ["vehicles"]);
+    const other = await h.seedTenant("maintenance-other", ["vehicles"]);
+    const reportId = await h.createReport(t, t.tech);
+    const payload = { categoryKey: "maintenance", amount: 125.25, vehicleId: t.vehicleId,
+      odometerKm: "900", maintenanceDescription: "Conserto de pneu", notes: "Atendimento em campo" };
+    const action = h.itemAction(randomUUID(), reportId, payload);
+    const [[first], [second]] = await Promise.all([h.sync(t.tech, [action]), h.sync(t.tech, [action])]);
+    assert.equal(first?.status, "processed");
+    assert.equal(second?.status, "processed");
+    assert.equal(first?.resultRef, second?.resultRef);
+    assert.equal(Number(first?.replayed) + Number(second?.replayed), 1);
+    const item = await h.admin.expenseItem.findFirstOrThrow({ where: { tenant_id: t.tenantId, id: first?.resultRef } });
+    const orders = () => h.admin.maintenanceOrder.findMany({ where: { tenant_id: t.tenantId } });
+    const [order] = await orders();
+    assert.equal((await orders()).length, 1);
+    assert.equal(item.fleet_effect_id, order?.id);
+    assert.equal(item.fleet_effect_kind, "maintenance_order");
+    assert.equal(order?.expense_item_id, item.id);
+    assert.equal(order?.status, "concluida");
+    assert.equal(order?.type, "corretiva");
+    assert.equal(order?.supplier, "Oficina não informada");
+    assert.equal(order?.odometer, 900);
+    assert.equal(order?.cost?.toNumber(), 125.25);
+    assert.equal(order?.completed_at?.toISOString(), item.spent_at.toISOString());
+
+    const [changed] = await h.sync(t.tech, [{ ...action, payload: { ...action.payload, maintenanceDescription: "Troca de pneu" } }]);
+    assert.equal(changed?.errorCode, "payload_mismatch");
+    assert.equal((await h.sync(t.tech2, [action]))[0]?.errorCode, "action_owned_by_other_actor");
+    await h.admin.tenant.update({ where: { id: t.tenantId }, data: { modules: [] } });
+    assert.equal((await h.sync(t.tech, [action]))[0]?.replayed, true);
+    const withoutFleet = h.itemAction(randomUUID(), reportId, payload);
+    const [expenseOnly] = await h.sync(t.tech, [withoutFleet]);
+    assert.equal(expenseOnly?.status, "processed");
+    await h.admin.tenant.update({ where: { id: t.tenantId }, data: { modules: ["vehicles"] } });
+    assert.equal((await h.sync(t.tech, [withoutFleet]))[0]?.replayed, true);
+    assert.equal((await orders()).length, 1);
+
+    const before = await h.footprint(t.tenantId);
+    const sendChange = (changes: Partial<typeof payload>, service = h.service) =>
+      h.sync(t.tech, [h.itemAction(randomUUID(), reportId, { ...payload, ...changes })], service);
+    await assert.rejects(() => sendChange({ vehicleId: other.vehicleId }), (error: unknown) => isDomainError(error, 404, "not_found"));
+    await assert.rejects(() => sendChange({ odometerKm: "899" }), (error: unknown) => isDomainError(error, 422, "odometer_regressive"));
+    await assert.rejects(() => sendChange({}, h.faultyService("completeMobileActionReceipt")), /falha injetada/);
+    assert.deepEqual(await h.footprint(t.tenantId), before);
+    assert.equal((await orders()).length, 1);
+    assert.equal(await h.admin.financialTitle.count({
+      where: { tenant_id: t.tenantId, source_type: "maintenance_order", source_id: order?.id },
+    }), 0);
+  });
+
   // A-970-02 (EMENDA A-970-02 do plano) — o abastecimento do RDV passa pelo serviço de Frota e herda a RN-ABA-05.
   test("[CA-02] odômetro regressivo pelo RDV é recusado como na Frota (RN-ABA-05, A-970-02)", async () => {
     const t = await h.seedTenant("t02-odo", ["vehicles"]);
@@ -476,7 +527,7 @@ async function bootstrap(connection: string) {
       try {
         for (const tenantId of tenantIds) {
           for (const table of [
-            "damage_attachments", "expense_receipts", "expense_events", "mobile_action_receipts", "expense_items", "expense_reports",
+            "damage_attachments", "expense_receipts", "expense_events", "mobile_action_receipts", "maintenance_orders", "expense_items", "expense_reports",
             "fuel_logs", "damages", "impound_processes", "user_access_scopes", "work_orders", "jurisdiction_profiles", "yards", "branches",
             "vehicles", "expense_policies", "users",
           ]) {

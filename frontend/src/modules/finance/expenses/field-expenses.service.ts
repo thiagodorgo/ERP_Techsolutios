@@ -24,12 +24,13 @@ type FieldExpensePage = {
 
 export function listFieldExpenses(
   context: FinanceApiContext,
-  filters: { category: FieldExpenseCategory | null; offset: number; limit: number; itemId: string | null; order: "asc" | "desc" },
+  filters: { category: FieldExpenseCategory | null; offset: number; limit: number; itemId?: string | null; maintenanceOrderId?: string; order?: "asc" | "desc" },
   signal: AbortSignal,
 ) {
-  const params = new URLSearchParams({ view: "field", limit: String(filters.limit), offset: String(filters.offset), order: filters.order });
+  const params = new URLSearchParams({ view: "field", limit: String(filters.limit), offset: String(filters.offset), order: filters.order ?? "desc" });
   if (filters.category) params.set("category", filters.category);
   if (filters.itemId) params.set("item_id", filters.itemId);
+  if (filters.maintenanceOrderId) params.set("maintenance_order_id", filters.maintenanceOrderId);
   return apiRequest<FieldExpensePage>(`/expense-reports?${params}`, { ...context, signal });
 }
 

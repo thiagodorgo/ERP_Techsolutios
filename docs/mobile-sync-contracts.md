@@ -55,7 +55,9 @@ Blocos de controle do bootstrap:
 
 Manutenção no RDV usa `category_key: "maintenance"`, `maintenance_description` e os campos de data e valor de `expense_item.create`. Pode incluir `vehicle_id`, `odometer_km` (texto decimal de um inteiro não negativo), `vendor_name` e `notes`. O comprovante usa a ação multipart já existente e conserva sua chave na fila do aparelho.
 
-O Financeiro consulta `GET /api/v1/expense-reports?view=field`, com `category=fuel|maintenance`, `yard_id`, `limit`, `offset` e `order=asc|desc` opcionais. Exige `expense_report:read`. A situação é a do relatório. O alcance por pátio segue o pátio da OS vinculada. Despesa sem OS fica restrita a quem alcança a organização inteira. O mesmo alcance rege downloads de comprovante por terceiros. O comprovante sai pela rota autenticada abaixo.
+Com o módulo `vehicles` e uma viatura escolhida, o gasto gera na mesma transação uma ordem corretiva já concluída com origem no relatório de despesas. O custo de Frota vem do item do RDV, inclusive enquanto o relatório aguarda aprovação. A revisão e a conta a pagar da ordem de Frota excluem essa origem.
+
+O Financeiro consulta `GET /api/v1/expense-reports?view=field`, com `category=fuel|maintenance`, `yard_id`, `limit`, `offset` e `order=asc|desc` opcionais. O detalhe de manutenção pode consultar um gasto do mesmo alcance informando `maintenance_order_id`. Exige `expense_report:read`. A situação é a do relatório. O alcance por pátio segue o pátio da OS vinculada. Despesa sem OS fica restrita a quem alcança a organização inteira. O mesmo alcance rege downloads de comprovante por terceiros. O comprovante sai pela rota autenticada abaixo.
 
 ### POST /api/v1/expense-reports/:reportId/items/:itemId/receipt (B-RDV-COMPROVANTE)
 

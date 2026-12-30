@@ -2050,6 +2050,7 @@ model MaintenanceOrder {
   tenant_id     String                 @db.Uuid
   vehicle_id    String                 @db.Uuid
   damage_id     String?                @db.Uuid
+  expense_item_id String?              @db.Uuid
   type          String
   status        String                 @default("agendada")
   scheduled_for DateTime?              @db.Timestamptz(6)
@@ -2089,6 +2090,9 @@ model MaintenanceOrder {
   @@index([tenant_id, status, next_due_odometer], map: "maintenance_orders_tenant_status_next_due_odometer_idx")
   @@index([tenant_id, created_at])
   @@index([tenant_id, supplier_id])
+  expense_item  ExpenseItem?           @relation(fields: [tenant_id, expense_item_id], references: [tenant_id, id], onDelete: Restrict, map: "maintenance_orders_expense_item_fkey")
+
+  @@unique([tenant_id, expense_item_id], map: "maintenance_orders_tenant_expense_item_key")
   @@map("maintenance_orders")
 }
 
@@ -4937,6 +4941,7 @@ model ExpenseItem {
   created_at   DateTime         @default(now()) @db.Timestamptz(6)
   updated_at   DateTime         @default(now()) @updatedAt @db.Timestamptz(6)
   receipts     ExpenseReceipt[]
+  maintenance_order MaintenanceOrder?
   report       ExpenseReport    @relation(fields: [tenant_id, report_id], references: [tenant_id, id], onDelete: Cascade)
   tenant       Tenant           @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   // B-FROTA-RDV — viatura da Frota do gasto (combustível/dano), sempre da mesma organização.

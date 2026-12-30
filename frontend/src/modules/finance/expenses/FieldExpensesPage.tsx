@@ -18,7 +18,7 @@ const statuses: Record<string, string> = {
   approved_manager: "Aprovado pelo gestor", approved_finance: "Aprovado no financeiro",
   rejected: "Rejeitado", scheduled_for_payment: "Pagamento agendado", paid: "Pago", cancelled: "Cancelado",
 };
-const day = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZone: "America/Sao_Paulo" });
+const day = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", timeZone: "America/Sao_Paulo" });
 const money = (row: FieldExpense) => new Intl.NumberFormat("pt-BR",
   /^[A-Z]{3}$/i.test(row.currency) ? { style: "currency", currency: row.currency } : { minimumFractionDigits: 2 },
 ).format(row.amount);
@@ -148,11 +148,11 @@ export function FieldExpensesPage() {
           <DenseTable<FieldExpense> rows={state.rows} keyForRow={(row) => row.id} sort={{ key: "day", dir: order }} onSort={toggleOrder} detailColumnWidth={28}
             expandedKey={opened} onRowClick={(row) => setOpened(opened === row.id ? null : row.id)}
             columns={[
-              { key: "category", header: "Tipo", render: (row) => categories[row.category] },
+              { key: "category", header: "Tipo", width: "20%", render: (row) => categories[row.category] },
               { key: "day", header: "Data", width: "14%", sortable: true, tabular: true, render: (row) => day.format(new Date(row.spentAt)) },
-              { key: "plate", header: "Viatura", render: (row) => row.plate ?? "—" },
+              { key: "plate", header: "Viatura", width: "13%", render: (row) => row.plate ?? "—" },
               { key: "employee", header: "Lançado por", render: (row) => row.employeeName ?? "—" },
-              { key: "status", header: "Situação", width: "24%", render: (row) => (
+              { key: "status", header: "Situação", width: "20%", render: (row) => (
                 <StatusPill sm label={status(row)} bg="var(--surface-panel-muted)" fg="var(--text-strong)" />
               ) },
               { key: "amount", header: "Valor", width: "16%", align: "right", tabular: true, render: money },
@@ -163,6 +163,7 @@ export function FieldExpensesPage() {
                 <div className="pat-ab-detail-grid pat-detalhe-fluido">
                   <div className="pat-ab-detail-field"><span className="pat-ab-detail-label">Viatura</span><span>{row.plate ?? "Não informada"}</span></div>
                   <div className="pat-ab-detail-field"><span className="pat-ab-detail-label">Lançado por</span><span>{row.employeeName ?? "Não informado"}</span></div>
+                  <div className="pat-ab-detail-field"><span className="pat-ab-detail-label">Situação</span><span>{status(row)}</span></div>
                   <div className="pat-ab-detail-field"><span className="pat-ab-detail-label">Comprovante</span><span>{row.hasReceipt ? "Anexado" : "Sem comprovante anexado"}</span></div>
                 </div>
                 {row.hasReceipt ? <div className="pat-ab-detail-actions"><ReceiptButton context={context} row={row} /></div> : null}
