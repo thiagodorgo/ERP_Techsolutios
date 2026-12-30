@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 
-import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
+import { StatePanel } from "../../../../components/patterns";
+import { Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { describeAuthorityCredentialError } from "../authority-credentials.errors";
 import { createAuthorityCredential } from "../authority-credentials.service";
@@ -53,7 +54,7 @@ export function AuthorityCredentialFormModal({ context, canReadYards, onClose, o
 
   return <Modal open size="lg" title="Nova credencial da autoridade" onClose={onClose}>
     <form onSubmit={submit} noValidate className="page-stack">
-      {error ? <div role="alert"><Alert title="Não foi possível cadastrar" tone="danger">{error}</Alert></div> : null}
+      {error ? <StatePanel embedded tone="error" title="Não foi possível cadastrar" detail={error} /> : null}
       <ActiveYardsNotice source={source} emptyDetail="Cadastre ou reative um pátio antes de criar a credencial." />
       <div className="pat-authority-credentials-fields">
         <Input id="credential-authority-name" label="Órgão *" value={authorityName} onChange={(event) => setAuthorityName(event.target.value)} maxLength={200} aria-required />

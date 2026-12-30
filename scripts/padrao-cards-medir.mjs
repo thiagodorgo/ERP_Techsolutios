@@ -22,6 +22,7 @@ const PLAT = { plataforma: true };
 // fatia, nome, rota; `lista: false` = tela sem lista com detalhe; `cartoes: false` = tela sem linha de cartões.
 export const ROTAS = [
   ["2B", "equipes", "/cadastros/equipes"],
+  ["2B", "credenciais-autoridade", "/cadastros/credenciais-autoridade"],
   ["2B", "filiais", "/cadastros/filiais"],
   ["1B", "tipos", "/cadastros/tipos-veiculo"],
   ["1B", "tabelas", "/cadastros/tabelas-valores"],
@@ -207,6 +208,7 @@ function montarApi() {
         return { data: yards.YARDS, pagination: lista(yards.YARDS).pagination };
       }
       case "tow-drivers": return id ? towDriver : lista([towDriver]);
+      case "authority-credentials": return data([{ id: "cred-1", authorityName: "Órgão Sintético", username: "agente.teste", agentName: "Agente de Teste", authorityUnitId: "unidade-1", authorityUnitName: "Delegacia Exemplo", authorityUnitYard: { name: "Pátio Exemplo", active: true }, status: "ACTIVE", canUploadPhotos: true, accessStatus: "PASSWORD_SET", createdAt: AT, updatedAt: AT }]);
       case "provider-vehicles": return id ? reboques.PROVIDER_VEHICLE_SINGLE : lista([reboques.PROVIDER_VEHICLE_SINGLE]);
       case "vehicles": return id ? data(b.vehicles[0]) : lista(nome === "viaturas" ? b.vehicles : mm.vehicles);
       case "operator-profiles":
