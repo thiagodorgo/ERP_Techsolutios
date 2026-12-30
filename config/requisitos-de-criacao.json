@@ -2861,6 +2861,19 @@
       },
       "motivo": "ordem de retenção reconstruída na importação do legado; infraestrutura da virada"
     },
+    "historicalRecordVersion": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/legacy-import-prisma.repository.ts",
+        "funcao": "archive"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m03-conferencia-lote-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Guarda a versão anterior da prova de pagamento do sistema antigo quando a recarga traz conteúdo diferente; gravada pela carga, sem cadastro."
+    },
     "legacyBilledPeriodCheck": {
       "classe": "INTERNO",
       "exige": [],

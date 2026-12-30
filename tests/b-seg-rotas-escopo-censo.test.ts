@@ -221,6 +221,13 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "POST /api/v1/impound-processes/legacy-billed-periods/batch",
     // Leituras da Frota, margem e justificativa passam pelo recorte de pátio da fonte.
     "GET /api/v1/fuel-logs/fleet-consumption",
+    // Retorno do leilão e lote enviado por fora, no alcance do pátio do lote: tests/auction-return.test.ts.
+    "GET /api/v1/auction-events/:eventId/lots/:lotId/sent-outside",
+    "POST /api/v1/auction-events/:eventId/lots/:lotId/sent-outside",
+    "GET /api/v1/auction-events/:eventId/return",
+    "POST /api/v1/auction-events/:eventId/return/entries",
+    "POST /api/v1/auction-events/:eventId/return/entries/:entryId/confirm",
+    "POST /api/v1/auction-events/:eventId/return/entries/:entryId/send-back",
     // Abastecimentos e faturas do cartão da frota por pátio: tests/b-frota-interligada-f3-db.test.ts.
     "GET /api/v1/fuel-logs",
     "GET /api/v1/fuel-logs/summary",
