@@ -10684,7 +10684,8 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   grid-template-columns: minmax(200px, 1fr) minmax(0, 2fr);
   gap: var(--space-16);
   min-height: 0;
-  max-height: min(520px, calc(100dvh - 180px));
+  grid-template-rows: minmax(0, 1fr);
+  height: min(520px, calc(100dvh - 180px));
 }
 .entry-inspection-dialog__options, .entry-inspection-dialog__preview {
   min-height: 0;
