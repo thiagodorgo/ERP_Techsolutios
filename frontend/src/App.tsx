@@ -88,6 +88,7 @@ const StockCustodyPage = lazy(() => import("./modules/stock-custody/pages/StockC
 const NotificationEdictPage = lazy(() => import("./modules/notification-edict/pages/NotificationEdictPage").then((m) => ({ default: m.NotificationEdictPage })));
 const BillingReportPage = lazy(() => import("./modules/billing-report/BillingReportPage").then((m) => ({ default: m.BillingReportPage })));
 const RemovalsPage = lazy(() => import("./modules/process-reports/pages/RemovalsPage").then((m) => ({ default: m.RemovalsPage })));
+const PaymentReceiptsPage = lazy(() => import("./modules/payment-receipts/PaymentReceiptsPage").then((m) => ({ default: m.PaymentReceiptsPage })));
 const FinancialReportPage = lazy(() => import("./modules/financial-reports/FinancialReportPage").then((m) => ({ default: m.FinancialReportPage })));
 const MonthlyAuthorityPage = lazy(() => import("./modules/monthly-authority/MonthlyAuthorityPage").then((m) => ({ default: m.MonthlyAuthorityPage })));
 const VehicleTypesPage = lazy(() => import("./modules/registry/vehicle-types/pages/VehicleTypesPage").then((m) => ({ default: m.VehicleTypesPage })));
@@ -626,6 +627,16 @@ export function App() {
                     </PermissionGuard>
                   </PermissionGuard>
                 </GovernedMenuRouteGuard>
+              }
+            />
+            <Route
+              path="/relatorios/recebimentos"
+              element={
+                <PermissionGuard permissions={["reports:read"]}>
+                  <PermissionGuard permissions={["reports:money:read"]}>
+                    <PaymentReceiptsPage />
+                  </PermissionGuard>
+                </PermissionGuard>
               }
             />
             <Route
