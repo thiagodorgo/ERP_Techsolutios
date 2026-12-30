@@ -151,6 +151,24 @@ export function createVehicleNoticeReprocessor(
         FROM vehicle_margin_ledger_entries
         WHERE tenant_id = ${attempt.tenantId}::uuid AND canonical_payment_ref = ${"vehicle-receipt:" + receipt.id}
       `;
+      const [dispute] = await tx.$queryRaw<{ awaiting: boolean }[]>`
+        SELECT EXISTS (
+          SELECT 1 FROM vehicle_margin_return_requests q
+          WHERE q.tenant_id = ${attempt.tenantId}::uuid AND q.receipt_id = ${receipt.id}::uuid
+            AND q.dispatch_state = 'awaiting_evidence'
+        ) OR EXISTS (
+          SELECT 1 FROM vehicle_margin_dispute_events held
+          JOIN vehicle_margin_ledger_entries origin
+            ON origin.tenant_id = held.tenant_id AND origin.id = held.origin_entry_id
+          WHERE held.tenant_id = ${attempt.tenantId}::uuid AND origin.payment_receipt_id = ${receipt.id}::uuid
+            AND held.phase = 'loss_pending'
+            AND NOT EXISTS (
+              SELECT 1 FROM vehicle_margin_dispute_events terminal
+              WHERE terminal.tenant_id = held.tenant_id AND terminal.origin_entry_id = held.origin_entry_id
+                AND terminal.provider_dispute_id = held.provider_dispute_id AND terminal.phase IN ('won', 'lost')
+            )
+        ) AS awaiting
+      `;
       if (!fee) {
         const [known] = await tx.$queryRaw<{ net: bigint }[]>`
           SELECT observed_cents - refunded_cents AS net FROM vehicle_margin_fee_evidence
@@ -158,11 +176,13 @@ export function createVehicleNoticeReprocessor(
             AND provider_charge_id = ${charge.chargeId} AND observed_cents = ${attempt.marginCents}::bigint AND available
           ORDER BY refunded_cents DESC, observed_at DESC LIMIT 1
         `;
-        return known?.net === totals!.cents ? "processed" : "pending";
+        return !dispute?.awaiting && known?.net === totals!.cents ? "processed" : "pending";
       }
       const status = await recordVehicleMarginFeeEvidence(tx, {
         attempt, chargeId: charge.chargeId, netMarginCents: Number(totals!.cents), fee, observedAt: now(),
       });
+      if (dispute?.awaiting && fee.amountCents === attempt.marginCents &&
+          matchesVehicleFeeIdentity(attempt, charge.chargeId, fee)) return "pending";
       return status.state === "received" ? "processed" : status.state;
     }),
   };
