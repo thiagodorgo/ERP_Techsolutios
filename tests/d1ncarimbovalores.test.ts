@@ -4,7 +4,7 @@ import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 
 import { FinancialYardStampPrismaRepository } from "../src/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.js";
-import { stampRecordKey } from "../src/modules/financial-yard-stamps/financial-yard-stamp.types.js";
+import { stampRecordKey, summarizeStampAmounts } from "../src/modules/financial-yard-stamps/financial-yard-stamp.types.js";
 
 test("F2 · detalhe soma por tipo e ID, preserva zero e indica valor indisponível", async () => {
   const first = "00000000-0000-4000-8000-000000000001";
@@ -69,4 +69,15 @@ test("F2 · detalhe soma por tipo e ID, preserva zero e indica valor indisponív
     [`cheque:${second}`, 0],
   ]);
   assert.equal(amountQueries, 1);
+});
+
+test("P-VALOR-ACIMA-DE-TRILHOES: o resumo de uma família conserva o último centavo", () => {
+  const items = Array.from({ length: 9009 }, (_, index) => ({
+    type: "entry" as const,
+    recordId: String(index),
+    amountCents: 999_999_999_999,
+  }));
+  const result = summarizeStampAmounts([...items, items[0]!]);
+  assert.deepEqual(result.entry, { amountCents: "9008999999990991", unavailableCount: 0 });
+  assert.deepEqual(result.title, { amountCents: 0, unavailableCount: 0 });
 });

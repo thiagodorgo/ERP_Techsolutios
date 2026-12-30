@@ -101,7 +101,7 @@ type StampAmount = { readonly amountCents: number | null };
 
 /** Total dos valores disponíveis e quantidade sem valor, por universo financeiro independente. */
 export type StampAmountsByType = Readonly<Record<StampItemType, {
-  readonly amountCents: number;
+  readonly amountCents: number | string;
   readonly unavailableCount: number;
 }>>;
 
@@ -116,9 +116,9 @@ export type StampBatchDetail = Omit<StoredStampBatch, "items"> & {
 
 export function summarizeStampAmounts(items: readonly (StampRecordRef & StampAmount)[]): StampAmountsByType {
   const totals = {
-    title: { amountCents: 0, unavailableCount: 0 },
-    entry: { amountCents: 0, unavailableCount: 0 },
-    cheque: { amountCents: 0, unavailableCount: 0 },
+    title: { amountCents: 0n, unavailableCount: 0 },
+    entry: { amountCents: 0n, unavailableCount: 0 },
+    cheque: { amountCents: 0n, unavailableCount: 0 },
   };
   const seen = new Set<string>();
   for (const item of items) {
@@ -127,9 +127,13 @@ export function summarizeStampAmounts(items: readonly (StampRecordRef & StampAmo
     seen.add(key);
     const total = totals[item.type];
     if (item.amountCents === null) total.unavailableCount += 1;
-    else total.amountCents += item.amountCents;
+    else total.amountCents += BigInt(item.amountCents);
   }
-  return totals;
+  const serialize = ({ amountCents, unavailableCount }: { amountCents: bigint; unavailableCount: number }) => {
+    const number = Number(amountCents);
+    return { amountCents: Number.isSafeInteger(number) ? number : amountCents.toString(), unavailableCount };
+  };
+  return { title: serialize(totals.title), entry: serialize(totals.entry), cheque: serialize(totals.cheque) };
 }
 
 /** Resultado do POST /batches (rascunho criado). */

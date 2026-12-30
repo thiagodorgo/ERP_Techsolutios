@@ -5,6 +5,7 @@ import type { DenseColumn } from "../../../components/dense-list/types";
 import { TablePager } from "../../../components/patterns";
 import { StatePanel, StatePanelAction } from "../../../components/patterns/StatePanel";
 import { formatMoney } from "../cheques/cheque-cash-impact";
+import { formatMoney as formatDecimalMoney } from "../../../lib/format-money";
 import { recordKey } from "./yard-stamps.service";
 import type { StampAmounts, StampBatchItem, StampFamily, StampItemStatus, StampOrigin, StampRecord, StampRecordRef, StampRecordType, UndoKeptReason } from "./yard-stamps.types";
 
@@ -196,7 +197,7 @@ export function AmountsByType({ amounts }: { readonly amounts: StampAmounts | nu
         <li key={type}>
           <b>{TYPE_LABELS[type].many}</b>
           {amounts[type].unavailable > 0 ? <em>{plural(amounts[type].unavailable, "sem valor disponível", "sem valor disponível")}</em> : null}
-          <span className="sem-patio__money">{formatMoney(amounts[type].amount)}</span>
+          <span className="sem-patio__money">{formatDecimalMoney(amounts[type].amount)}</span>
         </li>
       ))}
     </ul>
