@@ -1,13 +1,20 @@
+import type { VehicleConnectMethod } from "./vehicle-connect.service.js";
+
 type MarginOrigin = Readonly<{ serviceCents: number; marginCents: number }>;
 
 type FeeReturnEvidence = { feeAlreadyReturnedCents: number; evidence: string };
 
 export type VehicleMarginReversal =
-  | { kind: "refund"; movementId: string; returnedServiceCents: number; route: "provider" | "external"; feeReturn?: FeeReturnEvidence }
+  | { kind: "refund"; movementId: string; returnedServiceCents: number; route: "provider" | "external"; externalProof?: string; feeReturn?: FeeReturnEvidence }
   | { kind: "dispute_open"; disputeId: string }
   | { kind: "dispute_won"; disputeId: string }
   | { kind: "dispute_lost"; disputeId: string; movementId: string; returnedServiceCents: number; unrecoverableFeeCents: number; feeReturn?: FeeReturnEvidence };
 
+export function acceptsVehicleRefundRoute(method: VehicleConnectMethod, request: VehicleMarginReversal) {
+  if (request.kind !== "refund") return true;
+  if (request.route === "provider") return method !== "boleto";
+  return !!request.externalProof?.trim() && request.externalProof.length <= 200;
+}
 type PriorReversals = {
   appliedMovementIds: ReadonlySet<string>;
   returnedServiceCents: number;

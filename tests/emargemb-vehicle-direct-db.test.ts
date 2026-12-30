@@ -212,7 +212,7 @@ test("T-8-db e T-9-db · fila retoma o envio e rota de aviso persiste antes de r
         await recordVehicleMarginInTx(tx, settlement);
         await recordVehicleMarginInTx(tx, settlement);
         const context = { tenantId: tenant.id, receiptId, occurredAt: now, postingMonth: "2027-01" };
-        const refund = { kind: "refund", route: "external", movementId: "re_primeiro", returnedServiceCents: 2000,
+        const refund = { kind: "refund", route: "external", movementId: "re_primeiro", returnedServiceCents: 2000, externalProof: "comprovante_sintetico",
           feeReturn: { evidence: "comprovante_sintetico", feeAlreadyReturnedCents: 0 } } as const;
         assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: refund }), "adjust");
         assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: refund }), "replay");

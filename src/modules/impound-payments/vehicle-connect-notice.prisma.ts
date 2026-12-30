@@ -138,7 +138,7 @@ export function createVehicleNoticeReprocessor(
       if (result.outcome === "pending_reconciliation") return "pending";
       return result.outcome === "applied" ? "applied" : "review";
     },
-    reconcile: (attempt, charge, fee) => withTenantRls(db, attempt.tenantId, async tx => {
+    reconcile: (attempt, charge, fee) => withTenantRls<"pending" | "processed" | "review">(db, attempt.tenantId, async tx => {
       const [receipt] = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM impound_payment_receipts
         WHERE tenant_id = ${attempt.tenantId}::uuid AND intent_id = ${attempt.intentId}::uuid

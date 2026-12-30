@@ -93,6 +93,7 @@ test("T-MARGEM-TAXA-ARQUIVADA conserva a taxa historica e usa a nova a partir da
   let payments = [oldPayment];
   const tx = {
     $executeRaw: async () => 0,
+    $queryRaw: async () => [],
     platformPayoutShareRate: {
       findMany: async ({ where }: Prisma.PlatformPayoutShareRateFindManyArgs) => {
         const status = where?.status;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { decideVehicleMarginAdjustment, dispatchVehicleMarginReturn, planVehicleMarginReturn, type VehicleMarginReturnClaim, type VehicleMarginReturnStore } from "../src/modules/impound-payments/vehicle-margin-adjustment.service.js";
+import { acceptsVehicleRefundRoute, decideVehicleMarginAdjustment, dispatchVehicleMarginReturn, planVehicleMarginReturn, type VehicleMarginReturnClaim, type VehicleMarginReturnStore } from "../src/modules/impound-payments/vehicle-margin-adjustment.service.js";
 
 const origin = { serviceCents: 101, marginCents: 25 };
 const none = {
@@ -107,4 +107,14 @@ test("T-10 · a base parcialmente aplicada conserva a proporção congelada na g
   }, frozen);
   assert.equal(partial.kind, "adjust");
   assert.equal(partial.returnedMarginCents, 0);
+});
+
+test("T-10 · boleto exige devolução externa comprovada", () => {
+  const request = { kind: "refund", movementId: "re_exemplo", returnedServiceCents: 100 } as const;
+  assert.equal(acceptsVehicleRefundRoute("boleto", { ...request, route: "provider" }), false);
+  assert.equal(acceptsVehicleRefundRoute("boleto", { ...request, route: "external" }), false);
+  assert.equal(acceptsVehicleRefundRoute("boleto", { ...request, route: "external", externalProof: "comprovante",
+    feeReturn: { evidence: "comprovante", feeAlreadyReturnedCents: 0 } }), true);
+  assert.equal(acceptsVehicleRefundRoute("pix", { ...request, route: "external", externalProof: "comprovante",
+    feeReturn: { evidence: "comprovante", feeAlreadyReturnedCents: 0 } }), true);
 });

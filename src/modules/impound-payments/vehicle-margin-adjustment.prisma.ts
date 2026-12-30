@@ -1,7 +1,8 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 
-import { decideVehicleMarginAdjustment, planVehicleMarginReturn, type VehicleMarginReversal, type VehicleMarginReturnStore, type VehicleMarginReturnClaim } from "./vehicle-margin-adjustment.service.js";
+import type { VehicleConnectMethod } from "./vehicle-connect.service.js";
+import { acceptsVehicleRefundRoute, decideVehicleMarginAdjustment, planVehicleMarginReturn, type VehicleMarginReversal, type VehicleMarginReturnStore, type VehicleMarginReturnClaim } from "./vehicle-margin-adjustment.service.js";
 
 type ReversalEvidence = {
   tenantId: string;
@@ -25,15 +26,15 @@ export async function recordVehicleMarginReversalInTx(tx: Prisma.TransactionClie
   `;
   const origin = origins[0];
   if (!origin) return "not_applied";
-  const [guide] = await tx.$queryRaw<{ service: bigint; margin: bigint }[]>`
-    SELECT a.service_cents AS service, a.margin_cents AS margin
+  const [guide] = await tx.$queryRaw<{ service: bigint; margin: bigint; method: VehicleConnectMethod }[]>`
+    SELECT a.service_cents AS service, a.margin_cents AS margin, a.method
     FROM impound_payment_receipts r
     JOIN vehicle_direct_charge_outbox o
       ON o.tenant_id = r.tenant_id AND o.provider_intent_id = r.provider_payment_intent_id AND o.state = 'sent'
     JOIN vehicle_direct_charge_attempts a ON a.tenant_id = o.tenant_id AND a.id = o.attempt_id AND a.intent_id = r.intent_id
     WHERE r.tenant_id = ${tenantId}::uuid AND r.id = ${receiptId}::uuid AND r.provider = 'stripe'
   `;
-  if (!guide) return "review";
+  if (!guide || !acceptsVehicleRefundRoute(guide.method, request)) return "review";
   const [prior] = await tx.$queryRaw<{ moves: string[]; base: bigint; margin: bigint; observed: bigint }[]>`
     WITH adjustments AS (
       SELECT adjustment_event_ref, base_cents, margin_cents, evidence FROM vehicle_margin_ledger_entries
@@ -114,7 +115,7 @@ export async function recordVehicleMarginReversalInTx(tx: Prisma.TransactionClie
         )
         SELECT tenant_id, yard_id, canonical_payment_ref, installment, channel, ${occurredAt}, ${postingMonth + "-01"}::date,
           ${-baseDelta}, rate_id, rate_version, rate_percent, ${-marginDelta}, 0, ${-(baseDelta + marginDelta)},
-          'direct_charge_reversal', ${JSON.stringify({ observedServiceCents, route: request.kind === "refund" ? request.route : "provider" })}::jsonb,
+          'direct_charge_reversal', ${JSON.stringify({ observedServiceCents, route: request.kind === "refund" ? request.route : "provider", externalProof: request.kind === "refund" ? request.externalProof : undefined })}::jsonb,
           id, ${decision.economicId}, payment_receipt_id
         FROM vehicle_margin_ledger_entries WHERE tenant_id = ${tenantId}::uuid AND id = ${row.id}::uuid
       `;
@@ -148,7 +149,7 @@ export async function recordVehicleMarginReversalInTx(tx: Prisma.TransactionClie
 
 export function createVehicleMarginReturnStore(db: PrismaClient): VehicleMarginReturnStore {
   return {
-    claim: (tenantId, receiptId, economicId) => withTenantRls(db, tenantId, async tx => {
+    claim: (tenantId, receiptId, economicId) => withTenantRls<VehicleMarginReturnClaim | null>(db, tenantId, async tx => {
       const [row] = await tx.$queryRaw<(Omit<VehicleMarginReturnClaim, "action" | "amountCents"> & {
         amountCents: bigint; state: "ready" | "dispatching" | "uncertain";
       })[]>`
