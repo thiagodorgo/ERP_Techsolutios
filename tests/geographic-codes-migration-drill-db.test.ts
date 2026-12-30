@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
@@ -28,6 +29,8 @@ test("B-LEG-M12-01 G1: migração é transacional, cria a tabela e concede catá
 test("B-LEG-M12-01 G2: catálogo PostgreSQL aplicado tem a tabela e os grants", async () => {
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) return;
+  // Banco só migrado não tem os papéis de sistema: o próprio teste os provisiona, sem depender de vizinho na mesma fatia.
+  execFileSync(process.execPath, ["--import", "tsx", "scripts/provision-rbac.ts"], { env: process.env, stdio: "pipe" });
   const { createPrismaClient } = await import("../src/database/pg-connection.js");
   const db = createPrismaClient(databaseUrl);
   try {
