@@ -18,7 +18,7 @@ import { openWithoutGates, prepareReturnCopy } from "./helpers/rehearsal-return-
 test("ferramentas da virada no PostgreSQL: leitura por organização, carga repetida e transição", { timeout: 600_000 }, async (t) => {
   const connection = process.env.DATABASE_URL;
   assert.ok(connection, "Exige o PostgreSQL migrado do backend-postgres");
-  // Base pr�pria: a volta compara TODAS as outras organiza��es antes e depois. No banco comum da CI, as su�tes que rodam
+  // Base própria: a volta compara TODAS as outras organizações antes e depois. No banco comum da CI, as suítes que rodam
   // ao mesmo tempo mudam as delas nesse intervalo, e a volta seria reprovada pelo dado de outro teste.
   const url = new URL(connection);
   const databaseName = `${decodeURIComponent(url.pathname).slice(1)}_virada_${randomUUID().slice(0, 8)}`;

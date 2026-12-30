@@ -706,8 +706,8 @@ if (!url) {
     })) });
     assert.equal(await admin.historicalRecord.count({ where: { tenant_id: org.tenantId, source_table: "veiculos" } }), archiveRecords);
 
-    // A carga em massa deixa a estatÌstica do banco velha, e o plano estimava 1 linha onde h· milhares. O autovacuum a
-    // atualiza sozinho, em instante incerto: aqui ela È atualizada antes de medir.
+    // A carga em massa deixa a estat√≠stica do banco velha, e o plano estimava 1 linha onde h√° milhares. O autovacuum a
+    // atualiza sozinho, em instante incerto: aqui ela √© atualizada antes de medir.
     for (const table of ["historical_records", "impound_processes", "legacy_record_maps", "legacy_billed_period_checks"]) {
       await admin.$executeRawUnsafe(`ANALYZE ${table}`);
     }
