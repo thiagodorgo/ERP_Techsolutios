@@ -372,8 +372,37 @@ test("T-AC-REPASSE · negação de Repasse bloqueia lista geral e detalhe; o dos
 
     h.session.deniedPermissions = ["screen:patios.processDetail"];
     assert.equal((await h.call()).status, 200);
+    assert.equal((await h.call(`?processId=${processId}`)).status, 200);
+
+    h.session.deniedPermissions.push("screen:finance.payouts");
     const response = await h.call(`?processId=${processId}`);
     assert.equal(response.status, 403);
     assert.equal(response.body.error.reason, "screen_permission_required");
   });
+});
+
+test("T-AC-G2 · Financeiro usa processId na lista de Repasse com as mesmas permissões e alcance", async () => {
+  const processId = uuid(70);
+  const yardId = uuid(80);
+  await withArchive([
+    seed(1, { processId, yardId }),
+    seed(2, { processId: uuid(71), yardId }),
+    seed(3, { processId, yardId: uuid(81) }),
+  ], async (h) => {
+    h.session.permissions = [READ, YARD, FINANCIAL, "screen:finance.payouts"];
+    const list = await h.call();
+    assert.equal(list.status, 200);
+    assert.deepEqual(list.body.data.map(({ id }: { id: string }) => id).sort(), [uuid(1), uuid(2)]);
+    const filtered = await h.call(`?processId=${processId}`);
+    assert.equal(filtered.status, 200, filtered.text);
+    assert.deepEqual(filtered.body.data.map(({ id }: { id: string }) => id), [uuid(1)]);
+    assert.equal(filtered.body.meta.total, 1);
+
+    h.session.permissions = h.session.permissions.filter((permission) => permission !== FINANCIAL);
+    for (const query of ["", `?processId=${processId}`]) {
+      const denied = await h.call(query);
+      assert.equal(denied.status, 403, query);
+      assert.equal(denied.body.error.reason, "permission_required");
+    }
+  }, [{ scopeType: "YARD", resourceId: yardId }]);
 });

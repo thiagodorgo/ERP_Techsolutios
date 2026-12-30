@@ -103,10 +103,9 @@ export function requireAnyPermission(permissions: readonly Permission[], options
       return;
     }
 
-    // Um histórico limitado a um processo pertence ao dossiê. A consulta geral pertence a Repasse.
-    // O serviço valida o filtro e recorta os registros pelo alcance da pessoa.
+    // Repasse aceita os filtros da lista. Só o acesso pelo dossiê exige o filtro de processo.
     if (operation === LEGACY_PAYOUT_HISTORY_LIST) {
-      const selected = request.query.processId === undefined ? "finance.payouts" : "patios.processDetail";
+      const selected = usesProcessDetailForLegacyPayoutHistory(request) ? "patios.processDetail" : "finance.payouts";
       operationScreens = operationScreens.filter(({ id }) => id === selected);
     }
 
@@ -187,6 +186,11 @@ export function requireScreen(screenPermission: Permission, appliesTo: (request:
     await recordPermissionDenied(request, [screenPermission], "screen_permission_required", [screenPermission]);
     sendForbidden(response, "screen_permission_required", "A classified screen permission is required for this operation.");
   };
+}
+
+export function usesProcessDetailForLegacyPayoutHistory(request: Request): boolean {
+  const actor = request.tenantContext;
+  return request.query.processId !== undefined && !!actor && !holdsScreen(actor, "screen:finance.payouts");
 }
 
 function hasReadScreen(actor: AuthenticatedActor, screen: ScreenAccessEntry): boolean {

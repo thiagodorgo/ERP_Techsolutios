@@ -1,7 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware, type PersistentAuthorizationResolver } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission, requireScreen } from "../core-saas/middleware/rbac.middleware.js";
+import { requirePermission, requireScreen, usesProcessDetailForLegacyPayoutHistory } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
@@ -65,15 +65,14 @@ export function createLegacyArchiveRouter(resolveService?: LegacyArchiveServiceR
     requirePermission(LEGACY_ARCHIVE_PERMISSIONS.yard),
     requirePermission(LEGACY_ARCHIVE_PERMISSIONS.readFinancial),
   ];
-  const isProcessHistory = (request: Request) => request.query.processId !== undefined;
   const requirePayoutScreen = requireScreen("screen:finance.payouts");
-  const requireProcessDetailScreen = requireScreen("screen:patios.processDetail", isProcessHistory);
+  const requireProcessDetailScreen = requireScreen("screen:patios.processDetail", usesProcessDetailForLegacyPayoutHistory);
   const requireProcessRead = requirePermission("impound:read");
   router.get("/legacy-archive/payouts", ...payoutHistoryGates,
-    requireScreen("screen:finance.payouts", (request) => !isProcessHistory(request)),
+    requireScreen("screen:finance.payouts", (request) => !usesProcessDetailForLegacyPayoutHistory(request)),
     requireProcessDetailScreen,
     (request, response, next) => {
-      if (isProcessHistory(request)) return requireProcessRead(request, response, next);
+      if (usesProcessDetailForLegacyPayoutHistory(request)) return requireProcessRead(request, response, next);
       next();
     },
     handleAsyncRoute(async (request, response) => sendResult(response, await payoutHistory.list(request))));
