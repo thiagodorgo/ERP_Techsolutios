@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "b-prov-confirmador-b-t13",
+  "decisionRef": "P-7/P-9/P-10 e liberação nominal do coordenador para gprovconfb-2812",
+  "reason": "Confirmação pelo designado: acessos transacionais autorizados, sempre limitados à organização.",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.assertTargetIsNotGroupManager\ttx.providerChangeConfirmer\tproviderChangeConfirmer.findFirst\tprovider_change_confirmers\tPARAMETRO(tx)\t×1",
+      "reason": "P-10: proteção do reset do designado; tenant_id, user_id e revoked_at; select id; tx recebido."
+    }
+  ]
+}
