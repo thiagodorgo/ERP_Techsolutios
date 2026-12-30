@@ -55,6 +55,8 @@ export type BillingItem = {
   readonly historical: boolean;
   readonly adjusted: boolean;
   readonly fiscalNumbers: readonly string[];
+  readonly removalDocumentNumber?: string | null;
+  readonly ownerName?: string | null;
   readonly processCount: number;
   readonly days?: number;
   readonly amount: string;

@@ -6,7 +6,8 @@ import { DenseTable, type DenseColumn } from "../../components/dense-list";
 import { formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../components/patterns";
 import { Skeleton } from "../../components/ui";
 import { usePermissions } from "../../providers/PermissionProvider";
-import { FinancePrintPortal } from "../finance/accounts/FinancePrintPortal";
+import { formatReportMoney } from "../financial-reports/financial-report.print";
+import { BillingPrintSheet, BillingPrintTotals } from "./BillingPrint";
 import { ActionAlerts, ActiveFilterChips, ExportButton, FiltersButton, PrintButton, ProcessReportStyles } from "../process-reports/pages/ProcessMovementsPage";
 import { canExportProcessReport } from "../process-reports/process-reports.service";
 import { useOnline } from "../report-common/useOnline";
@@ -109,7 +110,7 @@ export function BillingDailiesContent(props: BillingDailiesContentProps) {
             </div>
           ) : null}
           <ActionAlerts exportState={props.exportState} printState={props.printState} />
-          {props.printReport ? <DailiesPrint report={props.printReport} filters={filters} scopes={props.scopes} onDone={props.clearPrint} /> : null}
+          {props.printReport ? <DailiesPrint report={props.printReport} filters={filters} onDone={props.clearPrint} /> : null}
           {props.stale ? <StaleDataBanner lastUpdatedAt={props.updatedAt} onRetry={props.onRetry} /> : time ? (
             <p style={{ margin: 0, fontSize: 12, color: "var(--text-secondary)" }}>Atualizado às {time} <button type="button" className="pat-link" onClick={props.onRetry}><RefreshCw size={12} aria-hidden="true" /> Atualizar</button></p>
           ) : null}
@@ -148,7 +149,10 @@ function DailiesList(props: BillingDailiesContentProps) {
       {list ? <p className="pat-os-count" data-totais="" style={{ margin: "0 0 10px" }}><b>{vehicles(list.totals.processCount)}</b> · faturado <b>{formatMoney(list.totals.total, list.currency)}</b></p> : null}
       {status === "loading" ? <div className="pat-skel" data-state="loading"><Skeleton lines={8} /></div> : null}
       {status === "error" ? <StatePanel embedded tone="error" title={props.online ? "Não foi possível carregar as diárias" : "Sem conexão"} detail={props.errorDetail ?? (props.online ? "Tente novamente para consultar os dados do servidor." : "Conecte-se à internet para consultar as diárias.")} actions={props.online ? <StatePanelAction label="Tentar novamente" onClick={props.onRetry} /> : undefined} /> : null}
-      {status === "empty" ? <StatePanel embedded tone="empty" title="Nenhuma diária neste mês" detail="Mude a competência ou os filtros." /> : null}
+      {status === "empty" ? (
+        <StatePanel embedded tone="empty" title={filters.offset ? "Nenhuma diária nesta página" : "Nenhuma diária neste mês"}
+          detail="Mude a competência ou os filtros." actions={filters.offset ? <StatePanelAction label="Voltar à primeira página" onClick={() => props.onPage(0)} /> : undefined} />
+      ) : null}
       {status === "ready" && list ? (
         <>
           <DenseTable
@@ -171,29 +175,14 @@ const DAILIES_PRINT_HEADERS = [
   "Entrada", "Saída", "Placa", "Marca", "Modelo", "Tipo Veículo", "Val.Unit.", "Dias", "Val.Total",
 ];
 
-const DAILIES_PRINT_CSS = `
-.billing-dailies-print table { width: 100%; border-collapse: collapse; font-size: 10px; margin-bottom: 12px; }
-.billing-dailies-print th, .billing-dailies-print td { border: 1px solid currentColor; padding: 3px 5px; text-align: left; vertical-align: top; }
-.billing-dailies-print thead th { font-weight: 700; }
-`;
-
-function DailiesPrint({ report, filters, scopes, onDone }: {
+function DailiesPrint({ report, filters, onDone }: {
   readonly report: BillingReport;
   readonly filters: BillingFilters;
-  readonly scopes: BillingScopes;
   readonly onDone: () => void;
 }) {
-  const scope = [
-    filters.competence?.split("-").reverse().join("/"),
-    filters.yardId ? "Pátio: " + nameOf(scopes.yards, filters.yardId) : "Todos os seus pátios",
-    filters.branchId ? "Filial: " + nameOf(scopes.branches, filters.branchId) : null,
-  ].filter(Boolean).join(" · ");
+  const scope = filters.competence ? [`Mês / Ano: ${filters.competence.split("-").reverse().join("/")}`] : [];
   return (
-    <FinancePrintPortal name="billing-dailies" orientation="landscape" onDone={onDone}>
-      <section className="billing-dailies-print" aria-label="Folha de diárias do mês">
-        <style>{DAILIES_PRINT_CSS}</style>
-        <h1>Faturamento mensal de guarda</h1>
-        <p>{scope}</p>
+    <BillingPrintSheet name="billing-dailies" title="Relatório de Faturamento Mensal" filters={scope} yardId={filters.yardId} onDone={onDone}>
         <table>
           <thead><tr>{DAILIES_PRINT_HEADERS.map((title) => <th key={title} scope="col">{title}</th>)}</tr></thead>
           <tbody>{report.items.map((row) => {
@@ -206,20 +195,15 @@ function DailiesPrint({ report, filters, scopes, onDone }: {
                 <td>{row.brand ?? "—"}</td>
                 <td>{row.model ?? "—"}</td>
                 <td>{row.vehicleTypeName ?? "—"}</td>
-                <td>{rates.length ? rates.map((rate) => formatMoney(rate, report.currency)).join(" / ") : "—"}</td>
-                <td>{integer(row.days ?? 0)}</td>
-                <td>{formatMoney(row.amount, report.currency)}</td>
+                <td className="billing-print__amount">{rates.length ? rates.map((rate) => formatReportMoney(rate, report.currency)).join(" / ") : ""}</td>
+                <td className="billing-print__amount">{integer(row.days ?? 0)}</td>
+                <td className="billing-print__amount">{formatReportMoney(row.amount, report.currency)}</td>
               </tr>
             );
           })}</tbody>
-          <tfoot><tr>
-            <th colSpan={7} scope="row">Totais</th>
-            <td>{integer(report.totals.days ?? 0)}</td>
-            <td>{formatMoney(report.totals.total, report.currency)}</td>
-          </tr></tfoot>
         </table>
-      </section>
-    </FinancePrintPortal>
+        <BillingPrintTotals report={report} amountLabel="Total:" />
+    </BillingPrintSheet>
   );
 }
 

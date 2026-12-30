@@ -271,7 +271,7 @@ test("imprimir busca todas as páginas com os mesmos filtros e sai no molde anti
   assert.ok(doc, "documento de impressão");
   assert.deepEqual(all(doc, "th").map((el) => plain(el)), ["Pátio", "Entrada", "Saída", "Placa", "Marca", "Modelo"]);
   assert.equal(all(doc, "tr").length, 251);
-  for (const value of ["Serviços dos Veículos", "Serviço: Reboque", "Pátio: Pátio Norte", "30/11/2026"]) assert.ok(plain(doc).includes(value), value);
+  for (const value of ["Relatório de Serviços nos Veículos", "Serviço: Reboque", "Pátio: Pátio Norte", "30/11/2026"]) assert.ok(plain(doc).includes(value), value);
   assert.equal(prints, 1);
   await page.close();
 
@@ -334,6 +334,8 @@ test("T-04c-06 imprime Diárias do mês com tipo, valor unitário congelado, dia
     const doc = elements(dom.doc.body, (el) => el.getAttribute("data-print") === "billing-dailies")[0];
     assert.ok(doc);
     assert.deepEqual(all(all(doc, "thead")[0]!, "th").map(plain), ["Entrada", "Saída", "Placa", "Marca", "Modelo", "Tipo Veículo", "Val.Unit.", "Dias", "Val.Total"]);
+    assert.equal(plain(all(doc, "h1")[0]!), "Relatório de Faturamento Mensal");
+    assert.deepEqual(all(all(doc, "tbody")[1]!, "th").map(plain), ["Total de Veículos:", "Total:"]);
     for (const value of ["Automóvel", "150,00", "200,00", "987.654,32"]) assert.ok(plain(doc).includes(value), value);
     assert.deepEqual(all(all(doc, "tbody")[0]!, "td").slice(0, 2).map(plain), ["30/11/2026", "05/12/2026"]);
     assert.doesNotMatch(plain(doc), /999,00/);
