@@ -24,7 +24,14 @@ const current: RollbackCurrent = {
 
 function render(data: LegacyCutoverData, loading = false, dialog: React.ReactNode = null): string {
   return renderToString(
-    <LegacyCutoverScreen loading={loading} data={data} onRetry={() => undefined} onOpenDetails={() => undefined} dialog={dialog} />,
+    <LegacyCutoverScreen
+      loading={loading}
+      data={data}
+      onRetry={() => undefined}
+      onRefresh={() => undefined}
+      onOpenDetails={() => undefined}
+      dialog={dialog}
+    />,
   );
 }
 
@@ -55,6 +62,10 @@ test("T5: estado corrente mostra fase, estado, contagem e o bloqueio do servidor
   assert.match(html, /data-pending="legacy_rollback_finance_pending"/);
   assert.ok(html.includes("Há pagamento ou documento fiscal pós-abertura."));
   assert.ok(html.includes("Ver detalhes da volta"));
+  // A atualização parte de um botão próprio (background): é ele que marca o dado
+  // desatualizado quando a atualização falha, sem apagar o último estado confirmado.
+  assert.match(html, /data-refresh="true"/);
+  assert.ok(html.includes("Atualizar"));
 });
 
 test("T5: dados desatualizados preservam o estado confirmado e avisam", () => {

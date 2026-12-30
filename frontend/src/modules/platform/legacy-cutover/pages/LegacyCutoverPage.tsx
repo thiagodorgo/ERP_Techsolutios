@@ -32,6 +32,7 @@ export type LegacyCutoverScreenProps = {
   readonly loading: boolean;
   readonly data: LegacyCutoverData;
   readonly onRetry: () => void;
+  readonly onRefresh: () => void;
   readonly onOpenDetails: () => void;
   readonly dialog: ReactNode;
 };
@@ -71,7 +72,9 @@ function LoadingScreen() {
   );
 }
 
-function CurrentSummary({ current, onOpenDetails }: { readonly current: RollbackCurrent; readonly onOpenDetails: () => void }) {
+function CurrentSummary({ current, onOpenDetails, onRefresh }: {
+  readonly current: RollbackCurrent; readonly onOpenDetails: () => void; readonly onRefresh: () => void;
+}) {
   const { state, events, pending } = current;
   const confirmedDecisions = events.filter((event) => event.decision === "KEEP_ERP_CONFIRMED");
   return (
@@ -111,13 +114,16 @@ function CurrentSummary({ current, onOpenDetails }: { readonly current: Rollback
         <button type="button" className="pat-btn pat-btn--primary" onClick={onOpenDetails}>
           Ver detalhes da volta
         </button>
+        <button type="button" className="pat-btn" onClick={onRefresh} data-refresh="true">
+          <RefreshCw size={14} aria-hidden="true" /> Atualizar
+        </button>
       </p>
     </div>
   );
 }
 
 /** O corpo renderizável sem hook, para o teste cobrir todos os estados mandatórios. */
-export function LegacyCutoverScreen({ loading, data, onRetry, onOpenDetails, dialog }: LegacyCutoverScreenProps) {
+export function LegacyCutoverScreen({ loading, data, onRetry, onRefresh, onOpenDetails, dialog }: LegacyCutoverScreenProps) {
   if (loading) return <LoadingScreen />;
   const model = buildLegacyCutoverModel(data);
   const retry = (
@@ -158,7 +164,7 @@ export function LegacyCutoverScreen({ loading, data, onRetry, onOpenDetails, dia
           <Alert title="Dados desatualizados" tone="warning">A atualização falhou. O último estado confirmado continua na tela.</Alert>
         </div>
       ) : null}
-      <CurrentSummary current={model.current} onOpenDetails={onOpenDetails} />
+      <CurrentSummary current={model.current} onOpenDetails={onOpenDetails} onRefresh={onRefresh} />
       {dialog}
     </>
   );
@@ -177,6 +183,7 @@ export function LegacyCutoverPage() {
       loading={loading}
       data={data}
       onRetry={() => void refresh()}
+      onRefresh={() => void refresh(true)}
       onOpenDetails={() => setOpen(true)}
       dialog={dialog}
     />
