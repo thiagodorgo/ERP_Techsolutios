@@ -164,7 +164,7 @@ test("T-DFE-06 leitor de produção usa a transação RLS e chega à coluna 14; 
       events.push("history");
       assert.deepEqual(events, ["context", "history"]);
       assert.deepEqual(new Set(values.find(Array.isArray) as string[]), new Set([id, noDfe]));
-      return [{ processId: id, fiscalNumber: "000123" }];
+      return [{ processId: id, sourcePresent: true, fiscalNumber: "000123" }];
     },
   }) } as never;
   const actor = { ...f.actor, permissions: ["impound:read", "fiscal_documents:read"] as ReportActor["permissions"] };
@@ -185,7 +185,7 @@ test("T-DFE-07 erro ou ambiguidade do leitor recusa a geração antes da auditor
   let audits = 0;
   f.audit.recordExport = async () => { audits++; };
   const actor = { ...f.actor, permissions: [...f.actor.permissions, "fiscal_documents:read" as const] };
-  for (const rows of [[{ processId: id, fiscalNumber: "123" }, { processId: id, fiscalNumber: "456" }], null]) {
+  for (const rows of [[{ processId: id, sourcePresent: true, fiscalNumber: "123" }, { processId: id, sourcePresent: true, fiscalNumber: "456" }], null]) {
     const client = { $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({
       $executeRaw: async () => undefined,
       $queryRaw: async () => { if (!rows) throw new Error("source_unavailable"); return rows; },
@@ -207,7 +207,7 @@ test("T-DFE-09 Excel preserva zeros e ausência; histórico recebe só os IDs de
     $queryRaw: async (_sql: TemplateStringsArray, ...values: unknown[]) => {
       const ids = values.find(Array.isArray) as string[];
       pages.push(ids);
-      return ids.includes(expected[0]!) ? [{ processId: expected[0], fiscalNumber: "000123" }] : [];
+      return ids.includes(expected[0]!) ? [{ processId: expected[0], sourcePresent: true, fiscalNumber: "000123" }] : [];
     },
   }) } as never;
   const actor = { ...f.actor, permissions: ["impound:read", "fiscal_documents:read"] as ReportActor["permissions"] };

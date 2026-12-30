@@ -22,3 +22,5 @@ O perfil de produção está ligado ao leitor histórico. As duas chaves de leit
 Os testes `leg-m09-07-process-sheet` cobrem as 14 colunas, todas as páginas, filtros de frota e pátio, resumo, máscara fiscal, recusa de resultado parcial, fila e auditoria. O arquivo `-db` está preparado para conferir seleção persistida, fonte padrão, cliente RLS e ambiguidade no PostgreSQL do GitHub. A tela existente recebe somente a ação Gerar Excel, oculta sem a permissão da lista, e cancela o download se a organização, o filtro ou a concessão mudar.
 
 A regressão também abre o XLSX gerado e confere o DF-e na coluna N como texto, preservando zeros à esquerda. Em 101 processos, o leitor recebe duas páginas de 100 e 1 IDs, sem consultar IDs fora do filtro. As mutações dos dois filtros de organização, do recorte de IDs e da recusa de ambiguidade são detectadas pelos testes do leitor.
+
+Mapa de processo sem original histórico correspondente também recusa a geração. A consulta mantém o mapa por LEFT JOIN e verifica a presença da chave histórica antes de interpretar o número nulo. Isso distingue fonte ausente de original presente sem DF-e, sem outra tabela ou acesso T13.

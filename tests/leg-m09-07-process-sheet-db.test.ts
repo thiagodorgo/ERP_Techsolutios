@@ -86,6 +86,14 @@ test("T-G1P-scope-db planilha e lista usam a mesma seleção persistida de páti
     });
     const empty = await report.request(actor, { ...filters, yard_id: yards[1]!.id, profile: "process_sheet", format: "csv" });
     assert.ok(empty.status === 200 && empty.file.rowCount === 0, "o filtro é intersectado com o alcance vigente");
+    await t.test("T-DFE-DB-03 mapa sem original recusa a leitura em vez de simular DF-e vazio", async () => {
+      await withTenantRls(admin, tenant.tenantId, (tx) => tx.legacyRecordMap.updateMany({
+        where: { tenant_id: tenant.tenantId, target_id: processIds[2]!, target_model: "ImpoundProcess" },
+        data: { source_key: "original-ausente", source_key_normalized: "original-ausente" },
+      }));
+      await assert.rejects(withTenantRls(role.client, tenant.tenantId, (tx) =>
+        new M09ProcessSheetRepository().readFiscalNumbers(tx, tenant.tenantId, [processIds[2]!])), { reason: "export_failed" });
+    });
     await t.test("T-DFE-DB-02 duas origens do mesmo processo recusam a planilha sem auditar sucesso", async () => {
       await withTenantRls(admin, tenant.tenantId, async (tx) => {
         await tx.historicalRecord.create({ data: {

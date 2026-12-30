@@ -12,6 +12,8 @@ test("T-DFE-01 leitor mantém o número original e consulta só a página em uma
   const tx = { $queryRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => {
     calls++;
     const text = sql.join("?").replace(/\s+/g, " ");
+    assert.match(text, /LEFT JOIN historical_records/);
+    assert.match(text, /h\.source_key IS NOT NULL/);
     assert.match(text, /h\.tenant_id = \?::uuid/);
     assert.match(text, /m\.tenant_id = \?::uuid/);
     assert.match(text, /m\.target_id = ANY\(\?::uuid\[\]\)/);
@@ -24,7 +26,7 @@ test("T-DFE-01 leitor mantém o número original e consulta só a página em uma
     assert.ok(!text.includes("h.payload AS") && !text.includes("SELECT *"));
     assert.equal(values.filter((value) => value === tenantId).length, 2);
     assert.deepEqual(values.find(Array.isArray), [processId]);
-    return [{ processId, fiscalNumber: "000123" }];
+    return [{ processId, sourcePresent: true, fiscalNumber: "000123" }];
   } } as never;
   assert.deepEqual([...(await repository.readFiscalNumbers(tx, tenantId, [processId]))], [[processId, "000123"]]);
   assert.equal(calls, 1);
@@ -37,27 +39,32 @@ test("T-DFE-02 página vazia não lê histórico", async () => {
 
 test("T-DFE-03 ausência de DF-e não inventa número e mantém zero fornecido", async () => {
   for (const value of [null, "", "   "]) {
-    const tx = { $queryRaw: async () => [{ processId, fiscalNumber: value }] } as never;
+    const tx = { $queryRaw: async () => [{ processId, sourcePresent: true, fiscalNumber: value }] } as never;
     assert.equal((await repository.readFiscalNumbers(tx, tenantId, [processId])).size, 0);
   }
   const empty = { $queryRaw: async () => [] } as never;
   assert.equal((await repository.readFiscalNumbers(empty, tenantId, [processId])).size, 0);
-  const zero = { $queryRaw: async () => [{ processId, fiscalNumber: 0 }] } as never;
+  const zero = { $queryRaw: async () => [{ processId, sourcePresent: true, fiscalNumber: 0 }] } as never;
   assert.equal((await repository.readFiscalNumbers(zero, tenantId, [processId])).get(processId), "0");
 });
 
 test("T-DFE-04 resultado ambíguo recusa mesmo com números iguais ou ausentes", async () => {
   for (const numbers of [["1", "2"], ["1", "1"], [null, null], [null, "1"]]) {
-    const tx = { $queryRaw: async () => numbers.map((fiscalNumber) => ({ processId, fiscalNumber })) } as never;
+    const tx = { $queryRaw: async () => numbers.map((fiscalNumber) => ({ processId, sourcePresent: true, fiscalNumber })) } as never;
     await assert.rejects(repository.readFiscalNumbers(tx, tenantId, [processId]), { reason: "export_failed" });
   }
 });
 
 test("T-DFE-05 resultado fora da página ou número inválido recusa o arquivo", async () => {
-  const outside = { $queryRaw: async () => [{ processId: randomUUID(), fiscalNumber: "123" }] } as never;
+  const outside = { $queryRaw: async () => [{ processId: randomUUID(), sourcePresent: true, fiscalNumber: "123" }] } as never;
   await assert.rejects(repository.readFiscalNumbers(outside, tenantId, [processId]), { reason: "export_failed" });
   for (const fiscalNumber of [{ n: "123" }, ["123"], true, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-    const tx = { $queryRaw: async () => [{ processId, fiscalNumber }] } as never;
+    const tx = { $queryRaw: async () => [{ processId, sourcePresent: true, fiscalNumber }] } as never;
     await assert.rejects(repository.readFiscalNumbers(tx, tenantId, [processId]), { reason: "export_failed" });
   }
+});
+
+test("T-DFE-10 mapa sem original não prova ausência de DF-e", async () => {
+  const tx = { $queryRaw: async () => [{ processId, fiscalNumber: null, sourcePresent: false }] } as never;
+  await assert.rejects(repository.readFiscalNumbers(tx, tenantId, [processId]), { reason: "export_failed" });
 });
