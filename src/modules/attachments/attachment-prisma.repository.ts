@@ -273,7 +273,7 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
               AND c.code = ${projection.requirementCode} AND c.note IS NULL
               AND CASE WHEN ${projection.mode} = 'satisfies'
                 THEN c.satisfied AND c.checked_by IS NOT DISTINCT FROM a.uploaded_by
-                  AND c.checked_at IS NOT DISTINCT FROM a.uploaded_at
+                  AND date_trunc('milliseconds', c.checked_at) IS NOT DISTINCT FROM date_trunc('milliseconds', a.uploaded_at)
                 ELSE NOT c.satisfied AND c.checked_by IS NULL AND c.checked_at IS NULL
               END
             )

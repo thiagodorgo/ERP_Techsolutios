@@ -220,10 +220,27 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       const file = await seedAttachment("custody_document", process.id, {
         documentType: "crlv", expurgo_fixture: "falha_commit",
       });
-      const check = await admin.releaseRequirementCheck.create({
-        data: { tenant_id: tenant.id, release_id: release.id, code: "OWNERSHIP_PROOF", label: "Propriedade",
-          satisfied: true, attachment_id: file.id, checked_by: user.id, checked_at: file.uploaded_at },
+      await admin.$executeRaw`
+        UPDATE attachments SET uploaded_at = '2026-12-30 08:00:00.123456+00'::timestamptz
+        WHERE tenant_id = ${tenant.id}::uuid AND id = ${file.id}::uuid
+      `;
+      const requirement = await admin.releaseRequirementCheck.create({
+        data: { tenant_id: tenant.id, release_id: release.id, code: "OWNERSHIP_PROOF", label: "Propriedade" },
       });
+      const { syncCustodyDocumentReleaseRequirements } = await import("../src/modules/release/release-document-requirements.prisma.js");
+      await withTenantRls(runtime, tenant.id, (tx) => syncCustodyDocumentReleaseRequirements(tx, {
+        tenantId: tenant.id, processId: process.id, documentTypes: ["crlv"],
+      }));
+      const check = await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: requirement.id } });
+      assert.equal(check.satisfied, true);
+      assert.equal(check.checked_by, user.id);
+      assert.equal(check.attachment_id, file.id);
+      assert.equal(check.checked_at?.toISOString(), "2026-12-30T08:00:00.123Z");
+      const [precision] = await admin.$queryRaw<Array<{ microseconds: number }>>`
+        SELECT (EXTRACT(MICROSECONDS FROM uploaded_at)::integer % 1000) AS microseconds
+        FROM attachments WHERE tenant_id = ${tenant.id}::uuid AND id = ${file.id}::uuid
+      `;
+      assert.equal(precision?.microseconds, 456);
       assert.equal((await call("DELETE", `/${file.id}`)).status, 400);
       assert.equal((await row(file.id)).purge_requested_at, null);
       assert.deepEqual(await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: check.id } }), check);
@@ -247,6 +264,46 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       assert.deepEqual((await releases.readApproval(approval)).documents, []);
       assert.ok(attachments.has(file.storage_key!));
       await sweepPendingAttachmentPurges(tenant.id, repository);
+    });
+
+    await t.test("T-ANX-DB-04-MANUAL custódia: procuração vinculada manualmente mantém 409", async () => {
+      const branch = await admin.branch.create({ data: { tenant_id: tenant.id, name: "Filial", code: randomUUID() } });
+      const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branch.id, name: "Pátio", address: "Rua" } });
+      const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Convênio", scope: "PUBLIC_AGREEMENT" } });
+      const process = await seedCustodyProcess(profile, yard.id, new Date());
+      const release = await admin.impoundRelease.create({ data: { tenant_id: tenant.id, process_id: process.id } });
+      const requirement = await admin.releaseRequirementCheck.create({
+        data: { tenant_id: tenant.id, release_id: release.id, code: "OWNER_ID", label: "Identificação" },
+      });
+      const { RlsPrismaReleaseRepository } = await import("../src/modules/release/release-prisma.repository.js");
+      const { syncCustodyDocumentReleaseRequirements } = await import("../src/modules/release/release-document-requirements.prisma.js");
+      const releases = new RlsPrismaReleaseRepository(runtime);
+      const mark = {
+        tenantId: tenant.id, releaseId: release.id, code: "OWNER_ID" as const, actorId: user.id,
+        satisfied: false, occurredAt: new Date(),
+      };
+      const beforeUpload = await releases.setRequirementCheck(mark);
+      assert.equal(beforeUpload.attachmentId, undefined);
+      const file = await seedAttachment("custody_document", process.id, { documentType: "procuracao" });
+      await withTenantRls(runtime, tenant.id, (tx) => syncCustodyDocumentReleaseRequirements(tx, {
+        tenantId: tenant.id, processId: process.id, documentTypes: ["procuracao"],
+      }));
+      const projected = await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: requirement.id } });
+      assert.equal(projected.attachment_id, file.id);
+      assert.equal(projected.checked_by, user.id);
+      assert.equal(projected.checked_at, null);
+
+      await releases.setRequirementCheck({ ...mark, attachmentId: file.id });
+      const linked = await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: requirement.id } });
+      const linkFields = ({ attachment_id, checked_by, checked_at, satisfied, note }: typeof linked) =>
+        ({ attachment_id, checked_by, checked_at, satisfied, note });
+      assert.deepEqual(linkFields(linked), linkFields(projected));
+      assert.equal((await call("DELETE", `/${file.id}`)).status, 409);
+      assert.equal((await row(file.id)).purge_requested_at, null);
+      assert.deepEqual(await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: requirement.id } }), linked);
+      const download = await call("GET", `/${file.id}/download`);
+      assert.equal(download.status, 200);
+      assert.deepEqual(Buffer.from(await download.arrayBuffer()), PNG_BYTES);
     });
 
     await t.test("T-ANX-DB-RETENCAO: cada referência protege o arquivo antes da marca e na varredura", async (matrix) => {
