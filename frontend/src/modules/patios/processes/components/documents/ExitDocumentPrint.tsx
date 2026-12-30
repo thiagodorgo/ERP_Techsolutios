@@ -23,11 +23,11 @@ import { TermoOficinaDocument } from "./TermoOficinaDocument";
 // abre com o retrato e "Imprimir" repete esse retrato; "Emitir de novo" guarda outro, com os dados de hoje. Ainda não
 // emitido, a folha é uma prévia. `window.print()` só corre com o retrato devolvido pelo servidor já desenhado.
 const overlay: CSSProperties = {
-  position: "fixed", inset: 0, background: "rgba(15,23,42,.5)", display: "grid", placeItems: "center", padding: "var(--space-16)", zIndex: 60,
+  position: "fixed", inset: 0, background: "var(--tela-veu-leve)", display: "grid", placeItems: "center", padding: "var(--space-16)", zIndex: 60,
 };
 const sheet: CSSProperties = {
   background: "var(--surface-panel)", borderRadius: 12, width: "min(1060px, 100%)", height: "min(640px, calc(100dvh - 32px))",
-  display: "grid", gridTemplateRows: "auto minmax(0, 1fr) auto", boxShadow: "0 20px 45px rgba(15,23,42,.25)",
+  display: "grid", gridTemplateRows: "auto minmax(0, 1fr) auto", boxShadow: "var(--shadow-overlay)",
 };
 const header: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "var(--space-16)", borderBottom: "1px solid var(--border-subtle)" };
 const body: CSSProperties = { padding: "var(--space-16)", overflow: "auto" };
