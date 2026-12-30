@@ -9,7 +9,8 @@ import type { FinancialTitleDirection } from "../financial-titles/financial-titl
 // nasce false (Ω4-5). Delete LÓGICO via deleted_at.
 
 export const FINANCIAL_ENTRY_DIRECTIONS = ["in", "out"] as const;
-export const FINANCIAL_ENTRY_PAYMENT_METHODS = ["cash", "pix", "boleto", "card", "transfer", "check"] as const;
+export const FINANCIAL_ENTRY_INPUT_PAYMENT_METHODS = ["cash", "pix", "boleto", "card", "transfer", "check"] as const;
+export const FINANCIAL_ENTRY_PAYMENT_METHODS = [...FINANCIAL_ENTRY_INPUT_PAYMENT_METHODS, "counter_received"] as const;
 export const FINANCIAL_ENTRY_CURRENCIES = ["BRL"] as const;
 
 // Ω4-5 — divergence_type ∈ {value,date}: "conciliado com ressalva" (bate no extrato, mas VALOR ou DATA

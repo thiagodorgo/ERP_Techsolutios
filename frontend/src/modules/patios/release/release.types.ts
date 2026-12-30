@@ -147,7 +147,7 @@ export type SettleResult = {
 /** O ato registrado como a tela o mostra: `chargeCount` são as cobranças pagas neste ato, as da prévia que ele confirmou. */
 export type RegisteredSettlement = SettleResult & { readonly chargeCount: number };
 
-export type SettlementPaymentMethod = "pix" | "card" | "transfer" | "boleto" | "cash";
+export type SettlementPaymentMethod = "counter_received" | "transfer" | "boleto" | "cash";
 export type SettlementAccountProblem = "yard_account_missing" | "yard_account_inactive" | "account_currency_mismatch";
 
 // GET /impound-processes/:id/charges/settlement-preview: o que o ato aceita AGORA. Toda conta é do servidor.

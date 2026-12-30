@@ -230,8 +230,10 @@ async function submit(root: MiniDomNode, times = 1) {
   });
   await idle();
 }
-async function choosePix(root: MiniDomNode) {
-  await act(async () => (propsOf(field(root, "meio")[0]!).onChange as () => void)());
+async function chooseCounter(root: MiniDomNode) {
+  const option = field(root, "meio").find(element => propsOf(element).value === "counter_received");
+  assert.ok(option, "a opcao conjunta de balcao esta disponivel");
+  await act(async () => (propsOf(option).onChange as () => void)());
 }
 async function expire() {
   assert.equal(expiries.size, 1, "há um prazo de validade correndo, e só um");
@@ -256,6 +258,10 @@ test("T-B-04: pop-up paisagem mostra valor somente leitura, conta, meio, data e 
     assert.equal(columns.childNodes.length, 3);
     assert.match(said(view.container), /Total a receberR\$ 300,00/);
     assert.match(said(view.container), /Conta do pátioConta do pátio/);
+    assert.deepEqual(field(view.container, "meio").map(el => propsOf(el).value), [
+      "counter_received", "transfer", "boleto", "cash",
+    ]);
+    assert.match(said(view.container), /Recebido no balc\u00e3o/);
     const fields = elements(window_, (el) => ["input", "textarea", "select"].includes(el.localName));
     assert.deepEqual([...new Set(fields.map((el) => propsOf(el).name))], ["meio", "data", "observacao"], "nem valor nem conta se digitam");
     for (const el of fields) assert.ok(el.closest("label") && text(el.closest("label")!).trim() !== "", `${String(propsOf(el).name)} tem rótulo`);
@@ -296,7 +302,7 @@ test("T-B-04: pop-up paisagem mostra valor somente leitura, conta, meio, data e 
   await t.test("enviando, com os campos travados, o foco continua na janela", async () => {
     let answer: (reply: Reply) => void = () => undefined;
     const view = await mount({ previews: [preview()], settles: [new Promise<Reply>((resolve) => (answer = resolve))] });
-    await choosePix(view.container);
+    await chooseCounter(view.container);
     await submit(view.container);
     assert.match(said(view.container), /Registrando…/);
     assert.equal(focused(), dialog(view.container)!.querySelector("[data-quitacao]"));
@@ -333,7 +339,7 @@ test("T-B-05: contas loading, empty, error, stale e sem acesso não permitem con
   await t.test("valor lido há 5 minutos: avisa, não envia, e só volta a registrar depois de atualizar", async () => {
     const view = await mount({ previews: [preview()], settles: [ok(SETTLED)] });
     const root = view.container;
-    await choosePix(root);
+    await chooseCounter(root);
     assert.doesNotMatch(said(root), /desatualizado/i);
     await expire();
     assert.match(said(root), /Valor desatualizado/);
@@ -351,12 +357,13 @@ test("T-B-05: contas loading, empty, error, stale e sem acesso não permitem con
 
   await t.test("o valor mudou nesse tempo: mostra os dois e envia o novo", async () => {
     const view = await mount({ previews: [preview(), preview({ amount: "350.00", chargeCount: 4 })], settles: [ok(SETTLED)] });
-    await choosePix(view.container);
+    await chooseCounter(view.container);
     await expire();
     await submit(view.container);
     assert.match(said(view.container), /O valor mudou de R\$ 300,00 para R\$ 350,00/);
     await submit(view.container);
     assert.equal(sent[0]!.amount, "350.00");
+    assert.equal(sent[0]!.payment_method, "counter_received");
     await view.unmount();
   });
 
@@ -372,7 +379,7 @@ test("T-B-05: contas loading, empty, error, stale e sem acesso não permitem con
 
   await t.test("computador que dormiu com a janela aberta: o relógio decide, mesmo sem o prazo ter disparado", async () => {
     const view = await mount({ previews: [preview()] });
-    await choosePix(view.container);
+    await chooseCounter(view.container);
     const opened = realNow();
     Date.now = () => opened + FIVE_MINUTES + 1_000;
     await submit(view.container);
@@ -386,7 +393,7 @@ test("T-B-05: contas loading, empty, error, stale e sem acesso não permitem con
 test("T-B-06: mesma abertura reutiliza client_action_id no erro/reenvio e nova abertura gera outra chave", async () => {
   const view = await mount({ previews: [preview()], settles: ["offline", refusal(422, "period_closed"), ok(SETTLED)] });
   const root = view.container;
-  await choosePix(root);
+  await chooseCounter(root);
   await submit(root, 2);
   assert.equal(sent.length, 1, "clique duplo, um envio");
   await expire();
@@ -397,7 +404,7 @@ test("T-B-06: mesma abertura reutiliza client_action_id no erro/reenvio e nova a
   const again = await mount({ previews: [preview()], settles: [refusal(422, "account_inactive")] });
   const keys: unknown[] = [];
   for (let i = 0; i < 2; i++) {
-    await choosePix(again.container);
+    await chooseCounter(again.container);
     await submit(again.container);
     keys.push(sent.at(-1)!.client_action_id);
     await key("Escape");
@@ -432,7 +439,7 @@ const EXTRATO = `${DAY_STATEMENT}&lancamento=${ENTRY_ID}`;
 async function settleFromPanel(permissions: readonly string[], reply: Reply = settledWith({}), first: Reply = preview({ account: { id: ACCOUNT, name: "Conta do pátio" } }), options: { appearance?: "A" | "B" | "C"; accountLocation?: typeof accountLocation } = {}) {
   const view = await mount({ previews: [first, preview({ kind: "nothing_due", amount: "0.00", chargeCount: 0 })], settles: [reply], permissions, panel: true, ...options });
   await press(settleButton(view.container));
-  if (field(view.container, "meio")[0]) await choosePix(view.container);
+  if (field(view.container, "meio")[0]) await chooseCounter(view.container);
   await submit(view.container);
   assert.match(said(view.container), /Quitação registrada|Acerto registrado/);
   return view;
@@ -461,7 +468,7 @@ test("T-B-03: gate exige as portas do servidor e conta legível; atalhos exigem 
   await t.test("sem conta que receba, não há como confirmar", async () => {
     const view = await mount({ previews: [preview({ account: null, accountProblem: "yard_account_missing" })], panel: true });
     await press(settleButton(view.container));
-    await choosePix(view.container);
+    await chooseCounter(view.container);
     await submit(view.container);
     assert.equal(propsOf(button(view.container, /^Registrar R\$/)!).disabled, true);
     assert.equal(sent.length, 0);

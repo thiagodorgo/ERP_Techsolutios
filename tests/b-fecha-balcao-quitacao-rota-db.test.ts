@@ -283,12 +283,26 @@ if (!connectionString) {
     // Total, com uma diária além do devido: a guia soma 350, o ato cobra 300 e estorna a que sobra.
     const total = await seedProcess(a, { dailies: 3 });
     assert.deepEqual(refusal(await pay(total.id, { amount: "350.00" })), [409, "amount_mismatch"], "o saldo da guia é recusado");
-    const paid = await pay(total.id);
+    const { createVehicleMarginReportRepository } = await import("../src/modules/impound-payments/vehicle-margin-report.prisma.js");
+    const report = createVehicleMarginReportRepository(h.role.client);
+    const before = await report.read(a.tenantId, { yardId: a.yardX });
+    const paid = await pay(total.id, { payment_method: "counter_received" });
     assert.equal(paid.status, 200, JSON.stringify(paid.body));
     assert.deepEqual([paid.body.data.settlement.amount, paid.body.data.estornoCount, paid.body.data.replayed], ["300.00", 1, false]);
+    assert.equal(paid.body.data.settlement.paymentMethod, "counter_received");
+    const manual = await h.admin.impoundManualSettlement.findUniqueOrThrow({
+      where: { id: paid.body.data.settlement.id },
+    });
+    assert.deepEqual([manual.origin, manual.payment_method, manual.amount.toFixed(2)], [
+      "counter", "counter_received", "300.00",
+    ]);
+    const after = await report.read(a.tenantId, { yardId: a.yardX });
+    assert.equal(after.totalCount - before.totalCount, 1);
+    assert.equal(after.totalReceivedCents - before.totalReceivedCents, 30_000);
+    assert.ok(after.rows.every(row => row.charged === false));
     const [entry] = await h.admin.$queryRawUnsafe<Array<Record<string, string>>>(
-      `SELECT amount::numeric(12,2)::text AS amount, account_id::text AS account, created_by::text AS who FROM financial_entries WHERE id = $1::uuid`, paid.body.data.settlement.entryId);
-    assert.deepEqual(entry, { amount: "300.00", account: a.accountId, who: who.userId });
+      `SELECT amount::numeric(12,2)::text AS amount, account_id::text AS account, created_by::text AS who, payment_method AS method FROM financial_entries WHERE id = $1::uuid`, paid.body.data.settlement.entryId);
+    assert.deepEqual(entry, { amount: "300.00", account: a.accountId, who: who.userId, method: "counter_received" });
     const done = (await preview(who, total.id)).body.data;
     assert.deepEqual([done.kind, done.amount, done.chargeCount, done.reversedDailyCount], ["nothing_due", "0.00", 0, 0]);
 

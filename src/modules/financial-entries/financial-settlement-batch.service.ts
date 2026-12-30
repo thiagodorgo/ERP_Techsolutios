@@ -13,7 +13,7 @@ import {
   assertTitleSettleableInUnit,
   type FinancialEntryClassificationResolver,
 } from "./financial-entry.service.js";
-import { FINANCIAL_ENTRY_PAYMENT_METHODS } from "./financial-entry.types.js";
+import { FINANCIAL_ENTRY_INPUT_PAYMENT_METHODS } from "./financial-entry.types.js";
 import { parseLimit, parseOccurredAt, parseOffset, parseOptionalFilterDate } from "./financial-entry.validators.js";
 import { runLedgerWrite } from "./ledger-conflict-retry.js";
 import type { FinancialSettlementBatchUow, SettlementBatchTransaction, StoredSettlementBatch } from "./financial-settlement-batch.repository.js";
@@ -245,7 +245,7 @@ function makePreview(
       totalsByPaymentMethod[part.paymentMethod] = (totalsByPaymentMethod[part.paymentMethod] ?? 0) + part.amountCents;
     }
   }
-  for (const method of FINANCIAL_ENTRY_PAYMENT_METHODS) {
+  for (const method of FINANCIAL_ENTRY_INPUT_PAYMENT_METHODS) {
     const cents = totalsByPaymentMethod[method];
     if (cents !== undefined) totalsByPaymentMethod[method] = cents / 100;
   }
@@ -311,7 +311,7 @@ export function parseSettlementBatchInput(raw: Record<string, unknown>): CreateS
 
 function parsePart(value: unknown): SettlementBatchPart {
   const raw = record(value, "invalid_part", "Each part must be an object.");
-  const paymentMethod = FINANCIAL_ENTRY_PAYMENT_METHODS.find((method) => method === (raw.payment_method ?? raw.paymentMethod));
+  const paymentMethod = FINANCIAL_ENTRY_INPUT_PAYMENT_METHODS.find((method) => method === (raw.payment_method ?? raw.paymentMethod));
   if (paymentMethod === undefined) throw batchError(400, "invalid_payment_method", "payment_method is invalid.");
   const rawCategory = raw.financial_category_id ?? raw.financialCategoryId;
   const noCategory = rawCategory === undefined || rawCategory === null || rawCategory === "";
