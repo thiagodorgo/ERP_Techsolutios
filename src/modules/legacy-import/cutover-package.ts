@@ -98,10 +98,12 @@ function hasProductionAuthorization(value: unknown): boolean {
 }
 
 function readScope(value: unknown): PackageScope | undefined {
-  if (!isRecord(value) || !isCutoverIdentity(value) || !safeString(value.organization_ref, OPAQUE_REF)
+  if (!isRecord(value)) return undefined;
+  const organizationRef = safeString(value.organization_ref, OPAQUE_REF);
+  if (!organizationRef || !isCutoverIdentity(value)
     || !safeString(value.batch_ref, OPAQUE_REF)) return undefined;
   return {
-    organization_ref: value.organization_ref as string,
+    organization_ref: organizationRef,
     batch_ref: value.batch_ref,
     snapshot_sha256: value.snapshot_sha256,
     manifest_sha256: value.manifest_sha256,
