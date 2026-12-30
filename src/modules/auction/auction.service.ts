@@ -6,6 +6,7 @@ import { notifySettledLotsAfterCommit, type SettledLotNotifier } from "./auction
 import { env } from "../../config/env.js";
 import { deriveBusinessDate } from "../../config/business-time.js";
 import { canAccessRequiredYard, canAccessScopedResource, resolveActorAccessScope, resolveEffectiveActorAccessScope, scopeFromPersistedRows, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { canReadNonDebtMoney } from "../core-saas/permissions/money-visibility.js";
 import { canReadBranchResource, canWriteBranchResource, resolveReadableBranchResourceScope, RlsYardBranchReader, type ReadableBranchResourceScope, type YardBranchReader } from "../core-saas/access-scope/branch-resource-scope.js";
 import { LEGAL_RESTRICTION_TYPE_LABELS } from "../impound/impound.dto.js";
 import { getMemoryVehicleTypeRepositoryForTests } from "../vehicle-types/vehicle-types.service.js";
@@ -38,7 +39,8 @@ import { AUCTION_EVENT_SITUATIONS, AUCTION_EVENT_SORT_FIELDS, AUCTION_EVENT_WIND
 import { auctionReadinessLotError, markAuctionReadinessError, requireNewAuctionLotClassification } from "./auction-readiness-error.js";
 import { custodyDocumentationGap as resolveCustodyDocumentationGap } from "./auction.custody-documentation.js";
 import { assertSameRecordedAuctionDay, auctionDailyStop, requireAuctionOn } from "./auction-daily-stop.js";
-import { readAuctionDate, assertSameSale, resultDiffersError, resultLineCode, RESULT_DIFFERS_LINE_CODE } from "./auction-result-compare.js";
+import { readAuctionDate, assertSameSale, changedResultFields, resultDiffersError, resultLineCode, standingResult, RESULT_DIFFERS_LINE_CODE } from "./auction-result-compare.js";
+import { assertSeesSaleMoney, AuctionResultDifferenceService } from "./auction-result-difference.service.js";
 import { allowsAuctioneerSale, requireAuctioneerSaleAmount, assertSecondPerson, findActiveSale, isSaleAuthor, resolveSecondPerson, LOT_NOT_IN_EVENT_MESSAGE, saleDailiesUnpostable, assertNoStandingSale, type AuctionEventLotRef, type AuctionSaleAccrual, type AuctionSaleWriteInput } from "./auction.repository.js";
 import { parseSamePersonReason } from "../release/release-approval.js";
 import { createMemoryNotificationService as createMemoryRecipientNotificationService } from "../notifications/notification.service.js";
@@ -55,6 +57,7 @@ import {
   type AuctionOutcome,
   type AuctionProfile,
   type AuctionLotRecord,
+  type AuctionResultImportRecord,
   type AuctionResultImportRowRecord,
   type AuctionStateSnapshot,
   type AuctionView,
@@ -106,6 +109,25 @@ type ImportLine = { readonly row: number; readonly status: string; readonly code
 
 export function toPublicReceipt(row: AuctionResultImportRowRecord): ImportLine {
   return { row: row.rowNumber, status: row.status, code: row.errorCode, reason: row.errorReason, attempt_id: row.attemptId };
+}
+
+// B-LEILAO V2 (CA-E19) — o batch terminal enriquecido com o contexto de replay: o atalho do arquivo repetido só vale
+// enquanto TODO recibo guardado ainda confere com o que está gravado HOJE.
+type ResultImportReplay = AuctionResultImportRecord & {
+  readonly replayActor: AuctionActorContext;
+  readonly replayLine: (rowNumber: number) => (name: string) => string | undefined;
+  readonly replayInvalid: ReadonlyMap<number, ImportLine>;
+  readonly replayRows: readonly AuctionResultImportRowRecord[];
+};
+
+// Repetição pura: o recibo conta o que aconteceu naquele dia, sem re-conferência (a conferência é o receiptsStillMatch).
+function replayedImport(existing: ResultImportReplay) {
+  const lines: ImportLine[] = [...existing.replayInvalid.values()];
+  for (const receipt of existing.replayRows) {
+    if (!existing.replayInvalid.has(receipt.rowNumber)) lines.push(toPublicReceipt(receipt));
+  }
+  lines.sort((a, b) => a.row - b.row);
+  return { importId: existing.id, fileSha256: existing.fileSha256, rowCount: existing.rowCount, ...tallyImport(lines), rows: lines, created: false };
 }
 
 function tallyImport(lines: readonly ImportLine[]) {
@@ -171,6 +193,8 @@ export class AuctionService {
       readonly custodyGap?: (tenantId: string, processId: string, yardId?: string) => Promise<string | undefined>;
       readonly debtsSettled: AuctionDebtsSettledPort;
     },
+    // B-LEILAO-ENVIO-E-RETORNO (V2) — correção do resultado confirmada por outra pessoa.
+    private readonly differences?: AuctionResultDifferenceService,
   ) {}
 
   // B-LEG-M06-01c-P2 (P2-1.2) — guarda única de filial/organização antes de qualquer escrita em results/import/withdraw.
@@ -1092,18 +1116,20 @@ export class AuctionService {
     // Idempotência de arquivo (a): replay do MESMO sha em batch TERMINAL (COMPLETE/PARTIAL) → MESMO batch + recibos já
     // persistidos, sem novo efeito. Batch PROCESSING/INTERRUPTED (janela de crash entre o commit do ato e a gravação do
     // recibo) cai na RECONCILIAÇÃO: as linhas pendentes são reprocessadas de forma idempotente (R2-1886 §2.5 / M-R6).
-    const existing = await this.repository.getResultImportBySha256?.(actor.tenantId, normalizedEventId, fileSha256);
-    const reconcile = existing !== undefined && (existing.status === "PROCESSING" || existing.status === "INTERRUPTED");
+    const existingRecord = await this.repository.getResultImportBySha256?.(actor.tenantId, normalizedEventId, fileSha256);
+    const reconcile = existingRecord !== undefined && (existingRecord.status === "PROCESSING" || existingRecord.status === "INTERRUPTED");
+    const existing: ResultImportReplay | undefined = existingRecord === undefined ? undefined : {
+      ...existingRecord,
+      replayActor: actor,
+      replayLine: lineReader,
+      replayInvalid: invalidLines,
+      replayRows: (await this.repository.listResultImportRows?.(actor.tenantId, existingRecord.id)) ?? [],
+    };
     if (existing && !reconcile) {
-      const receipts = (await this.repository.listResultImportRows?.(actor.tenantId, existing.id)) ?? [];
-      const lines = [...invalidLines.values()];
-      for (const receipt of receipts) {
-        if (!invalidLines.has(receipt.rowNumber)) {
-          lines.push(await this.receiptLine(actor.tenantId, receipt, lineReader(receipt.rowNumber)));
-        }
-      }
-      lines.sort((a, b) => a.row - b.row);
-      return { importId: existing.id, fileSha256: existing.fileSha256, rowCount: existing.rowCount, ...tallyImport(lines), rows: lines, created: false };
+      if (await this.receiptsStillMatch(existing)) return replayedImport(existing);
+      // CA-E19: depois de uma correção confirmada, reenviar o arquivo antigo MOSTRA A DIFERENÇA (cria a pendente e
+      // sai PARTIAL); nunca responde "completo" com o valor que já não vale, nem desfaz em silêncio.
+      return this.replayWithDifferences(existing);
     }
 
     // Cria (ou REIVINDICA, se um import concorrente venceu a janela) o batch PROCESSING.
@@ -1240,6 +1266,14 @@ export class AuctionService {
         const reason = ae?.message ?? (err instanceof ImpoundError ? err.message : "Não foi possível registrar o resultado.");
         rows.push({ row: lineNo, status: "REJECTED", code, reason, ...(ae?.changed ? { changed: ae.changed } : {}) });
         await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, processId: ae?.changed ? targetProcessId : undefined, status: "REJECTED", errorCode: code, errorReason: reason });
+        // B-LEILAO V2: a importação que traz resultado diferente do gravado CRIA A DIFERENÇA PENDENTE (outra pessoa decide).
+        if (code === RESULT_DIFFERS_LINE_CODE && targetProcessId) {
+          await this.noteResultDifference(actor, normalizedEventId, targetProcessId, {
+            round_number: getCol(cols, "round_number"), outcome: getCol(cols, "outcome"),
+            sold_amount: getCol(cols, "sold_amount"), winner_ref: getCol(cols, "winner_ref"),
+            sale_note_reference: getCol(cols, "sale_note_reference"),
+          }, importId, lineNo);
+        }
       }
     }
 
@@ -1248,6 +1282,150 @@ export class AuctionService {
       await this.repository.finalizeResultImport({ tenantId: actor.tenantId, importId, status: finalStatus, appliedCount, replayedCount, rejectedCount });
     }
     return { importId, fileSha256, rowCount: dataLines.length, ...tallyImport(rows), rows, created: !existing };
+  }
+
+  // CA-E19 (M-E22) — cada recibo terminal é conferido com o que vale HOJE; só leitura, o recibo guardado não muda.
+  private async receiptsStillMatch(existing: ResultImportReplay): Promise<boolean> {
+    for (const receipt of existing.replayRows) {
+      if (existing.replayInvalid.has(receipt.rowNumber)) continue;
+      const stored = toPublicReceipt(receipt);
+      const line = await this.receiptLine(existing.replayActor.tenantId, receipt, existing.replayLine(receipt.rowNumber));
+      if (line.status !== stored.status || line.code !== stored.code) return false;
+    }
+    return true;
+  }
+
+  // Estado derivou do arquivo: o reenvio antigo MOSTRA as diferenças (linhas RESULT_DIFFERS + pendências criadas).
+  private async replayWithDifferences(existing: ResultImportReplay) {
+    const actor = existing.replayActor;
+    const lines: ImportLine[] = [...existing.replayInvalid.values()];
+    for (const receipt of existing.replayRows) {
+      if (existing.replayInvalid.has(receipt.rowNumber)) continue;
+      const read = existing.replayLine(receipt.rowNumber);
+      const line = await this.receiptLine(actor.tenantId, receipt, read);
+      lines.push(line);
+      if (line.code === RESULT_DIFFERS_LINE_CODE && receipt.processId) {
+        await this.noteResultDifference(actor, existing.eventId, receipt.processId, {
+          round_number: read("round_number"), outcome: read("outcome"), sold_amount: read("sold_amount"),
+          winner_ref: read("winner_ref"), sale_note_reference: read("sale_note_reference"),
+        }, existing.id, receipt.rowNumber);
+      }
+    }
+    lines.sort((a, b) => a.row - b.row);
+    return { importId: existing.id, fileSha256: existing.fileSha256, rowCount: existing.rowCount, ...tallyImport(lines), rows: lines, created: false };
+  }
+
+  // B-LEILAO V2 — cria a diferença pendente (uma por processo+rodada; reenvios repetidos não empilham). "Não pago"
+  // não é correção: a falta de pagamento é registrada em rodada nova (V1), nunca vira diferença decidível.
+  private async noteResultDifference(
+    actor: AuctionActorContext,
+    eventId: string,
+    processId: string,
+    body: { readonly round_number?: string; readonly outcome?: string; readonly sold_amount?: string; readonly winner_ref?: string; readonly sale_note_reference?: string },
+    importId?: string,
+    rowNumber?: number,
+  ): Promise<void> {
+    if (!this.differences) return;
+    const roundNumber = Number(body.round_number ?? "0");
+    if (!Number.isInteger(roundNumber) || roundNumber < 1) return;
+    const outcome = body.outcome;
+    if (outcome !== "SOLD" && outcome !== "DESERTED") return;
+    const state = await this.repository.getState(actor.tenantId, processId);
+    const attempt = state?.attempts.find((candidate) => candidate.roundNumber === roundNumber);
+    if (!state || !attempt) return;
+    const saved = standingResult(attempt, state.attempts);
+    const money = (value: string | undefined): string | undefined => {
+      const text = (value ?? "").trim();
+      return /^\d+(\.\d{1,2})?$/.test(text) ? text : undefined;
+    };
+    const proposed = {
+      outcome: outcome as AuctionOutcome,
+      soldAmount: money(body.sold_amount),
+      winnerRef: (body.winner_ref ?? "").trim() || undefined,
+      saleNoteReference: (body.sale_note_reference ?? "").trim() || undefined,
+    };
+    const changed = changedResultFields(saved, proposed);
+    if (changed.length === 0) return;
+    await this.differences.createPending({
+      tenantId: actor.tenantId, eventId, processId, roundNumber,
+      ...(importId ? { importId } : {}),
+      ...(rowNumber ? { importRowNumber: rowNumber } : {}),
+      saved, proposed, changedFields: changed,
+      ...(actor.userId ? { proposedBy: actor.userId } : {}),
+      proposedAt: new Date(),
+    });
+  }
+
+  // B-LEILAO V2 — GET /auction-events/:eventId/result-differences: lista as pendentes (só as dos pátios da pessoa).
+  async listResultDifferences(actor: AuctionActorContext, eventId: string) {
+    const normalizedEventId = parseRequiredUuid(eventId, "eventId");
+    await this.requireEventInScope(actor, normalizedEventId);
+    const can = (permission: string) => (actor.permissions ?? []).includes(permission);
+    const canCorrect = can("auction:record_result") && can("impound:transition") && canReadNonDebtMoney(actor.permissions ?? []);
+    if (!this.differences) return { differences: [], can_correct: false };
+    const scope = await resolveScope(this.accessScopes, actor);
+    return { ...(await this.differences.list(actor, normalizedEventId, scope)), can_correct: canCorrect };
+  }
+
+  // B-LEILAO V2 — POST /auction-events/:eventId/result-differences: a correção pedida na tela, sem planilha. Só cria a
+  // diferença pendente da venda em pé; nada muda na venda até outra pessoa confirmar.
+  async proposeResultDifference(actor: AuctionActorContext, eventId: string, body: RawRecord) {
+    const normalizedEventId = parseRequiredUuid(eventId, "eventId");
+    if (Object.keys(body).some((key) => !["process_id", "outcome", "sold_amount"].includes(key))) {
+      throw new AuctionError(400, "AUCTION_INVALID", "invalid_result_difference_body", "The request has a field that is not accepted here.");
+    }
+    const processId = parseRequiredUuid(body.process_id, "process_id");
+    if (body.outcome !== "SOLD" && body.outcome !== "DESERTED") {
+      throw new AuctionError(422, "AUCTION_INVALID", "outcome_invalid", "outcome must be SOLD or DESERTED.");
+    }
+    const soldAmount = body.sold_amount;
+    const amountOk = body.outcome === "SOLD"
+      ? typeof soldAmount === "string" && /^(0|[1-9]\d{0,9})\.\d{2}$/.test(soldAmount)
+      : soldAmount === undefined;
+    if (!amountOk) throw new AuctionError(422, "AUCTION_INVALID", "invalid_sale_amount", "Informe o valor da venda em reais, com duas casas.");
+    assertSeesSaleMoney(actor);
+    await this.requireEventInScope(actor, normalizedEventId);
+    const process = await this.assertAuctionProcessScope(actor, processId);
+    if (!this.differences) throw new AuctionError(503, "AUCTION_UNAVAILABLE", "result_difference_unavailable", "Result corrections are unavailable.");
+    const state = await this.repository.getState(actor.tenantId, processId);
+    const sale = state && findActiveSale(state.attempts);
+    const edict = state?.edicts.find((candidate) => candidate.roundNumber === sale?.roundNumber);
+    if (!state || !sale || edict?.eventId !== normalizedEventId) {
+      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    // Pagamento confirmado ou veículo entregue: a correção do dinheiro é no acerto, não aqui.
+    if (process.status !== "AUCTIONED") {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "vehicle_moved_on", "The sale moved on; the correction cannot be requested.");
+    }
+    const saved = standingResult(sale, state.attempts);
+    const proposed = body.outcome === "SOLD" ? { ...saved, soldAmount: soldAmount as string } : { outcome: "DESERTED" as AuctionOutcome };
+    const changedFields = changedResultFields(saved, proposed);
+    if (changedFields.length === 0) throw new AuctionError(422, "AUCTION_INVALID", "result_unchanged", "The corrected result is the same as the recorded one.");
+    const result = await this.differences.propose({
+      tenantId: actor.tenantId, eventId: normalizedEventId, processId, roundNumber: sale.roundNumber, saved, proposed, changedFields,
+      ...(actor.userId ? { proposedBy: actor.userId } : {}), proposedAt: new Date(),
+    });
+    return { ...result, processId, eventId: normalizedEventId };
+  }
+
+  // B-LEILAO V2 — POST /auction-events/:eventId/result-differences/decide: confirma ou recusa o conjunto, com motivo.
+  async decideResultDifferences(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<{ readonly decided: number; readonly status: string }> {
+    const normalizedEventId = parseRequiredUuid(eventId, "eventId");
+    await this.requireEventInScope(actor, normalizedEventId);
+    if (!this.differences) throw new AuctionError(404, "AUCTION_RESULT_DIFFERENCE_NOT_FOUND", "result_difference_not_found", "Result difference was not found.");
+    const rawIds = Array.isArray((body as { difference_ids?: unknown }).difference_ids) ? (body as { difference_ids: unknown[] }).difference_ids : [];
+    const differenceIds = rawIds.map((id) => parseRequiredUuid(String(id ?? ""), "difference_ids"));
+    const decisionRaw = String(body.decision ?? "").trim().toLowerCase();
+    if (decisionRaw !== "confirm" && decisionRaw !== "reject") {
+      throw new AuctionError(422, "AUCTION_INVALID", "decision_invalid", "decision must be confirm or reject.");
+    }
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    if (reason.length === 0 || reason.length > 500) {
+      throw new AuctionError(422, "AUCTION_INVALID", "reason_invalid", "A reason of 1 to 500 characters is required.");
+    }
+    assertSeesSaleMoney(actor);
+    const scope = await resolveScope(this.accessScopes, actor);
+    return this.differences.decide(actor, normalizedEventId, scope, { differenceIds, decision: decisionRaw as "confirm" | "reject", reason });
   }
 
   // Cria o batch PROCESSING; se outro import concorrente do MESMO sha venceu a corrida (unique event_id+file_sha256),
@@ -1471,6 +1649,13 @@ export function createMemoryAuctionService(): AuctionService {
     notifySettledLotsAfterCommit,
     memoryEventYardBranches,
     { debtsSettled: memoryDebtsSettled },
+    new AuctionResultDifferenceService(memoryAuctionRepository, {
+      processYard: async (tenantId, processId) => (await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId))?.yardId,
+      isGroupManager: (tenantId, userId, at) => memoryAuctionRepository.isActiveGroupManager(tenantId, userId, at),
+      saleRules: async (tenantId, processId, roundNumber) =>
+        (await memoryAuctionRepository.getState(tenantId, processId))?.edicts.find((edict) => edict.roundNumber === roundNumber),
+      describeVehicle: async (tenantId, processId) => describeResultVehicle(await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId)),
+    }),
   );
 }
 
@@ -1537,6 +1722,14 @@ async function createPrismaAuctionService(): Promise<AuctionService> {
     createDefaultChargeService(),
     createDefaultNotificationService(),
   ]);
+  const { PrismaAuctionResultDifferenceRepository } = await import("./auction-result-difference-prisma.repository.js");
+  const differences = new AuctionResultDifferenceService(new PrismaAuctionResultDifferenceRepository(prisma), {
+    processYard: async (tenantId, processId) => (await impound.findProcessById(tenantId, processId))?.yardId,
+    isGroupManager: (tenantId, userId, at) => repository.isActiveGroupManager(tenantId, userId, at),
+    saleRules: async (tenantId, processId, roundNumber) =>
+      (await repository.getState(tenantId, processId))?.edicts.find((edict) => edict.roundNumber === roundNumber),
+    describeVehicle: async (tenantId, processId) => describeResultVehicle(await impound.findProcessById(tenantId, processId)),
+  });
   return new AuctionService(
     repository,
     impound,
@@ -1554,6 +1747,7 @@ async function createPrismaAuctionService(): Promise<AuctionService> {
     notifySettledLotsAfterCommit,
     new RlsYardBranchReader(prisma),
     ports,
+    differences,
   );
 }
 
@@ -1827,6 +2021,10 @@ function parsePickupPartyId(value: unknown, field: string): string {
   } catch {
     throw pickupError(422, `${field}_invalid`);
   }
+}
+
+export function describeResultVehicle(process: { readonly vehiclePlate?: string | null; readonly vehicleBrand?: string | null; readonly vehicleModel?: string | null } | undefined) {
+  return process ? { plate: process.vehiclePlate ?? null, vehicle: [process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" ") || null } : undefined;
 }
 
 async function resolveScope(reader: UserAccessScopeReader | undefined, actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {

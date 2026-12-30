@@ -33,6 +33,9 @@
   "GET /api/v1/auction-events/:eventId/lots/:lotId/sent-outside": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/auction-events/:eventId/result-differences": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/auction-events/:eventId/return": {
     "classe": "SEM-DADO-DE-OS"
   },

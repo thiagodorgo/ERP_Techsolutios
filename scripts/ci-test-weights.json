@@ -617,6 +617,7 @@
     "tests/legacy-retention-migration-drill-db.test.ts": 3620,
     "tests/legacy-m01-projection-db.test.ts": 9104,
     "tests/legacy-reconcile-migration-drill-db.test.ts": 11523,
+    "tests/leilao-correcao-resultado-db.test.ts": 45000,
     "tests/leilao-deserto-db.test.ts": 14030,
     "tests/legacy-media-variant-migration-drill-db.test.ts": 47126,
     "tests/m09-02-portal-queue-log-actions-migration-drill-db.test.ts": 43013,

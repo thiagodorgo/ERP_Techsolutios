@@ -2167,6 +2167,19 @@
       "falta": null,
       "motivo": "Enfileira o aviso para um despacho de leilão existente na mesma transação em que a restrição é gravada."
     },
+    "auction_result_differences": {
+      "classe": "INTERNO",
+      "exige": ["tenant_id", "event_id", "process_id", "round_number", "saved_outcome", "proposed_outcome", "changed_fields"],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction.service.ts",
+        "funcao": "proposeResultDifference"
+      },
+      "tela": "frontend/src/modules/patios/auction/pages/RetornoLeilaoCorrecoes.tsx",
+      "teste": "tests/leilao-correcao-resultado-rota.test.ts",
+      "rotas": ["POST /api/v1/auction-events/:eventId/result-differences", "POST /api/v1/auction-events/:eventId/result-differences/decide", "POST /api/v1/auction-events/:eventId/result-import"],
+      "falta": null,
+      "motivo": "Guarda a correção pedida para um resultado já gravado, à espera da decisão de outra pessoa; não cria cadastro."
+    },
     "auction_return_entries": {
       "classe": "INTERNO",
       "exige": ["tenant_id", "event_id", "lot_id", "client_action_id", "sale_amount", "created_by"],

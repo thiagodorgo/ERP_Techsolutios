@@ -645,6 +645,69 @@ export type AuctionResultImportRowRecord = {
   readonly completedAt?: Date;
 };
 
+// B-LEILAO-ENVIO-E-RETORNO (V2) — diferença pendente entre o resultado gravado e o reenviado. Quem propôs não decide
+// (409 self_confirmation_forbidden), salvo o gestor do grupo com motivo (E2.5, same_person_reason). O conjunto é
+// decidido num ato só, com os processos travados em ordem de identificador: falhou uma, nenhuma muda (CA-E08).
+export type AuctionResultDifferenceStatus = "PENDING" | "CONFIRMED" | "REJECTED";
+
+export type AuctionResultDifferenceRecord = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly eventId: string;
+  readonly processId: string;
+  readonly roundNumber: number;
+  readonly importId?: string;
+  readonly importRowNumber?: number;
+  readonly savedOutcome: AuctionOutcome;
+  readonly savedSoldAmount?: string;
+  readonly savedWinnerRef?: string;
+  readonly savedSaleNoteReference?: string;
+  readonly proposedOutcome: AuctionOutcome;
+  readonly proposedSoldAmount?: string;
+  readonly proposedWinnerRef?: string;
+  readonly proposedSaleNoteReference?: string;
+  readonly changedFields: readonly string[];
+  readonly status: AuctionResultDifferenceStatus;
+  readonly proposedBy?: string;
+  readonly proposedAt: Date;
+  readonly decidedBy?: string;
+  readonly decidedAt?: Date;
+  readonly decisionReason?: string;
+  readonly samePersonReason?: string;
+};
+
+export type AuctionResultDifferenceProposal = {
+  readonly tenantId: string;
+  readonly eventId: string;
+  readonly processId: string;
+  readonly roundNumber: number;
+  readonly importId?: string;
+  readonly importRowNumber?: number;
+  readonly saved: { readonly outcome: AuctionOutcome; readonly soldAmount?: string; readonly winnerRef?: string; readonly saleNoteReference?: string };
+  readonly proposed: { readonly outcome: AuctionOutcome; readonly soldAmount?: string; readonly winnerRef?: string; readonly saleNoteReference?: string };
+  readonly changedFields: readonly string[];
+  readonly proposedBy?: string;
+  readonly proposedAt: Date;
+};
+
+export type AuctionResultDifferenceDecision = {
+  readonly decision: "confirm" | "reject";
+  readonly reason: string;
+  readonly actorId?: string;
+  readonly occurredAt: Date;
+  readonly samePersonReason?: string;
+};
+
+export interface AuctionResultDifferenceRepository {
+  // Uma pendente por processo+rodada: havendo, devolve a existente sem duplicar.
+  createPending(proposal: AuctionResultDifferenceProposal): Promise<AuctionResultDifferenceRecord>;
+  listPendingByEvent(tenantId: string, eventId: string): Promise<readonly AuctionResultDifferenceRecord[]>;
+  listByIds(tenantId: string, ids: readonly string[]): Promise<readonly AuctionResultDifferenceRecord[]>;
+  hasPendingForProcess(tenantId: string, processId: string): Promise<boolean>;
+  // Decide o conjunto num ato só (transação única, processos travados em ordem de identificador) e aplica a correção.
+  decideAllTx(ordered: readonly AuctionResultDifferenceRecord[], decision: AuctionResultDifferenceDecision): Promise<void>;
+}
+
 export class AuctionError extends Error {
   constructor(
     readonly statusCode: number,
