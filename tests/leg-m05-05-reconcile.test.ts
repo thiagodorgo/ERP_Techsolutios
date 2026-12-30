@@ -203,6 +203,11 @@ test("T-12: decisão M05 preserva a allowlist do DTO, do log HTTP, da auditoria 
   const requestLogs = logs.flatMap(line => line.trim().split("\n")).map(line => JSON.parse(line))
     .filter(entry => entry.req?.path === route);
   assert.deepEqual(requestLogs.map(entry => entry.res?.statusCode), [403, 200]);
+  for (const entry of requestLogs) {
+    assert.deepEqual([Object.keys(entry).sort(), Object.keys(entry.req).sort(), Object.keys(entry.res).sort()], [
+      ["hostname", "level", "msg", "pid", "req", "res", "responseTime", "time"], ["method", "path"], ["statusCode"],
+    ]);
+  }
   for (const [surface, output] of Object.entries({ data, error, audit, logs })) {
     for (const [field, value] of Object.entries(privateFields)) {
       assert.ok(!JSON.stringify(output).includes(value), `${surface} expôs ${field}`);
@@ -212,6 +217,46 @@ test("T-12: decisão M05 preserva a allowlist do DTO, do log HTTP, da auditoria 
     "archiveRecordId", "createdAt", "id", "importBatchId", "issueCode", "reason",
     "resolutionNote", "resolvedAt", "resolvedBy", "severity", "sourceTable", "state",
   ]);
+});
+
+test("T-11: organização, autor e alçada enviados no corpo não mudam quem decide nem onde", async (t) => {
+  process.env.LOG_LEVEL = "silent";
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  const { createApp } = await import("../src/app.js");
+  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const [own, foreign] = ["A", "B"].map((name) => core.createTenant({ name: `Organização sintética ${name}`, modules: [] }));
+  const user = core.createUser({ tenantId: own!.id, name: "Usuário sintético", email: "t11@example.invalid", roles: ["tenant_admin"] });
+  const current = fixture(own!.id, "M05_E01");
+  const calls: Parameters<LegacyImportIssuesService["resolve"]>[] = [];
+  const resolve = current.service.resolve.bind(current.service);
+  current.service.resolve = (...args) => { calls.push(args); return resolve(...args); };
+  const app = createApp(new MemoryCoreSaasAdapter(core), { resolveLegacyImportIssuesService: async () => current.service });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>(done => server.once("listening", done));
+  t.after(() => new Promise<void>((done, reject) => server.close(error => error ? reject(error) : done())));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/legacy-import/issues/${current.issue.id}/resolve`;
+  const decide = (permissions: readonly Permission[]) => fetch(`${url}?tenant_id=${foreign!.id}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json", "x-tenant-id": own!.id, "x-user-id": user.id,
+      "x-role": "tenant_admin", "x-permissions": permissions.join(","),
+    },
+    body: JSON.stringify({
+      state: "resolved", resolution_note: "Decisão sintética.", tenant_id: foreign!.id, tenantId: foreign!.id,
+      actorUserId: "outro-usuario", canReconcilePayouts: true,
+    }),
+  });
+
+  assert.equal((await decide(m14)).status, 403);
+  current.assertUnchanged();
+  assert.equal((await decide([...m14, reconcile])).status, 200);
+  assert.equal(calls.length, 2);
+  for (const [actor, issueId, input] of calls) {
+    assert.deepEqual([actor.tenantId, actor.userId, issueId], [own!.id, user.id, current.issue.id]);
+    assert.deepEqual(input, { state: "resolved", resolutionNote: "Decisão sintética." });
+  }
+  const [audit] = current.audits as { data: { tenant_id: string; actor_user_id: string } }[];
+  assert.deepEqual([audit?.data.tenant_id, audit?.data.actor_user_id], [own!.id, user.id]);
 });
 
 test("T-09: relatório por lote projeta apenas contadores e bloqueia diferença de uma linha", () => {

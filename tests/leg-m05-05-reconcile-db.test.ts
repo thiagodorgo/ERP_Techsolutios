@@ -77,14 +77,20 @@ test("T-10 db: matriz migrada, decisão E01 e 404 de outra organização sem esc
         where: { entity: "legacy_import_issue", entity_id: issue.id }, orderBy: { id: "asc" },
       }),
     });
-    const decide = (actor: typeof owner) => requestJson(h.baseUrl, `/api/v1/legacy-import/issues/${issue.id}/resolve`, {
-      method: "POST", headers: actor.headers, body: { state: "resolved", resolution_note: "Conferência sintética." },
+    const decide = (actor: typeof owner, extra: Record<string, unknown> = {}) => requestJson(h.baseUrl, `/api/v1/legacy-import/issues/${issue.id}/resolve`, {
+      method: "POST", headers: actor.headers, body: { state: "resolved", resolution_note: "Conferência sintética.", ...extra },
     });
 
     const before = await snapshot();
     const foreign = await decide(other);
     assert.equal(foreign.status, 404);
     assert.equal(foreign.body.error?.reason, "issue_not_found");
+    assert.deepEqual(await snapshot(), before);
+
+    // T-11: a organização vem da sessão. O corpo apontando a dona da pendência recebe a mesma resposta.
+    const forged = await decide(other, { tenant_id: owner.tenantId, tenantId: owner.tenantId, canReconcilePayouts: true });
+    assert.equal(forged.status, 404);
+    assert.equal(forged.body.error?.reason, "issue_not_found");
     assert.deepEqual(await snapshot(), before);
 
     const denied = await decide(manager);
