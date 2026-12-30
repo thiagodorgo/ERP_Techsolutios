@@ -4,7 +4,11 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import express from "express";
 import type { PrismaClient } from "@prisma/client";
+import { RlsPrismaChargeRepository } from "../src/modules/charging/charge-prisma.repository.js";
+import { createChargeRouter } from "../src/modules/charging/charge.routes.js";
+import { ChargeService } from "../src/modules/charging/charge.service.js";
 import { parseCteIssueBody } from "../src/modules/fiscal/fiscal-document.validators.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
@@ -58,7 +62,7 @@ async function seedCteSeries(owner: PrismaClient) {
     tenant_id: tenantId, service_code: "06.04", description: "Transporte sintético", is_cte: true,
     created_by: userId, updated_by: userId,
   } });
-  const makeRequest = async (plate: string) => {
+  const makeRequest = async (plate: string, chargeAmount = "100.00") => {
     const [process] = await owner.$queryRaw<Array<{ id: string }>>`
       INSERT INTO impound_processes
         (tenant_id, profile_id, yard_id, branch_id, origin_authority, status, entered_at, vehicle_plate, vehicle_brand, vehicle_model, vehicle_color)
@@ -75,7 +79,7 @@ async function seedCteSeries(owner: PrismaClient) {
       destination_city: "Santos", destination_uf: "SP", destination_ibge: "3548500",
     } });
     const charge = await owner.processCharge.create({ data: {
-      tenant_id: tenantId, process_id: process.id, kind: "REMOVAL", unit_amount: "100.00", total_amount: "100.00", settled_at: now,
+      tenant_id: tenantId, process_id: process.id, kind: "REMOVAL", unit_amount: chargeAmount, total_amount: chargeAmount, settled_at: now,
     } });
     const recipient: ProcessPartyRole = {
       id: randomUUID(), tenantId, processId: process.id, partyId: randomUUID(), role: "OWNER",
@@ -102,6 +106,55 @@ async function seedCteSeries(owner: PrismaClient) {
   };
   return { key, sequenceIdentity, makeRequest, userId };
 }
+
+test("P-03-9 DB: a rota recusa desconto acima do líquido sem alterar o encargo pago nem gravar evento", async () => {
+  const url = process.env.DATABASE_URL;
+  assert.ok(url, "DATABASE_URL é obrigatória");
+  const kit = await openPrismaKit(url, "cte_discount_net");
+  try {
+    const { makeRequest, userId } = await seedCteSeries(kit.owner);
+    const { identity: { tenantId, processId } } = await makeRequest("TSQ3A09", "120.00");
+    const where = { tenant_id: tenantId, process_id: processId };
+    const transport = await kit.owner.processCharge.findFirstOrThrow({ where: { ...where, kind: "REMOVAL" } });
+    await kit.owner.userAccessScope.create({ data: {
+      tenant_id: tenantId, user_id: userId, scope_type: "ORGANIZATION", created_by: userId, updated_by: userId,
+    } });
+    const charges = new RlsPrismaChargeRepository(kit.role.client);
+    const service = new ChargeService(charges, async () => undefined, undefined, undefined, undefined,
+      undefined, undefined, (actor, id) => withTenantRls(kit.role.client, actor.tenantId, (tx) =>
+        tx.impoundProcess.findFirstOrThrow({ where: { tenant_id: actor.tenantId, id } })));
+    const app = express();
+    app.use(express.json());
+    app.use("/api/v1", createChargeRouter(async () => service));
+    const server = app.listen(0, "127.0.0.1");
+    try {
+      await once(server, "listening");
+      const port = (server.address() as AddressInfo).port;
+      const before = await kit.owner.custodyEvent.count({ where });
+      const response = await fetch(`http://127.0.0.1:${port}/api/v1/impound-processes/${processId}/charges`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId,
+          "x-role": "tenant_admin", "x-permissions": "charging:create,screen:impound_charges",
+        },
+        body: JSON.stringify({
+          kind: "ADJUSTMENT", unit_amount: "150.00", total_amount: "-150.00",
+          adjustment_of_charge_id: transport.id, description: "Desconto solicitado",
+        }),
+      });
+      assert.equal(response.status, 422);
+      assert.deepEqual(await response.json(), {
+        error: { code: "CHARGE_INVALID", reason: "transport_discount_exceeds_net", message: "O desconto excede o valor líquido do transporte." },
+      });
+      assert.deepEqual(await kit.owner.processCharge.findMany({ where }), [transport]);
+      assert.equal(await kit.owner.custodyEvent.count({ where }), before);
+    } finally {
+      await new Promise<void>((done, reject) => server.close((error) => error ? reject(error) : done()));
+    }
+  } finally {
+    await kit.close();
+  }
+});
 
 test("T-06/T-07/T-08 DB: série exige confirmação, reverte reserva e preserva o número após rejeição do penúltimo", async () => {
   const url = process.env.DATABASE_URL;

@@ -1,10 +1,50 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { Prisma } from "@prisma/client";
+import { InMemoryChargeRepository } from "../src/modules/charging/charge.repository.js";
+import { ChargeService } from "../src/modules/charging/charge.service.js";
+import { InMemoryImpoundRepository } from "../src/modules/impound/impound.repository.js";
 import { readSettledCteLedgerInTx } from "../src/modules/fiscal/cte-reservation.repository.js";
 import { reserveCteNumberInTx } from "../src/modules/fiscal/fiscal-sequence.repository.js";
 import { classifyConfirmedCteTransportRoute } from "../src/modules/fiscal/fiscal-document.types.js";
 import { buildRecipientFromRole, parseCteIssueBody } from "../src/modules/fiscal/fiscal-document.validators.js";
+
+test("P-03-9 recusa desconto acima do líquido do transporte sem gravar cobrança ou evento", async () => {
+  const tenantId = randomUUID();
+  const actor = { tenantId, userId: randomUUID() };
+  const impound = new InMemoryImpoundRepository();
+  const charges = new InMemoryChargeRepository(impound);
+  const service = new ChargeService(charges, async () => undefined, undefined, undefined, undefined,
+    undefined, undefined, async () => ({}));
+  const { id: processId } = await impound.openFromRemovalAtomic({
+    tenantId, serviceOrderId: randomUUID(), profileId: randomUUID(), originAuthority: "Autoridade",
+    unidentifiedReason: "Aguardando vistoria", completedAt: new Date(),
+  });
+  const transport = await charges.createManualCharge({
+    tenantId, processId, kind: "REMOVAL", unitAmount: "120.00", totalAmount: "120.00",
+    quantity: "1.00", currency: "BRL", occurredAt: new Date(),
+  });
+  const adjust = (amount: string) => service.createManual(actor, processId, {
+    kind: "ADJUSTMENT", unit_amount: amount, total_amount: `-${amount}`, adjustment_of_charge_id: transport.id,
+  });
+  const state = async () => ({
+    charges: await charges.listCharges({ tenantId, processId }),
+    events: await impound.listEvents(tenantId, processId),
+  });
+  const before = await state();
+  await assert.rejects(adjust("150.00"), {
+    statusCode: 422, reason: "transport_discount_exceeds_net",
+    message: "O desconto excede o valor líquido do transporte.",
+  });
+  assert.deepEqual(await state(), before);
+
+  await adjust("20.00");
+  const afterPartial = await state();
+  await assert.rejects(adjust("100.01"), { statusCode: 422, reason: "transport_discount_exceeds_net" });
+  assert.deepEqual(await state(), afterPartial);
+  assert.equal((await adjust("100.00")).totalAmount, "-100.00");
+});
 
 const valid = {
   recipientRole: "OWNER",

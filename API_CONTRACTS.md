@@ -2494,6 +2494,8 @@ Fonte: `src/modules/fiscal/fiscal-reversal.guard.ts`. Um documento fiscal **vivo
 
 **Ordem e preservação.** Sem a(s) permissão(ões) da rota, `403` antes de qualquer consulta fiscal; processo fora do pátio, de outra organização ou ausente, `404` uniforme (sem oráculo); a validação do alvo do ADJUSTMENT (`422`) precede a D7; `409` de idempotência/estado da rota permanece. O corpo do `422` não revela id, status, tipo, pátio ou organização da nota — mensagem estável, sem eco de dado interno.
 
+**Desconto no transporte (P-03-9).** No lançamento manual de um ajuste negativo ligado ao encargo de remoção, depois da validação do rito fiscal, o servidor recusa `422 transport_discount_exceeds_net` se o valor do encargo mais seus ajustes deixaria o líquido abaixo de zero. Para desconto em moeda diferente da cobrança, retorna `422 transport_discount_currency_mismatch`. A validação ocorre sob a trava do processo, antes de gravar cobrança ou evento. Zero é aceito.
+
 ### 3.17.3 Fiscal — nota lançada à mão
 
 Caminhos sob `/api/v1`. O processo precisa pertencer à organização autenticada e o pátio atual deve estar no alcance do ator. O pátio registrado na nota é histórico. Um processo encerrado pode receber o lançamento.

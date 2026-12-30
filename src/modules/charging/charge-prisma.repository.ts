@@ -34,6 +34,7 @@ import { readLegacyAuctionFacts, readLegacyChargeBasisTx, readLegacyRemovalState
 import { validateEntryComposition } from "./charge.entry.js";
 import {
   assertSystemDailyReversalText,
+  assertTransportDiscountWithinNet,
   buildChargeEventPayload,
   buildSettlementEventPayload,
   buildSettlementReversalEventPayload,
@@ -382,6 +383,11 @@ export class PrismaChargeRepository implements ChargeRepository {
     }
     if (input.scopeActor) await assertChargeProcessInScopeInTx(this.client as Prisma.TransactionClient, input.scopeActor, locked); // recorte-patio-03r tx-manual
     if (input.kind === "ADJUSTMENT" && moneyToCents(input.totalAmount) !== 0) await assertFiscalRitoInTx(this.client, input.tenantId, input.processId); // D7_MANUAL_NEGATIVE_ADJUSTMENT
+    if (input.kind === "ADJUSTMENT" && moneyToCents(input.totalAmount) < 0) {
+      // A leitura e o append compartilham a trava do processo.
+      const lines = await this.listCharges(input);
+      assertTransportDiscountWithinNet(input, lines);
+    }
     // REMOVAL: pré-checa sob o lock (evita o 23505 do partial-unique poluir a tx do append).
     if (input.kind === "REMOVAL") {
       const clash = await this.client.$queryRaw<Array<{ reversed: boolean }>>`

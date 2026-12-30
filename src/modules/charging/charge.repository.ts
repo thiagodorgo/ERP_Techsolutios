@@ -222,6 +222,27 @@ export function sumMoneyStrings(values: readonly string[]): string {
   return centsToMoney(cents);
 }
 
+export function assertTransportDiscountWithinNet(
+  input: CreateManualChargeInput,
+  lines: readonly Pick<ProcessCharge, "id" | "kind" | "totalAmount" | "currency" | "adjustmentOfChargeId">[],
+): void {
+  const transport = lines.find((line) => line.id === input.adjustmentOfChargeId && line.kind === "REMOVAL");
+  if (!transport) return;
+  if (transport.currency !== input.currency) {
+    throw new ChargeError(422, "CHARGE_INVALID", "transport_discount_currency_mismatch",
+      "O desconto precisa usar a mesma moeda da cobrança do transporte.");
+  }
+  const net = lines.reduce((cents, line) => (
+    line.kind === "ADJUSTMENT" && line.adjustmentOfChargeId === transport.id && line.currency === transport.currency
+      ? cents + moneyToCents(line.totalAmount)
+      : cents
+  ), moneyToCents(transport.totalAmount));
+  if (net + moneyToCents(input.totalAmount) < 0) {
+    throw new ChargeError(422, "CHARGE_INVALID", "transport_discount_exceeds_net",
+      "O desconto excede o valor líquido do transporte.");
+  }
+}
+
 // M1 (invariante financeiro) — LÍQUIDO em centavos de UMA DAILY = total_da_DAILY + Σ(total dos ADJUSTMENTs que a
 // apontam). A reconciliação é consistente ⟺ líquido == 0 (centavo EXATO) para toda DAILY sobre-acumulada; o estorno
 // a postar é o RESÍDUO −líquido (o que falta p/ zerar), nunca "pula-se-existe-negativo". Fecha o furo do −0,01.
@@ -595,6 +616,10 @@ export class InMemoryChargeRepository implements ChargeRepository {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     if (input.kind === "ADJUSTMENT" && moneyToCents(input.totalAmount) !== 0) await assertMemoryFiscalRito(input.tenantId, input.processId); // D7_MEMORY_NEGATIVE_ADJUSTMENT
+    if (input.kind === "ADJUSTMENT" && moneyToCents(input.totalAmount) < 0) {
+      const lines = this.charges.filter((line) => line.tenantId === input.tenantId && line.processId === input.processId);
+      assertTransportDiscountWithinNet(input, lines);
+    }
     const now = new Date();
     const charge: ProcessCharge = {
       id: randomUUID(),
