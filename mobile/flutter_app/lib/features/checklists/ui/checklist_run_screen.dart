@@ -58,6 +58,17 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
 
   ChecklistRepository? _lastRepo;
   Future<_RunData>? _runFuture;
+  int _loadVersion = 0;
+
+  @override
+  void didUpdateWidget(covariant ChecklistRunScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.checklistId != widget.checklistId ||
+        oldWidget.workOrderId != widget.workOrderId ||
+        oldWidget.kind != widget.kind) {
+      _lastRepo = null;
+    }
+  }
 
   @override
   void dispose() {
@@ -71,26 +82,40 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     if (_lastRepo != repo) {
       _lastRepo = repo;
       _answers = {};
+      _parte = 0;
+      _completing = false;
       _viuAvarias = false;
       _mapaDaColeta.clear();
-      _runFuture = _doLoad(repo);
+      final antigos = _controllers.values.toList();
+      _controllers.clear();
+      if (antigos.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          for (final controlador in antigos) {
+            controlador.dispose();
+          }
+        });
+      }
+      _runFuture = _doLoad(repo, ++_loadVersion);
     }
     return _runFuture!;
   }
 
-  Future<_RunData> _doLoad(ChecklistRepository repo) async {
+  Future<_RunData> _doLoad(ChecklistRepository repo, int version) async {
+    final checklistId = widget.checklistId;
+    final workOrderId = widget.workOrderId;
+    final kind = widget.kind;
     await repo.load();
-    final schema = await repo.getSchema(widget.checklistId);
+    final schema = await repo.getSchema(checklistId);
     if (schema == null) {
-      throw Exception('Schema não encontrado: ${widget.checklistId}');
+      throw Exception('Schema não encontrado: ${checklistId}');
     }
     // D-CHK-DISPATCH-CREATE — o guincheiro BAIXA a run pré-criada pelo despacho;
     // não a cria. Lista vazia = aguardando despacho.
     final resolution = await repo.resolveRunForWorkOrder(
-      checklistId: widget.checklistId,
-      workOrderId: widget.workOrderId,
+      checklistId: checklistId,
+      workOrderId: workOrderId,
       schemaVersion: schema.version,
-      kind: widget.kind,
+      kind: kind,
     );
     // B-SAN3-14 (R-R2-02(i)) — sem sinal, a entrega não confirmada não abre.
     if (resolution.isAwaitingDispatch || resolution.isDeliveryUnverified) {
@@ -101,7 +126,21 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
       );
     }
     final run = resolution.run!;
-    if (run.answers.isNotEmpty) {
+    // B-LEG-M02-10c — estados da correção na vistoria de pátio (Q6=A): o
+    // motivo/versão anterior quando a gestão reabriu, o aviso honesto de
+    // conflito e a marca de trabalho guardado no aparelho.
+    YardCorrectionInfo? correction;
+    String? blockedNotice;
+    var awaitingSend = false;
+    if (kind == MobileChecklistRunKind.yardEntry) {
+      correction = await repo.yardCorrectionInfo(run.localId);
+      blockedNotice = await repo.yardRunBlockedNotice(run.localId);
+      awaitingSend = (await repo.localRunIdsWithPendingActions(
+        workOrderId,
+      )).contains(run.localId);
+    }
+    final order = vistoriaUsaPartes(kind) ? await _atendida(workOrderId) : null;
+    if (mounted && version == _loadVersion) {
       _answers = Map.from(run.answers);
       for (final e in run.answers.entries) {
         final ctrl = TextEditingController();
@@ -115,19 +154,6 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
         _controllers[e.key] = ctrl;
       }
     }
-    // B-LEG-M02-10c — estados da correção na vistoria de pátio (Q6=A): o
-    // motivo/versão anterior quando a gestão reabriu, o aviso honesto de
-    // conflito e a marca de trabalho guardado no aparelho.
-    YardCorrectionInfo? correction;
-    String? blockedNotice;
-    var awaitingSend = false;
-    if (widget.kind == MobileChecklistRunKind.yardEntry) {
-      correction = await repo.yardCorrectionInfo(run.localId);
-      blockedNotice = await repo.yardRunBlockedNotice(run.localId);
-      awaitingSend = (await repo.localRunIdsWithPendingActions(
-        widget.workOrderId,
-      )).contains(run.localId);
-    }
     return _RunData(
       schema: schema,
       runId: run.localId,
@@ -135,15 +161,13 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
       correction: correction,
       blockedNotice: blockedNotice,
       awaitingSend: awaitingSend,
-      workOrder: await _atendida(),
+      workOrder: order,
     );
   }
 
   /// Abrir a vistoria por um atalho também usa a OS guardada no aparelho.
-  Future<WorkOrder?> _atendida() async {
-    if (!mounted) return null;
-    final id = widget.workOrderId;
-    if (id.isEmpty) return null;
+  Future<WorkOrder?> _atendida(String id) async {
+    if (!mounted || id.isEmpty || widget.workOrderId != id) return null;
     try {
       final repo = ref.read(workOrderRepositoryProvider);
       final cache = repo.findById(id);
@@ -163,10 +187,11 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
   /// B-LEG-M02-10c — resolver o conflito e reenviar sem perda: o trabalho que
   /// ficou preso na vistoria anterior volta para a fila endereçado à sucessora.
   Future<void> _reattachCorrectionWork(ChecklistRepository repo) async {
+    final version = _loadVersion;
     final reenviados = await repo.reattachConflictedWorkToCorrection(
       widget.workOrderId,
     );
-    if (!mounted) return;
+    if (!mounted || version != _loadVersion) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -187,10 +212,13 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     ChecklistRepository repo,
     String runId,
     MobileChecklistAnswer answer,
+    int version,
   ) {
-    setState(() {
-      _answers = Map.from(_answers)..[answer.fieldId] = answer;
-    });
+    if (mounted && version == _loadVersion) {
+      setState(() {
+        _answers = Map.from(_answers)..[answer.fieldId] = answer;
+      });
+    }
     repo.saveAnswer(runId: runId, answer: answer);
   }
 
@@ -214,15 +242,17 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     String runId,
     MobileChecklistSchema schema,
   ) async {
+    final version = _loadVersion;
+    final answers = _answers.values.toList();
     setState(() => _completing = true);
     try {
-      for (final answer in _answers.values) {
+      for (final answer in answers) {
         await repo.saveAnswer(runId: runId, answer: answer);
       }
       await repo.completeRun(runId: runId, schema: schema);
-      if (mounted) _leaveAfterCompletion();
+      if (mounted && version == _loadVersion) _leaveAfterCompletion();
     } catch (e) {
-      if (mounted) {
+      if (mounted && version == _loadVersion) {
         setState(() => _completing = false);
         ScaffoldMessenger.of(
           context,
@@ -398,6 +428,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
           ),
         );
 
+        final version = _loadVersion;
         Widget cartaoDoCampo(MobileChecklistField field) => _FieldCard(
           field: field,
           answer: _answers[field.id],
@@ -409,7 +440,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
           listarAvarias:
               guincho && widget.kind != MobileChecklistRunKind.delivery,
           vehicleType: vehicleType,
-          onAnswer: (answer) => _onAnswer(repo, runId, answer),
+          onAnswer: (answer) => _onAnswer(repo, runId, answer, version),
           pickAndAttach: (fieldId, source) =>
               _doPickAndAttach(repo, runId, fieldId, source),
           attachSignature: (fieldId, bytes) =>

@@ -125,10 +125,32 @@ Widget _app({
   ThemeData? tema,
   double escala = 1,
   InMemorySyncActionStore? fila,
+  List<MobileChecklistField>? camposAlternativos,
 }) {
   final store = InMemoryChecklistLocalStore(
-    templates: [_template],
-    schemas: [_schema(campos ?? _campos)],
+    templates: [
+      _template,
+      if (camposAlternativos != null)
+        const MobileChecklistTemplate(
+          id: 'cl-alternativo',
+          tenantId: _tenant,
+          title: 'Modelo alternativo',
+          isRequired: true,
+          schemaVersion: 'v1',
+          status: 'active',
+        ),
+    ],
+    schemas: [
+      _schema(campos ?? _campos),
+      if (camposAlternativos != null)
+        MobileChecklistSchema(
+          id: 'schema-alternativo',
+          checklistId: 'cl-alternativo',
+          version: 'v1',
+          title: 'Modelo alternativo',
+          fields: camposAlternativos,
+        ),
+    ],
   );
   // Sem sinal, a entrega só abre quando a vistoria já está no aparelho.
   if (kind == MobileChecklistRunKind.delivery) {
@@ -154,8 +176,8 @@ Widget _app({
     routes: [
       GoRoute(
         path: '/run',
-        builder: (_, _) => ChecklistRunScreen(
-          checklistId: 'cl-partes',
+        builder: (_, state) => ChecklistRunScreen(
+          checklistId: state.uri.queryParameters['modelo'] ?? 'cl-partes',
           workOrderId: 'wo-partes',
           kind: kind,
         ),
@@ -354,6 +376,40 @@ void main() {
             .where((acao) => acao.type == ChecklistSyncActionTypes.answerUpsert),
         pendentes,
       );
+    });
+
+    testWidgets('trocar o modelo mantém a resposta na vistoria de origem', (
+      tester,
+    ) async {
+      final fila = InMemorySyncActionStore([]);
+      await _abrir(
+        tester,
+        _app(
+          fila: fila,
+          camposAlternativos: [
+            _campo('f-km', MobileChecklistFieldType.text, 'Lacre', 1),
+          ],
+        ),
+      );
+      await tester.enterText(find.byType(TextField), '58421');
+      await tester.pumpAndSettle();
+      final antes = await fila.load();
+      expect(antes.single.payload['field_id'], 'f-km');
+      expect(antes.single.payload['text_value'], '58421');
+
+      final router = GoRouter.of(tester.element(find.byType(ChecklistRunScreen)));
+      router.go('/run?modelo=cl-alternativo');
+      await tester.pumpAndSettle();
+      expect(find.text('Lacre'), findsOneWidget);
+      expect(find.text('Quilometragem'), findsNothing);
+      expect(find.text('58421'), findsNothing);
+      expect(await fila.load(), antes);
+
+      router.go('/run');
+      await tester.pumpAndSettle();
+      expect(find.text('Quilometragem'), findsOneWidget);
+      expect(find.text('58421'), findsOneWidget);
+      expect(await fila.load(), antes);
     });
 
     testWidgets('T2-3 obrigatória faltando não conclui e diz o que falta', (
