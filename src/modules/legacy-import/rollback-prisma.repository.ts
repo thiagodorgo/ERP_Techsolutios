@@ -182,7 +182,7 @@ function runPrismaRollbackIntake(
       throw new LegacyRollbackConflict("legacy_rollback_invalid_transition");
     }
     // Depois do congelamento, o carimbo do Financeiro só se renova quando o vigente deixou de valer.
-    const signed = frozen ? rows.findLastIndex((row) => row.event_type === "FINANCE_APPROVED") : -1;
+    const signed = frozen ? rows.map((row) => row.event_type).lastIndexOf("FINANCE_APPROVED") : -1;
     const signer = rows[signed]?.actor_user_id;
     if (signer && await authority.revalidateStamp(tx, scope, {
       eventType: "FINANCE_APPROVED", actorUserId: signer, events: rows.slice(0, signed),

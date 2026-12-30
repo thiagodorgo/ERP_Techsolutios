@@ -13070,8 +13070,62 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   margin-top: 6px;
   overflow-wrap: anywhere;
 }
+.legacy-rollback__dialog footer {
+  gap: 8px;
+}
+.legacy-rollback__form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.legacy-rollback__form .legacy-rollback__help {
+  margin-top: 0;
+}
+.legacy-rollback__form dl {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+.legacy-rollback__form dl > div {
+  display: flex;
+  gap: 8px;
+}
+.legacy-rollback__form dt {
+  color: var(--tela-texto-3);
+}
+.legacy-rollback__form dd {
+  margin: 0;
+}
+.legacy-rollback__form label {
+  display: grid;
+  gap: 5px;
+  color: var(--tela-texto-3);
+  font-size: 12px;
+}
+.legacy-rollback__form label + label {
+  margin-top: 10px;
+}
+.legacy-rollback__form input,
+.legacy-rollback__form textarea {
+  width: 100%;
+  padding: 8px 10px;
+  color: var(--tela-texto);
+  background: var(--surface-panel);
+  border: 1px solid var(--tela-fio);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+.legacy-rollback__form + .legacy-rollback__notice {
+  margin-top: 12px;
+}
 @media (max-width: 640px) {
   .legacy-rollback .legacy-rollback__kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .legacy-rollback__form {
+    grid-template-columns: 1fr;
   }
 }
