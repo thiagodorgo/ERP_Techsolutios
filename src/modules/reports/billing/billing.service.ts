@@ -6,7 +6,7 @@ import { RlsUserAccessScopeRepository } from "../../core-saas/repositories/user-
 import { ExportJobStore, ImmediateExportExecutor, type ExportExecutor } from "../report.export-jobs.js";
 import { SYNC_EXPORT_LIMIT } from "../report.service.js";
 import { ReportError, type ReportExportFormat } from "../report.types.js";
-import { assertBillingReportRole } from "./billing.access.js";
+import { assertBillingReportRole } from "./billing.role-guard.js";
 import { buildBillingExport } from "./billing.export.js";
 import { buildBillingReport } from "./billing.report.js";
 import { PrismaBillingSource } from "./billing.repository.js";

@@ -15,7 +15,7 @@ import { ReportController, type ReportServiceResolver } from "./report.controlle
 import { ReleaseQueueReport } from "./report.release-queue.js";
 import { parseJobId } from "./report.validators.js";
 import { ReportError, type ReportExportFile } from "./report.types.js";
-import { assertBillingReportRole } from "./billing/billing.access.js";
+import { assertBillingReportRole } from "./billing/billing.role-guard.js";
 import { BillingReportController, type BillingReportServiceResolver } from "./billing/billing.controller.js";
 import { MonthlyAuthorityController } from "./monthly-authority.controller.js";
 import { monthlyResponseHeaders, sendMonthlyExport } from "./monthly-authority.routes.js";

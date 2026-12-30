@@ -1,6 +1,6 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
-  "rotasTotal": 125,
+  "rotasTotal": 126,
   "telas": {
     "/accept-invitation": [
       "desatualizado"
@@ -16,6 +16,15 @@
       "desatualizado",
       "vazio",
       "lista-sem-detalhe"
+    ],
+    "/platform/legacy-cutover": [
+      "header-ausente",
+      "header-copiado",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "estado-antigo"
     ],
     "/relatorios/margem-veiculos": [
       "sem-acesso",
@@ -373,9 +382,9 @@
     "/relatorios/entradas-saidas": 3,
     "/relatorios/remocoes": 3,
     "/relatorios/estoque": 8,
-    "/relatorios/faturamento": 9,
+    "/relatorios/faturamento": 8,
     "/relatorios/financeiro": 8,
-    "/relatorios/recebimentos": 9,
+    "/relatorios/recebimentos": 8,
     "/relatorios/autoridade-mensal": 8,
     "/relatorios/edital-notificacao": 3,
     "/cadastros/orgaos-unidades": 13,

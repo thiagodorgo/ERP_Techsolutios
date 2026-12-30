@@ -313,6 +313,8 @@ test("T-TOP-01 todas as rotas x todos os perfis: as diferenças se limitam às l
   // GET /fiscal/documents/report nasceu com o B-LEG-M07-07, já com todos os portões: só quem soma as permissões abre.
   // GET /reports/stock entrou com a tela Estoque em custódia (B-LEG-M13-03 F2): a rota ganhou tela classificada e os portões
   // dela não mudaram. Medido contra a versão sem a tela, perfil a perfil e em toda soma: ninguém a mais abre.
+  // As 8 ações da volta do sistema antigo passaram a declarar a tela dona: antes bastava a permissão, agora a tela também
+  // precisa estar ligada. Ninguém a mais abre.
   assert.deepEqual([...somadas].sort(), congelado.abremPerfisSomados);
   assert.deepEqual([...somadasReal].sort(), congelado.abremPerfisSomadosContextoReal);
   t.diagnostic(`rotas=${todas.length} com portão=${rotas.length} atores=${atores} abrem: sozinho=${Object.keys(congelado.abremPerfilSozinho).length} somados=${somadas.size} somados no contexto real=${somadasReal.size}`);
