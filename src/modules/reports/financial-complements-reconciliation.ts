@@ -17,6 +17,7 @@ export function appendFinancialComplementsParity(
   if (result.status !== "complete" || result.held.count !== 0 || flow.currency !== result.currency) {
     throw new Error("financial_complements_incomplete");
   }
+  if (!coversCashFlowPeriod(flow)) throw new Error("financial_complements_incomplete");
 
   const targetCents = new Map<string, string>();
   const add = (code: string, amount: string) => {
@@ -38,7 +39,7 @@ export function appendFinancialComplementsParity(
   }
 
   for (const day of flow.days) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(day.date) || day.projectedBalance === null) {
+    if (day.projectedBalance === null) {
       throw new Error("financial_complements_incomplete");
     }
     const prefix = `${namespace}.cash_flow.${day.date}`;
@@ -56,6 +57,18 @@ export function appendFinancialComplementsParity(
     return { reportCode, sourceCents: BigInt(source).toString(), targetCents: target };
   });
   return { ...snapshot, parity: [...snapshot.parity, ...parity] };
+}
+
+function coversCashFlowPeriod({ days, period }: CashFlowProjectionResult): boolean {
+  const { from, to } = period;
+  if (days[0]?.date !== from || days.at(-1)?.date !== to) return false;
+
+  const expectedDate = new Date(`${from}T00:00:00Z`);
+  return Number.isFinite(expectedDate.getTime()) && days.every(({ date }) => {
+    const matches = date === expectedDate.toISOString().slice(0, 10);
+    expectedDate.setUTCDate(expectedDate.getUTCDate() + 1);
+    return matches;
+  });
 }
 
 function requireField(fields: TargetAmounts, code: string): string {

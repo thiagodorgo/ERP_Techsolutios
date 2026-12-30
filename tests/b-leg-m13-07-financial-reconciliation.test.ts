@@ -62,6 +62,17 @@ test("T-C03 bloqueia diferenca de um centavo", () => {
   ));
 });
 
+test("T-C05 recusa paridade quando as duas fontes omitem um dia do período", () => {
+  const truncated = {
+    ...projection,
+    period: { ...projection.period, to: "2026-12-02" },
+  };
+  assert.throws(
+    () => appendFinancialComplementsParity(snapshot, source(), result, truncated),
+    /financial_complements_incomplete/,
+  );
+});
+
 test("T-C04/T-C07 pendência e fonte incompleta não viram paridade publicada", () => {
   assert.throws(() => appendFinancialComplementsParity(snapshot, source(), {
     ...result, status: "classification_pending", held: { count: 1, amount: "0.01" },
