@@ -49,19 +49,22 @@ function Events({ item, context, onRefused }: Props) {
       {load.status === "loading" ? <p className="pat-ab-detail-note" role="status">Carregando o histórico…</p> : null}
       {load.status === "error" ? <Failure message="Não foi possível carregar o histórico." onRetry={retry} /> : null}
       {load.status === "ready" && load.value.length === 0 ? <p className="pat-ab-detail-note">Nenhum registro no histórico.</p> : null}
-      {load.status === "ready" ? load.value.map((event, index) => (
-        <div key={`${event.kind}:${index}`}>
-          <div className="pat-ab-detail-note">
-            {EVENT_LABELS[event.kind]} · {event.at ? formatInstantDateTime(event.at) : "data não informada"}
+      {load.status === "ready" ? load.value.map((event, index) => {
+        const date = formatInstantDateTime(event.at);
+        return (
+          <div key={`${event.kind}:${index}`}>
+            <div className="pat-ab-detail-note">
+              {EVENT_LABELS[event.kind]} · {date === "—" ? "data não informada" : date}
+            </div>
+            {event.originLabel ? <div className="pat-ab-detail-note">Origem: {event.originLabel}</div> : null}
+            <div className="pat-ab-detail-note">Autor: {event.authorName ?? "não informado"}</div>
+            {event.proofId ? <div className="pat-ab-detail-note">Com comprovante anexado</div> : null}
+            {event.dueAt || event.reason ? (
+              <div className="pat-ab-detail-note">{[event.dueAt ? `Prazo ${formatInstantDate(event.dueAt)}` : null, event.reason].filter(Boolean).join(" · ")}</div>
+            ) : null}
           </div>
-          {event.originLabel ? <div className="pat-ab-detail-note">{`Origem: ${event.originLabel}`}</div> : null}
-          <div className="pat-ab-detail-note">Autor: {event.authorName ?? "não informado"}</div>
-          {event.proofId ? <div className="pat-ab-detail-note">Com comprovante anexado</div> : null}
-          {event.dueAt || event.reason ? (
-            <div className="pat-ab-detail-note">{[event.dueAt ? `Prazo ${formatInstantDate(event.dueAt)}` : null, event.reason].filter(Boolean).join(" · ")}</div>
-          ) : null}
-        </div>
-      )) : null}
+        );
+      }) : null}
     </div>
   );
 }

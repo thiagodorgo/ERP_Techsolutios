@@ -397,6 +397,20 @@ test("M05-08a T-A01: a lista mantém a reapresentação notificada e vencida", a
   } finally { await mounted.unmount(); }
 });
 
+test("Veículos a apresentar só entra no menu quando o acesso da sessão permite abrir a tela", async () => {
+  const { buildSidebarNav, computeHiddenNavPaths } = await import("../src/layouts/appSidebarNav");
+  const path = "/patios/apresentacoes";
+  const items = [{ path, status: "implemented" }];
+  const shown = (permissions: readonly string[], roles: readonly string[], governed = [path]) =>
+    buildSidebarNav(["Administrador"], computeHiddenNavPaths(items, governed, permissions, roles))
+      .some((group) => group.items.some((item) => item.path === path));
+  assert.equal(shown(["presentation:read"], ["tenant_admin"]), true);
+  assert.equal(shown([], ["tenant_admin"]), false);
+  assert.equal(shown(["presentation:read"], ["tenant_admin"], []), false);
+  assert.equal(shown(["presentation:read"], ["legacy_yard_operator"]), false);
+  assert.equal(shown(["presentation:read", "screen:patios.presentations"], ["legacy_yard_operator"]), true);
+});
+
 test("CA-06: o histórico exibe autoria legível sem mostrar identificadores", async () => {
   listItems = [item({ version: 3 })];
   reply = () => json(200, { data: {

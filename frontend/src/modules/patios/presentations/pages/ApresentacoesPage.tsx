@@ -41,8 +41,8 @@ function ApresentacoesContent() {
         <div className="pat-ab-detail-col"><Field label="Notificação">{presentationNotificationDetail(item.notification)}</Field></div>
       </div>
       {item.state === "OVERDUE" && item.notification && item.notification.status !== "ISSUED" ? <aside role="status" className="pat-banner pat-banner--warning"><div><strong>A notificação de reapresentação vencida já está aberta</strong>{canReadProcess ? <p>Registre a emissão em Notificações ao proprietário para correr o prazo legal.</p> : null}</div>{canReadProcess ? <Link className="pat-btn" to="/patios/notificacoes?bloco=devidas">Ir para a notificação</Link> : null}</aside> : null}
-      <PresentationActions key={item.id} item={item} context={context} onDone={() => void refresh()} />
       <PresentationHistory key={`historico:${item.id}`} item={item} context={context} onRefused={() => void refresh()} />
+      <PresentationActions key={item.id} item={item} context={context} onDone={() => void refresh()} />
       {canReadProcess ? <div className="pat-ab-detail-actions"><Link className="pat-btn" to={`/patios/processos/${item.processId}`}>Abrir o dossiê</Link></div> : null}
     </div>;
   };
