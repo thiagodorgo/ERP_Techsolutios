@@ -1,3 +1,4 @@
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 
 export const EXPENSE_REPORT_STATUSES = [
@@ -172,17 +173,50 @@ export type ListResult<T> = {
   readonly offset: number;
 };
 
-export type FieldExpenseCategory = "fuel" | "maintenance";
+/** `other` reúne as categorias sem tela própria (refeição, pedágio, hospedagem…). */
+export const FIELD_EXPENSE_CATEGORIES = ["fuel", "maintenance", "damage", "other"] as const;
+export type FieldExpenseCategory = (typeof FIELD_EXPENSE_CATEGORIES)[number];
+export function fieldExpenseCategory(categoryKey: string): FieldExpenseCategory {
+  return categoryKey === "fuel" || categoryKey === "maintenance" || categoryKey === "damage" ? categoryKey : "other";
+}
 export const FIELD_EXPENSE_ORIGINS: readonly string[] = ["field", "mobile"];
+
+/** Situações que a lista de gastos de campo separa para quem avalia. */
+export const FIELD_EXPENSE_REVIEW_STATUSES = ["submitted", "approved_manager", "approved_finance", "returned", "rejected"] as const;
+export type FieldExpenseReviewStatus = (typeof FIELD_EXPENSE_REVIEW_STATUSES)[number];
+export type FieldExpenseSummary = Readonly<Record<FieldExpenseReviewStatus, number>>;
+
+export type ExpenseReviewAction = "approve_manager" | "approve_finance" | "return" | "reject";
+
+/** Quem decide e o que ele alcança, lidos na transação da decisão. `undefined` em `yardScope` só existe na memória. */
+export type ExpenseReviewContext = {
+  readonly employeeName: string;
+  readonly yardId?: string;
+  readonly financeEnabled: boolean;
+  readonly yardScope?: EffectiveUserAccessScope;
+};
+
+export type ExpenseReportDecision = { readonly decision: string; readonly reason?: string; readonly actorName?: string; readonly decidedAt?: Date };
+export type ExpenseReimbursement = { readonly titleId: string; readonly amount: number; readonly dueDate: Date; readonly status: string };
+
+/** O relatório como o avaliador o vê: o gasto inteiro, a última decisão, a conta e o que ele pode fazer agora. */
+export type ExpenseReportReview = {
+  readonly report: ExpenseReport;
+  readonly employeeName: string;
+  readonly lastDecision?: ExpenseReportDecision;
+  readonly reimbursement?: ExpenseReimbursement;
+  readonly actions: readonly ExpenseReviewAction[];
+};
 
 export type ListFuelExpensesInput = {
   readonly tenantId: string;
   readonly userId: string;
   readonly yardId?: string;
-  readonly fieldCategories?: readonly FieldExpenseCategory[];
+  readonly fieldCategories?: readonly string[];
   readonly fieldItemId?: string;
   readonly fieldMaintenanceOrderId?: string;
   readonly fieldDateOrder?: "asc" | "desc";
+  readonly fieldReportStatus?: FieldExpenseReviewStatus;
   readonly limit: number;
   readonly offset: number;
 };
@@ -199,6 +233,19 @@ export type FuelExpenseRow = {
   readonly employeeName: string | null;
   readonly reportStatus: string;
   readonly hasReceipt: boolean;
+};
+
+export type ListOwnReportSituationsInput = {
+  readonly tenantId: string;
+  readonly employeeUserId: string;
+  readonly reportIds?: readonly string[];
+  readonly limit: number;
+  readonly offset: number;
+};
+
+/** O que o autor acompanha do próprio relatório: a situação e a última decisão, sem o nome de quem decidiu. */
+export type OwnReportSituation = Pick<ExpenseReport, "id" | "status" | "submittedAt" | "updatedAt"> & {
+  readonly lastDecision?: Omit<ExpenseReportDecision, "actorName">;
 };
 
 export type ListExpenseReportsInput = {

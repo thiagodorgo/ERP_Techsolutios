@@ -8,6 +8,8 @@ import {
   toExpenseItemDto,
   toExpensePolicyDto,
   toExpenseReportDto,
+  toExpenseReviewDto,
+  toOwnReportSituationDto,
   toListDto,
   toSyncExpenseActionsDto,
 } from "./expense-management.dto.js";
@@ -45,11 +47,16 @@ export class ExpenseManagementController {
   async listReports(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const query = request.query as Record<string, unknown>;
+    if (query.view === "own") {
+      return { body: toListDto(await service.listOwnReportSituations(actor, query), toOwnReportSituationDto) };
+    }
     if (query.view === "field") {
+      const result = await service.listFuelExpenses(actor, query);
       return {
-        body: toListDto(await service.listFuelExpenses(actor, query), (row) => ({
-          ...row, spentAt: row.spentAt.toISOString(),
-        })),
+        body: {
+          ...toListDto(result, (row) => ({ ...row, spentAt: row.spentAt.toISOString() })),
+          summary: result.summary,
+        },
       };
     }
     if (query.view === "fuel") {
@@ -82,6 +89,9 @@ export class ExpenseManagementController {
 
   async getReport(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
+    if (request.query.view === "review") {
+      return { data: toExpenseReviewDto(await service.reviewReport(actor, readRouteParam(request.params.reportId))) };
+    }
     return {
       data: toExpenseReportDto(await service.getReport(actor, readRouteParam(request.params.reportId))),
     };
@@ -126,7 +136,21 @@ export class ExpenseManagementController {
   async approveReportAsManager(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const report = await service.approveReportAsManager(actor, readRouteParam(request.params.reportId));
+    await recordRequestAuditBestEffort(request, {
+      action: "expense_report.approved_manager", resourceType: "expense_report", resourceId: report.id,
+      outcome: "success", severity: "info", metadata: { status: report.status },
+    });
     return { data: toExpenseReportDto(report) };
+  }
+
+  async decideReport(request: Request, decision: "return" | "reject" | "approve_finance") {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const review = await service.decideReport(actor, readRouteParam(request.params.reportId), decision, request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: `expense_report.${review.report.status}`, resourceType: "expense_report", resourceId: review.report.id,
+      outcome: "success", severity: "info", metadata: { status: review.report.status },
+    });
+    return { data: toExpenseReviewDto(review) };
   }
 
   async syncExpenseActions(request: Request) {

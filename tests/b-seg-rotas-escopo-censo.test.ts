@@ -255,6 +255,7 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "GET /api/v1/auction-events/:eventId/lots/:lotId/sent-outside",
     "POST /api/v1/auction-events/:eventId/lots/:lotId/sent-outside",
     // Correção do resultado decidida por outra pessoa: tests/leilao-correcao-resultado-rota.test.ts.
+    "GET /api/v1/auction-events/:eventId/result-imports",
     "GET /api/v1/auction-events/:eventId/result-differences",
     "POST /api/v1/auction-events/:eventId/result-differences",
     "POST /api/v1/auction-events/:eventId/result-differences/decide",
@@ -278,6 +279,10 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "GET /api/v1/reports/monthly-authority-information/exports/:exportJobId",
     "GET /api/v1/impound-processes/spot-options", // B-FECHA-RECEPCAO: alcance do pátio para alocação
     "POST /api/v1/expense-reports/:reportId/manager-approval", // alcance do gestor sobre o solicitante
+    // Avaliação do Financeiro: pátio da OS do relatório (ou alcance do gestor, ao devolver).
+    "POST /api/v1/expense-reports/:reportId/finance-approval",
+    "POST /api/v1/expense-reports/:reportId/rejection",
+    "POST /api/v1/expense-reports/:reportId/return",
     "GET /api/v1/checklist-runs/overview", // painel de vistorias: tests/checklist-overview-db.test.ts
     "GET /api/v1/checklist-runs/:runId/overview",
     // Repasses do trem AD: a sessão e o registro do repasse determinam o pátio.

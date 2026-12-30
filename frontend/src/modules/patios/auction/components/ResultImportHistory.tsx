@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
+import { StatePanel } from "../../../../components/patterns/StatePanel";
 import { Alert, Button } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { listResultImportHistory, type ResultImportHistoryPage } from "../auction-result-import";
@@ -35,7 +36,7 @@ export function ResultImportHistory({ context, eventId, refreshKey }: { readonly
       <div className="pat-ab-detail-actions"><Button size="sm" variant="secondary" aria-expanded={opened} onClick={() => setOpened(!opened)}>Histórico de importações</Button></div>
       {opened ? <>
         {state.kind === "loading" ? <p role="status">Carregando as importações…</p> : null}
-        {state.kind === "forbidden" ? <Alert tone="danger" title="Acesso não permitido">A sua permissão para consultar as importações mudou.</Alert> : null}
+        {state.kind === "forbidden" ? <StatePanel tone="forbidden" embedded title="Acesso não permitido" detail="A sua permissão para consultar as importações mudou." /> : null}
         {state.kind === "error" ? <div role="alert"><Alert tone="warning" title="Não foi possível ler o histórico">Tente carregar novamente.</Alert><Button size="sm" variant="secondary" onClick={() => setRevision(revision + 1)}>Tentar de novo</Button></div> : null}
         {state.kind === "ready" ? <>
           {state.page.items.length === 0 ? <p className="rnota">Nenhuma importação nesta página.</p> : <div role="region" aria-label="Histórico de importações de resultados">

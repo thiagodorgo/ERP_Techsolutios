@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/permissions/permission_resolver.dart';
+import '../../../core/sync/sync_providers.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
@@ -20,6 +21,7 @@ class ExpenseReportDetailScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final repository = ref.watch(expenseRepositoryProvider);
+    ref.watch(expenseSituationRefreshProvider);
     final session = ref
         .watch(bootstrapSessionProvider)
         .maybeWhen(data: (value) => value, orElse: () => null);
@@ -58,6 +60,7 @@ class ExpenseReportDetailScreen extends ConsumerWidget {
             children: [
               // Status + totals header
               _TotalsHeader(report: report, totals: totals),
+              _ReviewNotice(report: report),
               const SizedBox(height: 8),
               PolicyViolationBanner(violations: violations),
               const SizedBox(height: 8),
@@ -69,11 +72,13 @@ class ExpenseReportDetailScreen extends ConsumerWidget {
                   title: 'Sem itens',
                   message:
                       'Adicione uma despesa para calcular totais e política.',
-                  action: FilledButton(
-                    onPressed: () =>
-                        context.go('/expenses/$reportId/items/new'),
-                    child: const Text('Adicionar item'),
-                  ),
+                  action: report.status.isEditable
+                      ? FilledButton(
+                          onPressed: () =>
+                              context.go('/expenses/$reportId/items/new'),
+                          child: const Text('Adicionar item'),
+                        )
+                      : null,
                 ),
               for (final item in report.items)
                 _ExpenseItemCard(
@@ -86,27 +91,26 @@ class ExpenseReportDetailScreen extends ConsumerWidget {
                     '/expenses/$reportId/items/${item.localId}/receipts',
                   ),
                 ),
-              if (report.status == ExpenseReportStatus.submitted ||
-                  report.status == ExpenseReportStatus.underReview)
-                const ApprovalDecisionCard(
-                  title: 'Aprovação da prestação de contas',
-                  message:
-                      'A aprovação desta prestação de contas ainda não está disponível no aplicativo.',
+              if (report.status.isEditable) ...[
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: () => context.go('/expenses/$reportId/items/new'),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Adicionar item'),
                 ),
-              const SizedBox(height: 12),
-              FilledButton.icon(
-                onPressed: () => context.go('/expenses/$reportId/items/new'),
-                icon: const Icon(Icons.add),
-                label: const Text('Adicionar item'),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: canSubmit
-                    ? () => context.go('/expenses/$reportId/submit')
-                    : null,
-                icon: const Icon(Icons.send_outlined),
-                label: const Text('Resumo e submissão'),
-              ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: canSubmit
+                      ? () => context.go('/expenses/$reportId/submit')
+                      : null,
+                  icon: const Icon(Icons.send_outlined),
+                  label: Text(
+                    report.status == ExpenseReportStatus.returned
+                        ? 'Corrigir e reenviar'
+                        : 'Resumo e submissão',
+                  ),
+                ),
+              ],
             ],
           ),
         );
@@ -114,6 +118,69 @@ class ExpenseReportDetailScreen extends ConsumerWidget {
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// Situação no servidor
+// ---------------------------------------------------------------------------
+
+class _ReviewNotice extends StatelessWidget {
+  const _ReviewNotice({required this.report});
+
+  final ExpenseReport report;
+
+  @override
+  Widget build(BuildContext context) {
+    final checkedAt = report.statusCheckedAt?.toLocal();
+    final reason = report.reviewReason ?? 'Sem motivo informado.';
+    final notice = switch (report.status) {
+      ExpenseReportStatus.submitted || ExpenseReportStatus.underReview => (
+        Icons.hourglass_empty,
+        'Aguardando a aprovação do gestor',
+        'Se faltar alguma coisa, o relatório volta para cá com o motivo.',
+      ),
+      ExpenseReportStatus.returned => (
+        Icons.assignment_return_outlined,
+        'Devolvido para correção',
+        reason,
+      ),
+      ExpenseReportStatus.rejected => (
+        Icons.block_outlined,
+        'Recusado, sem reembolso',
+        reason,
+      ),
+      _ => null,
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (notice case (final icon, final title, final message))
+          Card(
+            child: ListTile(
+              leading: Icon(
+                icon,
+                color: report.status == ExpenseReportStatus.rejected
+                    ? context.psCores.erro
+                    : Theme.of(context).colorScheme.primary,
+              ),
+              title: Text(title),
+              subtitle: Text(message),
+            ),
+          ),
+        if (checkedAt != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+            child: Text(
+              'Situação conferida em ${_two(checkedAt.day)}/${_two(checkedAt.month)}'
+              ' às ${_two(checkedAt.hour)}:${_two(checkedAt.minute)}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+String _two(int value) => value.toString().padLeft(2, '0');
 
 // ---------------------------------------------------------------------------
 // Totals header
@@ -251,7 +318,7 @@ class _ExpenseItemCard extends StatelessWidget {
                               ?.copyWith(fontWeight: FontWeight.w700),
                         ),
                         Text(
-                          '${item.categoryId}'
+                          '${expenseCategoryLabel(item.categoryId)}'
                           '${item.vendorName != null ? ' · ${item.vendorName}' : ''}',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),

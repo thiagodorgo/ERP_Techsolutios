@@ -462,8 +462,8 @@ void main() {
       expect(ruins, isEmpty, reason: ruins.join('\n'));
     });
 
-    testWidgets('T6c — o cartão "ainda não disponível" só aparece quando a '
-        'prestação espera aprovação (PR540-01)', (tester) async {
+    testWidgets('T6c — a espera pelo gestor só aparece quando a prestação '
+        'espera aprovação (PR540-01)', (tester) async {
       tester.view.physicalSize = const Size(1080, 6000);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -482,7 +482,7 @@ void main() {
         pc('PC-enviada', ExpenseReportStatus.submitted),
         pc('PC-aprovada', ExpenseReportStatus.approvedManager),
       ];
-      const cartao = 'Aprovação da prestação de contas';
+      const cartao = 'Aguardando a aprovação do gestor';
 
       await tester.pumpWidget(
         _Despesas(

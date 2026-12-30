@@ -494,7 +494,12 @@ class _WorkOrderConclusionScreenState
           return ErpScaffold(
             title: 'Conclusão',
             body: ErrorState(
-              message: error is StateError ? error.message : '$error',
+              message: error is StateError
+                  ? error.message
+                  : 'Não foi possível abrir a conclusão do atendimento.',
+              onRetry: () => setState(() {
+                _future = _load(woRepo, prestRepo)..ignore();
+              }),
             ),
           );
         }

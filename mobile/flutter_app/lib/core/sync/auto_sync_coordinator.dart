@@ -531,6 +531,7 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
         tenantId,
         replay: ref.read(syncReplayServiceProvider),
         receipts: () => ref.read(expenseReceiptSyncServiceProvider),
+        situations: () => ref.read(expenseSituationSyncServiceProvider),
       );
       if (superseded()) return;
 

@@ -103,7 +103,7 @@ function world() {
       resolveWorkOrderService: async () => ({ readScopeFor: async () => reach.field, yardReadScopeFor: async () => reach.yardRead }),
       accessScopes: { listByUserForTenant: async () => (reach.scopes ?? [{ scope_type: "ORGANIZATION" }]) as never },
     });
-  return { runs: { ...runs, reopened }, details, collection, serviceFor, os1 };
+  return { runs: { ...runs, reopened }, details, collection, serviceFor, os1, processId };
 }
 
 function actor(overrides: Partial<WorkOrderActorContext> = {}): WorkOrderActorContext {
@@ -120,6 +120,16 @@ test("T04C-ROTA-UNICA o painel geral permite consultar a saída sem oferecer o e
   const exit = await service.readRunOverview(actor(), w.runs.custody);
   assert.equal(exit.runId, w.runs.custody);
   assert.equal(exit.canOpen, false);
+});
+
+test("PV-06 a vistoria de pátio leva ao processo dela, onde o termo é impresso, só para quem consulta a custódia", async () => {
+  const w = world();
+  const service = w.serviceFor();
+  assert.equal((await service.readRunOverview(actor(), w.runs.custody)).processId, w.processId);
+  const semCustodia = actor({ permissions: ["checklist_runs:read", "work_orders:read"] } as never);
+  assert.equal((await service.readRunOverview(semCustodia, w.runs.custody)).processId, null);
+  assert.equal((await service.readRunOverview(actor(), w.runs.oldOpen)).processId, null);
+  assert.equal((await service.readRunOverview(actor(), w.runs.standalone)).processId, null);
 });
 
 const idsOf = (page: { items: readonly { runId: string }[] }) => page.items.map((item) => item.runId);
