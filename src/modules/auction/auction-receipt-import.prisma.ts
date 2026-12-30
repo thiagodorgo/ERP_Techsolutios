@@ -14,7 +14,7 @@ export class PrismaReceiptImportRepository implements ReceiptImportRepository {
   constructor(private readonly client: PrismaClient) {}
   async submit(actor: AuctionActorContext, action: string, fingerprint: string, rows: readonly ReceiptInput[], _scope: EffectiveUserAccessScope): Promise<ReceiptBatch> {
     let batch = await withTenantRls(this.client, actor.tenantId, async (tx) => {
-      const initial: ReceiptBatch = { id: randomUUID(), clientActionId: action, createdAt: new Date().toISOString(), rows: rows.map((row, index) => waitingReceipt(row, index + 1, "receipt_not_matched")) };
+      const initial: ReceiptBatch = { id: randomUUID(), clientActionId: action, createdAt: new Date().toISOString(), rows: rows.map((row, index) => waitingReceipt(row, index + 1, "receipt_pending")) };
       await tx.$executeRaw`
         INSERT INTO auction_receipt_imports (id,tenant_id,client_action_id,fingerprint,created_by,data)
         VALUES (${initial.id}::uuid,${actor.tenantId}::uuid,${action}::uuid,${fingerprint},${actor.userId}::uuid,${JSON.stringify(initial)}::jsonb)

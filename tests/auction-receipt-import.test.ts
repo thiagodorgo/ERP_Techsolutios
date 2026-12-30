@@ -1,3 +1,4 @@
+import { NotificationDispatchService } from "../src/modules/impound/impound.notification-dispatch.service.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
@@ -31,10 +32,18 @@ test("AR em massa aplica uma vez, reconhece repetição e guarda o que não casa
   const call = async (id: string, input = rows) => {
     const response = await fetch(url, { method: "POST", headers, body: JSON.stringify({ client_action_id: id, rows: input }) });
     const text = await response.text();
-    const body = response.headers.get("content-type")?.includes("application/json") ? JSON.parse(text) as { data?: { id: string; rows: { status: string; reason: string | null }[] }; error?: { reason: string } } : {};
+    const body = response.headers.get("content-type")?.includes("application/json") ? JSON.parse(text) as { data?: { id: string; interrupted?: boolean; rows: { status: string; reason: string | null }[] }; error?: { reason: string } } : {};
     return { status: response.status, body };
   };
   try {
+    const originalReturn = NotificationDispatchService.prototype.recordReturn;
+    NotificationDispatchService.prototype.recordReturn = async function () { throw new Error("falha sintetica antes de gravar o retorno"); };
+    let interrupted: Awaited<ReturnType<typeof call>>;
+    try { interrupted = await call(actionId); }
+    finally { NotificationDispatchService.prototype.recordReturn = originalReturn; }
+    assert.equal(interrupted.status, 200);
+    assert.equal(interrupted.body.data?.interrupted, true);
+    assert.deepEqual(interrupted.body.data?.rows.map((row) => [row.status, row.reason]), [["WAITING", "receipt_pending"], ["WAITING", "receipt_pending"]]);
     const first = await call(actionId);
     assert.equal(first.status, 200, JSON.stringify(first.body));
     assert.deepEqual(first.body.data?.rows.map((row) => [row.status, row.reason]), [["APPLIED", null], ["WAITING", "receipt_not_matched"]]);

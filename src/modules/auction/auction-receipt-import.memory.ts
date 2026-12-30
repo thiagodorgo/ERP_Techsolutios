@@ -14,7 +14,7 @@ export class MemoryReceiptImportRepository implements ReceiptImportRepository {
       let saved = this.batches.get(key);
       if (saved && (saved.actorId !== actor.userId || saved.fingerprint !== fingerprint)) throw new AuctionError(409, "AUCTION_CONFLICT", "receipt_action_conflict", "Este envio já foi usado para outro conteúdo.");
       if (!saved) {
-        saved = { tenantId: actor.tenantId, actorId: actor.userId, fingerprint, batch: { id: randomUUID(), clientActionId: action, createdAt: new Date().toISOString(), rows: rows.map((row, index) => waitingReceipt(row, index + 1, "receipt_not_matched")) } };
+        saved = { tenantId: actor.tenantId, actorId: actor.userId, fingerprint, batch: { id: randomUUID(), clientActionId: action, createdAt: new Date().toISOString(), rows: rows.map((row, index) => waitingReceipt(row, index + 1, "receipt_pending")) } };
         this.batches.set(key, saved);
       }
       const result = [...saved.batch.rows];
