@@ -6,6 +6,8 @@ process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
 import { ChargeService, createChargeServiceWithResolver, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { createDefaultChargeCommentsService } from "../src/modules/charging/charge.comments.js";
+import { toChargeStatementDto } from "../src/modules/charging/charge.dto.js";
 import type { ChargeActorContext, ManualSettlementReceiptV2, ProcessCharge } from "../src/modules/charging/charge.types.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
@@ -457,4 +459,101 @@ test("sorteio: o valor depende dos dias, nao da ordem das correcoes", async () =
       await canLeave(w);
     }
   }
+});
+
+test("P-DISPENSA: redução que zera a diária exige descrição e não grava na recusa", async () => {
+  const w = await frozen(E14, {});
+  const daily = await w.daily(D(14));
+  const before = await w.lines();
+  for (const description of [undefined, "   "]) {
+    await assert.rejects(w.service.createManual(w.who, w.processId, {
+      kind: "ADJUSTMENT", unit_amount: "50.00", total_amount: "-50.00",
+      adjustment_of_charge_id: daily.id, description,
+    }), { statusCode: 422, reason: "daily_waiver_description_required" });
+    assert.deepEqual(await w.lines(), before);
+  }
+  await w.adjust(D(14), -5000, "Dispensa autorizada");
+  assert.equal(await w.due(), 55000);
+});
+
+test("P-DIARIA: diária gratuita cobre o dia e não exige quitação", async () => {
+  const w = await open(E14, legacyOnly);
+  w.price = 0;
+  assert.deepEqual(await w.sweep(at("2026-12-16T10:00")), swept(1));
+  assert.deepEqual(await w.sweep(at("2026-12-16T10:00")), swept(0));
+  const lines = await w.lines();
+  assert.deepEqual(lines.map((line) => [line.refDate, line.totalAmount]), [[D(15), "0.00"]]);
+  const state = await w.state(at("2026-12-16T10:00"));
+  assert.equal(state.dailyShortfall, 0);
+  assert.equal(state.debtsSettled, true);
+  assert.equal((await w.service.getSettlementPreview(w.who, w.processId, at("2026-12-16T10:00"))).kind, "nothing_due");
+});
+
+test("P-DIARIA: prévia sinaliza diárias com preço ainda não lançadas, sem gravar", async () => {
+  const w = await open(E14);
+  const before = await w.lines();
+  const preview = await w.preview();
+  assert.equal(preview.amount, "200.00");
+  assert.equal(preview.dailyPending?.code, "DAILY_POSTING_PENDING");
+  assert.deepEqual(await w.lines(), before);
+  await w.sweep();
+  assert.equal((await w.preview()).dailyPending, null);
+});
+
+test("P-DIARIA: acréscimo manual não reativa uma diária estornada pelo sistema", async () => {
+  const w = await frozen(E12, {}, correct(E14), correct(E12_LATER));
+  const before = await w.lines();
+  const reversed = before.find((line) => line.kind === "DAILY" && line.refDate === D(13));
+  assert.ok(reversed);
+  assert.ok(before.some((line) => line.adjustmentOfChargeId === reversed.id && line.description?.startsWith("Estorno")));
+  await assert.rejects(w.service.createManual(w.who, w.processId, {
+    kind: "ADJUSTMENT", unit_amount: "10.00", total_amount: "10.00",
+    adjustment_of_charge_id: reversed.id, description: "Acréscimo autorizado",
+  }), { statusCode: 409, reason: "daily_system_reversed" });
+  assert.deepEqual(await w.lines(), before);
+});
+
+test("P-DIARIA: estorno do sistema e desconto manual não encobrem líquido negativo", async () => {
+  const w = await frozen(E14, {});
+  const daily = await w.daily(D(14));
+  await w.repo.reverseDailyCharges({
+    tenantId: w.tenantId, processId: w.processId,
+    description: "Estorno de diária sobre-acumulada (correção da data de entrada)",
+    occurredAt: PAY, estornos: [{ dailyChargeId: daily.id, currency: daily.currency }],
+  });
+  // Reprodução de livro gravado pela versão antiga, antes da recusa de ajustes na linha estornada.
+  await w.repo.createManualCharge({
+    tenantId: w.tenantId, processId: w.processId, kind: "ADJUSTMENT",
+    quantity: "1.00", unitAmount: "10.00", totalAmount: "-10.00", currency: daily.currency,
+    occurredAt: PAY, adjustmentOfChargeId: daily.id, description: "Desconto antigo",
+  });
+  const before = await w.lines();
+  await assert.rejects(w.sweep(), { statusCode: 409, reason: "daily_net_negative" });
+  assert.deepEqual(await w.lines(), before);
+});
+
+test("P-M03-03-F5: subtotais simulados fecham com o total das linhas projetadas", async () => {
+  const w = await open(E14);
+  const before = await w.lines();
+  const current = toChargeStatementDto(await w.guide());
+  assert.equal(current.projectedSubtotals, null);
+  const projected = toChargeStatementDto(await w.service.getStatement(w.who, w.processId, PAY, D(22)));
+  assert.equal(projected.total, "200.00");
+  assert.equal(projected.projectedTotal, "400.00");
+  assert.deepEqual(projected.projectedSubtotals, [
+    { kind: "DAILY", kindLabel: "Diária", total: "400.00" },
+  ]);
+  assert.equal(projected.projectedLines?.length, 8);
+  assert.deepEqual(await w.lines(), before);
+});
+
+test("P-M03-03D: observação usa o mesmo limite de caracteres do banco", async () => {
+  const w = await open(E14);
+  const comments = await createDefaultChargeCommentsService();
+  const body = "🚙".repeat(2000);
+  const created = await comments.create(w.who, w.processId, { body });
+  assert.equal(created.body, body);
+  await assert.rejects(comments.create(w.who, w.processId, { body: body + "a" }),
+    { statusCode: 400, reason: "field_too_long" });
+  assert.deepEqual((await comments.list(w.who, w.processId)).map((comment) => comment.id), [created.id]);
 });

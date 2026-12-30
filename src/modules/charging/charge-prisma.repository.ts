@@ -33,6 +33,7 @@ import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prism
 import { readLegacyAuctionFacts, readLegacyChargeBasisTx, readLegacyRemovalStateTx } from "../release/release-legacy-billed-period.js";
 import { validateEntryComposition } from "./charge.entry.js";
 import {
+  assertManualDailyAdjustment,
   assertSystemDailyReversalText,
   buildChargeEventPayload,
   buildSettlementEventPayload,
@@ -381,7 +382,10 @@ export class PrismaChargeRepository implements ChargeRepository {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     if (input.scopeActor) await assertChargeProcessInScopeInTx(this.client as Prisma.TransactionClient, input.scopeActor, locked); // recorte-patio-03r tx-manual
-    if (input.kind === "ADJUSTMENT" && moneyToCents(input.totalAmount) !== 0) await assertFiscalRitoInTx(this.client, input.tenantId, input.processId); // D7_MANUAL_NEGATIVE_ADJUSTMENT
+    if (input.kind === "ADJUSTMENT" && moneyToCents(input.totalAmount) !== 0) {
+      await assertFiscalRitoInTx(this.client, input.tenantId, input.processId); // D7_MANUAL_NEGATIVE_ADJUSTMENT
+      assertManualDailyAdjustment(input, await this.listCharges(input));
+    }
     // REMOVAL: pré-checa sob o lock (evita o 23505 do partial-unique poluir a tx do append).
     if (input.kind === "REMOVAL") {
       const clash = await this.client.$queryRaw<Array<{ reversed: boolean }>>`
@@ -714,7 +718,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     const onlyIdsLiteral = input.onlyChargeIds ? `{${input.onlyChargeIds.join(",")}}` : null;
     const settled = await this.client.$queryRaw<Array<{ id: string }>>`
       UPDATE process_charges
-      SET settled_at = ${input.occurredAt}, settlement_note = ${input.note ?? null}, updated_by = ${input.actorId ?? null}::uuid, updated_at = now()
+      SET settled_at = ${input.occurredAt}, settlement_note = ${input.note ?? null}, updated_by = ${input.actorId ?? null}::uuid, updated_at = clock_timestamp()
       WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
         AND (kind <> 'ADJUSTMENT' OR client_action_id IS NOT NULL) AND settled_at IS NULL
         AND (${onlyIdsLiteral}::uuid[] IS NULL OR id = ANY(${onlyIdsLiteral}::uuid[]))

@@ -544,6 +544,74 @@ test("N4: a unidade de quitação lança as diárias e seus eventos em lote", as
   assert.equal(head.custody_hash_head, events.at(-1)?.hash);
 });
 
+test("P-DIARIA-LOTE: desconto acompanha o dia relançado e a repetição não grava", async () => {
+  const { PrismaSettlementUnitRunner } = await import("../src/modules/charging/charge-prisma.repository.js");
+  const f = await dbSettlementFixture(true);
+  const runner = new PrismaSettlementUnitRunner(h.client);
+  const post = () => runner.run(f.tenantId, (unit) => unit.postDueDailies(f.tenantId, f.process.id, f.now, f.userId));
+  assert.equal((await post()).accrued, 3);
+
+  const [line] = (await f.dailyLines()).sort((a, b) => a.period_seq! - b.period_seq!);
+  assert.ok(line);
+  const discount = await f.addCharge({
+    kind: "ADJUSTMENT", unit_amount: "10.00", total_amount: "-10.00",
+    adjustment_of_charge_id: line.id, description: "Desconto autorizado", client_action_id: randomUUID(),
+  });
+  assert.equal(discount.status, 201, JSON.stringify(discount.json));
+  await runner.run(f.tenantId, (unit) => unit.charges.reverseDailyCharges({
+    tenantId: f.tenantId, processId: f.process.id, occurredAt: f.now, actorId: f.userId,
+    description: "Estorno de diária sobre-acumulada (correção da data de entrada)",
+    estornos: [{ dailyChargeId: line.id, currency: line.currency }],
+  }));
+  assert.equal((await post()).accrued, 1);
+  const [replacement] = (await f.dailyLines()).filter((daily) => daily.period_seq === 4);
+  assert.ok(replacement);
+  assert.deepEqual(replacement.ref_date, line.ref_date);
+  const carried = () => h.admin.processCharge.findMany({
+    where: { tenant_id: f.tenantId, process_id: f.process.id, adjustment_of_charge_id: replacement.id },
+    select: { total_amount: true },
+  });
+  assert.deepEqual((await carried()).map((adjustment) => adjustment.total_amount.toFixed(2)), ["-10.00"]);
+  assert.equal((await post()).accrued, 0);
+  assert.equal((await carried()).length, 1);
+});
+
+test("P-DIARIA-LOTE: data local repetida usa duas ocorrências e lote inválido não grava", async () => {
+  const { PrismaChargeRepository, PrismaSettlementUnitRunner } = await import("../src/modules/charging/charge-prisma.repository.js");
+  const { withTenantRls } = await import("../src/database/rls.js");
+  const f = await dbSettlementFixture(true);
+  const enteredAt = new Date("2026-11-01T04:30:00Z");
+  const now = new Date("2026-11-03T05:00:00Z");
+  assert.ok(f.process.yard_id);
+  await h.admin.yard.update({ where: { id: f.process.yard_id }, data: { timezone: "America/New_York" } });
+  await h.admin.impoundProcess.update({ where: { id: f.process.id }, data: { entered_at: enteredAt } });
+  await h.admin.tariff.updateMany({ where: { tenant_id: f.tenantId }, data: { valid_from: enteredAt } });
+  const tariff = await h.admin.tariff.findFirstOrThrow({ where: { tenant_id: f.tenantId, billing_mode: "DAILY" } });
+  assert.ok(tariff.service_catalog_id);
+
+  const first = {
+    tenantId: f.tenantId, processId: f.process.id, duePeriodSeq: 1, refDateOccurrence: 1, refDate: "2026-11-01",
+    unitAmount: "41.00", currency: "BRL", serviceCatalogId: tariff.service_catalog_id, tariffId: tariff.id,
+    occurredAt: now, actorId: f.userId,
+  };
+  const snapshot = () => h.admin.impoundProcess.findUniqueOrThrow({
+    where: { id: f.process.id }, select: { custody_seq_head: true, custody_hash_head: true },
+  });
+  const before = await snapshot();
+  await assert.rejects(withTenantRls(h.client, f.tenantId, (tx) => new PrismaChargeRepository(tx).accrueDailyChargesInTransaction([
+    first, { ...first, duePeriodSeq: 2, refDateOccurrence: 1 },
+  ])), { statusCode: 409, reason: "daily_not_due_under_lock" });
+  assert.deepEqual(await f.dailyLines(), []);
+  assert.deepEqual(await snapshot(), before);
+
+  const runner = new PrismaSettlementUnitRunner(h.client);
+  const post = () => runner.run(f.tenantId, (unit) => unit.postDueDailies(f.tenantId, f.process.id, now, f.userId));
+  assert.equal((await post()).accrued, 2);
+  assert.deepEqual((await f.dailyLines()).sort((a, b) => a.period_seq! - b.period_seq!)
+    .map((daily) => [daily.period_seq, daily.ref_date?.toISOString().slice(0, 10)]), [[1, "2026-11-01"], [2, "2026-11-01"]]);
+  assert.equal((await post()).accrued, 0);
+});
+
 test("CA-2a a CA-2d: a rota de catálogo nomeia somente os perfis no alcance", async () => {
   const org = await diaryTestOrg(h, "diaria-alcance");
   const { tenantId } = org;

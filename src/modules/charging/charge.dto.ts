@@ -13,6 +13,7 @@ import type {
   SettlementReceiptListItem,
 } from "./charge.types.js";
 import type { SettlementPreview } from "./charge.service.js";
+import { isFreeDaily } from "./charge.repository.js";
 
 // Labels PT-BR (neutralidade white-label: "pátio/autoridade/órgão", NUNCA termo de público-alvo/"polícia").
 const KIND_LABELS: Record<ChargeKind, string> = {
@@ -76,7 +77,10 @@ export function toChargeStatementDto(statement: ChargeStatement, authorNames: Re
     processId: statement.processId,
     legacyRemovalState: statement.legacyRemovalState,
     currency: statement.currency,
-    lines: statement.lines.map((charge) => toProcessChargeDto(charge, authorNames)),
+    lines: statement.lines.map((charge) => ({
+      ...toProcessChargeDto(charge, authorNames),
+      ...(isFreeDaily(charge, statement.lines) ? { paymentNotRequired: true } : {}),
+    })),
     subtotals: statement.subtotals.map((entry) => ({
       kind: entry.kind,
       kindLabel: KIND_LABELS[entry.kind],
@@ -91,6 +95,11 @@ export function toChargeStatementDto(statement: ChargeStatement, authorNames: Re
     // B-LEG-M03-03b (R-9): asOfSource sempre (now | frozen | requested); as linhas simuladas só com ?asOf — sem ele, null.
     asOfSource: statement.asOfSource,
     projectedLines: statement.projection ? statement.projection.lines.map((line) => ({ ...line, kindLabel: KIND_LABELS[line.kind] })) : null,
+    projectedSubtotals: statement.projection && !statement.projection.blocked
+      ? statement.projection.lines.length > 0
+        ? [{ kind: "DAILY", kindLabel: KIND_LABELS.DAILY, total: statement.projection.total }]
+        : []
+      : null,
     projectedTotal: statement.projection?.total ?? null,
     projectedBalance: statement.projection?.balance ?? null,
     projectionBlocked: statement.projection?.blocked ?? null,

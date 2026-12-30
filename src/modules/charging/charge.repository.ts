@@ -279,6 +279,28 @@ export function isWaivedDaily(line: ProcessCharge, lines: readonly ProcessCharge
 // Quem ocupa vaga na fila das diárias devidas: a não zerada sempre; a estornada pelo sistema nunca (contada, empurraria uma
 // diária boa para "a mais"); a dispensada por pessoa só quando o dia dela está entre os devidos (`dueDates`, as datas de
 // computeDuePeriods no mesmo instante da conta).
+export function isFreeDaily(line: ProcessCharge, book: readonly ProcessCharge[]): boolean {
+  return line.kind === "DAILY" && moneyToCents(line.totalAmount) === 0
+    && dailyNetCents(line.id, book) === 0 && !hasSystemDailyReversal(line, book);
+}
+
+function hasSystemDailyReversal(line: ProcessCharge, book: readonly ProcessCharge[]): boolean {
+  return book.some((adjustment) => adjustment.kind === "ADJUSTMENT" && adjustment.clientActionId === undefined
+    && adjustment.adjustmentOfChargeId === line.id && isSystemDailyReversalText(adjustment.description));
+}
+
+export function assertManualDailyAdjustment(input: CreateManualChargeInput, book: readonly ProcessCharge[]): void {
+  const target = book.find((line) => line.id === input.adjustmentOfChargeId);
+  if (target?.kind !== "DAILY") return;
+  const delta = moneyToCents(input.totalAmount);
+  if (delta > 0 && hasSystemDailyReversal(target, book)) { // NO_INCREASE_ON_REVERSED_DAILY
+    throw new ChargeError(409, "CHARGE_CONFLICT", "daily_system_reversed", "Esta diária foi estornada. Escolha uma diária que ainda esteja valendo.");
+  }
+  if (delta < 0 && dailyNetCents(target.id, book) + delta === 0 && !input.description?.trim()) { // DAILY_WAIVER_REQUIRES_DESCRIPTION
+    throw new ChargeError(422, "CHARGE_INVALID", "daily_waiver_description_required", "Informe a descrição da dispensa de diária.");
+  }
+}
+
 export function countsInDailyQueue(line: ProcessCharge, lines: readonly ProcessCharge[], dueDates: ReadonlySet<string>): boolean {
   if (line.kind !== "DAILY") return false;
   if (!isFullyReversedDaily(line, lines)) return true;
@@ -427,7 +449,7 @@ export function dailyCoverageByRefDate(lines: readonly ProcessCharge[]): Map<str
     if (netCents < 0 && netCents !== moneyToCents(line.totalAmount) + personAdjustmentCents(line, lines)) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_net_negative", "A daily charge has a negative net amount.");
     }
-    if (netCents === 0 && !isWaivedDaily(line, lines)) continue; // WAIVED_COVERS_ITS_DAY
+    if (netCents === 0 && hasSystemDailyReversal(line, lines)) continue; // FREE_AND_WAIVED_COVER_THE_DAY
     coverage.set(line.refDate, (coverage.get(line.refDate) ?? 0) + 1);
   }
   return coverage;
@@ -594,7 +616,10 @@ export class InMemoryChargeRepository implements ChargeRepository {
     if (!process) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    if (input.kind === "ADJUSTMENT" && moneyToCents(input.totalAmount) !== 0) await assertMemoryFiscalRito(input.tenantId, input.processId); // D7_MEMORY_NEGATIVE_ADJUSTMENT
+    if (input.kind === "ADJUSTMENT" && moneyToCents(input.totalAmount) !== 0) {
+      await assertMemoryFiscalRito(input.tenantId, input.processId); // D7_MEMORY_NEGATIVE_ADJUSTMENT
+      assertManualDailyAdjustment(input, this.charges.filter((line) => line.tenantId === input.tenantId && line.processId === input.processId));
+    }
     const now = new Date();
     const charge: ProcessCharge = {
       id: randomUUID(),

@@ -56,6 +56,7 @@ import {
   InMemoryChargeRepository,
   clientActionConflictError,
   InMemoryRemovalUnitRunner,
+  isFreeDaily,
   isFullyReversedDaily,
   isRemovalExitAdjustment,
   isSystemDailyReversalText,
@@ -938,7 +939,7 @@ export class ChargeService {
     const read = await runner.run(actor.tenantId, (unit) => readSettlementPreviewInUnit(unit, actor, normalizedId, now));
     const { state, ledger } = read;
     const dailyPending = state.dailyShortfall > 0 // PREVIEW_DAILY_PENDING
-      ? (await this.getEntryTariffWarning(actor.tenantId, normalizedId, now)) ?? null
+      ? (await this.getEntryTariffWarning(actor.tenantId, normalizedId, now)) ?? DAILY_POSTING_PENDING
       : null;
     const settleable = computeSettleable(state, ledger);
     const dueCents = settleable.totalDueCents; // PREVIEW_DUE
@@ -1739,8 +1740,13 @@ export type SettlementPreview = {
   readonly earliestPaidOn: string;
   /** Há caixa aberto do pátio nesta conta? `null` quando não há conta para receber. */
   readonly cashSessionOpen: boolean | null;
-  readonly dailyPending: EntryTariffWarning | null;
+  readonly dailyPending: EntryTariffWarning | typeof DAILY_POSTING_PENDING | null;
 };
+
+const DAILY_POSTING_PENDING = {
+  code: "DAILY_POSTING_PENDING",
+  message: "O pagamento de agora cobre as cobranças lançadas. As diárias atrasadas ainda serão lançadas.",
+} as const;
 
 type SettlementPreviewReading = {
   readonly state: ReleaseChargeState;
@@ -1840,7 +1846,8 @@ function settlementAccountProblem(account: FinancialAccountRef | undefined, curr
 export function computeSettleable(state: ReleaseChargeState, lines: readonly ProcessCharge[]): Settleable {
   const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
   const overAccrued = new Set(state.overAccruedDailyIds);
-  const open = lines.filter((line) => (line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line)) && line.settledAt === undefined);
+  const open = lines.filter((line) => (line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line))
+    && line.settledAt === undefined && !isFreeDaily(line, lines));
   const settleable = open.filter((line) => !overAccrued.has(line.id));
   // Diária zerada (estornada ou dispensada) não é cobrança: fora do recibo; o ato que cobre tudo só a carimba.
   const payable = settleable.filter((line) => !isFullyReversedDaily(line, lines)); // REVERSED_NOT_BILLED
