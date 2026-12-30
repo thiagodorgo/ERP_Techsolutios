@@ -26,6 +26,8 @@ export type PurchaseOrderItem = {
   readonly part_number: string | null;
   readonly quantity: string;
   readonly unit_value: string;
+  readonly remaining_quantity?: string;
+  readonly unit?: string;
 };
 
 export type PurchaseOrder = {
@@ -39,6 +41,10 @@ export type PurchaseOrder = {
   readonly notes: string | null;
   readonly status: PurchaseOrderStatus;
   readonly approval_id: string | null;
+  readonly yard_name?: string | null;
+  readonly requester_name?: string | null;
+  readonly approver_name?: string | null;
+  readonly receipts?: readonly { readonly number: string | null; readonly series: string | null; readonly dueDate: string | null }[];
   readonly requested_by: string;
   readonly submitted_at: Date | null;
   readonly decided_at: Date | null;

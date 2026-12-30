@@ -42,6 +42,7 @@ export function toPurchaseQuoteDetailDto(quote: PurchaseQuoteDetail, costsVisibl
   return {
     ...toPurchaseQuoteDto(quote, costsVisible),
     ...(quote.shareLink !== undefined ? { shareLink: quote.shareLink } : {}),
+    ...(quote.canDecide !== undefined ? { canDecide: quote.canDecide } : {}),
   };
 }
 

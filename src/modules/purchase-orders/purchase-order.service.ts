@@ -4,7 +4,7 @@ import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/use
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { resolveCostsVisibleForActor } from "../inventory/inventory.service.js";
 import type { ApprovalService } from "../work-orders/approval.service.js";
-import type { ApprovalActorContext, ApprovalAuditContext } from "../work-orders/approval.types.js";
+import { ApprovalError, type ApprovalActorContext, type ApprovalAuditContext } from "../work-orders/approval.types.js";
 import { keepHiddenUnitValues, type HiddenValueRefusals } from "./purchase-hidden-value.js";
 import { InMemoryPurchaseOrderRepository, type PurchaseOrderRepository, type PurchaseOrderStore } from "./purchase-order.repository.js";
 import { PurchaseOrderError, purchaseOrderNotFound, purchaseOrderReferenceNotFound, type ListPurchaseOrdersResult, type PurchaseOrder, type PurchaseOrderActorContext, type PurchaseOrderReceipt, type PurchaseOrderStatus, type UpdatePurchaseOrderDraftInput } from "./purchase-order.types.js";
@@ -24,7 +24,10 @@ export class PurchaseOrderService {
     const scope = await this.scopeOf(actor);
     return this.repository.withTenant(actor.tenantId, async (store) => {
       const result = await store.list({ tenantId: actor.tenantId, yardIds: scope.organizationWide ? undefined : [...scope.yardIds], status: parseOptionalStatus(query.status), supplierId: parseOptionalUuid(readField(query, "supplier_id", "supplierId"), "supplier_id") ?? undefined, limit: parseLimit(query.limit), offset: parseOffset(query.offset) });
-      const items: PurchaseOrder[] = []; for (const order of result.items) items.push(await syncDecision(store, order)); return { ...result, items };
+      const items: PurchaseOrder[] = [];
+      for (const order of result.items) items.push(await syncDecision(store, order));
+      const balances = await store.readReceiptBalances(actor.tenantId, items.filter((order) => order.status === "received"));
+      return { ...result, items: items.map((order) => order.status === "received" ? withReceiptBalances(order, balances) : order) };
     });
   }
   async create(actor: PurchaseOrderActorContext, body: RawRecord): Promise<PurchaseOrder> {
@@ -38,8 +41,27 @@ export class PurchaseOrderService {
   }
   async get(actor: PurchaseOrderActorContext, orderId: string): Promise<PurchaseOrder> {
     const id = parseRequiredUuid(orderId, "purchaseOrderId"); const scope = await this.scopeOf(actor);
-    return this.repository.withTenant(actor.tenantId, async (store) => syncDecision(store, await findScoped(store, actor, scope, id)));
+    return this.repository.withTenant(actor.tenantId, async (store) => {
+      const order = await syncDecision(store, await findScoped(store, actor, scope, id));
+      const details = await store.readDetails?.(order);
+      const fullOrder = { ...order, ...details };
+      if (!["approved", "ordered", "received"].includes(order.status)) return fullOrder;
+      return withReceiptBalances(fullOrder, await store.readReceiptBalances(actor.tenantId, [order]));
+    });
   }
+  async mayDecide(actor: PurchaseOrderActorContext, order: PurchaseOrder): Promise<boolean | undefined> {
+    if (!actor.permissions.includes("purchase_orders:approve")) return undefined;
+    if (order.status !== "submitted" || !order.approval_id || actor.userId === order.requested_by) return false;
+    if (!actor.roles.includes("finance") && !actor.roles.includes("tenant_admin")) return false;
+    try {
+      const approval = await (await this.deps.resolveApprovals()).get(actor, order.approval_id);
+      return approval.status === "pending_approval" && actor.userId !== approval.requestedByUserId;
+    } catch (error) {
+      if (error instanceof ApprovalError && error.statusCode === 404) return false;
+      throw error;
+    }
+  }
+
   async update(actor: PurchaseOrderActorContext, orderId: string, body: RawRecord): Promise<PurchaseOrder> {
     const id = parseRequiredUuid(orderId, "purchaseOrderId");
     if (hasField(body, "status", "status")) {
@@ -57,7 +79,7 @@ export class PurchaseOrderService {
     const id = parseRequiredUuid(orderId, "purchaseOrderId");
     const scope = await this.scopeOf(actor);
     const parsed = parseReceivePurchaseOrderInput(body ?? {});
-    return this.repository.withTenant(actor.tenantId, async (store) => {
+    return this.repository.withTransaction(actor.tenantId, async (store) => {
       const current = await findScoped(store, actor, scope, id);
       return store.receive({ tenantId: actor.tenantId, orderId: current.id, receivedBy: actor.userId, clientActionId: parsed.clientActionId, nfNumber: parsed.nfNumber, nfSeries: parsed.nfSeries, receivedAt: parsed.receivedAt, dueDate: parsed.dueDate, items: parsed.items });
     });
@@ -101,6 +123,10 @@ export class PurchaseOrderService {
 }
 
 async function findScoped(store: PurchaseOrderStore, actor: PurchaseOrderActorContext, scope: EffectiveUserAccessScope, id: string) { const order = await store.findById(actor.tenantId, id); if (!order || !canAccessScopedResource(scope, { yardId: order.yard_id })) throw purchaseOrderNotFound(); return order; }
+function withReceiptBalances(order: PurchaseOrder, balances: ReadonlyMap<string, string>): PurchaseOrder {
+  return { ...order, items: order.items.map((item) => ({ ...item, remaining_quantity: balances.get(item.id) })) };
+}
+
 async function syncDecision(store: PurchaseOrderStore, order: PurchaseOrder): Promise<PurchaseOrder> { if (order.status !== "submitted" || !order.approval_id) return order; const status = await store.readApprovalStatus(order.tenant_id, order.approval_id); if (status !== "approved" && status !== "rejected") return order; return (await store.transition({ tenantId: order.tenant_id, id: order.id, from: ["submitted"], to: status, at: new Date() })) ?? order; }
 /** Recusas de quem altera itens sem ver o valor; nenhuma mensagem traz o valor gravado. */
 const hiddenValueRefusals: HiddenValueRefusals = {

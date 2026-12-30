@@ -10,6 +10,7 @@ import type { OperationalApproval } from "../../approval.types";
 import { getWorkOrderChecklistLinkKey, getWorkOrderChecklistRoleLabel, getWorkOrderChecklistSourceLabel, workOrderYardLabel } from "../../work-orders.adapter";
 import { WorkOrderYardAction } from "../ChangeWorkOrderYardModal";
 import { WorkOrderChecklistsPanel } from "../WorkOrderChecklistsPanel";
+import { WorkOrderFleetCost } from "../WorkOrderFleetCost";
 import { WorkOrderRegistryLinksCard } from "../WorkOrderRegistryLinksCard";
 import type { WorkOrderDetail, WorkOrderEvent, WorkOrderPriority, WorkOrderStatus, WorkOrdersApiContext } from "../../work-orders.types";
 
@@ -166,8 +167,8 @@ export function GeneralInfoTab({
         </div>
   );
 
-  const restOfLeft = (
-      <>
+  const overview = (
+      <div className="work-order-cost-overview" style={{ gridColumn: "1 / -1" }}>
 
         <div style={{ ...card, padding: 20 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
@@ -188,9 +189,13 @@ export function GeneralInfoTab({
 
         {/* C2: cadastros vinculados (cliente/viatura/equipe/serviço) */}
         <WorkOrderRegistryLinksCard workOrder={workOrder} />
+        {permissions?.includes("work_orders:read") ? (
+          <WorkOrderFleetCost workOrderId={workOrder.id} context={context}
+            permissions={permissions} />
+        ) : null}
 
         {/* timeline */}
-        <div style={{ ...card, padding: 20 }}>
+        <div className="work-order-cost-overview__history" style={{ ...card, padding: 20 }}>
           <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 14 }}>Histórico</div>
           {timelineUnavailable ? (
             <div data-state="error" style={{ fontSize: 12.5, color: "var(--tela-aviso)" }}>Histórico indisponível no momento.</div>
@@ -211,7 +216,7 @@ export function GeneralInfoTab({
             ))
           )}
         </div>
-      </>
+      </div>
   );
 
   const approvalPanel = <ApprovalPanel workOrderId={workOrder.id} workOrderCode={workOrder.code} context={context} canDecide={canDecide} />;
@@ -219,7 +224,7 @@ export function GeneralInfoTab({
   if (showChecklistsPanel) {
     // B-GUI-02, aparência A — a ordem da referência: a ficha da OS, o painel das vistorias em largura cheia, e o resto.
     return (
-      <div className="os-informacoes">
+      <div className="os-informacoes work-order-general-grid">
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>{infoCard}</div>
         {approvalPanel}
         <div className="os-informacoes__vistorias">
@@ -233,21 +238,21 @@ export function GeneralInfoTab({
             onChanged={onChecklistsChanged}
           />
         </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>{restOfLeft}</div>
+        {overview}
       </div>
     );
   }
 
   return (
-    <div className="os-informacoes">
+    <div className="os-informacoes work-order-general-grid">
       {/* left */}
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {infoCard}
-        {restOfLeft}
       </div>
 
       {/* right — aprovação operacional (real) */}
       {approvalPanel}
+      {overview}
     </div>
   );
 }
@@ -327,7 +332,7 @@ function ApprovalPanel({
 
   return (
     <div style={{ ...card, padding: 20, alignSelf: "flex-start" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 4 }}>
         <div style={{ fontSize: 15, fontWeight: 800 }}>Aprovação operacional</div>
         <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 10px", borderRadius: 99, background: statusChip.bg, color: statusChip.color }}>{statusChip.text}</span>
       </div>

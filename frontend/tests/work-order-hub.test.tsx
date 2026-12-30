@@ -146,7 +146,7 @@ test("composeWhatsAppText: omite campos ausentes graciosamente", () => {
 // --- WorkOrderTabsShell (SSR) ---
 test("WorkOrderTabsShell: menu só com abas visíveis; ocultas AUSENTES (C2, sem 'em breve'/PLANNED)", () => {
   const html = renderToString(
-    <WorkOrderTabsShell tabs={visibleTabs()} activeTab="informacoes-gerais" onSelect={() => {}}>
+    <WorkOrderTabsShell tabs={visibleTabs()} permissions={["work_orders:read", "work_order_financials:read", "service_quotes:read"]} activeTab="informacoes-gerais" onSelect={() => {}}>
       <div>conteudo-da-aba</div>
     </WorkOrderTabsShell>,
   );
@@ -162,9 +162,21 @@ test("WorkOrderTabsShell: menu só com abas visíveis; ocultas AUSENTES (C2, sem
   assert.match(html, /conteudo-da-aba/);
 });
 
-test("WorkOrderTabsShell: accessAllowed=false → 'Acesso não permitido' e conteúdo escondido (§7)", () => {
+test("WorkOrderTabsShell: leitura da OS oculta Financeiro e Orçamento no menu", () => {
   const html = renderToString(
-    <WorkOrderTabsShell tabs={visibleTabs()} activeTab="informacoes-gerais" accessAllowed={false} onSelect={() => {}}>
+    <WorkOrderTabsShell tabs={visibleTabs()} permissions={["work_orders:read"]} activeTab="informacoes-gerais" onSelect={() => {}}>
+      <div>conteudo-operacional</div>
+    </WorkOrderTabsShell>,
+  );
+  assert.match(html, /Informações gerais/);
+  assert.match(html, /Comentários/);
+  assert.match(html, /conteudo-operacional/);
+  assert.doesNotMatch(html, /Financeiro|Orçamento/);
+});
+
+test("WorkOrderTabsShell: link direto para aba sem permissão protege o conteúdo", () => {
+  const html = renderToString(
+    <WorkOrderTabsShell tabs={visibleTabs()} permissions={["work_orders:read"]} activeTab="financeiro" onSelect={() => {}}>
       <div>conteudo-restrito</div>
     </WorkOrderTabsShell>,
   );

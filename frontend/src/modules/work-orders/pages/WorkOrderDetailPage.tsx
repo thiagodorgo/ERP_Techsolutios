@@ -18,7 +18,7 @@ import { MapTab } from "../components/tabs/MapTab";
 import { MileageTab } from "../components/tabs/MileageTab";
 import { MobileTab } from "../components/tabs/MobileTab";
 import { QuoteTab } from "../components/tabs/QuoteTab";
-import { canAccessTab, findTab, resolveActiveTab, visibleTabs, type WorkOrderTabSlug } from "../tabs.config";
+import { resolveActiveTab, visibleTabs, type WorkOrderTabSlug } from "../tabs.config";
 import { useWorkOrderDetail } from "../useWorkOrderDetail";
 import type { WorkOrderDetailStatus } from "../work-orders.state";
 import type { WorkOrderDetail, WorkOrderEvent, WorkOrdersApiContext } from "../work-orders.types";
@@ -119,8 +119,6 @@ export function WorkOrderDetailView({
   const activeTab = resolveActiveTab(requestedTab);
   const backToList = onBack ?? (() => navigate("/work-orders"));
   const canDecide = permissions.includes("work_orders:cancel") || permissions.includes("work_orders:approve");
-  const activeTabDef = findTab(activeTab);
-  const accessAllowed = canAccessTab(activeTabDef, permissions);
 
   if (loading && !workOrder) {
     return <div data-state="loading" style={loadingPanel}>Carregando ordem de serviço…</div>;
@@ -193,7 +191,7 @@ export function WorkOrderDetailView({
         <WorkOrderActionBar workOrder={workOrder} activeTab={activeTab} context={context} permissions={permissions} onRefresh={onRefresh} />
       </div>
 
-      <WorkOrderTabsShell tabs={visibleTabs()} activeTab={activeTab} accessAllowed={accessAllowed} onSelect={onSelectTab}>
+      <WorkOrderTabsShell tabs={visibleTabs()} activeTab={activeTab} permissions={permissions} onSelect={onSelectTab}>
         {/* Conteúdo por aba (C2: só abas acesas chegam aqui). Ω3F-3 acende "Financeiro"; as demais
             entram nos blocos seguintes. `accessAllowed=false` já é tratado pelo shell (§7). */}
         {activeTab === "financeiro" ? (

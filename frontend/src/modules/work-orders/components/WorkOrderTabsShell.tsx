@@ -1,11 +1,11 @@
 import type { CSSProperties, ReactNode } from "react";
 
-import type { WorkOrderTabDef, WorkOrderTabSlug } from "../tabs.config";
+import { canAccessTab, type WorkOrderTabDef, type WorkOrderTabSlug } from "../tabs.config";
 
 // Ω3F-1 — shell de abas do Hub da OS: menu lateral interno PRÓPRIO (não toca a navegação global) +
 // área de conteúdo. Prop-driven (a página resolve `?aba=` e injeta activeTab/tabs) → SSR-testável.
-// C2: `tabs` recebe SÓ as abas visíveis (revelação progressiva). §7: `accessAllowed=false` → estado
-// "acesso não permitido" (nunca 404/redirect silencioso).
+// `tabs` recebe as abas disponíveis na aparência. As permissões definem as entradas do menu
+// e o acesso ao conteúdo de links diretos.
 
 const menuItem = (active: boolean): CSSProperties => ({
   display: "block",
@@ -25,20 +25,22 @@ const menuItem = (active: boolean): CSSProperties => ({
 export function WorkOrderTabsShell({
   tabs,
   activeTab,
-  accessAllowed = true,
+  permissions,
   onSelect,
   children,
 }: {
   tabs: readonly WorkOrderTabDef[];
   activeTab: WorkOrderTabSlug;
-  accessAllowed?: boolean;
+  permissions: readonly string[];
   onSelect: (slug: WorkOrderTabSlug) => void;
   children: ReactNode;
 }) {
+  const accessibleTabs = tabs.filter((tab) => canAccessTab(tab, permissions));
+  const accessAllowed = accessibleTabs.some((tab) => tab.slug === activeTab);
   return (
     <div className="wo-detail-layout">
       <nav className="wo-detail-tabs" aria-label="Seções da ordem de serviço">
-        {tabs.map((tab) => (
+        {accessibleTabs.map((tab) => (
           <button
             key={tab.slug}
             type="button"
@@ -51,7 +53,7 @@ export function WorkOrderTabsShell({
         ))}
       </nav>
 
-      <div className="wo-detail-content">
+      <div className="wo-detail-content work-order-tabs-content">
         {accessAllowed ? (
           children
         ) : (

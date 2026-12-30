@@ -1,7 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Alert, Button, Modal } from "../../../components/ui";
+import { DetailProp, StatePanel, StatePanelAction } from "../../../components/patterns";
+import { Alert, Button, Modal, Skeleton } from "../../../components/ui";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { ApiError, apiRequest } from "../../../services/api/client";
+import { useServerRead } from "../useServerRead";
 import type { FinanceApiContext } from "../entries/financial-entries.types";
 
 type Policy = {
@@ -15,7 +17,50 @@ type View = "policies" | "reports" | "policy-form" | "report-form";
 type List<T> = { items: T[]; pagination: { total: number } };
 const pageSize = 20;
 
-export function ExpenseManagementModal({ context, onClose }: { context: FinanceApiContext; onClose: () => void }) {
+type ExpenseSelection = { readonly reportId: string; readonly id: string };
+type ExpenseDetail = { readonly id: string; readonly spentAt: string; readonly vendorName: string | null; readonly amount: number; readonly currency: string };
+
+export function ExpenseManagementModal({ context, onClose, item }: {
+  context: FinanceApiContext;
+  onClose: () => void;
+  item?: ExpenseSelection;
+}) {
+  return item ? <LinkedExpenseModal context={context} item={item} onClose={onClose} />
+    : <ExpenseManagementForms context={context} onClose={onClose} />;
+}
+
+function LinkedExpenseModal({ context, item, onClose }: {
+  context: FinanceApiContext;
+  item: ExpenseSelection;
+  onClose: () => void;
+}) {
+  const { can } = usePermissions();
+  const allowed = can("expense_report:read") || can("expense_report:read_own");
+  const detail = useServerRead(JSON.stringify([context.tenantId, context.branchId, item.reportId, item.id]), async () => {
+    const { data } = await apiRequest<{ data: { items: readonly ExpenseDetail[] } }>(`/expense-reports/${encodeURIComponent(item.reportId)}`, context);
+    return data.items.find(({ id }) => id === item.id) ?? null;
+  }, allowed);
+  const date = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZone: "America/Sao_Paulo" });
+  return <Modal open title="Despesa de viagem vinculada" onClose={onClose} size="lg">
+    {!allowed || detail.status === "forbidden" ? <StatePanel embedded tone="forbidden" title="Acesso não permitido"
+      detail="Seu perfil não pode consultar esta despesa." /> : null}
+    {allowed && detail.status === "loading" ? <Skeleton lines={2} /> : null}
+    {detail.status === "error" ? <StatePanel embedded tone="error" title="Não foi possível consultar a despesa"
+      detail="Tente consultar novamente." actions={<StatePanelAction label="Tentar novamente" onClick={() => void detail.refresh()} />} /> : null}
+    {detail.status === "ready" && !detail.data ? <StatePanel embedded tone="not-found" title="Despesa não localizada"
+      detail="O item não está disponível no relatório." /> : null}
+    {detail.data ? <div className="form-grid" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
+      <DetailProp label="Data">{date.format(new Date(detail.data.spentAt))}</DetailProp>
+      <DetailProp label="Fornecedor">{detail.data.vendorName ?? "—"}</DetailProp>
+      <DetailProp label="Valor">{new Intl.NumberFormat("pt-BR", { style: "currency", currency: detail.data.currency }).format(detail.data.amount)}</DetailProp>
+    </div> : null}
+    <div className="pat-ab-detail-actions" style={{ justifyContent: "flex-end", marginTop: "var(--space-12)" }}>
+      <Button variant="secondary" onClick={onClose}>Fechar</Button>
+    </div>
+  </Modal>;
+}
+
+function ExpenseManagementForms({ context, onClose }: { context: FinanceApiContext; onClose: () => void }) {
   const { can } = usePermissions();
   const readPolicies = can("expense_policy:read");
   const writePolicies = readPolicies && can("expense_report:approve_finance");

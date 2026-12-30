@@ -15,6 +15,7 @@ import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { useServerRead } from "../../../finance/useServerRead";
 import { useVehicles } from "../../../registry/vehicles/useVehicles";
 import type { Vehicle, VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
 import { ReviewOldExpenses } from "../../shared/ReviewOldExpenses";
@@ -36,7 +37,7 @@ import {
   isVehicleStoppedByServer,
 } from "../maintenance-orders.adapter";
 import type { MaintenanceTransition } from "../maintenance-orders.adapter";
-import { updateMaintenanceOrder } from "../maintenance-orders.service";
+import { getMaintenanceOrder, updateMaintenanceOrder } from "../maintenance-orders.service";
 import type { MaintenanceOrder, MaintenanceOrdersFilters, MaintenanceStatus, MaintenanceStatusFilter, MaintenanceTab } from "../maintenance-orders.types";
 import { useMaintenanceOrders } from "../useMaintenanceOrders";
 import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
@@ -201,6 +202,15 @@ export function ManutencaoPage() {
   const activeTab: MaintenanceTab = isTab(searchParams.get("tab")) ? (searchParams.get("tab") as MaintenanceTab) : "preventivas";
   // F6 (Mapa real): deep-link do badge "Em manutenção" filtra por viatura (screen-element-map §Mapa)
   const vehicleFilter = searchParams.get("vehicle") ?? "";
+  const recordFilter = searchParams.get("record") ?? "";
+  const linked = useServerRead(JSON.stringify([scope, session?.user.id, recordFilter]), async () => {
+    const order = await getMaintenanceOrder({
+      token: session?.accessToken, tenantId: activeContext?.tenantId, branchId: activeContext?.branchId,
+      role: activeContext?.role, permissions: activeContext?.permissions,
+    }, recordFilter);
+    if (!order) throw new Error("Manutenção indisponível");
+    return order;
+  }, Boolean(recordFilter && canRead && can("screen:fleet.maintenance") && activeContext?.tenantId));
 
   const setVehicleParam = useCallback(
     (value: string) => {
@@ -400,13 +410,13 @@ export function ManutencaoPage() {
 
   const denseFilter = useCallback(
     (rows: readonly MaintenanceOrder[], base: { search: string; isActive: MaintenanceStatusFilter }) =>
-      scopedFilter(rows, base).filter((order) => {
+      (recordFilter ? linked.data ? [linked.data] : [] : scopedFilter(rows, base)).filter((order) => {
         if (!listFilter) return true;
         if (listFilter.kind === "status") return order.status === listFilter.key;
         if (listFilter.kind === "late") return isLate(order, today);
         return (listFilter.kind === "vehicle" ? vehicleKey(order) : scheduledMonth(order)) === listFilter.key;
       }),
-    [scopedFilter, listFilter, today, vehicleKey],
+    [scopedFilter, listFilter, today, vehicleKey, recordFilter, linked.data],
   );
 
   // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
@@ -591,7 +601,7 @@ export function ManutencaoPage() {
         title="Manutenções"
         action={
           <span style={countStyle}>
-            {dense.total} registro(s)
+            {dense.total} {dense.total === 1 ? "registro" : "registros"}
             {windowNote ? ` · ${windowNote}` : ""}
           </span>
         }
@@ -639,7 +649,14 @@ export function ManutencaoPage() {
           </div>
         </div>
 
-        {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
+        {recordFilter ? <FilterChip label="Manutenção vinculada" onClear={() => {
+          const next = new URLSearchParams(searchParams);
+          next.delete("record");
+          setSearchParams(next, { replace: true });
+        }} /> : null}
+        {recordFilter && linked.status === "error" ? <StatePanel embedded tone="error" title="Não foi possível consultar a manutenção" detail="Confira a manutenção ou tente de novo."
+          actions={<StatePanelAction label="Tentar novamente" onClick={() => void linked.refresh()} />} /> : null}
+        {(recordFilter ? linked.status === "loading" : loading && items.length === 0) ? <Skeleton lines={5} /> : null}
 
         {!loading && unavailable ? (
           <StatePanel

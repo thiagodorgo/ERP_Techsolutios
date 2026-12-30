@@ -14,3 +14,10 @@ export function moneyLabel(value: string | null): string {
   const [whole, fraction = ""] = value.split(".");
   return `R$ ${whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ".")},${fraction.padEnd(2, "0").slice(0, 2)}`;
 }
+
+export function purchaseDecimal(value: string, places: 2 | 3): string | null {
+  const pattern = places === 2 ? /^(\d{1,10})(?:[,.](\d{1,2}))?$/ : /^(\d{1,7})(?:[,.](\d{1,3}))?$/;
+  const match = pattern.exec(value.trim());
+  if (!match) return null;
+  return `${BigInt(match[1]!)}.${(match[2] ?? "").padEnd(places, "0")}`;
+}

@@ -176,7 +176,7 @@ test("[EX2] linhas CSV traduzem os quatro cenários sem expor ids técnicos", ()
   ]);
 });
 
-test("[EX3] allowlist CSV exclui ids, localização, endereço e telefone", () => {
+test("[EX3] allowlist CSV exclui ids, localização, contato e custos de frota", () => {
   const item = order(new Date(2026, 9, 7), {
     id: "11111111-1111-4111-8111-111111111111",
     assignedOperatorId: "22222222-2222-4222-8222-222222222222",
@@ -187,7 +187,8 @@ test("[EX3] allowlist CSV exclui ids, localização, endereço e telefone", () =
     serviceLongitude: -43.94,
     customerPhone: "+5531999999999",
   });
-  const csv = buildCsv(WORK_ORDERS_CSV_HEADER, workOrdersCsvRows([item], Date.now()));
+  const withFleetCost = { ...item, costCents: 13759, fleetCost: { lines: [{ amountCents: 5137 }] } };
+  const csv = buildCsv(WORK_ORDERS_CSV_HEADER, workOrdersCsvRows([withFleetCost], Date.now()));
   for (const forbidden of [
     item.id,
     item.assignedOperatorId ?? "",
@@ -197,6 +198,10 @@ test("[EX3] allowlist CSV exclui ids, localização, endereço e telefone", () =
     String(item.serviceLatitude),
     String(item.serviceLongitude),
     item.customerPhone ?? "",
+    String(withFleetCost.costCents),
+    String(withFleetCost.fleetCost.lines[0].amountCents),
+    "137,59",
+    "51,37",
   ]) {
     assert.ok(forbidden);
     assert.doesNotMatch(csv, new RegExp(forbidden.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));

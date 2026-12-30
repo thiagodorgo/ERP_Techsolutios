@@ -472,6 +472,163 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   font-weight: 700;
 }
 
+.fleet-fuel-form .ui-field small,
+.fleet-purchase-receipt .ui-field small {
+  margin-block-start: var(--space-4);
+  font-weight: 400;
+}
+
+.fleet-cost-kpis .pat-kpi__value {
+  font-size: clamp(1rem, 2vw, 1.4rem);
+  white-space: nowrap;
+}
+.fleet-cost-charts,
+.work-order-cost-overview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-12);
+}
+.work-order-cost-overview {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.work-order-cost-overview__history { grid-column: 1 / -1; }
+.fleet-cost-note {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.fleet-cost-bars {
+  display: grid;
+  gap: var(--space-4);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.fleet-cost-bars__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(14px, 1fr) max-content;
+  align-items: center;
+  gap: var(--space-8);
+  width: 100%;
+  padding: var(--space-4);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  font: inherit;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.fleet-cost-bars__row > :first-child { overflow-wrap: anywhere; }
+button.fleet-cost-bars__row:hover,
+button.fleet-cost-bars__row:focus-visible { background: var(--surface-panel-muted); }
+.fleet-cost-bars__track {
+  height: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-panel-muted);
+}
+.fleet-cost-bars__track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-status-info);
+}
+@media (max-width: 850px) {
+  .fleet-cost-charts { grid-template-columns: minmax(0, 1fr); }
+}
+
+.work-order-tabs-content { min-width: 0; container-type: inline-size; }
+.work-order-general-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: var(--space-16);
+}
+@container (max-width: 540px) {
+  .work-order-general-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.work-order-cost-values .pat-ab-detail-field {
+  justify-content: space-between;
+  padding-block: var(--space-4);
+}
+.work-order-cost-values .pat-ab-detail-val,
+.work-order-cost-line > span:nth-child(2) { white-space: nowrap; }
+.work-order-cost-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-8);
+  margin-top: var(--space-4);
+  font-size: var(--text-sm);
+}
+.work-order-cost-line a,
+.fleet-cost-note a { text-decoration: underline; }
+
+@container (max-width: 640px) {
+  .work-order-cost-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .work-order-cost-overview > .ui-card { grid-column: 1 / -1; }
+}
+@container (max-width: 355px) {
+  .work-order-cost-overview { grid-template-columns: minmax(0, 1fr); }
+}
+
+.form-grid.fleet-purchase-draft__item {
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, .75fr) minmax(0, 1.35fr) minmax(0, .8fr) minmax(0, .95fr) auto;
+  align-items: end;
+}
+
+.fleet-purchase-draft__item > .ui-field {
+  min-width: 0;
+}
+
+.fleet-purchase-order-properties {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-12) var(--space-16);
+}
+
+.fleet-purchase-order-properties .pat-ab-detail-field {
+  display: grid;
+  gap: var(--space-4);
+}
+
+@media (max-width: 1024px) {
+  .fleet-purchase-order-properties {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .fleet-purchase-order-properties {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.fleet-purchase-items {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: var(--space-12);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.fleet-purchase-items :is(th, td) {
+  padding: var(--space-6) var(--space-8);
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: end;
+}
+.fleet-purchase-items tr > :first-child { text-align: start; }
+.fleet-purchase-items tbody th { font-weight: 400; }
+.fleet-purchase-items tbody td { white-space: nowrap; }
+
+.fleet-purchase-draft__total {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .form-grid.fleet-purchase-draft__item {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .ui-input,
 .ui-select select,
 .ui-search input {
@@ -661,6 +818,10 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   max-height: 92vh;
   display: flex;
   flex-direction: column;
+}
+
+.ui-modal--lg:has(> .ui-modal__body > .fleet-fuel-form) {
+  max-height: calc(100dvh - 24px);
 }
 
 .ui-modal--lg > header {

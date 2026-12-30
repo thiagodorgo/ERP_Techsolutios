@@ -216,6 +216,30 @@ if (!databaseUrl) {
     baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
 
+  test("[G2.2-db] GET /fuel-logs em Prisma encontra o combustível pelo rótulo Diesel S10", async () => {
+    const w = await seedFrota();
+    const targetId = randomUUID();
+    const shared = {
+      tenant_id: w.tenantId,
+      vehicle_id: w.vehicleId,
+      fueled_at: new Date("2026-01-02T10:00:00Z"),
+      liters: 10,
+      total_value: 55,
+      odometer: 50000,
+    };
+    await admin.fuelLog.createMany({ data: [
+      { ...shared, id: targetId, fuel_type: "diesel_s10" },
+      { ...shared, fuel_type: "diesel", fueled_at: new Date("2026-01-03T10:00:00Z"), odometer: 50100 },
+    ] });
+
+    for (const term of ["Diesel S10", "dIeSeL s", "diesel_s10"]) {
+      const result = await call(w.autorA, "GET", `/fuel-logs?search=${encodeURIComponent(term)}`);
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      assert.equal(result.body.pagination.total, 1, term);
+      assert.deepEqual(result.body.items.map((item: { id: string }) => item.id), [targetId], term);
+    }
+  });
+
   test("[FI-01-db] conta automática e replay no mesmo ato", async () => {
     const w = await seedFrota();
     await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);

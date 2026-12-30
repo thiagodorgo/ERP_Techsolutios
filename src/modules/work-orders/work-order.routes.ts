@@ -67,9 +67,10 @@ export function createWorkOrderRouter(
   // usuário, nunca o UUID (§11.2). Ausente → uploadedByName null (rótulo neutro no front).
   resolveUserName?: UserNameResolver,
   resolveApprovalService?: ApprovalServiceResolver,
+  readConsumption?: ConstructorParameters<typeof WorkOrderController>[1],
 ): Router {
   const router = Router();
-  const controller = new WorkOrderController(resolveService);
+  const controller = new WorkOrderController(resolveService, readConsumption);
   const approvalController = new ApprovalController(resolveApprovalService, resolveUserName);
   const attachmentController = new WorkOrderAttachmentController(createDefaultWorkOrderAttachmentService, resolveUserName);
   // B-EVIDENCIA-INDICE (§5.1) — a evidência do app de campo, lida por OS. Mesmo resolver de NOMES do anexo.
@@ -189,6 +190,7 @@ export function createWorkOrderRouter(
     "/work-orders/:workOrderId/fleet-cost",
     requirePermission(WORK_ORDER_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
+      response.set("Cache-Control", "no-store");
       sendResult(response, await controller.fleetCost(request));
     }),
   );

@@ -1,22 +1,24 @@
-import { Ban, Droplets, Fuel, Gauge, Pencil, Plus, Receipt, RotateCcw } from "lucide-react";
+import { Ban, Droplets, Fuel, Gauge, Pencil, Plus, Receipt, RotateCcw, SlidersHorizontal } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
-import { useDenseListPalette } from "../../../../components/dense-list/useDenseListPalette";
-import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
+import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, DENSE_LIST_PARAM, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, Input, Select, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Input, Modal, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { useServerRead } from "../../../finance/useServerRead";
 import { useVehicles } from "../../../registry/vehicles/useVehicles";
 import type { Vehicle, VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
 import { ReviewOldExpenses } from "../../shared/ReviewOldExpenses";
 import { fuelReviewOperations } from "../../shared/old-expenses-review.service";
+import { FleetConsumptionPanel } from "../components/FleetConsumptionPanel";
 import { FuelLogFormModal } from "../components/FuelLogFormModal";
 import {
   computeFuelTotals,
@@ -31,7 +33,7 @@ import {
   getFuelTypeLabel,
   getStationTypeLabel,
 } from "../fuel-logs.adapter";
-import { updateFuelLog } from "../fuel-logs.service";
+import { getFuelLog, listFuelLogsFromApi, updateFuelLog } from "../fuel-logs.service";
 import type { FuelLog, FuelLogsFilters, FuelLogsStatusFilter } from "../fuel-logs.types";
 import { useFuelLogs } from "../useFuelLogs";
 import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
@@ -79,6 +81,8 @@ export function AbastecimentoPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [editing, setEditing] = useState<FuelLog | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [modalScope, setModalScope] = useState("");
+  const [editRevision, setEditRevision] = useState(0);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
@@ -88,7 +92,8 @@ export function AbastecimentoPage() {
 
   // Se uma atualização falha, a tela mantém a última leitura boa DESTA organização (a falha devolve lista vazia).
   const failed = source === "fallback";
-  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
+  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}|${session?.user.id ?? ""}`;
+  const showModal = modalOpen && modalScope === scope;
   const initial = useRef(fetched); // o vazio de antes da primeira resposta não é uma leitura
   const seen = useRef<readonly FuelLog[]>(fetched);
   const lastGood = useRef<{ scope: string; items: readonly FuelLog[]; total: number; at: string } | null>(null);
@@ -130,6 +135,22 @@ export function AbastecimentoPage() {
   const vehicleFilter = searchParams.get("vehicle") ?? "";
   const fromFilter = searchParams.get("from") ?? "";
   const toFilter = searchParams.get("to") ?? "";
+  const recordFilter = searchParams.get("record") ?? "";
+  const unpricedOnly = searchParams.get("pricing") === "unpriced";
+  const pricingScope = JSON.stringify([scope, fromFilter, toFilter]);
+  const [unpriced, setUnpriced] = useState<{ scope: string; ids: readonly string[] }>();
+  const onUnpriced = useCallback((ids: readonly string[]) => {
+    setUnpriced((previous) => previous?.scope === pricingScope && previous.ids === ids ? previous : { scope: pricingScope, ids });
+  }, [pricingScope]);
+  const unpricedSet = useMemo(() => new Set(unpriced?.scope === pricingScope ? unpriced.ids : []), [unpriced, pricingScope]);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const advancedFilterCount = [vehicleFilter, fromFilter, toFilter].filter(Boolean).length;
+  function clearAdvancedFilters() {
+    const next = new URLSearchParams(searchParams);
+    for (const key of ["vehicle", "from", "to", "page"]) next.delete(key);
+    setExpandedId(null);
+    setSearchParams(next, { replace: true });
+  }
 
   const setExtraParam = useCallback(
     (key: "vehicle" | "from" | "to", value: string) => {
@@ -153,6 +174,16 @@ export function AbastecimentoPage() {
     }),
     [activeContext, session?.accessToken],
   );
+  const linked = useServerRead(`${scope}|linked|${recordFilter}`, async () => {
+    const row = await getFuelLog(context, recordFilter);
+    if (!row) throw new Error("Abastecimento indisponível");
+    return row;
+  }, Boolean(recordFilter && canRead && can("screen:fleet.fuel") && context.tenantId));
+  const editRead = useServerRead(`${scope}|${editing?.id ?? ""}|${editRevision}`, async () => {
+    const detail = editing ? await getFuelLog(context, editing.id) : null;
+    if (!detail) throw new Error("Abastecimento indisponível");
+    return detail;
+  }, showModal && editing !== null);
 
   const vehicleById = useMemo(() => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])), [vehicles]);
   const resolveVehicleName = useCallback(
@@ -166,12 +197,15 @@ export function AbastecimentoPage() {
   function openCreate() {
     setSavedNotice(null);
     setEditing(null);
+    setModalScope(scope);
     setModalOpen(true);
   }
 
   function openEdit(log: FuelLog) {
     setSavedNotice(null);
     setEditing(log);
+    setModalScope(scope);
+    setEditRevision((revision) => revision + 1);
     setModalOpen(true);
   }
 
@@ -276,7 +310,8 @@ export function AbastecimentoPage() {
   // O filtro de cartão ou de barra só recorta a lista carregada: não vai à consulta nem ao endereço.
   const listItems = useMemo(
     () =>
-      items.filter((log) => {
+      (recordFilter ? linked.data ? [linked.data] : [] : items).filter((log) => {
+        if (unpricedOnly && !unpricedSet.has(log.id)) return false;
         if (!listFilter) return true;
         if (listFilter.kind === "liters") return log.liters > 0;
         if (listFilter.kind === "value") return log.totalValue > 0;
@@ -284,18 +319,48 @@ export function AbastecimentoPage() {
         if (listFilter.kind === "fuel") return log.fuelType === listFilter.key;
         return listFilter.kind === "vehicle" && (vehicleById.has(log.vehicleId) ? log.vehicleId : UNKNOWN_VEHICLE) === listFilter.key;
       }),
-    [items, listFilter, vehicleById],
+    [items, listFilter, linked.data, recordFilter, unpricedOnly, unpricedSet, vehicleById],
   );
 
   // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
   const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<FuelLog>({ items: listItems, columns, filter: denseFilter, defaultSort: { key: "fueledAt", dir: "desc" } });
-  useDenseListPalette(
-    canRead && !failed,
-    dense,
-    log => [resolveVehicleName(log.vehicleId), log.station].filter(Boolean).join(" · ") || "Abastecimento",
-    log => setExpandedId(log.id),
+  const searchStatus = dense.status;
+  const openPaletteRecord = useCallback((id: string) => {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      for (const key of ["vehicle", "from", "to", "pricing", DENSE_LIST_PARAM.search, DENSE_LIST_PARAM.status, DENSE_LIST_PARAM.page]) {
+        next.delete(key);
+      }
+      next.set("record", id);
+      return next;
+    }, { replace: true });
+    setListFilter(null);
+    setExpandedId(id);
+  }, [setSearchParams]);
+
+  // A resposta do servidor cobre também viaturas que não vieram na página do cadastro.
+  const paletteSource = useCallback(
+    async (search: string) => {
+      const local = denseFilter(items, { search, isActive: searchStatus });
+      const response = await listFuelLogsFromApi(context, { search, isActive: searchStatus, limit: 8 });
+      const remote = response.source === "api" ? response.items : [];
+      const seen = new Set<string>();
+      const merged: FuelLog[] = [];
+      for (const log of [...remote, ...local]) {
+        if (seen.has(log.id)) continue;
+        seen.add(log.id);
+        merged.push(log);
+      }
+      return merged.slice(0, 8).map((log) => ({
+        id: log.id,
+        label: `${resolveVehicleName(log.vehicleId) ?? "Viatura"} · ${formatFuelDate(log.fueledAt)}`,
+        open: () => openPaletteRecord(log.id),
+      }));
+    },
+    [context, denseFilter, items, openPaletteRecord, resolveVehicleName, searchStatus],
   );
+  usePaletteSource(source === "api" && can("fuel_logs:read") && can("screen:fleet.fuel") ? paletteSource : null);
 
   // Totais da janela filtrada (viatura/período/busca/situação): os cartões e os gráficos não mudam com o filtro deles.
   const totalsBase = useMemo(
@@ -362,6 +427,11 @@ export function AbastecimentoPage() {
       actions={
         canRead ? (
           <>
+            <button type="button" className={advancedFilterCount ? "pat-btn pat-btn--engaged" : "pat-btn"}
+              aria-expanded={filtersOpen} aria-controls="fuel-advanced-filters" onClick={() => setFiltersOpen((open) => !open)}>
+              <SlidersHorizontal size={15} aria-hidden /> Filtrar
+              {advancedFilterCount ? <span className="pat-btn__count" aria-label={`${advancedFilterCount} filtros ativos`}>{advancedFilterCount}</span> : null}
+            </button>
             {can("financial_titles:create") ? (
               <ReviewOldExpenses
                 source="fuel-logs"
@@ -394,7 +464,7 @@ export function AbastecimentoPage() {
     );
   }
 
-  const narrowed = Boolean(listFilter || dense.hasActiveFilters || vehicleFilter || fromFilter || toFilter);
+  const narrowed = Boolean(listFilter || dense.hasActiveFilters || vehicleFilter || fromFilter || toFilter || recordFilter || unpricedOnly);
 
   return (
     <section className="page-stack work-orders-page">
@@ -414,27 +484,31 @@ export function AbastecimentoPage() {
         </Alert>
       ) : null}
 
-      <div style={filterRowStyle}>
-        <div style={filterFieldStyle}>
-          <Select label="Viatura" value={vehicleFilter} onChange={(event) => setExtraParam("vehicle", event.target.value)}>
-            <option value="">Todas as viaturas</option>
-            {vehicles.map((vehicle) => (
-              <option key={vehicle.id} value={vehicle.id}>
-                {vehicle.plate}
-                {vehicle.model ? ` — ${vehicle.model}` : ""}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div style={filterFieldStyle}>
-          <Input label="De" type="date" value={fromFilter} max={toFilter || undefined} onChange={(event) => setExtraParam("from", event.target.value)} />
-        </div>
-        <div style={filterFieldStyle}>
-          <Input label="Até" type="date" value={toFilter} min={fromFilter || undefined} onChange={(event) => setExtraParam("to", event.target.value)} />
-        </div>
+      <div id="fuel-advanced-filters" hidden={!filtersOpen}>
+        <Card title="Filtros de abastecimento" action={advancedFilterCount ? <Button variant="secondary" size="sm" onClick={clearAdvancedFilters}>Limpar filtros</Button> : undefined}>
+          <div style={filterRowStyle}>
+            <div style={filterFieldStyle}>
+              <Select label="Viatura" value={vehicleFilter} onChange={(event) => setExtraParam("vehicle", event.target.value)}>
+                <option value="">Todas as viaturas</option>
+                {vehicles.map((vehicle) => (
+                  <option key={vehicle.id} value={vehicle.id}>
+                    {vehicle.plate}
+                    {vehicle.model ? ` — ${vehicle.model}` : ""}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div style={filterFieldStyle}>
+              <Input label="De" type="date" value={fromFilter} max={toFilter || undefined} onChange={(event) => setExtraParam("from", event.target.value)} />
+            </div>
+            <div style={filterFieldStyle}>
+              <Input label="Até" type="date" value={toFilter} min={fromFilter || undefined} onChange={(event) => setExtraParam("to", event.target.value)} />
+            </div>
+          </div>
+        </Card>
       </div>
 
-      <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
         {kpiCards.map((card) => {
           const pressed = card.kind === null ? listFilter === null : listFilter?.kind === card.kind;
           const marked = pressed && card.kind !== null;
@@ -444,7 +518,7 @@ export function AbastecimentoPage() {
               icon={card.icon}
               iconBg={card.iconBg}
               iconColor={card.iconColor}
-              value={noData ? "—" : card.value}
+              value={<span style={{ fontSize: "clamp(var(--text-lg), 2vw, 1em)", overflowWrap: "anywhere" }}>{noData ? "—" : card.value}</span>}
               label={card.label}
               hint={noData ? "sem dado agora" : truncated ? `nos primeiros ${items.length}` : card.hint}
               pressed={pressed}
@@ -494,13 +568,24 @@ export function AbastecimentoPage() {
       ) : null}
 
       <FilterChip label={dense.search || null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
+      <FleetConsumptionPanel from={fromFilter || undefined} to={toFilter || undefined}
+        showUnpriced={unpricedOnly} onUnpriced={onUnpriced}
+        onVehicle={(id) => setExtraParam("vehicle", id === vehicleFilter ? "" : id)}
+        onFuel={() => { setExtraParam("vehicle", ""); applyFilter(null); }} />
+      <FilterChip label={unpricedOnly ? "Sem preço" : recordFilter ? "Lançamento vinculado" : null}
+        onClear={() => {
+          const next = new URLSearchParams(searchParams);
+          for (const key of ["pricing", "record", "page"]) next.delete(key);
+          setSearchParams(next, { replace: true });
+        }} />
+
       <FilterChip label={listFilter ? filterText(listFilter) : null} onClear={() => applyFilter(null)} />
 
       <Card
         title="Abastecimentos"
         action={
           <span style={countStyle}>
-            {dense.total} registro(s)
+            {dense.total} {dense.total === 1 ? "registro" : "registros"}
             {truncated ? ` · nos primeiros ${items.length} de ${total}` : ""}
           </span>
         }
@@ -523,7 +608,10 @@ export function AbastecimentoPage() {
           ))}
         </div>
 
-        {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
+        {recordFilter && linked.status === "loading" ? <Skeleton lines={3} /> : null}
+        {recordFilter && linked.status === "error" ? <StatePanel embedded tone="error" title="Não foi possível consultar o lançamento" detail="Confira o lançamento ou tente de novo."
+          actions={<StatePanelAction label="Tentar novamente" onClick={() => void linked.refresh()} />} /> : null}
+        {loading && items.length === 0 && !recordFilter ? <Skeleton lines={5} /> : null}
 
         {!loading && loadError ? (
           <StatePanel
@@ -585,13 +673,25 @@ export function AbastecimentoPage() {
         ) : null}
       </Card>
 
-      {modalOpen ? (
+      {showModal && editing && !editRead.data ? (
+        <Modal title="Editar abastecimento" open onClose={closeModal}>
+          {editRead.status === "loading" ? <Skeleton lines={4} /> : editRead.status === "forbidden" ? (
+            <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar este abastecimento." />
+          ) : (
+            <StatePanel tone="error" title="Não foi possível consultar o abastecimento" detail="Tente carregar os dados de novo para editar."
+              actions={<StatePanelAction label="Tentar novamente" onClick={() => void editRead.refresh()} />} />
+          )}
+        </Modal>
+      ) : showModal ? (
         <FuelLogFormModal
           key={`${scope}|${editing?.id ?? "new"}`}
-          log={editing}
+          log={editing ? editRead.data : null}
           vehicles={vehicles}
           context={context}
           canReadUsers={permissions.includes("users.read")}
+          canReadInventory={can("inventory_items:read")}
+          canSettleNow={Boolean(activeContext?.enabledModules?.includes("finance") && can("financial_entries:create"))}
+          canReadFinancialAccounts={can("financial_accounts:read")}
           currentUser={session?.user}
           canReadPayable={can("financial_titles:read")}
           onClose={closeModal}

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { act } from "react";
 
-import { calls, dialog, json, mount, plain, press, button, rows, uuid, type Call } from "./helpers/finance-live";
+import { calls, details, dialog, dom, json, mount, plain, press, button, rows, uuid, type Call } from "./helpers/finance-live";
 import { byId, byLabel, change, submit } from "./helpers/fill";
 
 // B-FROTA-INTERLIGADA f2 — CA-13 (salvar atualiza cartão, gráfico e tabela sem recarregar) e CA-14 (a caixa antiga sai;
@@ -21,16 +22,35 @@ const log = (over: Record<string, unknown>) => ({
 
 const PERMISSIONS = ["fuel_logs:read", "fuel_logs:create", "fuel_logs:update", "financial_titles:read"];
 let logs = [log({})];
+const vehicleName = (id: string) => {
+  const vehicle = VEHICLES.find((entry) => entry.id === id);
+  return vehicle ? `${vehicle.plate} ${vehicle.model}` : "";
+};
 const respond = (call: Call) => {
   if (call.path === "/vehicles") return json(200, { items: VEHICLES });
   if (call.path === "/suppliers") return json(200, { items: [SUPPLIER] });
-  if (call.path === "/fuel-logs" && call.method === "GET") return json(200, { items: logs, pagination: { limit: 100, offset: 0, total: logs.length } });
+  if (call.path === "/fuel-logs" && call.method === "GET") {
+    // Espelho do servidor: a busca filtra pelos MESMOS campos da lista (placa/modelo/fornecedor/observações/tipo).
+    const term = (call.query.get("search") ?? "").trim().toLowerCase();
+    const searched = term
+      ? logs.filter((item) =>
+          [vehicleName(item.vehicleId), item.station, item.supplierName, item.notes, item.fuelType]
+            .filter(Boolean)
+            .some((value) => String(value).toLowerCase().includes(term)),
+        )
+      : logs;
+    return json(200, { items: searched, pagination: { limit: 100, offset: 0, total: searched.length } });
+  }
   if (call.path === "/fuel-logs" && call.method === "POST") {
     const saved = log({ ...call.body, id: uuid(32) });
     logs = [saved, ...logs];
     return json(201, { data: saved });
   }
-  if (call.path === `/fuel-logs/${uuid(31)}` && call.method === "PATCH") return json(200, { data: log({ ...call.body }) });
+  if (call.path === `/fuel-logs/${uuid(31)}` && call.method === "GET") return json(200, { data: logs[0] });
+  if (call.path === `/fuel-logs/${uuid(31)}` && call.method === "PATCH") {
+    logs = logs.map((item) => item.id === uuid(31) ? { ...item, ...call.body } : item);
+    return json(200, { data: logs.find((item) => item.id === uuid(31)) });
+  }
   if (call.path === `/fuel-logs/${uuid(32)}/payable`) return json(200, { data: { id: uuid(41), amount: 300, dueDate: "2027-01-05T00:00:00.000Z" } });
   return undefined;
 };
@@ -91,5 +111,222 @@ test("[CA-14] editar sem mexer no pagamento não reenvia forma nem vencimento; p
   await press(button(container, "Novo lançamento"));
   await change(byId(dialog(container)!, "fuel-field-station-type"), { value: "internal" });
   assert.equal(byId(dialog(container)!, "fuel-field-payment-mode"), undefined);
+  assert.equal(byId(dialog(container)!, "fuel-field-stock-item"), undefined);
+  assert.equal(calls.some((call) => call.path === "/inventory-items"), false);
   await screen.unmount();
+});
+
+test("[P-FROTA-ABASTECIMENTO-SEM-CAMPO-DO-TANQUE] posto interno envia o combustível de estoque escolhido", async () => {
+  logs = [log({})];
+  const tank = { id: uuid(51), name: "Diesel do tanque", sku: "DIESEL", unit: "L", isFuel: true, isActive: true };
+  const part = { id: uuid(52), name: "Filtro de óleo", sku: "FILTRO", unit: "un", isFuel: false, isActive: true };
+  const screen = await mount(AbastecimentoPage, {
+    url: "/fleet/fuel",
+    permissions: [...PERMISSIONS, "inventory_items:read"],
+    respond: (call) => {
+      if (call.path !== "/inventory-items") return respond(call);
+      const offset = Number(call.query.get("offset") ?? 0);
+      return json(200, { items: offset === 0 ? [part] : [tank], pagination: { limit: 1, offset, total: 2 } });
+    },
+  });
+  try {
+    await press(button(screen.container, "Novo lançamento"));
+    const form = dialog(screen.container)!;
+    assert.equal(calls.some((call) => call.path === "/inventory-items"), false);
+    await change(byId(form, "fuel-field-station-type"), { value: "internal" });
+    const select = byId(form, "fuel-field-stock-item");
+    assert.ok(select, "posto interno oferece um seletor de combustível");
+    assert.match(plain(select), /Diesel do tanque/);
+    assert.doesNotMatch(plain(select), /Filtro de óleo/);
+    await change(select, { value: tank.id });
+    await change(byId(form, "fuel-field-vehicle"), { value: VEHICLES[1].id });
+    await change(byId(form, "fuel-field-liters"), { value: "50,00" });
+    await change(byId(form, "fuel-field-total-value"), { value: "300,00" });
+    await change(byId(form, "fuel-field-odometer"), { value: "2000" });
+    await submit(form);
+    const saved = calls.find((call) => call.method === "POST" && call.path === "/fuel-logs");
+    assert.equal(saved?.body.stockItemId, tank.id);
+    assert.equal(saved?.body.stationType, "internal");
+    assert.equal("supplierId" in saved!.body, false);
+  } finally {
+    await screen.unmount();
+  }
+});
+
+test("[P-FROTA-ABASTECIMENTO-PAGO-NA-HORA] financeiro escolhe conta e meio no mesmo envio", async () => {
+  logs = [log({})];
+  const account = { id: uuid(61), name: "Conta da oficina", kind: "bank", currency: "BRL", openingBalance: 0, active: true };
+  const screen = await mount(AbastecimentoPage, {
+    url: "/fleet/fuel",
+    permissions: [...PERMISSIONS, "financial_accounts:read", "financial_entries:create"],
+    modules: ["dashboard", "finance", "fleet"],
+    respond: (call) => call.path === "/financial-accounts" ? json(200, { items: [account] }) : respond(call),
+  });
+  try {
+    await press(button(screen.container, "Novo lançamento"));
+    const form = dialog(screen.container)!;
+    assert.equal(calls.some((call) => call.path === "/financial-accounts"), false);
+    await change(byId(form, "fuel-field-payment-mode"), { value: "paid_now" });
+    await change(byId(form, "fuel-field-payment-account"), { value: account.id });
+    await change(byId(form, "fuel-field-payment-method"), { value: "pix" });
+    await change(byId(form, "fuel-field-vehicle"), { value: VEHICLES[1].id });
+    await change(byId(form, "fuel-field-supplier"), { value: SUPPLIER.id });
+    await change(byId(form, "fuel-field-liters"), { value: "50,00" });
+    await change(byId(form, "fuel-field-total-value"), { value: "300,00" });
+    await change(byId(form, "fuel-field-odometer"), { value: "2000" });
+    await submit(form);
+    const writes = calls.filter((call) => call.method !== "GET");
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].path, "/fuel-logs");
+    assert.equal(writes[0].body.paymentMode, "paid_now");
+    assert.equal(writes[0].body.financialAccountId, account.id);
+    assert.equal(writes[0].body.paymentMethod, "pix");
+  } finally {
+    await screen.unmount();
+  }
+});
+
+test("[P-FROTA-ABASTECIMENTO-EDICAO] edição de observação não reapresenta litros nem posto do tanque", async () => {
+  logs = [log({ stationType: "internal", supplierId: null, paymentMode: "internal", notes: "Observação antiga" })];
+  const screen = await mount(AbastecimentoPage, { url: "/fleet/fuel", permissions: PERMISSIONS, respond });
+  try {
+    await press(rows(screen.container)[0]);
+    await press(button(screen.container, /Editar/) ?? button(screen.container, "Editar"));
+    await change(byId(dialog(screen.container)!, "fuel-field-notes"), { value: "Conferido na base" });
+    await submit(dialog(screen.container)!);
+    const detail = calls.filter((call) => call.method === "GET" && call.path === `/fuel-logs/${uuid(31)}`);
+    assert.equal(detail.length, 2, "consulta o detalhe antes e depois da edição");
+    assert.deepEqual(calls.find((call) => call.method === "PATCH")?.body, { notes: "Conferido na base" });
+  } finally {
+    await screen.unmount();
+  }
+});
+
+test("[CA-13] a busca da barra lateral encontra os abastecimentos da tela", async () => {
+  logs = [log({})];
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const screen = await mount(AbastecimentoPage, {
+    url: "/fleet/fuel", permissions: [...PERMISSIONS, "screen:fleet.fuel"], respond,
+  });
+  try {
+    const matches = await findPaletteItems("ABC1D23");
+    assert.deepEqual(matches.map((match) => match.id), [logs[0]!.id]);
+    assert.match(matches[0]!.label, /ABC1D23/);
+    assert.deepEqual(await findPaletteItems("XYZ9K88"), []);
+  } finally {
+    await screen.unmount();
+  }
+});
+
+test("[G2.1] a busca conserva o resultado remoto de uma viatura fora da página do cadastro", async () => {
+  const target = log({ id: uuid(201), vehicleId: uuid(202) });
+  const registryPage = Array.from({ length: 100 }, (_, index) => ({
+    id: uuid(300 + index), plate: `AAA0A${String(index).padStart(2, "0")}`, model: "Guincho", active: true,
+  }));
+  const screen = await mount(AbastecimentoPage, {
+    url: "/fleet/fuel",
+    permissions: [...PERMISSIONS, "screen:fleet.fuel"],
+    respond: (call) => {
+      if (call.path === "/vehicles") {
+        return json(200, { items: registryPage, pagination: { limit: 100, offset: 0, total: 101 } });
+      }
+      if (call.path === "/fuel-logs" && call.method === "GET") {
+        const items = call.query.get("search") === "ZZZ9Z99" ? [target] : [log({})];
+        return json(200, { items, pagination: { limit: 100, offset: 0, total: 1 } });
+      }
+      return respond(call);
+    },
+  });
+  try {
+    const { findPaletteItems } = await import("../src/components/command-palette/sources");
+    const matches = await findPaletteItems("ZZZ9Z99");
+    assert.ok(calls.some((call) => call.path === "/fuel-logs" && call.query.get("search") === "ZZZ9Z99"));
+    assert.deepEqual(matches.map((match) => match.id), [target.id]);
+  } finally {
+    await screen.unmount();
+  }
+});
+
+test("[G2.3] a busca abre o detalhe lido do servidor para um abastecimento fora da página inicial", async () => {
+  const target = log({ id: uuid(201), vehicleId: VEHICLES[1].id, notes: "Resumo da busca" });
+  const firstPage = Array.from({ length: 100 }, (_, index) => log({ id: uuid(300 + index) }));
+  const screen = await mount(AbastecimentoPage, {
+    url: `/fleet/fuel?q=ABC1D23&vehicle=${VEHICLES[0].id}&page=2`,
+    permissions: [...PERMISSIONS, "screen:fleet.fuel"],
+    respond: (call) => {
+      if (call.path === "/fuel-logs" && call.method === "GET") {
+        const search = call.query.get("search");
+        const items = search === "XYZ9K88" ? [target] : firstPage;
+        return json(200, { items, pagination: { limit: 100, offset: 0, total: search ? 1 : 101 } });
+      }
+      if (call.path === `/fuel-logs/${target.id}` && call.method === "GET") {
+        return json(200, { data: { ...target, notes: "Observação lida no detalhe do servidor" } });
+      }
+      return respond(call);
+    },
+  });
+  try {
+    assert.ok(rows(screen.container).length > 0);
+    assert.ok(rows(screen.container).every((row) => row.getAttribute("data-row-key") !== target.id));
+    const { findPaletteItems } = await import("../src/components/command-palette/sources");
+    const matches = await findPaletteItems("XYZ9K88");
+    assert.deepEqual(matches.map((match) => match.id), [target.id]);
+    await act(async () => { matches[0]!.open(); });
+    const opened = details(screen.container);
+    assert.equal(opened.length, 1);
+    assert.match(plain(opened[0]!), /Observação lida no detalhe do servidor/);
+    assert.equal(calls.filter((call) => call.method === "GET" && call.path === `/fuel-logs/${target.id}`).length, 1);
+  } finally {
+    await screen.unmount();
+  }
+});
+
+test("[CA-F6-CUSTO] abre a leitura consolidada com as chaves da rota e usa os centavos do servidor", async () => {
+  const record = (call: Call) => call.path === "/fuel-logs/fleet-consumption"
+    ? json(200, { data: { costCents: 82500, recoveredCents: 12500, netCents: 70000, unpricedFuelCount: 2, groups: [] } })
+    : respond(call);
+  const denied = await mount(AbastecimentoPage, { url: "/fleet/fuel", permissions: PERMISSIONS, respond: record });
+  try {
+    assert.equal(Boolean(button(denied.container, /Custos da frota/)), false);
+  } finally {
+    await denied.unmount();
+  }
+
+  const allowed = await mount(AbastecimentoPage, {
+    url: "/fleet/fuel?from=2026-12-01&to=2026-12-31",
+    permissions: [...PERMISSIONS, "screen:fleet.fuel"], respond: record,
+  });
+  try {
+    const open = button(allowed.container, /Custos da frota/);
+    assert.ok(open, "a sessão autorizada deve poder consultar o custo consolidado");
+    await press(open);
+    assert.deepEqual(calls.filter(({ path }) => path === "/fuel-logs/fleet-consumption").map(({ query }) => query.toString()),
+      ["from=2026-12-01&through=2026-12-31"]);
+    assert.match(plain(allowed.container), /825,00/);
+    assert.match(plain(allowed.container), /125,00/);
+    assert.match(plain(allowed.container), /700,00/);
+    assert.match(plain(allowed.container), /2 abastecimentos sem preço/);
+  } finally {
+    await allowed.unmount();
+  }
+});
+
+test("[CA-F6-CUSTO] relatório financeiro consulta o mesmo resumo quando também tem acesso à Frota", async () => {
+  (dom.win as unknown as { matchMedia: unknown }).matchMedia = () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined });
+  const { FinancialReportPage } = await import("../src/modules/financial-reports/FinancialReportPage");
+  const screen = await mount(FinancialReportPage, {
+    url: "/relatorios/financeiro?de=2026-12-01&ate=2026-12-31",
+    permissions: ["reports:read", "reports:money:read", "fuel_logs:read", "screen:fleet.fuel"],
+    respond: (call) => call.path === "/fuel-logs/fleet-consumption"
+      ? json(200, { data: { costCents: 82500, recoveredCents: 12500, netCents: 70000, unpricedFuelCount: 2, groups: [] } })
+      : undefined,
+  });
+  try {
+    await press(button(screen.container, /Custos da frota/));
+    assert.deepEqual(calls.filter(({ path }) => path === "/fuel-logs/fleet-consumption").map(({ query }) => query.toString()),
+      ["from=2026-12-01&through=2026-12-31"]);
+    assert.match(plain(screen.container), /700,00/);
+  } finally {
+    await screen.unmount();
+  }
 });

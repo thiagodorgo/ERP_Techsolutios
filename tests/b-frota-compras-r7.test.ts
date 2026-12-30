@@ -183,6 +183,27 @@ test("R7-T4 · aprovação sem entidade de compra recebe 404 e segue pendente", 
   }
 });
 
+test("R7 · detalhe do pedido só oferece decisão a um terceiro financeiro ou administrador", async (t) => {
+  const w = await world(t);
+  const maker = w.actor();
+  const sender = w.actor("finance");
+  const manager = w.actor("manager");
+  const finance = w.actor("finance");
+  const administrator = w.actor();
+  const order = await w.orders.create(maker, w.purchaseBody());
+  await w.orders.update(sender, order.id, { status: "submitted" });
+
+  for (const [actor, canDecide] of [[maker, false], [sender, false], [manager, false], [finance, true], [administrator, true]] as const) {
+    const result = await w.request(actor, `/purchase-orders/${order.id}`);
+    assert.equal(result.status, 200);
+    assert.equal(result.body.data.canDecide, canDecide, `alçada apresentada ao papel ${actor.roles[0]}`);
+  }
+  await w.orders.approve(administrator, order.id, {});
+  const decided = await w.request(finance, `/purchase-orders/${order.id}`);
+  assert.equal(decided.status, 200);
+  assert.equal(decided.body.data.canDecide, false);
+});
+
 test("R7-T5 · pedido valida dinheiro decimal antes de gravar", async (t) => {
   const w = await world(t);
   const buyer = w.actor();

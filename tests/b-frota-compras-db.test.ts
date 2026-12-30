@@ -30,6 +30,7 @@ import { SupplierService } from "../src/modules/suppliers/supplier.service.js";
 import { SupplierError, type SupplierActorContext } from "../src/modules/suppliers/supplier.types.js";
 
 import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
+import { createPurchaseOrderRouter } from "../src/modules/purchase-orders/purchase-order.routes.js";
 import { RlsPrismaPurchaseOrderRepository } from "../src/modules/purchase-orders/purchase-order-prisma.repository.js";
 import { PurchaseOrderService, createPurchaseOrderSupplierResolver } from "../src/modules/purchase-orders/purchase-order.service.js";
 import { PurchaseOrderError } from "../src/modules/purchase-orders/purchase-order.types.js";
@@ -308,6 +309,9 @@ if (!connectionString) {
     assert.equal(before[0].status, "submitted");
     assert.equal(before[1].requested_by_user_id, sender.userId);
     assert.equal(before[1].status, "pending_approval");
+    assert.equal(await w.orders.mayDecide(creator, submitted), false);
+    assert.equal(await w.orders.mayDecide(sender, submitted), false);
+    assert.equal(await w.orders.mayDecide(approver, submitted), true);
     const denied = { statusCode: 403, code: "APPROVAL_SELF_DECISION", reason: "self_decision" };
     for (const decide of [
       () => w.orders.approve(creator, draft.id, {}),
@@ -333,7 +337,9 @@ if (!connectionString) {
       assert.equal(metadata.outcome, "denied");
       return metadata.decision;
     }).sort(), ["approved", "approved", "rejected", "rejected"]);
-    assert.equal((await w.orders.approve(approver, draft.id, {})).status, "approved");
+    const approved = await w.orders.approve(approver, draft.id, {});
+    assert.equal(approved.status, "approved");
+    assert.equal(await w.orders.mayDecide(approver, approved), false);
     assert.equal((await snapshot())[1].decided_by_user_id, approver.userId);
   });
 
@@ -446,10 +452,32 @@ if (!connectionString) {
     return parts.join(" | ");
   };
 
-  test("T-05a · [CA-05] falha injetada após entradas faz rollback de pedido, recebimento, itens, estoque e título", async () => {
+  test("T-05a · [CA-05] falha injetada após entradas faz rollback de pedido, recebimento, itens, estoque e título", async (t) => {
     const w = await receiptWorld();
     const { order, itemId } = await w.approveStockOrder("10", "10.00");
     const receiver = await w.actor("manager");
+    const payload = w.body(itemId, "6");
+    const app = express();
+    app.use(express.json(), attachAuthenticatedActor());
+    app.use("/api/v1", createPurchaseOrderRouter({
+      resolveService: async () => w.orders,
+      resolveAuthorization: async ({ tenantId, userId }) => ({
+        source: "persistent_rbac",
+        roles: [...receiver.roles],
+        permissions: tenantId === receiver.tenantId && userId === receiver.userId
+          ? [...receiver.permissions, "screen:fleet.purchase-orders"] : [],
+      }),
+    }));
+    const server = app.listen(0, "127.0.0.1");
+    t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+    await once(server, "listening");
+    const token = await signAccessToken({
+      tenant_id: receiver.tenantId, user_id: receiver.userId, roles: [...receiver.roles], email: "sintetico@example.invalid",
+    });
+    const receiveByRoute = () => fetch(
+      `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/purchase-orders/${order.id}/receive`,
+      { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(payload) },
+    );
     const snapshot = async () => {
       const [row] = await admin.$queryRawUnsafe<Array<Record<string, unknown>>>(
         `SELECT
@@ -474,11 +502,17 @@ if (!connectionString) {
     try {
       await runHarnessDdl(admin, `CREATE TRIGGER ${trigger} BEFORE INSERT ON financial_titles FOR EACH ROW EXECUTE FUNCTION ${trigger}()`);
       await assert.rejects(
-        () => w.orders.receive(receiver, order.id, w.body(itemId, "6")),
+        () => w.orders.receive(receiver, order.id, payload),
         (error: unknown) => errorTrace(error).includes(injected),
         `a falha injetada ${injected} deveria derrubar o recebimento`,
       );
       assert.equal(await snapshot(), before, "pedido, recebimentos, itens, movimentos e título voltam ao estado anterior");
+      const failure = await receiveByRoute();
+      assert.equal(failure.status, 400);
+      const error = await failure.json() as { error: { code: string; reason: string } };
+      assert.equal(error.error.code, "BAD_REQUEST");
+      assert.equal(error.error.reason, "invalid_request");
+      assert.equal(await snapshot(), before, "a resposta de erro da rota deixa todas as tabelas no estado anterior");
     } catch (error) {
       bodyError = error;
       throw error;
@@ -490,7 +524,9 @@ if (!connectionString) {
     }
 
     // Controle positivo: sem a injeção, o MESMO recebimento grava 1× tudo (a falha era só a do gatilho).
-    const received = await w.orders.receive(receiver, order.id, w.body(itemId, "6"));
+    const success = await receiveByRoute();
+    assert.equal(success.status, 201);
+    const { data: received } = await success.json() as { data: { replayed: boolean; titleAmount: string } };
     assert.equal(received.replayed, false);
     assert.equal(received.titleAmount, "60.00");
     assert.deepEqual(await receiptCounts(w.tenantId), { receipts: 1, receiptItems: 1, movements: 1, titles: 1 });
@@ -501,6 +537,7 @@ if (!connectionString) {
     const { order, itemId } = await w.approveStockOrder("10", "10.00");
     const receiver = await w.actor("manager");
     const clientActionId = randomUUID();
+    assert.equal((await w.orders.get(receiver, order.id)).items[0]?.remaining_quantity, "10.000");
 
     const first = await w.orders.receive(receiver, order.id, w.body(itemId, "6", clientActionId));
     const countsAfterFirst = await receiptCounts(w.tenantId);
@@ -515,6 +552,9 @@ if (!connectionString) {
     assert.deepEqual(second.items.map((line) => line.quantity), first.items.map((line) => line.quantity));
     assert.deepEqual(await receiptCounts(w.tenantId), countsAfterFirst, "zero escrita nova no replay");
     assert.deepEqual(countsAfterFirst, { receipts: 1, receiptItems: 1, movements: 1, titles: 1 });
+    assert.equal((await w.orders.get(receiver, order.id)).items[0]?.remaining_quantity, "4.000");
+    const reader = { ...receiver, permissions: ["purchase_orders:read"] as const };
+    assert.equal((await w.orders.get(reader, order.id)).items[0]?.remaining_quantity, undefined);
 
     // E-FIX-C-02 — entrada positiva, custódia base, custo unitário do item e origem POR ITEM do recebimento.
     const [movement] = await admin.$queryRawUnsafe<Array<{ type: string; qty: string; cost: string; custody: string; source_type: string; source_id: string }>>(
@@ -526,6 +566,23 @@ if (!connectionString) {
       type: "entrada", qty: "6.000000", cost: "10.000000", custody: "base",
       source_type: "purchase_order_receipt_item", source_id: first.items[0]!.id,
     });
+  });
+
+  test("[CA-05] pedido cancelado após aprovação não altera recebimento, estoque ou contas", async () => {
+    const w = await receiptWorld();
+    const { order, itemId } = await w.approveStockOrder();
+    const receiver = await w.actor("manager");
+    const canceled = await w.orders.update(receiver, order.id, { status: "canceled" });
+    const before = await receiptCounts(w.tenantId);
+    assert.equal(canceled.status, "canceled");
+
+    await assert.rejects(() => w.orders.receive(receiver, order.id, w.body(itemId, "1")),
+      (error: unknown) => error instanceof PurchaseOrderError && error.statusCode === 409 && error.reason === "purchase_order_not_approved");
+
+    const after = await w.orders.get(receiver, order.id);
+    assert.equal(after.status, "canceled");
+    assert.equal(after.updated_at.toISOString(), canceled.updated_at.toISOString());
+    assert.deepEqual(await receiptCounts(w.tenantId), before);
   });
 
   test("T-05c · [CA-05] dois recebimentos concorrentes não ultrapassam a quantidade pedida", async () => {
@@ -567,7 +624,7 @@ if (!connectionString) {
 
     assert.equal(waiting, 2, "os dois recebimentos esperaram a trava FOR UPDATE do pedido");
     const outcomes = await both;
-    const fulfilled = outcomes.filter((outcome): outcome is PromiseFulfilledResult<unknown> => outcome.status === "fulfilled");
+    const fulfilled = outcomes.filter((outcome) => outcome.status === "fulfilled");
     const rejected = outcomes.filter((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected");
     assert.equal(fulfilled.length, 1, JSON.stringify(outcomes.map((outcome) => outcome.status)));
     assert.equal(rejected.length, 1, "a soma 6+6>10 derruba exatamente o segundo");

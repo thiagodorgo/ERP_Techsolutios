@@ -5,7 +5,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { canSeeFinancialRow, UUID_RE } from "../financial-entries/financial-yard-scope.js";
 import { FuelLogError } from "../fuel-logs/fuel-log.types.js";
-import { summarizeFleetConsumption, type FleetConsumptionSource } from "./fleet-consumption.js";
+import { fleetCostDetails, groupFleetCost, summarizeFleetConsumption, type FleetConsumptionSource } from "./fleet-consumption.js";
 
 type DriverRecovery = Extract<FleetConsumptionSource, { sourceType: "driver_recovery" }>;
 
@@ -16,7 +16,11 @@ function cents(value: { mul(n: number): { toDecimalPlaces(n: number): { toNumber
 export async function readFleetConsumption(
   actor: { tenantId: string; userId: string },
   query: Record<string, unknown>,
-  authorizedWorkOrderId?: string,
+  workOrder?: {
+    readonly id: string;
+    readonly yardId: string | null;
+    readonly expenseLinks: "all" | "own" | "none";
+  },
 ) {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
     throw new FuelLogError(503, "FUEL_LOG_INVALID", "fleet_consumption_unavailable", "A leitura de consumo requer dados persistidos da Frota.");
@@ -24,18 +28,20 @@ export async function readFleetConsumption(
   const { prisma } = await import("../../database/prisma.js");
   const { tenantId, userId } = actor;
   const today = deriveBusinessDate(new Date());
-  const period = authorizedWorkOrderId ? undefined : consumptionPeriod(query, today);
+  const window = workOrder ? undefined : consumptionPeriod(query, today);
+  const period = window?.instant;
+  const civilDayPeriod = window?.civilDay;
 
   return withTenantRls(prisma, tenantId, async (tx) => {
-    const scope = !authorizedWorkOrderId && UUID_RE.test(userId) ? await readEffectiveReachInTx(tx, { tenantId, userId }) : undefined;
-    if (!authorizedWorkOrderId && !scope) throw new FuelLogError(403, "FUEL_LOG_INVALID", "fleet_scope_required", "O consumo da frota exige um usuário da organização.");
-    const damageIds = authorizedWorkOrderId
+    const scope = UUID_RE.test(userId) ? await readEffectiveReachInTx(tx, { tenantId, userId }) : undefined;
+    if (!workOrder && !scope) throw new FuelLogError(403, "FUEL_LOG_INVALID", "fleet_scope_required", "O consumo da frota exige um usuário da organização.");
+    const damageIds = workOrder
       ? (await tx.damage.findMany({
-          where: { tenant_id: tenantId, work_order_id: authorizedWorkOrderId, is_active: true }, select: { id: true },
+          where: { tenant_id: tenantId, work_order_id: workOrder.id, is_active: true }, select: { id: true },
         })).map(({ id }) => id)
       : undefined;
     const fuel = await tx.fuelLog.findMany({
-      where: { tenant_id: tenantId, is_active: true, fueled_at: period, work_order_id: authorizedWorkOrderId },
+      where: { tenant_id: tenantId, is_active: true, fueled_at: period, work_order_id: workOrder?.id },
       select: { id: true, fueled_at: true, payment_mode: true, station_type: true, total_value: true, vehicle_id: true },
     });
     const maintenance = await tx.maintenanceOrder.findMany({
@@ -54,12 +60,12 @@ export async function readFleetConsumption(
         tenant_id: tenantId, vehicle_id: { not: null }, spent_at: period,
         OR: [
           { report: approvedReport, ...(damageIds ? { fleet_effect_kind: "damage", fleet_effect_id: { in: damageIds } } : {}) },
-          { fleet_effect_kind: "maintenance_order", report: { tenant_id: tenantId, work_order_id: authorizedWorkOrderId } },
+          { fleet_effect_kind: "maintenance_order", report: { tenant_id: tenantId, work_order_id: workOrder?.id } },
         ],
       },
       select: {
-        id: true, spent_at: true, amount: true, vehicle_id: true, fleet_effect_kind: true, fleet_effect_id: true,
-        report: { select: { work_order: { select: { yard_id: true } } } },
+        id: true, spent_at: true, amount: true, vehicle_id: true, category_key: true, fleet_effect_kind: true, fleet_effect_id: true,
+        report_id: true, report: { select: { employee_user_id: true, work_order: { select: { yard_id: true } } } },
       },
     });
     const repairedDamageIds = maintenance.flatMap((row) => row.damage_id ? [row.damage_id] : []);
@@ -71,18 +77,33 @@ export async function readFleetConsumption(
     });
     const damageCostsInExpenses = new Set(damagesFromExpenses.map((row) => row.fleet_effect_id));
     const recoveries = period ? await readRecoveries(tx, tenantId, period) : [];
-    const titles = authorizedWorkOrderId ? [] : await tx.financialTitle.findMany({
+    const fines = civilDayPeriod ? await tx.fine.findMany({
+      where: { tenant_id: tenantId, is_active: true, status: { notIn: ["cancelada", "deferida"] }, data_infracao: civilDayPeriod },
+      select: { id: true, vehicle_id: true, data_infracao: true, valor: true },
+    }) : [];
+    const policies = civilDayPeriod ? await tx.insurancePolicy.findMany({
+      where: { tenant_id: tenantId, is_active: true, status: { not: "cancelada" }, vigencia_inicio: civilDayPeriod },
+      select: { id: true, vehicle_id: true, vigencia_inicio: true, valor: true },
+    }) : [];
+    const titles = await tx.financialTitle.findMany({
       where: {
         tenant_id: tenantId, direction: "payable", deleted_at: null,
         OR: [
           { source_type: "fuel_log", source_id: { in: fuel.map(({ id }) => id) } },
           { source_type: "maintenance_order", source_id: { in: maintenance.map(({ id }) => id) } },
+          { source_type: "fine", source_id: { in: fines.map(({ id }) => id) } },
+          { source_type: "insurance_policy", source_id: { in: policies.map(({ id }) => id) } },
         ],
       },
       select: { source_type: true, source_id: true, yard_id: true },
     });
-    // O pátio do título é um registro do gasto. A base corrente da viatura pode ter mudado.
-    const yards = new Map(titles.map((title) => [`${title.source_type}/${title.source_id}`, title.yard_id]));
+    // Só o pátio gravado no título documenta o gasto. Divergência entre títulos deixa a origem sem pátio definido.
+    const yards = new Map<string, string | null>();
+    for (const title of titles) {
+      const key = `${title.source_type}/${title.source_id}`;
+      yards.set(key, !yards.has(key) || yards.get(key) === title.yard_id ? title.yard_id : null);
+    }
+    const canCount = (yardId: string | null) => Boolean(workOrder) || canSeeFinancialRow(scope, yardId);
     const exits = await tx.stockMovement.findMany({
       where: { tenant_id: tenantId, source_type: "fuel_log", source_id: { in: fuel.filter((row) => row.station_type === "internal").map(({ id }) => id) }, type: "saida" },
       select: { source_id: true, quantidade_sinalizada: true, unit_cost: true },
@@ -90,13 +111,13 @@ export async function readFleetConsumption(
     const stockCosts = new Map(exits.flatMap((exit) => exit.unit_cost === null || exit.source_id === null
       ? [] : [[exit.source_id, cents(exit.unit_cost.mul(exit.quantidade_sinalizada.abs()))] as const]));
     const sources: FleetConsumptionSource[] = [];
-    let unpricedFuelCount = 0;
+    const unpricedFuel: { readonly id: string; readonly yardId: string | null }[] = [];
     for (const row of fuel) {
       const yardId = yards.get(`fuel_log/${row.id}`) ?? null;
-      if (!canSeeFinancialRow(scope, yardId)) continue;
+      if (!canCount(yardId)) continue;
       const amountCents = row.station_type === "internal" ? stockCosts.get(row.id) : cents(row.total_value);
       if (amountCents === undefined) {
-        unpricedFuelCount++;
+        unpricedFuel.push({ id: row.id, yardId });
         continue;
       }
       sources.push({
@@ -107,7 +128,7 @@ export async function readFleetConsumption(
     }
     for (const row of maintenance) {
       const yardId = yards.get(`maintenance_order/${row.id}`) ?? null;
-      if (row.completed_at === null || damageCostsInExpenses.has(row.damage_id) || !canSeeFinancialRow(scope, yardId)) continue;
+      if (row.completed_at === null || damageCostsInExpenses.has(row.damage_id) || !canCount(yardId)) continue;
       const totals = { service: 0, product: 0, stock: 0 };
       for (const item of row.items) {
         const type = item.item_type;
@@ -123,17 +144,67 @@ export async function readFleetConsumption(
     }
     for (const row of expenses) {
       const yardId = row.fleet_effect_kind === "maintenance_order" ? row.report.work_order?.yard_id ?? null : null;
-      if (row.vehicle_id === null || !canSeeFinancialRow(scope, yardId)) continue;
+      if (row.vehicle_id === null || !canCount(yardId)) continue;
       sources.push({
         sourceType: "expense_report_item", sourceId: row.id, vehicleId: row.vehicle_id, yardId, incurredAt: row.spent_at,
-        amountCents: cents(row.amount),
+        amountCents: cents(row.amount), toll: row.category_key === "toll",
         fuelLogId: row.fleet_effect_kind === "fuel_log" ? row.fleet_effect_id ?? undefined : undefined,
       });
     }
-    for (const recovery of recoveries) {
-      if (canSeeFinancialRow(scope, recovery.yardId)) sources.push(recovery);
+    for (const row of fines) {
+      const yardId = yards.get(`fine/${row.id}`) ?? null;
+      if (canCount(yardId)) sources.push({
+        sourceType: "fine", sourceId: row.id, vehicleId: row.vehicle_id, yardId,
+        incurredAt: asBusinessCivilDay(row.data_infracao), amountCents: cents(row.valor),
+      });
     }
-    return { ...summarizeFleetConsumption(sources), unpricedFuelCount };
+    for (const row of policies) {
+      const yardId = yards.get(`insurance_policy/${row.id}`) ?? null;
+      if (canCount(yardId)) sources.push({
+        sourceType: "insurance_policy", sourceId: row.id, vehicleId: row.vehicle_id, yardId,
+        incurredAt: asBusinessCivilDay(row.vigencia_inicio), amountCents: cents(row.valor),
+      });
+    }
+    for (const recovery of recoveries) {
+      if (canCount(recovery.yardId)) sources.push(recovery);
+    }
+    const summary = summarizeFleetConsumption(sources);
+    if (workOrder) {
+      const total = { costCents: summary.costCents };
+      if (!scope) return { workOrder: { ...total, byType: [], lines: [], unpricedFuelCount: 0 } };
+      const atOrderYard = (yardId: string | null) => canSeeFinancialRow(scope, yardId ?? workOrder.yardId);
+      const detail = fleetCostDetails(sources.filter((source) => "yardId" in source && atOrderYard(source.yardId)));
+      const unpricedFuelCount = unpricedFuel.filter((item) => atOrderYard(item.yardId)).length;
+      const reports = new Map(expenses.flatMap((row) =>
+        workOrder.expenseLinks === "all" || (workOrder.expenseLinks === "own" && row.report.employee_user_id === userId)
+          ? [[row.id, row.report_id] as const] : []));
+      return { workOrder: {
+        ...total, byType: detail.byType, unpricedFuelCount,
+        lines: detail.lines.map(({ sourceType, sourceId, label, amountCents }) => ({
+          sourceType, sourceId, label, amountCents,
+          ...(sourceType === "expense_report_item" && reports.has(sourceId) ? { reportId: reports.get(sourceId) } : {}),
+        })),
+      } };
+    }
+
+    const yardIds = [...new Set(summary.groups.flatMap(({ yardId }) => yardId ? [yardId] : []))];
+    const vehicleIds = [...new Set(summary.groups.map(({ vehicleId }) => vehicleId))];
+    const [vehicleLabels, yardLabels] = await Promise.all([
+      vehicleIds.length ? tx.vehicle.findMany({
+        where: { tenant_id: tenantId, id: { in: vehicleIds } }, select: { id: true, plate: true },
+      }) : [],
+      yardIds.length ? tx.yard.findMany({
+        where: { tenant_id: tenantId, id: { in: yardIds } }, select: { id: true, name: true },
+      }) : [],
+    ]);
+    return { portfolio: {
+      ...summary,
+      byType: fleetCostDetails(sources).byType,
+      byVehicle: groupFleetCost(summary.groups, "vehicleId", new Map(vehicleLabels.map((vehicle) => [vehicle.id, vehicle.plate]))),
+      byYard: groupFleetCost(summary.groups, "yardId", new Map(yardLabels.map((yard) => [yard.id, yard.name]))),
+      unpricedFuelCount: unpricedFuel.length,
+      unpricedFuelIds: unpricedFuel.map(({ id }) => id),
+    } };
   }, { isolationLevel: "RepeatableRead" });
 }
 
@@ -170,11 +241,35 @@ async function readRecoveries(tx: Prisma.TransactionClient, tenantId: string, pe
   });
 }
 
-function consumptionPeriod(query: Record<string, unknown>, today: string) {
+export type ConsumptionWindow = { readonly gte: Date; readonly lt: Date };
+
+// Recorte do consumo em DOIS alinhamentos. Campos com hora (fueled_at, completed_at, spent_at,
+// settled_at) usam `instant`: a borda ancorada no fuso de negócio. Campos SÓ-DATA (data_infracao,
+// vigencia_inicio) usam `civilDay`: a data sem hora vale como dia civil de São Paulo — a borda
+// alinhada à meia-noite UTC do dia, para a virada de mês (01/07 às 00:00Z não cair em 30/06 21:00
+// de São Paulo e entrar em junho). Vale nos DOIS limites do recorte.
+export function consumptionPeriod(query: Record<string, unknown>, today: string): {
+  readonly instant: ConsumptionWindow;
+  readonly civilDay: ConsumptionWindow;
+} {
   const from = consumptionDate(query.from ?? today.slice(0, 7) + "-01");
   const through = consumptionDate(query.through ?? today);
   if (through < from) throw invalidPeriod();
-  return { gte: from, lt: new Date(through.getTime() + 86_400_000) };
+  const throughCivil = new Date(`${deriveBusinessDate(through)}T00:00:00Z`);
+  return {
+    instant: { gte: from, lt: new Date(through.getTime() + 86_400_000) },
+    civilDay: {
+      gte: new Date(`${deriveBusinessDate(from)}T00:00:00Z`),
+      lt: new Date(throughCivil.getTime() + 86_400_000),
+    },
+  };
+}
+
+// Data SÓ-DATA (data_infracao, vigencia_inicio) gravada sem hora chega como meia-noite UTC.
+// Reancora esse instante no dia civil de São Paulo para deriveCompetencia não deslocar o dia 01
+// para o mês anterior. Instante com hora é preservado como veio.
+export function asBusinessCivilDay(dateOnly: Date): Date {
+  return dateOnly.getTime() % 86_400_000 === 0 ? parseBusinessDate(dateOnly.toISOString().slice(0, 10)) : dateOnly;
 }
 
 function consumptionDate(value: unknown): Date {

@@ -14,6 +14,7 @@ import type {
   UpdateFuelLogInput,
 } from "./fuel-log.types.js";
 import { summarizeFuelLogs, type FuelLogRepository } from "./fuel-log.repository.js";
+import { FUEL_TYPE_LABELS, FUEL_TYPES } from "./fuel-log.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -210,6 +211,12 @@ function buildWhere(input: FuelLogFilters): Prisma.FuelLogWhereInput {
   if (input.from) fueledAt.gte = input.from;
   if (input.to) fueledAt.lte = input.to;
 
+  const search = input.search;
+  const normalizedSearch = search?.toLowerCase();
+  const fuelTypes = normalizedSearch
+    ? FUEL_TYPES.filter((type) => FUEL_TYPE_LABELS[type].toLowerCase().includes(normalizedSearch))
+    : [];
+
   return {
     tenant_id: input.tenantId,
     ...(input.clientActionId ? { client_action_id: input.clientActionId } : {}),
@@ -218,11 +225,24 @@ function buildWhere(input: FuelLogFilters): Prisma.FuelLogWhereInput {
     payment_mode: input.paymentMode,
     ...(input.isActive !== undefined ? { is_active: input.isActive } : {}),
     ...(input.from || input.to ? { fueled_at: fueledAt } : {}),
-    ...(input.search
+    ...(search
       ? {
           OR: [
-            { station: { contains: input.search, mode: "insensitive" } },
-            { notes: { contains: input.search, mode: "insensitive" } },
+            { station: { contains: search, mode: "insensitive" } },
+            { notes: { contains: search, mode: "insensitive" } },
+            { fuel_type: { contains: search, mode: "insensitive" } },
+            ...(fuelTypes.length ? [{ fuel_type: { in: fuelTypes } }] : []),
+            {
+              vehicle: {
+                is: {
+                  OR: [
+                    { plate: { contains: search, mode: "insensitive" } },
+                    { model: { contains: search, mode: "insensitive" } },
+                  ],
+                },
+              },
+            },
+            { supplier: { is: { name: { contains: search, mode: "insensitive" } } } },
           ],
         }
       : {}),
