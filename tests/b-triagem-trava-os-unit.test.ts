@@ -62,7 +62,7 @@ test("aceite exige a revisão mesmo quando os dados ainda estão incompletos", a
   );
 });
 
-test("triagem: o aceite recusa os quatro dados do veículo que só contêm invisíveis", async (t) => {
+test("triagem: o aceite recusa campos invisíveis, inclusive quando só falta o local", async (t) => {
   const count = t.mock.fn(async () => 0);
   const invisible = "\u200B\u007F\u3164";
   const row = {
@@ -73,6 +73,10 @@ test("triagem: o aceite recusa os quatro dados do veículo que só contêm invis
     workOrderId: null,
     yardId: "patio",
     serviceCatalogId: "remocao",
+    address: invisible,
+    locationNote: invisible,
+    latitude: null,
+    longitude: null,
     ownerName: invisible,
     vehicleModel: invisible,
     vehicleColor: invisible,
@@ -99,8 +103,13 @@ test("triagem: o aceite recusa os quatro dados do veículo que só contêm invis
     {
       statusCode: 422,
       reason: "triage_incomplete",
-      details: { pendingFields: ["owner_name", "plate", "vehicle_model", "vehicle_color"] },
+      details: { pendingFields: ["owner_name", "plate", "vehicle_model", "vehicle_color", "location"] },
     },
+  );
+  Object.assign(row, { plate: "ABC1D23", ownerName: "João", vehicleModel: "Coupé", vehicleColor: "🩶" });
+  await assert.rejects(
+    service.receive({ tenantId: "org", userId: "operador", canReceive: true, canReadPersonal: false }, row.id, row.updatedAt),
+    { statusCode: 422, reason: "triage_incomplete", details: { pendingFields: ["location"] } },
   );
   assert.equal(count.mock.callCount(), 0);
 });

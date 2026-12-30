@@ -185,7 +185,7 @@ test("detalhe: o que falta fica destacado, só a contagem do outro pátio aparec
   const { container, unmount } = await mountPage(READ_AND_RECEIVE);
   await fire(rows(container)[0]!, "onClick");
   assert.match(text(container), /Há informação de outro pátio \(1\)/);
-  assert.match(text(container), /Falta para aceitar: Pátio, Serviço, Proprietário, Cor\./);
+  assert.match(text(container), /Falta para aceitar: Pátio, Serviço, Proprietário, Cor, Local\./);
   assert.equal(propsOf(button(container, /Aceitar pedido/)).disabled, true);
   assert.equal(button(container, /Recusar|Cancelar pedido/), undefined);
 
@@ -200,10 +200,13 @@ test("detalhe: o que falta fica destacado, só a contagem do outro pátio aparec
   await fire(control(container, /^Cor/), "onChange", "Prata");
   await fire(control(container, /^Pátio/), "onChange", YARD);
   await fire(control(container, /^Serviço/), "onChange", SERVICE);
+  await fire(control(container, /^Endereço da remoção/), "onChange", "\u200B");
+  assert.equal(propsOf(button(container, /Aceitar pedido/)).disabled, true);
+  await fire(control(container, /^Endereço da remoção/), "onChange", "Praça São João");
   assert.equal(propsOf(button(container, /Aceitar pedido/)).disabled, false);
   await fire(button(container, /Aceitar pedido/), "onClick");
   const patch = calls.filter((call) => call.method === "PATCH").at(-1)!;
-  assert.deepEqual(patch.body, { expectedUpdatedAt: detailVersion, yardId: YARD, serviceCatalogId: SERVICE, ownerName: "Maria Sintética", vehicleColor: "Prata" });
+  assert.deepEqual(patch.body, { expectedUpdatedAt: detailVersion, yardId: YARD, serviceCatalogId: SERVICE, ownerName: "Maria Sintética", vehicleColor: "Prata", address: "Praça São João" });
   const receive = calls.find((call) => call.method === "POST" && call.url.endsWith("/receive"))!;
   assert.deepEqual(receive.body, { expectedUpdatedAt: detailVersion }, "o aceite manda a versão vista");
   assert.match(text(container), /Pedido aceito/);
@@ -342,7 +345,9 @@ test("regras: consulta por indicador, números só com a fila inteira, filtros, 
   const base = formOf(detail, { yards: [], services: [] });
   assert.equal(triagePatch(base, base, detail.updatedAt), null);
   assert.deepEqual(triagePatch(base, { ...base, plate: "" }, "v"), { expectedUpdatedAt: "v", plate: null });
-  assert.deepEqual(missingIn(base), ["yard", "service", "owner_name", "vehicle_color"]);
+  assert.deepEqual(missingIn(base, detail), ["yard", "service", "owner_name", "vehicle_color", "location"]);
+  assert.deepEqual(missingIn(base, { ...detail, latitude: 0, longitude: 0 }), ["yard", "service", "owner_name", "vehicle_color"]);
+  assert.deepEqual(missingIn(base, { ...detail, locationNote: "Praça São João" }), ["yard", "service", "owner_name", "vehicle_color"]);
   assert.equal(formOf({ ...detail, yardId: YARD }, { yards: [], services: [] }).yardId, "", "pátio que deixou de valer fica para escolher de novo");
 
   const candidates = [one({ id: CALL }), one({ id: OTHER, plate: "XYZ9K88" }), one({ id: "3", plate: "ABC1D23" })];

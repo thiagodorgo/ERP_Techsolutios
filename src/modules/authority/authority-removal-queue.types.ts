@@ -63,7 +63,7 @@ export type AuthorityRemovalQueueFilter = {
   readonly offset: number;
 };
 
-// O que falta ao pedido. `location` avisa e não trava o aceite; os outros seis travam.
+// O que falta ao pedido antes de criar a ordem de serviço.
 export type RemovalPendingField = "owner_name" | "plate" | "vehicle_model" | "vehicle_color" | "yard" | "service" | "location";
 
 export type AuthorityRemovalQueueItem = {

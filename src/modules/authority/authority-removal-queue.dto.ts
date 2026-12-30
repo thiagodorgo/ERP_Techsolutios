@@ -1,5 +1,5 @@
 import { maskName } from "../parties/party.dto.js";
-import { isRemovalTextBlank } from "./authority-removal-text.js";
+import { hasRemovalLocation, isRemovalTextBlank } from "./authority-removal-text.js";
 import type { AuthorityRemovalStatus, JoinedRemovalEntry } from "./authority-removal.types.js";
 import type {
   AuthorityRemovalContent,
@@ -106,7 +106,7 @@ export function toAuthorityRemovalQueueItem(row: AuthorityRemovalQueueRow, actor
       vehicleColor: row.vehicle_color,
       yardReady: row.yard_ready,
       serviceReady: row.service_ready,
-      hasLocation: !isRemovalTextBlank(row.address) || !isRemovalTextBlank(row.location_note) || (row.latitude !== null && row.longitude !== null),
+      hasLocation: hasRemovalLocation(row.address, row.location_note, row.latitude, row.longitude),
     }),
     hasNewInfo: row.new_info_at !== null,
     joinedCount: row.joined_count,

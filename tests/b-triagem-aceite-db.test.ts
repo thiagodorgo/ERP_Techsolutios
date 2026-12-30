@@ -129,12 +129,19 @@ if (!databaseUrl) {
     assert.ok(ready.body.data.some((row: { id: string }) => row.id === pedido.id));
   });
 
-  test("TRI aceite: sem local só avisa, e o aceite passa", async () => {
+  test("TRI aceite: local invisível impede a OS até a triagem completar o local", async () => {
     const m = await mundo();
-    const pedido = await entrar(m, { location: undefined });
+    const pedido = await entrar(m, { location: "\u200B" });
+    const os = await totalDeOs(m);
     const detalhe = await noConsole(m, m.gestor, "GET", `/${pedido.id}`);
     assert.deepEqual(detalhe.body.data.pendingFields, ["location"]);
+    const recusado = await aceitar(m, pedido.id);
+    assert.deepEqual([recusado.status, recusado.body.error.reason, recusado.body.error.pendingFields],
+      [422, "triage_incomplete", ["location"]]);
+    assert.deepEqual([(await linha(m, pedido.id)).status, await totalDeOs(m)], ["OPEN", os]);
+    assert.equal((await triar(m, pedido.id, { latitude: 0, longitude: 0 })).status, 200);
     assert.equal((await aceitar(m, pedido.id)).status, 200);
+    assert.equal(await totalDeOs(m), os + 1);
   });
 
   test("TRI aceite: serviço inativo ou sem perfil de custódia e pátio desativado contam como falta", async () => {

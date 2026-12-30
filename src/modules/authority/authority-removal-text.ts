@@ -13,3 +13,12 @@ const VISIBLE_TEXT = new RegExp(`[^${INVISIBLE_CHARACTERS}\u0000]`, "u");
 export function isRemovalTextBlank(value: string | null | undefined): boolean {
   return value == null || !VISIBLE_TEXT.test(value);
 }
+
+export function hasRemovalLocation(
+  address: string | null,
+  locationNote: string | null,
+  latitude: number | null,
+  longitude: number | null,
+): boolean {
+  return !isRemovalTextBlank(address) || !isRemovalTextBlank(locationNote) || (latitude !== null && longitude !== null);
+}

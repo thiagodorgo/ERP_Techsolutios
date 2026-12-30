@@ -1,4 +1,4 @@
-import { isRemovalTextBlank } from "../../../../../src/modules/authority/authority-removal-text";
+import { hasRemovalLocation, isRemovalTextBlank } from "../../../../../src/modules/authority/authority-removal-text";
 import { ApiError } from "../../../services/api/client";
 import type {
   JoinedContent,
@@ -33,7 +33,7 @@ export const PENDING_LABELS: Readonly<Record<PendingField, string>> = {
   location: "Local",
 };
 
-/** Os seis que o servidor exige no aceite (o local só avisa), na ordem do formulário. */
+/** Campos obrigatórios sem alternativas, na ordem do formulário. */
 export const REQUIRED_FIELDS: ReadonlyArray<{ readonly key: keyof TriageForm; readonly pending: PendingField }> = [
   { key: "yardId", pending: "yard" },
   { key: "serviceCatalogId", pending: "service" },
@@ -86,8 +86,13 @@ export function formOf(detail: RemovalDetail, options: RemovalOptions | null): T
   };
 }
 
-export function missingIn(form: TriageForm): readonly PendingField[] {
-  return REQUIRED_FIELDS.filter((field) => isRemovalTextBlank(form[field.key])).map((field) => field.pending);
+export function missingIn(
+  form: TriageForm,
+  location: Pick<RemovalDetail, "locationNote" | "latitude" | "longitude">,
+): readonly PendingField[] {
+  const missing = REQUIRED_FIELDS.filter((field) => isRemovalTextBlank(form[field.key])).map((field) => field.pending);
+  if (!hasRemovalLocation(form.address, location.locationNote, location.latitude, location.longitude)) missing.push("location");
+  return missing;
 }
 
 /** Só o que mudou: ausente não mexe, `null` esvazia. `null` = nada mudou. */

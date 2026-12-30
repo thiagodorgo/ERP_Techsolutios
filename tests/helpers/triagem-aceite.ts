@@ -14,7 +14,9 @@ export async function completarEAceitar(client: PrismaClient, tenantId: string, 
       VALUES (${tenantId}::uuid, ${user!.id}::uuid, 'ORGANIZATION', ${user!.id}::uuid, ${user!.id}::uuid)`;
     await tx.$executeRaw`
       UPDATE authority_removal_requests SET owner_name = COALESCE(owner_name, 'Pessoa Sintética'),
-             vehicle_model = COALESCE(vehicle_model, 'Modelo Sintético'), vehicle_color = COALESCE(vehicle_color, 'Prata')
+             vehicle_model = COALESCE(vehicle_model, 'Modelo Sintético'), vehicle_color = COALESCE(vehicle_color, 'Prata'),
+             address = CASE WHEN address IS NULL AND location_note IS NULL AND (latitude IS NULL OR longitude IS NULL)
+                            THEN 'Rua Sintética, 1' ELSE address END
        WHERE tenant_id = ${tenantId}::uuid AND id = ${callId}::uuid`;
     return user!.id;
   });

@@ -1,4 +1,3 @@
-import { isRemovalTextBlank } from "../../../../../../src/modules/authority/authority-removal-text";
 import { Check, Combine, Info, Save } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -111,7 +110,7 @@ export function RequestDetail({
   const patch = editable && versionReady && !draftChanged ? triagePatch(base, form, baseVersion ?? detail.updatedAt) : null;
   const blocked = busy !== null || !versionReady || draftChanged;
   // Pedido que já nasceu com OS é aceito como está.
-  const missing = editable ? missingIn(form) : [];
+  const missing = editable ? missingIn(form, detail) : [];
   const set = (key: keyof TriageForm) => (value: string) => {
     // Atualização funcional: o CEP grava endereço, cidade e UF em seguida, e nenhuma gravação pode apagar a outra.
     onEdits((current) => ({
@@ -280,13 +279,10 @@ export function RequestDetail({
                 set("state")(cepFill("state", form.state, found.uf));
               }}
             />
-            <Input {...fieldProps("address", "Endereço da remoção")} maxLength={500} onChange={(event) => set("address")(event.target.value)} />
+            <Input {...fieldProps("address", "Endereço da remoção", "location")} maxLength={500} onChange={(event) => set("address")(event.target.value)} />
             <Input {...fieldProps("city", "Cidade")} maxLength={80} onChange={(event) => set("city")(event.target.value)} />
             <Input {...fieldProps("state", "UF")} maxLength={2} onChange={(event) => set("state")(event.target.value.toUpperCase())} />
           </div>
-          {isRemovalTextBlank(form.address) && isRemovalTextBlank(detail.locationNote) && (detail.latitude === null || detail.longitude === null) ? (
-            <p style={{ margin: "8px 0 0", fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>Sem local informado. Não impede o aceite.</p>
-          ) : null}
         </section>
       ) : null}
 

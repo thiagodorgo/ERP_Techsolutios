@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
-import { isRemovalTextBlank } from "./authority-removal-text.js";
+import { hasRemovalLocation, isRemovalTextBlank } from "./authority-removal-text.js";
 import { pendingFieldsOf } from "./authority-removal-queue.dto.js";
 import { canReadJoinedEntry } from "./authority-removal-queue.repository.js";
 import {
@@ -195,7 +195,7 @@ async function acceptCall(
       ...row,
       yardReady: row.yardId !== null && activeYardIds.has(row.yardId),
       serviceReady: row.serviceCatalogId !== null && (await unit.isRemovalService(row.serviceCatalogId)),
-      hasLocation: true, // o local avisa na tela e não trava
+      hasLocation: hasRemovalLocation(row.address, row.locationNote, row.latitude, row.longitude),
     });
     if (missing.length > 0) {
       throw new AuthorityRemovalQueueError(422, "AUTHORITY_REMOVAL_INVALID", "triage_incomplete", "The removal request is incomplete.", { pendingFields: missing });
