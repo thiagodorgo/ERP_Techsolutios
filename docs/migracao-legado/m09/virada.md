@@ -30,10 +30,22 @@ No Git Bash do worktree da ref aprovada (banco próprio descartável; nunca 5432
 timeout 900 node --test --import tsx tests/leg-m09-07-readiness.test.ts        # censo 151, allowlist do recibo
 timeout 900 node --test --import tsx tests/leg-m09-07-rehearsal-db.test.ts     # dois ensaios descartáveis consistentes
 timeout 900 node --test --import tsx tests/leg-m09-07-e2e-db.test.ts           # ponta a ponta + recibo final ready
+timeout 900 node --test --import tsx tests/leg-m09-07-persisted-readiness.test.ts # consumidor da abertura e elos reais
+timeout 900 node --test --import tsx tests/leg-m09-07-persisted-readiness-db.test.ts # retrato atômico no PostgreSQL
 timeout 900 node --test --import tsx tests/legacy-import-no-external-effect.test.ts  # sem efeito externo
 ```
 
 Como primeira opção, tudo roda no CI do GitHub (jobs `backend` e `backend-postgres`); leia o TAP de cada job antes de declarar verde. Evidência esperada no TAP do E2E: recibo final com `status:"ready"`, `traceability:{total:151,closed:151}`, `rehearsals:{total:2,consistent:true}`, `endToEndClosed:true`, `blockerCodes:[]`, `integritySha256` determinístico — só hashes e contagens, nunca payload original.
+
+### Prova persistida na abertura
+
+O pedido privado de `cutover-transition open` exige também `m09_evidence`, caminho para o JSON de entrada do avaliador, além de `financial_evidence`, `package`, `approval` e `authorization`. Um parecer pronto com `status: ready` não substitui essa entrada. Preparar e congelar continuam sem esses arquivos.
+
+Na abertura, `readPersistedM09Readiness` recalcula o recibo na mesma transação do ato. `M09ReadinessRepository.readSnapshot` lê lote, mapas, originais históricos e processos em **uma instrução SQL**: todos os elos vêm do mesmo retrato MVCC, mesmo em `ReadCommitted`. Cada leitura filtra a organização e o lote; o processo entra somente por mapa desse lote. Não se aproveita elo de lote anterior, ainda que compartilhe o snapshot.
+
+O lote precisa estar concluído e não ser ensaio. Snapshot, organização, escopo, versões e head precisam corresponder à prova e ao pedido de abertura. A referência da organização é produzida por `m09OrganizationRef`; as amostras opacas são produzidas por `persistedM09SampleChains` sobre o retrato privado. O mapa histórico aceita a tabela ou sua coluna primária canônica, como gravado pelo importador; fonte, chave, histórico e destino precisam fechar sem ambiguidade. Cada amostra apresentada precisa existir por inteiro no retrato. Um elo ausente, substituído ou de outro lote bloqueia o conjunto inteiro.
+
+O snapshot privado não integra o recibo público. Ausência de prova, erro de leitura ou formato inválido impede a abertura antes da mudança de modo e da auditoria de abertura. Os demais critérios do avaliador continuam obrigatórios; esta ligação não fecha linhas ainda pendentes na rastreabilidade.
 
 ## 4. Critérios de bloqueio (qualquer um impede o corte)
 
