@@ -51,8 +51,8 @@ export async function seedRollbackAfterOpenFacts(
       expires_at: new Date(Date.now() + 3_600_000), settled_charge_ids: [],
     } });
     const receipt = await tx.impoundPaymentReceipt.create({ data: {
-      tenant_id: tenantId, intent_id: intent.id, provider: "stripe", external_charge_id: `ch_${tag}`,
-      provider_payment_intent_id: `pi_${tag}`, gross_cents: 10_000n,
+      tenant_id: tenantId, intent_id: intent.id, provider: "stripe", external_charge_id: `ch_${tag}_${tenantId}`,
+      provider_payment_intent_id: `pi_${tag}_${tenantId}`, gross_cents: 10_000n,
       service_cents: 10_000n, applied_service_cents: 10_000n, provider_paid_at: at,
     } });
     if (createdAt === "t0") refs.push(receipt.id);

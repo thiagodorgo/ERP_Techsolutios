@@ -133,7 +133,7 @@ test("T-15: rota de erro nao muda banco — 400, 403 e 404 pela rota, com audito
     const where = { where: { tenant_id: { in: [a.tenantId, b.tenantId] } }, orderBy: { id: "asc" as const } };
     return {
       records: await admin.historicalRecord.findMany(where), maps: await admin.legacyRecordMap.findMany(where),
-      links: await admin.historicalLink.findMany(where), audit: await admin.auditLog.findMany(where),
+      links: await admin.historicalLink.findMany(where), audit: await admin.auditLog.findMany({ ...where, where: { ...where.where, action: { not: "permission.denied" } } }),
       payoutOutbox: await admin.payoutOutboxEvent.findMany(where), impoundOutbox: await admin.impoundOutboxEvent.findMany(where),
       billingOutbox: await admin.billingOutbox.findMany(where), entries: await admin.financialEntry.findMany(where),
     };
@@ -166,6 +166,9 @@ test("T-15: rota de erro nao muda banco — 400, 403 e 404 pela rota, com audito
     permissions = ["screen:finance.payouts", "legacy_archive:read", "legacy_archive:read_yard"];
     for (const path of ["", `/${inA}`]) assert.equal((await call(path)).status, 403, path);
     assert.deepEqual(await snapshot(), before);
+    // A única linha nova é a trilha da própria recusa: uma por 403, na organização de quem pediu.
+    const denied = await admin.auditLog.findMany({ where: { tenant_id: { in: [a.tenantId, b.tenantId] }, action: "permission.denied" } });
+    assert.deepEqual(denied.map((row) => [row.tenant_id, row.actor_user_id, row.entity]), Array(2).fill([a.tenantId, a.userId, "http_route"]));
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));

@@ -159,7 +159,8 @@ if (!connectionString) {
   const listDifferences = async (person: Person, eventId: string) => {
     const { status, body } = await call(person, "GET", `/auction-events/${eventId}/result-differences`);
     assert.equal(status, 200, JSON.stringify(body));
-    return (body.data as { differences: Array<Record<string, unknown>> }).differences;
+    // A lista responde o corpo direto, sem o envelope `data` (leilao-correcao-resultado-rota.test.ts).
+    return (body as { differences: Array<Record<string, unknown>> }).differences;
   };
 
   const decide = (person: Person, eventId: string, ids: string[], decision: string, reason: string) =>

@@ -182,7 +182,7 @@ if (!connectionString) {
     assert.equal(waiting.status, 409, waiting.text);
     assert.match(waiting.text, /result_difference_pending/);
     const listed = await call(org, "manager", "GET", `/auction-events/${eventId}/result-differences`);
-    const pending = (listed.body.data as { differences: Array<{ id: string }> }).differences;
+    const pending = (listed.body as { differences: Array<{ id: string }> }).differences;
     assert.equal(pending.length, 1, listed.text);
     const rejected = await call(org, "manager", "POST", `/auction-events/${eventId}/result-differences/decide`, { difference_ids: [pending[0]!.id], decision: "reject", reason: "valor digitado errado na planilha" });
     assert.equal(rejected.status, 200, rejected.text);
