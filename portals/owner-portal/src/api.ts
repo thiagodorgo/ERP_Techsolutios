@@ -108,6 +108,82 @@ function authHeader(session: string): Record<string, string> {
   return { authorization: `Bearer ${session}` };
 }
 
+export type PaymentMethod = "pix" | "credit_card";
+
+type PaymentAmounts = {
+  readonly yardAmountLabel: string;
+  readonly platformFeeLabel: string;
+  readonly providerFeeLabel: string;
+  readonly totalPayableLabel: string;
+};
+
+export type PaymentProjection = {
+  readonly asOf: string;
+  readonly items: readonly { label: string; quantity: number; subtotalLabel: string }[];
+  readonly yardAmountLabel: string;
+  readonly methods: Readonly<Record<PaymentMethod, PaymentAmounts | null>>;
+};
+
+export type PaymentIntent = PaymentAmounts & {
+  readonly method: PaymentMethod;
+  readonly status: string;
+  readonly expiresAt: string;
+  readonly pixCopyPaste?: string;
+  readonly checkoutAvailable: boolean;
+  readonly paidAmountLabel?: string;
+  readonly paidAt?: string;
+};
+
+type PaymentFailure = "missing" | "session_invalid" | "rate_limited" | "conflict" | "unavailable" | "offline" | "error";
+export type PaymentOutcome<T> = { readonly kind: "ok"; readonly data: T } | { readonly kind: PaymentFailure };
+
+const PAYMENT_FAILURES: Readonly<Partial<Record<number, PaymentFailure>>> = {
+  401: "session_invalid", 404: "missing", 409: "conflict", 422: "unavailable", 429: "rate_limited",
+};
+
+async function requestPayment<T>(path: string, session: string | undefined, signal: AbortSignal, body?: object): Promise<PaymentOutcome<T>> {
+  try {
+    const response = await fetch(`/portal/v1/owner/${path}`, {
+      method: body ? "POST" : "GET",
+      headers: { ...(session ? authHeader(session) : {}), ...(body ? { "content-type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+    });
+    if (!response.ok) return { kind: PAYMENT_FAILURES[response.status] ?? "error" };
+    if (response.status === 204) return { kind: "ok", data: undefined as T };
+    return { kind: "ok", data: (await response.json()).data as T };
+  } catch {
+    return { kind: navigator.onLine === false ? "offline" : "error" };
+  }
+}
+
+export function fetchPaymentProjection(session: string, signal: AbortSignal) {
+  const date = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", dateStyle: "short" }).format(new Date());
+  return requestPayment<PaymentProjection>(`payment-projection?${new URLSearchParams({ asOf: date })}`, session, signal);
+}
+
+export function fetchPaymentIntent(session: string, signal: AbortSignal) {
+  return requestPayment<PaymentIntent>("payment-intent", session, signal);
+}
+
+export function submitPaymentIntent(session: string, method: PaymentMethod, clientActionId: string, signal: AbortSignal) {
+  return requestPayment<PaymentIntent>("payment-intent", session, signal, { method, client_action_id: clientActionId });
+}
+
+export async function followPaymentCheckout(session: string, signal: AbortSignal) {
+  const result = await requestPayment<void>("payment-intent/checkout-handoff", session, signal, {});
+  if (result.kind === "ok" && !signal.aborted) {
+    window.location.assign("/portal/v1/owner/payment-intent/checkout");
+  }
+  return result;
+}
+
+export function exchangePaymentLink(code: string, signal: AbortSignal) {
+  return requestPayment<{ session: string }>("qr-session", undefined, signal, { code });
+}
+
 export async function fetchDossier(session: string): Promise<DossierOutcome> {
   try {
     const response = await fetch("/portal/v1/owner/dossier", { method: "GET", headers: authHeader(session) });

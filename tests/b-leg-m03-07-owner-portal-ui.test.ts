@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { shouldContinuePaymentPolling } from "../portals/owner-portal/src/payment-view-model.js";
+import { PAYMENT_ANNOUNCEMENT, classifyPayment, paymentFailureText, shouldContinuePaymentPolling } from "../portals/owner-portal/src/payment-view-model.js";
+import type { PaymentIntent } from "../portals/owner-portal/src/api.js";
 
 test("T-1: polling para no teto de 12 tentativas ou quando a jornada é interrompida", () => {
   assert.equal(shouldContinuePaymentPolling(0, false), true);
@@ -24,4 +25,31 @@ test("07b: a referência reserva as tarifas por forma para o detalhe selecionado
   ]);
   assert.match(reference, /<dt id="method-fee-label"><\/dt><dd id="method-fee"><\/dd>/);
   assert.match(reference, /<dt>Total a pagar<\/dt><dd id="method-total"><\/dd>/);
+});
+
+test("T-R1-F2/F3: estados financeiros, recuperação e anúncio acessível", () => {
+  const pending: PaymentIntent = {
+    method: "pix", status: "pending", expiresAt: "2027-01-01T12:00:00Z", checkoutAvailable: false,
+    yardAmountLabel: "R$ 100,00", platformFeeLabel: "R$ 0,00", providerFeeLabel: "R$ 1,00", totalPayableLabel: "R$ 101,00",
+  };
+  assert.equal(classifyPayment(pending), "pending");
+  assert.equal(classifyPayment({ ...pending, status: "funds_held" }), "pending");
+  assert.equal(classifyPayment({ ...pending, status: "expired" }), "expired");
+  assert.equal(classifyPayment({ ...pending, status: "settled", paidAmountLabel: "R$ 101,00" }), "confirmed");
+  assert.equal(classifyPayment({ ...pending, status: "settled" }), "unavailable");
+  assert.match(paymentFailureText("offline")[0], /sem conexão/);
+  assert.match(paymentFailureText("error")[0], /Não foi possível/);
+  assert.deepEqual(PAYMENT_ANNOUNCEMENT, { ariaLive: "polite" });
+});
+
+test("T-R1-F1/F4: referência distingue forma indisponível e início do pagamento", () => {
+  const reference = readFileSync(new URL(
+    "../docs/claude-code-handoff/screen-refs/owner-portal-payment.reference.html", import.meta.url,
+  ), "utf8");
+  const api = readFileSync(new URL("../portals/owner-portal/src/api.ts", import.meta.url), "utf8");
+  assert.match(reference, /data-method="credit_card"[^>]+disabled/);
+  assert.match(reference, /id="continue-payment" disabled>Continuar/);
+  assert.match(reference, /<label for="pix-code">Código Pix<\/label>/);
+  assert.match(reference, /aria-label="Pátio Sul"/);
+  assert.match(api, /window\.location\.assign\("\/portal\/v1\/owner\/payment-intent\/checkout"\);/);
 });

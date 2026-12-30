@@ -57,7 +57,7 @@
     }
     .payment-dialog[open] { display: flex; flex-direction: column; }
     .payment-dialog-body { min-height: 0; overflow-y: auto; }
-    .payment-dialog::backdrop { background: color-mix(in srgb, var(--navy) 62%, transparent); }
+    .payment-dialog::backdrop { background: color-mix(in srgb, var(--ps-grafite) 62%, transparent); }
     .method-grid { display: grid; gap: 12px; margin-block: 16px; }
     .method {
       display: flex;
@@ -73,13 +73,18 @@
       cursor: pointer;
     }
     .method:enabled:hover, .method[aria-pressed="true"] { border-color: var(--brand); }
-    .method:disabled { cursor: default; }
+    .method:disabled { cursor: default; background: var(--bg); color: var(--muted); box-shadow: none; }
     .method:focus-visible { outline-offset: -4px; }
     .method-total { font-variant-numeric: tabular-nums; font-weight: 650; }
     .payment-dialog h3 { font-size: 16px; margin: 0 0 4px; }
     .payment-dialog .payment-amounts div { padding-block: 4px; }
-    .payment-dialog footer { display: flex; justify-content: flex-end; margin-top: 12px; }
+    .payment-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
     .payment-dialog footer button { width: auto; padding-inline: 16px; }
+    .payment-dialog footer .btn-primary { margin: 0; }
+    .payment-status-card { display: grid; gap: 12px; }
+    .payment-status-card .payment-actions { justify-self: start; width: auto; }
+    .payment-qr { display: block; width: min(12rem, 100%); aspect-ratio: 1; }
+    .payment-qr[hidden], .payment-status-card [hidden] { display: none; }
     .pix-code { width: 100%; margin-block: 8px; }
     .payment-dialog [hidden] { display: none; }
     .skip-link {
@@ -90,7 +95,7 @@
       transform: translateY(-200%);
     }
     .skip-link:focus { transform: none; }
-    :focus-visible { outline: 3px solid var(--navy); outline-offset: 3px; }
+    :focus-visible { outline: 3px solid var(--ps-foco); outline-offset: 3px; }
     .payment-skeleton {
       display: block;
       width: min(100%, 30rem);
@@ -113,7 +118,7 @@
     <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
     <header class="topbar">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">◈</span>
+        <span class="brand-mark" role="img" aria-label="Pátio Sul"></span>
         Consulta de veículo em pátio
       </div>
     </header>
@@ -160,13 +165,13 @@
       <div class="method-grid">
         <button class="card method" type="button" data-method="pix" aria-pressed="false" disabled>
           <strong>Pix</strong>
-          <span class="method-total">Total indisponível</span>
-          <span class="screen-lead">Copiar código para o aplicativo do banco.</span>
+          <span class="method-total" hidden></span>
+          <span class="screen-lead" data-method-note>O valor com Pix não está disponível nesta consulta.</span>
         </button>
         <button class="card method" type="button" data-method="credit_card" aria-pressed="false" disabled>
           <strong>Cartão</strong>
-          <span class="method-total">Total indisponível</span>
-          <span class="screen-lead">Continuar na página de pagamento.</span>
+          <span class="method-total" hidden></span>
+          <span class="screen-lead" data-method-note>O valor com cartão não está disponível nesta consulta.</span>
         </button>
       </div>
       <section class="card" id="method-preview" hidden aria-live="polite" aria-labelledby="method-preview-heading">
@@ -181,18 +186,21 @@
     </div>
     <footer>
       <form method="dialog"><button class="btn-secondary" type="submit">Voltar</button></form>
+      <button class="btn-primary" type="button" id="continue-payment" disabled>Continuar</button>
     </footer>
   </dialog>
 
   <template id="pix-gerado">
-    <section class="card" aria-labelledby="pix-heading">
+    <section class="card payment-status-card" aria-labelledby="pix-heading">
       <h2 class="screen-title" id="pix-heading">Pix gerado</h2>
-      <p class="screen-lead">Copie o código e cole no aplicativo do seu banco.</p>
+      <p class="screen-lead">Pague no aplicativo do seu banco.</p>
+      <img class="payment-qr" alt="QR Code Pix" width="192" height="192" hidden>
+      <p class="screen-lead" data-pix-expiry hidden>Válido até <time></time>.</p>
       <dl class="payment-amounts" data-pix-total hidden>
         <div><dt>Total a pagar com Pix</dt><dd></dd></div>
       </dl>
-      <label for="pix-code">Código Pix de exemplo</label>
-      <input class="field-input pix-code" id="pix-code" readonly value="PIX-EXEMPLO-SEM-VALOR">
+      <label for="pix-code">Código Pix</label>
+      <input class="field-input pix-code" id="pix-code" readonly>
       <button class="btn-primary" type="button" data-copy-pix>Copiar código Pix</button>
       <p class="screen-lead" data-copy-feedback role="status"></p>
     </section>
@@ -237,19 +245,38 @@
     const state = params.get("estado");
     const payStatus = document.querySelector("#payment-status");
     const ready = document.querySelector("#payment-ready");
+    const dateAndTime = value => new Intl.DateTimeFormat("pt-BR", {
+      dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo",
+    }).format(new Date(value));
 
     if (state === "pix-gerado" || state === "carregando" || Object.hasOwn(states, state)) {
       ready.hidden = true;
       document.querySelector("#payment-date").hidden = true;
       if (state === "pix-gerado") {
         payStatus.append(document.querySelector("#pix-gerado").content.cloneNode(true));
+        const pix = window.ownerPaymentReferencePix;
+        const code = payStatus.querySelector("#pix-code");
+        const copy = payStatus.querySelector("[data-copy-pix]");
+        code.value = pix?.pixCopyPaste ?? "";
+        copy.disabled = !code.value;
+        if (pix?.qrImage?.startsWith("data:image/png;base64,")) {
+          const image = payStatus.querySelector(".payment-qr");
+          image.src = pix.qrImage;
+          image.hidden = false;
+        }
+        if (pix?.expiresAt) {
+          const expiry = payStatus.querySelector("[data-pix-expiry]");
+          const time = expiry.querySelector("time");
+          time.dateTime = pix.expiresAt;
+          time.textContent = dateAndTime(pix.expiresAt);
+          expiry.hidden = false;
+        }
         if (quotes.pix) {
           const total = payStatus.querySelector("[data-pix-total]");
           total.querySelector("dd").textContent = formatMoney(quotes.pix.totalPayableCents, quotes.pix.currency);
           total.hidden = false;
         }
-        payStatus.querySelector("[data-copy-pix]").addEventListener("click", async () => {
-          const code = payStatus.querySelector("#pix-code");
+        copy.addEventListener("click", async () => {
           const feedback = payStatus.querySelector("[data-copy-feedback]");
           try {
             await navigator.clipboard.writeText(code.value);
@@ -265,7 +292,7 @@
       } else {
         const [title, message, action] = states[state];
         const section = document.createElement("section");
-        section.className = "card";
+        section.className = "card payment-status-card";
         if (["erro", "offline", "sessao", "acesso", "limite"].includes(state)) {
           section.setAttribute("role", "alert");
         }
@@ -275,7 +302,30 @@
         const detail = document.createElement("p");
         detail.className = "screen-lead";
         detail.textContent = message;
-        section.append(heading, detail);
+        section.append(heading);
+        if (state === "confirmado") {
+          const confirmation = window.ownerPaymentReferenceConfirmation;
+          const values = [
+            ["Valor pago", confirmation?.paidAmountLabel],
+            ["Forma de pagamento", { pix: "Pix", credit_card: "Cartão" }[confirmation?.method]],
+            ["Data e hora", confirmation?.paidAt && dateAndTime(confirmation.paidAt)],
+            ["Veículo", confirmation?.vehicleLabel],
+          ];
+          const summary = document.createElement("dl");
+          summary.className = "payment-amounts";
+          for (const [label, value] of values) {
+            if (!value) continue;
+            const row = document.createElement("div");
+            const term = document.createElement("dt");
+            const data = document.createElement("dd");
+            term.textContent = label;
+            data.textContent = value;
+            row.append(term, data);
+            summary.append(row);
+          }
+          if (summary.childElementCount) section.append(summary);
+        }
+        section.append(detail);
         if (action) {
           const button = document.createElement("button");
           button.type = "button";
@@ -284,6 +334,13 @@
           button.addEventListener("click", () => location.reload());
           section.append(button);
         }
+        if (state === "confirmado") {
+          const back = document.createElement("a");
+          back.className = "btn-secondary payment-actions";
+          back.href = location.pathname;
+          back.textContent = "Voltar à consulta";
+          section.append(back);
+        }
         payStatus.append(section);
       }
     }
@@ -291,8 +348,12 @@
     const methods = document.querySelector("#payment-methods");
     const methodPreview = document.querySelector("#method-preview");
     const methodButtons = methods.querySelectorAll("[data-method]");
+    const continuePayment = document.querySelector("#continue-payment");
+    let methodSelected;
     document.querySelector("#choose-payment").addEventListener("click", () => {
       methodPreview.hidden = true;
+      methodSelected = undefined;
+      continuePayment.disabled = true;
       methodButtons.forEach(button => button.setAttribute("aria-pressed", "false"));
       methods.showModal();
     });
@@ -301,9 +362,16 @@
       if (!quote) continue;
       const label = button.querySelector("strong").textContent;
       const total = formatMoney(quote.totalPayableCents, quote.currency);
-      button.querySelector(".method-total").textContent = total;
+      const totalLabel = button.querySelector(".method-total");
+      totalLabel.textContent = total;
+      totalLabel.hidden = false;
+      button.querySelector("[data-method-note]").textContent = button.dataset.method === "pix"
+        ? "Pague no aplicativo do seu banco."
+        : "Continue na página de pagamento.";
       button.disabled = false;
       button.addEventListener("click", () => {
+        methodSelected = button.dataset.method;
+        continuePayment.disabled = false;
         methodButtons.forEach(option => option.setAttribute("aria-pressed", String(option === button)));
         document.querySelector("#method-yard").textContent = formatMoney(quote.yardAmountCents, quote.currency);
         document.querySelector("#method-platform-fee").textContent = formatMoney(quote.platformFeeCents, quote.currency);
@@ -313,6 +381,10 @@
         methodPreview.hidden = false;
       });
     }
+    continuePayment.addEventListener("click", () => {
+      if (methodSelected === "pix") location.search = "?estado=pix-gerado";
+      if (methodSelected === "credit_card") location.search = "?estado=pendente";
+    });
   </script>
 </body>
 </html>
