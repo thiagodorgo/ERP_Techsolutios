@@ -2,10 +2,33 @@ import { env } from "../../config/env.js";
 import { InMemoryPartyRepository, type PartyRepository, type ProcessFiltersPreference } from "./party.repository.js";
 import type { LegalPartyTarget, Party, PartyActor, PartyContact, PartyDocument, PartyRegistryFilter, PartyRegistryPreference } from "./party.types.js";
 import { PartyError } from "./party.types.js";
+import { MemoryPartyWriteReceipts, replayPartyResponse, type PartyWriteReplay } from "./party-write-receipt.js";
 import { arrays, assertNewPersonComplete, bool, contacts, document, optional, partyKind, required, strings, uuid } from "./party.validators.js";
 type Raw=Record<string,unknown>;
+type RunPartyWrite = <T>(
+  tenantId: string,
+  execute: (service: PartyService, replay: PartyWriteReplay) => Promise<T>,
+) => Promise<T>;
+
 export class PartyService {
-  constructor(private readonly repository:PartyRepository){}
+  constructor(
+    private readonly repository: PartyRepository,
+    private readonly replay = new MemoryPartyWriteReceipts().run,
+    private readonly runWrite?: RunPartyWrite,
+  ) {}
+
+  writeResponse<T>(
+    actor: PartyActor,
+    operation: string,
+    body: Raw,
+    write: (service: PartyService, payload: Raw) => Promise<(personal: boolean) => T>,
+  ): Promise<T> {
+    const execute = (service: PartyService, replay: PartyWriteReplay) =>
+      replayPartyResponse(actor, operation, body, replay, (payload) => write(service, payload));
+    return this.runWrite && body.client_action_id !== undefined
+      ? this.runWrite(actor.tenantId, execute)
+      : execute(this, this.replay);
+  }
   async create(actor:PartyActor,body:Raw, personalResponsePurpose?: "party_create" | "process_party_register"):Promise<Party>{const doc=document(body.document_type??body.documentType,body.document);const rawContacts=contacts(body.contacts);const absenceReason=optional(body.document_absence_reason??body.documentAbsenceReason,"document_absence_reason");assertNewPersonComplete(doc.type,rawContacts,absenceReason);const parsedContacts=rawContacts.map(toContact);const documents=arrays(body.documents,"documents").map((d,i):Omit<PartyDocument,"id">=>({type:required(d.type,`documents.${i}.type`),value:required(d.value,`documents.${i}.value`),issuer:optional(d.issuer,`documents.${i}.issuer`),source:required(d.source,`documents.${i}.source`)}));return this.repository.create({tenantId:actor.tenantId,kind:partyKind(body.kind),displayName:required(body.display_name??body.displayName,"display_name"),tradeName:optional(body.trade_name??body.tradeName,"trade_name"),documentType:doc.type,documentKey:doc.key,documentCountry:optional(body.document_country??body.documentCountry,"document_country"),identityConfidence:doc.type==="NONE"?"PROVISIONAL":"CONFIRMED",isActive:true,notes:[optional(body.notes,"notes"),doc.type==="NONE"?`Sem documento: ${absenceReason}`:undefined].filter(Boolean).join("\n")||undefined,documents,contacts:parsedContacts,kinds:strings(body.kinds,"kinds"),createdBy:actor.userId,updatedBy:actor.userId}, personalResponsePurpose && this.canReadPersonal(actor) ? { actorId: actor.userId, fieldClass: "PERSONAL_DATA", purpose: personalResponsePurpose } : undefined);}
   list(actor:PartyActor,query:Raw){const documentKey=optional(query.document,"document");return this.repository.list({tenantId:actor.tenantId,documentKey,search:optional(query.search,"search")});}
   registry(actor:PartyActor,query:Raw){const filter=registryFilter(query.filter);const page=positiveInt(query.page,"page",1,100000);const pageSize=positiveInt(query.page_size??query.pageSize,"page_size",25,100);return this.repository.registry({tenantId:actor.tenantId,search:optional(query.search,"search"),kind:optional(query.kind,"kind"),filter,page,pageSize});}
@@ -29,6 +52,16 @@ function positiveInt(value:unknown,field:string,fallback:number,max:number){if(v
 function searchTerm(value:unknown):string{if(typeof value!=="string")throw new PartyError(400,"PARTY_VALIDATION_ERROR","search","search is required.");const search=value.trim();if(search.length<3||search.length>120)throw new PartyError(400,"PARTY_VALIDATION_ERROR","search","search must contain between 3 and 120 characters.");return search;}
 function rejectExternalScope(body:Raw):void{for(const field of ["tenant_id","tenantId","organization_id","organizationId","yard_id","yardId"]){if(Object.hasOwn(body,field))throw new PartyError(400,"PARTY_VALIDATION_ERROR",field,`${field} is not accepted.`);}}
 function toContact(raw:Raw):Omit<PartyContact,"id"|"validFrom"|"validTo"|"isCurrent">{return {kind:raw.kind as PartyContact["kind"],source:String(raw.source),street:optional(raw.street,"street"),number:optional(raw.number,"number"),complement:optional(raw.complement,"complement"),neighborhood:optional(raw.neighborhood,"neighborhood"),city:optional(raw.city,"city"),state:optional(raw.state,"state"),postalCode:optional(raw.postal_code??raw.postalCode,"postal_code"),ibgeCode:optional(raw.ibge_code??raw.ibgeCode,"ibge_code"),phone:optional(raw.phone,"phone"),email:optional(raw.email,"email")};}
-const memory=new InMemoryPartyRepository();let defaultPromise:Promise<PartyService>|undefined;
-export function createMemoryPartyService(){return new PartyService(memory);} export function getMemoryPartyRepositoryForTests(){return memory;} export function resetPartyRuntimeForTests(){memory.reset();defaultPromise=undefined;}
-export async function createDefaultPartyService(){if(env.CORE_SAAS_PERSISTENCE!=="prisma")return createMemoryPartyService();defaultPromise??=import("./party-prisma.repository.js").then(async m=>new PartyService(await m.createPrismaPartyRepository()));return defaultPromise;}
+const memory = new InMemoryPartyRepository();
+const receipts = new MemoryPartyWriteReceipts();
+let defaultPromise: Promise<PartyService> | undefined;
+
+export function createMemoryPartyService() { return new PartyService(memory, receipts.run); }
+export function getMemoryPartyRepositoryForTests() { return memory; }
+export function resetPartyRuntimeForTests() { memory.reset(); receipts.reset(); defaultPromise = undefined; }
+
+export async function createDefaultPartyService() {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return createMemoryPartyService();
+  defaultPromise ??= import("./party-prisma.repository.js").then((m) => m.createPrismaPartyService());
+  return defaultPromise;
+}

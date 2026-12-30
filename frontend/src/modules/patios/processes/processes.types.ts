@@ -602,6 +602,7 @@ export type PartyRegistrySearchResult = {
   readonly pageSize: number;
 };
 export type RegisterProcessPartyBody = {
+  readonly client_action_id?: string;
   readonly role: ProcessPartyRole;
   readonly party_id?: string;
   readonly display_name?: string;

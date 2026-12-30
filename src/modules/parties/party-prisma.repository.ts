@@ -1,6 +1,8 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import type { PartyRepository, ProcessFiltersPreference } from "./party.repository.js";
+import { PartyService } from "./party.service.js";
+import { PrismaPartyWriteReceipts } from "./party-write-receipt.js";
 import type { CreatePartyInput, LegalPartyTarget, ListPartiesInput, Party, PartyDataAccess, PartyMutationAccess, PartyRegistryInput, PartyRegistryPreference, PartyRegistrySearchInput, UpdatePartyInput } from "./party.types.js";
 import { PartyAccessLogError, PartyError } from "./party.types.js";
 type Executor=PrismaClient|Prisma.TransactionClient;
@@ -54,6 +56,17 @@ export class PrismaPartyRepository implements PartyRepository {
 }
 export class RlsPrismaPartyRepository implements PartyRepository {constructor(private readonly client:PrismaClient){} create(i:CreatePartyInput, access?: PartyMutationAccess){return withTenantRls(this.client,i.tenantId,tx=>new PrismaPartyRepository(tx).create(i, access));} list(i:ListPartiesInput){return withTenantRls(this.client,i.tenantId,tx=>new PrismaPartyRepository(tx).list(i));} registry(i:PartyRegistryInput){return withTenantRls(this.client,i.tenantId,tx=>new PrismaPartyRepository(tx).registry(i));} searchRegistry(i:PartyRegistrySearchInput){return withTenantRls(this.client,i.tenantId,tx=>new PrismaPartyRepository(tx).searchRegistry(i));} findById(t:string,id:string){return withTenantRls(this.client,t,tx=>new PrismaPartyRepository(tx).findById(t,id));} update(i:UpdatePartyInput, access?: PartyMutationAccess){return withTenantRls(this.client,i.tenantId,tx=>new PrismaPartyRepository(tx).update(i, access));} linkLegalParty(t:string,p:string,target:LegalPartyTarget){return withTenantRls(this.client,t,tx=>new PrismaPartyRepository(tx).linkLegalParty(t,p,target));} findLegalParty(t:string,target:LegalPartyTarget){return withTenantRls(this.client,t,tx=>new PrismaPartyRepository(tx).findLegalParty(t,target));} logAccess(i:Omit<PartyDataAccess,"id"|"accessedAt">){return withTenantRls(this.client,i.tenantId,tx=>new PrismaPartyRepository(tx).logAccess(i));} getRegistryPreference(t:string,u:string){return withTenantRls(this.client,t,tx=>new PrismaPartyRepository(tx).getRegistryPreference(t,u));} saveRegistryPreference(t:string,u:string,v:PartyRegistryPreference){return withTenantRls(this.client,t,tx=>new PrismaPartyRepository(tx).saveRegistryPreference(t,u,v));} getProcessFilters(t:string,u:string){return withTenantRls(this.client,t,tx=>new PrismaPartyRepository(tx).getProcessFilters(t,u));} saveProcessFilters(t:string,u:string,v:ProcessFiltersPreference){return withTenantRls(this.client,t,tx=>new PrismaPartyRepository(tx).saveProcessFilters(t,u,v));}}
 export async function createPrismaPartyRepository(){const {prisma}=await import("../../database/prisma.js");return new RlsPrismaPartyRepository(prisma);}
+export async function createPrismaPartyService(): Promise<PartyService> {
+  const { prisma } = await import("../../database/prisma.js");
+  return buildPrismaPartyService(prisma);
+}
+
+function buildPrismaPartyService(client: PrismaClient): PartyService {
+  return new PartyService(new RlsPrismaPartyRepository(client), undefined, (tenantId, execute) =>
+    withTenantRls(client, tenantId, (tx) => execute(new PartyService(new PrismaPartyRepository(tx)), new PrismaPartyWriteReceipts(tx).run)),
+  );
+}
+
 // B-LEG-M08-04 — o repositório de fusão lê as mesmas linhas com o mesmo mapeamento.
 export function mapPartyRow(row:any):Party{return map(row);}
 function map(row:any):Party{return {id:row.id,tenantId:row.tenant_id,kind:row.kind,displayName:row.display_name,tradeName:row.trade_name??undefined,documentType:row.document_type,documentKey:row.document_key??undefined,documentCountry:row.document_country??undefined,identityConfidence:row.identity_confidence,canonicalPartyId:row.canonical_party_id??undefined,isActive:row.is_active,notes:row.notes??undefined,documents:row.documents.map((d:any)=>({id:d.id,type:d.type,value:d.value,issuer:d.issuer??undefined,source:d.source,validFrom:d.valid_from??undefined,validTo:d.valid_to??undefined})),contacts:row.contacts.map((c:any)=>({id:c.id,kind:c.kind,source:c.source,street:c.street??undefined,number:c.number??undefined,complement:c.complement??undefined,neighborhood:c.neighborhood??undefined,city:c.city??undefined,state:c.state??undefined,postalCode:c.postal_code??undefined,ibgeCode:c.ibge_code??undefined,phone:c.phone??undefined,email:c.email??undefined,validFrom:c.valid_from,validTo:c.valid_to??undefined,isCurrent:c.is_current})),kinds:row.kinds.filter((k:any)=>!k.ended_at).map((k:any)=>k.kind),createdBy:row.created_by??undefined,updatedBy:row.updated_by??undefined,createdAt:row.created_at,updatedAt:row.updated_at};}

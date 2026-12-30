@@ -6,6 +6,8 @@ import { createMemoryPartyService, getMemoryPartyRepositoryForTests, type PartyS
 import type { PartyRepository } from "./party.repository.js";
 import { arrays, assertNotifiableAddress, contacts, document, optional, required, uuid } from "./party.validators.js";
 import { InMemoryProcessPartyRoleRepository, type ProcessPartyRoleRepository } from "./process-party.repository.js";
+import { toProcessPartyDto } from "./process-party.dto.js";
+import { PrismaPartyWriteReceipts } from "./party-write-receipt.js";
 import { REGISTERABLE_PROCESS_PARTY_ROLES, type PartyRoleSnapshot, type ProcessPartyRole, type ProcessPartyRoleKind, type SnapshotContact, type SnapshotDocument } from "./process-party.types.js";
 import { PartyError, type Party, type PartyActor } from "./party.types.js";
 import { resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
@@ -20,10 +22,10 @@ type RegistrationRepositories = {
   parties: PartyRepository;
 };
 
-type RunRegistration = (
+type RunRegistration = <T>(
   tenantId: string,
-  register: (repositories: RegistrationRepositories) => Promise<ProcessPartyEntry>,
-) => Promise<ProcessPartyEntry>;
+  register: (repositories: RegistrationRepositories) => Promise<T>,
+) => Promise<T>;
 
 export class ProcessPartyService {
   constructor(
@@ -110,18 +112,29 @@ export class ProcessPartyService {
   // cadastro inline; documento válido já conhecido REUTILIZA a pessoa sem modificá-la (RN-PP-039: pagador nunca
   // altera o proprietário). ATTORNEY exige procuração. Papel ativo duplicado → 409 (correção = encerrar + registrar).
   async register(actor: PartyActor, processId: string, body: Raw): Promise<ProcessPartyEntry> {
+    return this.withRegistration(actor, processId, (id, repositories) =>
+      this.registerInScope(actor, id, body, repositories),
+    );
+  }
+
+  registerResponse(actor: PartyActor, processId: string, body: Raw) {
+    return this.withRegistration(actor, processId, (id, repositories) =>
+      repositories.partyService.writeResponse(actor, `process-party:register:${id}`, body, async (_service, payload) => {
+        const entry = await this.registerInScope(actor, id, payload, repositories);
+        return (personal) => toProcessPartyDto(entry, personal);
+      }),
+    );
+  }
+
+  private async withRegistration<T>(
+    actor: PartyActor,
+    processId: string,
+    write: (id: string, repositories: RegistrationRepositories) => Promise<T>,
+  ): Promise<T> {
     const normalizedId = uuid(processId, "processId");
     await this.assertProcessInScope(actor, normalizedId); // segrecorte:F04b:register predicate
-    if (this.runRegistration) {
-      return this.runRegistration(actor.tenantId, (repositories) =>
-        this.registerInScope(actor, normalizedId, body, repositories),
-      );
-    }
-    return this.registerInScope(actor, normalizedId, body, {
-      roles: this.roles,
-      partyService: this.partyService,
-      parties: this.parties,
-    });
+    if (this.runRegistration) return this.runRegistration(actor.tenantId, (repositories) => write(normalizedId, repositories));
+    return write(normalizedId, { roles: this.roles, partyService: this.partyService, parties: this.parties });
   }
 
   private async registerInScope(
@@ -321,7 +334,7 @@ export async function buildPrismaProcessPartyService(client: import("@prisma/cli
       const parties = new PrismaPartyRepository(tx);
       return register({
         roles: new PrismaProcessPartyRoleRepository(tx),
-        partyService: new PartyService(parties),
+        partyService: new PartyService(parties, new PrismaPartyWriteReceipts(tx).run),
         parties,
       });
     });

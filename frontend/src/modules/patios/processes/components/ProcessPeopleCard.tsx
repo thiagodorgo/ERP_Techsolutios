@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { Alert, Button, Card, Modal } from "../../../../components/ui";
 import { CepAddressFields, type AddressFormValue } from "../../../../components/patterns";
 import type { PartyRegistrySearchItem, ProcessPartyContact, ProcessPartyDto, ProcessPartyRole, ProcessesApiContext, RegisterProcessPartyBody } from "../processes.types";
+import { newClientActionId } from "../../../finance/entries/useFinanceActions";
 import { useProcessPeople } from "../useProcessPeople";
 import { ExternalOwnerLookup } from "./ExternalOwnerLookup";
 import { correctProcessPartyAddress, searchPartyRegistry } from "../processes.service";
@@ -31,6 +32,7 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
   const [formOpen, setFormOpen] = useState(false);
+  const registrationKey = useRef<string>();
   const [role, setRole] = useState<ProcessPartyRole>("OWNER");
   const [name, setName] = useState("");
   const [documentType, setDocumentType] = useState<"CPF" | "CNPJ" | "FOREIGN">("CPF");
@@ -104,7 +106,8 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
       : { role, display_name: name.trim(), document_type: documentType, document: document.trim(), contacts: newContacts(), ...(role === "ATTORNEY" ? { procuracao_reference: procuracao.trim() } : {}) };
     setActionError(null);
     try {
-      await people.register(body);
+      registrationKey.current ??= newClientActionId();
+      await people.register({ ...body, client_action_id: registrationKey.current });
       setFormOpen(false);
       setName("");
       setDocument("");
@@ -138,6 +141,7 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
   const afterLookup = useCallback(() => { void reloadPeople(); onChangedRef.current(); }, [reloadPeople]);
 
   function openRegistration(nextRole: ProcessPartyRole) {
+    registrationKey.current = newClientActionId();
     setRole(nextRole); setSelectedParty(null); setRegistrySearch(""); setRegistryResults([]); setRegistryError(null); setFormOpen(true);
   }
 
