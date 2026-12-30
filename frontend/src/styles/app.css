@@ -9675,6 +9675,20 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
   .leiloes-event-dates .pat-ab-detail-field { flex-wrap: wrap; }
 }
 @media (max-width: 780px) { .leiloes-bi { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 880px) and (max-width: 1100px) {
+  .leiloes-page > .pat-kpi-row--5:not(.leiloes-retirados-blocos) {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: var(--space-8);
+  }
+  .leiloes-page > .pat-kpi-row--5:not(.leiloes-retirados-blocos) .pat-kpi { padding: var(--space-10); }
+  .leiloes-page > .pat-kpi-row--5:not(.leiloes-retirados-blocos) .pat-kpi__head {
+    min-height: calc(var(--space-32) * 2);
+    align-content: start;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+  }
+  .leiloes-page > .pat-kpi-row--5:not(.leiloes-retirados-blocos) .pat-kpi__tag { max-width: 100%; white-space: normal; }
+}
 
 /* Agenda (aparência C) */
 .leiloes-side-card { padding: var(--space-16); border: 1px solid var(--border-subtle); border-radius: var(--radius-8); background: var(--surface-panel); }
