@@ -173,6 +173,12 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
 
   finish(lease: PayoutDispatchLease, command: PayoutDispatchCommand | undefined, result: PayoutDispatchResult, now: Date) {
     return withTenantRls(this.client, lease.tenantId, async (tx) => {
+      if (result.status === "FAILED" && command?.kind === "refund") {
+        await tx.$queryRaw`
+          SELECT c.id FROM payout_charges c JOIN payout_refunds r ON r.tenant_id = c.tenant_id AND r.charge_id = c.id
+          WHERE c.tenant_id = ${lease.tenantId}::uuid AND r.id = ${lease.aggregateId}::uuid FOR UPDATE OF c
+        `;
+      }
       if (result.status === "SENT" && command?.kind === "release") {
         await tx.$queryRaw`
           SELECT id FROM payout_charges WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${command.chargeId}::uuid
@@ -198,6 +204,8 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
           provider_evidence = ${evidence}::jsonb
         WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.id}::uuid AND status = 'PENDING'
           AND claim_token = ${lease.token}::uuid AND lease_until > ${now}
+          AND (event_type <> 'refund' OR ${result.status}::text <> 'FAILED'
+            OR operation_fingerprint = 'refund_refused_once')
       `;
       if (updated !== 1) {
         if (postsCounters) throw leaseLostAfterCounters;
@@ -218,7 +226,7 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
           UPDATE payout_refunds SET status = ${result.status === "SENT" ? "REFUNDED" : "FAILED"}
           WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.aggregateId}::uuid AND status IN ('PENDING', 'PROCESSING')
         `;
-        if (changed !== 1 && result.status === "SENT") throw new Error("payout_refund_state_changed");
+        if (changed !== 1) throw new Error("payout_refund_state_changed");
       }
       return true;
     }).catch((error: unknown) => {
