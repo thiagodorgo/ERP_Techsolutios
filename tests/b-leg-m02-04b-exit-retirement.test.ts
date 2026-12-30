@@ -218,6 +218,12 @@ test("T-04W-3 saída web conclui com recusa, ciência e versão do retirante", a
   assert.equal(result.run.run.status, "completed_with_divergence");
   const proof = await h.yard.getYardChecklistComparison(actor, h.processId);
   assert.equal(proof.exitProofStatus, "satisfied");
+  assert.deepEqual(proof.acknowledgement, {
+    acknowledgedAt: result.acknowledgement.acknowledgedAt.toISOString(),
+    acknowledgedBy: actor.userId,
+    message: "Recusa registrada",
+    observation,
+  });
 });
 
 async function setExitState(h: ExitHarness, runId: string, value: string): Promise<void> {
@@ -498,9 +504,9 @@ test("T-15 ciência do retirante valida identidade recusa coerente e observaçã
 test("T-20 comparação devolve allowlist exata com retirante sem documento", async () => {
   const h = await createExitHarness();
   const view = await h.yard.getYardChecklistComparison(h.actor, h.processId);
-  // E2.8: exatamente os campos da 04a + releaseId, recipientPartyId, recipientName, recipientVersion e
-  // exitProofStatus. Nem um campo a mais (nada de documento, testemunhas, anexos ou tenant).
+  // A 04c acrescenta a ciência ao contrato da 04b-serv. A leitura continua restrita aos campos enumerados.
   assert.deepEqual(Object.keys(view).sort(), [
+    "acknowledgement",
     "acknowledgementStatus",
     "differences",
     "entryRunId",
@@ -514,6 +520,7 @@ test("T-20 comparação devolve allowlist exata com retirante sem documento", as
     "releaseId",
     "state",
   ]);
+  assert.equal(view.acknowledgement, null);
   assert.equal(view.exitProofStatus, "not_final");
   assert.equal(view.recipientPartyId, h.recipientPartyId);
   assert.equal(view.recipientName, "Quem Retira");
