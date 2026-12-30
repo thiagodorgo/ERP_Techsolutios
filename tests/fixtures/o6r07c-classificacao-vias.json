@@ -2648,15 +2648,15 @@
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/lot-dispatches": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "LOTE",
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/lot-dispatches/:dispatchId/resend": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "LOTE",
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/lot-dispatches/:dispatchId/send": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "LOTE",
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/lots": {

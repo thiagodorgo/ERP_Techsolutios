@@ -91,7 +91,7 @@ export const MARCADORES: readonly string[] = [
 export type RotaNumerada = { readonly r: string; readonly chave: string; readonly query: string };
 const W = "GET /api/v1/work-orders/:workOrderId";
 const CUSTO_FROTA = `${W}/fleet-cost`;
-const CUSTO_FROTA_SEM_PRISMA = "503:FUEL_LOG_INVALID:fleet_consumption_unavailable";
+const CUSTO_FROTA_SEM_PRISMA = "503:FLEET_COST_UNAVAILABLE:fleet_cost_unavailable";
 export const R_ROTAS: readonly RotaNumerada[] = [
   { r: "R1", chave: "GET /api/v1/work-orders", query: "" },
   { r: "R2", chave: W, query: "" },
