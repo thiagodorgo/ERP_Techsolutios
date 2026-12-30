@@ -159,11 +159,22 @@ test("T-FORMAS — as 4 formas injetadas são achadas, cada uma pela sua asserç
   });
 });
 
-// O formato fixado (Emenda 2 §3.3). A igualdade "gerado == instantâneo" NÃO é um teste aqui: as mutações MR12, MR13 e
+// O formato fixado (Emenda 2 §3.3). A igualdade do instantâneo inteiro NÃO é um teste aqui: as mutações MR12, MR13 e
 // MR13b editam o instantâneo e declaram "só T-L1", "só T-L5" e "só T-L7" (Emenda 2 §3.2); um teste de igualdade ficaria
 // vermelho a mais. Ela é um passo da bateria (`gravar` + comparação byte a byte), registrado no diário do dev.
 test("T-FORMATO — o instantâneo está no formato fixado (chaves ordenadas, 2 espaços, LF, valor {classe, marcador?, nota?, pendencia?})", () => {
   assert.equal(fs.readFileSync(ARQUIVO_INSTANTANEO, "utf8"), serializarInstantaneo(INSTANTANEO));
+});
+
+test("T-772 — o instantâneo das rotas de logo por pátio e termo de liberação bate com o gerador", async () => {
+  const { cl } = await daBase();
+  for (const route of [
+    "GET /api/v1/branches/logo-by-yard/:yardId",
+    "GET /api/v1/impound-processes/:processId/release/term",
+  ]) {
+    assert.ok(INSTANTANEO[route], `rota do #772 ausente no instantâneo: ${route}`);
+    assert.deepEqual(cl.gerado[route], INSTANTANEO[route], route);
+  }
 });
 
 test("tempo do censo de leitura (publicado) — os dois censos terminaram", async (t) => {

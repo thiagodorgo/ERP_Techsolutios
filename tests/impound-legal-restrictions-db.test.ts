@@ -423,6 +423,31 @@ if (!connectionString) {
     }
   });
 
+  test("T-11 -db: auditoria da restrição guarda autor, ação e metadados permitidos", async () => {
+    const ctx = await seedTenant(admin, uniq());
+    const processId = await openProcess(service, ctx);
+    const created = await service.createLegalRestriction(ctx.manager, processId, {
+      type: "JUDICIAL_CASE", origin: "MANUAL", valid_from: "2026-12-01T00:00:00.000Z",
+      case_number: "9999999-88.2026.9.99.9999", reason: "Motivo sintético da restrição",
+    });
+    await service.updateLegalRestriction(ctx.manager, processId, created.id, { reason: "Motivo sintético corrigido" });
+    await service.updateLegalRestriction(ctx.manager, processId, created.id, {
+      valid_to: "2026-12-02T00:00:00.000Z", closure_reason: "Motivo sintético da baixa",
+    });
+    const audit = await admin.auditLog.findMany({
+      where: { tenant_id: ctx.tenantId, entity_id: created.id },
+      select: { actor_user_id: true, action: true, entity: true, metadata: true },
+      orderBy: { action: "asc" },
+    });
+    const row = { actor_user_id: ctx.userId, entity: "process_legal_restriction" };
+    const metadata = { type: "JUDICIAL_CASE", origin: "MANUAL" };
+    assert.deepEqual(audit, [
+      { ...row, action: "impound.legal_restriction.closed", metadata: { ...metadata, closed: true } },
+      { ...row, action: "impound.legal_restriction.created", metadata },
+      { ...row, action: "impound.legal_restriction.updated", metadata: { ...metadata, closed: false } },
+    ]);
+  });
+
   // ── T-12 · documento de remoção do M01-03 aparece uma única vez no dossiê ────────────────────────────────
   test("T-12 -db: dossiê traz o documento de remoção uma única vez e a restrição não o altera", async () => {
     const { toImpoundProcessDetailDto } = await import("../src/modules/impound/impound.dto.js");
