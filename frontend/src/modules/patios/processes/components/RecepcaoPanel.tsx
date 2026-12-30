@@ -330,6 +330,7 @@ export function RecepcaoPanel({
   const values = current ? receptionValuesOf(current.inspection) : emptyReceptionValues();
   const missingFields = RECEPTION_STATE_FIELDS.filter((field) => !values[field.key].trim());
   const photos = current ? buildRequiredEntryProgress(current) : null;
+  const noRequiredPhotos = photos?.required === 0;
   const photosDone = photos !== null && photos.done === photos.required;
   const completed = Boolean(current?.inspection.completedAt);
   const ready = completed && (current?.complete ?? false);
@@ -352,10 +353,10 @@ export function RecepcaoPanel({
         <KpiStatCard
           icon={Camera}
           {...ICON}
-          value={photos ? `${photos.done} de ${photos.required}` : "—"}
-          label="Fotos obrigatórias"
-          hint={photos ? (photosDone ? "Todas enviadas" : `Próxima: ${photos.missingLabels[0] ?? "foto obrigatória"}`) : "Aparecem ao começar a vistoria"}
-          tag={photosDone ? TAG_DONE : TAG_MISSING}
+          value={photos && !noRequiredPhotos ? `${photos.done} de ${photos.required}` : "—"}
+          label={noRequiredPhotos ? "Nenhuma foto obrigatória" : "Fotos obrigatórias"}
+          hint={noRequiredPhotos ? undefined : photos ? (photosDone ? "Todas enviadas" : `Próxima: ${photos.missingLabels[0] ?? "foto obrigatória"}`) : "Aparecem ao começar a vistoria"}
+          tag={noRequiredPhotos ? undefined : photosDone ? TAG_DONE : TAG_MISSING}
           onClick={open("fotos")}
           ariaLabel="Abrir as fotos obrigatórias na vistoria"
         />

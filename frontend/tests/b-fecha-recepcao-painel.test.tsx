@@ -198,6 +198,27 @@ async function mount(node: unknown) {
   };
 }
 
+test("Recepção sem fotos obrigatórias não exibe contagem vazia nem selo de conclusão", async () => {
+  const server = createServer({ inspection: {} });
+  server.intercept = (method, path) => method === "GET" && path === `/impound-processes/${ID}/inspection`
+    ? json(200, { ...server.view(), requiredSets: [] })
+    : undefined;
+
+  function Panel() {
+    const reading = useInspectionReading(CONTEXT, ID, null, true);
+    return h(RecepcaoPanel, { reading, status: "RECEPTION", canInspect: true, onOpen: () => {} });
+  }
+
+  const mounted = await mount(h(Panel));
+  try {
+    const photos = button(mounted.container, "Abrir as fotos obrigatórias na vistoria");
+    assert.match(visible(photos), /Nenhuma foto obrigatória/);
+    assert.doesNotMatch(visible(photos), /0 de 0|Completo/);
+  } finally {
+    await mounted.unmount();
+  }
+});
+
 async function openDialog(props: Json = {}) {
   const calls = { closed: 0, changed: 0 };
   const mounted = await mount(

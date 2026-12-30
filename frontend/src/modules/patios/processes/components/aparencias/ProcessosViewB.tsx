@@ -6,7 +6,7 @@ import type { ColumnBarTone } from "../../../../../components/charts";
 import { KpiStatCard, kpiRowClass, PageHeader } from "../../../../../components/patterns";
 import { SingleDesignNotice } from "../../../../appearance";
 import { usePatiosDashboardSummary } from "../../../dashboard/usePatiosDashboardSummary";
-import { ageBandFilters, lastSevenDaysFilters, NO_SERVER_DATA, PROCESS_INDICATOR_LABELS, RESTRICTION_TYPE_OPTIONS, YARD_AGE_BANDS } from "../../processes.list";
+import { ageBandFilters, lastSevenDaysFilters, PROCESS_INDICATOR_LABELS, RESTRICTION_TYPE_OPTIONS, YARD_AGE_BANDS } from "../../processes.list";
 import type { ProcessesFilters } from "../../processes.types";
 import { useProcessCounts } from "../../useProcesses";
 import {
@@ -23,8 +23,10 @@ import {
 
 // B-LEG-M01-04 (fatia 04b) / B-CONFIGURACOES-USUARIO (F7) — Processos, desenho único: lista com painel analítico.
 // Cada barra é o `pagination.total` de UMA consulta (sem soma nem total tirado das barras); tendência não tem endpoint e
-// mostra "Sem dado do servidor". Da antiga C vieram "Elegíveis a leilão", a ocupação por pátio e a etapa no detalhe
+// mostra "Sem dados neste período". Da antiga C vieram "Elegíveis a leilão", a ocupação por pátio e a etapa no detalhe
 // (a liberação em andamento é uma opção do filtro "Situação").
+
+const NO_PERIOD_DATA = "Sem dados neste período";
 
 const BAND_TONES: readonly ColumnBarTone[] = ["age-recent", "age-week", "age-old", "age-critical", "age-critical"];
 const TYPE_COLORS: Readonly<Record<string, string>> = {
@@ -91,7 +93,7 @@ export function ProcessosViewB(props: ProcessosViewProps) {
         {LIST_INDICATORS.filter((item) => item.key !== "judicial" && item.key !== "over30").map(indicator)}
       </div>
       <p style={{ margin: "-4px 0 12px", fontSize: 12, color: "var(--text-secondary)" }}>
-        Tendência em relação ao período anterior: <strong>{NO_SERVER_DATA}</strong>
+        Tendência em relação ao período anterior: <strong>{NO_PERIOD_DATA}</strong>
       </p>
 
       <div className="graficos-tres">
@@ -124,7 +126,7 @@ export function ProcessosViewB(props: ProcessosViewProps) {
           {dashboard.denied ? (
             <p style={noDataStyle}>Acesso não permitido.</p>
           ) : occupancy.length === 0 ? (
-            <p style={noDataStyle}>{dashboard.loading || !dashboard.loaded ? "Carregando…" : NO_SERVER_DATA}</p>
+            <p style={noDataStyle}>{dashboard.loading || !dashboard.loaded ? "Carregando…" : NO_PERIOD_DATA}</p>
           ) : (
             <ProportionBars
               ariaLabel="Ocupação de cada pátio — filtrar a lista pelo pátio"

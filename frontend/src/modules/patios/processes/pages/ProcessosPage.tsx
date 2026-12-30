@@ -354,6 +354,7 @@ export function ProcessosPage() {
     {
       key: "status",
       header: "Situação",
+      width: "146px",
       sortable: true,
       render: (process) => <ProcessStatusChip status={process.status} label={process.statusLabel} />,
     },
@@ -451,7 +452,7 @@ export function ProcessosPage() {
     if (!awaitingReceipt) return chosen;
     // A entrega vem logo depois da identificação e fica visível qualquer que seja a escolha de colunas do usuário.
     const [vehicle, ...others] = chosen.filter((column) => !AWAITING_RECEIPT_REPLACED_COLUMNS.has(column.key));
-    return [{ ...vehicle!, width: "108px" }, ...DELIVERY_COLUMNS, ...others.map((column) => (column.key === "status" ? { ...column, width: "118px" } : column))];
+    return [{ ...vehicle!, width: "108px" }, ...DELIVERY_COLUMNS, ...others];
   }, [allColumns, visibleColumns, canReadFiscal, awaitingReceipt]);
 
   const toggleSort = useCallback((key: string) => {
@@ -515,6 +516,27 @@ export function ProcessosPage() {
     </>
   );
 
+  const resetFilters = () => {
+    setFocus(null);
+    setServerSearch("");
+    setQueueFilter("all");
+    setStatusFilter("all");
+    setRestrictionFilter("");
+    setYardFilter("");
+    setSectorFilter("");
+    setUopFilter("");
+    setVehicleTypeFilter("");
+    setFinancialInstitutionFilter("");
+    setFinancedOnly(false);
+    setAuthorityFilter("");
+    setPeriodStart("");
+    setPeriodEnd("");
+    setMissingRequiredEntryPhotos(false);
+    setPersonGap(null);
+    setPersonPreferenceError(null);
+    void saveProcessFiltersPreference(context, null).catch(() => setPersonPreferenceError("Não foi possível limpar sua preferência."));
+  };
+
   const listToolbar = (
     <div style={filterRowStyle}>
       <Select label="Fila" value={queueFilter} onChange={(event) => setQueueFilter(event.target.value as ImpoundQueueFilter)}>
@@ -530,6 +552,11 @@ export function ProcessosPage() {
           </option>
         ))}
       </Select>
+      {can("impound:read") && hasAnyFilter ? (
+        <Button type="button" size="sm" variant="ghost" style={{ marginInlineStart: "auto" }} onClick={resetFilters}>
+          Começar do zero
+        </Button>
+      ) : null}
     </div>
   );
 
@@ -619,7 +646,6 @@ export function ProcessosPage() {
     </span> : null}
     {personGap ? <span className="pat-filtro-chip">{personGap === "missing_owner" ? "Sem proprietário" : "Proprietário sem endereço"}<button type="button" aria-label="Limpar filtro de pessoa" onClick={() => setPersonGap(null)}><X size={11} aria-hidden /></button></span> : null}
     {personGap ? <Button type="button" size="sm" variant="secondary" onClick={() => void saveProcessFiltersPreference(context, personGap).catch(() => setPersonPreferenceError("Não foi possível salvar sua preferência."))}>Do seu jeito</Button> : null}
-    <Button type="button" size="sm" variant="ghost" onClick={() => { setPersonGap(null); void saveProcessFiltersPreference(context, null).catch(() => setPersonPreferenceError("Não foi possível limpar sua preferência.")); }}>Começar do zero</Button>
     {personPreferenceError ? <span role="alert">{personPreferenceError}</span> : null}
   </>;
 
