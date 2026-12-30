@@ -583,6 +583,7 @@ export function nationalDps(setting: TenantFiscalSetting, series: string, sequen
 }
 
 function projectMemoryReleasePending(input: {
+  readonly tenantId: string;
   readonly processId: string;
   readonly yardId: string;
   readonly status: string;
@@ -591,12 +592,14 @@ function projectMemoryReleasePending(input: {
   readonly charges: readonly FiscalLedgerCharge[];
   readonly documentedChargeIds: ReadonlySet<string>;
 }, now: Date) {
-  const { processId, yardId, status, release, events, charges, documentedChargeIds } = input;
+  const { tenantId, processId, yardId, status, release, events, charges, documentedChargeIds } = input;
+  const currentRelease = release && !getMemoryReleaseRepositoryForTests().hasAuthorityRevocation(tenantId, release.id)
+    ? release : null;
   const event = events.filter((item) => item.type === "RELEASE").at(-1);
   const payload = event?.payload;
   return projectNfseReleasePending([{
     processId, yardId, status,
-    release: release ? { ...release, releasedAt: release.releasedAt ?? null } : null,
+    release: currentRelease ? { ...currentRelease, releasedAt: currentRelease.releasedAt ?? null } : null,
     releaseEvent: event ? {
       releaseId: payload && typeof payload === "object" && "releaseId" in payload ? payload.releaseId : undefined,
     } : null,
@@ -1038,7 +1041,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
         }));
       const charges = ledger.map(toFiscalLedgerCharge);
       const { pending } = projectMemoryReleasePending({
-        processId, yardId, status: process.status, release, events, charges,
+        tenantId, processId, yardId, status: process.status, release, events, charges,
         documentedChargeIds: new Set(documents.map(({ chargeId }) => chargeId)),
       }, input.now);
       return resolveNfseReadContext(input, {
@@ -1094,7 +1097,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
         const classifications = await classify(yard, rows);
         const documented = new Set(documentsByProcess.get(id)?.map((doc) => doc.chargeId));
         const { pending } = projectMemoryReleasePending({
-          processId: id, yardId: yard.id, status: "RELEASED", release, events,
+          tenantId, processId: id, yardId: yard.id, status: "RELEASED", release, events,
           charges: rows, documentedChargeIds: documented,
         }, now);
         return {
