@@ -24,7 +24,24 @@ type Ator = {
   readonly papeis: readonly Role[];
   readonly permissoes: ReadonlySet<string>;
   readonly negadas?: readonly string[];
+  readonly comTelasDerivadas?: boolean;
 };
+
+const HISTORICO_REPASSE = [
+  "GET /api/v1/legacy-archive/payouts",
+  "GET /api/v1/legacy-archive/payouts/:groupId",
+] as const;
+
+const OPERACOES_771 = new Set<string>([
+  "GET /api/v1/impound-processes/:processId/legal-restrictions",
+  "POST /api/v1/impound-processes/:processId/legal-restrictions",
+  "PATCH /api/v1/impound-processes/:processId/legal-restrictions/:restrictionId",
+  "PATCH /api/v1/impound-processes/:processId/operational-profile",
+]);
+
+// A base exigia as ações de #771 e do histórico de Repasse, sem vínculo de tela.
+const SEM_TELA_NA_BASE = new Set<string>([...OPERACOES_771, ...HISTORICO_REPASSE]);
+const LEITURA_ACERVO = ["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"];
 
 async function carregarRotas(): Promise<{ readonly todas: readonly RotaComPortoes[]; readonly semCaminho: readonly string[] }> {
   process.env.LOG_LEVEL = "silent";
@@ -135,14 +152,22 @@ const mesmaPagina = (tela: ScreenAccessEntry, caminho: string) => {
 /** A regra ANTIGA com o melhor cabeçalho possível: algum caminho de página faria esta chamada passar? */
 function passavaAntes(rota: RotaComPortoes, ator: Ator): boolean {
   if (!temAsPermissoes(rota, ator)) return false;
-  if (rota.telasAntes.length === 0) return true;
+  if (rota.telasAntes.length === 0 || SEM_TELA_NA_BASE.has(rota.operacao)) return true;
   return rota.telasAntes.some((pagina) => {
     const cabecalho = pagina.path.replace(/:\w+/g, "x");
     return rota.portoes.every((portao) => {
+      // A Auditoria listava Usuários sem declarar a ação no catálogo da base.
       const escolhida = rota.telasAntes.find(
         (tela) => mesmaPagina(tela, cabecalho)
-          && portao.permissoes.some((permissao) => tela.actionPermissions.length === 0 || tela.actionPermissions.includes(permissao)),
+          && (
+            (rota.operacao === "GET /api/v1/users" && tela.id === "tenant.auditWeb")
+            || tela.actionPermissions.length === 0
+            || portao.permissoes.some((permissao) => tela.actionPermissions.includes(permissao))
+          ),
       );
+      if (rota.operacao === "GET /api/v1/users" && escolhida?.id === "tenant.auditWeb" && ator.comTelasDerivadas) {
+        return true;
+      }
       return escolhida !== undefined && ator.permissoes.has(escolhida.permission);
     });
   });
@@ -184,7 +209,35 @@ function ator(papeis: readonly Role[], negadas: readonly string[] = []): Ator {
 const MODULOS = [...new Set(registro.SCREEN_ACCESS_CATALOG.flatMap((tela) => tela.modules))];
 function atorComDerivadas(papeis: readonly Role[]): Ator {
   const quem = ator(papeis);
-  return { ...quem, permissoes: new Set([...quem.permissoes, ...registro.deriveScreenPermissions([...quem.permissoes], MODULOS)]) };
+  return {
+    ...quem,
+    comTelasDerivadas: true,
+    permissoes: new Set([...quem.permissoes, ...registro.deriveScreenPermissions([...quem.permissoes], MODULOS)]),
+  };
+}
+
+function recusasNovas(quem: Ator): string[] {
+  const recusas: string[] = [];
+  // Antes, o contexto com derivação abria Usuários pela tela de Auditoria sem exigir audit.read.
+  if (quem.comTelasDerivadas && quem.permissoes.has("users.read")
+    && !quem.permissoes.has("screen:tenant.usersWeb") && !quem.permissoes.has("screen:tenant.auditWeb")) {
+    recusas.push("GET /api/v1/users");
+  }
+  // No Repasse geral, a concessão nominal é separada das três ações de leitura do acervo.
+  if (LEITURA_ACERVO.every((chave) => quem.permissoes.has(chave)) && !quem.permissoes.has("screen:finance.payouts")) {
+    recusas.push(...HISTORICO_REPASSE);
+  }
+  if (!quem.permissoes.has("screen:patios.processDetail")) {
+    const modernos = new Set<string>(catalogo.resolvePermissionsForRoles(quem.papeis.filter((papel) => !papel.startsWith("legacy_"))));
+    const telaDoModerno = ["impound:read", "presentation:read"]
+      .some((chave) => modernos.has(chave) && quem.permissoes.has(chave));
+    for (const operacao of OPERACOES_771) {
+      const acao = operacao.startsWith("GET ") ? "impound:read" : "impound:update";
+      const abrePeloModerno = telaDoModerno && modernos.has(acao);
+      if (quem.permissoes.has(acao) && !abrePeloModerno) recusas.push(operacao);
+    }
+  }
+  return recusas.map((operacao) => `${quem.nome} ${operacao} screen_permission_required`);
 }
 
 async function comparar(grupos: readonly (readonly Role[])[], criar: (papeis: readonly Role[]) => Ator = ator) {
@@ -214,7 +267,7 @@ async function comparar(grupos: readonly (readonly Role[])[], criar: (papeis: re
 
 const nomes = (mapa: ReadonlyMap<string, unknown>) => [...mapa.keys()].sort();
 
-test("T-TOP-01 todas as rotas x todos os perfis: nada abre sem permissão, nada fecha, e abre só a lista congelada", async (t) => {
+test("T-TOP-01 todas as rotas x todos os perfis: as diferenças se limitam às listas congeladas", async (t) => {
   // Primeiro o básico, sem a sonda dos portões: sem a permissão, 403 por permissão, com qualquer tela.
   const { requirePermission } = await import("../src/modules/core-saas/middleware/rbac.middleware.js");
   const semPermissao = await chamarPortao(requirePermission("release:approve") as unknown as Portao, "POST", "/api/v1/impound-processes/:processId/release/approve", ator(["legacy_yard_operator"]), "/patios/liberacoes");
@@ -225,7 +278,7 @@ test("T-TOP-01 todas as rotas x todos os perfis: nada abre sem permissão, nada 
 
   const sozinhos = await comparar(ANTIGOS.map((papel) => [papel]));
   assert.deepEqual(sozinhos.semPermissaoMudou, []);
-  assert.deepEqual(sozinhos.fecha, []);
+  assert.deepEqual(sozinhos.fecha.sort(), ANTIGOS.flatMap((papel) => recusasNovas(ator([papel]))).sort());
   assert.deepEqual(sozinhos.frotaAberta, []);
   assert.deepEqual(
     Object.fromEntries(nomes(sozinhos.abre).map((operacao) => [operacao, [...sozinhos.abre.get(operacao)!].sort()])),
@@ -246,7 +299,7 @@ test("T-TOP-01 todas as rotas x todos os perfis: nada abre sem permissão, nada 
     for (const [criar, destino] of [[atorComDerivadas, somadas], [ator, somadasReal]] as const) {
       const resultado = await comparar(lista, criar);
       assert.deepEqual(resultado.semPermissaoMudou, [], nome);
-      assert.deepEqual(resultado.fecha, [], nome);
+      assert.deepEqual(resultado.fecha.sort(), lista.flatMap((papeis) => recusasNovas(criar(papeis))).sort(), nome);
       assert.deepEqual(resultado.frotaAberta, [], `${nome}: a Frota segue só por concessão nominal`);
       for (const operacao of nomes(resultado.abre)) destino.add(operacao);
     }
@@ -368,6 +421,13 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
         }
         const depois = await respostaDaRota(rota, quem);
         const rotulo = `${quem.nome} ${rota.operacao} sem ${negadas.join(",")}`;
+        if (SEM_TELA_NA_BASE.has(rota.operacao)) {
+          const tela = OPERACOES_771.has(rota.operacao) ? "screen:patios.processDetail" : "screen:finance.payouts";
+          const esperado = negadas.includes(tela) || !quem.permissoes.has(tela) ? "screen_permission_required" : null;
+          assert.equal(depois, esperado, rotulo);
+          assert.equal(await respostaDaRota(rota, quem, rota.telasDepois[0]!.path), esperado, rotulo);
+          continue;
+        }
         if (negadas.length === chaves.length) {
           // As abas Pagos e Recebidos usam o seletor com permissão de ação, mesmo com todas as telas de conta negadas.
           const consumidorDaLista = rota.operacao === "GET /api/v1/financial-accounts"
@@ -401,7 +461,10 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
             }
           }
         }
-        if (depois !== null && antes && !mudouLigacao) fechou.push(rotulo);
+        const negouUsuarios = rota.operacao === "GET /api/v1/users" && negadas.includes("screen:tenant.usersWeb");
+        // Auditoria não declara a ação do cadastro de usuários. Sua tela não repõe a tela negada.
+        if (negouUsuarios) assert.equal(depois, "screen_permission_required", rotulo);
+        else if (depois !== null && antes && !mudouLigacao) fechou.push(rotulo);
         if (papeis.length === 1 && negadas.length === 1 && depois !== null && rota.telasDepois.some((tela) => quem.permissoes.has(tela.permission))) {
           seguemRecusadas.add(`${negadas[0]} :: ${rota.operacao}`);
         }
