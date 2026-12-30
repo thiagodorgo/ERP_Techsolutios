@@ -82,7 +82,7 @@ async function seedOrganization() {
   const grant = (scope: { scope_type: "ORGANIZATION" } | { scope_type: "YARD"; yard_id: string } | { scope_type: "BRANCH"; branch_id: string }) => admin.userAccessScope.create({ data: {
     tenant_id: tenantId, user_id: userId, created_by: userId, updated_by: userId, ...scope,
   } });
-  return { tenantId, userId, actor: { tenantId, userId } as never, yard, map, line, pair, grant, branchId };
+  return { tenantId, userId, batchId, actor: { tenantId, userId } as never, yard, map, line, pair, grant, branchId };
 }
 
 const service = () => new LegacyPayoutHistoryService(new RlsPrismaLegacyPayoutHistoryRepository(role.client), new RlsUserAccessScopeRepository(role.client));
@@ -108,6 +108,16 @@ test("T-13/T-15: a mesma transação antiga em duas organizações não se mistu
   await assert.rejects(service().get(a.actor, inB), { statusCode: 404 });
   await assert.rejects(service().get(a.actor, randomUUID()), { statusCode: 404 });
   assert.deepEqual(await count(), before);
+});
+
+test("saldo de linha da carga M03 está em centavos: 6238 é R$ 62,38, nunca cem vezes mais", async () => {
+  const org = await seedOrganization();
+  await org.grant({ scope_type: "ORGANIZATION" });
+  await admin.legacyImportBatch.update({ where: { id: org.batchId }, data: { checkpoint: { m03: { identity: "sintetica", byTable: { conta_corrente: {} } } } } });
+  await org.pair(901, {}, ["6238", "21.11"]);
+  const { groups } = await service().list(org.actor, { limit: 50 });
+  // A segunda metade foi escrita em reais num lote que grava centavos: sai sem valor, não é adivinhada.
+  assert.deepEqual(groups[0]!.parts.map(({ role: part, balanceCents }) => [part, balanceCents]), [["yard", 6_238], ["manager", null]]);
 });
 
 test("T-15: rota de erro nao muda banco — 400, 403 e 404 pela rota, com auditoria e fila de saída no retrato", async () => {

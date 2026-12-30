@@ -69,10 +69,16 @@ test("T-15 DB: arquivo legado e fora do escopo recebem 404 uniforme, estado inva
     return { process, charge, profile };
   }
 
+  // O banco aceita um código de serviço vigente por organização e um ISS vigente por pátio: as notas repartem os dois.
+  const classifications = new Map<string, { id: string }>();
+  const taxRules = new Map<string, { id: string }>();
+
   async function makeDocument(yard: string, status: string, extra: Record<string, unknown> = {}, tenant = tenantId, user = userId) {
     const { process, charge } = await makeProcess(yard, tenant);
-    const classification = await db.fiscalServiceClassification.create({ data: { tenant_id: tenant, service_code: "06.04", description: "Serviço", created_by: user, updated_by: user } });
-    const rule = await db.fiscalTaxRule.create({ data: { tenant_id: tenant, yard_id: yard, scope_type: "YARD", tax_level: "MUNICIPAL", tax_code: "ISS", rate_percent: 5, regime: "1", created_by: user } });
+    const classification = classifications.get(tenant) ?? await db.fiscalServiceClassification.create({ data: { tenant_id: tenant, service_code: "06.04", description: "Serviço", created_by: user, updated_by: user } });
+    classifications.set(tenant, classification);
+    const rule = taxRules.get(yard) ?? await db.fiscalTaxRule.create({ data: { tenant_id: tenant, yard_id: yard, scope_type: "YARD", tax_level: "MUNICIPAL", tax_code: "ISS", rate_percent: 5, regime: "1", created_by: user } });
+    taxRules.set(yard, rule);
     const issuer = await db.tenantFiscalSetting.create({ data: { tenant_id: tenant, scope_type: "TENANT", issuer_document: "12345678000190", issuer_municipality_code: "3550308", credential_secret_ref: "secret://fixture", created_by: user } });
     return db.fiscalDocument.create({ data: {
       tenant_id: tenant, process_id: process.id, yard_id: yard, charge_id: charge.id, status, total_amount: 10,

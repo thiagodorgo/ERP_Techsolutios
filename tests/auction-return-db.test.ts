@@ -78,6 +78,12 @@ if (!connectionString) {
         VALUES (${tenantId}::uuid, ${process.id}::uuid, 1, 'STATUS_CHANGE', ${JSON.stringify(payload)}::jsonb, ${enteredAt}, ${prevHash}, ${hash})`;
       await tx.$executeRaw`UPDATE impound_processes SET custody_seq_head = 1, custody_hash_head = ${hash} WHERE id = ${process.id}::uuid`;
     });
+    // A venda exige a vistoria de recepção concluída e o reboque lançado.
+    await client.intakeInspection.create({ data: {
+      tenant_id: tenantId, process_id: process.id, inspected_at: enteredAt, completed_at: enteredAt, completed_by: ana,
+      bodywork_state: "Sem avarias", paint_state: "Original", tires_state: "Bom", internal_objects: "Nenhum", missing_equipment: "Nenhum", signature_status: "ABSENT",
+    } });
+    await client.processCharge.create({ data: { tenant_id: tenantId, process_id: process.id, kind: "REMOVAL", unit_amount: "150.00", total_amount: "150.00" } });
     const auctionOn = new Date(`${localDateStr(new Date(Date.now() - DAY), "America/Sao_Paulo")}T00:00:00.000Z`);
     const event = await client.auctionEvent.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "Leilão de teste", auction_on: auctionOn, status: "PUBLISHED", client_action_id: randomUUID(), created_by: ana, updated_by: ana } });
     if (!planned) await client.auctionEdict.create({ data: { tenant_id: tenantId, process_id: process.id, event_id: event.id, round_number: 1, status: "LOTTED", conduct: "AUCTIONEER" } });
