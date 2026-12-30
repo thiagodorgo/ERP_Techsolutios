@@ -535,6 +535,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                 key: ValueKey('vistoria-parte-$parte'),
                 titulo: titulo,
                 identificacao: identificacao.isEmpty ? null : identificacao,
+                etapaOs: 2 + passoDoGuinchoNaVistoria(veiculo!.status, widget.kind),
                 onVoltar: () {
                   if (parte > 0) {
                     _irPara(parte - 1);
