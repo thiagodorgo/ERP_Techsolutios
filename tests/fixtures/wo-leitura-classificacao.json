@@ -470,6 +470,12 @@
   "GET /api/v1/impound-processes/:processId/checklist-runs": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/cte": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/cte/transport-confirmation": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/custody-history": {
     "classe": "SEM-DADO-DE-OS"
   },

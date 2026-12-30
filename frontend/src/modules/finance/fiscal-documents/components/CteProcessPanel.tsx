@@ -9,7 +9,8 @@ import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useFinanceApiContext } from "../../accounts/useFinancialAccounts";
 import { useServerRead } from "../../useServerRead";
-import { cteCancellationError, cteCancellationUncertain, listCteForProcess, requestCteCancellation, type CteRow } from "../cte-process.service";
+import { CteTransportDialog, type CteTransportSuggestions } from "./CteTransportDialog";
+import { loadCteTransportConfirmation, cteCancellationError, cteCancellationUncertain, listCteForProcess, requestCteCancellation, type CteRow } from "../cte-process.service";
 import { FISCAL_READ_PERMISSION, FISCAL_SITUATION, formatDateTime, newClientActionId } from "../fiscal-documents.labels";
 
 const indicators = [
@@ -47,24 +48,37 @@ function formatCteAmount({ details }: CteRow) {
   return formatMoney(details?.totalAmount, details?.currency ?? undefined);
 }
 
-export function CteProcessPanel({ processId, yardId }: { readonly processId: string; readonly yardId: string | null }) {
+export function CteProcessPanel({ processId, yardId, originCity, destinationCity }: CteTransportSuggestions & {
+  readonly processId: string;
+  readonly yardId: string | null;
+}) {
   const { context, ready } = useFinanceApiContext();
   const { session } = useAuth();
-  const { can } = usePermissions();
-  if (!can(FISCAL_READ_PERMISSION)) return null;
+  const { permissions } = usePermissions();
+  const canRead = permissions.includes(FISCAL_READ_PERMISSION);
+  const canConfirm = !!yardId && permissions.includes("fiscal_documents:issue")
+    && permissions.includes("screen:patios:processo:cte");
+  if (!canRead && !canConfirm) return null;
   const scope = JSON.stringify([session?.user.id, context.tenantId, context.branchId, context.role, context.permissions, processId, yardId]);
   return <CteProcessContent key={scope} scope={scope} processId={processId} context={context} ready={ready}
-    canCancel={can("fiscal_documents:cancel")} />;
+    canRead={canRead} canCancel={permissions.includes("fiscal_documents:cancel")}
+    canConfirm={canConfirm} suggestions={{ originCity, destinationCity }} />;
 }
 
-function CteProcessContent({ scope, processId, context, ready, canCancel }: {
+function CteProcessContent({ scope, processId, context, ready, canRead, canCancel, canConfirm, suggestions }: {
   readonly scope: string;
   readonly processId: string;
   readonly context: ReturnType<typeof useFinanceApiContext>["context"];
   readonly ready: boolean;
+  readonly canRead: boolean;
   readonly canCancel: boolean;
+  readonly canConfirm: boolean;
+  readonly suggestions: CteTransportSuggestions;
 }) {
-  const { data, status, refresh, stale, lastUpdatedAt } = useServerRead(scope, () => listCteForProcess(context, processId), ready);
+  const { data, status, refresh, stale, lastUpdatedAt } = useServerRead(scope, () => listCteForProcess(context, processId), ready && canRead);
+  const transport = useServerRead(scope, () => loadCteTransportConfirmation(context, processId), ready && canConfirm);
+  const [transportOpen, setTransportOpen] = useState(false);
+  const allowConfirmation = canConfirm && transport.status === "ready" && !transport.stale;
   const [filter, setFilter] = useState<Filter>("all");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [cancelId, setCancelId] = useState<string | null>(null);
@@ -80,10 +94,25 @@ function CteProcessContent({ scope, processId, context, ready, canCancel }: {
 
   return (
     <section className="ui-card cte-process-panel" aria-label="Conhecimentos de transporte">
-      <header className="ui-card__header"><h2>Conhecimentos de transporte (CT-e)</h2></header>
-      {status === "loading" && <Skeleton lines={3} />}
-      {status === "forbidden" && <EmptyState title="Acesso restrito" detail="Seu perfil não pode consultar os documentos deste processo." />}
-      {status === "error" && (
+      <header className="ui-card__header">
+        <h2>Conhecimentos de transporte (CT-e)</h2>
+        {allowConfirmation && <button type="button" className="ui-button ui-button--secondary"
+          onClick={() => { setNotice(null); setTransportOpen(true); }}>
+          {transport.data ? "Revisar trajeto" : "Confirmar trajeto"}
+        </button>}
+      </header>
+      {!canRead && canConfirm && transport.status === "loading" && <Skeleton lines={3} />}
+      {canConfirm && transport.status === "error" && (
+        <div className="pat-banner pat-banner--error" role="alert">
+          Não foi possível carregar o trajeto.
+          <button type="button" className="pat-link" onClick={() => void transport.refresh()}>Tentar novamente</button>
+        </div>
+      )}
+      {canConfirm && transport.stale && <StaleDataBanner lastUpdatedAt={transport.lastUpdatedAt} onRetry={() => void transport.refresh()} />}
+      {canConfirm && transport.status === "forbidden" && <EmptyState title="Acesso restrito" detail="Seu perfil não pode confirmar o trajeto." />}
+      {canRead && status === "loading" && <Skeleton lines={3} />}
+      {canRead && status === "forbidden" && <EmptyState title="Acesso restrito" detail="Seu perfil não pode consultar os documentos deste processo." />}
+      {canRead && status === "error" && (
         <div className="pat-banner pat-banner--error" role="alert">
           Não foi possível carregar os conhecimentos de transporte.
           <button type="button" className="pat-link" onClick={() => void refresh()}>Tentar novamente</button>
@@ -91,7 +120,7 @@ function CteProcessContent({ scope, processId, context, ready, canCancel }: {
       )}
       {stale && <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} />}
       {notice && <div className="pat-banner pat-banner--info" role="status">{notice}</div>}
-      {status === "ready" && (rows.length === 0
+      {canRead && status === "ready" && (rows.length === 0
         ? <EmptyState title="Nenhum conhecimento de transporte" detail="Os documentos deste processo aparecem aqui." />
         : <>
             <div className="pat-kpi-row pat-kpi-row--3">
@@ -141,6 +170,17 @@ function CteProcessContent({ scope, processId, context, ready, canCancel }: {
                 )} />
             )}
           </>
+      )}
+      {allowConfirmation && transportOpen && (
+        <CteTransportDialog context={context} processId={processId} current={transport.data} suggestions={suggestions}
+          onClose={() => setTransportOpen(false)}
+          onReload={() => { setTransportOpen(false); void transport.refresh(); }}
+          onConfirmed={() => {
+            setTransportOpen(false);
+            setNotice("Trajeto confirmado.");
+            void transport.refresh();
+          }}
+        />
       )}
       {cancelTarget && (
         <CteCancelDialog key={cancelTarget.id} row={cancelTarget} context={context} attempts={attempts.current} onClose={() => setCancelId(null)}

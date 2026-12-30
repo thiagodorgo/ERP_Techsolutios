@@ -13150,3 +13150,14 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.cte-transport-fields {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.cte-transport-fields legend {
+  margin-bottom: var(--space-8);
+}
