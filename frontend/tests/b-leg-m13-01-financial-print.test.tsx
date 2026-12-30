@@ -177,7 +177,7 @@ test("lista que muda no meio da preparação não vira folha", async () => {
 test("sem a permissão de exportar não há botão de imprimir", async () => {
   server = { total: 1, changes: false };
   const view = await mount(["reports:read", "reports:money:read"]);
-  assert.equal(button(view.root, "Imprimir"), undefined);
+  assert.equal(Boolean(button(view.root, "Imprimir")), false);
   await view.close();
 });
 
