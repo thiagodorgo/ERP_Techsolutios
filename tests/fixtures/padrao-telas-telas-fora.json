@@ -17,39 +17,6 @@
       "vazio",
       "lista-sem-detalhe"
     ],
-    "/platform/tenants": [
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "estado-antigo",
-      "estilo-local"
-    ],
-    "/platform/tenants/:tenantId": [
-      "estado-antigo",
-      "estilo-local"
-    ],
-    "/platform/tenants/:tenantId/modules": [
-      "estado-antigo"
-    ],
-    "/platform/cloud-billing": [
-      "header-ausente",
-      "header-copiado",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "estado-antigo",
-      "componente-local"
-    ],
-    "/platform/billing": [
-      "header-copiado",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "estado-antigo",
-      "componente-local",
-      "estilo-local"
-    ],
     "/relatorios/margem-veiculos": [
       "sem-acesso",
       "desatualizado",
@@ -391,9 +358,6 @@
     ]
   },
   "estiloLocal": {
-    "/platform/tenants": 7,
-    "/platform/tenants/:tenantId": 9,
-    "/platform/billing": 1,
     "/approvals": 3,
     "/approvals/:approvalId": 5,
     "/cadastros/clientes": 3,
@@ -445,7 +409,7 @@
     "/fleet/statement/:operatorProfileId": 13,
     "/inventory": 53,
     "/inventory/:id": 38,
-    "/users": 36,
+    "/users": 31,
     "/audit": 4,
     "/controle/usuarios/logs": 4,
     "/controle/usuarios/sessoes": 5,

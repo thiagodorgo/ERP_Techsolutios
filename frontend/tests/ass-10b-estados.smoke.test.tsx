@@ -220,7 +220,7 @@ test("T-UI-3 dados desatualizados: o aviso aparece e os últimos valores confirm
     assert.match(visible(html), /Dados desatualizados/);
     assert.match(visible(html), /R\$ 8\.258,91|R\$ 7\.770,11/);
     // J-567 (CV-13): o mês em minúscula no meio da frase
-    assert.match(visible(html), /Os últimos dados confirmados de outubro de 2026 continuam/, `${appearance}: o mês em minúscula`);
+    assert.match(visible(html), /margem por organização · outubro de 2026/, `${appearance}: o mês em minúscula`);
   }
 });
 
@@ -415,7 +415,7 @@ test("T-UI-3 (B-ASS-12, Emenda 1.3) rastreamento sem preço: 'Rastreamento sem p
     assert.match(detail, /Grupo Vale · rastreamento sem preço cadastrado/, `${appearance}: o texto do grupo`);
     assert.match(detail, /O rastreamento desta organização não tem preço cadastrado; sem assinatura, não há margem do mês\./, `${appearance}: a nota`);
     assert.doesNotMatch(detail, /Sem assinatura|sem assinatura própria|filial|A matriz assina pelo grupo/, `${appearance}: nada de filial`);
-    const initial = visible(screen(data, appearance));
+    const initial = screen(data, appearance); // a dica fica no title do botão
     for (const hint of HINTS[appearance] ?? []) assert.match(initial, hint, appearance);
     const group = visible(screen(data, appearance, { ui: { ...INITIAL_UI, modo: "group" as const, aberta: "g:g1" } }));
     assert.match(group, /Vale Taubaté desde [^·]+ · rastreamento sem preço/, `${appearance}: o membro do grupo`);

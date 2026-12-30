@@ -107,7 +107,7 @@ test("saúde: cartão filtra, chip limpa; gráfico entre os cartões e a lista f
   assert.equal(cards(page.container)[0].getAttribute("aria-pressed"), "true");
   await press(cards(page.container)[2]);
   assert.equal(rows(page.container).length, 1);
-  assert.match(text(rows(page.container)[0]), /Redis/);
+  assert.match(text(rows(page.container)[0]), /Memória rápida/);
   assert.match(text(page.container), /Filtro: Serviços indisponíveis/);
   await press(elements(page.container, (el) => el.getAttribute("aria-label") === "Limpar filtro")[0]);
   assert.equal(rows(page.container).length, 3);
@@ -119,8 +119,8 @@ test("saúde: cartão filtra, chip limpa; gráfico entre os cartões e a lista f
 
   await press(elements(bars, (el) => el.localName === "button")[0]);
   assert.equal(rows(page.container).length, 1);
-  assert.match(text(rows(page.container)[0]), /Postgres/);
-  assert.match(text(page.container), /Filtro: Serviço Postgres/);
+  assert.match(text(rows(page.container)[0]), /Banco de dados/);
+  assert.match(text(page.container), /Filtro: Serviço Banco de dados/);
   await page.unmount();
 });
 

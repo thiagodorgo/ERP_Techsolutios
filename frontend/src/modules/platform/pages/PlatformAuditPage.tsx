@@ -5,11 +5,11 @@ export const PLATFORM_HONEST_STOP = true;
 export function PlatformAuditPage() {
   return (
     <section className="page-stack">
-      <PageHeader kicker="Plataforma" title="Auditoria da Plataforma" subtitle="trilha global de eventos da plataforma" />
+      <PageHeader kicker="Plataforma" title="Auditoria da Plataforma" subtitle="Consulte os eventos das organizações e acompanhe as alterações." />
       <StatePanel
         tone="empty"
-        title="Trilha global ainda sem fonte"
-        detail="A plataforma ainda não oferece uma consulta consolidada de auditoria entre organizações. A auditoria por organização continua disponível dentro do respectivo contexto. Esta tela permanece sem indicadores ou eventos até existir uma fonte global real."
+        title="Trilha global ainda não disponível"
+        detail="Para consultar os eventos de uma organização, abra a auditoria dentro dela. A consulta conjunta de todas as organizações ainda está indisponível."
       />
     </section>
   );

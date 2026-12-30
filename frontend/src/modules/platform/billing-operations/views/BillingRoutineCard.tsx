@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 import { capitalize, monthLabel, monthShort } from "../billing-ops.labels";
 import { FILTERS, type Row } from "../billing-ops.state";
-import { Card, type BillingOpsViewProps } from "./billingOps.shared";
+import { BillingSection, type BillingOpsViewProps } from "./billingOps.shared";
 
 // B-ASS-10c-OPERACAO / B-CONFIGURACOES-USUARIO (F7) — a rotina do mês (cada passo filtra a lista) e os meses de uma
 // organização, no detalhe da linha. O desenho da tela é o `BillingOpsViewA`.
@@ -67,7 +67,7 @@ export function BillingRoutineCard({ model, onTarget, canOpenChannel }: Pick<Bil
   const liveOnUnpaid = rows.filter((row) => row.backlog === "live_on_unpaid").length;
   const alvo = model.ui.alvo;
   return (
-    <Card title={`Rotina de ${monthLabel(model.month)}`} hint="Cada passo filtra a lista de organizações">
+    <BillingSection title={`Rotina de ${monthLabel(model.month)}`} hint="Cada passo filtra a lista de organizações">
       <div className="cb-checks">
         <Step target="todos" ok={rows.length > 0 && closed === rows.length} title="Demonstrativos fechados" sub={model.month === model.currentMonth ? "o mês ainda está em aberto" : "fechamento do mês"} right={value(`${closed} de ${rows.length}`)} pressed={alvo === null} onTarget={onTarget} />
         <Step target="perfil" ok={profileMissing === 0} title="Perfis de cobrança completos" sub={profileMissing ? "sem perfil a cobrança não sai" : "todas podem ser cobradas"} right={value(`${rows.length - profileMissing} de ${rows.length}`)} pressed={alvo === "perfil"} onTarget={onTarget} />
@@ -79,6 +79,6 @@ export function BillingRoutineCard({ model, onTarget, canOpenChannel }: Pick<Bil
           <Step target="canal" ok={model.channel.state === "ok" && model.channel.on} title="Canal de cobrança" sub={model.channel.hint} right={model.channel.value} pressed={model.ui.canal} onTarget={onTarget} />
         ) : null}
       </div>
-    </Card>
+    </BillingSection>
   );
 }

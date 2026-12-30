@@ -1,13 +1,15 @@
-import { AlertTriangle, Lock, RefreshCw, Scale, type LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
+import { RefreshCw, Scale } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { PlatformVehicleCollectionPage } from "./VehicleCollectionPage";
 
-import { Alert, Skeleton } from "../../../../components/ui";
+import { PageHeader, StatePanel, StaleDataBanner } from "../../../../components/patterns";
+import { Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { SingleDesignNotice } from "../../../appearance";
 import { billingOpsAccess, type BillingOpsAccess } from "../billing-ops.access";
-import { buildBillingOpsView, clearTarget, INITIAL_UI, selectTarget, setSearch, toggleRow, type BillingOpsUi, type BillingOpsView, type Row } from "../billing-ops.state";
+import { buildBillingOpsView, clearTarget, INITIAL_UI, selectTarget, toggleRow, type BillingOpsUi, type BillingOpsView, type Row } from "../billing-ops.state";
 import { currentMonthInSaoPaulo, shiftMonth, todayInSaoPaulo } from "../billing-ops.service";
 import type { BillingOpsData } from "../billing-ops.types";
 import { useBillingOps, type DetailReading } from "../useBillingOps";
@@ -16,34 +18,15 @@ import { BillingOpsDialogs, type DialogAction } from "../components/BillingOpsDi
 import { ProviderPanel } from "../components/ProviderPanel";
 import { ReconciliationsDialog } from "../components/ReconciliationsDialog";
 import { BillingOpsViewA } from "../views/BillingOpsViewA";
-import { readAtLabel, type BillingOpsViewProps } from "../views/billingOps.shared";
+import { type BillingOpsViewProps } from "../views/billingOps.shared";
 
 // B-CONFIGURACOES-USUARIO (F7) — a Cobrança tem um só desenho, o A.
 
 function StateHeader() {
-  return (
-    <div className="pat-page-header">
-      <div className="pat-page-header__lead">
-        <div className="pat-page-header__kicker">Plataforma · cobrança das organizações</div>
-        <h1 className="pat-page-header__title">Cobrança</h1>
-        <p className="pat-page-header__subtitle">Demonstrativos, cobranças, notas e canal das organizações</p>
-      </div>
-    </div>
-  );
+  return <PageHeader kicker="Plataforma · cobrança das organizações" title="Cobrança" subtitle="Demonstrativos, cobranças, notas e canal das organizações" />;
 }
 
-function StatePanel({ icon: Icon, tone, title, detail, children }: { readonly icon: LucideIcon; readonly tone: "danger" | "info"; readonly title: string; readonly detail: string; readonly children?: ReactNode }) {
-  return (
-    <section className={`cb-state cb-state--${tone}`} role={tone === "danger" ? "alert" : "status"}>
-      <span className="cb-state__icon" aria-hidden="true">
-        <Icon size={26} />
-      </span>
-      <div className="cb-state__title">{title}</div>
-      <div className="cb-state__detail">{detail}</div>
-      {children}
-    </section>
-  );
-}
+
 
 export function LoadingScreen() {
   return (
@@ -71,7 +54,7 @@ export function PlatformBillingOpsScreen({ data, model, access, details, channel
     return (
       <div className="cb-view">
         <StateHeader />
-        <StatePanel icon={Lock} tone="danger" title="Acesso não permitido" detail="Seu perfil não tem permissão para ver a cobrança das organizações." />
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem permissão para ver a cobrança das organizações." />
       </div>
     );
   }
@@ -80,12 +63,10 @@ export function PlatformBillingOpsScreen({ data, model, access, details, channel
     return (
       <div className="cb-view">
         <StateHeader />
-        <StatePanel icon={AlertTriangle} tone="danger" title="Não foi possível carregar a cobrança" detail="A lista de organizações não respondeu. Nenhum número é exibido enquanto não houver resposta confirmada.">
-          <button type="button" className="pat-btn pat-btn--primary" onClick={handlers.onRefresh}>
+        <StatePanel tone="error" title="Não foi possível carregar a cobrança" detail="A lista de organizações não respondeu. Nenhum número é exibido enquanto não houver resposta confirmada." actions={<> <button type="button" className="pat-btn pat-btn--primary" onClick={handlers.onRefresh}>
             <RefreshCw size={14} aria-hidden="true" />
             Tentar de novo
-          </button>
-        </StatePanel>
+          </button> </>} />
       </div>
     );
   }
@@ -93,13 +74,8 @@ export function PlatformBillingOpsScreen({ data, model, access, details, channel
     <>
       {data.stale ? (
         <div className="cb-stale">
-          <Alert title="Dados desatualizados" tone="warning">
-            Não foi possível reler a situação. Os números abaixo são da leitura das {readAtLabel(data.readAt)}; nada foi alterado.{" "}
-            <button type="button" className="pat-btn" onClick={handlers.onRefresh}>
-              <RefreshCw size={13} aria-hidden="true" />
-              Tentar de novo
-            </button>
-          </Alert>
+          <StaleDataBanner lastUpdatedAt={data.readAt} onRetry={handlers.onRefresh} />
+          <p className="cb-card__hint">A atualização falhou e nada foi alterado. Os valores são da última consulta.</p>
         </div>
       ) : null}
       <BillingOpsViewA model={model} access={access} details={details} channelPanel={channelPanel} {...handlers} />
@@ -131,6 +107,18 @@ function BillingOpsContent() {
   const actions = useBillingOpsActions(access);
   const model = useMemo(() => buildBillingOpsView({ data: reading.data, month, ui, today, currentMonth, serverOff }), [reading.data, month, ui, today, currentMonth, serverOff]);
 
+  const searchStatements = useCallback((term: string) => {
+    const query = term.trim().toLocaleLowerCase("pt-BR");
+    return model.monthRows
+      .filter(({ org }) => org.name.toLocaleLowerCase("pt-BR").includes(query))
+      .map(({ key, org }) => ({
+        id: key,
+        label: org.name,
+        open: () => setUi((current) => ({ ...clearTarget(current), aberta: key })),
+      }));
+  }, [model.monthRows]);
+  usePaletteSource(access.read && reading.data.listState === "ok" ? searchStatements : null);
+
   // A linha que abre lê o detalhe e as cobranças do demonstrativo (uma vez; depois de uma escrita, de novo).
   const openRow = model.rows.find((row) => row.key === ui.aberta) ?? null;
   const { loadDetail, details } = reading;
@@ -150,7 +138,6 @@ function BillingOpsContent() {
     },
     onToggleRow: (key) => setUi((current) => toggleRow(current, key)),
     onClearTarget: () => setUi((current) => clearTarget(current)),
-    onSearch: (text) => setUi((current) => setSearch(current, text)),
     onMonth: (next) => {
       setMonth(next);
       setUi((current) => ({ ...current, aberta: null }));

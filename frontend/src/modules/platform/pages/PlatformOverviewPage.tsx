@@ -1,8 +1,8 @@
 import { Activity, Building2, Info, Users } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { KpiStatCard, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
+import { PageHeader, KpiStatCard, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
 import { Skeleton } from "../../../components/ui";
 import { usePlatformOverview } from "../usePlatformOverview";
 import {
@@ -57,12 +57,11 @@ function statusView(status: string): { label: string; token: string } {
 function PlatformHeader({ onRefresh }: { readonly onRefresh?: () => void }) {
   const navigate = useNavigate();
   return (
-    <header style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 20, flexWrap: "wrap", gap: 10 }}>
-      <div>
-        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 800, letterSpacing: "-.3px", color: "var(--text-strong)" }}>Visão Geral da Plataforma</h1>
-        <p style={{ margin: "3px 0 0", fontSize: 13, color: "var(--text-secondary)", fontWeight: 500 }}>{SUBTITLE}</p>
-      </div>
-      <div style={{ display: "flex", gap: 8 }}>
+    <PageHeader
+      kicker="Plataforma"
+      title="Visão Geral da Plataforma"
+      subtitle={SUBTITLE}
+      actions={<>
         {onRefresh ? (
           <button type="button" className="pat-btn" onClick={onRefresh}>
             <Activity size={14} aria-hidden="true" />
@@ -73,8 +72,8 @@ function PlatformHeader({ onRefresh }: { readonly onRefresh?: () => void }) {
           <Building2 size={14} aria-hidden="true" />
           Ver organizações
         </button>
-      </div>
-    </header>
+      </>}
+    />
   );
 }
 
@@ -85,7 +84,8 @@ const ORG_COLUMNS = "minmax(0,2.4fr) minmax(0,1.1fr) minmax(0,.8fr) minmax(0,.8f
 export function PlatformOverviewView({ data, onRefresh }: { data: PlatformOverviewData; onRefresh?: () => void }) {
   const navigate = useNavigate();
   const { activeOrgs, totalOrgs, totalUsers, systemOrg } = customerOverviewMetrics(data);
-  const { orgs } = data;
+  const [activeOnly, setActiveOnly] = useState(false);
+  const orgs = activeOnly ? data.orgs.filter((org) => org.status === "active" && !isPlatformSystemOrg(org)) : data.orgs;
   const open = (id: string) => navigate(`/platform/tenants/${id}`);
 
   return (
@@ -103,6 +103,8 @@ export function PlatformOverviewView({ data, onRefresh }: { data: PlatformOvervi
           tag={{ label: "Ativas", bg: tint("--color-status-success"), fg: "var(--color-status-success)" }}
           value={formatCount(activeOrgs)}
           label="Organizações ativas"
+          pressed={activeOnly}
+          onClick={() => setActiveOnly((selected) => !selected)}
           hint={`de ${formatCount(totalOrgs)} organizações${systemOrg ? ", sem a organização de sistema" : ""}`}
         />
         <KpiStatCard
@@ -112,6 +114,7 @@ export function PlatformOverviewView({ data, onRefresh }: { data: PlatformOvervi
           tag={{ label: "Total", bg: tint("--color-status-success"), fg: "var(--color-status-success)" }}
           value={formatCount(totalUsers)}
           label="Usuários totais"
+          onClick={() => navigate("/platform/tenants?ordem=usuarios")}
           hint={systemOrg ? "sem usuários da organização de sistema" : "somando todas as organizações"}
         />
         {/* Selo §7: receita e disponibilidade não têm fonte real ainda — dito com honestidade, sem número
@@ -121,7 +124,7 @@ export function PlatformOverviewView({ data, onRefresh }: { data: PlatformOvervi
           <div>
             <h2 className="pat-card__title">Receita e disponibilidade</h2>
             <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 3, lineHeight: 1.45 }}>
-              Métricas de receita recorrente e disponibilidade ficam disponíveis após a ativação da infraestrutura cloud — nenhuma estimativa é exibida enquanto não houver medição real.
+              A receita recorrente e a disponibilidade serão exibidas quando a medição na nuvem estiver ativa.
             </div>
           </div>
         </div>
@@ -132,7 +135,7 @@ export function PlatformOverviewView({ data, onRefresh }: { data: PlatformOvervi
         <div className="pat-table__topbar">
           <div>
             <div className="pat-table__title">Organizações</div>
-            {data.totalOrgs > orgs.length ? <div className="pat-table__subtitle">{`Mostrando as primeiras ${formatCount(orgs.length)} de ${formatCount(data.totalOrgs)}`}</div> : null}
+            {activeOnly ? <button type="button" className="pat-link" onClick={() => setActiveOnly(false)}>Limpar filtro de ativas</button> : data.totalOrgs > orgs.length ? <div className="pat-table__subtitle">{`Mostrando as primeiras ${formatCount(orgs.length)} de ${formatCount(data.totalOrgs)}`}</div> : null}
           </div>
           <button type="button" className="pat-link" onClick={() => navigate("/platform/tenants")}>
             Ver todas
@@ -145,6 +148,7 @@ export function PlatformOverviewView({ data, onRefresh }: { data: PlatformOvervi
           <span style={{ textAlign: "right" }}>MÓDULOS</span>
           <span style={{ textAlign: "right" }}>CRIADA EM</span>
         </div>
+        {activeOnly && !orgs.length ? <StatePanel tone="empty" title="Nenhuma organização ativa nesta lista" detail="Limpe o filtro para consultar as demais organizações." /> : null}
         {orgs.map((org: PlatformOverviewOrg) => {
           const status = statusView(org.status);
           const isSystemOrg = isPlatformSystemOrg(org);
@@ -161,7 +165,7 @@ export function PlatformOverviewView({ data, onRefresh }: { data: PlatformOvervi
                   open(org.id);
                 }
               }}
-              style={{ gridTemplateColumns: ORG_COLUMNS, padding: "9px 18px", cursor: isSystemOrg ? "default" : "pointer" }}
+              style={{ gridTemplateColumns: ORG_COLUMNS, padding: "4px 18px", minHeight: 44, boxSizing: "border-box", cursor: isSystemOrg ? "default" : "pointer" }}
             >
               <span title={org.name} style={{ fontSize: 13.5, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                 {org.name}

@@ -1,3 +1,4 @@
+if (typeof window !== "undefined" && import.meta.env?.MODE) void import("./platform-modules.css");
 import { Save } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
@@ -32,6 +33,7 @@ function TenantModulesScreen({ tenantId }: { readonly tenantId: string }) {
   const canManageModules = permissions.includes("platform:modules:manage");
   const [tenant, setTenant] = useState<PlatformTenant | null>(null);
   const [modules, setModules] = useState<PlatformModule[]>([]);
+  const [openModule, setOpenModule] = useState<string | null>(null);
   const [enabledModules, setEnabledModules] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -66,7 +68,7 @@ function TenantModulesScreen({ tenantId }: { readonly tenantId: string }) {
 
   const groupedModules = useMemo(
     () => ({
-      MVP: modules.filter((module) => module.category === "MVP"),
+      "Módulos disponíveis": modules.filter((module) => module.category === "MVP"),
       "Fase 2": modules.filter((module) => module.category === "Fase 2"),
       Enterprise: modules.filter((module) => module.category === "Enterprise"),
     }),
@@ -133,7 +135,7 @@ function TenantModulesScreen({ tenantId }: { readonly tenantId: string }) {
     void detailState.refresh();
   };
   if (refused || detailState.data.forbidden) {
-    return <ModulesState tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem permissão para consultar os módulos desta organização." />;
+    return <ModulesState tone="forbidden" title="Sem acesso aos módulos" detail="Seu perfil não tem permissão para consultar os módulos desta organização." />;
   }
   if (error || !tenant) {
     return <ModulesState tone="error" title="Módulos não encontrados" detail={error ?? "Não foi possível carregar os módulos."} onRetry={retry} />;
@@ -174,20 +176,25 @@ function TenantModulesScreen({ tenantId }: { readonly tenantId: string }) {
 
       {modules.length === 0 ? <StatePanel tone="empty" title="Nenhum módulo" detail="Ainda não há módulos para mostrar nesta organização." /> : null}
 
-      {modules.length > 0 ? Object.entries(groupedModules).map(([category, items]) => (
+      {modules.length > 0 ? Object.entries(groupedModules).filter(([, items]) => items.length > 0).map(([category, items]) => (
         <Card key={category} title={category}>
           <div className="platform-module-grid">
             {items.map((module) => (
               <article key={module.key} className="platform-module-card">
                 <header>
-                  <div>
+                  <button
+                    type="button"
+                    className="pat-link"
+                    aria-expanded={openModule === module.key}
+                    onClick={() => setOpenModule((current) => current === module.key ? null : module.key)}
+                  >
                     <strong>{module.name}</strong>
-                    <p>{module.description}</p>
-                  </div>
+                  </button>
                   <Badge tone={!module.availableInPlan ? "danger" : enabledModules.includes(module.key) ? "success" : "default"}>
-                    {!module.availableInPlan ? "bloqueado" : enabledModules.includes(module.key) ? "habilitado" : "desabilitado"}
+                    {!module.availableInPlan ? "Bloqueado" : enabledModules.includes(module.key) ? "Ligado" : "Desligado"}
                   </Badge>
                 </header>
+                {openModule === module.key ? <p>{module.description || "Descrição indisponível."}</p> : null}
                 {canManageModules ? (
                   <Checkbox
                     label={module.availableInPlan ? "Habilitar módulo" : "Bloqueado pelo plano"}

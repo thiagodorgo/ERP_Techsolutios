@@ -220,7 +220,7 @@ test("T-UI-1 (b) B: o texto de cada bloco é o literal formatado do campo que o 
   const { container, unmount } = await mount(React.createElement(VIEWS.B as never, props(model) as never));
   try {
     // O fechamento e a ponte também filtram por custo e margem. Aqui medimos os blocos originais da Analítica.
-    const analyticBlocks = elements(container, (el) => ["cb-kpis", "cb-mini-grid", "cb-ana"].includes(el.getAttribute("class") ?? ""));
+    const analyticBlocks = elements(container, (el) => ["cb-kpis", "pat-filtro-chip-bar", "cb-ana"].includes(el.getAttribute("class") ?? ""));
     for (const [alvo, expected] of Object.entries(TABLE_B)) {
       const blocks = analyticBlocks.flatMap((section) => elements(section, (el) => el.getAttribute("data-alvo") === alvo));
       assert.ok(blocks.length > 0, `bloco ${alvo} ausente na B`);
@@ -259,7 +259,7 @@ test("T-UI-1 (b′) B: dispersão, situação, faixa e indicador pequeno filtram
     const band = elements(container, (el) => el.localName === "button" && /^Negativa: 1 organização/.test(el.getAttribute("aria-label") ?? ""))[0]!;
     assert.ok(band, "a coluna da faixa negativa é botão");
     await click(band);
-    const mini = elements(container, (el) => el.localName === "button" && (el.parentNode as MiniDomElement).getAttribute?.("data-alvo") === "plat")[0]!;
+    const mini = elements(container, (el) => el.localName === "button" && el.getAttribute("class") === "pat-btn" && el.getAttribute("data-alvo") === "plat")[0]!;
     assert.ok(mini, "o indicador pequeno é botão");
     await click(mini);
     assert.deepEqual(targets, ["org:t1", "alert:critical", "faixa:neg", "plat"]);

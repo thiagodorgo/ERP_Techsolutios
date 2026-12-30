@@ -3,7 +3,7 @@ import { useSyncExternalStore, type ReactNode } from "react";
 
 import { MonthSeriesChart, ProportionBar, ProportionBars, type MonthSeriesPoint, type ProportionBarItem } from "../../../../components/charts";
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
-import { KpiStatCard, StatusPill } from "../../../../components/patterns";
+import { PageHeader, KpiStatCard, StatusPill } from "../../../../components/patterns";
 import { canCreateGroup, type CloudBillingAccess } from "../cloud-billing.access";
 import {
   ALERT_LABEL,
@@ -89,15 +89,11 @@ export function MonthSelect({ model, onMonth }: { readonly model: CloudBillingVi
 export function CloudBillingHeader({ model, access, onMonth, onAction }: Pick<CloudBillingViewProps, "model" | "access" | "onMonth" | "onAction">) {
   const updated = model.lastCompletedRun ? `atualizado em ${formatDateTime(model.lastCompletedRun.completedAt ?? model.lastCompletedRun.createdAt)}` : "sem rateio concluído";
   return (
-    <div className="pat-page-header">
-      <div className="pat-page-header__lead">
-        <div className="pat-page-header__kicker">Plataforma · custo e margem</div>
-        <h1 className="pat-page-header__title">Custo da nuvem</h1>
-        <p className="pat-page-header__subtitle">
-          Custo da nuvem e margem por organização · {monthLabel(model.month)} · {updated}
-        </p>
-      </div>
-      <div className="pat-page-header__actions">
+    <PageHeader
+      kicker="Plataforma · custo e margem"
+      title="Custo da nuvem"
+      subtitle={<>Custo da nuvem e margem por organização · {monthLabel(model.month)} · {updated}</>}
+      actions={<>
         <MonthSelect model={model} onMonth={onMonth} />
         <button type="button" className="pat-btn" onClick={() => onAction({ kind: "fx" })}>
           <DollarSign size={14} aria-hidden="true" />
@@ -115,8 +111,8 @@ export function CloudBillingHeader({ model, access, onMonth, onAction }: Pick<Cl
             Importar arquivo de custo
           </button>
         ) : null}
-      </div>
-    </div>
+      </>}
+    />
   );
 }
 
@@ -476,20 +472,7 @@ export function ChartLegend({ items }: { readonly items: readonly { readonly lab
   );
 }
 
-export function Card({ title, hint, legend, className, children }: { readonly title: string; readonly hint?: string; readonly legend?: ReactNode; readonly className?: string; readonly children: ReactNode }) {
-  return (
-    <section className={className ? `cb-card ${className}` : "cb-card"} aria-label={title}>
-      <div className="cb-card__head">
-        <div>
-          <h2 className="cb-card__title">{title}</h2>
-          {hint ? <div className="cb-card__hint">{hint}</div> : null}
-        </div>
-        {legend}
-      </div>
-      {children}
-    </section>
-  );
-}
+export { BillingSection } from "../../BillingSection";
 
 // ---- a lista (as três visões) ---------------------------------------------------------------------------------------
 export function AlertPill({ alert, label }: { readonly alert: AlertKind; readonly label?: string }) {

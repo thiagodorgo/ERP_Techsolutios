@@ -17,9 +17,9 @@ test("T29 readiness 200 exibe os três serviços, latências e revisão reais", 
   try {
     const result = await getPlatformHealth();
     const html = renderToString(<PlatformHealthView data={result} />);
-    assert.match(html, /Postgres/);
-    assert.match(html, /Redis/);
-    assert.match(html, /Worker/);
+    assert.match(html, /Banco de dados/);
+    assert.match(html, /Memória rápida/);
+    assert.match(html, /Tarefas em segundo plano/);
     assert.match(html, /11 ms/);
     assert.match(html, /7 ms/);
     assert.match(html, /2\.1\.0/);
@@ -41,9 +41,9 @@ test("T30 readiness 503 preserva o corpo e distingue dependências", async () =>
     const result = await getPlatformHealth();
     const html = renderToString(<PlatformHealthView data={result} />);
     assert.match(html, /Sistema não pronto/);
-    assert.match(html, /Postgres/);
+    assert.match(html, /Banco de dados/);
     assert.match(html, /Indisponível/);
-    assert.match(html, /Redis/);
+    assert.match(html, /Memória rápida/);
     assert.match(html, /Operacional/);
   } finally {
     globalThis.fetch = original;
@@ -75,6 +75,6 @@ test("T31 falha de rede é honesta e a rota pública não recebe autorização",
 test("T32 Saúde remove números antigos e mantém o selo de observabilidade", () => {
   const html = renderToString(<PlatformHealthView data={{ status: "ready", version: "real", commit: "real", checks: { postgres: { status: "up" }, redis: { status: "up" }, worker: { status: "healthy", ageSeconds: null } }, source: "api", stale: false }} />);
   assert.match(html, /Monitoramento em preparação/);
-  assert.match(html, /Uptime, latência p95, erros/);
+  assert.match(html, /tempo em operação, a velocidade de resposta, os erros/);
   assert.doesNotMatch(html, /128 ms|99,98%|Degradado|Último backup/);
 });

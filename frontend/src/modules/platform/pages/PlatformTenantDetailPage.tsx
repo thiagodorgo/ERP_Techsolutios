@@ -1,3 +1,4 @@
+if (typeof window !== "undefined" && import.meta.env?.MODE) void import("./platform-detail.css");
 import { Boxes, ChevronLeft, Info, Users, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
@@ -72,15 +73,13 @@ function DetailTopBar() {
   const navigate = useNavigate();
   const location = useLocation();
   return (
-    <button type="button" className="pat-link" style={{ display: "inline-flex", alignItems: "center", gap: 4, marginBottom: 16 }} onClick={() => navigate(`/platform/tenants${location.search}`)}>
+    <button type="button" className="pat-link platform-detail-1" onClick={() => navigate(`/platform/tenants${location.search}`)}>
       <ChevronLeft size={16} aria-hidden="true" />
       Voltar para organizações
     </button>
   );
 }
 
-const USER_COLUMNS = "minmax(0,2fr) minmax(0,1.4fr) minmax(0,.7fr)";
-const EMPTY_TEXT = { fontSize: 13, color: "var(--text-muted)" } as const;
 
 // Composição rica com DADO REAL (cabeçalho + stats reais + selo honesto + módulos + usuários). Exportada
 // para teste direto (render síncrono com dado real, sem depender do fetch assíncrono do hook).
@@ -89,29 +88,34 @@ export function PlatformTenantDetailView({ detail, usage = null, fleet = null, o
   const isSystemOrg = organization?.system ?? detail.slug === PLATFORM_SYSTEM_ORG_SLUG;
   const actionsAllowed = organization ? !organization.system && !stale : false;
   const userCount = detail.users.length;
+  const [activeOnly, setActiveOnly] = useState(false);
+  const [enabledOnly, setEnabledOnly] = useState(false);
+  const [openEmail, setOpenEmail] = useState<string | null>(null);
+  const users = activeOnly ? detail.users.filter((user) => user.status === "active") : detail.users;
+  const modules = enabledOnly ? detail.modules.filter((item) => item.enabled) : detail.modules;
 
   return (
-    <div style={{ color: "var(--text-strong)" }}>
+    <div className="platform-detail-2">
       <DetailTopBar />
       {stale ? <StaleDataBanner lastUpdatedAt={null} onRetry={() => onRetry?.()} /> : null}
 
       {/* Cabeçalho da referência: iniciais + nome + linha de resumo; ações e situação à direita. */}
-      <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 18, flexWrap: "wrap", gap: 12 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 14, minWidth: 0 }}>
+      <header className="platform-detail-3">
+        <div className="platform-detail-4">
           <InitialsAvatar name={detail.name} size={52} />
-          <div style={{ minWidth: 0 }}>
-            <h1 title={detail.name} style={{ margin: 0, fontSize: 22, fontWeight: 800, letterSpacing: "-.4px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{detail.name}</h1>
-            <div style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 3 }}>
+          <div className="platform-detail-5">
+            <h1 title={detail.name} className="platform-detail-6">{detail.name}</h1>
+            <div className="platform-detail-7">
               {organization?.group?.name ? <strong>{organization.group.name}</strong> : null}
               {organization?.group?.name ? " · " : null}
               {detail.subscription === null ? "Sem plano contratado" : detail.subscription.planName}
               {" · "}criada em {formatCreatedAt(detail.createdAt)}
               {" · "}{userCount === 1 ? "1 usuário" : `${userCount} usuários`}
             </div>
-            {isSystemOrg ? <div style={{ marginTop: 5, fontSize: 11.5, fontWeight: 700, color: "var(--color-status-info)" }}>Organização de sistema</div> : null}
+            {isSystemOrg ? <div className="platform-detail-8">Organização de sistema</div> : null}
           </div>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <div className="platform-detail-9">
           {organization && actionsAllowed ? <OrganizationActionBar organization={organization} permissions={permissions} actionsAllowed onAction={onAction} /> : null}
           <StatusPill label={status.label} {...pillColors(status.token)} />
         </div>
@@ -129,7 +133,12 @@ export function PlatformTenantDetailView({ detail, usage = null, fleet = null, o
           iconColor="var(--color-status-success)"
           value={String(userCount)}
           label="Usuários"
-          hint="cadastrados na organização"
+          pressed={activeOnly}
+          onClick={() => {
+            setActiveOnly((current) => !current);
+            setOpenEmail(null);
+          }}
+          hint={activeOnly ? "Exibindo apenas ativos" : "cadastrados na organização"}
         />
         <KpiStatCard
           icon={Boxes}
@@ -137,15 +146,17 @@ export function PlatformTenantDetailView({ detail, usage = null, fleet = null, o
           iconColor="var(--color-status-info)"
           value={`${detail.modules.filter((m) => m.enabled).length} de ${detail.modules.length}`}
           label="Módulos habilitados"
+          pressed={enabledOnly}
+          onClick={() => setEnabledOnly((current) => !current)}
           hint="do catálogo disponível"
         />
         {/* Selo §7: receita e disponibilidade não têm fonte real ainda — sem número fabricado no lugar. */}
-        <div className="pat-card" style={{ gridColumn: "span 2", display: "flex", alignItems: "center", gap: 13, borderStyle: "dashed" }}>
-          <Info size={18} aria-hidden="true" style={{ color: "var(--color-status-info)", flexShrink: 0 }} />
+        <div className="pat-card platform-detail-10">
+          <Info size={18} aria-hidden="true" className="platform-detail-11" />
           <div>
             <h2 className="pat-card__title">Receita e disponibilidade</h2>
-            <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 3, lineHeight: 1.45 }}>
-              Métricas de receita recorrente e disponibilidade ficam disponíveis após a ativação da infraestrutura cloud — nenhuma estimativa é exibida enquanto não houver medição real.
+            <div className="platform-detail-12">
+              A receita recorrente e a disponibilidade serão exibidas quando a medição na nuvem estiver ativa.
             </div>
           </div>
         </div>
@@ -153,15 +164,16 @@ export function PlatformTenantDetailView({ detail, usage = null, fleet = null, o
 
       {/* Duas colunas da referência: módulos contratados e, no lugar da saúde do sistema (sem fonte), o uso medido.
           B-ASS-10b (T5, F10) — o uso só entra quando a página o monta (com `platform:cloud-usage:read`). */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 14, alignItems: "start", marginBottom: 14 }}>
+      <div className="platform-detail-13">
         <section className="pat-card">
-          <h2 className="pat-card__title" style={{ marginBottom: 14 }}>Módulos contratados</h2>
-          {detail.modules.length === 0 ? (
-            <div style={EMPTY_TEXT}>Nenhum módulo cadastrado para esta organização.</div>
+          <h2 className="pat-card__title platform-detail-14">Módulos contratados</h2>
+          {enabledOnly ? <button type="button" className="pat-link" onClick={() => setEnabledOnly(false)}>Mostrar todos os módulos</button> : null}
+          {modules.length === 0 ? (
+            <div className="platform-detail-15">{enabledOnly ? "Nenhum módulo habilitado." : "Nenhum módulo cadastrado para esta organização."}</div>
           ) : (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-              {detail.modules.map((module) => (
-                <span key={module.key} title={module.enabled ? "Habilitado" : "Não habilitado"} style={{ display: "inline-flex" }}>
+            <div className="platform-detail-16">
+              {modules.map((module) => (
+                <span key={module.key} title={module.enabled ? "Habilitado" : "Não habilitado"} className="platform-detail-17">
                   {module.enabled ? (
                     <StatusPill label={module.label} bg={tint("--color-status-success")} fg="var(--color-status-success)" />
                   ) : (
@@ -182,30 +194,46 @@ export function PlatformTenantDetailView({ detail, usage = null, fleet = null, o
         <div className="pat-table__topbar">
           <div className="pat-table__title">Usuários</div>
         </div>
-        {userCount === 0 ? (
-          <div style={{ ...EMPTY_TEXT, padding: 18 }}>Nenhum usuário cadastrado nesta organização.</div>
+        {activeOnly ? <button type="button" className="pat-link" onClick={() => setActiveOnly(false)}>Mostrar todos os usuários</button> : null}
+        {users.length === 0 ? (
+          <div className="platform-detail-18">{activeOnly ? "Nenhum usuário ativo." : "Nenhum usuário cadastrado nesta organização."}</div>
         ) : (
           <>
-            <div className="pat-table__head" style={{ gridTemplateColumns: USER_COLUMNS }}>
+            <div className="pat-table__head platform-detail-19">
               <span>USUÁRIO</span>
               <span>PERFIL</span>
-              <span style={{ textAlign: "right" }}>STATUS</span>
+              <span className="platform-detail-20">STATUS</span>
             </div>
-            {detail.users.map((user) => {
+            {users.map((user) => {
               const userStatus = userStatusView(user.status);
+              const expanded = openEmail === user.email;
               return (
-                <div key={user.email} className="pat-table__row" style={{ gridTemplateColumns: USER_COLUMNS, paddingBlock: 4 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                    <InitialsAvatar name={user.name} />
-                    <div style={{ minWidth: 0 }}>
-                      <div title={user.name} style={{ fontSize: 13.5, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{user.name}</div>
-                      <div title={user.email} style={{ fontSize: 11.5, color: "var(--text-muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{user.email}</div>
-                    </div>
+                <div key={user.email}>
+                  <button
+                    type="button"
+                    aria-expanded={expanded}
+                    className="pat-table__row platform-detail-21"
+                    onClick={() => setOpenEmail(expanded ? null : user.email)}
+                  >
+                    <span className="platform-detail-22">
+                      <InitialsAvatar name={user.name} />
+                      <span className="platform-detail-5">
+                        <span title={user.name} className="platform-detail-23">{user.name}</span>
+                        <span title={user.email} className="platform-detail-24">{user.email}</span>
+                      </span>
+                    </span>
+                    <span className="platform-detail-25">{user.roleLabel ?? "—"}</span>
+                    <span className="platform-detail-20">
+                      <StatusPill sm label={userStatus.label} {...pillColors(userStatus.token)} />
+                    </span>
+                </button>
+                {expanded ? (
+                  <div className="pat-ab-detail-grid">
+                    <div>Nome completo · {user.name}</div>
+                    <div>E-mail · {user.email}</div>
+                    <div>Perfil · {user.roleLabel ?? "—"}</div>
                   </div>
-                  <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>{user.roleLabel ?? "—"}</span>
-                  <span style={{ textAlign: "right" }}>
-                    <StatusPill sm label={userStatus.label} {...pillColors(userStatus.token)} />
-                  </span>
+                ) : null}
                 </div>
               );
             })}
@@ -220,7 +248,7 @@ export function PlatformTenantDetailView({ detail, usage = null, fleet = null, o
 export function PlatformTenantDetailContent({ data, loading, usage = null, onRetry }: { data: PlatformTenantDetailData; loading: boolean; usage?: ReactNode; onRetry?: () => void }) {
   const { detail, forbidden, notFound, source } = data;
   const frame = (body: ReactNode) => (
-    <div style={{ color: "var(--text-strong)" }}>
+    <div className="platform-detail-2">
       <DetailTopBar />
       {body}
     </div>
@@ -263,7 +291,7 @@ export function PlatformTenantDetailContent({ data, loading, usage = null, onRet
   }
 
   // Populado: dado REAL → composição rica (stats reais + selo honesto + módulos + usuários).
-  return <PlatformTenantDetailView detail={detail} usage={usage} />;
+  return <PlatformTenantDetailView key={detail.id} detail={detail} usage={usage} />;
 }
 
 // B-ASS-10b (T5, F10) — "Uso medido" no detalhe da organização. Rótulos das métricas e das unidades vieram da tela de
@@ -300,15 +328,15 @@ export function TenantUsageBlock({ tenantId }: { readonly tenantId: string }) {
   let body: ReactNode;
   if (loading || !data) {
     body = (
-      <div style={{ padding: 18 }}>
+      <div className="platform-detail-26">
         <Skeleton lines={3} />
       </div>
     );
   } else if (data.status === "forbidden") {
-    body = <div style={{ padding: 18, fontSize: 13, color: "var(--text-secondary)" }}>Seu perfil não consulta o uso medido desta organização.</div>;
+    body = <div className="platform-detail-27">Seu perfil não consulta o uso medido desta organização.</div>;
   } else if (data.status === "error") {
     body = (
-      <div style={{ padding: 18, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, fontSize: 13, color: "var(--color-status-warning)" }}>
+      <div className="platform-detail-28">
         <span>Não foi possível carregar o uso medido. Nenhum número é exibido enquanto isso.</span>
         <button type="button" className="pat-btn" onClick={retry}>
           Tentar de novo
@@ -316,14 +344,14 @@ export function TenantUsageBlock({ tenantId }: { readonly tenantId: string }) {
       </div>
     );
   } else if (data.status === "mock") {
-    body = <div style={{ padding: 18, fontSize: 13, color: "var(--text-muted)" }}>O uso medido aparece quando a plataforma está conectada aos dados de produção.</div>;
+    body = <div className="platform-detail-29">O uso medido aparece quando a plataforma está conectada aos dados de produção.</div>;
   } else if (!data.summary || data.summary.metrics.length === 0) {
-    body = <div style={{ padding: 18, fontSize: 13, color: "var(--text-muted)" }}>Nenhuma métrica de uso neste mês.</div>;
+    body = <div className="platform-detail-29">Nenhuma métrica de uso neste mês.</div>;
   } else {
-    body = data.summary.metrics.map((metric, index, all) => (
-      <div key={`${metric.metricKey}-${metric.unit}-${index}`} data-uso={metric.metricKey} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "11px 18px", borderBottom: index === all.length - 1 ? "none" : "1px solid var(--border-subtle)" }}>
-        <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>{usageMetricLabel(metric.metricKey)}</span>
-        <span style={{ fontSize: 13, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{`${USAGE_NUMBER.format(metric.quantity)} ${usageUnitLabel(metric.unit)}`}</span>
+    body = data.summary.metrics.map((metric, index) => (
+      <div key={`${metric.metricKey}-${metric.unit}-${index}`} data-uso={metric.metricKey} className="platform-detail-30">
+        <span className="platform-detail-25">{usageMetricLabel(metric.metricKey)}</span>
+        <span className="platform-detail-31">{`${USAGE_NUMBER.format(metric.quantity)} ${usageUnitLabel(metric.unit)}`}</span>
       </div>
     ));
   }
@@ -366,7 +394,7 @@ export function PlatformTenantDetailPage() {
     });
   };
   return <div className="platform-organizations page-stack">
-    <PlatformTenantDetailView detail={detail} organization={organization} usage={usage} fleet={fleet} permissions={actionPermissions} stale={detailState.stale} onAction={openAction} onRetry={() => void detailState.refresh(true)} />
+    <PlatformTenantDetailView key={detail.id} detail={detail} organization={organization} usage={usage} fleet={fleet} permissions={actionPermissions} stale={detailState.stale} onAction={openAction} onRetry={() => void detailState.refresh(true)} />
     {action === "edit" ? <OrganizationEditNameDialog organization={organization} onClose={close} onConfirm={async (name) => { await updatePlatformTenant(organization.id, { name }); await done(); }} /> : null}
     {action === "status" ? <OrganizationStatusDialog organization={organization} detail={detailState.data} onClose={close} onRefresh={async () => { await detailState.refresh(false); }} onConfirm={async (input) => { await updatePlatformTenantStatus(organization.id, input); await done(); }} /> : null}
     {action === "admin" ? <OrganizationAdminDialog organization={organization} onClose={close} onConfirm={async (input) => createTenantAdminUser(organization.id, input)} onDone={() => void done()} /> : null}

@@ -1,0 +1,15 @@
+.pat-banner.platform-organizations__setup-missing {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  background: color-mix(in srgb, var(--color-status-warning) 10%, var(--surface-panel));
+  border-color: color-mix(in srgb, var(--color-status-warning) 40%, var(--surface-panel));
+  color: var(--color-status-warning);
+}
+
+.platform-organizations__setup-missing li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+}
