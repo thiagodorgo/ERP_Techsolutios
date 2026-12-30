@@ -4,10 +4,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
-import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
+import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, sortItems, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, Input, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Input, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -72,6 +73,13 @@ function makeSummaryFilter(resolveName: (id: string) => string | undefined) {
 }
 
 export function RemuneracoesPage() {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  const owner = [session?.user.id, activeContext?.tenantId, activeContext?.branchId].join(":");
+  return <RemuneracoesPageContent key={owner} />;
+}
+
+function RemuneracoesPageContent() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
@@ -428,6 +436,19 @@ function RemuneracoesAllView({
     defaultSort: { key: "total", dir: "desc" },
   });
 
+  const paletteSource = (search: string) =>
+    sortItems(summaryFilter(listItems, { search }), columns, dense.sort)
+      .slice(0, dense.pageSize)
+      .map((item) => ({
+        id: item.payeeId,
+        label: displayName(item.payeeId),
+        open: () => {
+          dense.setSearch(search);
+          setExpandedId(item.payeeId);
+        },
+      }));
+  usePaletteSource(unavailable ? null : paletteSource);
+
   // Totais renderizam mesmo vazio (a partir do extrato completo, não da página atual).
   const operatorCount = summary.items.length;
   const commissionCount = useMemo(() => summary.items.reduce((sum, item) => sum + item.count, 0), [summary.items]);
@@ -505,10 +526,10 @@ function RemuneracoesAllView({
         </Card>
       ) : null}
 
+      <FilterChip label={dense.search ? `Busca: ${dense.search}` : null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
       <FilterChip label={filterText} onClear={() => applyFilter(null)} />
 
       <div style={filterRowStyle}>
-        <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar operador…" />
         <div style={filterFieldStyle}>
           <Select label="Operador" value={payeeId} onChange={(event) => onSelectPayee(event.target.value)}>
             <option value="">Todos os operadores</option>

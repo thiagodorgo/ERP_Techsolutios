@@ -4,10 +4,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn, DenseListStatusFilter } from "../../../../components/dense-list";
-import { DenseListPagination, useDenseList } from "../../../../components/dense-list";
+import { DenseListPagination, sortItems, useDenseList } from "../../../../components/dense-list";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Card, Checkbox, SearchBar, Skeleton, Tabs } from "../../../../components/ui";
+import { Alert, Card, Checkbox, Skeleton, Tabs } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useWholeCompanyAccess } from "../../../../hooks/useWholeCompanyAccess";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -16,6 +17,7 @@ import { useTenantContext } from "../../../../providers/TenantProvider";
 import { ConferenciaPeriodoAba, useCanCheckLegacyBilling } from "../../legacy-billing/ConferenciaPeriodoAba";
 import { PagamentosRetidosAba } from "../../payments/PagamentosRetidosAba";
 import { useHeldPaymentsAccess } from "../../payments/useHeldPayments";
+import { getVehicleLabel } from "../../processes/processes.adapter";
 import type { ImpoundStatus, ProcessListItem } from "../../processes/processes.types";
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
@@ -91,6 +93,13 @@ export function filterReleaseQueueRows(rows: readonly ProcessListItem[], rawSear
 export function LiberacoesPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
+  const owner = [session?.user.id, activeContext?.tenantId, activeContext?.branchId].join(":");
+  return <LiberacoesPageContent key={owner} />;
+}
+
+function LiberacoesPageContent() {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
   // B-LEG-M03-CONFERENCIA-PERIODO (F3) — `?aba=conferencia`; sem as duas chaves, a página segue só com as liberações.
   const canCheckLegacy = useCanCheckLegacyBilling();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -107,6 +116,7 @@ export function LiberacoesPage() {
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
   const [queueFilter, setQueueFilter] = useState<QueueFilter | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [yards, setYards] = useState<YardItem[]>([]);
 
   const context = useMemo(() => ({
@@ -153,6 +163,19 @@ export function LiberacoesPage() {
   const columns: DenseColumn<ProcessListItem>[] = useMemo(() => buildReleaseQueueColumns(yardNameById), [yardNameById]);
 
   const dense = useDenseList<ProcessListItem>({ items: queueRows, columns, filter: filterAdapter, defaultSort: { key: "enteredAt", dir: "desc" } });
+
+  const paletteSource = (search: string) =>
+    sortItems(filterReleaseQueueRows(queueRows, search), columns, dense.sort)
+      .slice(0, dense.pageSize)
+      .map((item) => ({
+        id: item.id,
+        label: getVehicleLabel(item),
+        open: () => {
+          dense.setSearch(search);
+          setExpandedId(item.id);
+        },
+      }));
+  usePaletteSource(canRead && !otherTab && !error ? paletteSource : null);
 
   // Cartões e gráficos contam a fila que a busca deixou: não mudam com o filtro deles.
   const base = useMemo(() => filterReleaseQueueRows(releasable, dense.search), [releasable, dense.search]);
@@ -211,7 +234,6 @@ export function LiberacoesPage() {
         kicker="Pátios"
         title="Liberações"
         subtitle="Restituições e saídas para reparo em andamento — abra o dossiê para conduzir a liberação (quem retira, quitação, autorização e comprovante)."
-        actions={otherTab || !canRead ? undefined : <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por placa ou autoridade…" />}
       />
 
       {canCheckLegacy || canSeeHeld ? (
@@ -294,6 +316,7 @@ export function LiberacoesPage() {
         </div>
       ) : null}
 
+      <FilterChip label={dense.search ? `Busca: ${dense.search}` : null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
       <FilterChip label={queueFilter ? filterText(queueFilter) : null} onClear={() => applyFilter(null)} />
 
       <Card
@@ -344,7 +367,15 @@ export function LiberacoesPage() {
 
         {!error && dense.total > 0 ? (
           <>
-            <ReleaseQueueRows rows={dense.visibleItems} columns={columns} yardNameById={yardNameById} sort={dense.sort} onSort={dense.toggleSort} />
+            <ReleaseQueueRows
+              rows={dense.visibleItems}
+              columns={columns}
+              yardNameById={yardNameById}
+              sort={dense.sort}
+              onSort={dense.toggleSort}
+              expandedId={expandedId}
+              onToggle={(id) => setExpandedId((current) => current === id ? null : id)}
+            />
             <DenseListPagination
               page={dense.page}
               pageSize={dense.pageSize}

@@ -245,22 +245,6 @@ export function ConferenciaRemuneracoesView({
 
   const tableColumns: DenseColumn<CommissionCalculation>[] = [
     {
-      key: "select",
-      header: "Seleção",
-      width: 90,
-      render: (calc) => (
-        // A caixa é da seleção, não da linha: o clique e a tecla nela não abrem o detalhe.
-        <label style={checkboxCellStyle} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
-          <input
-            type="checkbox"
-            checked={selected.has(calc.id)}
-            onChange={() => toggleRow(calc.id)}
-            aria-label={`Selecionar remuneração de ${formatCommissionDate(calc.createdAt)}`}
-          />
-        </label>
-      ),
-    },
-    {
       key: "status",
       header: "Situação",
       render: (calc) => {
@@ -268,6 +252,7 @@ export function ConferenciaRemuneracoesView({
         return (
           <>
             <StatusDot settled={settled} /> <Chip tone={getSettlementTone(settled)}>{getSettlementLabel(settled)}</Chip>
+            {selected.has(calc.id) ? <Chip tone="info">Selecionada</Chip> : null}
           </>
         );
       },
@@ -428,13 +413,19 @@ export function ConferenciaRemuneracoesView({
                     <DetailProp label="Liquidada em">{calc.settledAt ? formatCommissionDate(calc.settledAt) : "—"}</DetailProp>
                   </div>
                 </div>
-                {isCalculationSettled(calc) ? (
-                  <div className="pat-ab-detail-actions">
+                <div className="pat-ab-detail-actions">
+                  <Checkbox
+                    label="Selecionar remuneração"
+                    aria-label="Selecionar remuneração"
+                    checked={selected.has(calc.id)}
+                    onChange={() => toggleRow(calc.id)}
+                  />
+                  {isCalculationSettled(calc) ? (
                     <Link to={statementHref} aria-label="Ver lançamento no extrato do profissional">
                       <ExternalLink size={13} aria-hidden /> Ver no extrato
                     </Link>
-                  </div>
-                ) : null}
+                  ) : null}
+                </div>
               </div>
             )}
           />

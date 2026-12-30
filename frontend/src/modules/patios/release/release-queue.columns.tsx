@@ -1,5 +1,5 @@
 import { AlertTriangle, ArrowRight } from "lucide-react";
-import { useState, type CSSProperties } from "react";
+import type { CSSProperties } from "react";
 import { Link } from "react-router-dom";
 
 import type { DenseColumn, DenseListSort } from "../../../components/dense-list";
@@ -245,14 +245,17 @@ export function ReleaseQueueRows({
   yardNameById,
   sort,
   onSort,
+  expandedId,
+  onToggle,
 }: {
   readonly rows: readonly ProcessListItem[];
   readonly columns: DenseColumn<ProcessListItem>[];
   readonly yardNameById: ReadonlyMap<string, string>;
   readonly sort: DenseListSort | null;
   readonly onSort: (key: string) => void;
+  readonly expandedId: string | null;
+  readonly onToggle: (id: string) => void;
 }) {
-  const [expandedId, setExpandedId] = useState<string | null>(null);
   const narrow = useNarrowScreen("(max-width: 1100px)");
   const medium = useNarrowScreen("(max-width: 1679px)");
   const widths = narrow ? NARROW_COLUMNS : medium ? MEDIUM_COLUMNS : null;
@@ -267,7 +270,7 @@ export function ReleaseQueueRows({
           cellTitle={(process, key) => cellText(process, key, yardNameById)}
           sort={sort}
           onSort={onSort}
-          onRowClick={(process) => setExpandedId((current) => (current === process.id ? null : process.id))}
+          onRowClick={(process) => onToggle(process.id)}
           expandedKey={expandedId}
           renderDetail={(process) => <ReleaseQueueDetail process={process} yardNameById={yardNameById} />}
         />
