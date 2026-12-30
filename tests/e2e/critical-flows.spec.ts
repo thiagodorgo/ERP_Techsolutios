@@ -98,22 +98,22 @@ test.beforeAll(async () => {
 
 test("T-J4-08: baixa agrupada, cheque, caixa e extrato preservam a jornada do Financeiro", async ({ page }) => {
   const suffix = randomUUID().slice(0, 8);
-  const yardName = `Pátio E2E J4 ${suffix}`;
   const customer = "Cliente E2E J4";
   const installment = `J4-${suffix}-1`;
   const chequeInstallment = `J4-${suffix}-2`;
   const prisma = createE2ePrisma();
-  const { yard, account, firstTitle, chequeTitle } = await test.step("Prepara pátio, conta e duas parcelas no banco do E2E", async () => {
+  const { yard, account, firstTitle, chequeTitle } = await test.step("Prepara conta e duas parcelas no pátio do E2E", async () => {
     try {
-      const branch = await prisma.branch.findFirstOrThrow({
-        where: { tenant_id: demoTenantId, users: { some: { email: DEMO_EMAIL } } },
-        select: { id: true },
+      const yard = await prisma.yard.findFirstOrThrow({
+        where: { tenant_id: demoTenantId, active: true },
+        orderBy: { created_at: "asc" },
+        select: { id: true, name: true },
       });
       const account = await prisma.financialAccount.create({
-        data: { tenant_id: demoTenantId, name: yardName, kind: "cash", currency: "BRL" },
+        data: { tenant_id: demoTenantId, name: `Conta E2E J4 ${suffix}`, kind: "cash", currency: "BRL" },
       });
-      const yard = await prisma.yard.create({
-        data: { tenant_id: demoTenantId, branch_id: branch.id, financial_account_id: account.id, name: yardName, address: "Endereço de teste" },
+      await prisma.financialAccountYard.create({
+        data: { tenant_id: demoTenantId, account_id: account.id, yard_id: yard.id },
       });
       const now = new Date();
       const title = (document: string, amount: number) => prisma.financialTitle.create({
@@ -174,7 +174,7 @@ test("T-J4-08: baixa agrupada, cheque, caixa e extrato preservam a jornada do Fi
     await modal.getByRole("button", { name: "Confirmar baixa" }).click();
     const response = await posted;
     expect(response.status()).toBe(201);
-    await expect(modal.getByRole("status").filter({ hasText: `Baixa registrada em ${yardName}.` })).toBeVisible();
+    await expect(modal.getByRole("status").filter({ hasText: `Baixa registrada em ${yard.name}.` })).toBeVisible();
     const { data } = await response.json() as { data: { id: string; status: string; chequeIds: string[]; entryIds: string[] } };
     expect(data.status).toBe("pending_cheque");
     expect(data.entryIds).toHaveLength(2);
