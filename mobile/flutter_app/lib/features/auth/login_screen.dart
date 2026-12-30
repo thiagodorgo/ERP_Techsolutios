@@ -869,7 +869,9 @@ class _RecuperarSenhaSheetState extends ConsumerState<_RecuperarSenhaSheet> {
                           ? Icons.warning_amber_rounded
                           : Icons.check_circle_outline,
                       size: 18,
-                      color: _deliveryOff ? c.atencao : c.sucesso,
+                      color: c.textoSobreEstado(
+                        _deliveryOff ? c.atencao : c.sucesso,
+                      ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -877,7 +879,9 @@ class _RecuperarSenhaSheetState extends ConsumerState<_RecuperarSenhaSheet> {
                         _notice!,
                         style: TextStyle(
                           fontSize: PsLetra.corpo,
-                          color: _deliveryOff ? c.atencao : c.sucesso,
+                          color: c.textoSobreEstado(
+                            _deliveryOff ? c.atencao : c.sucesso,
+                          ),
                         ),
                       ),
                     ),
