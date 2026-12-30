@@ -665,6 +665,7 @@ export const AMOUNT_NOT_AVAILABLE_MESSAGE = "Valor não disponível para o seu p
  * nada foi gravado, e quem chama trata como resposta que não chegou.
  */
 export function settlementRefusalMessage(reason: string | null | undefined, status?: number): string | null {
+  if (reason === "charge_discount_exceeds_net") return "Há um desconto anterior acima do valor do encargo. Confira os lançamentos na guia de débitos.";
   switch (reason) {
     case "amount_mismatch":
       return "O valor em aberto mudou. Confira o valor novo com quem está pagando.";

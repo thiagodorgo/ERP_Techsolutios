@@ -22,6 +22,7 @@ import { useCanCheckLegacyBilling } from "../../legacy-billing/ConferenciaPeriod
 import { ConferenciaPeriodoModal } from "../../legacy-billing/ConferenciaPeriodoModal";
 import { useLegacyBillingContext } from "../../legacy-billing/useLegacyBilling";
 import type { ChargeCommentView, ChargeKind, ChargeLine, ChargeStatementView, ChargeSubtotal, DailyModel } from "../charges.types";
+import { ChargeCommentForm } from "./ChargeCommentsPanel";
 
 // (5) Guia de débitos — memória de cálculo do processo (RN-DIA-06). B-LEG-M03-03e-a: refeita no padrão do sistema
 // (D-TELAS-SEGUEM-O-PADRAO), a partir das telas-modelo `ProcessoDossiePage.tsx` (dossiê), `WorkOrdersPage.tsx` (lista
@@ -275,31 +276,31 @@ function GuideBody({
       key: "encargo",
       header: "Encargo",
       render: (line) => (
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+        <span className="m03-guia-debitos__encargo">
           <span className="m03-guia-debitos__nome">{getLinePrimaryLabel(line)}</span>
           {alertCharges.has(line.id) ? <Bell size={13} aria-label="Observação em alerta" role="img" /> : null}
         </span>
       ),
     },
     {
-      key: "cobranca", header: "Cobrança", width: printing ? 140 : 122,
+      key: "cobranca", header: "Cobrança", width: printing ? 140 : "17%",
       render: (line) => line.kind === "DAILY" ? `Diária · ${getDailyWindowLabel(model)}` : getBillingModeLabel(line),
     },
-    { key: "data", header: "Data", width: 102, tabular: true, render: (line) => (line.kind === "DAILY" ? `ref. ${formatRefDate(line.refDate)}` : formatDate(line.createdAt)) },
+    { key: "data", header: "Data", width: printing ? 102 : "15%", tabular: true, render: (line) => (line.kind === "DAILY" ? `ref. ${formatRefDate(line.refDate)}` : formatDate(line.createdAt)) },
     ...(printing ? ([
       { key: "informada", header: "Informada", width: 82, align: "right", tabular: true, render: (line) => line.informedQuantity ?? "—" },
       { key: "franquia", header: "Franquia", width: 74, align: "right", tabular: true, render: (line) => line.franchiseApplied ?? "—" },
       { key: "teto", header: "Teto", width: 58, align: "right", tabular: true, render: (line) => line.capApplied ?? "—" },
       { key: "cobrada", header: "Cobrada", width: 72, align: "right", tabular: true, render: (line) => line.quantity },
     ] satisfies readonly DenseColumn<ChargeLine>[]) : []),
-    { key: "unitario", header: "Unitário", width: 114, align: "right", tabular: true, render: (line) => formatMoney(line.unitAmount, line.currency) },
-    { key: "total", header: "Total", width: 114, align: "right", tabular: true, render: (line) => formatMoney(line.totalAmount, line.currency) },
+    { key: "unitario", header: "Unitário", width: printing ? 114 : "15%", align: "right", tabular: true, render: (line) => formatMoney(line.unitAmount, line.currency) },
+    { key: "total", header: "Total", width: printing ? 114 : "15%", align: "right", tabular: true, render: (line) => formatMoney(line.totalAmount, line.currency) },
     {
       key: "situacao",
       header: "Situação",
-      width: 94,
+      width: printing ? 94 : "max(88px, 16%)",
       render: (line) => line.paymentNotRequired
-        ? <StatusPill sm label="Sem cobrança" {...PILL_SIM} />
+        ? <StatusPill sm label={line.kind === "ADJUSTMENT" ? "Ajuste" : "Sem cobrança"} {...PILL_SIM} />
         : line.settledAt
           ? <StatusPill sm label="Quitado" {...PILL_OK} />
           : <StatusPill sm label="Em aberto" {...PILL_OPEN} />,
@@ -369,7 +370,7 @@ function GuideBody({
               onRowClick={(line) => onToggle(line.id)}
               expandedKey={expandedId}
               cellTitle={(line, key) => (key === "encargo" ? getLinePrimaryLabel(line) : undefined)}
-              detailColumnWidth={printing ? 40 : 32}
+              detailColumnWidth={40}
               renderDetail={(line) => (
                 <ChargeLineDetail
                   line={line}
@@ -578,11 +579,13 @@ function ProjectionBlock({ statement }: { readonly statement: ChargeStatementVie
         </Alert>
       ) : (
         <>
-          <p>{`Total simulado: ${formatMoney(statement.projectedTotal, statement.currency)}`}</p>
-          <p>{`Saldo simulado: ${formatMoney(statement.projectedBalance, statement.currency)}`}</p>
-          {statement.projectedSubtotals?.map((subtotal) => (
-            <p key={subtotal.kind}>{`Subtotal simulado · ${subtotal.kindLabel}: ${formatMoney(subtotal.total, statement.currency)}`}</p>
-          ))}
+          <dl className="m03-guia-debitos__valores-simulados">
+            <ProjectionValue label="Total simulado" value={formatMoney(statement.projectedTotal, statement.currency)} />
+            <ProjectionValue label="Saldo simulado" value={formatMoney(statement.projectedBalance, statement.currency)} />
+            {statement.projectedSubtotals?.map((subtotal) => (
+              <ProjectionValue key={subtotal.kind} label={`Subtotal simulado · ${subtotal.kindLabel}`} value={formatMoney(subtotal.total, statement.currency)} />
+            ))}
+          </dl>
           {statement.projectedLines && statement.projectedLines.length > 0 ? (
             <div className="ui-table-wrap">
               <table className="ui-table" aria-label="Diárias simuladas">
@@ -628,6 +631,15 @@ function DetailField({ label, value }: { readonly label: string; readonly value:
   );
 }
 
+function ProjectionValue({ label, value }: { readonly label: string; readonly value: string }) {
+  return (
+    <div>
+      <dt>{label}: </dt>
+      <dd>{value}</dd>
+    </div>
+  );
+}
+
 // Memória de cálculo de UMA linha, em passos, com os valores que o servidor gravou. A base do teto e o autor
 // são snapshots vindos do servidor: nada é reconstruído nem inventado.
 function ChargeLineDetail({
@@ -668,7 +680,7 @@ function ChargeLineDetail({
         ];
   return (
     <div className="pat-ab-detail-content" data-detalhe-de={line.id}>
-      <div className="pat-ab-detail-grid">
+      <div className="pat-ab-detail-grid m03-guia-debitos__detalhe">
         <div className="pat-ab-detail-col" aria-label="Memória de cálculo">
           <strong>Memória de cálculo</strong>
           {steps.map(([label, value]) => (
@@ -684,7 +696,7 @@ function ChargeLineDetail({
           <DetailField label="Lançado por" value={line.authorName ?? "não registrado"} />
           <DetailField label="Base do teto neste lançamento" value={line.capBaseQuantity ?? "não registrado"} />
           {line.description && line.description.trim() !== getLinePrimaryLabel(line) ? <DetailField label="Descrição" value={line.description.trim()} /> : null}
-          <DetailField label="Situação" value={line.paymentNotRequired ? "Sem cobrança" : line.settledAt ? `Quitado em ${formatDateTime(line.settledAt)}` : "Em aberto"} />
+          <DetailField label="Situação" value={line.paymentNotRequired ? (line.kind === "ADJUSTMENT" ? "Ajuste registrado" : "Sem cobrança") : line.settledAt ? `Quitado em ${formatDateTime(line.settledAt)}` : "Em aberto"} />
         </div>
         <ChargeLineComments chargeId={line.id} comments={comments} canComment={canComment} saving={commentSaving} onComment={onComment} />
       </div>
@@ -712,12 +724,8 @@ function ChargeLineComments({
   readonly saving: boolean;
   readonly onComment?: (body: string, alert: boolean, chargeId: string) => Promise<boolean>;
 }) {
-  const [body, setBody] = useState("");
-  const [alert, setAlert] = useState(false);
-  const overLimit = [...body.trim()].length > 2000;
-  const fieldId = `m03-obs-${chargeId}`;
   return (
-    <div className="pat-ab-detail-col">
+    <div className="pat-ab-detail-col m03-guia-debitos__comentarios">
       <strong>Observações deste encargo</strong>
       {comments.length === 0 ? <span style={legendStyle}>Nenhuma observação neste encargo.</span> : null}
       <ul className="m03-guia-debitos__obs">
@@ -732,28 +740,7 @@ function ChargeLineComments({
         ))}
       </ul>
       {canComment && onComment ? (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (overLimit) return;
-            void onComment(body, alert, chargeId).then((ok) => {
-              if (ok) {
-                setBody("");
-                setAlert(false);
-              }
-            });
-          }}
-        >
-          <label htmlFor={fieldId}>Nova observação do encargo</label>
-          <textarea id={fieldId} required aria-invalid={overLimit} value={body} onChange={(event) => setBody(event.currentTarget.value)} />
-          {overLimit ? <p role="alert">Use até 2.000 caracteres na observação.</p> : null}
-          <label>
-            <input type="checkbox" checked={alert} onChange={(event) => setAlert(event.currentTarget.checked)} /> Marcar como alerta
-          </label>
-          <button type="submit" className="pat-btn" disabled={saving || overLimit || !body.trim()}>
-            Registrar observação
-          </button>
-        </form>
+        <ChargeCommentForm label="Nova observação do encargo" saving={saving} onCreate={(body, alert) => onComment(body, alert, chargeId)} />
       ) : null}
     </div>
   );
