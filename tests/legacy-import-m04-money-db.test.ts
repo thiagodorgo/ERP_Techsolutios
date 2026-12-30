@@ -828,7 +828,7 @@ test("T-24/T-25 par Pátio/Gestor disputa o claim real e repete entre operadores
   ]);
   for (const [index, result] of concurrent.entries()) {
     if (result.status === "rejected") {
-      assert.match(String(result.reason), /lease|already_running|in_progress/i);
+      assert.match(String(result.reason), /lease|already_running|in_progress|LegacyImportInProgressError/i);
     }
     const batch = result.status === "fulfilled" ? result.value : index === 0
       ? await runPair(clientA, operator.id, accountRows, "par-a")

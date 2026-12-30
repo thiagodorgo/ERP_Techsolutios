@@ -650,7 +650,11 @@ if (!connectionString) {
       await prisma.rolePermission.deleteMany({ where: { role_id: role.id } });
       await prisma.role.deleteMany({ where: { id: role.id } });
       // Os documentos que o arnês emitiu seguram o usuário (impound_process_documents_tenant_id_issued_by_fkey).
-      await prisma.impoundProcessDocument.deleteMany({ where: { tenant_id: fx.tenantA, issued_by: user.id } });
+      // O ato é só-inserção também para o arnês: a limpeza desliga o gatilho só nesta transação, como o encerramento.
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+        await tx.impoundProcessDocument.deleteMany({ where: { tenant_id: fx.tenantA, issued_by: user.id } });
+      });
       await prisma.user.deleteMany({ where: { id: user.id } });
     }
   }
