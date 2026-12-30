@@ -27,6 +27,27 @@ const SOURCES = ["patios", "patio_split", "itens_planilha_setor_split", "pessoas
 const COUNTS = { patios: 40, patio_split: 9, itens_planilha_setor_split: 9, pessoas: 40 } as const;
 const KEY_COLUMNS = { patios: "pa_id", patio_split: "ps_id", itens_planilha_setor_split: "ips_id", pessoas: "pe_id" } as const;
 
+// A-01: as quatro entradas do sistema antigo que gravavam rateio, e a fonte de cada uma. Nenhuma tem linha na cópia.
+const ABSENT_STRUCTURES = {
+  "E-003": "perc_rateio_contas",
+  "E-084": "rateio_contas",
+  "E-090": "rateio_contas",
+  "E-096": "rateio_contas",
+} as const;
+
+test("B-LEG-M05-05 A-01: E-003, E-084, E-090 e E-096 constam só como estrutura e não admitem linha", () => {
+  for (const [item, source] of Object.entries(ABSENT_STRUCTURES)) {
+    const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source]!;
+    assert.ok(schema, `${item}: ${source} registrada`);
+    assert.equal(schema.structureOnly, true, item);
+    assert.deepEqual([schema.payloadFields, schema.attachmentFields, schema.redactedFields, schema.structureFields], [[], [], [], []], item);
+    assert.ok(!(LEGACY_M05_TABLES as readonly string[]).includes(source), `${item}: fora das tabelas com carga`);
+    assert.throws(() => assertLegacyArchiveProjection(source, { valor: "1" }), undefined, `${item}: coluna inventada é recusada`);
+  }
+  // Nenhuma outra fonte do módulo é só estrutura: as com linhas seguem com carga integral.
+  for (const source of SOURCES) assert.equal(LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source]!.structureOnly, false, source);
+});
+
 test("B-LEG-M05-05 T-16: duas fontes ausentes constam só como estrutura com zero linhas", async () => {
   for (const source of ["perc_rateio_contas", "rateio_contas"] as const) {
     const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source];
