@@ -95,10 +95,10 @@ export function AuditTenantPage() {
     useAuditEvents();
   const { events, forbidden, source } = data;
   const [filtersOpen, setFiltersOpen] = useState(true);
-  const [financialView, setFinancialView] = useState(false);
-  // Mesma permissão que abre a página (guarda de rota em App.tsx).
-  const { hasAny } = usePermissions();
-  const canPrint = hasAny(["audit.read"]);
+  const [financialViewSelected, setFinancialView] = useState(false);
+  const { permissions } = usePermissions();
+  const canPrint = permissions.includes("audit.read");
+  const financialView = canPrint && financialViewSelected;
   // Colaboradores já vistos na visão financeira, por organização (o seletor não encolhe ao filtrar).
   const [actors, setActors] = useState<{ readonly tenantId: string; readonly names: ReadonlyMap<string, string> }>({ tenantId: "", names: new Map() });
   const tenantId = context.tenantId ?? "";
