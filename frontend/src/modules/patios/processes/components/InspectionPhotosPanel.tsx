@@ -7,7 +7,7 @@ import {
   Download,
   ImagePlus,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { Alert, Button, Chip, EmptyState, Modal } from "../../../../components/ui";
 import { VehicleDrawing, VehiclePositionEmpty, vehicleDrawingSide, type VehicleDrawingSide } from "../../../../components/vehicle-drawing";
@@ -56,21 +56,32 @@ const FALLBACK_STAGE_LABELS: Record<InspectionPhotoStage, string> = {
   REPAIRS: "Reparos",
 };
 
-export function InspectionPhotosPanel({
-  processId,
-  view,
-  context,
-  processSummary,
-  onChanged,
-}: {
+type InspectionPhotosPanelProps = {
   readonly processId: string;
   readonly view: InspectionView;
   readonly context: ProcessesApiContext;
   readonly processSummary: PhotoProcessSummary;
   readonly onChanged: () => void;
-}) {
+};
+
+export function InspectionPhotosPanel(props: InspectionPhotosPanelProps) {
   const { session } = useAuth();
-  const preferenceKey = `patios:fotos:${session?.user.id ?? "anonimo"}:${processId}`;
+  const owner = JSON.stringify([session?.user.id, session?.sessionId, props.context.tenantId, props.context.branchId, props.processId]);
+  const preferenceKey = `patios:fotos:${session?.user.id ?? "anonimo"}:${props.processId}`;
+  return <InspectionPhotosContent key={owner} {...props} preferenceKey={preferenceKey} />;
+}
+
+type RepairPhotoDraft = {
+  readonly position: string;
+  readonly presentationId: string;
+  readonly file: File;
+  readonly actionId: string;
+  readonly tried: boolean;
+};
+
+function InspectionPhotosContent({ processId, view, context, processSummary, onChanged, preferenceKey }: InspectionPhotosPanelProps & {
+  readonly preferenceKey: string;
+}) {
   const [stage, setStage] = useState<InspectionPhotoStage>(() => readPreference(preferenceKey).stage);
   const [filter, setFilter] = useState<PhotoFilter>(() => readPreference(preferenceKey).filter);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -80,7 +91,14 @@ export function InspectionPhotosPanel({
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [repairDrafts, setRepairDrafts] = useState<ReadonlyMap<string, RepairPhotoDraft>>(() => new Map());
+  const repairSending = useRef(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const [reason, setReason] = useState("");
   const [repairPresentationId, setRepairPresentationId] = useState<string | null>(null);
   const [repairPresentationError, setRepairPresentationError] = useState<string | null>(null);
@@ -105,12 +123,16 @@ export function InspectionPhotosPanel({
     return () => { active = false; };
   }, [context, processId, view?.photos.length, historyReload]);
 
-  const data = useMemo(() => view ? buildInspectionPhotoRows(view, stage, history) : null, [history, stage, view]);
+  const data = useMemo(() => view ? buildInspectionPhotoRows(view, stage, history, repairPresentationId) : null, [history, repairPresentationId, stage, view]);
   const requiredProgress = useMemo(() => view ? buildRequiredEntryProgress(view) : null, [view]);
   // t1-22: o relógio é o da tela só para "há quanto tempo em recepção"; a troca usa a hora da foto substituta.
   const highlights = view ? buildPhotoAbnormalHighlights({ view, history, processSummary, now: new Date() }) : [];
+  const isRepair = stage === "REPAIRS";
+  const imageOnly = stage === "ENTRY" || isRepair;
+  const repairPickerUnavailable = isRepair && (busy || repairPresentationBusy || !repairPresentationId);
+  const isMissing = (row: NonNullable<typeof data>["rows"][number]) => (isRepair || row.required) && row.photos.length === 0;
   const visibleRows = data?.rows.filter((row) => {
-    if (filter === "missing") return row.required && row.photos.length === 0;
+    if (filter === "missing") return isMissing(row);
     if (filter === "duplicate") return row.photos.some((photo) => photo.duplicate);
     if (filter === "invalidated") return row.invalidated.length > 0;
     return true;
@@ -128,7 +150,12 @@ export function InspectionPhotosPanel({
     let active = true;
     setRepairPresentationBusy(true);
     void findOpenRepairPresentationId(context, processId)
-      .then((id) => { if (active) { setRepairPresentationId(id); setRepairPresentationError(null); } })
+      .then((id) => {
+        if (!active) return;
+        setRepairPresentationId(id);
+        setRepairPresentationError(null);
+        setRepairDrafts((current) => new Map([...current].filter(([, draft]) => draft.presentationId === id)));
+      })
       .catch((error: unknown) => {
         if (!active) return;
         setRepairPresentationId(null);
@@ -154,6 +181,7 @@ export function InspectionPhotosPanel({
   }
 
   const changeStage = (next: InspectionPhotoStage) => {
+    if (next === "REPAIRS" && next !== stage) setRepairPresentationBusy(true);
     setStage(next);
     setFilter("all");
     setExpanded(null);
@@ -164,11 +192,23 @@ export function InspectionPhotosPanel({
     setFilter("all");
     setExpanded(data.firstMissingEntry.code);
   };
+  const draft = expanded ? repairDrafts.get(expanded) : undefined;
+  const currentDraft = draft?.presentationId === repairPresentationId ? draft : undefined;
+  const updateRepairDraft = (position: string, value: RepairPhotoDraft | null) => {
+    setRepairDrafts((current) => {
+      const updated = new Map(current);
+      if (value) updated.set(position, value);
+      else updated.delete(position);
+      return updated;
+    });
+  };
+  const pendingFile = isRepair ? currentDraft?.file ?? null : selectedFile;
   const doUpload = async (position: string) => {
-    if (!pendingFile) return;
-    if (stage === "REPAIRS" && !repairPresentationId) {
-      setActionError(repairPresentationError ?? "As fotos de reparo só entram numa obrigação de reapresentação aberta deste processo.");
-      return;
+    if (!canUpload || !pendingFile || busy || repairSending.current) return;
+    if (isRepair && (!currentDraft || currentDraft.position !== position || repairPresentationBusy)) return;
+    if (isRepair && currentDraft) {
+      repairSending.current = true;
+      updateRepairDraft(position, { ...currentDraft, tried: true });
     }
     setBusy(true);
     setActionError(null);
@@ -179,33 +219,45 @@ export function InspectionPhotosPanel({
         stage,
         position,
         pendingFile,
-        stage === "REPAIRS" ? repairPresentationId ?? undefined : undefined,
+        isRepair ? currentDraft?.presentationId : undefined,
+        isRepair ? currentDraft?.actionId : undefined,
       );
-      setPendingFile(null);
-      const nextMissing = data.rows.find((row) => row.required && row.photos.length === 0 && row.position.code !== position);
-      setExpanded(nextMissing?.position.code ?? position);
+      if (!mounted.current) return;
+      if (isRepair) {
+        updateRepairDraft(position, null);
+      } else {
+        setSelectedFile(null);
+        const nextMissing = data.rows.find((row) => row.required && row.photos.length === 0 && row.position.code !== position);
+        setExpanded(nextMissing?.position.code ?? position);
+      }
       onChanged();
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Não foi possível enviar a foto.");
+      if (mounted.current) setActionError(error instanceof Error ? error.message : "Não foi possível enviar a foto.");
     } finally {
-      setBusy(false);
+      if (isRepair) repairSending.current = false;
+      if (mounted.current) setBusy(false);
     }
   };
-  const chooseFile = (file: File | null) => {
+  const chooseFile = (position: string, file: File | null) => {
+    if (repairPickerUnavailable || repairSending.current) return;
     setActionError(null);
-    if (!file) return setPendingFile(null);
+    if (isRepair) updateRepairDraft(position, null);
+    else setSelectedFile(null);
+    if (!file) return;
     if (file.size > 10 * 1024 * 1024) {
-      setPendingFile(null);
-      return setActionError("O arquivo deve ter no máximo 10 MB.");
+      setActionError("O arquivo deve ter no máximo 10 MB.");
+      return;
     }
-    const allowed = stage === "ENTRY"
-      ? ["image/jpeg", "image/png", "image/webp"]
-      : ["image/jpeg", "image/png", "image/webp", "application/pdf"];
+    const allowed = ["image/jpeg", "image/png", "image/webp", ...(imageOnly ? [] : ["application/pdf"])];
     if (!allowed.includes(file.type)) {
-      setPendingFile(null);
-      return setActionError(stage === "ENTRY" ? "Use uma imagem JPG, PNG ou WEBP." : "Use uma imagem JPG, PNG, WEBP ou PDF.");
+      setActionError(imageOnly ? "Use uma imagem JPG, PNG ou WEBP." : "Use uma imagem JPG, PNG, WEBP ou PDF.");
+      return;
     }
-    setPendingFile(file);
+    if (isRepair && repairPresentationId) {
+      updateRepairDraft(position, { position, file, presentationId: repairPresentationId, actionId: crypto.randomUUID(), tried: false });
+    } else {
+      setSelectedFile(file);
+    }
   };
   // Seleção em lote: só conta posição que ainda tem foto válida (depois de recarregar, a marcação velha cai sozinha).
   const selectingNow = selecting && canInvalidate;
@@ -305,7 +357,7 @@ export function InspectionPhotosPanel({
 
       <div className="inspection-photos__kpis" aria-label="Filtros das fotos">
         <Kpi label="Posições" value={data.rows.length} active={filter === "all"} onClick={() => setFilter("all")} />
-        <Kpi label="Obrigatórias pendentes" value={data.missingRequired} danger active={filter === "missing"} onClick={() => setFilter("missing")} />
+        <Kpi label={isRepair ? "Posições sem foto" : "Obrigatórias pendentes"} value={isRepair ? data.rows.filter(isMissing).length : data.missingRequired} danger active={filter === "missing"} onClick={() => { setFilter("missing"); if (isRepair) setExpanded(null); }} />
         <Kpi label="Imagem repetida" value={data.duplicates} danger active={filter === "duplicate"} onClick={() => setFilter("duplicate")} />
         <Kpi label="Histórico invalidado" value={data.invalidated} active={filter === "invalidated"} onClick={() => setFilter("invalidated")} />
       </div>
@@ -364,7 +416,7 @@ export function InspectionPhotosPanel({
             const side = vehicleDrawingSide(row.position);
             const labels = numberRepeatedLabels(row.photos.map(() => shortPositionLabel(row.position.label)));
             return (
-              <article key={`${stage}:${row.position.code}`} className={`inspection-photos__row${row.required && row.photos.length === 0 ? " is-missing" : ""}${selectingNow ? " inspection-photos__select-row" : ""}`}>
+              <article key={`${stage}:${row.position.code}`} className={`inspection-photos__row${isMissing(row) ? " is-missing" : ""}${selectingNow ? " inspection-photos__select-row" : ""}`}>
                 {selectingNow ? (
                   <label className="inspection-photos__select-cell" title={selectableCodes.has(row.position.code) ? undefined : "Sem foto válida para invalidar"}>
                     <input
@@ -388,7 +440,7 @@ export function InspectionPhotosPanel({
                   <div className="inspection-photos__detail">
                     <p><strong>Como fotografar:</strong> {row.position.howTo}</p>
                     {row.photos.length > 0 ? (
-                      <div className="inspection-photos__thumbs">
+                      <div className={`inspection-photos__thumbs${isRepair ? " inspection-photos__thumbs--strip" : ""}`}>
                         {row.photos.map((photo, photoIndex) => (
                           <RowPhoto
                             key={photo.id}
@@ -409,18 +461,28 @@ export function InspectionPhotosPanel({
                     {canUpload ? (
                       <div className="inspection-photos__actions">
                         <label className="ui-field inspection-photos__file">
-                          <span>Arquivo {stage === "ENTRY" ? "de imagem" : "de imagem ou PDF"}</span>
-                          <input ref={fileInputRef} className="sr-only" type="file" accept={stage === "ENTRY" ? "image/jpeg,image/png,image/webp" : "image/jpeg,image/png,image/webp,application/pdf"} onChange={(event) => chooseFile(event.currentTarget.files?.[0] ?? null)} />
+                          <span>Arquivo {imageOnly ? "de imagem" : "de imagem ou PDF"}</span>
+                          <input
+                            ref={fileInputRef}
+                            className="sr-only"
+                            type="file"
+                            disabled={repairPickerUnavailable}
+                            accept={imageOnly ? "image/jpeg,image/png,image/webp" : "image/jpeg,image/png,image/webp,application/pdf"}
+                            onChange={(event) => {
+                              chooseFile(row.position.code, event.currentTarget.files?.[0] ?? null);
+                              event.currentTarget.value = "";
+                            }}
+                          />
                           <span className="inspection-photos__file-row">
-                            <Button type="button" size="sm" variant="secondary" onClick={() => fileInputRef.current?.click()}>Escolher arquivo</Button>
+                            <Button type="button" size="sm" variant="secondary" disabled={repairPickerUnavailable} onClick={() => fileInputRef.current?.click()}>Escolher arquivo</Button>
                             <small>{pendingFile ? pendingFile.name : "Nenhum arquivo escolhido"}</small>
                           </span>
                         </label>
-                        <div className="inspection-photos__drop" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseFile(event.dataTransfer.files[0] ?? null); }}>
+                        <div className="inspection-photos__drop" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseFile(row.position.code, event.dataTransfer.files[0] ?? null); }}>
                           Arraste o arquivo aqui ou escolha acima · máximo 10 MB
                         </div>
-                        <Button type="button" size="sm" disabled={!pendingFile || busy || (stage === "REPAIRS" && !repairPresentationId)} onClick={() => void doUpload(row.position.code)}>
-                          <ImagePlus size={15} aria-hidden /> {busy ? "Enviando…" : "Enviar para esta posição"}
+                        <Button type="button" size="sm" disabled={!pendingFile || busy || (isRepair && repairPresentationBusy)} onClick={() => void doUpload(row.position.code)}>
+                          <ImagePlus size={15} aria-hidden /> {busy ? "Enviando…" : isRepair && currentDraft?.tried ? "Reenviar para esta posição" : "Enviar para esta posição"}
                         </Button>
                       </div>
                     ) : (
@@ -804,11 +866,13 @@ export function PhotoGallery({ photos, index, context, onIndex, onClose }: { rea
   );
 }
 
-export function buildInspectionPhotoRows(view: NonNullable<InspectionView>, stage: InspectionPhotoStage, history: readonly InspectionPhotoHistoryItem[]) {
+export function buildInspectionPhotoRows(view: NonNullable<InspectionView>, stage: InspectionPhotoStage, history: readonly InspectionPhotoHistoryItem[], repairPresentationId: string | null = null) {
   const stages = (view.stages.length > 0 ? view.stages : Object.entries(FALLBACK_STAGE_LABELS).map(([code, label]) => ({ code: code as InspectionPhotoStage, label })));
   const positions = view.positions.filter((position) => position.stage === stage);
-  const photosFor = (code: string) => view.photos.filter((photo) => photo.stage === stage && photo.position === code);
-  const historyFor = (code: string) => history.filter((photo) => photo.stage === stage && photo.position === code && photo.status === "invalidated");
+  const belongsToRepair = (photo: InspectionPhotoItem) => stage !== "REPAIRS" || repairPresentationId === null || photo.presentationId === repairPresentationId;
+  const activePhotos = view.photos.filter((photo) => photo.stage === stage && belongsToRepair(photo));
+  const photosFor = (code: string) => activePhotos.filter((photo) => photo.position === code);
+  const historyFor = (code: string) => history.filter((photo) => photo.stage === stage && belongsToRepair(photo) && photo.position === code && photo.status === "invalidated");
   const rows = positions.map((position) => ({
     position,
     required: stage === "ENTRY" && view.requiredSets.includes(position.code),
@@ -816,7 +880,7 @@ export function buildInspectionPhotoRows(view: NonNullable<InspectionView>, stag
     invalidated: historyFor(position.code),
   }));
   const missingRequired = rows.filter((row) => row.required && row.photos.length === 0).length;
-  const allRows = view.positions.map((position) => ({ position, photos: view.photos.filter((photo) => photo.stage === position.stage && photo.position === position.code) }));
+  const allRows = view.positions.map((position) => ({ position, photos: view.photos.filter((photo) => photo.stage === position.stage && photo.position === position.code && (position.stage !== "REPAIRS" || belongsToRepair(photo))) }));
   const stageSummaries = stages.map((item) => {
     const stageRows = allRows.filter((row) => row.position.stage === item.code);
     return {
@@ -839,7 +903,7 @@ export function buildInspectionPhotoRows(view: NonNullable<InspectionView>, stag
   const stageLabel = stages.find((item) => item.code === stage)?.label ?? FALLBACK_STAGE_LABELS[stage];
   const placed = [
     ...rows.flatMap((row) => row.photos.map((photo) => ({ photo, label: shortPositionLabel(row.position.label), side: vehicleDrawingSide(row.position) }))),
-    ...view.photos.filter((photo) => photo.stage === stage && !positions.some((position) => position.code === photo.position)).map((photo) => ({ photo, label: "Foto do veículo", side: null })),
+    ...activePhotos.filter((photo) => !positions.some((position) => position.code === photo.position)).map((photo) => ({ photo, label: "Foto do veículo", side: null })),
   ];
   const galleryLabels = numberRepeatedLabels(placed.map((item) => item.label));
   const gallery = placed.map<GalleryPhoto>(({ photo, side }, index) => ({
