@@ -3808,6 +3808,11 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
 .pat-audit-grid {
   grid-template-columns: 120px minmax(0, 1.6fr) minmax(0, 2fr) 96px;
 }
+@media (max-width: 1100px) {
+  .pat-audit-grid {
+    grid-template-columns: 84px minmax(0, 1fr) minmax(0, 1.85fr) 50px;
+  }
+}
 
 /* Botão-ícone 30px das linhas (Editar/Desativar/Auditoria/Filtrar por usuário) */
 .pat-icon-btn {
@@ -9896,10 +9901,11 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 @media (max-width: 1100px) {
   .pedidos-table col:nth-child(4), .pedidos-table col:nth-child(5) { width: 0 !important; }
   .pedidos-table col:nth-child(1) { width: 21% !important; }
-  .pedidos-table col:nth-child(2) { width: 17% !important; }
-  .pedidos-table col:nth-child(3), .pedidos-table col:nth-child(6) { width: 16% !important; }
-  .pedidos-table col:nth-child(7) { width: 10% !important; }
-  .pedidos-table col:nth-child(8) { width: 16% !important; }
+  .pedidos-table col:nth-child(2) { width: 12% !important; }
+  .pedidos-table col:nth-child(3) { width: 20% !important; }
+  .pedidos-table col:nth-child(6) { width: 14% !important; }
+  .pedidos-table col:nth-child(7) { width: 9% !important; }
+  .pedidos-table col:nth-child(8) { width: 20% !important; }
   .pedidos-table .pat-ab-table > thead th:nth-child(4), .pedidos-table .pat-ab-table > thead th:nth-child(5),
   .pedidos-table .pat-ab-row > td:nth-child(4), .pedidos-table .pat-ab-row > td:nth-child(5) { padding: 0; font-size: 0; overflow: hidden; }
   .pedidos-table .pat-ab-table > thead th, .pedidos-table .pat-ab-row > td { padding-inline: 6px; }
@@ -10640,22 +10646,11 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .comparacao-saida__tabela .pat-ab-table { min-width: 340px; }
 @media (max-width: 760px) { .comparacao-saida .pat-kpi__value { font-size: 20px; letter-spacing: -0.4px; } }
 
-/* Partes do repasse antigo: cabem inteiras em 1366; em tela menor viram pares campo e valor. */
-.rep-ant-partes { width: 100%; font-size: 12px; }
-.rep-ant-partes th, .rep-ant-partes td { padding: 6px 5px; white-space: nowrap; }
-.rep-ant-partes th { font-size: 10.5px; letter-spacing: 0; }
-@media (max-width: 1200px) {
-  .rep-ant-partes, .rep-ant-partes tbody { display: block; }
-  .rep-ant-partes thead { display: none; }
-  .rep-ant-partes tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 2px 10px; padding: 8px 0; border-bottom: 1px solid var(--border-subtle); }
-  .rep-ant-partes td { display: flex; flex-direction: column; border: 0; padding: 2px 0; white-space: normal; }
-  .rep-ant-partes td::before { content: attr(data-label); font-size: 10.5px; font-weight: 700; color: var(--text-secondary); }
-}
 /* A lista do repasse antigo não herda a largura mínima da lista de repasses de hoje. */
 [data-screen="payouts"] [data-repasse-antigo] .process-report-table > .pat-ab-table { min-width: 0; }
 @media (max-width: 1100px) {
-  /* Sem isto a coluna "Cobrança antiga" (sem largura própria) some. */
-  [data-repasse-antigo] .pat-ab-table col:not(:last-child) { width: auto !important; }
+  [data-repasse-antigo] .pat-ab-table > thead th,
+  [data-repasse-antigo] .pat-ab-row > td { padding-inline: 6px; }
 }
 
 /* Formulário em paisagem dentro da janela (B-PROVEDORES-POR-PATIO F5 e B-LEG-M02-13b): três colunas e ações à direita. */
