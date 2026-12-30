@@ -397,25 +397,26 @@ class AppDatabase extends GeneratedDatabase {
           () => m.database.customStatement(_kLocalFormDrafts),
         );
       }
-      // Situação do relatório de despesas lida no servidor: motivo e hora da última leitura.
+      // Relatório de despesas: motivo e hora da última situação lida no servidor, e o gasto retirado.
       if (from < 31) {
         await m.database.transaction(() async {
-          final columns = {
-            for (final row
-                in await m.database
-                    .customSelect('PRAGMA table_info(expense_reports)')
-                    .get())
-              row.read<String>('name'),
-          };
-          // PRAGMA de tabela ausente devolve vazio: sem tabela, nada a completar.
-          if (columns.isEmpty) return;
-          for (final (name, type) in const [
-            ('review_reason', 'TEXT'),
-            ('status_checked_at', 'INTEGER'),
+          for (final (table, name, type) in const [
+            ('expense_reports', 'review_reason', 'TEXT'),
+            ('expense_reports', 'status_checked_at', 'INTEGER'),
+            ('expense_items', 'withdrawn_at', 'INTEGER'),
+            ('expense_items', 'withdrawal_reason', 'TEXT'),
           ]) {
-            if (columns.contains(name)) continue;
+            final columns = {
+              for (final row
+                  in await m.database
+                      .customSelect('PRAGMA table_info($table)')
+                      .get())
+                row.read<String>('name'),
+            };
+            // PRAGMA de tabela ausente devolve vazio: sem tabela, nada a completar.
+            if (columns.isEmpty || columns.contains(name)) continue;
             await m.database.customStatement(
-              'ALTER TABLE expense_reports ADD COLUMN $name $type',
+              'ALTER TABLE $table ADD COLUMN $name $type',
             );
           }
         });
@@ -550,7 +551,9 @@ CREATE TABLE IF NOT EXISTS expense_items (
   vehicle_id TEXT,
   fuel_liters TEXT,
   odometer_km TEXT,
-  damage_description TEXT
+  damage_description TEXT,
+  withdrawn_at INTEGER,
+  withdrawal_reason TEXT
 )''';
 
 const _kExpenseItemsV20Columns = <String, String>{

@@ -193,6 +193,8 @@ class ExpenseReportCodec {
       'damage_description': item.damageDescription,
       'maintenance_description': item.maintenanceDescription,
       'receipts': item.receipts.map(_receiptToJson).toList(growable: false),
+      'withdrawn_at': item.withdrawnAt?.toIso8601String(),
+      'withdrawal_reason': item.withdrawalReason,
     };
   }
 
@@ -215,6 +217,10 @@ class ExpenseReportCodec {
       receipts: ((json['receipts'] as List<dynamic>?) ?? const <dynamic>[])
           .map((receipt) => _receiptFromJson(receipt as Map<String, dynamic>))
           .toList(growable: false),
+      withdrawnAt: json['withdrawn_at'] == null
+          ? null
+          : DateTime.parse(json['withdrawn_at'] as String),
+      withdrawalReason: json['withdrawal_reason'] as String?,
     );
   }
 

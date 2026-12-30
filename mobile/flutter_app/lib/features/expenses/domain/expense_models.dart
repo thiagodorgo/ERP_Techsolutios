@@ -147,6 +147,8 @@ class ExpenseItem extends Equatable {
     this.damageDescription,
     this.maintenanceDescription,
     this.receipts = const <Receipt>[],
+    this.withdrawnAt,
+    this.withdrawalReason,
   });
 
   final String localId;
@@ -167,6 +169,12 @@ class ExpenseItem extends Equatable {
   final String? maintenanceDescription;
   final List<Receipt> receipts;
 
+  /// Retirado do relatório devolvido: a linha e os comprovantes ficam, fora do total.
+  final DateTime? withdrawnAt;
+  final String? withdrawalReason;
+
+  bool get isWithdrawn => withdrawnAt != null;
+
   ExpenseItem copyWith({
     String? localId,
     String? tenantId,
@@ -182,6 +190,9 @@ class ExpenseItem extends Equatable {
     String? damageDescription,
     String? maintenanceDescription,
     List<Receipt>? receipts,
+    DateTime? withdrawnAt,
+    String? withdrawalReason,
+    bool clearWithdrawal = false,
   }) {
     return ExpenseItem(
       localId: localId ?? this.localId,
@@ -199,6 +210,10 @@ class ExpenseItem extends Equatable {
       maintenanceDescription:
           maintenanceDescription ?? this.maintenanceDescription,
       receipts: receipts ?? this.receipts,
+      withdrawnAt: clearWithdrawal ? null : withdrawnAt ?? this.withdrawnAt,
+      withdrawalReason: clearWithdrawal
+          ? null
+          : withdrawalReason ?? this.withdrawalReason,
     );
   }
 
@@ -218,6 +233,8 @@ class ExpenseItem extends Equatable {
     maintenanceDescription,
     receipts,
     serverId,
+    withdrawnAt,
+    withdrawalReason,
   ];
 }
 
@@ -267,6 +284,12 @@ class ExpenseReport extends Equatable {
   final DateTime? statusCheckedAt;
 
   bool belongsToTenant(String activeTenantId) => tenantId == activeTenantId;
+
+  /// Os gastos que contam no total, na política e no envio.
+  List<ExpenseItem> get activeItems => [
+    for (final item in items)
+      if (!item.isWithdrawn) item,
+  ];
 
   ExpenseReport copyWith({
     String? localId,

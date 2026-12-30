@@ -109,7 +109,8 @@ class ExpenseSubmitScreen extends ConsumerWidget {
     List<PolicyViolation> violations,
   ) {
     final hasTitle = report.title.trim().isNotEmpty;
-    final hasItems = report.items.isNotEmpty;
+    final itemCount = report.activeItems.length;
+    final hasItems = itemCount > 0;
     final receiptViolations = violations
         .where((v) => v.code == 'receipt_required')
         .toList();
@@ -127,9 +128,7 @@ class ExpenseSubmitScreen extends ConsumerWidget {
       _CheckItem(
         label: 'Itens adicionados',
         ok: hasItems,
-        detail: hasItems
-            ? '${report.items.length} item(ns)'
-            : 'Adicione ao menos um item',
+        detail: hasItems ? '$itemCount item(ns)' : 'Adicione ao menos um item',
       ),
       _CheckItem(
         label: 'Recibos obrigatórios',
@@ -229,7 +228,7 @@ class _ItemSummary extends StatelessWidget {
               style: Theme.of(context).textTheme.titleSmall,
             ),
             const SizedBox(height: 8),
-            for (final item in report.items)
+            for (final item in report.activeItems)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2),
                 child: Row(

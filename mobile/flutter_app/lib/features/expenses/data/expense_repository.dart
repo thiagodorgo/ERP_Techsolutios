@@ -256,7 +256,7 @@ class LocalExpenseRepository extends ChangeNotifier {
         'Informe um valor em centavos inteiros dentro do limite do relatório.',
       );
     }
-    final currentTotal = expenseItemsTotalCents(report.items);
+    final currentTotal = expenseItemsTotalCents(report.activeItems);
     if (currentTotal == null) {
       throw const ExpenseAmountException(
         'O total do relatório deve ter centavos inteiros.',
@@ -496,6 +496,83 @@ class LocalExpenseRepository extends ChangeNotifier {
     return persisted;
   }
 
+  /// Só o autor retira gasto, e só do relatório devolvido.
+  bool canWithdrawFrom(ExpenseReport report) =>
+      report.status == ExpenseReportStatus.returned &&
+      report.employeeId == _session.user.userId;
+
+  /// Tira o gasto do relatório devolvido, com motivo. A linha e os comprovantes ficam no aparelho;
+  /// a retirada espera na fila até haver sinal e é o servidor quem desfaz o lançamento na Frota.
+  Future<void> withdrawItem({
+    required String reportId,
+    required String itemId,
+    required String reason,
+  }) async {
+    await load();
+    final report = findReport(reportId);
+    final item = report?.items
+        .where((entry) => entry.localId == itemId)
+        .firstOrNull;
+    final why = reason.trim();
+    if (report == null || item == null || !canWithdrawFrom(report)) {
+      throw StateError('withdrawal_not_allowed');
+    }
+    if (why.isEmpty) throw StateError('withdrawal_reason_required');
+    if (report.serverId == null || item.serverId == null) {
+      throw StateError('withdrawal_item_not_sent');
+    }
+    if (item.isWithdrawn) return;
+
+    // Marca antes de qualquer espera: o segundo toque já encontra o gasto retirado.
+    final marked = settleWithdrawal(
+      report.localId,
+      item.localId,
+      withdrawnAt: DateTime.now().toUtc(),
+      reason: why,
+    );
+    await _syncQueue.enqueue(
+      _actionFactory.create(
+        tenantId: report.tenantId,
+        type: ExpenseSyncActionTypes.itemWithdraw,
+        payload: {
+          'report_local_id': report.localId,
+          'item_local_id': item.localId,
+          'report_id': report.serverId,
+          'item_id': item.serverId,
+          'reason': why,
+        },
+      ),
+    );
+    await marked;
+  }
+
+  /// Marca o gasto como retirado; sem [withdrawnAt], devolve ao relatório o que o servidor recusou retirar.
+  Future<void> settleWithdrawal(
+    String reportLocalId,
+    String itemLocalId, {
+    DateTime? withdrawnAt,
+    String? reason,
+  }) async {
+    final report = findReport(reportLocalId);
+    if (report == null) return;
+    await _replace(
+      report.copyWith(
+        items: [
+          for (final item in report.items)
+            if (item.localId != itemLocalId)
+              item
+            else if (withdrawnAt == null)
+              item.copyWith(clearWithdrawal: true)
+            else if (item.isWithdrawn)
+              item
+            else
+              item.copyWith(withdrawnAt: withdrawnAt, withdrawalReason: reason),
+        ],
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+  }
+
   Future<ExpenseMutationResult> submitReport(String reportId) async {
     await load();
     final report = findReport(reportId);
@@ -505,6 +582,9 @@ class LocalExpenseRepository extends ChangeNotifier {
 
     // Também barra o segundo toque: o primeiro já deixou o relatório enviado.
     if (!report.status.isEditable) throw StateError('report_not_editable');
+    if (report.items.isNotEmpty && report.activeItems.isEmpty) {
+      throw StateError('report_empty');
+    }
 
     final submitted = report.copyWith(
       status: ExpenseReportStatus.submitted,
