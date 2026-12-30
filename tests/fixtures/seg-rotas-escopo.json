@@ -275,6 +275,7 @@
   "GET /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId": {"escopo":"ORGANIZACAO","motivo":"REVISADO: leitura da volta da carga, limitada ao lote da organização autenticada"},
   "GET /api/v1/legacy-import/issues": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/legacy-import/media-uploads/:uploadId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "GET /api/v1/legacy-import/rollback/current": {"escopo":"ORGANIZACAO","motivo":"Lê a volta do lote corrente da organização da sessão."},
   "GET /api/v1/legacy-import/user-reactivation-acceptance/:batchId": {"escopo":"ORGANIZACAO","motivo":"REVISADO: Revisão de conta ou aceite da própria empresa, restrita ao administrador com alcance de organização."},
   "GET /api/v1/legacy-import/user-reactivations": {"escopo":"ORGANIZACAO","motivo":"REVISADO: Revisão de conta ou aceite da própria empresa, restrita ao administrador com alcance de organização."},
   "GET /api/v1/legacy-import/user-reactivations/:reconciliationId": {"escopo":"ORGANIZACAO","motivo":"REVISADO: Revisão de conta ou aceite da própria empresa, restrita ao administrador com alcance de organização."},

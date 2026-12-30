@@ -99,6 +99,23 @@ export function createLegacyRollbackRouter(
   );
 
   router.get(
+    "/legacy-import/rollback/current",
+    requirePermission(LEGACY_ROLLBACK_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      const actor = request.actor;
+      if (!actor) throw new CoreSaasError(403, "FORBIDDEN", "session_required", "Acesso não permitido.");
+      const service = await resolveService?.();
+      if (!service?.readCurrent) return sendError(response, 503, "legacy_rollback_unavailable");
+      const current = await service.readCurrent(actor.tenantId, actor.userId);
+      if (current === null) return sendResult(response, { data: null });
+      const { operationsUnavailable, ...data } = current;
+      const mayOperate = request.tenantContext?.roles.some(isPlatformRole) === true &&
+        request.tenantContext.permissions.includes(LEGACY_ROLLBACK_PERMISSIONS.run);
+      sendResult(response, { data: { ...data, operationsUnavailableForOperator: mayOperate && operationsUnavailable } });
+    }),
+  );
+
+  router.get(
     "/legacy-import/batches/:batchId/rollback/:rollbackId",
     requirePermission(LEGACY_ROLLBACK_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {

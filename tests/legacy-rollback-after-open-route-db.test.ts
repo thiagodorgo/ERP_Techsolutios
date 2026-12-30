@@ -24,6 +24,7 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
   const batchId = randomUUID();
   const rollbackId = randomUUID();
   const actorUserId = randomUUID();
+  const financeUserId = randomUUID();
   const pendingAdmissionId = randomUUID();
   const t0 = "2027-01-01T03:42:15.271Z";
 
@@ -87,6 +88,8 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
     },
   } as unknown as PrismaClient;
   let isDrained = false;
+  let unknownDispatch = true;
+  let financeRevoked = false;
   let measuredAt = new Date(0);
   let tamperReport = true;
   const reconciliation = reconcileLegacySnapshot({
@@ -95,11 +98,24 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
     money: [], fiscal: [], media: [],
     parity: [{ reportCode: "synthetic_total", sourceCents: "720", targetCents: "720" }],
   });
-  const sources: ResolveAfterOpenRollbackSources = () => ({
-    async revalidateApprovals() { return true; },
+  const sources: ResolveAfterOpenRollbackSources = (tx) => ({
+    async revalidateApprovals(financeRequired) {
+      if (!financeRequired) return true;
+      if (financeRevoked) return false;
+      const finance = await tx.legacyCutoverEvent.findFirst({
+        where: { tenant_id: tenantId, import_batch_id: batchId, rollback_id: rollbackId, event_type: "FINANCE_APPROVED" },
+        orderBy: { sequence_no: "desc" },
+        select: { actor_user_id: true },
+      });
+      return finance?.actor_user_id === financeUserId;
+    },
     async verifyDrain() { return isDrained; },
     async readFacts(boundary) {
       assert.equal(boundary, t0);
+      if (unknownDispatch) {
+        return [{ kind: "dispatch", sourceRef: "synthetic_legacy_send", confirmed: true, confirmedAt: null,
+          occurredAt: t0, cents: 0, decision: "KEEP_ERP_CONFIRMED" }];
+      }
       return [
         { kind: "payment", sourceRef: "synthetic_payment", occurredAt: t0, cents: 720, confirmed: true, decision: "KEEP_ERP_CONFIRMED" },
         { kind: "fiscal", sourceRef: "synthetic_invoice", occurredAt: t0, cents: 0, confirmed: true, decision: "KEEP_ERP_CONFIRMED" },
@@ -119,12 +135,19 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
       };
     },
   });
-  const service = createPrismaLegacyRollbackService(clientWithFault, undefined, undefined, sources);
+  const service = createPrismaLegacyRollbackService(clientWithFault, undefined, undefined, sources, {
+    async revalidateStamp(_tx, _scope, { eventType, actorUserId }) {
+      return eventType === "FINANCE_APPROVED" && actorUserId === financeUserId;
+    },
+    async readPreOpenRehearsal() { return undefined; },
+  });
   const app = express();
   app.use(express.json(), attachAuthenticatedActor());
   app.use(createLegacyRollbackRouter(async () => service, {
-    async resolveAuthorization() {
-      return { roles: ["platform_admin"], permissions: ["platform:legacy-import:run"], source: "persistent_rbac" };
+    async resolveAuthorization({ userId }) {
+      return userId === financeUserId
+        ? { roles: ["finance"], permissions: ["legacy_import:read"], source: "persistent_rbac" }
+        : { roles: ["platform_admin"], permissions: ["platform:legacy-import:run", "legacy_import:read"], source: "persistent_rbac" };
     },
   }));
   const server = app.listen(0, "127.0.0.1");
@@ -174,6 +197,42 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
   assert.deepEqual(await state(), frozen);
   await createPrismaCutoverAdmission(db).complete(tenantId, pendingAdmissionId);
 
+  const unknown = await post("capture-after-open", "capture_1");
+  assert.equal(unknown.status, 409);
+  assert.equal(unknown.body.error.reason, "legacy_rollback_dispatch_time_unknown");
+  assert.match(unknown.body.error.message, /sem horário registrado/);
+  assert.deepEqual(await state(), frozen);
+
+  unknownDispatch = false;
+  const missingFinance = await post("capture-after-open", "capture_1");
+  assert.equal(missingFinance.status, 409);
+  assert.equal(missingFinance.body.error.reason, "legacy_rollback_finance_pending");
+  assert.match(missingFinance.body.error.message, /permanece congelada/);
+  assert.deepEqual(await state(), frozen);
+
+  const currentUrl = new URL("/legacy-import/rollback/current", url);
+  const current = await fetch(currentUrl, { headers: { authorization: "Bearer " + token } });
+  assert.equal(current.status, 200);
+  const { data: frozenView } = await current.json();
+  assert.equal(frozenView.state.status, "WRITES_FROZEN");
+  assert.equal(frozenView.pending.code, "legacy_rollback_finance_pending");
+
+  const financeToken = await signAccessToken({
+    user_id: financeUserId, tenant_id: tenantId, email: "finance@example.invalid", roles: ["finance"],
+  });
+  const approveFinance = (actorToken: string) => fetch(url + "/approvals", {
+    method: "POST",
+    headers: { authorization: "Bearer " + actorToken, "content-type": "application/json" },
+    body: JSON.stringify({ kind: "finance", clientActionId: "renew_finance", reasonCode: "fixture" }),
+  });
+  assert.equal((await approveFinance(token)).status, 409);
+  assert.deepEqual(await state(), frozen);
+  assert.equal((await approveFinance(financeToken)).status, 200);
+  assert.equal((await approveFinance(financeToken)).status, 200);
+  const renewed = await state();
+  assert.deepEqual(renewed.policy, frozen.policy);
+  assert.deepEqual(renewed.events.slice(frozen.events.length).map(({ event_type }) => event_type), ["FINANCE_APPROVED"]);
+
   const [captured, repeated] = await Promise.all([
     post("capture-after-open", "capture_1"),
     post("capture-after-open", "capture_1"),
@@ -192,6 +251,14 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
   assert.equal(uncovered.status, 409);
   assert.equal(uncovered.body.error.reason, "legacy_rollback_invalid_transition");
   assert.deepEqual(await state(), capturedState);
+
+  const firstFact = capturedState.events.at(-2)?.metadata as { factRef: string };
+  financeRevoked = true;
+  const revoked = await post(`events/${firstFact.factRef}/confirm-reentry`, "confirm_0", "", "synthetic_destination");
+  assert.equal(revoked.status, 409);
+  assert.equal(revoked.body.error.reason, "legacy_rollback_finance_pending");
+  assert.deepEqual(await state(), capturedState);
+  financeRevoked = false;
 
   for (const [index, pendingEvent] of capturedState.events.slice(-2).entries()) {
     const metadata = pendingEvent.metadata as { factRef?: string } | null;

@@ -2,6 +2,7 @@ import type { Request } from "express";
 
 import { UUID_PATTERN } from "../auth/services/session-liveness.service.js";
 import type { CutoverPhase } from "./cutover-events.js";
+import type { describeRollback, RollbackPending } from "./rollback-read-model.js";
 import {
   foldRollbackState, type AfterOpenAction, type AfterOpenResult, type BeforeOpenReopeningAction, type LegacyRollbackState,
 } from "./rollback.service.js";
@@ -13,6 +14,11 @@ export type LegacyRollbackReadModel = {
   readonly state: LegacyRollbackState;
 };
 
+type LegacyRollbackCurrent = ReturnType<typeof describeRollback> & {
+  readonly pending: { readonly code: RollbackPending; readonly message: string } | null;
+  readonly operationsUnavailable: boolean;
+};
+
 export type LegacyRollbackService = {
   requestRollback?(
     tenantId: string, batchId: string, phase: CutoverPhase, context: RollbackExecuteContext,
@@ -20,6 +26,7 @@ export type LegacyRollbackService = {
   approveRollback?(
     tenantId: string, batchId: string, rollbackId: string, stamp: RollbackStamp, context: RollbackExecuteContext,
   ): Promise<{ readonly batchId: string; readonly rollbackId: string; readonly phase: CutoverPhase; readonly status: "REQUESTED" | RollbackStamp }>;
+  readCurrent?(tenantId: string, actorUserId: string): Promise<LegacyRollbackCurrent | null>;
   readState(tenantId: string, batchId: string, rollbackId: string): Promise<LegacyRollbackReadModel>;
   executeBeforeOpen(tenantId: string, batchId: string, rollbackId: string, context: RollbackExecuteContext): Promise<{ readonly status: "executed" }>;
   advanceBeforeOpen?(

@@ -731,6 +731,9 @@
   "GET /api/v1/legacy-import/media-uploads/:uploadId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/legacy-import/rollback/current": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/legacy-import/user-reactivation-acceptance/:batchId": {
     "classe": "NAO-ALCANCADA"
   },

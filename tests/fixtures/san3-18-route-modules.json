@@ -275,6 +275,7 @@
  "GET /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId": "NUCLEO",
  "GET /api/v1/legacy-import/issues": "NUCLEO",
  "GET /api/v1/legacy-import/media-uploads/:uploadId": "NUCLEO",
+ "GET /api/v1/legacy-import/rollback/current": "NUCLEO",
  "GET /api/v1/legacy-import/user-reactivation-acceptance/:batchId": "NUCLEO",
  "GET /api/v1/legacy-import/user-reactivations": "NUCLEO",
  "GET /api/v1/legacy-import/user-reactivations/:reconciliationId": "NUCLEO",

@@ -1271,6 +1271,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/legacy-import/rollback/current": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/legacy-import/user-reactivation-acceptance/:batchId": {
   "classe": "LEITURA",
   "n": 1

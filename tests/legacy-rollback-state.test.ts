@@ -282,10 +282,11 @@ test("CA-2912-07 · captura aguarda dreno, revalida Financeiro e finaliza só su
   await assert.rejects(() => executeAfterOpenRollback(ports, scope, capture), { reason: "legacy_rollback_drain_pending" });
   assert.deepEqual(observed, ["group"]);
   drained = true;
-  await assert.rejects(() => executeAfterOpenRollback(ports, scope, capture), { reason: "legacy_rollback_not_approved" });
+  await assert.rejects(() => executeAfterOpenRollback(ports, scope, capture), { reason: "legacy_rollback_finance_pending" });
   assert.equal(events.at(-1)?.eventType, "WRITES_FROZEN");
-  assert.deepEqual(observed, ["group", "capture", "finance"]);
+  assert.deepEqual(observed, ["group", "capture", "group"]);
   finance = true;
+  events.push({ ...scope, eventType: "FINANCE_APPROVED", metadata: {}, sourceOccurredAt: new Date("2027-01-01T04:03Z") });
   await executeAfterOpenRollback(ports, scope, capture);
   const [first, second] = events.filter(({ eventType }) => eventType === "REENTRY_PENDING");
   assert.ok(first && second);
@@ -314,4 +315,72 @@ test("CA-2912-07 · captura aguarda dreno, revalida Financeiro e finaliza só su
   alteredReport = false;
   await executeAfterOpenRollback(ports, scope, finalize);
   assert.deepEqual(events.slice(-2).map(({ eventType }) => eventType), ["RECONCILED", "FINALIZED"]);
+});
+
+test("T-19 · envio sem confirmação datada bloqueia e o limite inclusivo usa o horário de confirmação", async () => {
+  const { planAfterOpenCapture } = await import("../src/modules/legacy-import/rollback.service.js");
+  const scope = { tenantId: "org", importBatchId: "batch", rollbackId: "rollback" };
+  const t0 = "2027-01-01T03:42:15.000Z";
+  const candidate = {
+    kind: "dispatch", sourceRef: "outbox1", occurredAt: "2027-01-01T03:41:00.000Z",
+    confirmed: true, cents: 0, decision: "KEEP_ERP_CONFIRMED",
+  } as const;
+  assert.throws(() => planAfterOpenCapture(scope, t0, [{ ...candidate, confirmedAt: null }]),
+    { reason: "legacy_rollback_dispatch_time_unknown" });
+  assert.equal(planAfterOpenCapture(scope, t0, [{ ...candidate, confirmedAt: t0 }]).facts.length, 1);
+  assert.equal(planAfterOpenCapture(scope, t0, [{
+    ...candidate, occurredAt: t0, confirmedAt: "2027-01-01T03:42:14.999Z",
+  }]).facts.length, 0);
+  assert.equal(planAfterOpenCapture(scope, t0, [{ ...candidate, confirmed: false }]).facts.length, 0);
+});
+
+test("CA-2912-07 · carimbo financeiro posterior conserva o estado congelado", async () => {
+  const { foldRollbackState } = await import("../src/modules/legacy-import/rollback.service.js");
+  const events = ["REQUESTED", "PLATFORM_APPROVED", "GROUP_APPROVED", "WRITES_FROZEN", "FINANCE_APPROVED"]
+    .map((eventType) => ({ eventType }));
+  assert.equal(foldRollbackState("AFTER_OPEN", events).status, "WRITES_FROZEN");
+  assert.throws(() => foldRollbackState("BEFORE_OPEN", events), /legacy_rollback_invalid_transition/);
+});
+
+test("CA-2912-07 · fato fiscal na conciliação mantém a volta congelada até Financeiro", async () => {
+  const { executeAfterOpenRollback } = await import("../src/modules/legacy-import/rollback.service.js");
+  type Ports = import("../src/modules/legacy-import/rollback.service.js").AfterOpenRollbackPorts;
+  const scope = { tenantId: "org", importBatchId: "11111111-1111-4111-8111-111111111111", rollbackId: "return" };
+  const t0 = "2027-01-01T03:42:15.000Z";
+  const frozenAt = new Date("2027-01-01T04:00:00.000Z");
+  const capturedAt = new Date("2027-01-01T04:05:00.000Z");
+  const state = { mode: "FROZEN_FOR_ROLLBACK", phase: "AFTER_OPEN", batchId: scope.importBatchId, t0 };
+  const events = ["REQUESTED", "PLATFORM_APPROVED", "GROUP_APPROVED", "WRITES_FROZEN"].map((eventType) => ({
+    ...scope, eventType, metadata: {} as Record<string, unknown>, sourceOccurredAt: frozenAt,
+  }));
+  const report = reconcileLegacySnapshot({
+    batchId: scope.importBatchId, tables: [], money: [], media: [], parity: [],
+    fiscal: [{ documentKey: "fixture_invoice", type: "NFS-e", series: "A", status: "CONFIRMED", sourceCount: 1, targetCount: 1 }],
+  });
+  assert.equal(report.status, "ready");
+  let financeValid = false;
+  const ports: Ports = {
+    state, events,
+    async revalidateApprovals(finance) { return !finance || financeValid; },
+    async verifyDrain() { return true; },
+    async readFacts() { return []; },
+    async verifyReentry() { return false; },
+    async readReconciliation(capture) {
+      const measurement = { count: 0, digest: "e".repeat(64) };
+      return { ...scope, captureDigest: capture.captureDigest, reportRef: "report",
+        measuredAt: new Date("2027-01-01T04:06:00Z"), report, reactivation: { before: measurement, after: measurement } };
+    },
+    async freezeWrites() { throw new Error("unexpected_freeze"); },
+    async append(writes) {
+      events.push(...writes.map((write) => ({ ...scope, ...write, sourceOccurredAt: capturedAt })));
+    },
+  };
+  await executeAfterOpenRollback(ports, scope, { eventType: "EVENTS_CAPTURED" });
+  await assert.rejects(() => executeAfterOpenRollback(ports, scope, { eventType: "FINALIZED" }),
+    { reason: "legacy_rollback_finance_pending" });
+  assert.deepEqual([events.at(-1)?.eventType, state.mode], ["EVENTS_CAPTURED", "FROZEN_FOR_ROLLBACK"]);
+  events.push({ ...scope, eventType: "FINANCE_APPROVED", metadata: {}, sourceOccurredAt: capturedAt });
+  financeValid = true;
+  await executeAfterOpenRollback(ports, scope, { eventType: "FINALIZED" });
+  assert.deepEqual(events.slice(-3).map(({ eventType }) => eventType), ["FINANCE_APPROVED", "RECONCILED", "FINALIZED"]);
 });

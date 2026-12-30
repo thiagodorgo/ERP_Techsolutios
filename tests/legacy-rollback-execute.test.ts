@@ -205,3 +205,57 @@ test("F1 · autorização, confirmação técnica e conclusão são atos separad
     "PREOPEN_EXECUTED", "LEGACY_REOPEN_AUTHORIZED", "LEGACY_REOPEN_CONFIRMED", "FINALIZED",
   ]);
 });
+test("T5 · leitura da volta usa a sessão e só descreve indisponibilidade ao operador autorizado", async (t) => {
+  const [{ createLegacyRollbackRouter }, { attachAuthenticatedActor }, { signAccessToken }] = await Promise.all([
+    import("../src/modules/legacy-import/rollback.routes.js"),
+    import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
+    import("../src/modules/auth/services/jwt.service.js"),
+  ]);
+  const users = { noRead: randomUUID(), viewer: randomUUID(), operator: randomUUID() };
+  const reads: Array<[string, string]> = [];
+  const app = express();
+  app.use(attachAuthenticatedActor(), createLegacyRollbackRouter(async () => ({
+    async readState() { throw new Error("unused"); },
+    async executeBeforeOpen() { throw new Error("unused"); },
+    async readCurrent(tenantId, actorUserId) {
+      reads.push([tenantId, actorUserId]);
+      return {
+        state: { phase: "AFTER_OPEN", status: "WRITES_FROZEN", captured: 0, confirmed: 0 },
+        events: [{ kind: "WRITES_FROZEN", when: "2026-12-29T15:44:12Z", decision: null, destinationConfirmed: false }],
+        pending: { code: "legacy_rollback_finance_pending", message: "Aguardando carimbo do Financeiro." },
+        operationsUnavailable: true,
+      };
+    },
+  }), {
+    async resolveAuthorization({ userId }) {
+      return { roles: [userId === users.operator ? "platform_admin" : "finance"],
+        permissions: userId === users.noRead ? [] : ["legacy_import:read", "platform:legacy-import:run"],
+        source: "persistent_rbac" };
+    },
+  }));
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  await once(server, "listening");
+  const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/legacy-import/rollback/current";
+  async function get(userId: string) {
+    const token = await signAccessToken({
+      user_id: userId, tenant_id: scope.tenantId, email: "fixture@example.invalid", roles: ["finance"],
+    });
+    return fetch(url, { headers: { authorization: "Bearer " + token } });
+  }
+  const refused = await get(users.noRead);
+  assert.equal(refused.status, 403);
+  await refused.json();
+  assert.deepEqual(reads, []);
+  const reader = await get(users.viewer);
+  assert.equal(reader.status, 200);
+  const { data: readerView } = await reader.json();
+  assert.equal(readerView.operationsUnavailableForOperator, false);
+  assert.equal(readerView.pending.code, "legacy_rollback_finance_pending");
+  assert.ok(!Object.hasOwn(readerView, "operationsUnavailable"));
+  const operator = await get(users.operator);
+  assert.equal(operator.status, 200);
+  const { data: operatorView } = await operator.json();
+  assert.equal(operatorView.operationsUnavailableForOperator, true);
+  assert.deepEqual(reads, [[scope.tenantId, users.viewer], [scope.tenantId, users.operator]]);
+});

@@ -84,7 +84,7 @@ if (!connectionString) {
     }
   });
 
-  test("impound_outbox_events: DELETE bloqueado pelo TRIGGER; UPDATE de status/attempts é permitido (fila, não append-only estrito)", async () => {
+  test("impound_outbox_events: DELETE bloqueado pelo TRIGGER; confirmação de envio grava status e horário juntos", async () => {
     const { client, repo } = await bootstrap(connectionString);
     const suffix = uniq();
     const ctx = await seedProcess(client, repo, suffix);
@@ -102,15 +102,41 @@ if (!connectionString) {
         "DELETE em impound_outbox_events deve ser bloqueado pelo trigger",
       );
 
-      // UPDATE de status/attempts — PERMITIDO (a fila muda por desenho conforme o drenador tenta a entrega).
-      await withTenantRls(client, ctx.tenantId, (tx) =>
-        tx.$executeRawUnsafe(
-          `UPDATE impound_outbox_events SET status = 'SENT', attempts = 1 WHERE tenant_id = '${ctx.tenantId}'::uuid AND id = '${outbox[0].id}'::uuid`,
-        ),
-      );
-      const updated = await selectOutbox(client, ctx.tenantId, ctx.processId);
-      assert.equal(updated[0].status, "SENT");
-      assert.equal(updated[0].attempts, 1);
+      const { confirmImpoundOutboxDeliveryTx } = await import("../src/modules/impound/impound.outbox.repository.js");
+      const { readConfirmedImpoundDispatches } = await import("../src/modules/legacy-import/rollback-dispatch-prisma.js");
+      const { planAfterOpenCapture } = await import("../src/modules/legacy-import/rollback.service.js");
+      const rowId = outbox[0].id;
+      const confirmedAt = new Date("2027-01-01T03:42:15.271Z");
+      const scoped = <T>(fn: (tx: import("@prisma/client").Prisma.TransactionClient) => Promise<T>) =>
+        withTenantRls(client, ctx.tenantId, fn);
+      const readRecorded = () => scoped((tx) => tx.impoundOutboxEvent.findUniqueOrThrow({
+        where: { tenant_id_id: { tenant_id: ctx.tenantId, id: rowId } },
+        select: { status: true, confirmed_at: true },
+      }));
+      const scope = { tenantId: ctx.tenantId, importBatchId: "fixture_batch", rollbackId: "fixture_rollback" };
+
+      await assert.rejects(() => scoped((tx) => tx.$executeRaw`
+        UPDATE impound_outbox_events SET status = 'SENT' WHERE id = ${rowId}::uuid
+      `), /requires confirmation time/);
+      assert.deepEqual(await readRecorded(), { status: "PENDING", confirmed_at: null });
+      await assert.rejects(() => scoped(async (tx) => {
+        assert.equal(await confirmImpoundOutboxDeliveryTx(tx, ctx.tenantId, rowId, confirmedAt), true);
+        throw new Error("control_transaction");
+      }), /control_transaction/);
+      assert.deepEqual(await readRecorded(), { status: "PENDING", confirmed_at: null });
+      assert.equal(await scoped((tx) => confirmImpoundOutboxDeliveryTx(tx, ctx.tenantId, rowId, confirmedAt)), true);
+      assert.deepEqual(await readRecorded(), { status: "SENT", confirmed_at: confirmedAt });
+
+      const later = new Date(confirmedAt.getTime() + 1);
+      assert.equal(await scoped((tx) => confirmImpoundOutboxDeliveryTx(tx, ctx.tenantId, rowId, later)), false);
+      await assert.rejects(() => scoped((tx) => tx.$executeRaw`
+        UPDATE impound_outbox_events SET confirmed_at = ${later} WHERE id = ${rowId}::uuid
+      `), /can only be recorded on first send/);
+      assert.deepEqual(await readRecorded(), { status: "SENT", confirmed_at: confirmedAt });
+      const atBoundary = await scoped((tx) => readConfirmedImpoundDispatches(tx, ctx.tenantId, confirmedAt.toISOString()));
+      assert.equal(planAfterOpenCapture(scope, confirmedAt.toISOString(), atBoundary).facts.length, 1);
+      assert.deepEqual(await scoped((tx) => readConfirmedImpoundDispatches(tx, ctx.tenantId, later.toISOString())), []);
+
 
       // CHECK estrutural: status fora da allowlist é rejeitado pelo banco.
       await assert.rejects(

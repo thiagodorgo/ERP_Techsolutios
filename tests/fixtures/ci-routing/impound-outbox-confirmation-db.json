@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/impound-outbox.test.ts",
+  "destination": "postgres",
+  "reason": "Entrega de custódia confirma situação e horário na mesma transação PostgreSQL."
+}
