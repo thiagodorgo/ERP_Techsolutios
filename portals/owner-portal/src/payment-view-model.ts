@@ -27,6 +27,7 @@ export function paymentFailureText(kind: Exclude<PaymentOutcome<never>["kind"], 
     case "missing":
     case "unavailable": return ["Pagamento indisponível nesta consulta", "Consulte a situação do veículo para verificar as opções."];
     case "rate_limited": return ["Muitas tentativas seguidas", "Aguarde antes de consultar novamente."];
+    case "checkout_window_blocked": return ["O navegador bloqueou a nova aba", "Permita a abertura de abas para este portal e tente novamente."];
     case "conflict": return ["Precisamos atualizar os valores", "Consulte a situação do pagamento antes de continuar."];
     case "error": return ["Não foi possível carregar o pagamento", "Tente consultar novamente."];
   }

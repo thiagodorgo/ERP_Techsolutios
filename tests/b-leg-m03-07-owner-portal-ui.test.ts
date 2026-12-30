@@ -51,17 +51,29 @@ test("T-R1-F1/F4: referência distingue forma indisponível e início do pagamen
   assert.match(reference, /id="continue-payment" disabled>Continuar/);
   assert.match(reference, /<label for="pix-code">Código Pix<\/label>/);
   assert.match(reference, /aria-label="Pátio Sul"/);
-  assert.match(api, /window\.location\.assign\("\/portal\/v1\/owner\/payment-intent\/checkout"\);/);
+  assert.match(api, /\.location\.assign\("\/portal\/v1\/owner\/payment-intent\/checkout"\);/);
 });
 
 test("T-R1-F4: checkout navega pelo próprio portal após o handoff sem JSON", async t => {
   const navigations: string[] = [];
+  const checkout = { opener: {}, closed: false, close() { this.closed = true; },
+    location: { href: "about:blank", assign: (path: string) => navigations.push(path) } };
+  const handoffs: { opened: boolean; opener: unknown }[] = [];
+  let opened = false;
+  let allowTab = true;
   const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", {
-    configurable: true, value: { location: { assign: (path: string) => navigations.push(path) } },
+    configurable: true, value: { location: { assign: () => assert.fail("A consulta deve permanecer aberta") }, open(url: string, target: string) {
+      assert.equal(url, "about:blank");
+      assert.equal(target, "_blank");
+      if (!allowTab) return null;
+      opened = true;
+      return checkout;
+    } },
   });
   try {
     t.mock.method(globalThis, "fetch", async (path, options) => {
+      handoffs.push({ opened, opener: checkout.opener });
       assert.equal(path, "/portal/v1/owner/payment-intent/checkout-handoff");
       assert.equal(options.method, "POST");
       assert.equal(options.body, "{}");
@@ -70,6 +82,10 @@ test("T-R1-F4: checkout navega pelo próprio portal após o handoff sem JSON", a
     const result = await followPaymentCheckout("sessao-sintetica", new AbortController().signal);
     assert.equal(result.kind, "ok");
     assert.deepEqual(navigations, ["/portal/v1/owner/payment-intent/checkout"]);
+    assert.deepEqual(handoffs, [{ opened: true, opener: null }]);
+    allowTab = false;
+    assert.equal((await followPaymentCheckout("sessao-sintetica", new AbortController().signal)).kind, "checkout_window_blocked");
+    assert.equal(handoffs.length, 1);
   } finally {
     if (previous) Object.defineProperty(globalThis, "window", previous);
     else Reflect.deleteProperty(globalThis, "window");

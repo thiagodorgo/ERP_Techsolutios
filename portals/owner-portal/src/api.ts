@@ -134,7 +134,7 @@ export type PaymentIntent = PaymentAmounts & {
   readonly paidAt?: string;
 };
 
-type PaymentFailure = "missing" | "session_invalid" | "rate_limited" | "conflict" | "unavailable" | "offline" | "error";
+type PaymentFailure = "missing" | "session_invalid" | "rate_limited" | "conflict" | "unavailable" | "offline" | "checkout_window_blocked" | "error";
 export type PaymentOutcome<T> = { readonly kind: "ok"; readonly data: T } | { readonly kind: PaymentFailure };
 
 const PAYMENT_FAILURES: Readonly<Partial<Record<number, PaymentFailure>>> = {
@@ -172,10 +172,18 @@ export function submitPaymentIntent(session: string, method: PaymentMethod, clie
   return requestPayment<PaymentIntent>("payment-intent", session, signal, { method, client_action_id: clientActionId });
 }
 
-export async function followPaymentCheckout(session: string, signal: AbortSignal) {
+export async function followPaymentCheckout(session: string, signal: AbortSignal): Promise<PaymentOutcome<void>> {
+  if (signal.aborted) return { kind: "error" };
+  const checkout = window.open("about:blank", "_blank");
+  if (!checkout) return { kind: "checkout_window_blocked" };
+  checkout.opener = null;
   const result = await requestPayment<void>("payment-intent/checkout-handoff", session, signal, {});
-  if (result.kind === "ok" && !signal.aborted) {
-    window.location.assign("/portal/v1/owner/payment-intent/checkout");
+  try {
+    if (checkout.closed || checkout.location.href !== "about:blank") return { kind: "error" };
+    if (signal.aborted || result.kind !== "ok") checkout.close();
+    else checkout.location.assign("/portal/v1/owner/payment-intent/checkout");
+  } catch {
+    return { kind: "error" };
   }
   return result;
 }

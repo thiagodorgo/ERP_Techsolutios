@@ -124,6 +124,10 @@ O padrão é o mesmo 404 de uma rota inexistente, antes de resolver banco ou pro
 | GET `/payment-intent/checkout` | Cookie válido de handoff | 303 e expiração do cookie. |
 | POST `/qr-session` | Somente `code` opaco válido | Sessão restrita à leitura ou ao encaminhamento da mesma intenção, organização, processo e forma. Reabrir o mesmo QR válido retoma o pagamento. |
 
+A reconsulta pública exige a mesma unidade de aplicação e confirmação da cobrança. A rota só entrega confirmação após verificar a intenção aplicada no servidor.
+
+O portal usa uma aba separada para o checkout. A aba da consulta preserva a sessão em memória e faz até doze leituras da intenção quando a pessoa volta a acompanhá-la.
+
 A autorização da intenção usa o vínculo ativo do pagador no processo da sessão. A
 projeção separa, para cada forma cotada, o valor devido ao pátio, a taxa da plataforma,
 a tarifa daquela forma e o total fornecido pelo servidor. O portal exibe esses valores em

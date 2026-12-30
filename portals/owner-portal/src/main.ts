@@ -410,7 +410,7 @@ function renderPaymentLoading() {
 function renderPaymentFailure(kind: Exclude<PaymentOutcome<never>["kind"], "ok">, retry: () => void, back: () => void) {
   const status = paymentStatus(...paymentFailureText(kind));
   status.setAttribute("role", "alert");
-  if (kind === "offline" || kind === "error" || kind === "conflict" || kind === "rate_limited") {
+  if (kind === "offline" || kind === "error" || kind === "conflict" || kind === "rate_limited" || kind === "checkout_window_blocked") {
     status.append(paymentButton(kind === "conflict" ? "Atualizar valores" : "Tentar novamente", retry));
   }
   status.append(paymentButton("Voltar à consulta", back, true));
@@ -427,7 +427,7 @@ async function openPayment(session: string, dossier?: OwnerDossier, refreshAmoun
     const current = await fetchPaymentIntent(session, signal);
     if (signal.aborted) return;
     if (current.kind === "ok") {
-      showPaymentIntent(session, current.data, signal, dossier);
+      showPaymentIntent(session, current.data, dossier);
       if (classifyPayment(current.data) === "pending") void pollPayment(session, signal, dossier);
       return;
     }
@@ -520,11 +520,11 @@ async function createPaymentIntent(session: string, method: PaymentMethod, dossi
     const retry = () => outcome.kind === "conflict" ? void openPayment(session, dossier) : void createPaymentIntent(session, method, dossier);
     return renderPaymentFailure(outcome.kind, retry, () => dossier ? renderDossier(dossier) : renderConsulta());
   }
-  showPaymentIntent(session, outcome.data, signal, dossier);
+  showPaymentIntent(session, outcome.data, dossier);
   if (classifyPayment(outcome.data) === "pending") void pollPayment(session, signal, dossier);
 }
 
-function showPaymentIntent(session: string, intent: PaymentIntent, signal: AbortSignal, dossier?: OwnerDossier) {
+function showPaymentIntent(session: string, intent: PaymentIntent, dossier?: OwnerDossier) {
   const back = () => { paymentRequest?.abort(); if (dossier) renderDossier(dossier); else renderConsulta(); };
   const refresh = () => { void openPayment(session, dossier); };
   const state = classifyPayment(intent);
@@ -570,9 +570,17 @@ function showPaymentIntent(session: string, intent: PaymentIntent, signal: Abort
     }
     if (intent.checkoutAvailable && intent.method === "credit_card") {
       const checkout = paymentButton("Ir para o pagamento", () => {
+        const checkoutSignal = beginPaymentRequest();
         checkout.disabled = true;
-        void followPaymentCheckout(session, signal).then(outcome => {
-          if (!signal.aborted && outcome.kind !== "ok") renderPaymentFailure(outcome.kind, refresh, back);
+        void followPaymentCheckout(session, checkoutSignal).then(outcome => {
+          if (checkoutSignal.aborted) return;
+          if (outcome.kind !== "ok") return renderPaymentFailure(outcome.kind, refresh, back);
+          checkout.after(el("p", { class: "screen-lead", role: "status" }, [
+            "O pagamento abriu em outra aba. Volte aqui para acompanhar a confirmação.",
+          ]));
+          const resume = () => { void pollPayment(session, checkoutSignal, dossier); };
+          if (document.hasFocus()) resume();
+          else window.addEventListener("focus", resume, { once: true, signal: checkoutSignal });
         });
       });
       checkout.dataset.paymentCheckout = "";
@@ -606,7 +614,7 @@ async function pollPayment(session: string, signal: AbortSignal, dossier?: Owner
     // Atualização em segundo plano não toma o foco de quem está lendo ou copiando o código.
     if (state !== "pending" || (!root?.querySelector("#pix-code") && !root?.querySelector("[data-payment-checkout]")
       && (outcome.data.pixCopyPaste || outcome.data.checkoutAvailable))) {
-      showPaymentIntent(session, outcome.data, signal, dossier);
+      showPaymentIntent(session, outcome.data, dossier);
     }
     if (state !== "pending") return;
   }
