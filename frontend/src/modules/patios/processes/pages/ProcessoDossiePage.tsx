@@ -49,7 +49,7 @@ import { SpotPickerModal } from "../components/SpotPickerModal";
 import { ProcessoAtosPanel } from "../components/ProcessoAtosPanel";
 import { TransicaoFsmPanel } from "../components/TransicaoFsmPanel";
 import { VacateSpotModal } from "../components/VacateSpotModal";
-import { VehicleLookupPanel } from "../components/VehicleLookupPanel";
+import { VehicleLookupPanel, VehicleLookupSummary } from "../components/VehicleLookupPanel";
 import { VincularOsModal } from "../components/VincularOsModal";
 import { YardExitComparisonPanel } from "../components/YardExitComparisonPanel";
 import { InTransitPill, YardTransferCard } from "../components/YardTransferCard";
@@ -117,8 +117,8 @@ function ProcessoDossiePageContent() {
     "screen:operations.workOrderDetail",
   ]);
   const canNotify = can("impound:notify");
-  // B-LEG-M01-13 (13b) — o cartão da consulta externa só existe para quem tem a permissão (o backend segue a autoridade:
-  // escopo de pátio/autoridade fora → 403/404, que o painel mostra como "Acesso não permitido").
+  // B-LEG-M10-06b — a consulta e o histórico detalhado exigem a chave de consulta.
+  // Quem pode ler o dossiê recebe apenas o resumo, com o alcance conferido pelo servidor.
   const canExternalLookup = can("parties:external_lookup");
 
   // Ω-VID PR-07 — mesma lógica de fetch agora no hook COMPARTILHADO useProcessDossie (reusado pelo VehicleDossieModal).
@@ -328,8 +328,10 @@ function ProcessoDossiePageContent() {
           {/* B-LEG-M01-13 (13b) — Consulta externa do veículo, no topo da Identificação: fica logo abaixo
               de Restrições legais (maquete EM-MAQ-13b); o painel usa o mesmo desenho da ficha. */}
           {canExternalLookup ? (
-            <VehicleLookupPanel appearance="C" process={process} context={context} onFichaChanged={() => void reload()} />
-          ) : null}
+            <VehicleLookupPanel key={JSON.stringify([context.tenantId, process.id])} appearance="C" process={process} context={context} onFichaChanged={() => void reload()} />
+          ) : (
+            <VehicleLookupSummary key={JSON.stringify([context.tenantId, process.id])} context={context} processId={process.id} />
+          )}
           <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} vehicleTypeName={vehicleType?.name ?? null} canOpenServiceOrder={canOpenServiceOrder} />
           <ProcessFinancialInstitutionCard process={process} context={context} onChanged={() => void reload()} />
           <ProcessPeopleCard processId={process.id} context={context} canUpdate={canUpdate} onChanged={() => void reload()} appearance="C" financialInstitutionName={process.financialInstitutionName} enteredAt={process.enteredAt} vehiclePlate={process.vehiclePlate} />

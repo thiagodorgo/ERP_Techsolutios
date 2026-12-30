@@ -406,10 +406,11 @@ test('[U1] erro e sem acesso têm textos próprios; 403/404 viram "Acesso não p
       assert.equal(consultButton(container), undefined, `${status}: sem botão de consultar`);
     });
   }
-  // Sem a permissão, o cartão nem aparece e nenhuma leitura da consulta é feita (D-DONO-0512-M08-10C-P2-SO-QUEM-CONSULTA).
+  // Sem a permissão de consulta, o cartão detalhado fica oculto e a cota não é solicitada.
   await withPanel(() => { net.permissions = [...BASE_PERMISSIONS]; }, "C", (container) => {
     assert.equal(panelOf(container), undefined, "cartão escondido sem parties:external_lookup");
-    assert.ok(!calls.some((call) => call.includes("external-vehicle-lookups") || call.includes("external-lookups/me")), "nenhuma leitura sem a permissão");
+    assert.ok(!calls.some((call) => call.includes("external-lookups/me")), "cota nunca é pedida sem a permissão de consulta");
+    assert.ok(calls.filter((call) => call.includes("external-vehicle-lookups")).every((call) => call.endsWith("?limit=1")), "somente o resumo pode ser solicitado");
   });
 });
 
@@ -572,5 +573,28 @@ test("T-06B-02: a consulta autorizada mostra fonte, data e custo fornecidos pelo
     await press(row);
     assert.match(text(panel), /Custo da consulta\s*R\$\s*2,125/);
     assert.doesNotMatch(serialize(panel), /vehicle_registry_checktudo_http_m01_13|unitCost|currency/);
+  });
+});
+
+test("T-06B-03: quem lê o dossiê vê fonte e datas sem receber ações de consulta", async () => {
+  await withPanel(() => {
+    net.permissions = [...BASE_PERMISSIONS];
+    net.hist = [{
+      id: FOUND.id,
+      source: "vehicle_registry_checktudo_http_m01_13",
+      occurredAt: FOUND.occurredAt,
+      observedAt: FOUND.observedAt,
+    }];
+  }, "C", (container) => {
+    const summary = elements(container, (element) => element.getAttribute("data-testid") === "vehicle-lookup-summary")[0];
+    assert.ok(summary, "o histórico resumido do GET deve aparecer no dossiê");
+    assert.match(text(summary), /Checktudo/);
+    assert.match(text(summary), /09:14/);
+    assert.match(text(summary), /09:13/);
+    assert.equal(panelOf(container), undefined);
+    assert.doesNotMatch(serialize(summary), /Consultar placa|Custo da consulta|unitCost|currency/);
+    assert.ok(calls.some((call) => call.includes("external-vehicle-lookups")));
+    assert.ok(!calls.some((call) => call.includes("external-lookups/me")));
+    assert.deepEqual(net.posts, []);
   });
 });

@@ -5,7 +5,9 @@ import { useEffect, useRef, useState } from "react";
 import { DenseExpandableRow } from "../../../../components/dense-list/DenseExpandableRow";
 import { KpiStatCard, StaleDataBanner, StatePanel } from "../../../../components/patterns";
 import { Card, Modal, Skeleton, Tabs } from "../../../../components/ui";
+import { ApiError } from "../../../../services/api/client";
 import type { Appearance } from "../../../appearance";
+import { getLatestVehicleLookupSummary } from "../processes.service";
 import type { ProcessDetail, ProcessesApiContext, VehicleLookupField, VehicleLookupItem, VehicleLookupRestriction } from "../processes.types";
 import { useVehicleLookup, type VehicleLookupBlock, type VehicleLookupNotice } from "../useVehicleLookup";
 
@@ -69,6 +71,51 @@ function dataDaBase(item: VehicleLookupItem): string {
 function nomeDaFonte(source: VehicleLookupItem["source"]): string {
   if (source === "vehicle_registry_checktudo_http_m01_13") return "Checktudo";
   return source ? "Base veicular" : "Não informada";
+}
+
+type LatestLookup = Awaited<ReturnType<typeof getLatestVehicleLookupSummary>>;
+type LookupSummaryState =
+  | { readonly kind: "loading" | "denied" | "error" }
+  | { readonly kind: "ready"; readonly item: LatestLookup };
+
+export function VehicleLookupSummary({ context, processId }: { readonly context: ProcessesApiContext; readonly processId: string }) {
+  const [state, setState] = useState<LookupSummaryState>({ kind: "loading" });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void getLatestVehicleLookupSummary(context, processId, controller.signal).then(
+      (item) => { if (!controller.signal.aborted) setState({ kind: "ready", item }); },
+      (cause: unknown) => {
+        if (controller.signal.aborted) return;
+        const denied = cause instanceof ApiError && (cause.status === 403 || cause.status === 404);
+        setState({ kind: denied ? "denied" : "error" });
+      },
+    );
+    return () => controller.abort();
+  }, [context, processId, attempt]);
+
+  return (
+    <div data-testid="vehicle-lookup-summary">
+      <Card title="Última consulta externa do veículo">
+        {state.kind === "loading" ? <div aria-label="Carregando a consulta externa" aria-busy="true"><Skeleton lines={2} /></div> : null}
+        {state.kind === "denied" ? <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode ler a consulta deste veículo." /> : null}
+        {state.kind === "error" ? (
+          <div role="alert">
+            <p>Não foi possível carregar a última consulta externa.</p>
+            <button type="button" className="pat-link" onClick={() => { setState({ kind: "loading" }); setAttempt((value) => value + 1); }}>Tentar novamente</button>
+          </div>
+        ) : null}
+        {state.kind === "ready" && (state.item ? (
+          <dl>
+            <div className="pat-ab-detail-field"><dt className="pat-ab-detail-label">Fonte</dt><dd className="pat-ab-detail-val" style={{ margin: 0 }}>{nomeDaFonte(state.item.source)}</dd></div>
+            <div className="pat-ab-detail-field"><dt className="pat-ab-detail-label">Consultado em</dt><dd className="pat-ab-detail-val" style={{ margin: 0 }}>{formatarDataHora(state.item.occurredAt)}</dd></div>
+            {state.item.observedAt ? <div className="pat-ab-detail-field"><dt className="pat-ab-detail-label">Dados da base de</dt><dd className="pat-ab-detail-val" style={{ margin: 0 }}>{formatarDataHora(state.item.observedAt)}</dd></div> : null}
+          </dl>
+        ) : <p>Nenhuma consulta externa foi feita para este veículo.</p>)}
+      </Card>
+    </div>
+  );
 }
 
 function custoDaConsulta({ unitCost, currency }: VehicleLookupItem): string | null {

@@ -1674,6 +1674,21 @@ export function adaptVehicleLookupPage(response: unknown): { readonly items: Veh
   return { items, nextCursor: readString(data, ["nextCursor"]) ?? null };
 }
 
+export function adaptLatestVehicleLookupSummary(response: unknown) {
+  const items = readArray(readRecord(readRecord(response)?.data)?.items);
+  if (!items) throw new Error("Histórico de consulta inválido.");
+  if (!items.length) return null;
+
+  const item = readRecord(items[0]);
+  const occurredAt = readString(item, ["occurredAt"]);
+  if (!occurredAt) throw new Error("Data da consulta inválida.");
+  return {
+    source: readString(item, ["source"]) ?? null,
+    occurredAt,
+    observedAt: readString(item, ["observedAt"]) ?? null,
+  };
+}
+
 /** Resposta do POST (201): o mesmo item do histórico, sem quem consultou (a tela relê o histórico logo depois). */
 export function adaptVehicleLookupResult(response: unknown): VehicleLookupItem | null {
   return adaptVehicleLookupItem(readRecord(response)?.data);
