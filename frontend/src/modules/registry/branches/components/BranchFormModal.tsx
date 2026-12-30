@@ -276,11 +276,13 @@ export function BranchFormModal({
       }
     } catch (error) {
       if (error instanceof ApiError && error.status === 422 && SECTOR_PARENT_REASONS.has(error.reason ?? "")) {
+        firstInvalid.current = "parentBranchId";
         setFieldErrors({ parentBranchId: SECTOR_PARENT_MESSAGE });
-        focusField("parentBranchId");
+        setSection("Cadastro");
       } else if (error instanceof ApiError && error.reason === "invalid_term_template") {
+        firstInvalid.current = "termTemplate";
         setFieldErrors({ termTemplate: TERM_TEMPLATE_REFUSED_MESSAGE });
-        focusField("termTemplate");
+        setSection("Cadastro");
       } else if (error instanceof ApiError && error.status === 409) {
         setServerError("Já existe uma filial com este código nesta organização. Informe outro código.");
       } else {
