@@ -500,6 +500,24 @@ export class ImpoundPaymentService {
     return intents.filter(row => (LIVE_INTENT_STATUSES as readonly string[]).includes(row.status)).at(-1) ?? intents.at(-1);
   }
 
+  private usableCheckoutUrl(intent: ImpoundPaymentIntent, at: Date): string | undefined {
+    if (intent.provider !== "stripe" || intent.methods.length !== 1 || intent.methods[0] !== "credit_card" ||
+        intent.status !== "pending" || intent.expiresAt <= at) return undefined;
+    return intent.payUrl?.startsWith("https://checkout.stripe.com/") ? intent.payUrl : undefined;
+  }
+
+  /** Destino interno para o handoff do checkout. A projeção pública nunca inclui a URL. */
+  async readPublicCheckout(session: PublicPaymentSession, intentId: string): Promise<string> {
+    const { tenantId, processId } = session;
+    if (!await this.gate.isEnabled(tenantId)) throw requeryUnavailable();
+    const url = await this.repository.withProcessLock(tenantId, processId, async scope => {
+      const intent = await this.findCurrentPublicIntent(scope);
+      return intent?.id === intentId ? this.usableCheckoutUrl(intent, this.clock()) : undefined;
+    });
+    if (!url) throw notFound();
+    return url;
+  }
+
   async readPublicPayment(session: PublicPaymentSession) {
     const { tenantId, processId } = session;
     if (!await this.gate.isEnabled(tenantId)) throw requeryUnavailable();
@@ -509,11 +527,12 @@ export class ImpoundPaymentService {
       if (!intent || intent.methods.length !== 1 || (method !== "pix" && method !== "credit_card")) throw notFound();
       const amounts = await scope.readPublicAmounts?.(intent.id, method);
       if (!amounts) throw ledgerUnavailable("ledger_inputs_unset");
-      const payable = intent.status === "pending" && intent.expiresAt > this.clock();
+      const at = this.clock();
+      const payable = intent.status === "pending" && intent.expiresAt > at;
       return {
         ...amounts, method, status: intent.status, expiresAt: intent.expiresAt.toISOString(),
         ...(payable && method === "pix" && intent.pixCopyPaste ? { pixCopyPaste: intent.pixCopyPaste } : {}),
-        checkoutAvailable: payable && method === "credit_card" && Boolean(intent.payUrl),
+        checkoutAvailable: this.usableCheckoutUrl(intent, at) !== undefined,
       };
     });
     if (!view) throw notFound();
