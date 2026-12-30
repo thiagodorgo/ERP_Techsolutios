@@ -126,6 +126,8 @@ const knownInlineDifferences: Readonly<Record<string, Readonly<Record<string, st
   "logistics.dashboard": { 110: "tenant_admin" },
   // O núcleo abre no menu; a rota aceita dashboard:read ou dashboard:view sem gate individual.
   "tenant.dashboard": { "011": "field_dispatcher field_technician manager technician viewer" },
+  // Margem de veículos é do núcleo: abre no menu e na rota; a chave só nega.
+  "reports.vehicleMargin": { "011": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   // A rota aceita também tenant.manage ou tenant:manage e dispensa gate individual.
   "tenant.settings": { "011": "manager" },
   // billing:read abre menu e rota; o catálogo sem módulo não deriva o gate individual.
@@ -203,6 +205,8 @@ const knownAdditionalDifferences: typeof knownInlineDifferences = {
   "reports.stock": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "reports.billing": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "reports.noticeEdict": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
+  // Margem de veículos é do núcleo: a rota recorta por pátio e oculta os valores sem reports:money:read.
+  "reports.vehicleMargin": { "sem:011": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "patios.auctions": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "patios.notifications": { "sem:001": "field_dispatcher field_technician legacy_management_consultation manager technician tenant_admin viewer" },
   "patios.profiles": { "sem:001": "field_dispatcher field_technician manager technician tenant_admin viewer" },

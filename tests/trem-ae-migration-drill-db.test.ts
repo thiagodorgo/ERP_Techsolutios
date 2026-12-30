@@ -50,6 +50,7 @@ const drills = new Map<string, readonly string[]>([
     "policy:party_write_receipts.party_write_receipts_tenant_isolation",
     "constraint:party_write_receipts.party_write_receipts_key_chk",
   ]],
+  ["20270117090000_register_vehicle_margin_screen", ["permission:screen:reports.vehicleMargin"]],
 ]);
 
 async function snapshot(db: Client) {

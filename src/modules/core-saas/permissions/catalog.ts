@@ -596,6 +596,7 @@ export const DELEGATED_ONLY_PERMISSIONS = [
   "fiscal_documents:cancel",
   "fiscal_documents:archive_rejected",
   "fiscal_documents:manual_entry",
+  "screen:reports.vehicleMargin",
 ] as const;
 
 // B-LEG-M10-04b (D-DONO 12/12) e B-LEG-M02-12 (12a) — chaves DELEGATED_ONLY não são herdadas por
@@ -1222,6 +1223,9 @@ export const ADMIN_POST_MARK_WITHDRAWN = [
   // B-LEG-M09-02 (02b) — a tela Órgãos e unidades é da organização; as permissões de dado não mudam.
   { permission: "screen:registry.authorityUnits", role: "super_admin", decisionRef: "decisoes-dono.md:1212" },
   { permission: "screen:registry.authorityUnits", role: "platform_admin", decisionRef: "decisoes-dono.md:1212" },
+  // B-LEG-M07-03 (03a-2) — a tela de CT-e é da organização: a plataforma não a herda (P-03-2).
+  { permission: "screen:patios:processo:cte", role: "super_admin", decisionRef: "decisoes-dono.md:1386" },
+  { permission: "screen:patios:processo:cte", role: "platform_admin", decisionRef: "decisoes-dono.md:1386" },
 ] as const;
 
 export function isAdminRole(role: string): role is AdminRole {

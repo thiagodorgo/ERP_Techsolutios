@@ -96,7 +96,7 @@
   "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createPurchaseQuoteRouter());",
   "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createReferenceDocumentRouter());",
   "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createReleaseRouter());",
-  "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createReportRouter(undefined, undefined, undefined, options.resolveBillingReportService));",
+  "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createReportRouter(undefined, undefined, undefined, options.resolveBillingReportService, undefined, { resolveCoreSaasService: async () => service }));",
   "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createServiceCatalogRouter());",
   "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createServiceQuoteItemRouter());",
   "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createServiceQuoteRouter());",

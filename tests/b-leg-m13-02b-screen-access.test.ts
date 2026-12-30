@@ -103,8 +103,11 @@ function close(server: Server): Promise<void> {
   return new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 }
 
-async function withServer<T>(run: (base: string) => Promise<T>): Promise<T> {
-  const app = createApp(new MemoryCoreSaasAdapter(new CoreSaasRegistry(new InMemoryCoreSaasStore())));
+async function withServer<T>(run: (base: string) => Promise<T>, enabledModules: readonly string[] = ["patios"]): Promise<T> {
+  const service = new MemoryCoreSaasAdapter(new CoreSaasRegistry(new InMemoryCoreSaasStore()));
+  // Sem reports:read, as listas dos filtros exigem o módulo Pátios da organização.
+  service.getTenantForActor = async () => ({ id: TENANT, modules: enabledModules }) as unknown as Awaited<ReturnType<typeof service.getTenantForActor>>;
+  const app = createApp(service);
   const server = app.listen(0);
   try {
     return await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);

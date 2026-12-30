@@ -331,7 +331,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
     options.resolveLegacyArchiveService,
     archiveInclusion?.resolvePromotionService ?? options.resolveLegacyArchivePromotionService,
   ));
-  app.use("/api/v1", attachAuthenticatedActor(), createReportRouter(undefined, undefined, undefined, options.resolveBillingReportService));
+  app.use("/api/v1", attachAuthenticatedActor(), createReportRouter(undefined, undefined, undefined, options.resolveBillingReportService, undefined, { resolveCoreSaasService: async () => service }));
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyImportIssuesRouter(
     options.resolveLegacyImportIssuesService ?? (() => createDefaultLegacyImportIssuesService(importRun)),
     options.resolveLegacyImportIssuesAuthorization,

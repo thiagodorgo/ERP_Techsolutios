@@ -111,6 +111,9 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "fiscal_documents:cancel",
   "fiscal_documents:refresh",
   "fiscal_documents:archive_rejected",
+  "fiscal_documents:manual_entry", // B-LEG-M07-05 (05a-2)
+  "screen:reports.vehicleMargin", // tela do núcleo; a chave serve para negar a uma pessoa
+  "screen:patios:processo:cte", // B-LEG-M07-03 (decisoes-dono.md:1386): a tela de CT-e é da organização
   ...CHAVES_M01,
   "mobile:tow:intake",
   "auction:send_lot",
@@ -204,7 +207,10 @@ test("mantem catalogo de permissoes integro", () => {
     "screen:registry.authorityUnits", // B-LEG-M09-02 (02b)
     "screen:reports.noticeEdict", // B-LEG-M05-07
     "screen:finance.payouts",
+    "screen:patios:processo:cte", // B-LEG-M07-03
+    "fiscal_documents:manual_entry", // B-LEG-M07-05
     "impound:yard_exit_checklist_execute", // M02-04
+    "screen:reports.vehicleMargin",
   ]);
   assert.deepEqual(CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
   assert.equal(
