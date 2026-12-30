@@ -76,7 +76,9 @@ if (!connectionString) {
       "x-tenant-id": tenantId,
       "x-user-id": userId,
       "x-role": "manager",
-      "x-permissions": "presentation:read,presentation:manage",
+      // O catálogo dá presentation:void ao papel manager (catalog.ts, PRESENTATION_VOID_KEYS);
+      // o ato de anular pela rota do J1-ATOS-VERSAO-DB precisa dela para chegar à trava de versão.
+      "x-permissions": "presentation:read,presentation:manage,presentation:void",
     });
     const request = async (method: string, path: string, tenantId: string, userId: string, body?: Record<string, unknown>) => {
       const response = await fetch(`${baseUrl}${path}`, { method, headers: headers(tenantId, userId), ...(body ? { body: JSON.stringify(body) } : {}) });
