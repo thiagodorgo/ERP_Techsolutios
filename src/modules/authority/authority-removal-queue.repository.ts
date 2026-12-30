@@ -264,37 +264,41 @@ export class PrismaAuthorityRemovalQueueRepository {
 
   // `open` = a pessoa abriu o pedido: se ela pode agir, a marca de informação nova sai. Não muda updated_at.
   async find(actor: AuthorityRemovalQueueActor, callId: string, open: boolean): Promise<AuthorityRemovalDetail | undefined> {
-    return withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
-      const reach = await readEffectiveReachInTx(tx, actor);
-      const rows = await tx.$queryRaw<AuthorityRemovalDetailRow[]>(Prisma.sql`
-        SELECT ${ITEM_COLUMNS}, r.legal_basis, r.service_catalog_id, sc.name AS service_name, r.merged_into_id,
-               c.agent_name, c.registration_number, r.raw_input, r.joined_entries, r.credential_id
-        ${ITEM_FROM}
-        WHERE r.tenant_id = ${actor.tenantId}::uuid AND r.id = ${callId}::uuid
-          AND ${buildRemovalYardAccessPredicate(reach)}
-      `);
-      const row = rows[0];
-      if (!row) return undefined;
-      let visibleMergedId = row.merged_into_id;
-      if (visibleMergedId) {
-        const principal = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-          SELECT r.id ${ITEM_FROM}
-          WHERE r.tenant_id = ${actor.tenantId}::uuid AND r.id = ${visibleMergedId}::uuid
-            AND ${buildRemovalYardAccessPredicate(reach)}`);
-        if (principal.length === 0) visibleMergedId = null;
-      }
-      const joinedEntries = row.joined_entries.filter((entry) => canReadJoinedEntry(reach, entry, { credentialId: row.credential_id }));
-      const credentialIds = [...new Set(joinedEntries.map((entry) => entry.credentialId))];
-      const credentials = credentialIds.length === 0 ? [] : await tx.$queryRaw<Array<{ id: string; authority_name: string }>>`
-        SELECT id, authority_name FROM authority_credentials
-        WHERE tenant_id = ${actor.tenantId}::uuid AND id = ANY(${credentialIds}::uuid[])`;
-      if (open && actor.canReceive && row.new_info_at !== null && row.joined_entries.length > 0 && joinedEntries.length === row.joined_entries.length) {
-        await tx.$executeRaw`
-          UPDATE authority_removal_requests SET new_info_at = NULL
-          WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${callId}::uuid AND date_trunc('milliseconds', new_info_at) = ${row.new_info_at}`;
-      }
-      return toAuthorityRemovalDetail({ ...row, merged_into_id: visibleMergedId, joined_entries: joinedEntries }, new Map(credentials.map((item) => [item.id, item.authority_name])), actor);
-    });
+    return withTenantRls(this.prismaClient, actor.tenantId, (tx) => this.findInTx(tx, actor, callId, open));
+  }
+
+  async findInTx(
+    tx: Prisma.TransactionClient, actor: AuthorityRemovalQueueActor, callId: string, open: boolean,
+  ): Promise<AuthorityRemovalDetail | undefined> {
+    const reach = await readEffectiveReachInTx(tx, actor);
+    const rows = await tx.$queryRaw<AuthorityRemovalDetailRow[]>(Prisma.sql`
+      SELECT ${ITEM_COLUMNS}, r.legal_basis, r.service_catalog_id, sc.name AS service_name, r.merged_into_id,
+             c.agent_name, c.registration_number, r.raw_input, r.joined_entries, r.credential_id
+      ${ITEM_FROM}
+      WHERE r.tenant_id = ${actor.tenantId}::uuid AND r.id = ${callId}::uuid
+        AND ${buildRemovalYardAccessPredicate(reach)}
+    `);
+    const row = rows[0];
+    if (!row) return undefined;
+    let visibleMergedId = row.merged_into_id;
+    if (visibleMergedId) {
+      const principal = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT r.id ${ITEM_FROM}
+        WHERE r.tenant_id = ${actor.tenantId}::uuid AND r.id = ${visibleMergedId}::uuid
+          AND ${buildRemovalYardAccessPredicate(reach)}`);
+      if (principal.length === 0) visibleMergedId = null;
+    }
+    const joinedEntries = row.joined_entries.filter((entry) => canReadJoinedEntry(reach, entry, { credentialId: row.credential_id }));
+    const credentialIds = [...new Set(joinedEntries.map((entry) => entry.credentialId))];
+    const credentials = credentialIds.length === 0 ? [] : await tx.$queryRaw<Array<{ id: string; authority_name: string }>>`
+      SELECT id, authority_name FROM authority_credentials
+      WHERE tenant_id = ${actor.tenantId}::uuid AND id = ANY(${credentialIds}::uuid[])`;
+    if (open && actor.canReceive && row.new_info_at !== null && row.joined_entries.length > 0 && joinedEntries.length === row.joined_entries.length) {
+      await tx.$executeRaw`
+        UPDATE authority_removal_requests SET new_info_at = NULL
+        WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${callId}::uuid AND date_trunc('milliseconds', new_info_at) = ${row.new_info_at}`;
+    }
+    return toAuthorityRemovalDetail({ ...row, merged_into_id: visibleMergedId, joined_entries: joinedEntries }, new Map(credentials.map((item) => [item.id, item.authority_name])), actor);
   }
 
   async handoff(actor: AuthorityRemovalQueueActor, callId: string) {

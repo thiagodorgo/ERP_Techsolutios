@@ -6,7 +6,7 @@ import test, { after } from "node:test";
 
 import { closeServer, getBaseUrl } from "./helpers/auth-identity-fixture.js";
 import {
-  COMPLETO, desmontarMundoTriagem, linha, linhasDa, montarMundoTriagem, noConsole, novaCredencial, novaPlaca, novaUnidade, pedir, type MundoTriagem,
+  aceitarRevisado, COMPLETO, desmontarMundoTriagem, linha, linhasDa, montarMundoTriagem, novaCredencial, novaPlaca, novaUnidade, pedir, type MundoTriagem,
 } from "./helpers/triagem-mundo.js";
 
 // B-APP-AUTORIDADE, fatia b (servidor), no Postgres e sob papel sem superusuário e sem bypass de RLS: reenvio e corrida da
@@ -152,7 +152,7 @@ if (!databaseUrl) {
     assert.deepEqual((await noApp(m, sb)).data.items[0].missing_fields, ["owner_name", "vehicle_model", "vehicle_color", "location"]);
 
     const [pedido] = await linhasDa(m, a);
-    assert.equal((await noConsole(m, m.gestor, "POST", `/${pedido!.id}/receive`)).status, 200);
+    assert.equal((await aceitarRevisado(m, m.gestor, pedido!.id)).status, 200);
     assert.deepEqual(await situacoes(), ["received", "received"]);
     const os = (await linha(m, pedido!.id)).work_order_id!;
     const { text } = await noApp(m, sb);

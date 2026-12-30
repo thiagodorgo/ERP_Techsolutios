@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 
-import { desmontarMundoTriagem, montarMundoTriagem, noConsole, novaCredencial, novaUnidade, pessoa } from "./helpers/triagem-mundo.js";
+import { juntarRevisados, desmontarMundoTriagem, montarMundoTriagem, novaCredencial, novaUnidade, pessoa } from "./helpers/triagem-mundo.js";
 import { novaPessoa } from "./helpers/work-order-yard.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -112,7 +112,7 @@ if (!databaseUrl) {
     const wrongMime = await seedPhoto(principal.id, { contentType: "application/octet-stream" });
 
     for (const [from, to] of [[origin, intermediate], [intermediate, principal]] as const) {
-      const merged = await noConsole(m, m.gestor, "POST", `/${from.id}/merge`, { targetCallId: to.id });
+      const merged = await juntarRevisados(m, m.gestor, from.id, to.id);
       assert.equal(merged.status, 200, JSON.stringify(merged.body));
     }
     for (const [call, workOrder] of [[principal, order], [otherCall, otherOrder], [foreignCall, foreignOrder]] as const) {

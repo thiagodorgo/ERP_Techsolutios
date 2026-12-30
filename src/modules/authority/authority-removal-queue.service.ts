@@ -204,8 +204,11 @@ export class AuthorityRemovalQueueService {
   }
 
   async triage(actor: AuthorityRemovalQueueActor, callId: string, patch: AuthorityRemovalTriagePatch): Promise<AuthorityRemovalDetail> {
-    await this.withCurrentState(actor, callId, () => this.writer.triage(actor, callId, patch));
-    return this.read(actor, callId, false);
+    return this.withCurrentState(actor, callId, () => this.writer.triage(actor, callId, patch, async (tx) => {
+      const saved = await this.repository.findInTx(tx, actor, callId, false);
+      if (!saved) throw removalNotFound();
+      return saved;
+    }));
   }
 
   async receive(actor: AuthorityRemovalQueueActor, callId: string, expectedUpdatedAt?: Date): Promise<AuthorityRemovalDetail> {

@@ -18,7 +18,10 @@ export async function completarEAceitar(client: PrismaClient, tenantId: string, 
        WHERE tenant_id = ${tenantId}::uuid AND id = ${callId}::uuid`;
     return user!.id;
   });
-  const aceito = await new AuthorityRemovalQueueService(client).receive({ tenantId, userId, canReceive: true, canReadPersonal: false }, callId);
+  const service = new AuthorityRemovalQueueService(client);
+  const actor = { tenantId, userId, canReceive: true, canReadPersonal: false };
+  const { updatedAt } = await service.get(actor, callId);
+  const aceito = await service.receive(actor, callId, new Date(updatedAt));
   if (!aceito.workOrderId) throw new Error("O aceite não criou a OS.");
   return aceito.workOrderId;
 }

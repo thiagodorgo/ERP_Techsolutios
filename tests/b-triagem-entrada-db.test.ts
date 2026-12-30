@@ -5,7 +5,7 @@ import test, { after } from "node:test";
 
 import { buildApplicationName, waitForOwnAdvisoryWaiters, withApplicationName } from "./helpers/pg-barrier.js";
 import {
-  COMPLETO, desmontarMundoTriagem, linha, linhasDa, linhasDaPlaca, montarMundoTriagem, noConsole, novaCredencial, novaPlaca, novaUnidade, novoServico, pedir,
+  aceitarRevisado, juntarRevisados, COMPLETO, desmontarMundoTriagem, linha, linhasDa, linhasDaPlaca, montarMundoTriagem, noConsole, novaCredencial, novaPlaca, novaUnidade, novoServico, pedir,
   totalDeOs, type MundoTriagem,
 } from "./helpers/triagem-mundo.js";
 
@@ -149,7 +149,7 @@ if (!databaseUrl) {
     const placa = novaPlaca();
     await pedir(m, c, { ...COMPLETO, plate: placa });
     const [primeiro] = await linhasDaPlaca(m, placa);
-    assert.equal((await noConsole(m, m.gestor, "POST", `/${primeiro!.id}/receive`)).status, 200);
+    assert.equal((await aceitarRevisado(m, m.gestor, primeiro!.id)).status, 200);
     const os = await totalDeOs(m);
     for (const status of ["open", "in_progress"]) {
       await m.h.admin.$executeRaw`UPDATE work_orders SET status = ${status} WHERE id = ${(await linha(m, primeiro!.id)).work_order_id}::uuid`;
@@ -237,7 +237,7 @@ if (!databaseUrl) {
       await pedir(m, c, { ...COMPLETO, plate: placa });
       const [primeiro] = await linhasDa(m, c);
       const os = await totalDeOs(m);
-      const [e, a] = await Promise.all([pedir(m, c, { plate: placa, freeText: "novo" }), noConsole(m, m.gestor, "POST", `/${primeiro!.id}/receive`)]);
+      const [e, a] = await Promise.all([pedir(m, c, { plate: placa, freeText: "novo" }), aceitarRevisado(m, m.gestor, primeiro!.id)]);
       assert.deepEqual([e.status, a.status], [200, 200], JSON.stringify([e.body, a.body.error]));
       const linhas = await linhasDa(m, c);
       assert.deepEqual([linhas.length, linhas[0]!.status, linhas[0]!.joined_entries.length], [1, "RECEIVED", 1]);
@@ -333,8 +333,8 @@ if (!databaseUrl) {
       const [[a], [b], [terceira]] = [await linhasDa(m, ca), await linhasDa(m, cb), await linhasDa(m, cc)];
       await triar(m, a!.id, { plate: null });
       const r = await Promise.all([
-        noConsole(m, m.gestor, "POST", `/${a!.id}/merge`, { targetCallId: b!.id }),
-        noConsole(m, m.gestor, "POST", `/${b!.id}/merge`, { targetCallId: a!.id }),
+        juntarRevisados(m, m.gestor, a!.id, b!.id),
+        juntarRevisados(m, m.gestor, b!.id, a!.id),
       ]);
       assert.deepEqual(r.map((item) => item.status).sort(), [200, 409], JSON.stringify(r.map((item) => item.body.error)));
       const [fa, fb, fc] = [await linha(m, a!.id), await linha(m, b!.id), await linha(m, terceira!.id)];
@@ -372,7 +372,7 @@ if (!databaseUrl) {
     const corpo = { ...COMPLETO, plate: novaPlaca(), clientActionId: randomUUID() };
     await pedir(m, c, corpo);
     const [primeiro] = await linhasDa(m, c);
-    assert.equal((await noConsole(m, m.gestor, "POST", `/${primeiro!.id}/receive`)).status, 200);
+    assert.equal((await aceitarRevisado(m, m.gestor, primeiro!.id)).status, 200);
     await m.h.admin.$executeRaw`UPDATE work_orders SET status = 'completed' WHERE id = ${(await linha(m, primeiro!.id)).work_order_id}::uuid`;
     assert.deepEqual((await pedir(m, c, corpo)).body, RECEBIDO);
     assert.equal((await linhasDa(m, c)).length, 1);

@@ -7,7 +7,7 @@ import test from "node:test";
 
 import { closeServer, getBaseUrl } from "./helpers/auth-identity-fixture.js";
 import {
-  desmontarMundoTriagem, montarMundoTriagem, noConsole, novaCredencial, novaUnidade, pessoa, type MundoTriagem,
+  juntarRevisados, desmontarMundoTriagem, montarMundoTriagem, noConsole, novaCredencial, novaUnidade, pessoa, type MundoTriagem,
 } from "./helpers/triagem-mundo.js";
 import { novaPessoa } from "./helpers/work-order-yard.js";
 
@@ -138,7 +138,7 @@ if (!databaseUrl) {
     const photos = [mainPhoto, colleaguePhoto, offYardPhoto, noYardPhoto, unrelatedPhoto, foreignPhoto, pending, deleted];
 
     for (const origin of [colleagueRow, offYardRow, noYardRow]) {
-      const merged = await noConsole(m, m.gestor, "POST", `/${origin.id}/merge`, { targetCallId: principal.id });
+      const merged = await juntarRevisados(m, m.gestor, origin.id, principal.id);
       assert.equal(merged.status, 200, JSON.stringify(merged.body));
     }
     assert.equal(await m.h.admin.authorityRemovalRequest.count({

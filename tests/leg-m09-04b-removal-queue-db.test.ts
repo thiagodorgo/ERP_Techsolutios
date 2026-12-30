@@ -46,7 +46,8 @@ if (!connectionString) {
       assert.equal(filtered.total, 1);
       assert.equal(filtered.items[0]?.id, seeded.newerCallId);
 
-      const received = await service.receive(actor, seeded.newerCallId);
+      const version = new Date((await service.get(actor, seeded.newerCallId)).updatedAt);
+      const received = await service.receive(actor, seeded.newerCallId, version);
       assert.equal(received.status, "RECEIVED");
       await assert.rejects(service.receive(actor, seeded.newerCallId), { statusCode: 409, reason: "call_already_received" });
       await assert.rejects(service.receive(actor, randomUUID()), { statusCode: 404, reason: "authority_removal_not_found" });

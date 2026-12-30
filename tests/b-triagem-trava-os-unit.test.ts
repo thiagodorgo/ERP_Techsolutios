@@ -28,3 +28,35 @@ test("aceite serializa numeração de OS por organização antes de ler pedido",
   assert.equal(a[1]!.values[0], a2[1]!.values[0]);
   assert.notEqual(a[1]!.values[0], b[1]!.values[0]);
 });
+
+test("aceite exige a revisão mesmo quando os dados ainda estão incompletos", async () => {
+  const row = {
+    id: "pedido",
+    plate: null,
+    status: "OPEN",
+    mergedIntoId: null,
+    workOrderId: null,
+    yardId: null,
+    serviceCatalogId: null,
+    ownerName: null,
+    vehicleModel: null,
+    vehicleColor: null,
+    updatedAt: new Date("2026-12-30T12:00:00.000Z"),
+  };
+  const tx = {
+    $executeRaw: async () => 1,
+    $queryRaw: async (sql: TemplateStringsArray) => {
+      const query = sql.join("?");
+      if (query.includes("FROM authority_removal_requests")) return [row];
+      if (query.includes("FROM users")) return [{ id: "operador" }];
+      return [];
+    },
+    userAccessScope: { findMany: async () => [{ id: "alcance", scope_type: "ORGANIZATION" }] },
+  };
+  const client = { $transaction: async (work: (value: typeof tx) => Promise<unknown>) => work(tx) } as unknown as PrismaClient;
+  const service = new AuthorityRemovalTriageService(client);
+  await assert.rejects(
+    service.receive({ tenantId: "org", userId: "operador", canReceive: true, canReadPersonal: false }, row.id),
+    { reason: "expected_updated_at_required" },
+  );
+});
