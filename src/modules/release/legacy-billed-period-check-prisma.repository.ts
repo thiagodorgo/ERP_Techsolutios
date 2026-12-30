@@ -628,12 +628,9 @@ async function previewBatchCandidates(
     if (evidence.hash === null) continue;
     const decision = decideBatchItem(evidence, { processId: row.id, evidenceHash: evidence.hash });
     if (!decision.accepted || (decision.otherCharges.newItems.length > 0 && !actor.permissions.includes("charging:create"))) continue;
-    const settledAmount = decision.verdict === "nothing_billed" ? "0.00" : evidence.settledAmount;
-    // Uma prova antiga pode ter a data sem o valor. Nesse caso a pessoa confere pelo recibo individual.
-    if (settledAmount === undefined) continue;
     candidates.push({
       processId: row.id, evidenceHash: evidence.hash, verdict: decision.verdict,
-      paidThrough: evidence.billedThrough, settledAmount,
+      paidThrough: evidence.billedThrough, settledAmount: decision.settledAmount,
     });
   }
   return candidates;

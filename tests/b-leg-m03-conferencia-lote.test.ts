@@ -63,7 +63,7 @@ test("CA-13: lote encaminha cobrança sem tipo, diária e valor inválido à con
 });
 
 test("lote: so entra o que bate — cobrado e recebido (cada condicao quebrada cai um a um)", () => {
-  const received = { ...clean, signals: ["paid_date"], receivedInFull: true, billedThrough: "2026-06-15" };
+  const received = { ...clean, signals: ["paid_date"], receivedInFull: true, billedThrough: "2026-06-15", settledAmount: "61.75" };
   assert.equal(classifyLegacyEvidence(received), "billed_and_received");
   // Sinal de pagamento presente, mas o resumo não fecha o recebimento em cheio: cai para um a um.
   assert.equal(classifyLegacyEvidence({ ...received, receivedInFull: false }), "individual");
@@ -75,6 +75,13 @@ test("lote: so entra o que bate — cobrado e recebido (cada condicao quebrada c
   assert.equal(classifyLegacyEvidence({ ...clean, signals: ["gateway_paid"], receivedInFull: false }), "individual");
   // Carga incompleta tira todos, mesmo com sinal.
   assert.equal(classifyLegacyEvidence({ ...received, loadComplete: false }), "individual");
+});
+
+test("lote: quitação sem total comprovado exige conferência individual", () => {
+  const evidence = { ...clean, signals: ["paid_date"], receivedInFull: true, billedThrough: "2026-06-15" };
+  const item = { processId: "p-1", evidenceHash: clean.hash! };
+  assert.equal(decideBatchItem(evidence, item).accepted, false, "quitação sem total comprovado");
+  assert.equal(decideBatchItem({ ...evidence, settledAmount: "61.75" }, item).accepted, true);
 });
 
 test("lote: reconfere o hash item a item", () => {

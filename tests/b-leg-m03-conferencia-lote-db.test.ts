@@ -225,14 +225,18 @@ if (!url) {
     assert.equal(restricted.meta.canReviewBatch, false);
     assert.equal(restricted.meta.batchCandidates, undefined);
     const result = await service.batch(own.actor, {
-      items: [acceptedId, divergentId].map((process_id) => ({ process_id, evidence_hash: HASH })),
-      acknowledged_count: 2,
+      items: [acceptedId, divergentId, withoutAmountId].map((process_id) => ({ process_id, evidence_hash: HASH })),
+      acknowledged_count: 3,
     });
     assert.equal(result.results[0]!.verdict, "billed_and_received");
     assert.equal((await checks(acceptedId))[0]?.legacy_billed_through?.toISOString().slice(0, 10), billedThrough);
     assert.equal(result.results[1]!.accepted, false);
     assert.equal((await checks(divergentId)).length, 0);
     assert.equal((await chargesOf(divergentId)).length, 0);
+    assert.equal(result.results[2]!.accepted, false);
+    assert.equal(result.results[2]!.reason, "legacy_billed_period_individual");
+    assert.equal((await checks(withoutAmountId)).length, 0);
+    assert.equal((await chargesOf(withoutAmountId)).length, 0);
     const after = await service.queue(own.actor, query);
     assert.equal(after.meta.batchCandidates?.some((item) => item.processId === acceptedId), false);
   });
@@ -422,19 +426,51 @@ if (!url) {
     assert.ok(queueStatement, "o diagnóstico capturou o SELECT da fila");
     const { sql, params } = queueStatement;
     const values = JSON.parse(params) as unknown[];
-    // O texto vem do evento do Prisma, e os valores continuam parametrizados no EXPLAIN.
-    const plan = await withTenantRls(role.client, org.tenantId, (tx) =>
-      tx.$queryRawUnsafe<Array<{ "QUERY PLAN": Prisma.JsonValue }>>(
-        `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${sql}`, ...values,
-      ),
-    );
-    assert.equal(plan.length, 1);
-    const explained = plan[0]?.["QUERY PLAN"];
-    assert.ok(Array.isArray(explained) && explained.length === 1);
-    const summary = explained[0];
-    assert.ok(summary && typeof summary === "object" && !Array.isArray(summary));
-    assert.equal(typeof summary["Execution Time"], "number");
-    t.diagnostic(`EXPLAIN da fila: ${JSON.stringify(explained)}`);
+    // Isola na consulta atual a troca da leitura correlacionada (de5d3f677) pela leitura da página
+    // (eaed36139). A base, o recorte, a paginação e os parâmetros são compartilhados pelos dois planos.
+    const previousJoin = /LEFT JOIN \(\s*SELECT DISTINCT ON \(found\.process_id\)[\s\S]+?hl\.target_entity_type = (\$\d+)\s+AND hl\.relation = (\$\d+)[\s\S]+?\) paid ON paid\.process_id = page\.id/;
+    assert.match(sql, previousJoin, "a consulta capturada contém a leitura de pagamento da página");
+    const previousSql = sql.replace(previousJoin, (_current, targetType: string, relation: string) => `
+      LEFT JOIN LATERAL (
+        SELECT hr.payload ->> 've_data_pagto' AS paid_on FROM historical_records hr
+        WHERE hr.tenant_id = page.tenant_id AND hr.source_table = 'veiculos' AND (
+          hr.source_key IN (
+            SELECT lrm.source_key FROM legacy_record_maps lrm
+            WHERE lrm.tenant_id = page.tenant_id AND lrm.source_system = 'patio_legacy' AND lrm.source_table = 'veiculos'
+              AND lrm.target_model = 'ImpoundProcess' AND lrm.target_id = page.id
+          )
+          OR hr.id IN (
+            SELECT hl.historical_record_id FROM historical_links hl
+            WHERE hl.tenant_id = page.tenant_id AND hl.target_entity_type = ${targetType}
+              AND hl.relation = ${relation} AND hl.target_entity_id = page.id
+          )
+        )
+        ORDER BY hr.imported_at DESC, hr.id LIMIT 1
+      ) paid ON true
+    `);
+    await withTenantRls(role.client, org.tenantId, async (tx) => {
+      type QueuePlanRow = Record<string, unknown> & { summary: readonly Prisma.JsonValue[] };
+      const comparable = (rows: readonly QueuePlanRow[]) => rows.map((row) => ({
+        ...row,
+        // O jsonb_agg não ordena os grupos. A página, em contraste, tem ordem contratual.
+        summary: [...row.summary].sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))),
+      }));
+      const previousRows = await tx.$queryRawUnsafe<QueuePlanRow[]>(previousSql, ...values);
+      const currentRows = await tx.$queryRawUnsafe<QueuePlanRow[]>(sql, ...values);
+      assert.deepEqual(comparable(previousRows), comparable(currentRows), "paridade de linhas, ordem, datas e totais");
+      for (const [label, statement] of [["anterior", previousSql], ["atual", sql]] as const) {
+        const plan = await tx.$queryRawUnsafe<Array<{ "QUERY PLAN": Prisma.JsonValue }>>(
+          `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${statement}`, ...values,
+        );
+        assert.equal(plan.length, 1);
+        const explained = plan[0]?.["QUERY PLAN"];
+        assert.ok(Array.isArray(explained) && explained.length === 1);
+        const summary = explained[0];
+        assert.ok(summary && typeof summary === "object" && !Array.isArray(summary));
+        assert.equal(typeof summary["Execution Time"], "number");
+        t.diagnostic(`EXPLAIN da fila (${label}): ${JSON.stringify(explained)}`);
+      }
+    }, { timeout: 30_000 });
     assert.ok(median <= 500, `a mediana da fila foi ${median.toFixed(1)} ms; a meta é 500 ms`);
   });
 }

@@ -105,15 +105,19 @@ export type LegacyBatchItem = { readonly processId: string; readonly evidenceHas
 type ExactBatchOutcome = {
   readonly verdict: Exclude<LegacyEvidenceVerdict, "individual">;
   readonly otherCharges: LegacyOtherChargesAnswer;
+  readonly settledAmount: string;
 };
 
 function exactBatchOutcome(evidence: LegacyBatchEvidence): ExactBatchOutcome | null {
   if (!evidence.loadComplete || evidence.frozenUnpaid || evidence.openCharge) return null; // EXACT_LOAD
   try {
     if (evidence.signals.length > 0) {
-      if (!evidence.receivedInFull) return null; // EXACT_RECEIVED
+      if (!evidence.receivedInFull || evidence.settledAmount === undefined) return null; // EXACT_RECEIVED
       parseDay(evidence.billedThrough);
-      return { verdict: "billed_and_received", otherCharges: { answer: "none", newItems: [], existingChargeIds: [] } };
+      return {
+        verdict: "billed_and_received", settledAmount: evidence.settledAmount,
+        otherCharges: { answer: "none", newItems: [], existingChargeIds: [] },
+      };
     }
     const newItems = [];
     for (const { kind, description, amount } of evidence.items) {
@@ -122,7 +126,7 @@ function exactBatchOutcome(evidence: LegacyBatchEvidence): ExactBatchOutcome | n
       newItems.push({ kind, description, amount });
     }
     const otherCharges = parseOtherCharges({ answer: newItems.length ? "posted" : "none", new_items: newItems });
-    return { verdict: "nothing_billed", otherCharges };
+    return { verdict: "nothing_billed", settledAmount: "0.00", otherCharges };
   } catch (error) {
     if (error instanceof ReleaseError) return null;
     throw error;
@@ -158,6 +162,9 @@ export function individualRefusal(item: LegacyBatchItem, evidence: LegacyBatchEv
     return { accepted: false, processId: item.processId, reason: "legacy_billed_period_open_charge", message: "Cobrança ou conta em aberto: confira um a um." };
   }
   if (evidence.signals.length > 0) {
+    if (evidence.receivedInFull && evidence.settledAmount === undefined) {
+      return { accepted: false, processId: item.processId, reason: "legacy_billed_period_individual", message: "O resumo não comprova o valor recebido. Confira este processo pelo recibo antigo." };
+    }
     return { accepted: false, processId: item.processId, reason: "legacy_billed_period_partial_receipt", message: "Recebimento parcial: confira um a um." };
   }
   if (evidence.items.some((entry) => entry.amount === null)) {
