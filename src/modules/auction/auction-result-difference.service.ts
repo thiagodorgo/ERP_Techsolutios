@@ -75,6 +75,10 @@ function selfConfirmation(): AuctionError {
   return new AuctionError(409, "AUCTION_CONFLICT", "self_confirmation_forbidden", "Who sent the result cannot confirm the correction.");
 }
 
+export function resultReasonInvalid(): AuctionError {
+  return new AuctionError(422, "AUCTION_INVALID", "reason_invalid", "A reason of 1 to 500 characters is required.");
+}
+
 function samePersonReasonRequired(): AuctionError {
   return new AuctionError(422, "AUCTION_INVALID", "same_person_reason_required", "A valid reason is required for this exception.");
 }
@@ -158,6 +162,7 @@ export class AuctionResultDifferenceService {
         if (difference.proposedBy === actor.userId) throw selfConfirmation();
       } else if (!body.reason.trim()) throw samePersonReasonRequired();
     }
+    if (!body.reason.trim()) throw resultReasonInvalid();
     if (body.decision === "confirm") {
       for (const { tenantId, processId, roundNumber, proposedOutcome, proposedSoldAmount } of found) {
         if (proposedOutcome === "SOLD") assertCorrectedSaleAmount(proposedSoldAmount, await this.ports.saleRules?.(tenantId, processId, roundNumber));

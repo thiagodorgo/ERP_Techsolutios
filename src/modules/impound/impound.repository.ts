@@ -2345,6 +2345,12 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return true;
   }
 
+  // Passagem encerrada que reabre (venda corrigida para sem lance): a cobrança volta a usar a data de entrada do registro.
+  async releaseBillingEntry(tenantId: string, processId: string): Promise<void> {
+    const process = await this.findProcessById(tenantId, processId);
+    if (process) this.processes.set(process.id, { ...process, billingEntryLockedAt: undefined, billingEnteredAt: undefined });
+  }
+
   // Gêmeo em memória do convertLegacyFreezeTx: antes de descongelar um processo em leilão, converte o congelamento
   // antigo em período LEGACY_FREEZE (não cobra o tempo de leilão — R1; não mexe no que já foi lançado).
   private openLegacySuspension(process: ImpoundProcess): boolean {

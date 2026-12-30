@@ -9,6 +9,7 @@ import type { AuctionOutcome, AuctionResultDifferenceDecision } from "../src/mod
 import { dailyNetCents } from "../src/modules/charging/charge.repository.js";
 import { createMemoryChargeService, getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
 import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
+import { toCustodyEventDto } from "../src/modules/impound/impound.dto.js";
 import { getMemoryPriceTableRepositoryForTests } from "../src/modules/price-tables/price-table.service.js";
 import { getMemoryTariffRepositoryForTests } from "../src/modules/tariffs/tariff.service.js";
 
@@ -162,4 +163,42 @@ test("CA-E08 diária paga posterior ao corte mantém processo, razão e diferen�
   await assert.rejects(f.repository.decideAllTx([row], f.decision), { reason: "auction_daily_reversal_blocked" });
   assert.deepEqual(await f.snapshot(row.processId), before);
   assert.deepEqual((await f.pending()).map((item) => item.id), [row.id]);
+});
+
+// Entrada corrigida depois do leilão encerrado prende a data antiga para a cobrança. Desfazer a venda reabre a passagem:
+// a data presa sai, e cada dia da permanência corrigida fica cobrado uma vez, nem a mais nem a menos.
+for (const [label, correctedDay, expected] of [
+  ["mais tarde", 2, [0, 0, 4037, 4037, 4037, 4037]],
+  ["mais cedo", -2, Array(8).fill(4037)],
+] as const) {
+  test(`CA-E08 venda encerrada com entrada corrigida para ${label} solta a data presa e acerta as diárias`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: atDay(6) });
+    const f = await scenario();
+    const row = await f.propose(await f.vehicle(), "SOLD", late);
+    await f.accrue(f.tenantId, row.processId, atDay(5), f.actorId);
+    const impound = getMemoryImpoundRepositoryForTests();
+    const sold = (await impound.findProcessById(f.tenantId, row.processId))!;
+    impound.seedProcessForTests({
+      ...sold, status: "AUCTION_CLOSED", enteredAt: atDay(correctedDay), billingEntryLockedAt: atDay(5), billingEnteredAt: entry,
+    });
+    await f.confirm([row.id]);
+    const process = (await impound.findProcessById(f.tenantId, row.processId))!;
+    assert.deepEqual([process.status, process.frozenAt, process.billingEntryLockedAt, process.billingEnteredAt], ["LOTTED", undefined, undefined, undefined]);
+    assert.deepEqual((await f.net(row.processId)).sort(), [...expected].sort());
+  });
+}
+
+test("valor da venda corrigida some da linha do tempo de quem não vê valores", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: atDay(6) });
+  const f = await scenario();
+  const row = await f.propose(await f.vehicle(), "DESERTED", late);
+  await f.accrue(f.tenantId, row.processId, atDay(3), f.actorId);
+  await f.confirm([row.id]);
+  const event = (await f.snapshot(row.processId)).custody!.events.find((item) => item.type === "AUCTION_RESULT_CORRECTED")!;
+  type Sides = { from: unknown; to: unknown };
+  const sides = (payload: unknown) => { const { from, to } = payload as Sides; return { from, to }; };
+  const hidden = { from: { outcome: "DESERTED", sold_amount: null }, to: { outcome: "SOLD", sold_amount: null } };
+  assert.deepEqual(sides(toCustodyEventDto(event).payload), hidden);
+  assert.deepEqual(sides(toCustodyEventDto(event, true).payload), hidden, "ver a cobrança não abre o valor da venda");
+  assert.deepEqual(sides(toCustodyEventDto(event, false, true).payload), { ...hidden, to: { outcome: "SOLD", sold_amount: "120.00" } });
 });

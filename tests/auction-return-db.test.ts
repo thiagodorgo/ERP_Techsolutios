@@ -57,7 +57,7 @@ if (!connectionString) {
       await client.$executeRaw`INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
         VALUES (${tenantId}::uuid, ${user.id}::uuid, 'ORGANIZATION', ${user.id}::uuid, ${user.id}::uuid)`;
       for (const key of ["auction:record_return", "impound:transition"]) {
-        const permission = await client.permission.upsert({ where: { key }, update: {}, create: { key } });
+        const permission = await client.permission.upsert({ where: { key }, update: {}, create: { key, description: `Permissão ${key}` } });
         await client.userPermissionGrant.create({ data: { tenant_id: tenantId, user_id: user.id, permission_id: permission.id, effect: "allow", reason: "teste" } });
       }
       people.push(user.id);
