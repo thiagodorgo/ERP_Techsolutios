@@ -2,6 +2,7 @@ import { CheckCircle2, Clock, ListChecks, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
+import { ProportionBars } from "../../../../components/charts";
 import { DenseTable } from "../../../../components/dense-list";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { KpiStatCard, StatePanel, StatePanelAction } from "../../../../components/patterns";
@@ -17,6 +18,11 @@ import { useEligibleVehicles } from "../useEligibleVehicles";
 type Group = "aptos" | "faltando" | "prazo";
 
 const CLASSIFICATIONS: readonly AuctionClassification[] = ["CONSERVED", "SCRAP", "UNRECOVERABLE"];
+const YARD_STAYS = [
+  { key: "up-to-180", label: "Até 180 dias", min: 0, max: 180 },
+  { key: "181-to-365", label: "De 181 a 365 dias", min: 181, max: 365 },
+  { key: "over-365", label: "Mais de 365 dias", min: 366, max: Infinity },
+] as const;
 const DEADLINE = "deadline_not_reached";
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const day = (iso: string | null) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "—");
@@ -31,7 +37,7 @@ export function IncluirVeiculosModal({ context, eventId, eventName, onClose, onI
 }) {
   const { status, data, reload } = useEligibleVehicles(context, eventId);
   const [group, setGroup] = useState<Group>("aptos");
-  const [plate, setPlate] = useState("");
+  const [yardStayKey, setYardStayKey] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [classification, setClassification] = useState<AuctionClassification | "">("");
@@ -48,12 +54,17 @@ export function IncluirVeiculosModal({ context, eventId, eventName, onClose, onI
     prazo: data.pending.filter((vehicle) => vehicle.reasons.includes(DEADLINE)),
   }), [data.eligible, data.pending]);
 
-  const needle = plate.trim().toUpperCase();
-  const rows = groups[group].filter((vehicle) => !needle || (vehicle.plate ?? "").toUpperCase().includes(needle));
+  const yardStays = YARD_STAYS.map(({ key, label, min, max }) => {
+    const vehicles = groups[group].filter(({ daysInYard }) => daysInYard >= min && daysInYard <= max);
+    return { key, label, vehicles, value: vehicles.length, displayValue: String(vehicles.length), color: "var(--color-status-info)" };
+  });
+  const yardStay = yardStays.find(({ key }) => key === yardStayKey);
+  const rows = yardStay?.vehicles ?? groups[group];
   const free = data.eligible.filter(selectable);
   const chosen = free.filter((vehicle) => selected.has(vehicle.processId));
   const visibleFree = rows.filter(selectable);
-  const outsideSearch = chosen.filter((vehicle) => needle && !(vehicle.plate ?? "").toUpperCase().includes(needle)).length;
+  const visibleIds = new Set(rows.map(({ processId }) => processId));
+  const outsideFilter = chosen.filter(({ processId }) => !visibleIds.has(processId)).length;
   const full = chosen.length >= AUCTION_LOTS_PER_REQUEST;
   const showBalance = [...data.eligible, ...data.pending].some((vehicle) => vehicle.balance !== null);
 
@@ -68,6 +79,11 @@ export function IncluirVeiculosModal({ context, eventId, eventName, onClose, onI
   });
   const showGroup = (next: Group) => {
     setGroup(next);
+    setOpenId(null);
+  };
+
+  const filterYardStay = (next: string | null) => {
+    setYardStayKey(yardStayKey === next ? null : next);
     setOpenId(null);
   };
 
@@ -172,13 +188,11 @@ export function IncluirVeiculosModal({ context, eventId, eventName, onClose, onI
                     <KpiStatCard key={card.key} icon={card.icon} iconColor={card.tone} iconBg="var(--surface-panel-muted)" value={groups[card.key].length} label={card.label} pressed={group === card.key} onClick={() => showGroup(card.key)} />
                   ))}
                 </div>
+                <ProportionBars items={yardStays} ariaLabel="Tempo no pátio" pressedKey={yardStayKey} onSelect={filterYardStay} />
                 <div className="leiloes-incluir__barra">
-                  <label className="leiloes-field">
-                    <span className="leiloes-field__label">Placa</span>
-                    <input value={plate} onChange={(event) => setPlate(event.target.value)} placeholder="Buscar pela placa" />
-                  </label>
                   <span className="leiloes-form__aviso">Até {AUCTION_LOTS_PER_REQUEST} veículos por vez. {plural(chosen.length, "escolhido", "escolhidos")}.</span>
-                  {outsideSearch > 0 ? <span className="leiloes-form__aviso">{plural(outsideSearch, "escolhido fora da busca atual", "escolhidos fora da busca atual")}.</span> : null}
+                  {yardStay ? <button type="button" className="pat-btn" onClick={() => filterYardStay(null)}>Limpar filtro</button> : null}
+                  {outsideFilter > 0 ? <span className="leiloes-form__aviso">{plural(outsideFilter, "escolhido fora do filtro atual", "escolhidos fora do filtro atual")}.</span> : null}
                   {chosen.length > 0 ? <button type="button" className="pat-btn" disabled={busy} onClick={() => setSelected(new Set())}>Limpar</button> : null}
                   {group === "aptos" ? (
                     <button type="button" className="pat-btn" disabled={busy || visibleFree.length === 0 || full} onClick={() => setSelected((current) => {
@@ -254,17 +268,31 @@ function SelectedLotsBalance({ context, eventId, selection }: {
   readonly eventId: string;
   readonly selection: string;
 }) {
-  const [preview, setPreview] = useState<{ context: AuctionApiContext; eventId: string; balance: string | null } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [preview, setPreview] = useState<{
+    context: AuctionApiContext;
+    eventId: string;
+    attempt: number;
+    value: { balance: string | null } | { error: true };
+  } | null>(null);
   useEffect(() => {
     const request = new AbortController();
-    const save = (balance: string | null) => {
-      if (!request.signal.aborted) setPreview({ context, eventId, balance });
+    const save = (value: NonNullable<typeof preview>["value"]) => {
+      if (!request.signal.aborted) setPreview({ context, eventId, attempt, value });
     };
     const processIds: string[] = JSON.parse(selection);
-    void previewAuctionLots(context, eventId, processIds, request.signal).then(save, () => save(null));
+    void previewAuctionLots(context, eventId, processIds, request.signal).then((balance) => save({ balance }), () => save({ error: true }));
     return () => request.abort();
-  }, [context, eventId, selection]);
+  }, [context, eventId, selection, attempt]);
 
-  const current = preview?.context === context && preview.eventId === eventId ? preview : null;
+  const current = preview?.context === context && preview.eventId === eventId && preview.attempt === attempt ? preview.value : null;
+  if (current && "error" in current) {
+    return (
+      <div className="leiloes-envio__erro" role="alert">
+        <span>Não foi possível consultar o saldo dos escolhidos.</span>
+        <button type="button" className="pat-btn" onClick={() => setAttempt((value) => value + 1)}>Consultar saldo de novo</button>
+      </div>
+    );
+  }
   return <span role="status">Saldo dos escolhidos: {current ? (current.balance === null ? "indisponível" : formatMoney(current.balance)) : "consultando…"}</span>;
 }
