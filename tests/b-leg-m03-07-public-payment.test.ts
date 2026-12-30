@@ -122,6 +122,31 @@ test("CA-012/022: o servidor devolve total e tarifa da forma cotada, sem criar c
   }
 });
 
+test("T-R1-02: adaptador público preserva a cotação exata da forma e a validade da intenção", async () => {
+  const { createOwnerPortalPayment } = await import("../src/modules/owner-portal/owner-portal.payment.js");
+  const { service, repository, session } = fixture({ paymentMethod: "pix", fixedFeeCents: 143 });
+  const adapter = createOwnerPortalPayment(service);
+  const amounts = {
+    yardAmountLabel: "R$ 100,00",
+    platformFeeLabel: "R$ 0,00",
+    providerFeeLabel: "R$ 1,43",
+    totalPayableLabel: "R$ 101,43",
+  };
+  assert.deepEqual(await adapter.project(session, "pix"), { method: "pix", ...amounts });
+  assert.equal(repository.allIntentsForTests().length, 0);
+  const intent = await service.createOrReplayPublic(session, { method: "pix", clientActionId: randomUUID() });
+  repository.seedIntentForTests({ ...intent, pixCopyPaste: "pix-fixture", payUrl: "https://checkout.stripe.com/test" });
+  assert.deepEqual(await adapter.getCurrent(session), {
+    method: "pix", status: "pending", expiresAt: intent.expiresAt.toISOString(),
+    checkoutAvailable: false, pixCopyPaste: "pix-fixture", ...amounts,
+  });
+  const card = fixture({ paymentMethod: "credit_card", fixedFeeCents: 719 });
+  assert.deepEqual(await createOwnerPortalPayment(card.service).project(card.session, "credit_card"), {
+    ...amounts, method: "credit_card", providerFeeLabel: "R$ 7,19", totalPayableLabel: "R$ 107,19",
+  });
+  assert.equal(card.repository.outboxForTests().length, 0);
+});
+
 test("T-R2-04: concurrent replay has one intent, reference and outbox; a different method conflicts", async () => {
   const { service, repository, payer, session, changePayer, changeDue } = fixture();
   const input = { clientActionId: randomUUID(), method: "pix" as const };
