@@ -3,6 +3,9 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { closeDailiesInReleaseTransaction } from "../charging/charge.accrual.service.js";
 import { PrismaChargeRepository } from "../charging/charge-prisma.repository.js";
+import { assertPhysicalExitAllowedTx } from "../impound/impound-renajud.js";
+import { YardTransferReader } from "../impound/impound-yard-transfer.js";
+import type { ImpoundStatus } from "../impound/impound.types.js";
 import { PrismaReleaseRepository } from "../release/release-prisma.repository.js";
 import { assertSaleChargeContext, assertSaleDailiesAccrued, auctionDailiesAfterStop, reverseAuctionDailies } from "./auction.repository.js";
 import { auctionDailyStop } from "./auction-daily-stop.js";
@@ -197,6 +200,7 @@ class TxRepository extends PrismaAuctionSettledWithdrawal {
         UPDATE auction_attempts
         SET outcome = 'DESERTED', sold_amount = NULL, winner_ref = NULL, sale_note_reference = NULL, updated_at = now()
         WHERE tenant_id = ${tenantId}::uuid AND id = ${attempt.id}::uuid`;
+      await assertPhysicalExitAllowedTx(this.client, { tenantId, processId: row.process_id, from: { status: process.status as ImpoundStatus }, to: { status: "LOTTED" } }, new YardTransferReader(this.client));
       await this.client.$executeRaw`
         UPDATE impound_processes SET status = 'LOTTED', frozen_at = NULL, updated_at = now()
         WHERE tenant_id = ${tenantId}::uuid AND id = ${row.process_id}::uuid`;
@@ -238,6 +242,7 @@ class TxRepository extends PrismaAuctionSettledWithdrawal {
         SET outcome = 'SOLD', sold_amount = ${row.proposed_sold_amount ?? null}, winner_ref = ${row.proposed_winner_ref ?? null},
             sale_note_reference = ${row.proposed_sale_note_reference ?? null}, auctioned_on = ${auctionedOn}, updated_at = now()
         WHERE tenant_id = ${tenantId}::uuid AND id = ${attempt.id}::uuid`;
+      await assertPhysicalExitAllowedTx(this.client, { tenantId, processId: row.process_id, from: { status: process.status as ImpoundStatus }, to: { status: "AUCTIONED" } }, new YardTransferReader(this.client));
       await this.client.$executeRaw`
         UPDATE impound_processes SET status = 'AUCTIONED', frozen_at = ${saleStopAt}, updated_at = now()
         WHERE tenant_id = ${tenantId}::uuid AND id = ${row.process_id}::uuid`;
