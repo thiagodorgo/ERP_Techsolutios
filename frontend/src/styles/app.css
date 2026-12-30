@@ -10102,6 +10102,42 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   }
 }
 
+.financeiro-titulos-lista {
+  container: titulos-financeiros / inline-size;
+}
+
+@container titulos-financeiros (max-width: 800px) {
+  .financeiro-titulos-lista .pat-ab-table > colgroup > :is(col:first-child, col:nth-child(3)) {
+    width: clamp(64px, 13cqi, 100px) !important;
+  }
+
+  .financeiro-titulos-lista .pat-ab-table > colgroup > :is(col:nth-child(4), col:nth-child(5)) {
+    width: clamp(112px, 21cqi, 146px) !important;
+  }
+
+  .financeiro-titulos-lista .pat-ab-table > colgroup > col:nth-child(6) {
+    width: clamp(76px, 14cqi, 104px) !important;
+  }
+
+  .financeiro-titulos-lista .pat-ab-table > colgroup > col:last-child {
+    width: 28px !important;
+  }
+
+  .financeiro-titulos-lista .pat-ab-table > thead th,
+  .financeiro-titulos-lista .pat-ab-row > td {
+    padding-inline: var(--space-8);
+  }
+}
+
+@container titulos-financeiros (max-width: 440px) {
+  /* Documento, vencimento e valor original continuam no detalhe. */
+  .financeiro-titulos-lista .pat-ab-table > colgroup > :is(col:first-child, col:nth-child(3), col:nth-child(4)),
+  .financeiro-titulos-lista .pat-ab-table > thead th:is(:first-child, :nth-child(3), :nth-child(4)),
+  .financeiro-titulos-lista .pat-ab-row > td:is(:first-child, :nth-child(3), :nth-child(4)) {
+    display: none;
+  }
+}
+
 @container account-statement (max-width: 759px) {
   .sem-patio__scroll.account-statement__scroll .pat-ab-table {
     min-width: 0;

@@ -970,22 +970,24 @@ export function TitlesTable({
     },
   ];
   return (
-    <DenseTable
-      columns={columns}
-      rows={rows}
-      keyForRow={(t) => t.id}
-      sort={null}
-      onSort={() => undefined}
-      onRowClick={(t) => onToggle(t.id)}
-      expandedKey={openKey}
-      renderDetail={renderDetail}
-      cellTitle={(t, key) => {
-        if (key === "doc") return t.document ?? undefined;
-        if (key !== "party") return undefined;
-        const origin = getTitleSourceLabel(t.sourceType);
-        return origin ? `${t.partyName} · ${origin}` : t.partyName;
-      }}
-    />
+    <div className="financeiro-titulos-lista">
+      <DenseTable
+        columns={columns}
+        rows={rows}
+        keyForRow={(t) => t.id}
+        sort={null}
+        onSort={() => undefined}
+        onRowClick={(t) => onToggle(t.id)}
+        expandedKey={openKey}
+        renderDetail={renderDetail}
+        cellTitle={(t, key) => {
+          if (key === "doc") return t.document ?? undefined;
+          if (key !== "party") return undefined;
+          const origin = getTitleSourceLabel(t.sourceType);
+          return origin ? `${t.partyName} · ${origin}` : t.partyName;
+        }}
+      />
+    </div>
   );
 }
 
