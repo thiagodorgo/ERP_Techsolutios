@@ -327,7 +327,6 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
     FINANCIAL_ACCOUNT_LIST,
     FINANCIAL_ACCOUNT_DETAIL,
     "GET /api/v1/financial-accounts/:financialAccountId/statement",
-    "GET /api/v1/financial-entries/reconciliation-policy",
     ARCHIVE_SUMMARY,
   ],
   "tenant.legacyArchive": [ARCHIVE_SUMMARY],
