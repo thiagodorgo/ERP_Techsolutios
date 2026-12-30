@@ -1,5 +1,9 @@
 BEGIN;
 
+-- Before the dispatch migration, no release is credited by this ledger.
+CREATE FUNCTION payout_hold_delivered_amount(hold_tenant uuid, hold_id uuid) RETURNS numeric
+LANGUAGE sql STABLE AS $$ SELECT 0::numeric $$;
+
 CREATE OR REPLACE FUNCTION "payout_charge_assert_balance"() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   target_charge uuid;
@@ -11,6 +15,7 @@ DECLARE
   yard_total numeric;
   holds_total numeric;
   hold_refunds_total numeric;
+  hold_delivered_total numeric;
   margin_total numeric;
   residual_count bigint;
   direct_account_eligible boolean := false;
@@ -56,8 +61,10 @@ BEGIN
     LEFT JOIN payout_hold_refund_parts p ON p.tenant_id = h.tenant_id AND p.hold_id = h.id
     LEFT JOIN payout_refunds r ON r.tenant_id = p.tenant_id AND r.id = p.refund_id
     WHERE h.tenant_id = NEW.tenant_id AND h.charge_id = target_charge
-    GROUP BY h.tenant_id, h.id, h.amount, h.remaining_amount
-    HAVING h.remaining_amount + COALESCE(SUM(p.amount), 0) <> h.amount
+    GROUP BY h.tenant_id, h.id, h.amount, h.remaining_amount, h.status
+    HAVING h.remaining_amount + COALESCE(SUM(p.amount), 0) +
+      payout_hold_delivered_amount(h.tenant_id, h.id) <> h.amount
+      OR (h.status = 'RELEASED') <> (payout_hold_delivered_amount(h.tenant_id, h.id) > 0)
       OR BOOL_OR(r.charge_id <> target_charge)
   ) THEN
     RAISE EXCEPTION 'payout_charge_unbalanced' USING ERRCODE = '23514';
@@ -73,7 +80,9 @@ BEGIN
          rule_count
     FROM "payout_allocations"
     WHERE "tenant_id" = NEW."tenant_id" AND "charge_id" = target_charge;
-  SELECT COALESCE(SUM("remaining_amount"), 0), COUNT(*) INTO holds_total, hold_count
+  SELECT COALESCE(SUM("remaining_amount"), 0), COUNT(*),
+      COALESCE(SUM(payout_hold_delivered_amount("tenant_id", "id")), 0)
+    INTO holds_total, hold_count, hold_delivered_total
     FROM "payout_holds"
     WHERE "tenant_id" = NEW."tenant_id" AND "charge_id" = target_charge;
   SELECT COALESCE(SUM(p.amount), 0) INTO hold_refunds_total
@@ -91,8 +100,8 @@ BEGIN
   END IF;
 
   IF residual_count <> 1 OR margin_total <> charge_row."platform_margin_amount"
-     OR holds_total + hold_refunds_total > charge_row."distributable_base_amount"
-     OR allocations_total + holds_total + hold_refunds_total + charge_row."gateway_fee_amount" <> charge_row."gross_amount" THEN
+     OR holds_total + hold_refunds_total + hold_delivered_total > charge_row."distributable_base_amount"
+     OR allocations_total + holds_total + hold_refunds_total + hold_delivered_total + charge_row."gateway_fee_amount" <> charge_row."gross_amount" THEN
     RAISE EXCEPTION 'payout_charge_unbalanced' USING ERRCODE = '23514';
   END IF;
 
@@ -131,7 +140,7 @@ BEGIN
     END IF;
   END IF;
 
-  yard_total := yard_total + holds_total + hold_refunds_total;
+  yard_total := yard_total + holds_total + hold_refunds_total + hold_delivered_total;
   IF yard_total <> expected_yard_total
      OR manager_total <> charge_row."service_due_amount" - charge_row."gateway_fee_amount" - expected_yard_total THEN
     RAISE EXCEPTION 'payout_charge_base_unbalanced' USING ERRCODE = '23514';

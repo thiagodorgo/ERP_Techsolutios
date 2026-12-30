@@ -1,0 +1,157 @@
+import { randomUUID } from "node:crypto";
+import type { PrismaClient } from "@prisma/client";
+import { withTenantRls } from "../../database/rls.js";
+import { OUTBOX_MAX_ATTEMPTS, OUTBOX_ORPHAN_MS } from "../subscription-billing/outbox/outbox.types.js";
+import type {
+  PayoutDebit, PayoutDispatchCommand, PayoutDispatchLease, PayoutDispatchResult, PayoutDispatchStore,
+} from "./payout-outbox.dispatcher.js";
+
+export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
+  constructor(private readonly client: PrismaClient) {}
+
+  claim(tenantId: string, targets: readonly string[], now: Date): Promise<PayoutDispatchLease | undefined> {
+    const token = randomUUID();
+    const expires = new Date(now.getTime() + OUTBOX_ORPHAN_MS);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const [row] = await tx.$queryRaw<Array<Omit<PayoutDispatchLease, "tenantId" | "token">>>`
+        WITH candidate AS (
+          SELECT id FROM payout_outbox_events
+          WHERE tenant_id = ${tenantId}::uuid AND status = 'PENDING'
+            AND event_type IN ('hold_release', 'refund') AND target = ANY(${[...targets]}::text[])
+            AND (next_attempt_at IS NULL OR next_attempt_at <= ${now})
+            AND (lease_until IS NULL OR lease_until <= ${now})
+          ORDER BY occurred_at, id
+          LIMIT 1 FOR UPDATE SKIP LOCKED
+        )
+        UPDATE payout_outbox_events e SET
+          claim_token = ${token}::uuid, lease_until = ${expires},
+          attempts = LEAST(e.attempts + 1, ${OUTBOX_MAX_ATTEMPTS}::integer)
+        FROM candidate
+        WHERE e.tenant_id = ${tenantId}::uuid AND e.id = candidate.id
+        RETURNING e.id, e.aggregate_id AS "aggregateId", e.event_type AS "eventType", e.target,
+          e.attempts AS attempt, e.operation_ref AS "operationRef"
+      `;
+      return row && { ...row, tenantId, token };
+    });
+  }
+
+  readCommand(lease: PayoutDispatchLease): Promise<PayoutDispatchCommand | undefined> {
+    return lease.eventType === "hold_release" ? this.readRelease(lease) : this.readRefund(lease);
+  }
+
+  private readRelease({ tenantId, id, aggregateId, target }: PayoutDispatchLease) {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<Array<Omit<Extract<PayoutDispatchCommand, { kind: "release" }>, "kind" | "heldCents" | "yardCents"> & {
+        heldCents: bigint; yardCents: bigint;
+      }>>`
+        SELECT p.external_charge_id AS "chargeRef", r.id AS "releaseId", h.id AS "holdId", h.charge_id AS "chargeId",
+          h.provider_split_ref AS "holdSplitRef", a.payment_account_ref AS "fromRecipientRef",
+          r.rule_snapshot #>> '{account,paymentAccountRef}' AS "toRecipientRef",
+          (r.released_amount * 100)::bigint AS "heldCents", (r.yard_amount * 100)::bigint AS "yardCents"
+        FROM payout_hold_releases r
+        JOIN payout_holds h ON h.tenant_id = r.tenant_id AND h.id = r.hold_id
+        JOIN payout_charges c ON c.tenant_id = h.tenant_id AND c.id = h.charge_id
+        JOIN impound_payment_intents i ON i.tenant_id = h.tenant_id AND i.id = h.intent_id AND i.status = 'settled'
+        JOIN payout_allocations a ON a.tenant_id = h.tenant_id AND a.charge_id = h.charge_id AND a.kind = 'RESIDUAL'
+        JOIN impound_payment_receipts p ON p.tenant_id = h.tenant_id AND p.intent_id = h.intent_id
+        JOIN payout_obligation_receipts o ON o.tenant_id = p.tenant_id AND o.process_id = h.process_id
+          AND o.yard_id = c.yard_id AND o.channel = 'NEW' AND o.payment_ref = p.external_charge_id AND o.kind = 'PRIMARY' AND o.payout = 'RELEASABLE'
+        WHERE r.tenant_id = ${tenantId}::uuid AND r.outbox_event_id = ${id}::uuid AND h.id = ${aggregateId}::uuid
+          AND r.cancelled_at IS NULL AND h.status = 'DUE' AND h.remaining_amount = r.released_amount
+          AND h.provider_split_ref IS NOT NULL AND r.yard_amount IS NOT NULL
+          AND a.payment_account_ref IS NOT NULL AND p.provider = ${target} AND NOT p.is_duplicate
+          AND p.refunded_observed_cents = 0 AND p.dispute_id IS NULL
+      `;
+      const [row] = rows;
+      if (rows.length !== 1 || !row || !row.chargeRef?.trim() || !row.holdSplitRef?.trim() ||
+          !row.fromRecipientRef?.trim() || !row.toRecipientRef?.trim() || row.fromRecipientRef === row.toRecipientRef ||
+          row.heldCents <= 0n || row.yardCents < 0n || row.yardCents > row.heldCents) return;
+      return { kind: "release", ...row, heldCents: Number(row.heldCents), yardCents: Number(row.yardCents) } as const;
+    });
+  }
+
+  private readRefund({ tenantId, aggregateId, target }: PayoutDispatchLease) {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const payments = await tx.$queryRaw<Array<{ charge_ref: string; refund_cents: bigint }>>`
+        SELECT p.external_charge_id AS charge_ref, (r.amount * 100)::bigint AS refund_cents
+        FROM payout_refunds r
+        JOIN impound_payment_receipts p ON p.tenant_id = r.tenant_id AND p.intent_id = r.intent_id
+        WHERE r.tenant_id = ${tenantId}::uuid AND r.id = ${aggregateId}::uuid AND r.status IN ('PENDING', 'PROCESSING')
+          AND p.provider = ${target} AND NOT p.is_duplicate AND p.dispute_id IS NULL
+      `;
+      const [payment] = payments;
+      if (payments.length !== 1 || !payment?.charge_ref?.trim()) return;
+      const rows = await tx.$queryRaw<Array<Omit<PayoutDebit, "amountCents" | "heldCents"> & {
+        amountCents: bigint; heldCents: bigint;
+      }>>`
+        WITH refund_debits AS (
+          SELECT CASE a.kind WHEN 'RULE' THEN 'YARD' WHEN 'RESIDUAL' THEN 'MANAGER' END AS role,
+            CASE WHEN s.id IS NOT NULL THEN a.payment_account_ref END AS recipient_ref,
+            p.amount AS amount, 0::numeric AS held, p.id AS part_id, s.credit_ref AS source_ref
+          FROM payout_refund_parts p
+          JOIN payout_allocations a ON a.tenant_id = p.tenant_id AND a.id = p.allocation_id
+          LEFT JOIN payout_settlements s ON s.tenant_id = a.tenant_id AND s.allocation_id = a.id
+          WHERE p.tenant_id = ${tenantId}::uuid AND p.refund_id = ${aggregateId}::uuid
+
+          UNION ALL
+
+          SELECT 'MANAGER', CASE WHEN h.provider_split_ref IS NOT NULL THEN a.payment_account_ref END, p.amount, p.amount, p.id, h.provider_split_ref
+          FROM payout_hold_refund_parts p
+          JOIN payout_holds h ON h.tenant_id = p.tenant_id AND h.id = p.hold_id
+          JOIN payout_allocations a ON a.tenant_id = h.tenant_id AND a.charge_id = h.charge_id AND a.kind = 'RESIDUAL'
+          WHERE p.tenant_id = ${tenantId}::uuid AND p.refund_id = ${aggregateId}::uuid
+        )
+        SELECT role, recipient_ref AS "recipientRef", (SUM(amount) * 100)::bigint AS "amountCents",
+          (SUM(held) * 100)::bigint AS "heldCents", array_agg(part_id ORDER BY part_id) AS "partIds",
+          array_agg(DISTINCT source_ref ORDER BY source_ref) AS "sourceRefs"
+        FROM refund_debits GROUP BY role, recipient_ref
+      `;
+      if (rows.some((part) => !part.role || !part.recipientRef?.trim() || part.amountCents <= 0n ||
+          part.sourceRefs.some((ref) => !ref?.trim())) ||
+          rows.reduce((sum, part) => sum + part.amountCents, 0n) !== payment.refund_cents) return;
+      const debits = rows.map((part) => ({ ...part, amountCents: Number(part.amountCents), heldCents: Number(part.heldCents) }));
+      return { kind: "refund", chargeRef: payment.charge_ref, refundId: aggregateId, debits } as const;
+    });
+  }
+
+  finish(lease: PayoutDispatchLease, command: PayoutDispatchCommand | undefined, result: PayoutDispatchResult, now: Date) {
+    return withTenantRls(this.client, lease.tenantId, async (tx) => {
+      if (result.status === "SENT" && command?.kind === "release") {
+        await tx.$queryRaw`
+          SELECT id FROM payout_charges WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${command.chargeId}::uuid
+          FOR UPDATE
+        `;
+      }
+      const evidence = result.status === "SENT" ? JSON.stringify(result.evidence) : null;
+      const updated = await tx.$executeRaw`
+        UPDATE payout_outbox_events SET status = ${result.status},
+          last_error = ${result.status === "SENT" ? null : result.reason},
+          claim_token = NULL, lease_until = NULL,
+          operation_ref = COALESCE(${result.status === "PENDING" ? result.operationRef ?? null : null}, operation_ref),
+          next_attempt_at = ${result.status === "PENDING" ? result.retryAt : null},
+          provider_evidence = ${evidence}::jsonb
+        WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.id}::uuid AND status = 'PENDING'
+          AND claim_token = ${lease.token}::uuid AND lease_until > ${now}
+      `;
+      if (updated !== 1) return false;
+      if (result.status === "SENT" && command?.kind === "release") {
+        const changed = await tx.$executeRaw`
+          UPDATE payout_holds h SET remaining_amount = 0, status = 'RELEASED'
+          FROM payout_hold_releases r
+          WHERE h.tenant_id = ${lease.tenantId}::uuid AND h.id = ${command.holdId}::uuid AND h.status = 'DUE'
+            AND r.tenant_id = h.tenant_id AND r.hold_id = h.id AND r.id = ${command.releaseId}::uuid
+            AND r.outbox_event_id = ${lease.id}::uuid AND r.cancelled_at IS NULL AND h.remaining_amount = r.released_amount
+        `;
+        if (changed !== 1) throw new Error("payout_release_balance_changed");
+      }
+      if (lease.eventType === "refund" && result.status !== "PENDING") {
+        const changed = await tx.$executeRaw`
+          UPDATE payout_refunds SET status = ${result.status === "SENT" ? "REFUNDED" : "FAILED"}
+          WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.aggregateId}::uuid AND status IN ('PENDING', 'PROCESSING')
+        `;
+        if (changed !== 1 && result.status === "SENT") throw new Error("payout_refund_state_changed");
+      }
+      return true;
+    });
+  }
+}

@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
+import { PrismaPayoutDispatchStore } from "../src/modules/payouts/payout-outbox-dispatch-prisma.repository.js";
 import { appendPayoutOutboxEventTx } from "../src/modules/payouts/payout-outbox-prisma.repository.js";
 import { releasePayoutHoldTx } from "../src/modules/payouts/payout-hold.service.js";
 import { PrismaPayoutHoldRepository } from "../src/modules/payouts/payout-hold-prisma.repository.js";
@@ -397,5 +398,41 @@ test("T-15 db · a falta da parte da gestora reverte pedido e evento no COMMIT",
     assert.equal(await tx.payoutOutboxEvent.count({ where: { tenant_id: org.tenantId, aggregate_id: hold.id } }), 0);
     const unchanged = await tx.payoutHold.findUniqueOrThrow({ where: { id: hold.id, tenant_id: org.tenantId } });
     assert.deepEqual([unchanged.status, unchanged.remaining_amount.toFixed(2)], ["DUE", "27.90"]);
+  });
+});
+
+test("T-11 db · somente a concessão ativa pode finalizar evento, e falta de evidência mantém o hold", async () => {
+  const org = await seedOrganization();
+  const { hold } = await releasableHold(org, await org.yard("Pátio Norte"), "CNL4A16");
+  const request = await withTenantRls(role.client, org.tenantId, (tx) => releasePayoutHoldTx(tx, {
+    tenantId: org.tenantId, holdId: hold.id, target: "asaas",
+    idempotencyKey: "lease-test", reason: "Acerto", occurredAt: start,
+  }));
+  assert.equal(request.status, "REQUESTED");
+  if (request.status !== "REQUESTED") throw new Error("Esperava o evento pendente.");
+
+  const dispatcherStore = new PrismaPayoutDispatchStore(role.client);
+  const leases = await Promise.all([
+    dispatcherStore.claim(org.tenantId, ["asaas"], start),
+    dispatcherStore.claim(org.tenantId, ["asaas"], start),
+  ]);
+  const claimed = leases.filter((lease) => lease !== undefined);
+  assert.equal(claimed.length, 1);
+  const lease = claimed[0]!;
+  assert.equal(lease.id, request.outboxEventId);
+  assert.equal(lease.attempt, 1);
+  assert.equal(await dispatcherStore.readCommand(lease), undefined);
+
+  const end = new Date(start.getTime() + 10 * 60_000);
+  assert.equal(await dispatcherStore.finish(lease, undefined, { status: "FAILED", reason: "evidence_missing" }, end), false);
+  const reclaimed = await dispatcherStore.claim(org.tenantId, ["asaas"], end);
+  assert.ok(reclaimed);
+  assert.notEqual(reclaimed.token, lease.token);
+  assert.equal(reclaimed.attempt, 2);
+  assert.equal(await dispatcherStore.finish(reclaimed, undefined, { status: "FAILED", reason: "evidence_missing" }, end), true);
+  await withTenantRls(role.client, org.tenantId, async (tx) => {
+    const event = await tx.payoutOutboxEvent.findUniqueOrThrow({ where: { id: request.outboxEventId, tenant_id: org.tenantId } });
+    const after = await tx.payoutHold.findUniqueOrThrow({ where: { id: hold.id, tenant_id: org.tenantId } });
+    assert.deepEqual([event.status, event.attempts, after.status, after.remaining_amount.toFixed(2)], ["FAILED", 2, "DUE", "27.90"]);
   });
 });
