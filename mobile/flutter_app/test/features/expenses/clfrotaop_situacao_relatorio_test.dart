@@ -64,6 +64,16 @@ class _Api implements ExpenseSituationApi {
   }
 }
 
+class _Queue extends InMemorySyncQueueRepository {
+  bool full = false;
+
+  @override
+  Future<void> enqueue(SyncAction action) async {
+    if (full) throw StateError('disk_full');
+    await super.enqueue(action);
+  }
+}
+
 class _Scene {
   _Scene._(this.queue, this.repository, this.api)
     : service = ExpenseSituationSyncService(
@@ -73,7 +83,7 @@ class _Scene {
         now: () => _checked,
       );
 
-  final InMemorySyncQueueRepository queue;
+  final _Queue queue;
   final LocalExpenseRepository repository;
   final _Api api;
   final ExpenseSituationSyncService service;
@@ -143,7 +153,7 @@ class _Scene {
       [ExpenseSituation(reportId: _server, status: status, reason: reason)];
 
   static Future<_Scene> submitted({ExpenseLocalStore? store}) async {
-    final queue = InMemorySyncQueueRepository();
+    final queue = _Queue();
     final scene = _Scene._(
       queue,
       LocalExpenseRepository(
@@ -406,6 +416,11 @@ void main() {
       await s.returned();
       await expectLater(s.withdraw(reason: '  '), throwsStateError);
       expect(await s.actions(ExpenseSyncActionTypes.itemWithdraw), isEmpty);
+
+      s.queue.full = true;
+      await expectLater(s.withdraw(), throwsStateError);
+      expect(total(s), 50, reason: 'sem fila gravada, o gasto não some');
+      s.queue.full = false;
 
       await Future.wait([s.withdraw(), s.withdraw()]);
       final action = await s.withdrawal();

@@ -530,19 +530,25 @@ class LocalExpenseRepository extends ChangeNotifier {
       withdrawnAt: DateTime.now().toUtc(),
       reason: why,
     );
-    await _syncQueue.enqueue(
-      _actionFactory.create(
-        tenantId: report.tenantId,
-        type: ExpenseSyncActionTypes.itemWithdraw,
-        payload: {
-          'report_local_id': report.localId,
-          'item_local_id': item.localId,
-          'report_id': report.serverId,
-          'item_id': item.serverId,
-          'reason': why,
-        },
-      ),
-    );
+    try {
+      await _syncQueue.enqueue(
+        _actionFactory.create(
+          tenantId: report.tenantId,
+          type: ExpenseSyncActionTypes.itemWithdraw,
+          payload: {
+            'report_local_id': report.localId,
+            'item_local_id': item.localId,
+            'report_id': report.serverId,
+            'item_id': item.serverId,
+            'reason': why,
+          },
+        ),
+      );
+    } catch (_) {
+      // Sem a retirada na fila, o servidor nunca saberia dela: o gasto volta ao relatório.
+      await settleWithdrawal(report.localId, item.localId);
+      rethrow;
+    }
     await marked;
   }
 
