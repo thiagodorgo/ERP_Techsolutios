@@ -1,5 +1,5 @@
 import { Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from "react";
 import { useNavigate } from "react-router-dom";
 
 import type { ReportNavigationSession } from "../../modules/navigation/report-navigation.access";
@@ -12,7 +12,14 @@ import {
   resolvePaletteKey,
   type CommandDestination,
 } from "./logic";
-import { findPaletteItems, type PaletteItem } from "./sources";
+import {
+  collectPaletteItems,
+  getPaletteSources,
+  getServerPaletteSources,
+  searchPaletteItems,
+  subscribePaletteSources,
+  type PaletteSearchResult,
+} from "./sources";
 
 const LIST_ID = "command-palette-list";
 
@@ -22,6 +29,7 @@ const LIST_ID = "command-palette-list";
 // estado "Nenhum resultado" sem depender de efeitos de teclado.
 export function CommandPaletteView({
   query,
+  searchState = "idle",
   results,
   activeIndex,
   inputRef,
@@ -32,6 +40,7 @@ export function CommandPaletteView({
   onSelect,
 }: {
   query: string;
+  searchState?: "idle" | "loading" | "failed";
   results: readonly CommandDestination[];
   activeIndex: number;
   inputRef?: RefObject<HTMLInputElement | null>;
@@ -84,9 +93,17 @@ export function CommandPaletteView({
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : searchState === "idle" ? (
             <p className="command-palette__empty">Nenhum resultado</p>
-          )}
+          ) : null}
+          {searchState === "loading" && results.length === 0 ? (
+            <p className="command-palette__empty" role="status">Buscando…</p>
+          ) : null}
+          {searchState === "failed" ? (
+            <p className="command-palette__empty" role="alert">
+              Não foi possível buscar os registros da tela.{results.length === 0 ? " Pressione Enter para tentar de novo." : ""}
+            </p>
+          ) : null}
         </div>
     </div>
   );
@@ -110,7 +127,7 @@ export function CommandPalette({
   groupPanelOrganizations?: number | null;
 }) {
   const navigate = useNavigate();
-  const { roles, can } = usePermissions();
+  const { roles, can, activeContext } = usePermissions();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -121,27 +138,37 @@ export function CommandPalette({
     [provided, roles, can, reportSession, groupPanelOrganizations],
   );
   const repeated = useMemo(() => repeatedLabels(destinations), [destinations]);
-  // Itens da tela aberta (vêm antes dos destinos). `for` guarda o texto a que pertencem: resposta atrasada não aparece.
-  const [found, setFound] = useState<{ readonly for: string; readonly items: readonly PaletteItem[] }>({ for: "", items: [] });
+  const registered = useSyncExternalStore(subscribePaletteSources, getPaletteSources, getServerPaletteSources);
+  const [found, setFound] = useState<{
+    readonly query: string;
+    readonly context: typeof activeContext;
+    readonly bySource: PaletteSearchResult;
+  } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  // A lista visível acompanha a inscrição atual de cada fonte, sem esperar outra consulta.
+  const current = found?.query === query && found.context === activeContext ? found.bySource : null;
+  const { items, failed } = useMemo(() => collectPaletteItems(current, registered), [current, registered]);
+  const loading = query.trim().length >= 2 && [...registered].some((source) => !current?.has(source));
+  const searchState = failed ? "failed" : loading ? "loading" : "idle";
   useEffect(() => {
-    if (!open) return;
+    if (!open || registered.size === 0 || query.trim().length < 2) return;
     let active = true;
     const timer = setTimeout(() => {
-      void findPaletteItems(query).then((items) => {
-        if (active) setFound({ for: query, items });
+      void searchPaletteItems(query, registered).then((bySource) => {
+        if (active) setFound({ query, context: activeContext, bySource });
       });
     }, 200);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [open, query]);
+  }, [open, query, attempt, activeContext, registered]);
   const results = useMemo<readonly CommandDestination[]>(
     () => [
-      ...(found.for === query ? found.items.map((item) => ({ label: item.label, path: `item:${item.id}`, group: "", open: item.open })) : []),
+      ...items.map((item) => ({ label: item.label, path: `item:${item.id}`, group: "", open: item.open })),
       ...filterDestinations(destinations, query),
     ],
-    [destinations, found, query],
+    [destinations, items, query],
   );
 
   // Ao abrir: limpa a busca, reseta a seleção e prende o foco no input.
@@ -194,6 +221,12 @@ export function CommandPalette({
       onClose();
       return;
     }
+    if (event.key === "Enter" && searchState === "failed" && results.length === 0) {
+      event.preventDefault();
+      setFound(null);
+      setAttempt((current) => current + 1);
+      return;
+    }
     const action = resolvePaletteKey(event.key, results, activeIndex);
     if (action.type === "none") return;
     event.preventDefault();
@@ -205,12 +238,16 @@ export function CommandPalette({
   return (
     <CommandPaletteView
       query={query}
+      searchState={searchState}
       results={results}
       activeIndex={activeIndex}
       inputRef={inputRef}
       panelRef={panelRef}
       repeated={repeated}
-      onQueryChange={setQuery}
+      onQueryChange={(value) => {
+        setFound(null);
+        setQuery(value);
+      }}
       onKeyDown={onKeyDown}
       onSelect={go}
     />
