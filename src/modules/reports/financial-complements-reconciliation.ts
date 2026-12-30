@@ -1,3 +1,4 @@
+import { BUSINESS_TIMEZONE } from "../../config/business-time.js";
 import type { LegacyReconciliationSnapshot } from "../legacy-import/reconciliation.types.js";
 import { parseCents } from "./billing/billing.money.js";
 import { FINANCIAL_AUDIT_PRINT_MANIFEST, FINANCIAL_COMPLEMENTS_MANIFEST as manifest } from "./financial-complements.manifest.js";
@@ -60,7 +61,8 @@ export function appendFinancialComplementsParity(
 }
 
 function coversCashFlowPeriod({ days, period }: CashFlowProjectionResult): boolean {
-  const { from, to } = period;
+  const { from, to, timezone } = period;
+  if (timezone !== BUSINESS_TIMEZONE) return false;
   if (days[0]?.date !== from || days.at(-1)?.date !== to) return false;
 
   const expectedDate = new Date(`${from}T00:00:00Z`);
