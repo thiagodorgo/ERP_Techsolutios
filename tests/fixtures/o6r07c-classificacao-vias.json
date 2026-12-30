@@ -29,7 +29,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 198
+  "n": 200
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -37,7 +37,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 92
+  "n": 93
  },
  "MIDDLEWARE /api/v1 · yardAreaGate": {
   "classe": "MIDDLEWARE",
@@ -3068,7 +3068,7 @@
   "n": 1
  },
  "ROTA POST /api/v1/fleet-cards": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "LOTE",
   "n": 1
  },
  "ROTA POST /api/v1/fuel-logs": {
@@ -4381,7 +4381,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 107
+  "n": 108
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
