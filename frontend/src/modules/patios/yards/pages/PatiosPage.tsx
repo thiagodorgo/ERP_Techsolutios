@@ -37,6 +37,13 @@ const MISSING_COMPLETE_FILTERS: YardsFilters = { ...STABLE_FILTERS, missingCompl
 export function PatiosPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
+  const scope = JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId]);
+  return <PatiosContent key={scope} />;
+}
+
+function PatiosContent() {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
   const { can } = usePermissions();
   const { items, pagination, loading, error, refresh } = useYards(STABLE_FILTERS);
   const { summary, denied: summaryDenied } = usePatiosDashboardSummary();

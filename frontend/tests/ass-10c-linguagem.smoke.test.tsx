@@ -28,6 +28,9 @@ const { createRoot } = await import("react-dom/client");
 const { billingOpsActions } = await import("../src/modules/platform/billing-operations/useBillingOpsActions");
 const { BillingOpsDialogs } = await import("../src/modules/platform/billing-operations/components/BillingOpsDialogs");
 const { ProviderPanel } = await import("../src/modules/platform/billing-operations/components/ProviderPanel");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionSnapshotProvider } = await import("../src/providers/PermissionProvider");
 const fixture = await import("./helpers/billing-ops.fixture");
 
 type Access = import("../src/modules/platform/billing-operations/billing-ops.access").BillingOpsAccess;
@@ -125,7 +128,9 @@ test("T-LIN-2 o painel do canal (os 2 provedores, com credencial, aviso automát
   server.serve();
   const channel = { ...model.channel, payment: payProvider };
   assert.ok(channel.payment && channel.invoice, "controle: os 2 cartões do canal têm provedor");
-  const shown = await visibleText(React.createElement(ProviderPanel, { channel, actions: billingOpsActions(FULL), onDialog: noop, onClose: noop, onReread: noop, onServerOff: noop }));
+  const panel = React.createElement(ProviderPanel, { channel, actions: billingOpsActions(FULL), onDialog: noop, onClose: noop, onReread: noop, onServerOff: noop });
+  const navigation = { allowedScreenPermissions: [], loading: false, error: null, refetch: noop };
+  const shown = await visibleText(React.createElement(AuthProvider, null, React.createElement(TenantProvider, null, React.createElement(PermissionSnapshotProvider, { navigation, children: panel }))));
   assert.match(shown, /Canal de cobrança/);
   assert.match(shown, /Registrado em/, "controle: o aviso automático registrado aparece");
   const hit = FORBIDDEN.exec(shown);

@@ -243,7 +243,7 @@ function PurchaseOrdersScreen() {
   const tabs = canReadQuotes ? <div className="pat-os-tabs" role="tablist" aria-label="Compras" style={{ alignSelf: "flex-start" }}>{([["orders", "Pedidos"], ["quotes", "Cotações"]] as const).map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"} onClick={() => setTab(key)}>{label}</button>)}</div> : null;
   if (tab === "quotes" && canReadQuotes) return <section className="page-stack" aria-label="Cotações de compra"><PurchaseQuotesPanel key={activeContext?.tenantId} context={context} navigation={tabs} permissions={permissions} canShare={permissions.includes("purchase_quotes:share")} /></section>;
   return <section className="page-stack" aria-label="Pedidos de compra"><PageHeader kicker="FROTA" title="Pedidos de compra" actions={createAction} />{tabs}{error && items.length > 0 ? <><StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /><Alert title="Ação não concluída" tone="danger">{error}</Alert></> : null}{items.length === 0 && !loading && !error && canRead ? <StatePanel tone="empty" title="Nenhum pedido de compra" detail="Crie um pedido para iniciar o fluxo de aprovação." /> : body}
-    {draft ? <PurchaseDraftModal current={draft.current} kind="order" context={context} permissions={permissions}
+    {draft ? <PurchaseDraftModal key={draft.current?.id ?? "novo"} current={draft.current} kind="order" context={context} permissions={permissions}
       onClose={() => setDraft(null)} onSave={async (payload) => {
         const saved = await savePurchaseOrder(context, payload, draft.current?.id);
         setDraft(null);

@@ -1,4 +1,3 @@
-import type { CSSProperties } from "react";
 import { useState } from "react";
 
 import { PrintHoldBanner, type PrintReading } from "../../../../components/patterns";
@@ -25,10 +24,6 @@ const PRINT_CSS = `
   .damage-print-section { page-break-inside: avoid; }
 }
 `;
-
-const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", marginBottom: 14 };
-const toggleRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: 8, marginBottom: 14, fontSize: 13, color: "var(--tela-texto)" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 };
 
 // Parágrafo-padrão do termo de ciência (reconhecimento do profissional). Texto honesto: não afirma que houve
 // assinatura — apenas apresenta a declaração para leitura e assinatura manual do profissional.
@@ -71,8 +66,8 @@ export function PrintDamageModal({
 
       <div className="damage-print-hide">
         <PrintHoldBanner reading={reading} />
-        <p style={introStyle}>Confira os dados antes de imprimir o dano.</p>
-        {canIncludeStatement ? <label style={toggleRowStyle}>
+        <p className="pat-fines-intro">Confira os dados antes de imprimir o dano.</p>
+        {canIncludeStatement ? <label className="pat-damages-toggle-row">
           <input
             type="checkbox"
             checked={includeStatement}
@@ -81,7 +76,7 @@ export function PrintDamageModal({
           />
           Incluir termo de ciência (para assinatura do profissional)
         </label> : null}
-        <footer style={footerStyle}>
+        <footer className="pat-maintenance-footer">
           <Button type="button" variant="ghost" onClick={onClose}>
             Voltar
           </Button>

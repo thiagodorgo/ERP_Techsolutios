@@ -100,13 +100,13 @@ jobs:
         # roda um filho contra dist/, sem tsx). Cada fatia builda o próprio dist/; Q-CI-HEAP (06/12):
         # mesmo teto de heap do job `backend` original.
         env:
-          NODE_OPTIONS: --max-old-space-size=4096
+          NODE_OPTIONS: --max-old-space-size=6144
         run: npm run build
 
       - name: Tests (fatia)
         # Mesmo teto de heap do job `backend` original: preserva a suíte, a concorrência e os guards.
         env:
-          NODE_OPTIONS: --max-old-space-size=4096
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           set -o pipefail
           timeout 2700 node scripts/run-backend-tests.mjs --part ${{ matrix.part }}/6 2>&1 | tee backend-part-${{ matrix.part }}.tap
@@ -172,13 +172,13 @@ jobs:
       - name: TypeScript check
         # Q-CI-HEAP (06/12, 2ª ocorrência): mesmo teto de heap do job `backend` original.
         env:
-          NODE_OPTIONS: --max-old-space-size=4096
+          NODE_OPTIONS: --max-old-space-size=6144
         run: npm run check
 
       - name: Build
         # B-ARNES-RBAC-TIMEOUT / Q-CI-HEAP (06/12): mesmo teto de heap do job `backend` original.
         env:
-          NODE_OPTIONS: --max-old-space-size=4096
+          NODE_OPTIONS: --max-old-space-size=6144
         run: npm run build
 
       - name: Download fatias TAP

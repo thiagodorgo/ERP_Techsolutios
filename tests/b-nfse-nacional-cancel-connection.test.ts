@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import assert from "node:assert/strict";
+import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 
 import { InMemoryFiscalDocumentRepository } from "../src/modules/fiscal/fiscal-document.repository.js";
@@ -7,8 +9,52 @@ import type { FiscalDocument } from "../src/modules/fiscal/fiscal-document.types
 import { InMemoryFiscalRepository } from "../src/modules/fiscal/fiscal.repository.js";
 import { FiscalService } from "../src/modules/fiscal/fiscal.service.js";
 import { getMemoryProcessPartyRoleRepositoryForTests } from "../src/modules/parties/process-party.service.js";
-import { EVENTO_ACCESS_KEY, eventoIssuer } from "./fixtures/national-nfse-eventos-v102.js";
+import { NationalNfseIssuer } from "../src/modules/fiscal/providers/national/national-nfse.issuer.js";
+import { NationalNfseHttpClient } from "../src/modules/fiscal/providers/national/national-nfse.http-client.js";
+import { EVENTO_ACCESS_KEY, eventoIssuer, signedCancelRequestXml } from "./fixtures/national-nfse-eventos-v102.js";
 import { assertCancellationConnection, cancellationConnections } from "./helpers/national-nfse-cancel-connection.js";
+
+test("N-01 · assinatura fora do prazo encerra a preparação e não envia o cancelamento atrasado", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reason = "Erro na emissao da NFS-e sintetica";
+  let startSigning!: () => void;
+  const signing = new Promise<void>((resolve) => { startSigning = resolve; });
+  let finishSigning!: (xml: string) => void;
+  const signature = new Promise<string>((resolve) => { finishSigning = resolve; });
+  let requests = 0;
+  const client = new NationalNfseHttpClient(async () => {
+    requests++;
+    return new Response(null, { status: 503 });
+  });
+  const issuer = new NationalNfseIssuer({
+    resolveDps: async () => undefined,
+    resolveAction: async () => ({
+      ...eventoIssuer, applicationVersion: "fixture", client,
+      signCancellation() {
+        startSigning();
+        return signature;
+      },
+    }),
+  });
+  let outcome: unknown;
+  const cancellation = issuer.cancel({
+    issuer: {
+      tenantId: randomUUID(), issuerSettingId: randomUUID(), credentialSecretRef: "fake-ref",
+      document: eventoIssuer.documentKey, municipalityCode: "3550308",
+    },
+    target: { externalId: EVENTO_ACCESS_KEY },
+    stableKey: "cancelamento-sintetico", reason,
+  }).then((result) => { outcome = result; }, (error) => { outcome = error.code; });
+  await signing;
+  t.mock.timers.tick(10_000);
+  await setImmediate();
+  const beforeSignature = outcome;
+  finishSigning(signedCancelRequestXml({ reason }));
+  await cancellation;
+  await setImmediate();
+  assert.equal(beforeSignature, "nfse_dispatch_closed");
+  assert.equal(requests, 0);
+});
 
 for (const { name, scenario } of cancellationConnections) {
   test("G-01 [CA-Y5-NAC-3/5] memória | " + name, async (t) => {

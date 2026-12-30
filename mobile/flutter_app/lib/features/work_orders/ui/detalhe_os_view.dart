@@ -582,7 +582,7 @@ class DetalheOsHero extends StatelessWidget {
                 Icon(
                   Icons.build_outlined,
                   size: 15,
-                  color: context.psCores.link,
+                  color: context.psCores.textoSobreEstado(context.psCores.link),
                 ),
                 const SizedBox(width: 6),
                 Flexible(
@@ -592,7 +592,9 @@ class DetalheOsHero extends StatelessWidget {
                     style: TextStyle(
                       fontSize: PsLetra.legenda,
                       fontWeight: FontWeight.w700,
-                      color: context.psCores.link,
+                      color: context.psCores.textoSobreEstado(
+                        context.psCores.link,
+                      ),
                     ),
                   ),
                 ),
@@ -891,7 +893,7 @@ class DetalheOsLocalCard extends StatelessWidget {
           _LinhaIcone(
             icon: Icons.location_on_outlined,
             bg: MobilePill.colorsFor(PillTone.info, context.psCores).$1,
-            fg: context.psCores.link,
+            fg: context.psCores.textoSobreEstado(context.psCores.link),
             label: 'Endereço',
             value: props.wo.serviceAddress,
           ),
@@ -910,7 +912,7 @@ class DetalheOsLocalCard extends StatelessWidget {
             _LinhaIcone(
               icon: Icons.local_shipping_outlined,
               bg: MobilePill.colorsFor(PillTone.info, context.psCores).$1,
-              fg: context.psCores.link,
+              fg: context.psCores.textoSobreEstado(context.psCores.link),
               label: 'Entrega no pátio',
               value: (props.wo.destinationAddress?.trim() ?? '').isEmpty
                   ? 'Pátio sem endereço informado'
@@ -930,7 +932,7 @@ class DetalheOsLocalCard extends StatelessWidget {
             _LinhaIcone(
               icon: Icons.schedule_outlined,
               bg: MobilePill.colorsFor(PillTone.warning, context.psCores).$1,
-              fg: context.psCores.atencao,
+              fg: context.psCores.textoSobreEstado(context.psCores.atencao),
               label: 'Janela de atendimento',
               value: janela,
               valueKey: const Key('detalhe-os-janela'),

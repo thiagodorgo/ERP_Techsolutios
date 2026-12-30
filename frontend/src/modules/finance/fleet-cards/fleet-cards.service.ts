@@ -67,9 +67,10 @@ export async function listFleetCardOptions(context: FinanceApiContext, fueledAt:
 }
 
 export async function saveFleetCard(context: FinanceApiContext, id: string | null, input: Partial<FleetCardInput> & { readonly is_active?: boolean }): Promise<FleetCard> {
-  const response = await apiRequest<{ readonly data: FleetCard }>(id ? `/fleet-cards/${encodeURIComponent(id)}` : "/fleet-cards", {
-    ...context, method: id ? "PATCH" : "POST", body: input,
-  });
+  type Saved = { readonly data: FleetCard };
+  const response = id
+    ? await apiRequest<Saved>(`/fleet-cards/${encodeURIComponent(id)}`, { ...context, method: "PATCH", body: input })
+    : await apiRequest<Saved>("/fleet-cards", { ...context, method: "POST", body: input });
   return response.data;
 }
 
@@ -99,6 +100,7 @@ export async function listInvoiceTitles(context: FinanceApiContext, invoice: Fle
 
 const REASONS: Readonly<Record<string, string>> = {
   duplicate_fleet_card: "Já existe um cartão com este apelido.",
+  required_field: "Preencha este campo.",
   card_number_forbidden: "Não informe o número do cartão. Guarde só um apelido e até 4 dígitos finais.",
   invalid_last_digits: "Informe de 1 a 4 dígitos finais.",
   organization_scope_required: "Só quem vê a empresa inteira cadastra cartão da frota.",

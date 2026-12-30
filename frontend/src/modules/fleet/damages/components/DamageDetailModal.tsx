@@ -1,10 +1,11 @@
+import { StatePanel } from "../../../../components/patterns";
 import { Ban, Download, FileWarning, ImageOff, ImagePlus, Trash2, Wallet } from "lucide-react";
-import type { CSSProperties, ChangeEvent } from "react";
+import type { ChangeEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 
-import { Alert, Button, Checkbox, Chip, Input, Modal, Skeleton } from "../../../../components/ui";
+import { Button, Checkbox, Chip, Input, Modal, Skeleton } from "../../../../components/ui";
 import {
   buildDiscountChargeDraft,
   buildDiscountDecisionPayload,
@@ -36,37 +37,7 @@ import {
 } from "../damages.service";
 import type { Damage, DamageApiContext, DamageAttachment, DamageDiscountChargeDraft, DamageStatementDebit } from "../damages.types";
 import { DetailProp } from "../../../../components/patterns";
-
-const fieldGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "var(--space-12)" };
-const fieldStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-2)" };
-const fieldLabelStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const fieldValueStyle: CSSProperties = { fontSize: "var(--text-sm)" };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const sectionTitleStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 700, margin: "var(--space-16) 0 var(--space-8)" };
-const descricaoStyle: CSSProperties = { whiteSpace: "pre-wrap", fontSize: "var(--text-sm)" };
-const galleryStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))", gap: "var(--space-10)" };
-const uploadRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap", marginTop: "var(--space-8)" };
-const cardStyle: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: "var(--space-6)",
-  padding: "var(--space-8)",
-  borderRadius: "var(--radius-6)",
-  border: "1px solid var(--border-subtle)",
-  background: "var(--surface-panel)",
-};
-const thumbBoxStyle: CSSProperties = {
-  position: "relative",
-  height: 120,
-  borderRadius: "var(--radius-4)",
-  overflow: "hidden",
-  background: "var(--surface-panel-muted)",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-};
-const thumbImgStyle: CSSProperties = { width: "100%", height: "100%", objectFit: "cover" };
-const cardActionsStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-6)", justifyContent: "space-between" };
+import { newActionId } from "../../../../lib/action-id";
 
 export function DamageDetailModal({
   damage,
@@ -155,22 +126,22 @@ export function DamageDetailModal({
 
   return (
     <Modal title="Detalhes do dano" open onClose={onClose}>
-      <div style={fieldGridStyle}>
-        <div style={fieldStyle}>
-          <span style={fieldLabelStyle}>Situação</span>
+      <div className="pat-damages-field-grid">
+        <div className="pat-fines-deadline-wrap">
+          <span className="pat-vehicles-count">Situação</span>
           <span>
             <Chip tone={getDamageStatusTone(damage.status)}>{getDamageStatusLabel(damage.status)}</Chip>
           </span>
         </div>
-        <div style={fieldStyle}>
-          <span style={fieldLabelStyle}>Gravidade</span>
+        <div className="pat-fines-deadline-wrap">
+          <span className="pat-vehicles-count">Gravidade</span>
           <span>
             <Chip tone={getGravidadeTone(damage.gravidade)}>{getGravidadeLabel(damage.gravidade)}</Chip>
           </span>
         </div>
-        <div style={fieldStyle}>
-          <span style={fieldLabelStyle}>Viatura</span>
-          <span style={fieldValueStyle}>
+        <div className="pat-fines-deadline-wrap">
+          <span className="pat-vehicles-count">Viatura</span>
+          <span className="pat-damages-field-value">
             <Link
               to="/cadastros/viaturas"
               aria-label={vehicleLabel ? `Ver viatura ${vehicleLabel} em Cadastros` : "Ver viaturas em Cadastros"}
@@ -179,77 +150,71 @@ export function DamageDetailModal({
             </Link>
           </span>
         </div>
-        <div style={fieldStyle}>
-          <span style={fieldLabelStyle}>OS de origem</span>
-          <span style={fieldValueStyle}>
+        <div className="pat-fines-deadline-wrap">
+          <span className="pat-vehicles-count">OS de origem</span>
+          <span className="pat-damages-field-value">
             {damage.workOrderId ? (
               <Link to={`/work-orders/${damage.workOrderId}`} aria-label={`Abrir OS de origem ${workOrderCode ?? damage.workOrderId}`}>
                 {workOrderCode ?? "Abrir OS"}
               </Link>
             ) : (
-              <span style={mutedStyle}>—</span>
+              <span className="pat-damages-style-bf13fc95">—</span>
             )}
           </span>
         </div>
-        <div style={fieldStyle}>
-          <span style={fieldLabelStyle}>Data</span>
-          <span style={fieldValueStyle}>{formatDamageDate(damage.data)}</span>
+        <div className="pat-fines-deadline-wrap">
+          <span className="pat-vehicles-count">Data</span>
+          <span className="pat-damages-field-value">{formatDamageDate(damage.data)}</span>
         </div>
-        <div style={fieldStyle}>
-          <span style={fieldLabelStyle}>Custo estimado</span>
-          <span style={fieldValueStyle}>{formatValor(damage.custoEstimado)}</span>
+        <div className="pat-fines-deadline-wrap">
+          <span className="pat-vehicles-count">Custo estimado</span>
+          <span className="pat-damages-field-value">{formatValor(damage.custoEstimado)}</span>
         </div>
-        <div style={fieldStyle}>
-          <span style={fieldLabelStyle}>Valor Total</span>
-          <span style={fieldValueStyle}>{formatValor(snapshot.custoReal ?? damage.custoReal)}</span>
+        <div className="pat-fines-deadline-wrap">
+          <span className="pat-vehicles-count">Valor Total</span>
+          <span className="pat-damages-field-value">{formatValor(snapshot.custoReal ?? damage.custoReal)}</span>
         </div>
-        <div style={fieldStyle}>
-          <span style={fieldLabelStyle}>Responsável</span>
-          <span style={fieldValueStyle}>{responsibleName ?? "—"}</span>
+        <div className="pat-fines-deadline-wrap">
+          <span className="pat-vehicles-count">Responsável</span>
+          <span className="pat-damages-field-value">{responsibleName ?? "—"}</span>
         </div>
-        <div style={fieldStyle}>
-          <span style={fieldLabelStyle}>Disposição</span>
+        <div className="pat-fines-deadline-wrap">
+          <span className="pat-vehicles-count">Disposição</span>
           <span>
             {snapshot.statementDebit || snapshot.disposition === "statement" ? (
               <Chip tone={getDamageDispositionTone("statement")}>{getDamageDispositionLabel("statement")}</Chip>
             ) : (
-              <span style={mutedStyle}>—</span>
+              <span className="pat-damages-style-bf13fc95">—</span>
             )}
           </span>
         </div>
       </div>
 
       {snapshot.statementDebit ? (
-        <p style={{ ...mutedStyle, marginTop: "var(--space-8)" }}>
+        <p className="pat-damages-style-fe391589">
           Desconto no extrato do profissional: {formatValor(snapshot.statementDebit.totalAmount)} em {snapshot.statementDebit.installmentTotal}x.
         </p>
       ) : null}
 
-      <div style={{ marginTop: "var(--space-12)" }}>
-        <span style={fieldLabelStyle}>Descrição</span>
-        <p style={descricaoStyle}>{damage.descricao}</p>
+      <div className="pat-damages-style-f9e9eeac">
+        <span className="pat-vehicles-count">Descrição</span>
+        <p className="pat-damages-descricao">{damage.descricao}</p>
       </div>
 
-      <h3 style={sectionTitleStyle}>Fotos do dano</h3>
+      <h3 className="pat-damages-section-title">Fotos do dano</h3>
 
       {loadError ? (
-        <Alert title="Falha ao carregar fotos" tone="warning">
-          {loadError}
-        </Alert>
+        <StatePanel embedded tone="error" title="Falha ao carregar fotos" detail={loadError} />
       ) : null}
       {uploadError ? (
-        <Alert title="Envio não concluído" tone="danger">
-          {uploadError}
-        </Alert>
+        <StatePanel embedded tone="error" title="Envio não concluído" detail={uploadError} />
       ) : null}
       {actionError ? (
-        <Alert title="Ação não concluída" tone="danger">
-          {actionError}
-        </Alert>
+        <StatePanel embedded tone="error" title="Ação não concluída" detail={actionError} />
       ) : null}
 
       {canUpload ? (
-        <div style={uploadRowStyle}>
+        <div className="pat-damages-upload-row">
           <input
             ref={inputRef}
             id="damage-attachment-upload"
@@ -260,7 +225,7 @@ export function DamageDetailModal({
             onChange={handleFileChange}
             aria-label="Enviar foto do dano"
           />
-          <span style={mutedStyle}>
+          <span className="pat-damages-style-bf13fc95">
             <ImagePlus size={14} aria-hidden /> {uploading ? "Enviando foto…" : "Anexe uma imagem (JPG, PNG ou WebP)."}
           </span>
         </div>
@@ -269,9 +234,9 @@ export function DamageDetailModal({
       {loading ? (
         <Skeleton lines={3} />
       ) : attachments.length === 0 ? (
-        <p style={mutedStyle}>Nenhuma foto anexada a este dano.</p>
+        <p className="pat-damages-style-bf13fc95">Nenhuma foto anexada a este dano.</p>
       ) : (
-        <div style={galleryStyle}>
+        <div className="pat-damages-gallery">
           {attachments.map((attachment) => (
             <DamageAttachmentCard
               key={attachment.id}
@@ -286,7 +251,7 @@ export function DamageDetailModal({
         </div>
       )}
 
-      <footer style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" }}>
+      <footer className="pat-damages-style-a39c4531">
         <Button type="button" variant="ghost" onClick={onClose}>
           Fechar
         </Button>
@@ -359,10 +324,10 @@ function DamageAttachmentCard({
   const size = formatFileSize(attachment.sizeBytes);
 
   return (
-    <figure style={cardStyle}>
-      <div style={thumbBoxStyle}>
+    <figure className="pat-damages-card">
+      <div className="pat-damages-thumb-box">
         {isImage && objectUrl && !thumbError ? (
-          <img src={objectUrl} alt={caption} style={thumbImgStyle} onError={() => setThumbError(true)} />
+          <img src={objectUrl} alt={caption} className="pat-damages-thumb-img" onError={() => setThumbError(true)} />
         ) : thumbError ? (
           <ImageOff size={28} aria-hidden />
         ) : isImage ? (
@@ -371,11 +336,11 @@ function DamageAttachmentCard({
           <FileWarning size={28} aria-hidden />
         )}
       </div>
-      <figcaption style={mutedStyle} title={caption}>
+      <figcaption className="pat-damages-style-bf13fc95" title={caption}>
         {caption}
         {size ? ` · ${size}` : ""}
       </figcaption>
-      <div style={cardActionsStyle}>
+      <div className="pat-damages-card-actions">
         <Button type="button" size="sm" variant="secondary" onClick={() => void handleDownload()} disabled={downloading} aria-label={`Baixar ${caption}`}>
           <Download size={14} aria-hidden /> {downloading ? "Baixando…" : "Baixar"}
         </Button>
@@ -403,19 +368,6 @@ function triggerBrowserDownload(objectUrl: string, fileName: string): void {
 // decide é o servidor (403 registrante/motorista, 409 já decidido, 422 dados). "Proposta" (`discountProposed*`, de
 // quem registrou) e "Lançado" (`statementDebit`, o que entrou no extrato) nunca se confundem.
 
-/** `client_action_id` da decisão: UUID, gerado UMA vez por janela aberta e repetido em todo reenvio dela. */
-function newDecisionActionId(): string {
-  const random = globalThis.crypto?.randomUUID?.();
-  if (random) return random;
-  const bytes = new Uint8Array(16);
-  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
-  else for (let index = 0; index < bytes.length; index += 1) bytes[index] = Math.floor(Math.random() * 256);
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
 function formatDateTime(value: string | null | undefined): string {
   if (!value) return "—";
   const date = new Date(value);
@@ -434,10 +386,6 @@ function describeInstallments(total: number | null | undefined, installments: nu
 function describeDebit(debit: DamageStatementDebit | null): string {
   return debit ? describeInstallments(debit.totalAmount, debit.installmentTotal, debit.firstDueDate) : "—";
 }
-
-const decisionNoteStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", margin: 0 };
-const decisionGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "var(--space-12)" };
-const decisionFooterStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-12)" };
 
 export function DamageDiscountDecisionPanel({
   damage,
@@ -465,10 +413,11 @@ export function DamageDiscountDecisionPanel({
   const [reason, setReason] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // `client_action_id` da decisão: UUID, gerado UMA vez por janela aberta e repetido em todo reenvio dela.
   const actionIdRef = useRef<string | null>(null);
 
   function open(next: "charge" | "waive") {
-    actionIdRef.current = newDecisionActionId();
+    actionIdRef.current = newActionId();
     setDraft(buildDiscountChargeDraft(damage));
     setReason("");
     setFormError(null);
@@ -488,7 +437,7 @@ export function DamageDiscountDecisionPanel({
       setFormError(invalid);
       return;
     }
-    const actionId = actionIdRef.current ?? newDecisionActionId();
+    const actionId = actionIdRef.current ?? newActionId();
     actionIdRef.current = actionId;
     setSubmitting(true);
     setFormError(null);
@@ -542,7 +491,7 @@ export function DamageDiscountDecisionPanel({
           {value}
         </DetailProp>
       ))}
-      {status === "legacy" ? <p style={decisionNoteStyle}>Registro anterior à aprovação do desconto: o que já foi lançado segue como está.</p> : null}
+      {status === "legacy" ? <p className="pat-damages-style-a3a9b5a1">Registro anterior à aprovação do desconto: o que já foi lançado segue como está.</p> : null}
 
       {status === "pending" ? (
         canApproveDiscount ? (
@@ -554,13 +503,13 @@ export function DamageDiscountDecisionPanel({
               <Ban size={14} aria-hidden /> Não cobrar
             </Button>
             {!canDecideDiscount ? (
-              <p className="pat-ab-detail-note" style={decisionNoteStyle}>
+              <p className="pat-ab-detail-note pat-damages-style-a3a9b5a1" >
                 <strong>Quem registrou o dano não decide o desconto.</strong> A decisão de cobrar ou não fica com outro administrador.
               </p>
             ) : null}
           </div>
         ) : (
-          <p style={decisionNoteStyle}>Aguardando a decisão do administrador sobre cobrar ou não do motorista. Nada foi lançado no extrato.</p>
+          <p className="pat-damages-style-a3a9b5a1">Aguardando a decisão do administrador sobre cobrar ou não do motorista. Nada foi lançado no extrato.</p>
         )
       ) : null}
 
@@ -568,18 +517,18 @@ export function DamageDiscountDecisionPanel({
           contexto de empilhamento do conteúdo deixava a sidebar por cima dela (medido na conferência visual). */}
       {mode !== null && typeof document !== "undefined" && document.body ? createPortal(
       <Modal title={mode === "charge" ? "Cobrar do motorista" : "Não cobrar do motorista"} open onClose={close} size="lg">
-        <p style={{ ...decisionNoteStyle, marginTop: 0 }}>
+        <p className="pat-damages-style-2a45cb65">
           <strong>{damage.descricao}</strong> · motorista <strong>{motorista}</strong>
         </p>
         {mode === "charge" ? (
           <>
-            <div style={decisionGridStyle}>
+            <div className="pat-branches-grid">
               <Input label="Valor a descontar (R$) *" inputMode="decimal" value={draft.amount} onChange={(event) => setDraft({ ...draft, amount: event.target.value })} />
               <Input label="Parcelas *" inputMode="numeric" value={draft.installmentTotal} onChange={(event) => setDraft({ ...draft, installmentTotal: event.target.value })} />
               <Input label="Data do 1º desconto *" type="date" value={draft.firstDueDate} onChange={(event) => setDraft({ ...draft, firstDueDate: event.target.value })} />
             </div>
             <Checkbox label={`Confirmo o lançamento deste desconto no extrato de ${motorista}.`} checked={draft.confirmed} onChange={(event) => setDraft({ ...draft, confirmed: event.target.checked })} />
-            <p style={decisionNoteStyle}>
+            <p className="pat-damages-style-a3a9b5a1">
               Veio da proposta de quem registrou; você pode ajustar valor e parcelas. Ao confirmar, o desconto entra no extrato do motorista e a decisão fica na auditoria, com quem e quando.
             </p>
           </>
@@ -589,15 +538,15 @@ export function DamageDiscountDecisionPanel({
               <span>Motivo *</span>
               <textarea className="ui-input" rows={3} maxLength={DAMAGE_DISCOUNT_REASON_MAX} value={reason} placeholder="Por que não cobrar (pelo menos 3 caracteres)" onChange={(event) => setReason(event.target.value)} />
             </label>
-            <p style={decisionNoteStyle}>Nada vai para o extrato do motorista. A decisão e o motivo ficam na auditoria, com quem e quando.</p>
+            <p className="pat-damages-style-a3a9b5a1">Nada vai para o extrato do motorista. A decisão e o motivo ficam na auditoria, com quem e quando.</p>
           </>
         )}
         {formError ? (
-          <p role="alert" className="pat-banner pat-banner--error" style={{ marginTop: "var(--space-8)" }}>
+          <p role="alert" className="pat-banner pat-banner--error pat-damages-style-28bf467e" >
             {formError}
           </p>
         ) : null}
-        <div style={decisionFooterStyle}>
+        <div className="pat-damages-decision-footer">
           <Button type="button" variant="ghost" onClick={close} disabled={submitting}>
             Cancelar
           </Button>

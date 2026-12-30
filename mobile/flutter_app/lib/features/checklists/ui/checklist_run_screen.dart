@@ -366,8 +366,16 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
         }
 
         final data = snapshot.data!;
-        final isCollection = widget.kind == MobileChecklistRunKind.collection;
-        final schema = isCollection
+        // As partes, o título e o botão da fase valem só para OS de guincho.
+        final veiculo = data.workOrder;
+        final guincho =
+            vistoriaUsaPartes(widget.kind) &&
+            veiculo?.serviceType == WorkOrderServiceType.tow;
+        // D-DONO-2812-KM-COMBUSTIVEL-NA-ENTRADA: as leituras são do veículo
+        // recolhido; a vistoria do prestador segue só com o modelo dela.
+        final coleta =
+            guincho && widget.kind == MobileChecklistRunKind.collection;
+        final schema = coleta
             ? optionalCollectionInstruments(data.schema)
             : data.schema;
         final runId = data.runId;
@@ -388,11 +396,10 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
           );
         }
 
-        final fields = schema.sortedFields
-            .where(
-              (field) => !isCollection || collectionInstrumentOf(field) == null,
-            )
-            .toList();
+        final fields = schema.sortedFields;
+        final noCartao = coleta
+            ? collectionInstrumentIds(schema.fields)
+            : const <String>{};
         final totalRequired = schema.requiredFields.length;
         final answeredRequired = totalRequired == 0
             ? 0
@@ -401,11 +408,6 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                   .length;
         final vehicleType = _vehicleTypeFromAnswers(schema);
 
-        // As partes, o título e o botão da fase valem só para OS de guincho.
-        final veiculo = data.workOrder;
-        final guincho =
-            vistoriaUsaPartes(widget.kind) &&
-            veiculo?.serviceType == WorkOrderServiceType.tow;
         final grupos = guincho
             ? agruparPartes(fields)
             : const <GrupoVistoria>[];
@@ -485,8 +487,6 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
             (!emPartes ||
                 parte == 0 ||
                 grupos[parte].parte == ParteVistoria.avarias);
-        final coleta =
-            guincho && widget.kind == MobileChecklistRunKind.collection;
         final itens = <Widget>[
           if (emPartes)
             VistoriaParteIndicador(
@@ -516,14 +516,15 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
               modelo: veiculo.attendedVehicleModel,
               cor: veiculo.attendedVehicleColor,
             ),
-          if (isCollection && (!emPartes || parte == 0))
+          if (coleta && parte == 0)
             CollectionInstrumentsCard(
               key: ValueKey(runId),
               fields: schema.fields,
               answers: _answers,
               onAnswer: (answer) => _onAnswer(repo, runId, answer, version),
             ),
-          for (final field in visiveis) cartaoDoCampo(field),
+          for (final field in visiveis)
+            if (!noCartao.contains(field.id)) cartaoDoCampo(field),
           if (!emPartes && !coleta) ...[
             Padding(padding: const EdgeInsets.only(top: 8), child: concluir),
             if (falta != null) Text(falta),
@@ -659,9 +660,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                                 child: Container(
                                   padding: const EdgeInsets.all(12),
                                   decoration: BoxDecoration(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.errorContainer,
+                                    color: context.psCores.erroFundo,
                                     borderRadius: BorderRadius.circular(12),
                                   ),
                                   child: Row(
@@ -671,18 +670,19 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                                       Icon(
                                         Icons.error_outline,
                                         size: 20,
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.onErrorContainer,
+                                        color: context.psCores.textoSobreEstado(
+                                          context.psCores.erro,
+                                        ),
                                       ),
                                       const SizedBox(width: 8),
                                       Expanded(
                                         child: Text(
                                           data.blockedNotice!,
                                           style: TextStyle(
-                                            color: Theme.of(
-                                              context,
-                                            ).colorScheme.onErrorContainer,
+                                            color: context.psCores
+                                                .textoSobreEstado(
+                                                  context.psCores.erro,
+                                                ),
                                           ),
                                         ),
                                       ),

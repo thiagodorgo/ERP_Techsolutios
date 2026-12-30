@@ -78,6 +78,8 @@ export class ChecklistOverviewService {
       photos: readPhotos(template.components, details),
       canOpen: details.run.role !== "custody_exit" && actor.permissions.includes(CHECKLIST_PERMISSIONS.readRuns),
       workOrderId: row.workOrderId ?? null,
+      // Quem não consulta a custódia não recebe o processo dela.
+      processId: scope.plateOnCustody ? row.processId ?? null : null,
     };
   }
 

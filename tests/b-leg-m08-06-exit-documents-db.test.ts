@@ -259,6 +259,8 @@ if (!connectionString) {
         await prisma.$transaction(async (tx) => {
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
           await tx.$executeRawUnsafe("DELETE FROM process_document_prints WHERE tenant_id = $1::uuid", tenantId);
+          // impound_process_documents (atos versionados do trem) referenciam processo e emissor: saem antes deles.
+          await tx.$executeRawUnsafe("DELETE FROM impound_process_documents WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM party_data_access_logs WHERE tenant_id = $1::uuid", tenantId);
         });
         await prisma.$executeRawUnsafe("DELETE FROM audit_logs WHERE tenant_id = $1::uuid", tenantId);
@@ -647,6 +649,12 @@ if (!connectionString) {
       await prisma.userRoleAssignment.deleteMany({ where: { tenant_id: fx.tenantA, user_id: user.id } });
       await prisma.rolePermission.deleteMany({ where: { role_id: role.id } });
       await prisma.role.deleteMany({ where: { id: role.id } });
+      // Os documentos que o arnês emitiu seguram o usuário (impound_process_documents_tenant_id_issued_by_fkey).
+      // O ato é só-inserção também para o arnês: a limpeza desliga o gatilho só nesta transação, como o encerramento.
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+        await tx.impoundProcessDocument.deleteMany({ where: { tenant_id: fx.tenantA, issued_by: user.id } });
+      });
       await prisma.user.deleteMany({ where: { id: user.id } });
     }
   }

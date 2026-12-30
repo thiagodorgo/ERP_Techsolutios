@@ -3,11 +3,12 @@ import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/p
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { registerAuctioneerPortalAccessRoutes, type AuctioneerPortalAccessResolver } from "./auctioneer-portal-access.routes.js";
 import { LetterCadastrosController, type LetterCadastrosServiceResolver } from "./letter-cadastros.controller.js";
 import { createDefaultLetterCadastrosService } from "./letter-cadastros.service.js";
 
 type Result={readonly status?:number;readonly data?:unknown};
-export function createLetterCadastrosRouter(resolve:LetterCadastrosServiceResolver=createDefaultLetterCadastrosService):Router{
+export function createLetterCadastrosRouter(resolve:LetterCadastrosServiceResolver=createDefaultLetterCadastrosService,resolvePortalAccess?:AuctioneerPortalAccessResolver):Router{
  const router=Router();const c=new LetterCadastrosController(resolve);const read=requirePermission("impound:read");const write=requirePermission("impound:update");
  const requireSignatoryManage = requirePermission("authority_credentials:manage");
  router.use(tenantContextMiddleware);router.use(createPersistentRbacContextMiddleware());
@@ -17,6 +18,7 @@ export function createLetterCadastrosRouter(resolve:LetterCadastrosServiceResolv
  router.put("/letter-cadastros/auctioneers/assignments/by-edict",write,handleAsyncRoute(async(req,res)=>send(res,await c.assignAuctioneer(req))));
  router.patch("/letter-cadastros/auctioneers/:id",write,handleAsyncRoute(async(req,res)=>send(res,await c.updateAuctioneer(req))));
  router.delete("/letter-cadastros/auctioneers/:id",write,handleAsyncRoute(async(req,res)=>send(res,await c.deleteAuctioneer(req))));
+ registerAuctioneerPortalAccessRoutes(router,resolvePortalAccess);
  router.get("/letter-cadastros/signatories",requireSignatoryManage,handleAsyncRoute(async(req,res)=>send(res,await c.listSignatories(req))));
  router.post("/letter-cadastros/signatories",requireSignatoryManage,handleAsyncRoute(async(req,res)=>send(res,await c.createSignatory(req))));
  router.patch("/letter-cadastros/signatories/:id",requireSignatoryManage,handleAsyncRoute(async(req,res)=>send(res,await c.updateSignatory(req))));

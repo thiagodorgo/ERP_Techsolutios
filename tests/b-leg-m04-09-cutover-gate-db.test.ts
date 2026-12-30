@@ -13,7 +13,7 @@ import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconcilia
 import { PrismaLegacyReconciliationRepository } from "../src/modules/legacy-import/reconciliation-prisma.repository.js";
 import type { LegacyReconciliationSnapshot } from "../src/modules/legacy-import/reconciliation.types.js";
 import { syntheticReconciliationSnapshot } from "./legacy-reconcile-test-support.js";
-import { cutoverEvidenceFor } from "./helpers/m04-financial-cutover-evidence.js";
+import { cutoverEvidenceFor, rereadable } from "./helpers/m04-financial-cutover-evidence.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -57,7 +57,7 @@ if (!connectionString) {
     }
 
     const repository = new PrismaLegacyReconciliationRepository(h.role.client as PrismaClient);
-    const snapshotA: LegacyReconciliationSnapshot = { ...syntheticReconciliationSnapshot(), batchId: batches[0]!.id };
+    const snapshotA: LegacyReconciliationSnapshot = { ...rereadable(syntheticReconciliationSnapshot()), batchId: batches[0]!.id };
     const reportA = reconcileLegacySnapshot(snapshotA);
     await repository.save(h.tenantIds[0]!, null, reportA);
 

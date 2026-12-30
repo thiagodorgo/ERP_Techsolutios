@@ -146,6 +146,8 @@ export type DamageAttachment = {
 
 export type ListDamagesInput = {
   readonly tenantId: string;
+  /** Quem lê: recorta pelo pátio de base da viatura. Ausente nas leituras internas. */
+  readonly visibleTo?: string;
   readonly vehicleId?: string;
   readonly workOrderId?: string;
   readonly status?: DamageStatus;

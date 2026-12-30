@@ -162,7 +162,9 @@ test("B-PLAT-MENU-UNICO T-08 sem a chave a rota do console nega", async () => {
   seed(["platform:health:read"]);
   const outside = await mount(providers(page));
   try {
-    assert.match(text(outside.container), /pagina/);
+    // Fora do console também vale a chave da sessão, como no servidor: ser da plataforma não abre a rota sozinho.
+    assert.match(text(outside.container), /Acesso não autorizado/);
+    assert.doesNotMatch(text(outside.container), /pagina/);
   } finally {
     await outside.unmount();
   }

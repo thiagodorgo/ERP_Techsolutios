@@ -86,3 +86,35 @@ test("G5 a grade de Usuários atualiza o teto quando passa de seis para três co
   const css = ler("frontend/src/styles/app.css");
   assert.match(css, /\.users-appearance \.pat-kpi-row--6 \{ --pat-kpi-cols: 3; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\); \}/);
 });
+
+test("captura das ondas: sessão sintética fornece o contrato de telas do menu atual", async () => {
+  const runner = await import("../scripts/padrao-cards-medir.mjs");
+  assert.equal(typeof runner.menuParaCaptura, "function", "sem metadata atual a captura para em acesso não autorizado");
+  const menu = await runner.menuParaCaptura();
+  for (const route of ["/cadastros/clientes", "/cadastros/fornecedores", "/cadastros/tags", "/cadastros/cidades", "/cadastros/pontos-interesse", "/relatorios/financeiro"]) {
+    const item = menu.data.find((entry: { path: string }) => entry.path === route);
+    assert.ok(item, route);
+    assert.ok(menu.metadata.governedPaths.includes(route), route);
+    assert.ok(menu.metadata.allowedScreenPermissions.includes("screen:" + item.id), route);
+    assert.ok(menu.metadata.screenRoutes.some((screen: { id: string; paths: string[] }) => screen.id === item.id && screen.paths.includes(route)), route);
+  }
+  assert.equal(menu.data.some((item: { platformOnly?: boolean; group: string }) => item.platformOnly || item.group === "platform"), false, "sessão de organização mantém o menu do ERP");
+});
+
+test("captura de Clientes: resumo do servidor e paginação usam o mesmo recorte sintético", async () => {
+  const runner = await import("../scripts/padrao-cards-medir.mjs");
+  assert.equal(typeof runner.montarApi, "function");
+  const api = runner.montarApi();
+  const response = api("clientes", "/customers", new URLSearchParams("summary=true&limit=1&offset=0"));
+  assert.equal(response.data.items.length, 1);
+  assert.equal(response.data.pagination.total, 3);
+  assert.equal(response.data.summary.active, 2);
+  assert.equal(response.data.summary.inactive, 1);
+  assert.equal(response.data.summary.noDocument, 1);
+  assert.equal(response.data.summary.noPhone, 1);
+  assert.equal(response.data.summary.locations.reduce((sum: number, location: { count: number }) => sum + location.count, 0), 3);
+  const inactive = api("clientes", "/customers", new URLSearchParams("summary=true&is_active=false"));
+  assert.equal(inactive.data.items[0].id, "c-2");
+  assert.equal(inactive.data.summary.active, 0);
+  assert.equal(inactive.data.summary.inactive, 1);
+});

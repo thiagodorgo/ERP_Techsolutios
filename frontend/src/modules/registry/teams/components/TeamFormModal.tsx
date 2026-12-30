@@ -1,5 +1,5 @@
 import { Trash2, UserPlus } from "lucide-react";
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
@@ -32,34 +32,7 @@ const FIELD_ID: Record<string, string> = {
   notes: "team-field-notes",
 };
 
-const gridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
-  gap: "var(--space-12)",
-};
-
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 // Rodapé preso embaixo: em tela baixa o corpo rola e o botão de salvar continua à vista.
-const footerStyle: CSSProperties = {
-  display: "flex",
-  justifyContent: "flex-end",
-  gap: "var(--space-8)",
-  marginTop: "var(--space-16)",
-  padding: "var(--space-8) 0",
-  position: "sticky",
-  bottom: 0,
-  background: "var(--surface-panel)",
-};
-const hintStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const memberRowStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-  gap: "var(--space-8)",
-  padding: "var(--space-8) 0",
-  borderBottom: "1px solid var(--border-subtle)",
-};
-const addMemberRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", marginTop: "var(--space-8)" };
 
 export function TeamFormModal({
   team,
@@ -281,7 +254,6 @@ export function TeamFormModal({
     }
   }
 
-
   async function handleAddMember() {
     if (!team || membersRefused || readRefused.current) return;
     if (!newMemberUserId) {
@@ -364,7 +336,7 @@ export function TeamFormModal({
           </Alert>
         ) : null}
 
-        <div style={gridStyle}>
+        <div className="pat-teams-grid">
           <Field id={FIELD_ID.name} label={isDepartment ? "Nome do departamento" : "Nome da equipe"} required value={name} onChange={setName} error={fieldErrors.name} maxLength={120} autoComplete="off" />
           {allowTypeChoice ? (
             <div>
@@ -387,7 +359,7 @@ export function TeamFormModal({
                   {fieldErrors.type}
                 </small>
               ) : (
-                <small style={hintStyle} id={`${FIELD_ID.type}-hint`}>
+                <small className="pat-teams-hint" id={`${FIELD_ID.type}-hint`}>
                   {type === "administrative" ? "Só organiza as pessoas; não limita o acesso." : "Atende o serviço de campo."}
                 </small>
               )}
@@ -414,7 +386,7 @@ export function TeamFormModal({
                 ))}
               </Select>
               {fieldErrors.leaderUserId ? <small className="form-error">{fieldErrors.leaderUserId}</small> : null}
-              {noUsersLoaded ? <small style={hintStyle}>Não foi possível carregar os usuários da organização.</small> : null}
+              {noUsersLoaded ? <small className="pat-teams-hint">Não foi possível carregar os usuários da organização.</small> : null}
             </div>
           ) : null}
 
@@ -431,17 +403,16 @@ export function TeamFormModal({
           </div>
 
           {isEdit ? (
-            <div style={fullWidth}>
+            <div className="pat-form-span">
               <Checkbox label={isDepartment ? "Departamento ativo" : "Equipe ativa"} checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
             </div>
           ) : null}
 
-          <label className="ui-field" style={fullWidth}>
+          <label className="ui-field pat-form-span">
             <span>Observações</span>
             <textarea
               id={FIELD_ID.notes}
-              className="ui-input"
-              style={{ minHeight: 64, padding: "var(--space-10)", resize: "vertical" }}
+              className="ui-input pat-teams-notes"
               rows={2}
               value={notes}
               maxLength={2000}
@@ -456,12 +427,12 @@ export function TeamFormModal({
             ) : null}
           </label>
 
-          {!isEdit ? <p style={{ ...hintStyle, gridColumn: "1 / -1" }}>Salve a equipe para adicionar membros.</p> : null}
+          {!isEdit ? <p className="pat-teams-hint pat-form-span">Salve a equipe para adicionar membros.</p> : null}
         </div>
 
         {isEdit && team && !membersRefused ? (
-          <section style={{ marginTop: "var(--space-16)" }}>
-            <h3 style={{ fontSize: "var(--text-sm)", fontWeight: 700, marginBottom: "var(--space-8)" }}>{isDepartment ? "Membros do departamento" : "Membros da equipe"}</h3>
+          <section className="pat-teams-members">
+            <h3>{isDepartment ? "Membros do departamento" : "Membros da equipe"}</h3>
 
             {memberError ? (
               <Alert title="Ação não concluída" tone="danger">
@@ -470,14 +441,14 @@ export function TeamFormModal({
             ) : null}
 
             {members.length === 0 ? (
-              <p style={hintStyle}>Nenhum membro na equipe ainda.</p>
+              <p className="pat-teams-hint">Nenhum membro na equipe ainda.</p>
             ) : (
-              <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+              <ul className="pat-teams-member-list">
                 {members.map((member) => (
-                  <li key={member.id} style={memberRowStyle}>
+                  <li key={member.id} className="pat-teams-member-row">
                     <span>
                       <strong>{memberDisplayName(member)}</strong>
-                      {member.roleInTeam ? <span style={hintStyle}> — {member.roleInTeam}</span> : null}
+                      {member.roleInTeam ? <span className="pat-teams-hint"> — {member.roleInTeam}</span> : null}
                     </span>
                     {canWrite ? <Button
                       type="button"
@@ -494,8 +465,8 @@ export function TeamFormModal({
               </ul>
             )}
 
-            {canWrite ? <div style={addMemberRowStyle}>
-              <div style={{ flex: "1 1 200px" }}>
+            {canWrite ? <div className="pat-teams-add-member-row">
+              <div className="pat-teams-member-user">
                 <Select
                   label="Adicionar membro"
                   value={newMemberUserId}
@@ -510,7 +481,7 @@ export function TeamFormModal({
                   ))}
                 </Select>
               </div>
-              <div style={{ flex: "1 1 160px" }}>
+              <div className="pat-teams-member-role">
                 <Input
                   label="Função *"
                   value={newMemberRole}
@@ -524,14 +495,14 @@ export function TeamFormModal({
               </Button>
             </div> : null}
             {availableUsers.length === 0 ? (
-              <small style={hintStyle}>
+              <small className="pat-teams-hint">
                 {noUsersLoaded ? "Não foi possível carregar os usuários da organização." : "Todos os usuários já fazem parte da equipe."}
               </small>
             ) : null}
           </section>
         ) : null}
 
-        <footer style={footerStyle}>
+        <footer className="pat-teams-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

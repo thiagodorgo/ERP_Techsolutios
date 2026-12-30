@@ -763,8 +763,8 @@ if (!connectionString) {
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)
       VALUES (${o.tenantId}::uuid, ${`Perfil ${randomUUID()}`}, 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS') RETURNING id`;
     const [process] = await admin.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
-      VALUES (${o.tenantId}::uuid, ${profile!.id}::uuid, ${yardId}::uuid, 'Autoridade', true, 'Aguardando vistoria', 'ACTIVE_CUSTODY', ${new Date(Date.now() - 3_600_000)}, 1, ${"a".repeat(64)})
+      INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_plate, vehicle_model, vehicle_color, owner_name, status, entered_at, custody_seq_head, custody_hash_head)
+      VALUES (${o.tenantId}::uuid, ${profile!.id}::uuid, ${yardId}::uuid, 'Autoridade', ${`J4P${randomUUID().slice(0, 6).replace(/-/g, "").toUpperCase()}`}, 'Modelo', 'Cinza', 'Proprietario Teste', 'ACTIVE_CUSTODY', ${new Date(Date.now() - 3_600_000)}, 1, ${"a".repeat(64)})
       RETURNING id`;
     const who = { ...actor, roles: ["manager"], permissions: ["charging:create", "charging:settle", "impound:read"] } as never;
     await charge.createManual(who, process!.id, { kind: "ADDITIONAL", quantity: "1", unit_amount: amount });

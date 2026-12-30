@@ -206,3 +206,29 @@ test("T-RC-14 as portas exigem as três permissões e a resposta só tem campos 
   assert.deepEqual([file.status, file.headers.get("content-type"), file.headers.get("x-content-type-options")], [200, "text/csv; charset=utf-8", "nosniff"]);
   assert.equal((await file.text()).includes("Sócio Um"), false);
 });
+
+
+test("T-RC-PLACA filtros aceitam placa parcial e forma não identificada sem ampliar o contrato", () => {
+  assert.deepEqual(parsePaymentReceiptFilters({ ...PERIOD, search: " abc-1d23 ", method: "unknown" }), { ...PERIOD, search: "ABC1D23", method: "unknown" });
+  assert.deepEqual(parsePaymentReceiptFilters({ ...PERIOD, search: "abc" }), { ...PERIOD, search: "ABC" });
+  for (const search of ["%", "_", " ", ["ABC"], "A".repeat(121)]) {
+    assert.throws(() => parsePaymentReceiptFilters({ ...PERIOD, search }), { statusCode: 400 });
+  }
+});
+
+test("T-RC-PLACA-SQL os dois conjuntos usam placa vinculada e forma nula antes de totalizar", async () => {
+  const { PrismaPaymentReceiptSource } = await import("../src/modules/reports/payment-receipts.repository.js");
+  const queries: import("@prisma/client").Prisma.Sql[] = [];
+  const tx = { $executeRaw: async () => 0, $queryRaw: async (sql: import("@prisma/client").Prisma.Sql) => { queries.push(sql); return []; } };
+  const client = { $transaction: async (work: (value: typeof tx) => Promise<unknown>) => work(tx) };
+  const source = new PrismaPaymentReceiptSource(client as unknown as import("@prisma/client").PrismaClient);
+  await source.read({ ...PERIOD, tenantId, search: "ABC1", method: "unknown", yardIds: [yardId] });
+  assert.equal(queries.length, 2);
+  for (const sql of queries) {
+    assert.match(sql.text, /p\."vehicle_plate".*ILIKE/);
+    assert.match(sql.text, /paid_by\."method" IS NULL/);
+    assert.ok(sql.values.includes("%ABC1%"));
+    assert.ok(sql.values.includes(tenantId));
+    assert.ok(!sql.values.includes("unknown"), "sentinela não é uma forma gravada");
+  }
+});

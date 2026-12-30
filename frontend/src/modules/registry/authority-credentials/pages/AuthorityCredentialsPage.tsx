@@ -1,10 +1,10 @@
 import { usePaletteSource } from "../../../../components/command-palette/sources";
-import { Camera, CheckCircle2, Filter as FilterIcon, MailWarning, MapPin, MapPinOff, PauseCircle, Plus, Send, ShieldX, X } from "lucide-react";
+import { Camera, CheckCircle2, Filter as FilterIcon, MailWarning, MapPin, MapPinOff, PauseCircle, Plus, Send, ShieldX } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, useDenseList } from "../../../../components/dense-list";
-import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
+import { DetailProp as DetailField, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
 import { Alert, Button, Card, Select, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -139,22 +139,22 @@ function AuthorityCredentialsView() {
   const authorityContent = (
     <>
       <PageHeader kicker="Administração" title="Credenciais" subtitle="Cadastre e administre o acesso de agentes e órgãos." actions={<><button type="button" className="pat-btn" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}><FilterIcon size={15} aria-hidden /> Filtrar</button><button type="button" className="pat-btn pat-btn--primary" onClick={() => { setNotice(null); setModalOpen(true); }}><Plus size={15} aria-hidden /> Nova credencial</button></>} />
-      {error && stale ? <div aria-label="Dados desatualizados"><StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /></div> : null}
-      {actionError ? <div role="alert" ref={feedbackRef}><Alert title="Ação não concluída" tone="danger">{actionError}</Alert></div> : null}
+      {error && stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
+      {actionError ? <div ref={feedbackRef}><StatePanel embedded tone="error" title="Ação não concluída" detail={actionError} /></div> : null}
       {notice ? <div role="status" ref={feedbackRef}><Alert title={notice.title}>{notice.detail}</Alert></div> : null}
-      {filtersOpen ? <Card title="Filtros avançados">
-        <div className="pat-kpi-row pat-kpi-row--2" aria-busy={loading || undefined}>
-        <KpiStatCard icon={Camera} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={unknown ? "—" : counts.PHOTO} label="Com envio de foto" hint="autorizadas a anexar imagens" pressed={filter === "PHOTO"} onClick={() => setFilter(filter === "PHOTO" ? null : "PHOTO")} />
-        <KpiStatCard icon={MapPinOff} iconBg="var(--ps-perigo-fundo)" iconColor="var(--ps-perigo)" value={unknown ? "—" : counts.NO_YARD} label="Sem pátio" hint="o pedido de remoção é recusado" pressed={filter === "NO_YARD"} onClick={() => setFilter(filter === "NO_YARD" ? null : "NO_YARD")} />
-        </div>
-      </Card> : null}
       <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
         <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={unknown ? "—" : counts.ACTIVE} label="Ativas" hint="credenciais em uso" pressed={filter === "ACTIVE"} onClick={() => setFilter(filter === "ACTIVE" ? null : "ACTIVE")} />
         <KpiStatCard icon={MailWarning} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={unknown ? "—" : counts.AWAITING} label="Aguardando envio" hint="o link ainda não saiu" pressed={filter === "AWAITING"} onClick={() => setFilter(filter === "AWAITING" ? null : "AWAITING")} />
         <KpiStatCard icon={PauseCircle} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={unknown ? "—" : counts.SUSPENDED} label="Suspensas" hint="podem ser reativadas" pressed={filter === "SUSPENDED"} onClick={() => setFilter(filter === "SUSPENDED" ? null : "SUSPENDED")} />
         <KpiStatCard icon={ShieldX} iconBg="var(--ps-perigo-fundo)" iconColor="var(--ps-perigo)" value={unknown ? "—" : counts.REVOKED} label="Revogadas" hint="encerradas definitivamente" pressed={filter === "REVOKED"} onClick={() => setFilter(filter === "REVOKED" ? null : "REVOKED")} />
       </div>
-      {filter ? <div className="pat-filtro-chip-bar"><span className="pat-filtro-chip">{filterLabels[filter]}<button type="button" aria-label={`Limpar o filtro ${filterLabels[filter]}`} onClick={() => setFilter(null)}><X size={11} aria-hidden /></button></span></div> : null}
+      {filtersOpen ? <Card title="Filtros avançados">
+        <div className="pat-table__topbar credentials-toolbar" aria-busy={loading || undefined}>
+          <Button type="button" variant="secondary" aria-pressed={filter === "PHOTO"} onClick={() => setFilter(filter === "PHOTO" ? null : "PHOTO")}><Camera size={15} aria-hidden /> Com envio de foto ({unknown ? "—" : counts.PHOTO})</Button>
+          <Button type="button" variant="secondary" aria-pressed={filter === "NO_YARD"} onClick={() => setFilter(filter === "NO_YARD" ? null : "NO_YARD")}><MapPinOff size={15} aria-hidden /> Sem pátio ({unknown ? "—" : counts.NO_YARD})</Button>
+        </div>
+      </Card> : null}
+      <FilterChip label={filter ? filterLabels[filter] : null} clearLabel={filter ? `Limpar o filtro ${filterLabels[filter]}` : undefined} onClear={() => setFilter(null)} />
       <FilterChip
         label={found ? found.agentName ?? found.username : dense.search || null}
         onClear={() => { setFoundId(null); dense.setSearch(""); setExpandedId(null); }}
@@ -216,6 +216,5 @@ function CredentialDetail({ item, busy, onAction, onPhoto, onYard }: { readonly 
   return <div className="pat-ab-detail-content" aria-busy={busy || undefined}><div className="pat-ab-detail-grid pat-ab-detail-grid--2"><div className="pat-ab-detail-col"><DetailField label="Usuário">{item.username}</DetailField><DetailField label="Telefone">{agentPhoneLabel(item.agentPhone)}</DetailField><DetailField label="E-mail">{item.agentEmail ?? "—"}</DetailField><DetailField label="Matrícula">{item.registrationNumber ?? "—"}</DetailField><DetailField label="Carteira funcional">{item.functionalCard ?? "—"}</DetailField></div><div className="pat-ab-detail-col">{item.status === "REVOKED" ? null : <DetailField label="Acesso">{accessDetail(item)}</DetailField>}<DetailField label="Unidade">{item.authorityUnitName ?? "—"}</DetailField><DetailField label="Pátio da unidade">{unitYardLabel(item)}{!item.authorityUnitId && item.status !== "REVOKED" ? ". Cadastre uma nova credencial com a unidade certa e revogue esta." : null}</DetailField><DetailField label="Envio de foto">{item.canUploadPhotos ? "Permitido" : "Não permitido"}</DetailField>{item.status === "REVOKED" ? <DetailField label="Situação">Revogada definitivamente</DetailField> : null}</div></div>{item.status === "ACTIVE" && !item.agentEmail ? <p className="quitacao__ajuda">Para enviar o link é preciso o e-mail do agente, e esta credencial não tem. Cadastre outra credencial com o e-mail e revogue esta.</p> : null}<div className="pat-ab-detail-actions">{actions.includes("photoUpload") ? <label className="ui-checkbox"><input type="checkbox" role="switch" aria-checked={item.canUploadPhotos} aria-busy={busy || undefined} checked={item.canUploadPhotos} disabled={busy} onChange={onPhoto} /><span>Permitir envio de foto</span></label> : null}{onYard ? <Button size="sm" variant="secondary" disabled={busy} onClick={onYard}><MapPin size={14} aria-hidden /> Definir pátio</Button> : null}{actions.includes("resendLink") ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => onAction("resendLink")}><Send size={14} aria-hidden /> Reenviar link</Button> : null}{actions.includes("sendPasswordLink") ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => onAction("sendPasswordLink")}><Send size={14} aria-hidden /> Enviar link de nova senha</Button> : null}{actions.includes("suspend") ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => onAction("suspend")}>Suspender</Button> : null}{actions.includes("reactivate") ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => onAction("reactivate")}>Reativar</Button> : null}{actions.includes("revoke") ? <Button size="sm" variant="danger" disabled={busy} onClick={() => onAction("revoke")}>Revogar</Button> : null}</div></div>;
 }
 
-function DetailField({ label, children }: { readonly label: string; readonly children: React.ReactNode }) { return <div className="pat-ab-detail-field"><span className="pat-ab-detail-label">{label}</span><span className="pat-ab-detail-val">{children}</span></div>; }
 
 export default AuthorityCredentialsPage;

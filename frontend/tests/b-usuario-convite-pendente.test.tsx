@@ -44,7 +44,7 @@ after(() => {
   assert.deepEqual(consoleErrors, [], "nenhum console.error em todo o arquivo");
 });
 
-const base = { roles: ["manager"], createdAt: "2026-01-10T13:00:00.000Z" };
+const base = { roles: ["manager"], manageable: true, createdAt: "2026-01-10T13:00:00.000Z" };
 const user = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
   ...base,
   id,

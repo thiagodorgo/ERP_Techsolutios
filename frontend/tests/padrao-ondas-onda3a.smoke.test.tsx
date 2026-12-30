@@ -127,7 +127,9 @@ async function montar(qual: Qual, cenario: Cenario = {}) {
   };
   const filtro = botao("Filtrar");
   assert.equal(filtro.getAttribute("aria-expanded"), "false");
-  assert.equal(all((el) => el.getAttribute("aria-label") === "Profissional").length, 0);
+  // O seletor de profissional fica sempre à vista; o botão "Filtrar" recolhe só o período.
+  assert.equal(all((el) => el.getAttribute("aria-label") === "Profissional" && el.localName === "select").length, 1);
+  assert.equal(all((el) => el.localName === "input" && el.getAttribute("type") === "date").length, 0);
   if (cenario.profissional !== null) {
     await clicar(filtro);
     assert.equal(filtro.getAttribute("aria-expanded"), "true");
@@ -170,7 +172,7 @@ for (const [qual, titulo, total] of [["acessos", "Acessos", 5], ["recusas", "Rec
   test(`${qual}: sem profissional escolhido não há número, gráfico nem consulta`, async () => {
     const tela = await montar(qual, { profissional: null });
     assert.equal(tela.state("empty").length, 1);
-    assert.match(tela.texto(), /Use Filtrar para escolher um profissional/);
+    assert.match(tela.texto(), /Escolha um profissional no filtro acima/);
     assert.equal(tela.byClass("pat-kpi").length, 0);
     assert.equal(tela.byClass("ui-proportion-bars").length, 0);
     assert.equal(tela.pedidos.every((pedido) => !pedido.includes("/telemetry/")), true);

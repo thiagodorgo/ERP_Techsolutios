@@ -11,7 +11,7 @@ import {
 import type { Request } from "express";
 import { FiscalDocumentController } from "../src/modules/fiscal/fiscal-document.controller.js";
 import { FiscalDocumentService } from "../src/modules/fiscal/fiscal-document.service.js";
-import { PrismaCteTransportRouteRepository, runCteTransportRouteInTx } from "../src/modules/fiscal/cte-transport-route.repository.js";
+import { PrismaCteTransportRouteRepository } from "../src/modules/fiscal/cte-transport-route.repository.js";
 
 test("T-CV-db preserva o retrato anterior, autor e instante e resolve somente a versão vigente", async () => {
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL é obrigatória");
@@ -112,7 +112,7 @@ test("T-CV-prod-db a confirmação do dossiê grava uma versão reutilizável se
         RETURNING id
       `;
       await tx.userAccessScope.create({
-        data: { tenant_id: tenant.id, user_id: user.id, scope_type: "YARD", yard_id: yard.id },
+        data: { tenant_id: tenant.id, user_id: user.id, scope_type: "YARD", yard_id: yard.id, created_by: user.id, updated_by: user.id },
       });
       const actor = {
         tenantId: tenant.id, userId: user.id, roles: ["finance"],
@@ -122,7 +122,7 @@ test("T-CV-prod-db a confirmação do dossiê grava uma versão reutilizável se
       const service = new FiscalDocumentService(
         {} as never, {} as never, {} as never, {} as never, undefined, undefined,
         undefined, undefined, undefined, undefined,
-        (scope, userId, write, action) => runCteTransportRouteInTx(tx, scope, userId, write, action),
+        (scope, userId, write, action) => repository.runInScope(scope, userId, write, action),
       );
       const controller = new FiscalDocumentController(async () => service);
       const request = (body?: unknown) => ({ body, params: { processId: process.id }, tenantContext: actor }) as Request;

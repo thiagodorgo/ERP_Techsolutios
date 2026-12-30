@@ -70,3 +70,11 @@ test("CA-05 · a sessão devolvida com a referência de outra intenção é recu
   const { adapter } = setup({ client_reference_id: "patio:outra" });
   await assert.rejects(adapter.createCharge(INPUT), { code: "provider_unavailable" });
 });
+
+test("CA-AVISTA: Checkout de cartão do pátio desliga explicitamente o parcelamento", async () => {
+  const { adapter, requests } = setup({ payment_method_types: ["card"] });
+  await adapter.createCharge({ ...INPUT, method: "credit_card" });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]?.formBody?.["payment_method_options[card][installments][enabled]"], "false");
+  assert.equal(requests[0]?.formBody?.["payment_method_types[0]"], "card");
+});

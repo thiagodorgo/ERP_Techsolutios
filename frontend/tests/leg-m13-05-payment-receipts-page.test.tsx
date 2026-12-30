@@ -57,7 +57,7 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(status
 const refusal = (status: number, reason: string) => json({ error: { code: "X", reason, message: "technical message" } }, status);
 /** O total distribuído NÃO é a soma das linhas, de propósito: se a tela somasse, sairia R$ 990,00 no lugar de R$ 987.654,32. */
 const reportOf = (facts: readonly PaymentReceiptFact[], held = 0): Handler => (query) => {
-  const chosen = facts.filter((item) => (!query.get("method") || item.paymentMethod === query.get("method")) && (!query.get("recipient_id") || item.recipientId === query.get("recipient_id")));
+  const chosen = facts.filter((item) => (!query.get("method") || (query.get("method") === "unknown" ? item.paymentMethod === null : item.paymentMethod === query.get("method"))) && (!query.get("recipient_id") || item.recipientId === query.get("recipient_id")));
   const { items, totals, heldPayments } = buildPaymentReceiptReport({ facts: chosen, held: held ? [{ currency: "BRL", count: held, amount: "430.00" }] : [] }, { status: (query.get("status") ?? undefined) as never, readPersonal: true });
   const [limit, offset] = [Number(query.get("limit")), Number(query.get("offset"))];
   return json({ items: items.slice(offset, offset + limit), total: items.length, limit, offset, period: {}, totals: { ...totals, amount: items.length ? "987654.32" : "0.00" }, heldPayments });
@@ -106,8 +106,8 @@ test("a tela mostra os números do servidor, sem somar na tela e sem termo técn
   assert.match(plain(card(page.root, "Retido")!), /R\$ 70,00/);
   assert.doesNotMatch(content, /990,00/, "soma feita na tela");
   assert.match(content, /R\$ 430,00 em 2 pagamentos recebidos ainda não foram distribuídos/);
-  assert.match(content, /Sem forma identificada: R\$ 11,00 em 1 parte/);
-  assert.equal(all(page.root, "button", (el) => /Sem forma identificada/.test(plain(el))).length, 0, "não filtra, então não pode ser botão");
+  assert.match(button(page.root, /^Sem forma identificada:/)!.getAttribute("aria-label")!.replace(/\u00a0/g, " "), /R\$ 11,00 em 1 parte/);
+  assert.equal(all(page.root, "button", (el) => /Sem forma identificada/.test(plain(el))).length, 1, "a barra filtra a forma não identificada no servidor");
   assert.doesNotMatch(content, /TO_PAY|RECEIVED|RETAINED|NO_RULE|credit_card|tenant|[0-9a-f]{8}-[0-9a-f]{4}/i);
   assert.equal(lines(page.root).length, 5);
   assert.match(plain(lines(page.root)[4]), /R\$ 9,00—Margem/, "margem não tem confirmação própria: não aparece como zero recebido");
@@ -225,4 +225,46 @@ test("o endereço guarda os filtros e recusa o que o servidor recusaria", () => 
   const standard = { ...defaultPeriod(today), limit: 50, offset: 0 };
   for (const bad of ["situacao=x&forma=toString", "patio=1", "de=2024-01-01&ate=2026-01-01", "de=2026-02-30&ate=2026-03-01", "pagina=0"]) assert.deepEqual(JSON.parse(JSON.stringify(from(bad))), standard, bad);
   assert.deepEqual([periodFits("2026-01-01", "2027-01-01"), periodFits("2026-01-01", "2027-01-02")], [true, false], "366 dias, contando as duas pontas");
+});
+
+
+test("T-RC-WEB-PLACA endereço, lista e exportação preservam a busca e a forma desconhecida", () => {
+  const filters = filtersFromSearch(new URLSearchParams("q=abc-1d23&forma=sem-forma&pagina=2"), "2026-12-30");
+  assert.equal(filters.search, "ABC1D23");
+  assert.equal(filters.method, "unknown");
+  assert.equal(searchFromFilters(filters, "2026-12-30").get("q"), "ABC1D23");
+  for (const path of [buildReceiptsPath(filters), buildReceiptsExportPath(filters, "csv"), buildReceiptsExportPath(filters, "xlsx")]) {
+    const query = new URL(path, "http://example.invalid").searchParams;
+    assert.equal(query.get("search"), "ABC1D23");
+    assert.equal(query.get("method"), "unknown");
+  }
+});
+
+test("T-RC-WEB-SEM-FORMA barra não identificada consulta e exporta a mesma seleção", async () => {
+  receipts = reportOf(FACTS);
+  const page = await mount();
+  try {
+    await press(button(page.root, /^Sem forma identificada: R\$/), "barra sem forma");
+    assert.equal(page.address().get("forma"), "sem-forma");
+    assert.equal(lines(page.root).length, 1);
+    assert.ok(listCalls().some((call) => call.includes("method=unknown")));
+    assert.match(plain(page.root), /Forma: Sem forma identificada/);
+  } finally { await page.close(); }
+});
+
+
+test("T-RC-WEB-PALETTE busca lateral consulta o servidor e abre a lista com placa removível", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  receipts = reportOf(FACTS);
+  const page = await mount();
+  try {
+    const found = await findPaletteItems("TST-1");
+    assert.equal(found.length, 1);
+    assert.match(found[0].label, /Recebimentos · TST1 · 4 partes/);
+    assert.ok(listCalls().some((call) => call.includes("search=TST1")));
+    await act(async () => found[0].open());
+    await idle();
+    assert.equal(page.address().get("q"), "TST1");
+    assert.match(plain(page.root), /Placa: TST1/);
+  } finally { await page.close(); }
 });

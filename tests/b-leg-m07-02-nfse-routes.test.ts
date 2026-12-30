@@ -14,6 +14,8 @@ import test from "node:test";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import type { Permission, Role } from "../src/modules/core-saas/permissions/catalog.js";
+import type { PersistentAuthorizationResolver } from "../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js";
 import type { PartyRoleSnapshot } from "../src/modules/parties/process-party.types.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
@@ -91,6 +93,44 @@ type Deps = {
 type HttpResponse = { status: number; body: any };
 
 const nfsePath = (processId: string, chargeId: string) => `/api/v1/impound-processes/${processId}/charges/${chargeId}/nfse`;
+
+test("T-14 · CT-e exige ação e acesso efetivo à tela antes de validar a solicitação", async () => {
+  const { signAccessToken } = await import("../src/modules/auth/index.js");
+  const authorizations = new Map<string, Awaited<ReturnType<PersistentAuthorizationResolver>>>();
+  const screen = "screen:patios:processo:cte";
+  await withApi(async ({ baseUrl, tenantA, processA }) => {
+    const path = `/api/v1/impound-processes/${processA.processId}/cte`;
+    async function asRole(role: Role, permissions: readonly Permission[], deniedPermissions: readonly Permission[] = []) {
+      const userId = randomUUID();
+      authorizations.set(userId, { roles: [role], permissions, deniedPermissions, source: "persistent_rbac" });
+      const token = await signAccessToken({ user_id: userId, tenant_id: tenantA.id, email: "fiscal@example.invalid", roles: [role] });
+      return call(baseUrl, path, "POST", { authorization: `Bearer ${token}`, "content-type": "application/json" }, {});
+    }
+    for (const role of ["tenant_admin", "manager", "finance", "legacy_unit_manager", "legacy_complement_issue_fiscal_document"] as const) {
+      const withoutScreen = await asRole(role, [ISSUE_PERMISSION]);
+      assert.equal(withoutScreen.status, 403, role);
+      assert.equal(withoutScreen.body.error.reason, "screen_permission_required", role);
+
+      const authorized = await asRole(role, [ISSUE_PERMISSION, screen]);
+      assert.equal(authorized.status, 503, role);
+      assert.equal(authorized.body.error.reason, "cte_transport_unavailable", role);
+    }
+
+    const withoutAction = await asRole("auditor", [screen]);
+    assert.equal(withoutAction.status, 403);
+    assert.equal(withoutAction.body.error.reason, "permission_required");
+    const denied = await asRole("tenant_admin", [ISSUE_PERMISSION], [screen]);
+    assert.equal(denied.status, 403);
+    assert.equal(denied.body.error.reason, "screen_permission_required");
+  }, {
+    scopedFiscalRouter: true,
+    async resolveFiscalAuthorization({ userId }) {
+      const authorization = authorizations.get(userId);
+      assert.ok(authorization);
+      return authorization;
+    },
+  });
+});
 
 test("T-09-P2-R tenant_admin, manager e finance com ação+tela e pátio autorizado emitem; superadmin e plataforma só no contexto tenant válido", async () => {
   await withApi(async ({ baseUrl, tenantA, processA }) => {
@@ -436,6 +476,7 @@ async function withApi(
     scopedFiscalRouter?: boolean;
     extraRestrictedYard?: boolean;
     observeFiscalDocuments?: (service: import("../src/modules/fiscal/fiscal-document.service.js").FiscalDocumentService) => void;
+    resolveFiscalAuthorization?: PersistentAuthorizationResolver;
   } = {},
 ): Promise<void> {
   process.env.LOG_LEVEL = "silent";
@@ -562,7 +603,7 @@ async function withApi(
     );
     const scoped = express();
     scoped.use(express.json());
-    scoped.use("/api/v1", attachAuthenticatedActor(), createFiscalRouter(undefined, async () => service));
+    scoped.use("/api/v1", attachAuthenticatedActor(), createFiscalRouter(undefined, async () => service, options.resolveFiscalAuthorization));
     scoped.use(app);
     app = scoped;
   }

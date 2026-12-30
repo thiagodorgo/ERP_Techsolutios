@@ -1253,7 +1253,7 @@
         "arquivo": "src/modules/fleet-cards/fleet-card.service.ts",
         "funcao": "create"
       },
-      "tela": null,
+      "tela": "frontend/src/modules/finance/fleet-cards/FleetCardModal.tsx",
       "teste": "tests/b-frota-interligada-f3.test.ts",
       "rotas": [
         "POST /api/v1/fleet-cards"
@@ -1782,6 +1782,20 @@
       "falta": null,
       "motivo": "Confirma a seleção de custos existentes de multa, abastecimento ou manutenção. O servidor confere o retrato enviado contra o custo atual antes de criar o título a pagar."
     },
+    "insurancePayableSchedule": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["first_due_date", "installment_count", "due_date", "amount"],
+      "conferidoEm": {
+        "arquivo": "src/modules/insurance-policies/insurance-installment-amounts.ts",
+        "funcao": "parseInsuranceScheduleInput"
+      },
+      "tela": null,
+      "teste": "tests/b-frota-seguro-parcelas.test.ts",
+      "rotas": ["POST /api/v1/insurance-policies/:id/payable/installments"],
+      "falta": null,
+      "motivo": "Grava a agenda de parcelas de uma apólice já cadastrada e vigente. O servidor exige datas e valores e recusa a agenda cuja soma difere do prêmio."
+    },
     "expenseReportManagerApproval": {
       "classe": "INTERNO",
       "door": "internal",
@@ -1795,6 +1809,48 @@
       "rotas": ["POST /api/v1/expense-reports/:reportId/manager-approval"],
       "falta": null,
       "motivo": "Aprova um relatório de despesas já enviado. Exige alcance sobre o responsável e impede a aprovação do próprio relatório."
+    },
+    "expenseApprovalStep": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "report_id", "step_type", "actor_user_id", "decision", "decided_at"],
+      "conferidoEm": {
+        "arquivo": "src/modules/expense-management/expense-management-prisma.repository.ts",
+        "funcao": "recordReportDecision"
+      },
+      "tela": null,
+      "teste": "tests/b-frota-interligada-f1-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Etapa gravada pelo servidor junto com a decisão do relatório de despesas: quem decidiu, quando e o resultado. Ninguém a cadastra."
+    },
+    "expenseReportReturnOrRejection": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["reportId", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/expense-management/expense-management.service.ts",
+        "funcao": "decideReport"
+      },
+      "tela": "frontend/src/modules/finance/expenses/field-expenses.service.ts",
+      "teste": "tests/b-frota-interligada-f1-db.test.ts",
+      "rotas": ["POST /api/v1/expense-reports/:reportId/return", "POST /api/v1/expense-reports/:reportId/rejection"],
+      "falta": null,
+      "motivo": "Devolve ou recusa um relatório de despesas já enviado. Exige o motivo e alcance sobre o responsável, e impede decidir o próprio relatório."
+    },
+    "expenseReportFinanceApproval": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["reportId"],
+      "conferidoEm": {
+        "arquivo": "src/modules/expense-management/expense-management.service.ts",
+        "funcao": "decideReport"
+      },
+      "tela": "frontend/src/modules/finance/expenses/field-expenses.service.ts",
+      "teste": "tests/b-frota-interligada-f1-db.test.ts",
+      "rotas": ["POST /api/v1/expense-reports/:reportId/finance-approval"],
+      "falta": null,
+      "motivo": "Aprova no Financeiro um relatório já aprovado pelo gestor. Havendo reembolso a lançar, o servidor exige o vencimento; impede a aprovação do próprio relatório."
     },
     "authorityUnitYard": {
       "classe": "INTERNO",
@@ -2166,6 +2222,19 @@
       "rotas": [],
       "falta": null,
       "motivo": "Enfileira o aviso para um despacho de leilão existente na mesma transação em que a restrição é gravada."
+    },
+    "auction_result_differences": {
+      "classe": "INTERNO",
+      "exige": ["tenant_id", "event_id", "process_id", "round_number", "saved_outcome", "proposed_outcome", "changed_fields"],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction.service.ts",
+        "funcao": "proposeResultDifference"
+      },
+      "tela": "frontend/src/modules/patios/auction/pages/RetornoLeilaoCorrecoes.tsx",
+      "teste": "tests/leilao-correcao-resultado-rota.test.ts",
+      "rotas": ["POST /api/v1/auction-events/:eventId/result-differences", "POST /api/v1/auction-events/:eventId/result-differences/decide", "POST /api/v1/auction-events/:eventId/result-import"],
+      "falta": null,
+      "motivo": "Guarda a correção pedida para um resultado já gravado, à espera da decisão de outra pessoa; não cria cadastro."
     },
     "auction_return_entries": {
       "classe": "INTERNO",
@@ -3314,6 +3383,45 @@
       "falta": null,
       "motivo": "reenvia o link de convite a um administrador que já existe; troca o convite anterior por um novo e não cria pessoa nem cadastro"
     },
+    "auctioneerPortalKey": {
+      "classe": "INTERNO",
+      "exige": ["valid_days"],
+      "conferidoEm": {
+        "arquivo": "src/modules/letter-cadastros/auctioneer-portal-access.service.ts",
+        "funcao": "issue"
+      },
+      "tela": "frontend/src/modules/patios/auction/components/AcessoDoLeiloeiro.tsx",
+      "teste": "tests/auctioneer-portal-access.test.ts",
+      "rotas": ["POST /api/v1/letter-cadastros/auctioneers/:id/portal-access"],
+      "falta": null,
+      "motivo": "gera a chave do portal para um leiloeiro já cadastrado, substitui a anterior e não cria cadastro"
+    },
+    "auctioneerPortalKeyRevoke": {
+      "classe": "INTERNO",
+      "exige": ["reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/letter-cadastros/auctioneer-portal-access.service.ts",
+        "funcao": "revoke"
+      },
+      "tela": "frontend/src/modules/patios/auction/components/AcessoDoLeiloeiro.tsx",
+      "teste": "tests/auctioneer-portal-access.test.ts",
+      "rotas": ["POST /api/v1/letter-cadastros/auctioneers/:id/portal-access/revoke"],
+      "falta": null,
+      "motivo": "cancela a chave vigente de um leiloeiro, registra o motivo e não cria cadastro"
+    },
+    "auctioneer_portal_accesses": {
+      "classe": "INTERNO",
+      "exige": ["tenant_id", "key_id"],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auctioneer-portal.repository.ts",
+        "funcao": "recordUse"
+      },
+      "tela": null,
+      "teste": "tests/auctioneer-portal-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "trilha gravada pelo servidor a cada entrada, download ou confirmação no portal do leiloeiro; não cria cadastro"
+    },
     "externalConsultationCredentialRevoke": {
       "classe": "INTERNO",
       "exige": ["reason"],
@@ -3613,6 +3721,164 @@
       "rotas": ["POST /api/v1/payouts/yards/:yardId/tax-profile"],
       "falta": null,
       "motivo": "Perfil fiscal de repasse por pátio; rota ainda não ativada no serviço (responde 503), nada é gravado."
+    },
+    "fiscalSequence": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/fiscal/cte-sequences"
+      ],
+      "falta": null,
+      "motivo": "Ajusta o próximo número de CT-e do emissor da organização, por série e ambiente; é contador fiscal, não cadastro."
+    },
+    "fiscalCteRequest": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/cte"
+      ],
+      "falta": null,
+      "motivo": "Pede a emissão do CT-e de um processo já existente; o serviço reserva o documento com os dados do processo."
+    },
+    "yardExitChecklist": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/yard-exit-checklist"
+      ],
+      "falta": null,
+      "motivo": "Inicia a vistoria de saída do pátio num processo já existente; não cria cadastro."
+    },
+    "vehicleConnectConnectionTest": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [
+        "POST /api/v1/platform/tenants/:tenantId/vehicle-connect/:environment/test-connection"
+      ],
+      "falta": null,
+      "motivo": "Testa a conexão da conta de recebimento já configurada da organização; não cria cadastro."
+    },
+    "party_write_receipts": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Recibo técnico de reenvio da gravação de pessoa; nasce na mesma transação do cadastro, que tem critério próprio."
+    },
+    "vehicle_connect_accounts": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Conta de recebimento criada no provedor para a organização; gravada pela configuração da plataforma."
+    },
+    "vehicle_connect_binding_versions": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Versão histórica do vínculo entre a organização e a conta de recebimento; só acrescenta, a partir da conta."
+    },
+    "vehicle_connect_notice_cursors": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Posição técnica da leitura dos avisos do provedor por conta; não é cadastro."
+    },
+    "vehicle_connect_notice_inbox": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Aviso recebido do provedor e guardado para processamento único; a origem é conferida antes de gravar."
+    },
+    "vehicle_direct_charge_attempts": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Tentativa de cobrança direta de uma intenção de pagamento já existente do processo."
+    },
+    "vehicle_direct_charge_outbox": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Fila técnica das chamadas ao provedor para uma tentativa de cobrança direta já gravada."
+    },
+    "vehicle_margin_dispute_events": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Evento de contestação observado no provedor, ligado a uma cobrança já existente."
+    },
+    "vehicle_margin_fee_evidence": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Prova da tarifa cobrada pelo provedor, lida do aviso de uma cobrança já existente."
+    },
+    "vehicle_margin_ledger_entries": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Lançamento do livro de margem, derivado da cobrança já confirmada; só acrescenta."
+    },
+    "vehicle_margin_return_requests": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": null,
+      "tela": null,
+      "teste": null,
+      "rotas": [],
+      "falta": null,
+      "motivo": "Pedido técnico de devolução de margem de uma cobrança já existente, por reembolso ou contestação."
     }
   },
   "semCriterio": [

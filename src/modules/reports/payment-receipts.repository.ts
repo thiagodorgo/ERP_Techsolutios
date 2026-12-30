@@ -10,7 +10,7 @@ const money = (expression: Prisma.Sql) => Prisma.sql`(COALESCE(${expression}, 0)
 const REFUND_COUNTS = Prisma.sql`head."status" <> 'FAILED'`;
 
 function payments(query: PaymentReceiptQuery): Prisma.Sql {
-  const { tenantId, from, to, yardIds, branchId, yardId, method } = query;
+  const { tenantId, from, to, yardIds, branchId, yardId, method, search } = query;
   return Prisma.sql`
     SELECT c."id", c."tax_invoice_amount", c."tax_municipal_amount", i."status" AS "payment_status", i."held_amount", i."currency",
            y."timezone", y."id" AS "yard_id", y."name" AS "yard_name", b."id" AS "branch_id", b."name" AS "branch_name",
@@ -37,7 +37,8 @@ function payments(query: PaymentReceiptQuery): Prisma.Sql {
       ${yardIds === undefined ? Prisma.empty : Prisma.sql`AND c."yard_id"::text = ANY(${[...yardIds]}::text[])`}
       ${yardId ? Prisma.sql`AND c."yard_id" = ${yardId}::uuid` : Prisma.empty}
       ${branchId ? Prisma.sql`AND y."branch_id" = ${branchId}::uuid` : Prisma.empty}
-      ${method ? Prisma.sql`AND paid_by."method" = ${method}` : Prisma.empty}`;
+      ${search ? Prisma.sql`AND p."vehicle_plate" ILIKE ${`%${search}%`}` : Prisma.empty}
+      ${method === "unknown" ? Prisma.sql`AND paid_by."method" IS NULL` : method ? Prisma.sql`AND paid_by."method" = ${method}` : Prisma.empty}`;
 }
 
 function parts(tenantId: string): Prisma.Sql {

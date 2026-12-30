@@ -27,7 +27,8 @@ export class FleetCardService {
     await this.assertOrganizationWide(actor);
     const { label, operatorName, lastDigits, closingDay, dueDay, isActive } = readFleetCardFields(body);
     if (!label || !operatorName || !closingDay || !dueDay) {
-      throw invalid("required_field", "Informe apelido, operadora, dia de fechamento e dia de vencimento.");
+      const missing = !label ? "label" : !operatorName ? "operatorName" : !closingDay ? "closingDay" : "dueDay";
+      throw invalid("required_field", "Informe apelido, operadora, dia de fechamento e dia de vencimento.", missing);
     }
     assertNoCardNumber({ label, operatorName });
     return this.repository.create({

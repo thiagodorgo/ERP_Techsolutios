@@ -76,6 +76,8 @@ export interface OwnerPortalChargePort {
   getPublicItemizedSummary(
     tenantId: string,
     processId: string,
+    now?: Date,
+    asOfDate?: string,
   ): Promise<{
     readonly currency: string;
     readonly items: ReadonlyArray<{ readonly kind: "REMOVAL" | "DAILY" | "ADDITIONAL"; readonly subtotalCents: number; readonly count: number }>;

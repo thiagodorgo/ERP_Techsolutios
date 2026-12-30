@@ -1,4 +1,4 @@
-import type { ChangeEvent, CSSProperties, FormEvent } from "react";
+import type { ChangeEvent, FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 
 import { CepAddressFields } from "../../../../components/patterns";
@@ -26,28 +26,12 @@ const FIELD_ID: Record<string, string> = {
 const CREATE_KINDS: readonly BranchKind[] = ["FILIAL", "SETOR"];
 const SECTOR_PARENT_REASONS = new Set(["sector_parent_required", "invalid_parent"]);
 
-const gridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-  gap: "var(--space-12)",
-};
-
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const sectionStyle: CSSProperties = { gridColumn: "1 / -1", fontSize: "var(--text-sm)", fontWeight: 600, color: "var(--text-secondary)" };
-const cnpjLookupStyle: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: "var(--space-12)", gridColumn: "1 / -1" };
 const formSections = [
   ["cadastro", "Cadastro"], ["endereco", "Endereço"], ["contatos", "Contatos"], ["marca", "Marca"],
 ] as const;
 type FormSection = (typeof formSections)[number][0] | "receita";
 type SelectedField = { readonly before: string; readonly applied: string };
 // B-LEG-M12-11b — seção "Marca" (t3-05/t3-06): caixa do logo + prévia estática de onde ele aparece.
-const notaStyle: CSSProperties = { margin: "2px 0 8px", fontSize: "var(--text-xs)", color: "var(--text-secondary)" };
-const logoBoxStyle: CSSProperties = { ...fullWidth, display: "flex", gap: "var(--space-12)", alignItems: "flex-start" };
-const logoPlaceholderStyle: CSSProperties = { width: 84, height: 40, flexShrink: 0, borderRadius: 8, border: "1px dashed var(--border-subtle)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "var(--text-xs)", color: "var(--text-secondary)" };
-const docCardStyle: CSSProperties = { flex: "1 1 150px", maxWidth: 220, border: "1px solid var(--border-subtle)", borderRadius: 8, padding: 10 };
-const docLogoPlaceholderStyle: CSSProperties = { width: 56, height: 26, flexShrink: 0, borderRadius: 5, border: "1px dashed var(--border-subtle)", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 9, color: "var(--text-secondary)" };
-const docBarStyle: CSSProperties = { display: "block", height: 6, borderRadius: 3, background: "var(--surface-panel-muted)", margin: "4px 0" };
 
 const LOGO_MAX_BYTES = 1048576;
 // SVG entrou por decisão do dono (03/12, emenda E-M12-11b-A2-A3 item 3'); o servidor recusa SVG com conteúdo ativo.
@@ -438,7 +422,7 @@ export function BranchFormModal({
         ) : null}
 
         {!isSector ? (
-          <div className="pat-os-tabs" role="group" aria-label="Seções do cadastro" style={{ marginBottom: "var(--space-12)" }}>
+          <div className="pat-os-tabs pat-branches-form-tabs" role="group" aria-label="Seções do cadastro">
             {formSections.map(([key, label]) => (
               <button key={key} type="button" className={section === key ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
                 aria-pressed={section === key} onClick={() => setSection(key)}>{label}</button>
@@ -449,9 +433,9 @@ export function BranchFormModal({
         ) : null}
 
         <div hidden={section !== "cadastro"}>
-          <div style={gridStyle}>
+          <div className="pat-branches-grid">
             {!isEdit ? (
-              <div style={fullWidth}>
+              <div className="pat-branches-full-width">
                 <Select label="Tipo" value={kind} onChange={(event) => {
                   forgetLookup();
                   setKind(event.target.value as BranchKind);
@@ -464,16 +448,16 @@ export function BranchFormModal({
                 </Select>
               </div>
             ) : (
-              <div style={fullWidth}>
-                <b style={{ fontSize: "var(--text-sm)" }}>Tipo: </b>
+              <div className="pat-branches-full-width">
+                <b className="pat-branches-form-label">Tipo: </b>
                 <span>{getBranchKindLabel(kind)}</span>
               </div>
             )}
             {isSector ? (
-              <div style={fullWidth}>
+              <div className="pat-branches-full-width">
                 {isEdit ? (
                   <div>
-                    <b style={{ fontSize: "var(--text-sm)" }}>Filial: </b>
+                    <b className="pat-branches-form-label">Filial: </b>
                     <span>{parentName ?? "não carregada"}</span>
                   </div>
                 ) : (
@@ -530,8 +514,8 @@ export function BranchFormModal({
 
             {!isSector ? (
               <>
-            <span style={sectionStyle}>Dados cadastrais</span>
-            <div style={cnpjLookupStyle}>
+            <span className="pat-branches-section">Dados cadastrais</span>
+            <div className="pat-branches-cnpj-lookup">
               <Field
                 id={FIELD_ID.cnpj}
                 label="CNPJ"
@@ -544,7 +528,7 @@ export function BranchFormModal({
                 helper="Somente números; a máscara entra sozinha."
               />
               {mayLookup ? (
-                <div style={{ paddingTop: "var(--space-24)" }}>
+                <div className="pat-branches-address-action">
                   <Button type="button" variant="secondary"
                     disabled={saving || !isValidCnpj(cnpj) || receita.state.status === "loading"}
                     onClick={searchReceita}>
@@ -554,8 +538,8 @@ export function BranchFormModal({
               ) : null}
             </div>
             {legalCompany ? (
-              <div style={fullWidth}>
-                <p style={notaStyle} aria-live="polite">{branch?.cnpj === documentDigits && branch?.receitaStatus
+              <div className="pat-branches-full-width">
+                <p className="pat-branches-nota" aria-live="polite">{branch?.cnpj === documentDigits && branch?.receitaStatus
                   ? `Situação na Receita: ${branchReceitaSummary(branch)}` : "Sem consulta à Receita"}</p>
                 {mayLookup && receita.state.status === "error" ? (
                   <Alert tone="warning" title="Pesquisa na Receita">{receita.state.message}</Alert>
@@ -607,7 +591,7 @@ export function BranchFormModal({
               </>
             ) : null}
             {isEdit ? (
-              <div style={fullWidth}>
+              <div className="pat-branches-full-width">
                 <Checkbox label={isSector ? "Setor ativo" : "Filial ativa"} checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
               </div>
             ) : null}
@@ -641,13 +625,13 @@ export function BranchFormModal({
           </div>
 
           <div hidden={section !== "contatos"}>
-            <div style={gridStyle}>
-            <span style={sectionStyle}>Contato / responsável</span>
+            <div className="pat-branches-grid">
+            <span className="pat-branches-section">Contato / responsável</span>
             <Field label="Contato" value={contactName} onChange={setContactName} maxLength={200} autoComplete="off" />
             <Field label="E-mail do contato" value={contactEmail} onChange={setContactEmail} maxLength={254} autoComplete="off" />
             <Field label="Telefone do contato" value={contactPhone} onChange={setContactPhone} maxLength={30} autoComplete="off" />
 
-            <span style={sectionStyle}>Contador</span>
+            <span className="pat-branches-section">Contador</span>
             <Field label="Contador" value={accountantName} onChange={setAccountantName} maxLength={200} autoComplete="off" />
             <Field label="E-mail do contador" value={accountantEmail} onChange={setAccountantEmail} maxLength={254} autoComplete="off" />
             <Field label="Telefone do contador" value={accountantPhone} onChange={setAccountantPhone} maxLength={30} autoComplete="off" />
@@ -655,21 +639,21 @@ export function BranchFormModal({
             </div>
           </div>
           <div hidden={section !== "marca"}>
-            <div style={gridStyle}>
-            <div style={logoBoxStyle}>
+            <div className="pat-branches-grid">
+            <div className="pat-branches-full-width pat-branches-logo-box">
               {branch && logoAttachmentId ? (
-                <BranchLogoPreview key={`${branch.id}:${logoAttachmentId}`} context={context} branchId={branch.id} logoAttachmentId={logoAttachmentId} width={84} height={40} alt={`Logo de ${branch.name}`} style={{ flexShrink: 0 }} />
+                <BranchLogoPreview key={`${branch.id}:${logoAttachmentId}`} context={context} branchId={branch.id} logoAttachmentId={logoAttachmentId} width={84} height={40} alt={`Logo de ${branch.name}`} />
               ) : (
-                <div style={logoPlaceholderStyle} aria-hidden="true">
+                <div className="pat-branches-logo-placeholder" aria-hidden="true">
                   sem logo
                 </div>
               )}
-              <div style={{ flex: 1, minWidth: 200 }}>
-                <b style={{ fontSize: "var(--text-sm)" }}>Logo da empresa</b>
+              <div className="pat-branches-logo-controls">
+                <b className="pat-branches-form-label">Logo da empresa</b>
                 {branch ? (
                   <>
-                    <p style={notaStyle}>PNG, JPG ou SVG, até 1 MB. Fundo transparente fica melhor.</p>
-                    <div style={{ display: "flex", gap: "var(--space-8)", flexWrap: "wrap" }}>
+                    <p className="pat-branches-nota">PNG, JPG ou SVG, até 1 MB. Fundo transparente fica melhor.</p>
+                    <div className="pat-branches-logo-actions">
                       <Button type="button" variant="secondary" size="sm" disabled={logoBusy || saving} onClick={() => logoInputRef.current?.click()}>
                         {logoBusy ? "Enviando…" : "Escolher arquivo"}
                       </Button>
@@ -684,29 +668,29 @@ export function BranchFormModal({
                         {logoError}
                       </small>
                     ) : null}
-                    <input ref={logoInputRef} type="file" accept={LOGO_ACCEPT} aria-label="Arquivo do logo" style={{ display: "none" }} onChange={(event) => void handleLogoFile(event)} />
+                    <input ref={logoInputRef} type="file" accept={LOGO_ACCEPT} aria-label="Arquivo do logo" hidden onChange={(event) => void handleLogoFile(event)} />
                   </>
                 ) : (
-                  <p style={notaStyle}>Salve a filial para enviar o logo.</p>
+                  <p className="pat-branches-nota">Salve a filial para enviar o logo.</p>
                 )}
               </div>
             </div>
-            <div style={fullWidth}>
-              <div style={{ fontSize: "var(--text-xs)", fontWeight: 700, marginBottom: 6 }}>Onde o logo aparece</div>
-              <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <div className="pat-branches-full-width">
+              <div className="pat-branches-preview-heading">Onde o logo aparece</div>
+              <div className="pat-branches-previews">
                 {DOC_PREVIEWS.map((doc) => (
-                  <div key={doc} style={docCardStyle}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
+                  <div key={doc} className="pat-branches-doc-card">
+                    <div className="pat-branches-preview-document">
                       {branch && logoAttachmentId ? (
                         <BranchLogoPreview key={`${branch.id}:${logoAttachmentId}`} context={context} branchId={branch.id} logoAttachmentId={logoAttachmentId} width={56} height={26} alt="" />
                       ) : (
-                        <span style={docLogoPlaceholderStyle}>sem logo</span>
+                        <span className="pat-branches-doc-logo-placeholder">sem logo</span>
                       )}
-                      <b style={{ fontSize: "var(--text-xs)" }}>{doc}</b>
+                      <b className="pat-branches-preview-name">{doc}</b>
                     </div>
-                    <span style={{ ...docBarStyle, width: "90%" }} />
-                    <span style={{ ...docBarStyle, width: "70%" }} />
-                    <span style={{ ...docBarStyle, width: "80%" }} />
+                    <span className="pat-branches-preview-line pat-branches-preview-line--first" />
+                    <span className="pat-branches-preview-line pat-branches-preview-line--second" />
+                    <span className="pat-branches-preview-line" />
                   </div>
                 ))}
               </div>
@@ -722,7 +706,7 @@ export function BranchFormModal({
           </>
         ) : null}
 
-        <footer style={footerStyle} className="exit-process-footer">
+        <footer className="pat-form-footer exit-process-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

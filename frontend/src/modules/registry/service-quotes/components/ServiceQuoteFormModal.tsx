@@ -24,6 +24,7 @@ import { formatMoney, getServiceQuotePriceSourceLabel } from "../service-quotes.
 import { createServiceQuote, getServiceQuote, getWorkOrderYard, updateServiceQuote } from "../service-quotes.service";
 import type { ServiceQuotePriceSource, ServiceQuoteReferenceOption, ServiceQuoteRow, ServiceQuotesApiContext } from "../service-quotes.types";
 import { useQuoteServiceName } from "./ServiceQuoteApproveDialog";
+import { newActionId } from "../../../../lib/action-id";
 
 // B-ORCAMENTO-COMPLETO — "Novo orçamento" e "Completar dados do orçamento". O orçamento nasce com tudo o que a ordem de
 // serviço precisa: veículo, proprietário, pátio, origem e destino. Com OS, o pátio é o dela; com cliente, o nome do
@@ -69,11 +70,6 @@ const titleStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", fontW
 const notesStyle: CSSProperties = { minHeight: 64, padding: "var(--space-8) var(--space-10)", resize: "vertical" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-12)", paddingTop: "var(--space-8)", position: "sticky", bottom: 0, background: "var(--surface-panel)" };
 const touchTarget: CSSProperties = { minHeight: 44 };
-
-const newActionId = () =>
-  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : `orcamento-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
 type OrderYard = { readonly status: "loading" | "ready" | "refused" | "error"; readonly name: string; readonly message: string; readonly reload: () => void };
 

@@ -316,13 +316,13 @@ type ScopeOptionsPage = {
 };
 
 export async function listUserAccessScopeOptions(context: UsersApiContext, options?: ApiReadOptions) {
-  async function list(path: string, adapt: (response: unknown) => ScopeOptionsPage): Promise<UserAccessScopeOptionList> {
+  const request = { ...context, ...options };
+  async function list(loadPage: (offset: number) => Promise<unknown>, adapt: (response: unknown) => ScopeOptionsPage): Promise<UserAccessScopeOptionList> {
     if (isMockMode()) return { source: "mock", items: [] };
     const items = new Map<string, string>();
     try {
       for (let offset = 0; ;) {
-        const suffix = offset ? `?offset=${offset}` : "";
-        const page = adapt(await apiRequest<unknown>(path + suffix, { ...context, ...options }));
+        const page = adapt(await loadPage(offset));
         for (const { id, name, hidden } of page.items) {
           if (!hidden) items.set(id, name);
         }
@@ -338,14 +338,14 @@ export async function listUserAccessScopeOptions(context: UsersApiContext, optio
   }
 
   const [BRANCH, TEAM, AUTHORITY] = await Promise.all([
-    list("/branches", adaptBranchesResponse),
-    list("/teams", (response) => {
+    list((offset) => apiRequest<unknown>(offset ? `/branches?offset=${offset}` : "/branches", request), adaptBranchesResponse),
+    list((offset) => apiRequest<unknown>(offset ? `/teams?offset=${offset}` : "/teams", request), (response) => {
       const page = adaptTeamsResponse(response);
       return { ...page, items: page.items.map(({ id, name, type }) => ({
         id, name, hidden: isAdministrativeTeam({ type }),
       })) };
     }),
-    list("/jurisdiction-profiles", adaptProfilesResponse),
+    list((offset) => apiRequest<unknown>(offset ? `/jurisdiction-profiles?offset=${offset}` : "/jurisdiction-profiles", request), adaptProfilesResponse),
   ]);
   return { BRANCH, TEAM, AUTHORITY };
 }

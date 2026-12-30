@@ -90,7 +90,7 @@ class SecureAuthTokenStorage implements AuthTokenStorage {
   @override
   Future<AuthSession?> loadSession() async {
     final accessToken = await _storage.read(key: _K.accessToken);
-    if (accessToken == null) return null;
+    if (accessToken == null || accessToken.isEmpty) return null;
 
     final expiryMs = await _storage.read(key: _K.tokenExpiryMs);
     if (expiryMs == null) return null;
@@ -129,13 +129,35 @@ class SecureAuthTokenStorage implements AuthTokenStorage {
 
   @override
   Future<void> clearSession() async {
-    await Future.wait([
-      _storage.delete(key: _K.accessToken),
-      _storage.delete(key: _K.refreshToken),
-      _storage.delete(key: _K.tokenExpiryMs),
-      _storage.delete(key: _K.userJson),
-      _storage.delete(key: _K.sessionNonce),
-    ]);
+    // Uma chave que falha não impede as outras de saírem.
+    Object? falha;
+    for (final key in const [
+      _K.accessToken,
+      _K.refreshToken,
+      _K.tokenExpiryMs,
+      _K.userJson,
+      _K.sessionNonce,
+    ]) {
+      try {
+        await _erase(key);
+      } catch (error) {
+        falha ??= error;
+      }
+    }
+    if (falha != null) throw falha;
+  }
+
+  /// Apaga a chave; se o cofre falhar duas vezes, grava vazio por cima, que
+  /// [loadSession] lê como "sem sessão". Só lança se nem isso for possível.
+  Future<void> _erase(String key) async {
+    for (var tentativa = 0; tentativa < 2; tentativa++) {
+      try {
+        return await _storage.delete(key: key);
+      } catch (_) {
+        // Tenta de novo e, por fim, grava vazio.
+      }
+    }
+    await _storage.write(key: key, value: '');
   }
 
   @override

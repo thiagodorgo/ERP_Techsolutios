@@ -3,6 +3,7 @@ import { useState, type FormEvent } from "react";
 import { DenseTable } from "../../../../components/dense-list/DenseTable";
 import type { DenseColumn } from "../../../../components/dense-list/types";
 import { KpiStatCard, PageHeader } from "../../../../components/patterns";
+import { percentText as percentage } from "../billing-ops.money";
 import { DialogFrame } from "./dialog.shared";
 import {
   approveVehicleRate, probeVehicleConfiguration, publishVehicleRate, saveVehicleRate,
@@ -15,8 +16,7 @@ const dateTime = new Intl.DateTimeFormat("pt-BR", {
   dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo",
 });
 const date = (value: string | null) => value ? dateTime.format(new Date(value)) : "—";
-const percentage = (value: string) => `${value.replace(/\.?0+$/, "").replace(".", ",") || "0"}%`;
-const columns: DenseColumn<VehicleRate>[] = [
+const rateColumns = (): DenseColumn<VehicleRate>[] => [
   { key: "version", header: "Versão", render: (row) => row.version, width: "16%" },
   { key: "percent", header: "Percentual", render: (row) => percentage(row.rate_percent), width: "24%" },
   { key: "status", header: "Situação", render: (row) => rateStatus[row.status] },
@@ -135,7 +135,7 @@ export function VehicleConnectPanel({ configuration, tenantId, organization, onE
           <h2 className="cb-card__title">Histórico de percentuais</h2>
           {toolbar}
         </div>
-        {configuration.rate_versions.length ? <DenseTable columns={columns} rows={configuration.rate_versions}
+        {configuration.rate_versions.length ? <DenseTable columns={rateColumns()} rows={configuration.rate_versions}
           keyForRow={(row) => row.id} sort={null} onSort={() => {}} expandedKey={expanded}
           onRowClick={(row) => setExpanded(row.id === expanded ? null : row.id)}
           renderDetail={(row) => <div>
@@ -151,7 +151,7 @@ export function VehicleConnectPanel({ configuration, tenantId, organization, onE
             </div> : null}
           </div>} /> : <p className="cb-state__detail" role="status">Nenhum percentual cadastrado.</p>}
       </div>
-      {change ? <RateDialog change={change} tenantId={tenantId} onClose={() => setChange(null)} onSave={() => { setChange(null); onReread(); }} /> : null}
+      {change ? <RateDialog key={change.kind === "draft" ? "novo" : `${change.kind}:${change.rate.id}`} change={change} tenantId={tenantId} onClose={() => setChange(null)} onSave={() => { setChange(null); onReread(); }} /> : null}
     </section>
   );
 }

@@ -31,7 +31,7 @@ const PRINT_CSS = `
 `;
 
 const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", marginBottom: 14 };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 };
+
 const printTh: CSSProperties = { fontSize: 10, textAlign: "left", padding: "4px 6px", borderBottom: "1px solid var(--impresso-linha)", textTransform: "uppercase" };
 const printThRight: CSSProperties = { ...printTh, textAlign: "right" };
 const printTd: CSSProperties = { fontSize: 11, padding: "4px 6px", borderBottom: "1px solid var(--impresso-linha-clara)" };
@@ -64,7 +64,7 @@ export function PrintMaintenanceOrderModal({
       <div className="mo-print-hide">
         <PrintHoldBanner reading={reading} />
         <p style={introStyle}>Confira os dados antes de imprimir a manutenção.</p>
-        <footer style={footerStyle}>
+        <footer className="pat-maintenance-footer">
           <Button type="button" variant="ghost" onClick={onClose}>
             Voltar
           </Button>

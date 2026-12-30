@@ -1,5 +1,5 @@
 import { CheckCircle2, CircleOff, Landmark, Network, Plus } from "lucide-react";
-import { useCallback, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { CategoryDonut } from "../../../../components/charts/CategoryDonut";
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
@@ -32,7 +32,7 @@ const FIXED: Readonly<Record<string, ListFilter<AuthorityUnitNode>>> = {
   parents: { label: "Com unidades abaixo", test: (unit) => unit.childIds.length > 0 },
 };
 const TOP_YARDS = 5;
-const muted: CSSProperties = { color: "var(--text-secondary)" };
+
 
 type Editing = { readonly unit: AuthorityUnitItem | null; readonly parentUnitId?: string };
 
@@ -66,7 +66,7 @@ export function AuthorityUnitsView({ context, yardNames, canReadYards, canCreate
       sortValue: (unit) => unit.name,
       render: (unit) => (
         <span title={[...unit.path, unit.name].join(" › ")} style={flat ? undefined : { paddingLeft: unit.depth * 18 }}>
-          {!flat && unit.depth > 0 ? <span aria-hidden style={muted}>└ </span> : null}
+          {!flat && unit.depth > 0 ? <span aria-hidden className="pat-authority-units-muted">└ </span> : null}
           <strong>{unit.name}</strong>
         </span>
       ),

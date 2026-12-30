@@ -1,4 +1,3 @@
-import type { CSSProperties } from "react";
 import { useEffect, useState } from "react";
 
 import { fetchBranchLogoObjectUrl } from "../branches.service";
@@ -15,7 +14,6 @@ export function BranchLogoPreview({
   width,
   height,
   alt,
-  style,
 }: {
   readonly context: BranchesApiContext;
   readonly branchId: string;
@@ -23,7 +21,6 @@ export function BranchLogoPreview({
   readonly width: number;
   readonly height: number;
   readonly alt: string;
-  readonly style?: CSSProperties;
 }) {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
 
@@ -58,7 +55,7 @@ export function BranchLogoPreview({
       alt={alt}
       width={width}
       height={height}
-      style={{ objectFit: "contain", borderRadius: 8, border: "1px solid var(--border-subtle)", background: "var(--impresso-fundo)", ...style }}
+      className="pat-branches-logo-preview"
     />
   );
 }

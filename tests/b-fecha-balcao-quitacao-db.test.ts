@@ -99,9 +99,20 @@ if (!connectionString) {
 
   async function waive(processId: string, position: number, description?: string): Promise<void> {
     const dailies = (await services.charge.list(world.operator, processId)).filter((line) => line.kind === "DAILY");
+    if (description === undefined) {
+      // c89f8ef06 (DAILY_WAIVER_REQUIRES_DESCRIPTION): a criação de dispensa integral agora exige descrição;
+      // as dispensas sem descrição destes casos são registros históricos, gravados direto como no caso
+      // [null, ...] do teste "linha ja gravada com texto do sistema" (o mesmo critério do teste irmão
+      // b-fecha-balcao-quitacao.test.ts ajustado no próprio c89f8ef06).
+      await admin.$executeRawUnsafe(
+        `INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, currency, adjustment_of_charge_id)
+         VALUES ($1::uuid, $2::uuid, 'ADJUSTMENT', 1, 50, -50, 'BRL', $3::uuid)`,
+        world.tenantId, processId, dailies[position]!.id);
+      return;
+    }
     await services.charge.createManual(world.operator, processId, {
       kind: "ADJUSTMENT", unit_amount: "50.00", total_amount: "-50.00", adjustment_of_charge_id: dailies[position]!.id,
-      ...(description === undefined ? {} : { description }),
+      description,
     });
   }
 

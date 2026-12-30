@@ -201,8 +201,9 @@ export async function vehicle(options: { org?: Org; yard?: string; status?: stri
   const org = options.org ?? a;
   const boss = org === a ? people.admin : people.adminB;
   const processId = await one(
-    `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, status, entered_at, origin_authority)
-     VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'ACTIVE_CUSTODY', now() - interval '1 hour', 'Órgão') RETURNING id`,
+    // A quitação de balcão (recibo v2) exige identificação completa: proprietário, placa, modelo e cor.
+    `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, vehicle_model, vehicle_color, owner_name, status, entered_at, origin_authority)
+     VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'Modelo', 'Cinza', 'Proprietario Teste', 'ACTIVE_CUSTODY', now() - interval '1 hour', 'Órgão') RETURNING id`,
     org.tenantId, org.profile, options.yard ?? org.yardX, `OPD${String(++plates).padStart(4, "0")}`);
   for (const unit_amount of ["150.00", "80.00"]) {
     await ok("arranjo: cobrança", call(boss, "POST", `/impound-processes/${processId}/charges`, { kind: "ADDITIONAL", quantity: "1", unit_amount }), 201);

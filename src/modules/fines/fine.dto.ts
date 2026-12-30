@@ -53,6 +53,7 @@ export function toFineListDto(result: ListFinesResult) {
       isActive: fine.isActive,
       createdAt: fine.createdAt.toISOString(),
     })),
+    summary: result.summary,
     pagination: {
       limit: result.limit,
       offset: result.offset,

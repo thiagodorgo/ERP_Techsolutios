@@ -198,11 +198,13 @@ if (!connectionString) {
   // troca de pátio (moveSpotAtomic X→Y).
   async function newProcess(w: World): Promise<{ id: string; spotX: string; spotY: string }> {
     const id = await one(
-      `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_unidentified, unidentified_reason, status, entered_at, origin_authority)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, true, 'Aguardando vistoria', 'ACTIVE_CUSTODY', now() - interval '1 hour', 'Órgão') RETURNING id`,
+      // A quitação de balcão (recibo v2) exige identificação completa: proprietário, placa, modelo e cor.
+      `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, vehicle_model, vehicle_color, owner_name, status, entered_at, origin_authority)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'Modelo', 'Cinza', 'Proprietario Teste', 'ACTIVE_CUSTODY', now() - interval '1 hour', 'Órgão') RETURNING id`,
       w.tenantId,
       w.profile,
       w.yardX,
+      `RAC${randomUUID().slice(0, 6).replace(/-/g, "").toUpperCase()}`,
     );
     const spot = (areaId: string) =>
       one(`INSERT INTO yard_spots (tenant_id, area_id, code) VALUES ($1::uuid, $2::uuid, $3) RETURNING id`, w.tenantId, areaId, `V-${randomUUID().slice(0, 8)}`);

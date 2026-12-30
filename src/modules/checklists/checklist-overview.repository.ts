@@ -84,7 +84,10 @@ export class InMemoryChecklistOverviewRepository implements ChecklistOverviewRep
       workOrderId: row.workOrderId,
       serviceDetails: workOrder?.serviceDetails,
       ...(process
-        ? { custodyVehicle: { plate: process.vehiclePlate, brand: process.vehicleBrand, model: process.vehicleModel, color: process.vehicleColor } }
+        ? {
+            processId: process.id,
+            custodyVehicle: { plate: process.vehiclePlate, brand: process.vehicleBrand, model: process.vehicleModel, color: process.vehicleColor },
+          }
         : {}),
     };
   }

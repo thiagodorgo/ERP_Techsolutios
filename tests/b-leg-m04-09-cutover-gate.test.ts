@@ -84,7 +84,7 @@ test("T-03: chave de origem em dois destinos bloqueia a partição", () => {
       ...FIXTURE.destinations,
       tables: [
         {
-          sourceTable: "legacy_fin_contas",
+          sourceTable: "m10_pagamentos",
           sourceKeys: ["orig-1", "orig-2"],
           workKeys: ["orig-1"],
           historyKeys: [],
@@ -283,7 +283,7 @@ test("T-17f: fiscal divergente bloqueia", () => {
 test("T-17p: paridade com diferença não coberta bloqueia", () => {
   const snapshot: LegacyReconciliationSnapshot = {
     ...FIXTURE.snapshot,
-    parity: [{ reportCode: "rel-1", sourceCents: "10", targetCents: "0" }],
+    parity: [{ reportCode: "m10_pagamentos.pag_pago", sourceCents: "10", targetCents: "0" }],
   };
   assert.ok(evaluateFinancialCutover(evidenceWithSnapshot(snapshot), CONTEXT).blockers.includes("CUTOVER_PARITY"));
 });
@@ -337,7 +337,7 @@ test("T-17c: chave da origem ausente dos destinos vira CUTOVER_COUNT", () => {
   const snapshot: LegacyReconciliationSnapshot = {
     ...FIXTURE.snapshot,
     tables: [
-      { sourceTable: "legacy_fin_contas", sourceKeys: ["orig-1", "orig-2", "orig-3"], preservedKeys: ["orig-1"], heldKeys: [], structureOnlyKeys: ["orig-2"] },
+      { sourceTable: "m10_pagamentos", sourceKeys: ["orig-1", "orig-2", "orig-3"], preservedKeys: ["orig-1"], heldKeys: [], structureOnlyKeys: ["orig-2"] },
     ],
   };
   const result = evaluateFinancialCutover(evidenceWithSnapshot(snapshot), CONTEXT);

@@ -41,6 +41,7 @@ const MIGRACAO_DIARIA_POR_DATA = "20261205120000_m03_03a_daily_date_regime";
 // tests/charging-entry-migration-drill-db.test.ts. Nenhuma asserção deste arquivo foi afrouxada por isso.
 const MIGRACAO_ENTRADA_03C = "20261211150000_m03_03c_entry_composition";
 const MIGRACAO_RECONCILIACAO = "20270108033200_provider_reconciliation_tenant_rls";
+const MIGRACAO_ISENCAO_RECIBO = "20270117010100_charging_entry_exemption_reason";
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
 const MIGRATION_PATH = path.join(ROOT, "prisma/migrations", MIGRATION_NAME, "migration.sql");
 const connectionString = process.env.DATABASE_URL;
@@ -175,6 +176,10 @@ if (!connectionString) {
       if (entrada === MIGRACAO_DIARIA_POR_DATA || entrada === MIGRACAO_ENTRADA_03C) continue;
       // A política de reconciliação usa public.app_current_tenant_id(), criada pela 03c.
       if (entrada === MIGRACAO_RECONCILIACAO) continue;
+      // O CHECK do motivo de isenção do recibo incide sobre charge_entry_receipts.exemption_reason, coluna
+      // criada pela 03c; como a 03c fica fora da base "antes", ele fica fora também (mesmo padrão do drill
+      // charging-date-regime). Nenhuma asserção foi afrouxada; o deploy completo aplica o CHECK.
+      if (entrada === MIGRACAO_ISENCAO_RECIBO) continue;
       if (entrada === MIGRATION_NAME) {
         if (sqlDoBloco === null) continue;
         mkdirSync(path.join(dir, entrada));

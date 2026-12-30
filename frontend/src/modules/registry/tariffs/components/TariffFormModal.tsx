@@ -1,4 +1,4 @@
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
@@ -30,16 +30,6 @@ const SERVER_ERRORS: Record<string, { readonly field?: TariffField; readonly mes
   duplicate_tariff: { message: "Já existe uma tarifa igual a esta, com a mesma tabela, serviço e cliente." },
   tariff_overlap: { message: "Já existe outra tabela publicada, com vigência sobreposta, para este serviço." },
 };
-
-const gridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-  alignItems: "start",
-  gap: "var(--space-12)",
-};
-
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 // Recorta uma data ISO ("2026-07-01T00:00:00.000Z") para o formato de <input type="date"> ("2026-07-01").
 function toDateInput(value: string | null | undefined): string {
@@ -181,7 +171,7 @@ export function TariffFormModal({
           </Alert>
         ) : null}
 
-        <div style={gridStyle}>
+        <div className="pat-service-catalog-grid">
           <div>
             <label className="ui-field">
               <span>Tabela de Valores *</span>
@@ -305,13 +295,13 @@ export function TariffFormModal({
           </label>
 
           {isEdit ? (
-            <div style={fullWidth}>
+            <div className="pat-form-span">
               <Checkbox label="Tarifa ativa" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
             </div>
           ) : null}
         </div>
 
-        <footer style={footerStyle} className="exit-process-footer">
+        <footer className="pat-form-footer exit-process-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

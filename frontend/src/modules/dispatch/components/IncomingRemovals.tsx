@@ -160,38 +160,34 @@ export function IncomingRemovals() {
           />
         ) : null}
         {known && filtered.length > 0 ? (
-          <div style={{ overflowX: "auto" }}>
-            <div style={{ minWidth: 640 }}>
-              <DenseTable
-                rows={rows}
-                keyForRow={(item) => item.id}
-                columns={COLUMNS}
-                sort={null}
-                onSort={() => undefined}
-                onRowClick={(item) => {
-                  setNotice(null);
-                  setExpanded((open) => (open === item.id ? null : item.id));
+          <DenseTable
+            rows={rows}
+            keyForRow={(item) => item.id}
+            columns={COLUMNS}
+            sort={null}
+            onSort={() => undefined}
+            onRowClick={(item) => {
+              setNotice(null);
+              setExpanded((open) => (open === item.id ? null : item.id));
+            }}
+            expandedKey={expanded}
+            renderDetail={(item) => (
+              <RequestDetail
+                key={item.id}
+                item={item}
+                context={context}
+                canReceive={can("authority_removals:receive")}
+                canOpenWorkOrder={can("work_orders:read")}
+                edits={edits[item.id] ?? {}}
+                onEdits={(update) => setEdits((all) => ({ ...all, [item.id]: update(all[item.id] ?? {}) }))}
+                onConflict={(text) => setNotice({ tone: "warning", text })}
+                onChanged={(message) => {
+                  if (message) setNotice({ tone: "info", text: message });
+                  void refresh();
                 }}
-                expandedKey={expanded}
-                renderDetail={(item) => (
-                  <RequestDetail
-                    key={item.id}
-                    item={item}
-                    context={context}
-                    canReceive={can("authority_removals:receive")}
-                    canOpenWorkOrder={can("work_orders:read")}
-                    edits={edits[item.id] ?? {}}
-                    onEdits={(update) => setEdits((all) => ({ ...all, [item.id]: update(all[item.id] ?? {}) }))}
-                    onConflict={(text) => setNotice({ tone: "warning", text })}
-                    onChanged={(message) => {
-                      if (message) setNotice({ tone: "info", text: message });
-                      void refresh();
-                    }}
-                  />
-                )}
               />
-            </div>
-          </div>
+            )}
+          />
         ) : null}
         {known && filtered.length > rows.length ? (
           <p style={{ margin: "8px 0 0", fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>

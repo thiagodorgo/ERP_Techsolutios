@@ -738,14 +738,14 @@ export class ChargeService {
       .map((kind) => {
         const ofKind = lines.filter((line) => line.kind === kind);
         const exigible = kind === "ADJUSTMENT" ? ofKind.filter(isRemovalExitAdjustment) : ofKind;
-        const paidCents = exigible.filter((line) => line.settledAt).reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
+        const paidCents = exigible.filter((line) => line.settledAt).reduce((acc, line) => acc + chargePayableCents(line, lines), 0);
         const balanceCents = exigible.filter((line) => !line.settledAt).reduce((acc, line) => acc + chargePayableCents(line, lines), 0);
         return { kind, total: sumMoney(ofKind.map((line) => line.totalAmount)), paid: centsToMoneyString(paidCents), balance: centsToMoneyString(balanceCents) };
       });
     const total = sumMoney(lines.map((line) => line.totalAmount));
     const paidCents = lines
       .filter((line) => (line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line)) && line.settledAt)
-      .reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
+      .reduce((acc, line) => acc + chargePayableCents(line, lines), 0);
 
     let cap: ChargeStatementCap | undefined;
     const asOfSource: ChargeStatement["asOfSource"] = ctx.frozenAt ? "frozen" : requested ? "requested" : "now";
@@ -1168,6 +1168,7 @@ export class ChargeService {
     tenantId: string,
     processId: string,
     now: Date = new Date(),
+    asOfDate?: string,
   ): Promise<{
     readonly currency: string;
     readonly items: ReadonlyArray<{ readonly kind: Exclude<ChargeKind, "ADJUSTMENT">; readonly subtotalCents: number; readonly count: number }>;
@@ -1196,13 +1197,30 @@ export class ChargeService {
     // TOTAL DEVIDO byte-idêntico ao da CONSULTA (getPublicSummary): MESMO clamp GLOBAL — max(0, Σ líquido de TODAS as
     // exigíveis). REUSA getPublicSummary; NUNCA soma subtotais clampados por-kind (com um kind de líquido negativo daria
     // REMOVAL +150,00 · ADDITIONAL −0,20 → 150,00 no dossiê × 149,80 na consulta — MÉDIA-1/R-omega5p-pr17).
-    const { totalDueCents, underReview } = await this.getPublicSummary(tenantId, processId);
+    const { totalDueCents: dueNowCents, underReview: legacyReview } = await this.getPublicSummary(tenantId, processId);
+    let totalDueCents = dueNowCents;
+    let underReview = legacyReview;
     // capReached: reusa o motor de acumulação (mesma projeção do getStatement) — asOf congelado quando frozen.
     let capReached = false;
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (ctx?.enteredAt) {
-      const asOf = effectiveAsOf(ctx.frozenAt, now);
+      const requested = statementProjectionInstant(asOfDate, now, ctx.timezone);
+      const asOf = effectiveAsOf(ctx.frozenAt, requested ?? now);
       capReached = summarizeAccrual(buildAccrualParams(ctx, asOf)).capReached;
+      if (asOfDate !== undefined) {
+        // B-LEG-M03-07 A-02 — as diárias até a data pedida saem do mesmo motor do extrato. Sem projeção não há valor a mostrar.
+        const { projection } = await this.projectAuctionStatement(ctx, lines, now, asOfDate, this.resolveTariff);
+        if (projection!.blocked) underReview = true;
+        const projectedCents = moneyToCents(projection!.total);
+        totalDueCents += projectedCents;
+        if (projection!.lines.length > 0) {
+          const index = items.findIndex((item) => item.kind === "DAILY");
+          const daily = items[index] ?? { kind: "DAILY" as const, subtotalCents: 0, count: 0 };
+          const projectedItem = { ...daily, subtotalCents: daily.subtotalCents + projectedCents, count: daily.count + projection!.lines.length };
+          if (index >= 0) items[index] = projectedItem;
+          else items.splice(items.filter((item) => item.kind === "REMOVAL").length, 0, projectedItem);
+        }
+      }
     }
     return { currency, items, capReached, totalDueCents, ...(underReview ? { underReview } : {}) };
   }
@@ -1248,7 +1266,8 @@ export class ChargeService {
     tenantId: string,
     processId: string,
     now: Date = new Date(),
-  ): Promise<{ dueCents: number; overAccruedUnreconciled: boolean; currency: string } | undefined> {
+    asOfDate?: string,
+  ): Promise<{ dueCents: number; overAccruedUnreconciled: boolean; currency: string; projectedAt?: Date } | undefined> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (!ctx) return undefined;
     const lines = await this.repository.listCharges({ tenantId, processId });
@@ -1260,7 +1279,16 @@ export class ChargeService {
     // Veículo do sistema antigo em conferência: o valor ainda não está fechado, então a cobrança on-line recusa.
     const legacyHold = ctx.legacyHold === true;
     const overAccruedUnreconciled = legacyHold ? true : hasUnreconciledOverAccrual;
-    return { dueCents, overAccruedUnreconciled, currency };
+    if (asOfDate === undefined) return { dueCents, overAccruedUnreconciled, currency };
+    // B-LEG-M03-07 A-02 — cotação de outro dia: soma as diárias que o motor do extrato projeta até lá. Leitura pura.
+    // Projeção bloqueada (sem tarifa, em conferência) recusa como conta não fechada, nunca repete o valor de hoje.
+    const { projection } = await this.projectAuctionStatement(ctx, lines, now, asOfDate, this.resolveTariff);
+    return {
+      dueCents: dueCents + moneyToCents(projection!.total),
+      overAccruedUnreconciled: overAccruedUnreconciled || projection!.blocked !== undefined,
+      currency,
+      projectedAt: statementProjectionInstant(asOfDate, now, ctx.timezone)!,
+    };
   }
 
   // B-LEG-M01-03 (conserto SEG-7-12-01 + A-01) — reconciliação das diárias quando a data de entrada é corrigida.

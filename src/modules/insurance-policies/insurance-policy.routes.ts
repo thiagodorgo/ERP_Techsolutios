@@ -79,8 +79,44 @@ export function createInsurancePolicyRouter(
     }),
   );
 
+  // B-FROTA-INTERLIGADA F4-SEGURO (D-DONO-3012-SEGURO-PARCELAS) — agenda de parcelas do seguro: a pessoa
+  // informa a 1ª data e a quantidade, o sistema SUGERE (preview, nada grava), ela corrige e grava; UMA
+  // conta a pagar por parcela, UMA VEZ SÓ. Permissões REUSADAS (sem chave nova): leitura da apólice + tela
+  // da Frota + escrita/leitura de título financeiro — as mesmas da porta única e da conferência (F7).
+  router.get(
+    "/insurance-policies/:id/payable/installments/preview",
+    requirePermission(INSURANCE_POLICY_PERMISSIONS.read),
+    requirePermission(INSURANCE_SCREEN_PERMISSION),
+    requirePermission("financial_titles:create"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.previewPayableSchedule(request));
+    }),
+  );
+
+  router.get(
+    "/insurance-policies/:id/payable/installments",
+    requirePermission(INSURANCE_POLICY_PERMISSIONS.read),
+    requirePermission(INSURANCE_SCREEN_PERMISSION),
+    requirePermission("financial_titles:read"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listPayableSchedule(request));
+    }),
+  );
+
+  router.post(
+    "/insurance-policies/:id/payable/installments",
+    requirePermission(INSURANCE_POLICY_PERMISSIONS.read),
+    requirePermission(INSURANCE_SCREEN_PERMISSION),
+    requirePermission("financial_titles:create"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.launchPayableSchedule(request));
+    }),
+  );
+
   // Ω4C PR-02 — Contas a Pagar por origem: POST/DELETE/GET /insurance-policies/:id/payable. resolveOwnership
   // usa o service.get() do PRÓPRIO módulo (404 cross-tenant nativo) antes de tocar título. Herda tenant+RBAC.
+  // F4-SEGURO: a retirada (DELETE) é da AGENDA inteira — todas as parcelas não pagas, ou nenhuma; parcela
+  // paga não muda. A desativação de UMA parcela só não existe (recusa parcial).
   router.use(
     "/insurance-policies",
     createPayableSourceRoutes({
@@ -88,6 +124,7 @@ export function createInsurancePolicyRouter(
       resolveOwnership: async (actor, sourceId) => {
         await (await resolveService()).get(actor, sourceId);
       },
+      removePayable: async (actor, sourceId) => (await resolveService()).removePayableSchedule(actor, sourceId),
     }),
   );
 

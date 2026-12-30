@@ -49,6 +49,7 @@ import {
   legacyAccrualFields,
   legacyHoldUnderLockError,
   removalAlreadyChargedError,
+  settledLedgerCents,
   withReceiptEntryNotice,
   type ChargeRepository,
   type CheckpointRunInput,
@@ -738,11 +739,9 @@ export class PrismaChargeRepository implements ChargeRepository {
       RETURNING id
     `;
     const chargeIds = settled.map((row) => row.id);
-    const totals = await this.client.$queryRaw<Array<{ sum: string | null }>>`
-      SELECT COALESCE(SUM(total_amount), 0)::text AS sum FROM process_charges
-      WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
-    `;
-    const settledTotal = toMoneyString(Number(totals[0]?.sum ?? "0"));
+    // Mesma conta do repositório em memória, no livro já com os estornos desta transação (SETTLED_TOTAL_NO_EXCESS).
+    const book = await this.listCharges({ tenantId: input.tenantId, processId: input.processId });
+    const settledTotal = centsToMoney(settledLedgerCents(book));
     if (chargeIds.length > 0 || estornoCount > 0) {
       const head = await this.lockProcess(input.tenantId, input.processId);
       await this.appendChargeEventTx(input.tenantId, input.processId, head!, {

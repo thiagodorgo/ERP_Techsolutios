@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 
-import { Alert, Button, Input, Modal, Select } from "../../../../components/ui";
+import { StatePanel } from "../../../../components/patterns";
+import { Button, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { createTransportador } from "../reboques.service";
 import type { ReboquesApiContext, TransportadorCreatePayload, TransportadorOption } from "../reboques.types";
@@ -61,9 +62,7 @@ export function TransportadorFormModal({ context, onClose, onCreated }: Props) {
     <Modal size="lg" open title="Novo transportador" onClose={() => { if (!saving) onClose(); }}>
       <form onSubmit={submit} noValidate className="page-stack">
         {error ? (
-          <div role="alert">
-            <Alert title="Não foi possível salvar" tone="danger">{error}</Alert>
-          </div>
+          <StatePanel embedded tone="error" title="Não foi possível salvar" detail={error} />
         ) : null}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "var(--space-16)", alignItems: "start" }}>
           <Input id="transporter-name" label="Nome *" value={name} autoComplete="off" onChange={(event) => setName(event.target.value)} />

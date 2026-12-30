@@ -1,5 +1,4 @@
 import { AlarmClock, Ban, CalendarClock, CheckCircle2, ChevronDown, Pencil, Plus, RotateCcw, Wrench } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -9,7 +8,7 @@ import { useDenseListPalette } from "../../../../components/dense-list/useDenseL
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import type { KpiStatCardProps } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
+import { Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -90,41 +89,6 @@ const STATUS_FILTER_LABEL: Record<MaintenanceStatus, string> = {
   cancelada: "Canceladas",
 };
 const LATE_LABEL = "Agendadas em atraso";
-
-const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
-const chartStyle: CSSProperties = { flex: "1 1 300px", minWidth: 0 };
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between", marginBottom: "var(--space-10)" };
-const filterGroupStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
-const descriptionStyle: CSSProperties = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
-const menuWrapStyle: CSSProperties = { position: "relative", display: "inline-block" };
-const menuOverlayStyle: CSSProperties = { position: "fixed", inset: 0, zIndex: 40, background: "transparent", border: "none", cursor: "default" };
-const menuPanelStyle: CSSProperties = {
-  position: "absolute",
-  top: "calc(100% + 4px)",
-  right: 0,
-  zIndex: 41,
-  minWidth: 168,
-  display: "flex",
-  flexDirection: "column",
-  gap: "var(--space-4)",
-  padding: "var(--space-6)",
-  background: "var(--surface-panel)",
-  border: "1px solid var(--border-subtle)",
-  borderRadius: "var(--radius-6)",
-  boxShadow: "var(--shadow-overlay)",
-};
-const menuItemStyle: CSSProperties = {
-  textAlign: "left",
-  padding: "var(--space-6) var(--space-8)",
-  borderRadius: "var(--radius-4)",
-  border: "none",
-  background: "transparent",
-  color: "var(--text-primary)",
-  font: "inherit",
-  cursor: "pointer",
-};
 
 // Mês da agenda no fuso de quem usa, o mesmo da data mostrada na lista.
 function scheduledMonth(order: MaintenanceOrder): string {
@@ -322,7 +286,7 @@ export function ManutencaoPage() {
       width: items.some(isVehicleStoppedByServer) ? 236 : 112,
       sortValue: (order) => getMaintenanceStatusLabel(order.status),
       render: (order) => (
-        <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", whiteSpace: "nowrap" }}>
+        <div className="pat-maintenance-style-f95fbca5">
           <Chip tone={getMaintenanceStatusTone(order.status)}>{getMaintenanceStatusLabel(order.status)}</Chip>
           {/* B-FROTA-COMPRAS (d) — selo SÓ com o estado devolvido pelo servidor (DTO lista :69–71). */}
           {isVehicleStoppedByServer(order) ? <Chip tone="danger">Veículo parado</Chip> : null}
@@ -531,9 +495,7 @@ export function ManutencaoPage() {
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
       {actionError ? (
-        <Alert title="Ação não concluída" tone="danger">
-          {actionError}
-        </Alert>
+        <StatePanel embedded tone="error" title="Ação não concluída" detail={actionError} />
       ) : null}
 
       <div className={history ? "pat-kpi-row pat-kpi-row--3" : "pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios"} aria-busy={loading || undefined}>
@@ -559,9 +521,9 @@ export function ManutencaoPage() {
       </div>
 
       {scoped.length > 0 ? (
-        <div style={chartRowStyle}>
-          <div style={chartStyle}>
-            <Card title="Manutenções por viatura" action={<span style={countStyle}>{chartNote(byVehicle.length)}</span>}>
+        <div className="pat-fuel-chart-row">
+          <div className="pat-maintenance-chart">
+            <Card title="Manutenções por viatura" action={<span className="pat-vehicles-count">{chartNote(byVehicle.length)}</span>}>
               <ProportionBars
                 ariaLabel="Manutenções por viatura"
                 pressedKey={listFilter?.kind === "vehicle" ? listFilter.key : null}
@@ -576,8 +538,8 @@ export function ManutencaoPage() {
               />
             </Card>
           </div>
-          <div style={chartStyle}>
-            <Card title="Manutenções por mês agendado" action={<span style={countStyle}>{chartNote(byMonth.length)}</span>}>
+          <div className="pat-maintenance-chart">
+            <Card title="Manutenções por mês agendado" action={<span className="pat-vehicles-count">{chartNote(byMonth.length)}</span>}>
               <ProportionBars
                 ariaLabel="Manutenções por mês agendado"
                 pressedKey={listFilter?.kind === "month" ? listFilter.key : null}
@@ -601,14 +563,14 @@ export function ManutencaoPage() {
       <Card
         title="Manutenções"
         action={
-          <span style={countStyle}>
+          <span className="pat-vehicles-count">
             {dense.total} {dense.total === 1 ? "registro" : "registros"}
             {windowNote ? ` · ${windowNote}` : ""}
           </span>
         }
       >
-        <div style={filterRowStyle}>
-          <div style={filterGroupStyle}>
+        <div className="pat-maintenance-filter-row">
+          <div className="pat-fuel-filter-row">
             <div className="pat-os-tabs" role="tablist" aria-label="Filtrar manutenções por fluxo">
               {WORKFLOW_TABS.map((tab) => (
                 <button
@@ -624,7 +586,7 @@ export function ManutencaoPage() {
               ))}
             </div>
           </div>
-          <div style={filterGroupStyle}>
+          <div className="pat-fuel-filter-row">
             <Select
               label="Registro"
               value={dense.status}
@@ -844,7 +806,7 @@ function MaintenanceDetail({
         </div>
       </div>
       <DetailProp label="Descrição">
-        <span style={descriptionStyle}>{order.description || "—"}</span>
+        <span className="pat-service-catalog-description">{order.description || "—"}</span>
       </DetailProp>
       {canUpdate ? (
         <div className="pat-ab-detail-actions">
@@ -905,7 +867,7 @@ function StatusTransitionMenu({
   if (transitions.length === 0) return null;
 
   return (
-    <span ref={wrapRef} style={menuWrapStyle}>
+    <span ref={wrapRef} className="pat-maintenance-menu-wrap">
       <Button
         type="button"
         size="sm"
@@ -919,10 +881,10 @@ function StatusTransitionMenu({
       </Button>
       {open ? (
         <>
-          <button type="button" aria-hidden tabIndex={-1} style={menuOverlayStyle} onClick={() => setOpen(false)} />
+          <button type="button" aria-hidden tabIndex={-1} className="pat-maintenance-menu-overlay" onClick={() => setOpen(false)} />
           <div
             role="menu"
-            style={menuPanelStyle}
+            className="pat-maintenance-menu-panel"
             aria-label={`Próxima situação de ${getMaintenanceTypeLabel(order.type)}`}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
@@ -937,8 +899,8 @@ function StatusTransitionMenu({
                 ref={index === 0 ? firstItemRef : undefined}
                 type="button"
                 role="menuitem"
-                className="ui-menu-item"
-                style={menuItemStyle}
+                className="ui-menu-item pat-maintenance-style-cad05242"
+
                 onClick={() => {
                   setOpen(false);
                   onPick(transition);

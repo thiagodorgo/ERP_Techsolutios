@@ -89,7 +89,7 @@ export function EditTitleForm({
         <label className="ui-field">
           <span>Conta</span>
           <select className="ui-input" name="account_id" value={accountId} disabled={sending} onChange={(event) => setAccountId(event.target.value)}>
-            <option value="">Sem conta</option>
+            {title.accountId ? null : <option value="">Sem conta</option>}
             {accountOptions.map((account) => (
               <option key={account.id} value={account.id}>
                 {account.name}

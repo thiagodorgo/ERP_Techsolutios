@@ -1,0 +1,443 @@
+{
+  "schemaVersion": 1,
+  "id": "zz-trem-af-3012-t13",
+  "reason": "Acessos autorizados do trem AF de 30/12: portão financeiro da virada, identidade preservada na transação, prova do recibo antigo, retorno e correção do leilão, portal do leiloeiro, cartões da frota, volta da virada, aviso do provedor e pátio de base.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/database/rls.ts\t-.withPreservedIdentityRlsContext\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "Lê a identidade corrente da transação para devolvê-la ao fim do trabalho; não lê tabela."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/cutover-financial.ts\t-.createFinancialReadiness\ttx.legacyCutoverState\tlegacyCutoverState.findFirst\tlegacy_cutover_states\tPARAMETRO(tx)\t×1",
+      "reason": "Portão financeiro da virada: confere, pela organização e na transação da virada, que a carga vigente e a conferência guardada são as da evidência apresentada."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/cutover-financial.ts\t-.createFinancialReadiness\ttx.legacyReconciliationResult\tlegacyReconciliationResult.findFirst\tlegacy_reconciliation_results\tPARAMETRO(tx)\t×1",
+      "reason": "Portão financeiro da virada: confere, pela organização e na transação da virada, que a carga vigente e a conferência guardada são as da evidência apresentada."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-receipt-proof.ts\t-.readLegacyReceiptProofsTx\ttx\tRAW-SQL($queryRaw)\thistorical_record_versions\tPARAMETRO(tx)\t×1",
+      "reason": "Prova do recibo antigo: lida pela organização e pelo processo na mesma transação da conferência."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-receipt-proof.ts\t-.readLegacyReceiptProofsTx\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Prova do recibo antigo: lida pela organização e pelo processo na mesma transação da conferência."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-receipt-proof.ts\t-.readLegacyReceiptProofsTx\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Prova do recibo antigo: lida pela organização e pelo processo na mesma transação da conferência."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-receipt-proof.ts\t-.readLegacyReceiptProofsTx\ttx\tRAW-SQL($queryRaw)\tlegacy_billed_period_checks\tPARAMETRO(tx)\t×1",
+      "reason": "Prova do recibo antigo: lida pela organização e pelo processo na mesma transação da conferência."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-receipt-proof.ts\t-.readLegacyReceiptProofsTx\ttx\tRAW-SQL($queryRaw)\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Prova do recibo antigo: lida pela organização e pelo processo na mesma transação da conferência."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-fact-sources.ts\t-.remeasureLotMoney\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Volta do lote: lê os vínculos de títulos e baixas do lote pela organização; só leitura, na transação da volta. Autorizado pelo orquestrador em 30/12 (4 chaves lidas em 88185ab32), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-fact-sources.ts\t-.remeasureLotMoney\ttx.financialTitle\tfinancialTitle.findMany\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "Volta do lote: relê os títulos do lote pela organização para remedir o dinheiro; só leitura, na transação da volta. Autorizado pelo orquestrador em 30/12 (4 chaves lidas em 88185ab32), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-fact-sources.ts\t-.remeasureLotMoney\ttx.financialEntry\tfinancialEntry.findMany\tfinancial_entries\tPARAMETRO(tx)\t×3",
+      "reason": "Volta do lote: relê as baixas do lote e os estornos delas pela organização; só leitura, na transação da volta. Autorizado pelo orquestrador em 30/12 (4 chaves lidas em 88185ab32), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-result-difference-prisma.repository.ts\tnew YardTransferReader(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaAuctionSettledWithdrawal(tx) PARAMETRO(tx))\t×2",
+      "reason": "Trava de saída na correção de resultado: lê a troca de pátio aberta por organização e processo, na transação da correção. Autorizado pelo orquestrador em 30/12 (4 chaves lidas em 88185ab32), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/fiscal/cte-transport-route.repository.ts\tnew PrismaCteTransportRouteRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "O repositório do trajeto do CT-e agora nasce dentro da transação da própria organização; a chave antiga deixa de existir."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-return-prisma.repository.ts\t-.findEntryRow\ttx\tRAW-SQL($queryRaw)\tauction_return_entries\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-return-prisma.repository.ts\t-.findEntryRow\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-return-prisma.repository.ts\t-.findLotRow\ttx\tRAW-SQL($queryRaw)\tauction_lot_dispatch_attempts\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-return-prisma.repository.ts\t-.findLotRow\ttx\tRAW-SQL($queryRaw)\tauction_lot_dispatch_items\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-return-prisma.repository.ts\t-.findLotRow\ttx\tRAW-SQL($queryRaw)\tauction_lots\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-return-prisma.repository.ts\t-.findLotRow\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-return-prisma.repository.ts\t-.findLotRow\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-return-prisma.repository.ts\t-.hasOtherReviewerIn\ttx.user\tuser.findMany\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-return-prisma.repository.ts\t-.lockProcess\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-return-prisma.repository.ts\t-.readItems\ttx\tRAW-SQL($queryRaw)\tauction_attempts\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-return-prisma.repository.ts\t-.readItems\ttx\tRAW-SQL($queryRaw)\tauction_edicts\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-return-prisma.repository.ts\t-.readItems\ttx\tRAW-SQL($queryRaw)\tauction_lot_dispatch_attempts\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-return-prisma.repository.ts\t-.readItems\ttx\tRAW-SQL($queryRaw)\tauction_lot_dispatch_items\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-return-prisma.repository.ts\t-.readItems\ttx\tRAW-SQL($queryRaw)\tauction_lot_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-return-prisma.repository.ts\t-.readItems\ttx\tRAW-SQL($queryRaw)\tauction_lots\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-return-prisma.repository.ts\t-.readItems\ttx\tRAW-SQL($queryRaw)\tauction_return_entries\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-return-prisma.repository.ts\t-.readItems\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-return-prisma.repository.ts\tPrismaAuctionReturnRepository.confirmInSale\ttx\tRAW-SQL($executeRaw)\tauction_return_entries\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auctioneer-portal.repository.ts\tPrismaAuctioneerPortalRepository.recordUse\ttx\tRAW-SQL($executeRaw)\tauction_events\tPARAMETRO(tx)\t×1",
+      "reason": "Portal do leiloeiro: grava o uso da chave pela organização da própria chave, na mesma transação. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auctioneer-portal.repository.ts\tPrismaAuctioneerPortalRepository.recordUse\ttx\tRAW-SQL($executeRaw)\tauction_lot_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "Portal do leiloeiro: grava o uso da chave pela organização da própria chave, na mesma transação. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auctioneer-portal.repository.ts\tPrismaAuctioneerPortalRepository.recordUse\ttx\tRAW-SQL($executeRaw)\tauctioneer_portal_accesses\tPARAMETRO(tx)\t×1",
+      "reason": "Portal do leiloeiro: grava o uso da chave pela organização da própria chave, na mesma transação. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auctioneer-portal.repository.ts\tPrismaAuctioneerPortalRepository.recordUse\ttx\tRAW-SQL($executeRaw)\tauctioneer_portal_keys\tPARAMETRO(tx)\t×1",
+      "reason": "Portal do leiloeiro: grava o uso da chave pela organização da própria chave, na mesma transação. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auctioneer-portal.repository.ts\tPrismaAuctioneerPortalRepository.recordUse\ttx\tRAW-SQL($executeRaw)\tofficial_auctioneers\tPARAMETRO(tx)\t×1",
+      "reason": "Portal do leiloeiro: grava o uso da chave pela organização da própria chave, na mesma transação. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fleet-cards/fleet-card-prisma.repository.ts\t-.lockFleetCardInTx\ttx\tRAW-SQL($queryRaw)\tfleet_cards\tPARAMETRO(tx)\t×1",
+      "reason": "Cartões da frota: lê e grava cartão e fatura pela organização da pessoa, sob isolamento por organização. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fleet-cards/fleet-card-prisma.repository.ts\t-.lockFleetCardInTx\ttx.fleetCard\tfleetCard.findFirst\tfleet_cards\tPARAMETRO(tx)\t×1",
+      "reason": "Cartões da frota: lê e grava cartão e fatura pela organização da pessoa, sob isolamento por organização. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fleet-cards/fleet-card-prisma.repository.ts\tPrismaFleetCardRepository.create\ttx.fleetCard\tfleetCard.create\tfleet_cards\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "Cartões da frota: lê e grava cartão e fatura pela organização da pessoa, sob isolamento por organização. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fleet-cards/fleet-card-prisma.repository.ts\tPrismaFleetCardRepository.findById\ttx.fleetCard\tfleetCard.findFirst\tfleet_cards\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "Cartões da frota: lê e grava cartão e fatura pela organização da pessoa, sob isolamento por organização. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fleet-cards/fleet-card-prisma.repository.ts\tPrismaFleetCardRepository.list\ttx.fleetCard\tfleetCard.findMany\tfleet_cards\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "Cartões da frota: lê e grava cartão e fatura pela organização da pessoa, sob isolamento por organização. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fleet-cards/fleet-card-prisma.repository.ts\tPrismaFleetCardRepository.listInvoiceTitles\ttx\tRAW-SQL($queryRaw)\tfinancial_titles\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "Cartões da frota: lê e grava cartão e fatura pela organização da pessoa, sob isolamento por organização. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fleet-cards/fleet-card-prisma.repository.ts\tPrismaFleetCardRepository.listInvoiceTitles\ttx\tRAW-SQL($queryRaw)\tfuel_logs\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "Cartões da frota: lê e grava cartão e fatura pela organização da pessoa, sob isolamento por organização. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fleet-cards/fleet-card-prisma.repository.ts\tPrismaFleetCardRepository.listInvoiceTitles\ttx.financialTitle\tfinancialTitle.findMany\tfinancial_titles\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "Cartões da frota: lê e grava cartão e fatura pela organização da pessoa, sob isolamento por organização. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fleet-cards/fleet-card-prisma.repository.ts\tPrismaFleetCardRepository.listInvoices\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "Cartões da frota: lê e grava cartão e fatura pela organização da pessoa, sob isolamento por organização. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fleet-cards/fleet-card-prisma.repository.ts\tPrismaFleetCardRepository.listInvoices\ttx\tRAW-SQL($queryRaw)\tfleet_cards\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "Cartões da frota: lê e grava cartão e fatura pela organização da pessoa, sob isolamento por organização. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fleet-cards/fleet-card-prisma.repository.ts\tPrismaFleetCardRepository.listInvoices\ttx\tRAW-SQL($queryRaw)\tyards\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "Cartões da frota: lê e grava cartão e fatura pela organização da pessoa, sob isolamento por organização. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fleet-cards/fleet-card-prisma.repository.ts\tPrismaFleetCardRepository.update\ttx\tRAW-SQL($queryRaw)\tfleet_cards\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "Cartões da frota: lê e grava cartão e fatura pela organização da pessoa, sob isolamento por organização. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fleet-cards/fleet-card-prisma.repository.ts\tPrismaFleetCardRepository.update\ttx.fleetCard\tfleetCard.findFirst\tfleet_cards\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "Cartões da frota: lê e grava cartão e fatura pela organização da pessoa, sob isolamento por organização. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fleet-cards/fleet-card-prisma.repository.ts\tPrismaFleetCardRepository.update\ttx.fleetCard\tfleetCard.updateManyAndReturn\tfleet_cards\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "Cartões da frota: lê e grava cartão e fatura pela organização da pessoa, sob isolamento por organização. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-authority-prisma.ts\t-.readPreOpenRehearsal\ttx.legacyCutoverState\tlegacyCutoverState.findFirst\tlegacy_cutover_states\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: confere autoridade, ensaio e reentrada pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-authority-prisma.ts\t-.readRollbackActor\ttx.authIdentityLink\tauthIdentityLink.findUnique\tauth_identity_links\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: confere autoridade, ensaio e reentrada pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-authority-prisma.ts\t-.readRollbackActor\ttx.economicGroupMember\teconomicGroupMember.findMany\teconomic_group_members\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: confere autoridade, ensaio e reentrada pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-authority-prisma.ts\t-.verifyReentry\ttx.legacyCutoverState\tlegacyCutoverState.findFirst\tlegacy_cutover_states\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: confere autoridade, ensaio e reentrada pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-fact-sources.ts\t-.measureRealReconciliation\ttx.legacyReconciliationResult\tlegacyReconciliationResult.findMany\tlegacy_reconciliation_results\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: mede os fatos guardados pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-fact-sources.ts\t-.readCustodyPaymentFiscalFacts\ttx.custodyEvent\tcustodyEvent.findMany\tcustody_events\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: mede os fatos guardados pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-fact-sources.ts\t-.readCustodyPaymentFiscalFacts\ttx.fiscalDocument\tfiscalDocument.findMany\tfiscal_documents\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: mede os fatos guardados pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-fact-sources.ts\t-.readCustodyPaymentFiscalFacts\ttx.impoundPaymentReceipt\timpoundPaymentReceipt.findMany\timpound_payment_receipts\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: mede os fatos guardados pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-fact-sources.ts\t-.readKeptKeys\ttx.historicalRecord\thistoricalRecord.findMany\thistorical_records\tPARAMETRO(tx)\t×2",
+      "reason": "Volta da virada: mede os fatos guardados pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-fact-sources.ts\t-.readKeptKeys\ttx.legacyImportIssue\tlegacyImportIssue.findMany\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: mede os fatos guardados pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-fact-sources.ts\t-.readRealAfterOpenReconciliation\ttx.legacyReconciliationResult\tlegacyReconciliationResult.findMany\tlegacy_reconciliation_results\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: mede os fatos guardados pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-fact-sources.ts\t-.rereadCapture\ttx\tRAW-SQL($queryRaw)\tlegacy_cutover_states\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: mede os fatos guardados pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-facts-prisma.ts\t-.hasLiveDispatchLease\ttx.fiscalCteCancelAction\tfiscalCteCancelAction.count\tfiscal_cte_cancel_actions\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: confere o que nasceu depois da abertura pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-facts-prisma.ts\t-.hasLiveDispatchLease\ttx.fiscalCteDocument\tfiscalCteDocument.count\tfiscal_cte_documents\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: confere o que nasceu depois da abertura pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-facts-prisma.ts\t-.hasLiveDispatchLease\ttx.fiscalDocument\tfiscalDocument.count\tfiscal_documents\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: confere o que nasceu depois da abertura pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-facts-prisma.ts\t-.hasLiveDispatchLease\ttx.patioChargeOutbox\tpatioChargeOutbox.count\tpatio_charge_outbox\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: confere o que nasceu depois da abertura pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-facts-prisma.ts\t-.hasLiveDispatchLease\ttx.payoutOutboxEvent\tpayoutOutboxEvent.count\tpayout_outbox_events\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: confere o que nasceu depois da abertura pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-facts-prisma.ts\t-.readAfterOpenFacts\ttx.custodyEvent\tcustodyEvent.findMany\tcustody_events\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: confere o que nasceu depois da abertura pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-facts-prisma.ts\t-.readAfterOpenFacts\ttx.financialEntry\tfinancialEntry.findMany\tfinancial_entries\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: confere o que nasceu depois da abertura pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-facts-prisma.ts\t-.readAfterOpenFacts\ttx.fiscalCteDocument\tfiscalCteDocument.findMany\tfiscal_cte_documents\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: confere o que nasceu depois da abertura pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-facts-prisma.ts\t-.readAfterOpenFacts\ttx.fiscalDocument\tfiscalDocument.findMany\tfiscal_documents\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: confere o que nasceu depois da abertura pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-facts-prisma.ts\t-.readAfterOpenFacts\ttx.fiscalManualDocument\tfiscalManualDocument.findMany\tfiscal_manual_documents\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: confere o que nasceu depois da abertura pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-facts-prisma.ts\t-.readAfterOpenFacts\ttx.impoundPaymentMoneyEvent\timpoundPaymentMoneyEvent.findMany\timpound_payment_money_events\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: confere o que nasceu depois da abertura pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-facts-prisma.ts\t-.readAfterOpenFacts\ttx.impoundPaymentMoneyEvent\timpoundPaymentMoneyEvent.findMany.select.receipt\timpound_payment_receipts\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: confere o que nasceu depois da abertura pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-facts-prisma.ts\t-.readAfterOpenFacts\ttx.impoundPaymentReceipt\timpoundPaymentReceipt.findMany\timpound_payment_receipts\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: confere o que nasceu depois da abertura pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-facts-prisma.ts\t-.readAfterOpenFacts\ttx.impoundPaymentReceipt\timpoundPaymentReceipt.findMany.where.events\timpound_payment_money_events\tPARAMETRO(tx)\t×1",
+      "reason": "Volta da virada: confere o que nasceu depois da abertura pela organização, na transação da volta. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-webhook.financial.ts\t-.deliver\ttx.impoundPaymentIntent\timpoundPaymentIntent.findFirst\timpound_payment_intents\tPARAMETRO(tx)\t×1",
+      "reason": "Aviso do provedor: grava na transação da organização dona da conexão. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\t-.readReviewTx\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Conferência do período já cobrado: lê e compõe a cobrança pela organização, na transação da conferência. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\t-.readReviewTx\ttx\tRAW-SQL($queryRaw)\tlegacy_billed_period_checks\tPARAMETRO(tx)\t×1",
+      "reason": "Conferência do período já cobrado: lê e compõe a cobrança pela organização, na transação da conferência. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/vehicles/vehicle-base-yard-history.ts\t-.readVehicleBaseYardOnTx\ttx.vehicleBaseYardHistory\tvehicleBaseYardHistory.findFirst\tvehicle_base_yard_history\tPARAMETRO(tx)\t×1",
+      "reason": "Pátio de base da viatura no dia: lê o histórico pela organização, na transação recebida. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-result-difference-prisma.repository.ts\tnew PrismaChargeRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaAuctionSettledWithdrawal(tx) PARAMETRO(tx))\t×1",
+      "reason": "Correção do resultado do leilão: usa os repositórios de cobrança e saída na mesma transação da organização. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-result-difference-prisma.repository.ts\tnew PrismaReleaseRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaAuctionSettledWithdrawal(tx) PARAMETRO(tx))\t×1",
+      "reason": "Correção do resultado do leilão: usa os repositórios de cobrança e saída na mesma transação da organização. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-return-prisma.repository.ts\tnew RoleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-return-prisma.repository.ts\tnew UserPermissionGrantRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-return-prisma.repository.ts\tnew UserRoleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Retorno do leilão: lê e trava os itens do evento pela organização, na transação do serviço. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\tnew PrismaChargeRepository(tx)\tPARAMETRO(tx)\t×4",
+      "reason": "Conferência do período já cobrado: lê e compõe a cobrança pela organização, na transação da conferência. Autorizado pelo orquestrador em 30/12 (lista das 16:14), por delegação do dono de 26/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\t-.readReviewTx\ttx.historicalRecord\thistoricalRecord.findFirst\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "A leitura do registro antigo passou para a prova por versão; a chave antiga deixa de existir."
+    }
+  ]
+}

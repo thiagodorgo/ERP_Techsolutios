@@ -71,9 +71,9 @@ export function deriveMoneyProof(evidence: FinancialCutoverEvidence): void {
     .map((row) => ({ settlementKey: row.settlementKey, patio: "p1", gestor: "g1", titleCount: 1, entryCount: 1, payoutSetCount: 1 }));
   const paid = evidence.moneyGroups.filter((group) => group.field === "paid");
   const total = (side: "sourceCents" | "targetCents") => String(paid.reduce((sum, group) => sum + BigInt(group[side]), 0n));
-  evidence.snapshot.parity = [{ reportCode: "rel-1", sourceCents: total("sourceCents"), targetCents: total("targetCents") }];
+  evidence.snapshot.parity = [{ reportCode: "m10_pagamentos.pag_pago", sourceCents: total("sourceCents"), targetCents: total("targetCents") }];
   evidence.parityCompositions = [{
-    reportCode: "rel-1",
+    reportCode: "m10_pagamentos.pag_pago",
     contributions: paid.map(({ groupRef: _ref, sourceCents: _source, targetCents: _target, ...contribution }) => contribution),
   }];
 }
@@ -121,51 +121,64 @@ export const finalPackage: Change = (evidence) => {
   ];
 };
 
+/** O mesmo retrato sintético, com dinheiro, nota e paridade nas tabelas que a volta depois de abrir sabe reler. */
+export const rereadable = (snapshot: LegacyReconciliationSnapshot): LegacyReconciliationSnapshot => ({
+  ...snapshot,
+  tables: [
+    { ...snapshot.tables[0]!, sourceTable: "m10_pagamentos" },
+    { sourceTable: "m10_notas_fiscais", sourceKeys: ["nota-1"], preservedKeys: ["nota-1"], heldKeys: [], structureOnlyKeys: [] },
+  ],
+  parity: snapshot.parity.map((row) => ({ ...row, reportCode: "m10_pagamentos.pag_pago" })),
+});
+
 /** Evidência completa para outro retrato sintético: todo destino, original, espera e inventário declarado. */
 export function cutoverEvidenceFor(snapshot: LegacyReconciliationSnapshot): FinancialCutoverEvidence {
-  return cutoverEvidence((evidence) => {
-    evidence.snapshot = structuredClone(snapshot) as FinancialCutoverEvidence["snapshot"];
-    const { tables, parity, fiscal, media } = evidence.snapshot;
-    evidence.destinations = {
-      tables: tables.map((table) => ({
-        sourceTable: table.sourceTable,
-        sourceKeys: table.sourceKeys,
-        workKeys: table.preservedKeys,
-        historyKeys: [],
-        holdKeys: table.heldKeys,
-        structureOnlyKeys: table.structureOnlyKeys,
-      })),
-      archive: tables.flatMap((table) => [...table.preservedKeys, ...table.heldKeys].map((sourceKey) => ({
-        sourceTable: table.sourceTable, sourceKey, sha256: "c".repeat(64), verified: true,
-      }))),
-    };
-    evidence.holds = tables.flatMap((table) => table.heldKeys.map((sourceKey) => ({
-      sourceTable: table.sourceTable,
-      sourceKey,
-      reference: `espera-${sourceKey}`,
-      reasonCode: "aguarda_conferencia",
-      ownerRef: "resp-operacao",
-      dueAt: "2027-01-15",
-      blocksCutover: false,
-    })));
-    const declared = structuredClone(parity);
-    deriveMoneyProof(evidence);
-    evidence.parityCompositions[0]!.reportCode = declared[0]!.reportCode;
-    evidence.snapshot.parity = declared;
-    Object.assign(evidence.approvedInventory, {
-      sourceTables: tables.map((table) => table.sourceTable),
-      parityReports: declared.map((row) => row.reportCode),
-      fiscalDocuments: fiscal.map((row) => row.documentKey),
-      mediaReferences: media.map((row) => row.referenceKey),
-    });
-  });
+  return cutoverEvidence(forSnapshot(snapshot));
 }
+
+const forSnapshot = (snapshot: LegacyReconciliationSnapshot): Change => (evidence) => {
+  evidence.snapshot = structuredClone(snapshot) as FinancialCutoverEvidence["snapshot"];
+  const { tables, parity, fiscal, media } = evidence.snapshot;
+  evidence.destinations = {
+    tables: tables.map((table) => ({
+      sourceTable: table.sourceTable,
+      sourceKeys: table.sourceKeys,
+      workKeys: table.preservedKeys,
+      historyKeys: [],
+      holdKeys: table.heldKeys,
+      structureOnlyKeys: table.structureOnlyKeys,
+    })),
+    archive: tables.flatMap((table) => [...table.preservedKeys, ...table.heldKeys].map((sourceKey) => ({
+      sourceTable: table.sourceTable, sourceKey, sha256: "c".repeat(64), verified: true,
+    }))),
+  };
+  evidence.holds = tables.flatMap((table) => table.heldKeys.map((sourceKey) => ({
+    sourceTable: table.sourceTable,
+    sourceKey,
+    reference: `espera-${sourceKey}`,
+    reasonCode: "aguarda_conferencia",
+    ownerRef: "resp-operacao",
+    dueAt: "2027-01-15",
+    blocksCutover: false,
+  })));
+  const declared = structuredClone(parity);
+  deriveMoneyProof(evidence);
+  evidence.parityCompositions[0]!.reportCode = declared[0]!.reportCode;
+  evidence.snapshot.parity = declared;
+  Object.assign(evidence.approvedInventory, {
+    sourceTables: tables.map((table) => table.sourceTable),
+    parityReports: declared.map((row) => row.reportCode),
+    fiscalDocuments: fiscal.map((row) => row.documentKey),
+    mediaReferences: media.map((row) => row.referenceKey),
+  });
+};
 
 /** Pacote final sintético do corte pedido: mesmo commit, retrato, manifesto, transformador e lote. */
 export function finalEvidenceFor(
   identity: Record<"approved_head" | "snapshot_sha256" | "manifest_sha256" | "transformer_version", string>, batchId: string,
+  snapshot?: LegacyReconciliationSnapshot,
 ): FinancialCutoverEvidence {
-  return cutoverEvidence(finalPackage, (evidence) => {
+  return cutoverEvidence(finalPackage, ...(snapshot ? [forSnapshot(snapshot)] : []), (evidence) => {
     evidence.approvedHead = identity.approved_head;
     for (const acceptance of evidence.acceptances) acceptance.head = identity.approved_head;
     evidence.sourceSnapshotSha256 = identity.snapshot_sha256;

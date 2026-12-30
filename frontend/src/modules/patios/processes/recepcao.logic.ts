@@ -1,6 +1,7 @@
 import { evaluationError, evaluationValues, FUEL_OPTIONS, PLATE_OPTIONS, type EvaluationField } from "./evaluation.logic";
 import { entryDateInputValue, entryDateToIso } from "./processes.adapter";
 import type { EntrySuggestion, ImpoundStatus, InspectionData, InspectionPhotoPositionDescriptor, InspectionPhotoStage, InspectionView, SignatureStatus } from "./processes.types";
+import { newActionId } from "../../../lib/action-id";
 
 // B-FECHA-RECEPCAO-TELA (F1b) — regras puras do painel "Recepção do veículo". O servidor é a autoridade: aqui só se diz o
 // que falta (a mesma regra de `hasMinimumIntakeData` e das posições obrigatórias que ele devolve), o que mudou no
@@ -276,7 +277,7 @@ export const FIX_FIELD_MESSAGE = "Corrija o campo marcado para salvar o que falt
 
 /** Chave de reenvio da foto: a mesma em cada nova tentativa do MESMO arquivo escolhido. */
 export function newPhotoActionId(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `recepcao-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  return newActionId();
 }
 
 // F2 — sugestões da vistoria do app. Pintura e objetos internos não têm item equivalente no app e ficam sem sugestão.

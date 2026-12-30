@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { calls, dialog, FINANCE, json, mount, plain, press, button, refuse, rows, title, uuid, writes, type Call } from "./helpers/finance-live";
@@ -78,6 +79,24 @@ test("[F3-11] cadastro: envia o corpo certo, e a recusa do servidor aparece com 
   assert.equal(dialog(container) ?? null, null);
   assert.match(plain(container), /Cartão verde cadastrado/);
   assert.deepEqual(writes().at(-1)!.body, { label: "Cartão verde", operator_name: "Operadora Modelo", last_digits: null, closing_day: 31, due_day: 10 });
+  await screen.unmount();
+});
+
+test("[F3-11] cadastro: a tela marca como obrigatório o mesmo que o servidor cobra, e sem eles nada é enviado", async () => {
+  const LABELS: Readonly<Record<string, string>> = { card_label: "Apelido", operator_name: "Operadora", closing_day: "Fecha no", due_day: "Vence no" };
+  const registry = JSON.parse(readFileSync(new URL("../../config/requisitos-de-criacao.json", import.meta.url), "utf8"));
+  const demanded = (registry.cadastros.fleetCard.exige as string[]).map((field) => LABELS[field]);
+  const screen = await mount(FinanceiroPage, { url: URL_CARTOES, respond: server() });
+  await press(button(screen.container, "Novo cartão"));
+  const form = dialog(screen.container)!;
+  const fields = [...form.querySelectorAll("label")].map((label) => ({
+    name: plain(label.querySelector("span")!), required: label.querySelector("input, select")!.hasAttribute("required"),
+  }));
+  assert.deepEqual(fields.filter(({ required }) => required).map(({ name }) => name).sort(), demanded.map((name) => `${name} *`).sort());
+  assert.deepEqual(fields.filter(({ required }) => !required).map(({ name }) => name), ["Dígitos finais (opcional)"]);
+  await submit(form);
+  assert.equal(dialog(screen.container)!.querySelectorAll('[aria-invalid="true"]').length, demanded.length);
+  assert.deepEqual(writes(), []);
   await screen.unmount();
 });
 

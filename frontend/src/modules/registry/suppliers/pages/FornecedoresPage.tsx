@@ -1,11 +1,12 @@
 import { AlertCircle, Archive, CheckCircle2, Pencil, Plus, RefreshCw, Wrench } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Card, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -203,6 +204,18 @@ function FornecedoresScreen() {
 
   const dense = useDenseList<SupplierItem>({ items: baseItems, columns, filter: filterSuppliers, defaultSort: { key: "name", dir: "asc" } });
 
+  // A busca da sidebar usa a mesma janela, ordenação e filtros da lista; a escolha abre o detalhe.
+  const { firstSearchPage, setSearch } = dense;
+  const findInSidebar = useCallback((search: string) => firstSearchPage(search).map((item) => ({
+    id: item.id,
+    label: item.name,
+    open: () => {
+      setSearch(search);
+      setExpandedId(item.id);
+    },
+  })), [firstSearchPage, setSearch]);
+  usePaletteSource(canRead && source === "api" && !loading ? findInSidebar : null);
+
   function applyFilter(next: ListFilter | null) {
     setFilter((current) => (current && next && current.kind === next.kind && current.value === next.value ? null : next));
     setExpandedId(null);
@@ -218,7 +231,6 @@ function FornecedoresScreen() {
       actions={
         canRead ? (
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, documento, contato ou categoria…" />
             {canCreate ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
                 <Plus size={15} aria-hidden /> Novo fornecedor
@@ -284,6 +296,7 @@ function FornecedoresScreen() {
       ) : null}
 
       <FilterChip label={filter ? (filter.kind === "card" ? CARD_LABELS[filter.value] : `Categoria: ${categoryName(filter.value)}`) : null} onClear={() => applyFilter(null)} />
+      <FilterChip label={dense.search.trim() ? `Busca: ${dense.search.trim()}` : null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
 
       <Card title="Fornecedores cadastrados" action={<span>{noData ? "—" : `${dense.total} registro(s)${truncatedHint ? ` · ${truncatedHint} de ${total}` : ""}`}</span>}>
         <div className="pat-os-tabs" role="tablist" aria-label="Filtrar fornecedores por situação">

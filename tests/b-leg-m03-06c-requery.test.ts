@@ -5,6 +5,8 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 import type { Prisma } from "@prisma/client";
 import express from "express";
+import { createOwnerPortalRouter } from "../src/modules/owner-portal/owner-portal.routes.js";
+import { InMemoryPortalAccessLogRepository, signOwnerSession } from "../src/modules/portal-shared/index.js";
 import type { PayoutObligationReceiptDecision } from "../src/modules/payouts/payout-obligation.types.js";
 import { settleConfirmedPayoutCredits } from "../src/modules/payouts/payout-settlement.service.js";
 import { stripeCapture, withSignedF1Webhook } from "./helpers/m05-03-signed-webhook.js";
@@ -571,6 +573,71 @@ test("CA-X1 / CA-4: authenticated public process reuses the provider applicator 
   assert.equal((await w.intents.findById(w.tenantId, w.intent.id))?.appliedCents, 1000);
   assert.equal((await events.listByProvider("stripe")).length, 1);
 });
+test("T-R1-REQUERY-E2E: portal confirma pela baixa real e a repetição preserva um único recebimento", async () => {
+  const w = await world(undefined, undefined, randomUUID());
+  const reference = "patio:" + w.intent.id;
+  const event = {
+    eventId: "evt_portal_capture", kind: "payment_intent.succeeded", occurredAt: paidAt.toISOString(),
+    externalReference: reference, chargeId: w.resourceId, providerIntentId: w.resourceId, providerChargeId: "ch_portal",
+  };
+  const charge = {
+    status: "paid" as const, paidCents: 1100, paidAt: event.occurredAt,
+    raw: { id: w.resourceId, externalReference: reference, providerIntentId: w.resourceId,
+      providerChargeId: event.providerChargeId, method: "pix", ledgerReference: "pcl_" + w.intent.id, adjustmentPending: false },
+  };
+  const statements = new InMemoryStatementRepository(() => now);
+  const statementService = new StatementService(statements, { resolve: async () => ({ kind: "skip", reason: "no_subscription" }) },
+    { record: async () => {} });
+  const events = new InMemoryWebhookEventRepository();
+  const requery = composePatioRequery({
+    events, refs: new InMemoryStatementRefRepository(),
+    settlement: new StatementSettlementService(statements, statementService),
+    runner: w.runner, resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
+    findIntent: w.intents.findById.bind(w.intents), now: () => now,
+    resolvePort: async () => ({
+      async listPatioEvents() { return { events: [event] }; },
+      async observePatioPayment(): Promise<PatioPaymentObservation> { return { status: "confirmed", event, charge }; },
+      async getCharge() { return charge; },
+    }),
+    async projectConfirmedStripe05bFee() {}, payoutAllocation: "outside_provider",
+  });
+  const payments = new ImpoundPaymentService(w.intents, undefined, { isEnabled: async () => true },
+    () => now, undefined, undefined, undefined, w.runner, requery);
+  const audit = new InMemoryPortalAccessLogRepository();
+  const secret = "segredo-sintetico-do-portal";
+  const app = express();
+  app.use(express.json());
+  app.use(createOwnerPortalRouter(async () => { throw new Error("Porta inesperada"); }, {
+    tenantId: w.tenantId, sessionSecret: secret, logSecret: "log-sintetico-do-portal",
+    resolvePayments: async () => payments, resolveAudit: async () => audit,
+  }));
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    await once(server, "listening");
+    const token = await signOwnerSession({ processId: w.process.id }, { secret });
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/payment-intent/requery`;
+    for (const attempt of [1, 2]) {
+      const response = await fetch(url, { method: "POST", body: "{}",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" } });
+      assert.equal(response.status, 200, `consulta ${attempt}`);
+      const { data } = await response.json();
+      assert.equal(data.status, "settled");
+      assert.equal(data.paidAmountLabel.replace(/\s/g, " "), "R$ 11,00");
+      assert.deepEqual(Object.keys(data).sort(), [
+        "checkoutAvailable", "expiresAt", "method", "paidAmountLabel", "paidAt", "platformFeeLabel",
+        "providerFeeLabel", "status", "totalPayableLabel", "yardAmountLabel",
+      ]);
+      assert.equal((await w.runner.listSettlementsByProcess(w.tenantId, w.process.id)).length, 1);
+      assert.equal((await events.listByProvider("stripe")).length, 1);
+    }
+    assert.equal(audit.readForTests().filter(row => row.action === "PAYMENT_REQUERY_REQUESTED").length, 2);
+    assert.equal((await w.intents.findById(w.tenantId, w.intent.id))?.appliedCents, 1000);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});
+
 test("CA-4: a processed capture held after cancellation is not a confirmed public payment", async () => {
   const w = await world(undefined, undefined, randomUUID());
   w.intents.seedIntentForTests({ ...w.intent, status: "cancelled", cancelReason: "cancel" });

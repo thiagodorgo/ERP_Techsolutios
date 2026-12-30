@@ -1,7 +1,7 @@
 import 'package:equatable/equatable.dart';
 
 /// Viatura selecionável (cadastro) para vincular a uma OS.
-/// Origem: GET /api/v1/vehicles (envelope `{ data: { items: [...] } }`).
+/// Origem: GET /api/v1/work-orders/vehicle-options (envelope `{ items: [...] }`).
 class VehicleOption extends Equatable {
   const VehicleOption({
     required this.id,

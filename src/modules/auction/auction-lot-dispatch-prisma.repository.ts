@@ -288,11 +288,17 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
       `;
       if (rows.length === 0) return [];
 
+      // Baixa pelo link do e-mail ou pelo portal do leiloeiro: vale a mais recente.
+      const dispatchIds = rows.map((row) => row.id);
       const downloads = await tx.$queryRaw<Array<{ dispatch_id: string; downloaded_at: Date | null }>>`
         SELECT dispatch_id::text, max(downloaded_at) AS downloaded_at
-          FROM auction_lot_dispatch_tokens
-         WHERE tenant_id=${tenantId}::uuid AND dispatch_id=ANY(${rows.map((row) => row.id)}::uuid[])
-           AND kind='DOWNLOAD'
+          FROM (
+            SELECT dispatch_id, downloaded_at FROM auction_lot_dispatch_tokens
+             WHERE tenant_id=${tenantId}::uuid AND dispatch_id=ANY(${dispatchIds}::uuid[]) AND kind='DOWNLOAD'
+            UNION ALL
+            SELECT dispatch_id, occurred_at FROM auctioneer_portal_accesses
+             WHERE tenant_id=${tenantId}::uuid AND dispatch_id=ANY(${dispatchIds}::uuid[]) AND action='DOWNLOAD'
+          ) AS downloads
          GROUP BY dispatch_id
       `;
       const downloadedByDispatch = new Map(downloads.map((row) => [row.dispatch_id, row.downloaded_at]));

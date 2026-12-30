@@ -9,6 +9,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { resolvePlatformMarginSnapshot, type PayoutPlatformMarginRule } from "../payouts/payout-platform-margin.service.js";
 import {
   buildVehicleMarginReport,
+  withVehicleDirectMarginReport,
   type VehicleMarginReport,
   type VehicleDirectMarginReportRow,
   type VehicleMarginReportRate,
@@ -81,7 +82,7 @@ export function createVehicleMarginReportRepository(client: PrismaClient): Vehic
           })),
           rateAt,
         );
-        return directRows.length ? { ...external, directRows } : external;
+        return withVehicleDirectMarginReport(external, directRows);
       });
     },
   };

@@ -87,7 +87,7 @@ export type DamageResponsibleStatementInput = {
  *   findActiveBySource) reused from the Multa (PR-07). No REST route is exposed for them.
  */
 export type DamageReferenceResolvers = ResponsibleReferences & {
-  readonly resolveVehicle?: (actor: DamageActorContext, id: string) => Promise<boolean>;
+  readonly resolveVehicle?: (actor: DamageActorContext, id: string, workOrderId?: string) => Promise<boolean>;
   readonly resolveWorkOrder?: (actor: DamageActorContext, id: string) => Promise<boolean>;
   // B-FROTA-DANO-APROVACAO (CA-07) — retorna o `user_id` do PROFISSIONAL responsável (ou undefined quando
   // inexistente/cross-tenant): o motorista do próprio dano também não decide (403 damage_discount_own_debit).
@@ -109,6 +109,7 @@ export class DamageService {
   async list(actor: DamageActorContext, query: RawRecord) {
     const input: ListDamagesInput = {
       tenantId: actor.tenantId,
+      visibleTo: actor.userId,
       vehicleId: parseOptionalUuid(query.vehicle_id ?? query.vehicleId, "vehicleId"),
       workOrderId: parseOptionalUuid(query.work_order_id ?? query.workOrderId, "workOrderId"),
       status: parseOptionalDamageStatus(query.status),
@@ -124,7 +125,8 @@ export class DamageService {
 
   async create(actor: DamageActorContext, body: RawRecord): Promise<Damage> {
     const vehicleId = parseRequiredUuid(body.vehicle_id ?? body.vehicleId, "vehicleId");
-    await this.assertVehicleReference(actor, vehicleId);
+    const requestedOrder = body.work_order_id ?? body.workOrderId;
+    await this.assertVehicleReference(actor, vehicleId, typeof requestedOrder === "string" ? requestedOrder : undefined);
 
     const workOrderId = parseRequiredUuid(body.work_order_id ?? body.workOrderId, "workOrderId");
     await this.assertWorkOrderReference(actor, workOrderId);
@@ -219,7 +221,7 @@ export class DamageService {
     damageId: string,
   ): Promise<{ readonly damage: Damage; readonly attachments: readonly DamageAttachment[]; readonly statementDebit?: DamageStatementDebit }> {
     const damage = await this.getEntity(actor, damageId);
-    const attachments = await this.repository.listAttachments(actor.tenantId, damage.id);
+    const attachments = await this.repository.listAttachments(actor.tenantId, damage.id, actor.userId);
     const statementDebit = await this.getActiveStatementDebit(actor, damage.id);
 
     return { damage, attachments, statementDebit };
@@ -377,7 +379,7 @@ export class DamageService {
       discountProposedInstallments: nextProposedInstallments,
       discountProposedFirstDueDate: nextProposedFirstDueDate,
     };
-    const updated = await this.repository.update(input);
+    const updated = await this.repository.update(input, actor.userId);
 
     if (!updated) {
       throw new DamageError(404, "DAMAGE_NOT_FOUND", "not_found", "Damage was not found.");
@@ -503,7 +505,7 @@ export class DamageService {
     // Ensures the damage exists in-tenant (404 otherwise) before listing photos.
     const damage = await this.getEntity(actor, damageId);
 
-    return this.repository.listAttachments(actor.tenantId, damage.id);
+    return this.repository.listAttachments(actor.tenantId, damage.id, actor.userId);
   }
 
   /**
@@ -557,7 +559,7 @@ export class DamageService {
         marker: upload.marker,
         metadata: {},
         createdBy: actor.userId,
-      });
+      }, actor.userId);
 
       if (!attachment) {
         throw new DamageError(404, "DAMAGE_NOT_FOUND", "not_found", "Damage was not found.");
@@ -588,7 +590,7 @@ export class DamageService {
   ): Promise<DamageAttachment> {
     const attachment = await this.getAttachmentEntity(actor, damageId, attachmentId);
 
-    const removed = await this.repository.deleteAttachment(actor.tenantId, attachment.damageId, attachment.id);
+    const removed = await this.repository.deleteAttachment(actor.tenantId, attachment.damageId, attachment.id, actor.userId);
 
     if (!removed) {
       throw new DamageError(404, "DAMAGE_ATTACHMENT_NOT_FOUND", "attachment_not_found", "Damage attachment was not found.");
@@ -605,7 +607,7 @@ export class DamageService {
   }
 
   private async getEntity(actor: DamageActorContext, damageId: string): Promise<Damage> {
-    const damage = await this.repository.findById(actor.tenantId, parseRequiredUuid(damageId, "damageId"));
+    const damage = await this.repository.findById(actor.tenantId, parseRequiredUuid(damageId, "damageId"), actor.userId);
 
     if (!damage) {
       throw damageNotFound();
@@ -625,6 +627,7 @@ export class DamageService {
       actor.tenantId,
       damage.id,
       parseRequiredUuid(attachmentId, "attachmentId"),
+      actor.userId,
     );
 
     if (!attachment) {
@@ -634,9 +637,9 @@ export class DamageService {
     return attachment;
   }
 
-  private async assertVehicleReference(actor: DamageActorContext, vehicleId: string): Promise<void> {
+  private async assertVehicleReference(actor: DamageActorContext, vehicleId: string, workOrderId?: string): Promise<void> {
     const resolver = this.references.resolveVehicle;
-    const exists = resolver ? await resolver(actor, vehicleId) : false;
+    const exists = resolver ? await resolver(actor, vehicleId, workOrderId) : false;
 
     if (!exists) {
       throw new DamageError(
@@ -885,12 +888,17 @@ async function createPrismaDamageService(): Promise<DamageService> {
  */
 function createDefaultReferenceResolvers(): DamageReferenceResolvers {
   return {
-    resolveVehicle: async (actor, id) => {
+    // B-VIATURA-PATIO-BASE — a viatura tem de estar no alcance de quem registra. Exceção: viatura emprestada. Quem lê a OS em que
+    // ela rodou registra a avaria dessa OS, senão o dano na rua ficaria sem registro.
+    resolveVehicle: async (actor, id, workOrderId) => {
       try {
-        const service = await createDefaultVehicleService();
-        await service.get(actor, id);
-
+        await (await createDefaultVehicleService()).getVisible(actor, id);
         return true;
+      } catch {
+        if (!workOrderId) return false;
+      }
+      try {
+        return (await (await createDefaultWorkOrderService()).getForRead(actor, workOrderId)).vehicleId === id;
       } catch {
         return false;
       }

@@ -1,8 +1,8 @@
-import type { CSSProperties } from "react";
+import { StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { ApiError } from "../../../../services/api/client";
 import { useCallback, useEffect, useState, useRef } from "react";
 
-import { Alert, Button, Chip, Modal } from "../../../../components/ui";
+import { Button, Chip, Modal } from "../../../../components/ui";
 import {
   canConfirmWorkshopAppointment,
   canUseWorkshopTransitions,
@@ -34,12 +34,6 @@ import type {
 
 const STEP_ORDER: readonly WorkshopStatus[] = ["scheduled", "confirmed", "in_service", "done"];
 
-const flowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-8)", listStyle: "none", padding: 0, margin: "var(--space-8) 0" };
-const factsStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "var(--space-8)", marginBottom: "var(--space-12)" };
-const factLabelStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const hintStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)", flexWrap: "wrap" };
-const stepDoneStyle: CSSProperties = { opacity: 0.65 };
 
 const LOAD_FAILED = "Não foi possível carregar o agendamento desta manutenção.";
 
@@ -138,29 +132,24 @@ export function WorkshopScheduleModal({
 
   return (
     <Modal title="Agendamento da oficina" size="lg" open onClose={onClose}>
-      {loading ? <p style={hintStyle}>Carregando o agendamento…</p> : null}
+      {loading ? <p className="pat-maintenance-muted">Carregando o agendamento…</p> : null}
 
       {!loading && loadError ? (
-        <Alert title={shown ? "Não foi possível atualizar" : "Não foi possível carregar"} tone="danger">
-          {loadError}
-          <Button type="button" size="sm" variant="secondary" onClick={() => { setLoading(true); void loadDetail(); }}>
-            Tentar novamente
-          </Button>
-        </Alert>
+        <StatePanel embedded tone="error" title={shown ? "Não foi possível atualizar" : "Não foi possível carregar"} detail={loadError} actions={<StatePanelAction variant="secondary" label="Tentar novamente" onClick={() => { setLoading(true); void loadDetail(); }} />} />
       ) : null}
 
       {!loading && shown ? (
         <>
-          <div style={flowStyle} aria-label="Etapa do agendamento da oficina">
+          <div className="pat-maintenance-flow" aria-label="Etapa do agendamento da oficina">
             <Chip tone={getWorkshopStatusTone(workshopStatus)}>{getWorkshopStatusLabel(workshopStatus)}</Chip>
             {stopped ? <Chip tone="danger">Veículo parado</Chip> : null}
             {shown.vehicleRestoredAt != null && (workshopStatus === "done" || workshopStatus === "canceled") ? (
-              <span style={hintStyle}>Viatura liberada em {formatMaintenanceDateTime(shown.vehicleRestoredAt)}</span>
+              <span className="pat-maintenance-muted">Viatura liberada em {formatMaintenanceDateTime(shown.vehicleRestoredAt)}</span>
             ) : null}
           </div>
 
           {/* Fluxo de transições do serviço (scheduled → confirmed → in_service → done; cancelamento encerra). */}
-          <ol style={flowStyle} aria-label="Fluxo do agendamento da oficina">
+          <ol className="pat-maintenance-flow" aria-label="Fluxo do agendamento da oficina">
             {STEP_ORDER.map((step, index) => {
               const isCurrent = !canceled && index === currentStepIndex;
               const isDone = !canceled && currentStepIndex >= 0 && index < currentStepIndex;
@@ -168,7 +157,7 @@ export function WorkshopScheduleModal({
                 <li
                   key={step}
                   aria-current={isCurrent ? "step" : undefined}
-                  style={isDone ? stepDoneStyle : undefined}
+                  className={isDone ? "pat-maintenance-step-done" : undefined}
                 >
                   <Chip tone={isCurrent ? getWorkshopStatusTone(step) : "default"}>
                     {getWorkshopStatusLabel(step)}
@@ -180,43 +169,41 @@ export function WorkshopScheduleModal({
             {canceled ? <li aria-current="step"><Chip tone="audit">Cancelado</Chip></li> : null}
           </ol>
 
-          <div style={factsStyle}>
+          <div className="pat-maintenance-facts">
             <div>
-              <div style={factLabelStyle}>Oficina</div>
+              <div className="pat-vehicles-count">Oficina</div>
               <div>{shown.supplier ?? "—"}</div>
             </div>
             <div>
-              <div style={factLabelStyle}>Horário</div>
+              <div className="pat-vehicles-count">Horário</div>
               <div>{formatMaintenanceDateTime(shown.scheduledFor)}</div>
             </div>
             <div>
-              <div style={factLabelStyle}>Ida à oficina</div>
+              <div className="pat-vehicles-count">Ida à oficina</div>
               <div>{formatMaintenanceDateTime(shown.vehicleStoppedAt)}</div>
             </div>
             <div>
-              <div style={factLabelStyle}>Volta da oficina</div>
+              <div className="pat-vehicles-count">Volta da oficina</div>
               <div>{formatMaintenanceDateTime(shown.vehicleRestoredAt)}</div>
             </div>
           </div>
 
           {!scheduleSaved ? (
-            <p style={hintStyle}>
+            <p className="pat-maintenance-muted">
               Salve a oficina e o horário do agendamento para poder confirmar. A confirmação exige uma oficina
               do cadastro e data/hora marcadas.
             </p>
           ) : null}
 
           {feedback ? (
-            <Alert title={feedback.conflict ? "Conflito: nada foi gravado" : "Ação não concluída"} tone={feedback.conflict ? "warning" : "danger"}>
-              {feedback.message}
-            </Alert>
+            <StatePanel embedded tone="error" title={feedback.conflict ? "Conflito: nada foi gravado" : "Ação não concluída"} detail={feedback.message} />
           ) : null}
 
           {canUseWorkshopTransitions(access) && shown.createdBy != null && shown.createdBy === currentUserId && workshopStatus === "scheduled" ? (
-            <p style={hintStyle}>A confirmação do agendamento é feita por outra pessoa — quem criou a ordem não confirma.</p>
+            <p className="pat-maintenance-muted">A confirmação do agendamento é feita por outra pessoa — quem criou a ordem não confirma.</p>
           ) : null}
 
-          <footer style={footerStyle}>
+          <footer className="pat-maintenance-style-9c3c47b8">
             <Button type="button" variant="ghost" onClick={onClose} disabled={busy != null}>
               Fechar
             </Button>
@@ -238,7 +225,7 @@ export function WorkshopScheduleModal({
                   id={`maintenance-workshop-${transition.to}`}
                   variant={transition.to === "canceled" ? "danger" : "primary"}
                   // Cancelar é ação de risco: fica à esquerda, longe da ação principal.
-                  style={transition.to === "canceled" ? { marginRight: "auto", order: -1 } : { order: 1 }}
+                  className={transition.to === "canceled" ? "pat-maintenance-transition-cancel" : "pat-maintenance-transition"}
                   disabled={busy != null || missingDetails || stale}
                   title={missingDetails ? "Salve a oficina e o horário antes de confirmar" : undefined}
                   onClick={() => void applyTransition(transition.to)}

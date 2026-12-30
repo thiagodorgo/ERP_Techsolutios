@@ -6,6 +6,7 @@ import { DenseTable, type DenseColumn } from "../../../../../components/dense-li
 import { StaleDataBanner } from "../../../../../components/patterns";
 import { Alert, Chip } from "../../../../../components/ui";
 import type { AuctionEventListItem } from "../../auction.types";
+import { AcessoDoLeiloeiro } from "../../components/AcessoDoLeiloeiro";
 import { lotDispatchActions, lotDispatchAttemptLabel, lotDispatchStatusView } from "../../lot-dispatch.adapter";
 import type { LotDispatch } from "../../lot-dispatch.types";
 import { formatCountDash, formatDateTimeBr } from "./leiloes.shared";
@@ -50,12 +51,24 @@ export function EnvioLeiloeiro({ model, item, vehicleCount }: { readonly model: 
           </button>
         </div>
       ) : null}
-      {envio.dispatches.some((dispatch) => dispatch.attempts.some((attempt) => attempt.status === "SENT")) ? (
-        <div className="pat-ab-detail-actions">
-          <Link className="pat-btn" to={`/patios/leiloes?retorno=${encodeURIComponent(item.id)}`}><Undo2 size={14} aria-hidden="true" /> Retorno do leilão</Link>
-        </div>
-      ) : null}
     </section>
+  );
+}
+
+/** Ações que levam adiante um lote já enviado. Ficam na mesma linha das ações do leilão. */
+export function EnvioAcoes({ model, item }: { readonly model: LeiloesViewModel; readonly item: AuctionEventListItem }) {
+  const { envio } = model;
+  const { current } = lotDispatchActions(envio.dispatches);
+  const active = envio.auctioneers?.filter((entry) => entry.active) ?? [];
+  return (
+    <>
+      {envio.dispatches.some((dispatch) => dispatch.attempts.some((attempt) => attempt.status === "SENT")) ? (
+        <Link className="pat-btn" to={`/patios/leiloes?retorno=${encodeURIComponent(item.id)}`}><Undo2 size={14} aria-hidden="true" /> Retorno do leilão</Link>
+      ) : null}
+      {model.portalAccess && active.length > 0 ? (
+        <AcessoDoLeiloeiro context={model.portalAccess} auctioneers={active} initialId={current?.auctioneerId ?? null} />
+      ) : null}
+    </>
   );
 }
 

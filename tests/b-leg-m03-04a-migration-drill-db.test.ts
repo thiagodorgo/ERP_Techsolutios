@@ -433,6 +433,26 @@ if (!connectionString) {
       stdio: "pipe",
     });
     db = createPrismaClient(targetUrl);
+    // A volta desfaz da mais nova para a mais antiga (decisão do coordenador), pelo rodapé de cada
+    // migração dependente — nunca CASCADE:
+    // - 20270114090400 e 20270114090300 penduram FKs novos em impound_payment_receipts: sem os
+    //   rodapés delas o DROP TABLE do rollback on-line morre em 2BP01;
+    // - 20270114090000 trocou o method_chk pela versão que referencia origin: o rollback on-line
+    //   derruba a coluna origin e o CHECK novo cai junto — o rodapé devolve o CHECK EXATO da 04a,
+    //   e a recusa por método inválido do T-08(b) volta a valer no banco;
+    // - 20270114070100 põe attachment_guard_receipt_snapshot em impound_manual_settlements: sem o
+    //   rodapé dela o catálogo contaria 3 gatilhos onde a 04a criou 2 (FULL.triggers).
+    for (const migration of [
+      "20270114090400_vehicle_margin_reversal",
+      "20270114090300_vehicle_connect_notice",
+      "20270114090000_impound_manual_counter_received",
+      "20270114070100_attachment_purge_live_references",
+    ]) {
+      const rollback = readFileSync(path.join(ROOT, "prisma/migrations", migration, "migration.sql"), "utf8").replace(/\r\n/g, "\n")
+        .split("-- ROLLBACK SQL\n")[1]?.split("\n").filter((line) => line.startsWith("-- ")).map((line) => line.slice(3)).join("\n");
+      assert.ok(rollback, `${migration} traz o rodapé -- ROLLBACK SQL`);
+      await db!.$transaction(splitMigrationStatements(rollback).map(({ text }) => db!.$executeRawUnsafe(text)));
+    }
     // Reposiciona apenas o esquema descartável antes da migração exercitada neste drill.
     const onlineDown = readFileSync(path.join(ROOT, "prisma/migrations/20270104110000_online_settlement_facts/migration.sql"), "utf8").replace(/\r\n/g, "\n")
       .split("-- ROLLBACK SQL\n")[1]?.split("\n").filter((line) => line.startsWith("-- ")).map((line) => line.slice(3)).join("\n");

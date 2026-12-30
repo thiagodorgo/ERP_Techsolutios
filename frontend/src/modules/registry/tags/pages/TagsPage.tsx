@@ -1,11 +1,12 @@
 import { CheckCircle2, CircleOff, FileText, Palette, Pencil, Plus } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
-import { useMemo, useState } from "react";
+import type { ReactNode } from "react";
+import { useCallback, useMemo, useState } from "react";
 
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { ActivePill, DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Button, Card, SearchBar, Skeleton } from "../../../../components/ui";
+import { Button, Card, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -34,17 +35,6 @@ const CARD_FILTERS: Record<CardFilter, { readonly label: string; readonly test: 
   inactive: { label: "Inativas", test: (tag) => !tag.isActive },
   noColor: { label: "Sem cor", test: (tag) => !tag.color },
   noDescription: { label: "Sem descrição", test: (tag) => !tag.description },
-};
-
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
-const etiquetaCellStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-8)" };
-const swatchStyle: CSSProperties = {
-  width: 12,
-  height: 12,
-  borderRadius: "50%",
-  flexShrink: 0,
-  border: "1px solid var(--border-subtle)",
-  display: "inline-block",
 };
 
 export function TagsPage() {
@@ -112,8 +102,8 @@ export function TagsPage() {
       sortable: true,
       sortValue: (tag) => tag.name,
       render: (tag) => (
-        <span style={etiquetaCellStyle}>
-          {tag.color ? <span aria-hidden style={{ ...swatchStyle, background: tag.color }} /> : null}
+        <span className="pat-tag-label">
+          {tag.color ? <span aria-hidden className="pat-tag-swatch" style={{ backgroundColor: tag.color }} /> : null}
           <strong title={tag.name}>{tag.name}</strong>
         </span>
       ),
@@ -125,7 +115,7 @@ export function TagsPage() {
       sortable: true,
       tabular: true,
       sortValue: (tag) => tag.color ?? "",
-      render: (tag) => (tag.color ? formatTagColor(tag.color) : <span style={mutedStyle}>—</span>),
+      render: (tag) => (tag.color ? formatTagColor(tag.color) : <span className="pat-cell-muted">—</span>),
     },
     {
       key: "description",
@@ -133,7 +123,7 @@ export function TagsPage() {
       width: "44%",
       sortable: true,
       sortValue: (tag) => tag.description ?? "",
-      render: (tag) => (tag.description ? <span title={tag.description}>{tag.description}</span> : <span style={mutedStyle}>—</span>),
+      render: (tag) => (tag.description ? <span title={tag.description}>{tag.description}</span> : <span className="pat-cell-muted">—</span>),
     },
     {
       key: "status",
@@ -146,6 +136,18 @@ export function TagsPage() {
   ];
 
   const dense = useDenseList<TagItem>({ items: baseItems, columns, filter: filterTags, defaultSort: { key: "name", dir: "asc" } });
+
+  // A busca da sidebar usa a mesma janela, ordenação e filtros da lista; a escolha abre o detalhe.
+  const { firstSearchPage, setSearch } = dense;
+  const findInSidebar = useCallback((search: string) => firstSearchPage(search).map((item) => ({
+    id: item.id,
+    label: item.name,
+    open: () => {
+      setSearch(search);
+      setExpandedId(item.id);
+    },
+  })), [firstSearchPage, setSearch]);
+  usePaletteSource(canRead && source === "api" && !loading ? findInSidebar : null);
 
   function toggleFilter(next: CardFilter) {
     setFilter((current) => (current === next ? null : next));
@@ -172,7 +174,6 @@ export function TagsPage() {
     <section className="page-stack work-orders-page">
       {header(
         <>
-          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, cor ou descrição…" />
           {canCreate ? (
             <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
               <Plus size={15} aria-hidden /> Nova etiqueta
@@ -191,11 +192,12 @@ export function TagsPage() {
       </div>
 
       <FilterChip label={filter ? CARD_FILTERS[filter].label : null} onClear={() => setFilter(null)} />
+      <FilterChip label={dense.search.trim() ? `Busca: ${dense.search.trim()}` : null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
 
       {unavailable && !loading ? (
         <StatePanel tone="error" title="Não foi possível carregar as etiquetas" detail={error ?? "Tente de novo em instantes."} actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />} />
       ) : (
-        <Card title="Etiquetas cadastradas" action={<span style={mutedStyle}>{dense.total} registro(s){windowNote ? ` · ${windowNote} de ${total}` : ""}</span>}>
+        <Card title="Etiquetas cadastradas" action={<span className="pat-cell-muted">{dense.total} registro(s){windowNote ? ` · ${windowNote} de ${total}` : ""}</span>}>
           <div className="pat-os-tabs" role="tablist" aria-label="Filtrar etiquetas por situação">
             {ACTIVE_TABS.map((tab) => (
               <button
@@ -280,8 +282,8 @@ function TagDetail({ tag, onEdit }: { readonly tag: TagItem; readonly onEdit?: (
           </DetailProp>
           <DetailProp label="Cor">
             {tag.color ? (
-              <span style={etiquetaCellStyle}>
-                <span aria-hidden style={{ ...swatchStyle, background: tag.color }} />
+              <span className="pat-tag-label">
+                <span aria-hidden className="pat-tag-swatch" style={{ backgroundColor: tag.color }} />
                 {formatTagColor(tag.color)}
               </span>
             ) : (

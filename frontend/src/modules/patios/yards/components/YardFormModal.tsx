@@ -60,9 +60,8 @@ const FIELD_ID: Record<string, string> = {
   financialAccountId: "yard-field-financial-account",
 };
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const sectionStyle: CSSProperties = { gridColumn: "1 / -1", marginTop: "var(--space-8)", fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--tela-texto)" };
+
 const helperStyle: CSSProperties = { display: "block", marginTop: 4, color: "var(--text-secondary)", fontSize: "var(--text-xs)" };
 // As ações (e a pergunta da conta dividida) ficam sempre à vista: só os campos rolam.
 const actionsStyle: CSSProperties = { position: "sticky", bottom: 0, zIndex: 1, background: "var(--surface-panel)", paddingTop: "var(--space-8)" };
@@ -300,7 +299,7 @@ export function YardFormModal({
           </Alert>
         ) : null}
 
-        <div style={gridStyle}>
+        <div className="pat-yards-grid">
           <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" helper="Ex.: Pátio Central" />
           <BranchSelect
             id={FIELD_ID.branchId}
@@ -352,7 +351,7 @@ export function YardFormModal({
           <div style={fullWidth}>
             <Field id={FIELD_ID.address} label="Endereço" required value={address} onChange={setAddress} error={fieldErrors.address} maxLength={240} autoComplete="off" helper="Ex.: Av. das Indústrias, 1000" />
           </div>
-          <div style={sectionStyle}>Obrigatório para o pátio funcionar</div>
+          <div className="pat-yards-section">Obrigatório para o pátio funcionar</div>
           <AccountSelect
             id={FIELD_ID.financialAccountId}
             value={financialAccountId}
@@ -415,12 +414,12 @@ export function YardFormModal({
               </Alert>
             </div>
           ) : null}
-          <div style={sectionStyle}>Dados fiscais</div>
+          <div className="pat-yards-section">Dados fiscais</div>
           <Field id={FIELD_ID.document} label="CPF/CNPJ" value={document} onChange={setDocument} error={fieldErrors.document} maxLength={18} autoComplete="off" helper="Somente números; CPF (11) ou CNPJ (14)." />
           <Field id={FIELD_ID.legalName} label="Razão social" value={legalName} onChange={setLegalName} error={fieldErrors.legalName} maxLength={240} autoComplete="off" />
           <Field id={FIELD_ID.tradeName} label="Nome fantasia" value={tradeName} onChange={setTradeName} error={fieldErrors.tradeName} maxLength={160} autoComplete="off" />
 
-          <div style={sectionStyle}>Endereço em partes</div>
+          <div className="pat-yards-section">Endereço em partes</div>
           <Field id={FIELD_ID.street} label="Logradouro" value={street} onChange={setStreet} error={fieldErrors.street} maxLength={240} autoComplete="off" />
           <Field id={FIELD_ID.addressNumber} label="Número" value={addressNumber} onChange={setAddressNumber} error={fieldErrors.addressNumber} maxLength={20} autoComplete="off" />
           <Field id={FIELD_ID.addressComplement} label="Complemento" value={addressComplement} onChange={setAddressComplement} error={fieldErrors.addressComplement} maxLength={240} autoComplete="off" />
@@ -428,13 +427,13 @@ export function YardFormModal({
           <Field id={FIELD_ID.addressCity} label="Cidade" value={addressCity} onChange={setAddressCity} error={fieldErrors.addressCity} maxLength={240} autoComplete="off" />
           <Field id={FIELD_ID.addressState} label="UF" value={addressState} onChange={setAddressState} error={fieldErrors.addressState} maxLength={2} autoComplete="off" helper="Ex.: SP" />
 
-          <div style={sectionStyle}>Contato e responsável</div>
+          <div className="pat-yards-section">Contato e responsável</div>
           <Field id={FIELD_ID.phone} label="Telefone" value={phone} onChange={setPhone} error={fieldErrors.phone} maxLength={16} inputMode="tel" autoComplete="off" helper="Com DDD; somente números." />
           <Field id={FIELD_ID.email} label="E-mail" value={email} onChange={setEmail} error={fieldErrors.email} maxLength={254} autoComplete="off" />
           <Field id={FIELD_ID.managerName} label="Responsável" value={managerName} onChange={setManagerName} error={fieldErrors.managerName} maxLength={160} autoComplete="off" />
           <Field id={FIELD_ID.managerDocument} label="CPF do responsável" value={managerDocument} onChange={setManagerDocument} error={fieldErrors.managerDocument} maxLength={14} inputMode="numeric" autoComplete="off" />
 
-          <div style={sectionStyle}>Dados bancários</div>
+          <div className="pat-yards-section">Dados bancários</div>
           <Field id={FIELD_ID.bankCode} label="Banco (código)" value={bankCode} onChange={setBankCode} error={fieldErrors.bankCode} maxLength={20} autoComplete="off" />
           <Field id={FIELD_ID.bankAgency} label="Agência" value={bankAgency} onChange={setBankAgency} error={fieldErrors.bankAgency} maxLength={20} autoComplete="off" />
           <Field id={FIELD_ID.bankAgencyDigit} label="Dígito da agência" value={bankAgencyDigit} onChange={setBankAgencyDigit} error={fieldErrors.bankAgencyDigit} maxLength={10} autoComplete="off" />
@@ -458,7 +457,7 @@ export function YardFormModal({
             ) : null}
           </div>
 
-          <div style={sectionStyle}>Vínculos</div>
+          <div className="pat-yards-section">Vínculos</div>
           <LinkSelect
             id={FIELD_ID.policeStationId}
             label="Delegacia de referência"
@@ -468,7 +467,7 @@ export function YardFormModal({
             options={links.policeStations}
             loading={links.loading}
           />
-          <div style={sectionStyle}>Coordenadas</div>
+          <div className="pat-yards-section">Coordenadas</div>
           <Field id={FIELD_ID.latitude} label="Latitude" value={latitude} onChange={setLatitude} error={fieldErrors.latitude} maxLength={12} inputMode="decimal" autoComplete="off" helper="Entre -90 e 90." />
           <Field id={FIELD_ID.longitude} label="Longitude" value={longitude} onChange={setLongitude} error={fieldErrors.longitude} maxLength={13} inputMode="decimal" autoComplete="off" helper="Entre -180 e 180." />
 

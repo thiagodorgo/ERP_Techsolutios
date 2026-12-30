@@ -110,9 +110,9 @@ test("trow: dragOver/drop via canDropOnTechnician/readDraggedWorkOrderId → onD
   assert.match(LIST_SRC, /onDropAllocate\?\.\(workOrderId, location\)/);
   assert.match(LIST_SRC, /setDropTargetId\(location\.id\)/);
   assert.match(LIST_SRC, /onDragLeave/);
-  // droptarget verde do protótipo.
-  assert.match(CSS, /\.opmap-trow\.droptarget\s*\{[^}]*rgb\(34 197 94 \/ 16%\)/);
-  assert.match(CSS, /\.opmap-trow\.droptarget\s*\{[^}]*border-color:\s*#22c55e/);
+  // droptarget verde do protótipo, pelo token de sucesso.
+  assert.match(CSS, /\.opmap-trow\.droptarget\s*\{[^}]*color-mix\(in srgb, var\(--color-status-success\) 16%, transparent\)/);
+  assert.match(CSS, /\.opmap-trow\.droptarget\s*\{[^}]*border-color:\s*var\(--color-status-success\)/);
 });
 
 // 6 — página: o drop converge no MESMO performAllocation dos demais gestos (endpoint real #241);

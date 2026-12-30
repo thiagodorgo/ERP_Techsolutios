@@ -89,7 +89,7 @@ export function usePaymentReceipts(filters: ReceiptFilters) {
   const current = loaded?.key === key && !failed?.forbidden ? loaded : null;
   const status: ReceiptPageStatus = failed?.forbidden ? "forbidden" : current ? (current.list.items.length === 0 ? "empty" : "ready") : failed ? "error" : "loading";
   return {
-    status, scopes, exportState, runExport, refresh,
+    status, scopes, exportState, runExport, refresh, context,
     list: current?.list ?? null, byStatus: current?.byStatus ?? null, byMethod: current?.byMethod ?? null,
     stale: Boolean(current && failed), errorDetail: failed?.message ?? null, updatedAt: current?.at ?? null,
   };

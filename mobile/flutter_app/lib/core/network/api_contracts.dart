@@ -32,8 +32,8 @@ class WorkOrderApiEndpoints {
   static const mobileFieldAssignments = '/api/v1/mobile/field-assignments';
   static const mobileWorkOrderSync = '/api/v1/mobile/sync/work-order-actions';
 
-  // D1 (seleção viatura/equipe): listas de cadastro para os seletores.
-  static const vehicles = '/api/v1/vehicles';
+  // A lista de alocação da OS independe da liberação das telas da Frota.
+  static const vehicles = '/api/v1/work-orders/vehicle-options';
   static const teams = '/api/v1/teams';
 
   // Os pátios em que a pessoa pode abrir OS.

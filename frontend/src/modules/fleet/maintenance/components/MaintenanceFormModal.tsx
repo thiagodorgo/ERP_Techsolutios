@@ -1,8 +1,9 @@
-import type { CSSProperties, FormEvent } from "react";
+import { StatePanel } from "../../../../components/patterns";
+import type { FormEvent } from "react";
 import { useCallback, useEffect, useState } from "react";
 
 import type { PrintReading } from "../../../../components/patterns";
-import { Alert, Button, Chip, Input, Modal, Select, Tabs } from "../../../../components/ui";
+import { Button, Chip, Input, Modal, Select, Tabs } from "../../../../components/ui";
 import { EntityAttachmentsTab } from "../../../attachments";
 import { PayableToggle } from "../../../finance/payable-source";
 import { listSuppliersFromApi } from "../../../registry/suppliers/suppliers.service";
@@ -61,32 +62,6 @@ const FIELD_ID: Record<string, string> = {
 
 const EMPTY_TOTALS: MaintenanceOrderTotals = { totalServices: 0, totalProducts: 0, total: 0, itemCount: 0 };
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const readOnlyRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)" };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const sectionTitleStyle: CSSProperties = {
-  ...fullWidth,
-  margin: "var(--space-8) 0 0",
-  paddingTop: "var(--space-8)",
-  borderTop: "1px solid var(--border-subtle)",
-  fontSize: "var(--text-sm)",
-  fontWeight: 700,
-  color: "var(--text-secondary)",
-};
-const suggestionStyle: CSSProperties = {
-  display: "flex",
-  flexWrap: "wrap",
-  alignItems: "center",
-  gap: "var(--space-8)",
-  marginTop: "var(--space-6)",
-  padding: "var(--space-6) var(--space-8)",
-  borderRadius: "var(--radius-4)",
-  background: "var(--surface-panel-muted)",
-  fontSize: "var(--text-sm)",
-  color: "var(--text-secondary)",
-};
 
 // ISO -> valor de <input type="datetime-local"> (YYYY-MM-DDTHH:mm) na hora local.
 function toDateTimeLocalValue(iso: string | null | undefined): string {
@@ -175,7 +150,6 @@ export function MaintenanceFormModal({
   const [itemError, setItemError] = useState<string | null>(null);
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
-
 
   const reloadDetail = useCallback(async () => {
     if (!order) return;
@@ -400,13 +374,12 @@ export function MaintenanceFormModal({
   const payableAmount = totals.total > 0 ? totals.total : order?.cost ?? undefined;
   const showSuggestion = odometerSuggestion !== null && !suggestionDismissed && !odometer.trim();
   const descriptionField = (
-    <div className={isEdit ? undefined : "maintenance-create__description"} style={isEdit ? fullWidth : undefined}>
+    <div className={isEdit ? "pat-maintenance-full-width" : "maintenance-create__description"}>
       <label className="ui-field">
         <span>Descrição *</span>
         <textarea
           id={FIELD_ID.description}
-          className="ui-input"
-          style={{ minHeight: isEdit ? 92 : 0, padding: "var(--space-10)", resize: "vertical" }}
+          className={isEdit ? "ui-input pat-maintenance-description pat-maintenance-description--edit" : "ui-input pat-maintenance-description"}
           rows={isEdit ? 3 : 2}
           value={description}
           maxLength={2000}
@@ -445,7 +418,7 @@ export function MaintenanceFormModal({
   return (
     <Modal title={isEdit ? "Editar manutenção" : "Nova manutenção"} size={isEdit ? "md" : "lg"} open onClose={onClose}>
       {isEdit ? (
-        <div style={{ marginBottom: "var(--space-16)" }}>
+        <div className="pat-maintenance-style-8ca980c9">
           <Tabs
             tabs={[
               { id: "form", label: "Editar" },
@@ -468,23 +441,21 @@ export function MaintenanceFormModal({
       ) : (
         <form className={isEdit ? undefined : "maintenance-create"} onSubmit={handleSubmit} noValidate>
         {serverError ? (
-          <Alert title="Não foi possível salvar" tone="danger">
-            {serverError}
-          </Alert>
+          <StatePanel embedded tone="error" title="Não foi possível salvar" detail={serverError} />
         ) : null}
 
         {isEdit && order ? (
-          <div style={{ ...fullWidth, marginBottom: "var(--space-12)" }}>
-            <span style={mutedStyle}>Situação atual</span>
-            <div style={readOnlyRowStyle}>
+          <div className="pat-maintenance-style-03af0656">
+            <span className="pat-maintenance-muted">Situação atual</span>
+            <div className="pat-maintenance-read-only-row">
               <Chip tone={getMaintenanceStatusTone(order.status)}>{getMaintenanceStatusLabel(order.status)}</Chip>
-              <span style={mutedStyle}>A situação avança pelas ações da linha (Iniciar, Concluir, Cancelar).</span>
+              <span className="pat-maintenance-muted">A situação avança pelas ações da linha (Iniciar, Concluir, Cancelar).</span>
             </div>
           </div>
         ) : null}
 
-        <div className={isEdit ? undefined : "maintenance-create__grid"} style={isEdit ? gridStyle : undefined}>
-          <div style={isEdit ? fullWidth : undefined}>
+        <div className={isEdit ? "pat-maintenance-edit-grid" : "maintenance-create__grid"}>
+          <div className={isEdit ? "pat-maintenance-full-width" : undefined}>
             <Select
               id={FIELD_ID.vehicleId}
               label="Viatura *"
@@ -556,7 +527,7 @@ export function MaintenanceFormModal({
               helper="Leitura em km, número inteiro (opcional)."
             />
             {showSuggestion && odometerSuggestion ? (
-              <div style={suggestionStyle} aria-live="polite">
+              <div className="pat-maintenance-suggestion" aria-live="polite">
                 <span>
                   Encontramos uma leitura de <strong>{formatOdometerSuggestion(odometerSuggestion)}</strong>. Deseja preencher?
                 </span>
@@ -605,12 +576,11 @@ export function MaintenanceFormModal({
             </>
           ) : null}
           <div
-            className={isEdit ? undefined : "maintenance-create__next"}
-            style={isEdit ? { ...gridStyle, ...fullWidth } : undefined}
+            className={isEdit ? "pat-maintenance-edit-grid pat-maintenance-full-width" : "maintenance-create__next"}
             role="group"
             aria-labelledby="maintenance-next-title"
           >
-            <h3 id="maintenance-next-title" style={isEdit ? sectionTitleStyle : undefined}>Próxima manutenção</h3>
+            <h3 id="maintenance-next-title" className={isEdit ? "pat-maintenance-section-title" : undefined}>Próxima manutenção</h3>
             <Field
               id={FIELD_ID.nextDueAt}
               label="Data da próxima manutenção"
@@ -650,7 +620,7 @@ export function MaintenanceFormModal({
         ) : null}
 
         {isEdit && order && order.origin !== "expense_report" ? (
-          <div style={{ marginTop: "var(--space-16)" }}>
+          <div className="pat-maintenance-style-e750b6b2">
             <PayableToggle
               mode="edit"
               module="maintenance-orders"
@@ -662,7 +632,7 @@ export function MaintenanceFormModal({
           </div>
         ) : null}
 
-        <footer style={footerStyle}>
+        <footer className="pat-form-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

@@ -359,7 +359,10 @@ export type AfterOpenRollbackPorts = {
   verifyReentry(fact: ReentryDecision, destinationRef: string): Promise<boolean>;
   readReconciliation(capture: RollbackCapture): Promise<AfterOpenReconciliation | undefined>;
   /** Mede a organização agora. Sem esta fonte a remedição fica recusada. */
-  measureReconciliation?(capture: RollbackCapture): Promise<LegacyReconciliationSnapshot | undefined>;
+  /** Sem medição, `unavailable` recebe a dimensão da carga que não tem como ser relida. */
+  measureReconciliation?(
+    capture: RollbackCapture, unavailable?: (dimension: string) => void,
+  ): Promise<LegacyReconciliationSnapshot | undefined>;
   freezeWrites(): Promise<void>;
   append(
     writes: readonly AfterOpenWrite[], capture?: RollbackCapture, reconciliation?: RollbackReconciliation,
@@ -459,8 +462,12 @@ export async function measureAfterOpenReconciliation(
     throw new LegacyRollbackConflict("legacy_rollback_invalid_transition");
   }
   await assertAfterOpenApprovals(ports, stored.financeRequired);
-  const snapshot = await ports.measureReconciliation?.(stored.capture);
-  if (!snapshot) throw new LegacyRollbackConflict("legacy_rollback_reconciliation_pending");
+  let unavailable: string | undefined;
+  const snapshot = await ports.measureReconciliation?.(stored.capture, (dimension) => { unavailable = dimension; });
+  if (!snapshot) {
+    throw new LegacyRollbackConflict("legacy_rollback_reconciliation_pending",
+      unavailable && `legacy_rollback_remeasure_unavailable:${unavailable}`);
+  }
   if (snapshot.batchId !== scope.importBatchId) throw new LegacyRollbackConflict("legacy_rollback_batch_conflict");
   return reconcileLegacySnapshot(snapshot);
 }

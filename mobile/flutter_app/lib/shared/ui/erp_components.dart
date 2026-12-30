@@ -8,6 +8,7 @@ import '../../features/expenses/domain/expense_models.dart';
 import '../../features/expenses/services/expense_totals_calculator.dart';
 import '../theme/ps_cores.dart';
 import '../theme/ps_letra.dart';
+import 'ps_componentes.dart';
 
 class TenantContextBar extends StatelessWidget {
   const TenantContextBar({required this.session, super.key});
@@ -190,6 +191,8 @@ class PermissionBlockedState extends StatelessWidget {
   }
 }
 
+/// O vazio da tela inteira: o [PsEmptyState] do padrão, no centro. Rola quando
+/// a letra grande não cabe na altura.
 class EmptyState extends StatelessWidget {
   const EmptyState({
     required this.icon,
@@ -207,18 +210,12 @@ class EmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 44, color: Theme.of(context).colorScheme.primary),
-            const SizedBox(height: 12),
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            Text(message, textAlign: TextAlign.center),
-            if (action != null) ...[const SizedBox(height: 16), action!],
-          ],
+      child: SingleChildScrollView(
+        child: PsEmptyState(
+          icon: icon,
+          title: title,
+          message: message,
+          action: action,
         ),
       ),
     );
@@ -226,12 +223,23 @@ class EmptyState extends StatelessWidget {
 }
 
 class ErrorState extends StatelessWidget {
-  const ErrorState({required this.message, super.key});
+  const ErrorState({required this.message, this.onRetry, super.key});
 
   final String message;
 
+  /// Lê de novo o que falhou; sem ele, não há o que repetir.
+  final VoidCallback? onRetry;
+
   @override
   Widget build(BuildContext context) {
+    final onRetry = this.onRetry;
+    if (onRetry != null) {
+      return Center(
+        child: SingleChildScrollView(
+          child: PsErrorState(message: message, onRetry: onRetry),
+        ),
+      );
+    }
     return EmptyState(
       icon: Icons.error_outline,
       title: 'Não foi possível carregar',

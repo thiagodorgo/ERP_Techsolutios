@@ -48,6 +48,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../support/location_gate_test_support.dart';
 import 'package:go_router/go_router.dart';
 
+import '../support/contraste_test_support.dart';
 import '../support/mobile_access_test_support.dart';
 
 // ── Dados fictícios ──────────────────────────────────────────────────────────
@@ -229,6 +230,7 @@ Future<_H> _abre(
   WidgetTester tester,
   List<_Reply> replies, {
   bool offline = false,
+  ThemeData? tema,
 }) async {
   tester.view.physicalSize = const Size(1170, 2436);
   tester.view.devicePixelRatio = 3;
@@ -266,7 +268,7 @@ Future<_H> _abre(
     UncontrolledProviderScope(
       container: container,
       child: MaterialApp.router(
-        theme: ErpMobileTheme.light(),
+        theme: tema ?? ErpMobileTheme.light(),
         routerConfig: h.router,
       ),
     ),
@@ -480,6 +482,46 @@ void main() {
       );
     },
   );
+
+  for (final (nome, tema) in [
+    ('claro', ErpMobileTheme.light()),
+    ('escuro', ErpMobileTheme.dark()),
+    ('alto contraste', ErpMobileTheme.highContrast()),
+  ]) {
+    testWidgets('Carregando — o nome da escolhida se lê no tema $nome', (
+      tester,
+    ) async {
+      final gate = Completer<void>();
+      await _abre(tester, [
+        _Reply(409, _escolha([_org(_idA), _org(_idB)])),
+        _Reply(200, _entrou(_idB), gate: gate),
+      ], tema: tema);
+      await _entra(tester);
+      await tester.tap(_linha(_idB));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+
+      final giro = find.descendant(
+        of: _linha(_idB),
+        matching: find.byType(CircularProgressIndicator),
+      );
+      expect(giro, findsOneWidget);
+      final linha = tester.widget<Material>(
+        find.ancestor(of: _linha(_idB), matching: find.byType(Material)).first,
+      );
+      final nomeTexto = tester.widget<Text>(find.text('Guincho Sul'));
+      expect(
+        contraste(nomeTexto.style!.color!, linha.color!),
+        greaterThan(4.5),
+      );
+      final cor =
+          tester.widget<CircularProgressIndicator>(giro).color ??
+          tema.colorScheme.primary;
+      expect(contraste(cor, linha.color!), greaterThan(3));
+      gate.complete();
+      await tester.pumpAndSettle();
+    });
+  }
 
   testWidgets('Carregando — durante o 2º login a escolhida mostra "Entrando" e '
       'as linhas ficam travadas', (tester) async {

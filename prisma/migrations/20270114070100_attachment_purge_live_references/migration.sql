@@ -80,8 +80,12 @@ BEGIN
     IF rule.source_table = 'release_requirement_checks'::regclass AND NOT p_include_requirements THEN
       CONTINUE;
     END IF;
-    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %s WHERE tenant_id = $1 AND %I = $2)',
-      rule.source_table, rule.source_column) INTO linked USING p_tenant, p_attachment;
+    -- Autorização revogada não sustenta mais a saída: o documento dela volta a poder ser apagado,
+    -- salvo se outra regra desta lista também o citar.
+    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %s WHERE tenant_id = $1 AND %I = $2%s)',
+      rule.source_table, rule.source_column,
+      CASE WHEN rule.source_table = 'impound_releases'::regclass THEN ' AND status <> ''REVOKED''' ELSE '' END
+    ) INTO linked USING p_tenant, p_attachment;
     IF linked THEN
       RETURN rule.reason;
     END IF;
@@ -170,9 +174,13 @@ DECLARE
   rule record;
 BEGIN
   FOR rule IN SELECT * FROM attachment_reference_rules() LOOP
-    EXECUTE format('CREATE TRIGGER %I BEFORE INSERT OR UPDATE OF tenant_id, %I ON %s
+    -- Sem a cláusula "UPDATE OF tenant_id, <coluna>": ela grava no pg_depend uma dependência
+    -- gatilho→coluna que faz todo rodapé de rollback com DROP COLUMN morrer em 2BP01. Sem o OF,
+    -- o gatilho dispara em qualquer UPDATE e a função já compara OLD e NEW, travando só quando o
+    -- ponteiro muda de fato — o comportamento é o mesmo.
+    EXECUTE format('CREATE TRIGGER %I BEFORE INSERT OR UPDATE ON %s
       FOR EACH ROW EXECUTE FUNCTION attachment_guard_new_reference(%L)',
-      'attachment_guard_' || rule.source_column, rule.source_column, rule.source_table, rule.source_column);
+      'attachment_guard_' || rule.source_column, rule.source_table, rule.source_column);
   END LOOP;
 END
 $$;
@@ -201,3 +209,34 @@ CREATE TRIGGER attachment_guard_receipt_snapshot BEFORE INSERT ON impound_manual
   FOR EACH ROW EXECUTE FUNCTION attachment_guard_snapshot_references('receipt_snapshot');
 
 COMMIT;
+
+-- Rollback (runbook): desfaz só o que esta migração criou — gatilhos antes das funções, nunca CASCADE.
+-- Os ensaios de migração que voltam por esta tabela ou por colunas com gatilho de guarda executam
+-- este rodapé primeiro (da dependente mais nova para a mais antiga), pelo mesmo mecanismo dos demais.
+-- ROLLBACK SQL
+--   DROP TRIGGER IF EXISTS attachment_guard_receipt_id ON cash_out_requests;
+--   DROP TRIGGER IF EXISTS attachment_guard_document_id ON release_internal_approval_undos;
+--   DROP TRIGGER IF EXISTS attachment_guard_authority_document_id ON impound_releases;
+--   DROP TRIGGER IF EXISTS attachment_guard_authorization_document_id ON process_exits;
+--   DROP TRIGGER IF EXISTS attachment_guard_order_document_id ON process_exits;
+--   DROP TRIGGER IF EXISTS attachment_guard_authorization_document_id ON yard_transfers;
+--   DROP TRIGGER IF EXISTS attachment_guard_issue_proof_id ON process_notifications;
+--   DROP TRIGGER IF EXISTS attachment_guard_closure_proof_id ON impound_presentations;
+--   DROP TRIGGER IF EXISTS attachment_guard_attachment_id ON official_signatories;
+--   DROP TRIGGER IF EXISTS attachment_guard_attachment_id ON official_authority_seals;
+--   DROP TRIGGER IF EXISTS attachment_guard_logo_attachment_id ON branches;
+--   DROP TRIGGER IF EXISTS attachment_guard_attachment_id ON release_requirement_checks;
+--   DROP TRIGGER IF EXISTS attachment_guard_document_snapshot ON impound_process_documents;
+--   DROP TRIGGER IF EXISTS attachment_guard_inspection_snapshot ON impound_intake_inspection_versions;
+--   DROP TRIGGER IF EXISTS attachment_guard_receipt_snapshot ON impound_manual_settlements;
+--   DROP TRIGGER IF EXISTS attachments_check_purge_mark ON attachments;
+--   DROP TRIGGER IF EXISTS attachments_check_inserted_purge_mark ON attachments;
+--   DROP FUNCTION IF EXISTS attachment_guard_snapshot_references();
+--   DROP FUNCTION IF EXISTS attachment_guard_new_reference();
+--   DROP FUNCTION IF EXISTS attachment_lock_new_reference(uuid, uuid);
+--   DROP FUNCTION IF EXISTS attachments_check_purge_mark();
+--   DROP FUNCTION IF EXISTS attachment_live_reference(uuid, uuid, boolean);
+--   DROP FUNCTION IF EXISTS attachment_snapshot_ids(jsonb);
+--   DROP FUNCTION IF EXISTS attachment_reference_rules();
+--   ALTER TABLE attachments DROP CONSTRAINT IF EXISTS attachments_purge_start_check;
+--   ALTER TABLE attachments DROP COLUMN IF EXISTS purge_started_at;

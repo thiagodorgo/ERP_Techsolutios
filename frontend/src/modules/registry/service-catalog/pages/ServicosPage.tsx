@@ -1,5 +1,4 @@
 import { Ban, CheckCircle2, FileWarning, Pencil, Plus, RotateCcw, ShieldCheck } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useEffect, useMemo, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
@@ -50,11 +49,6 @@ const STATUS_CARD_LABEL: Record<ServiceCatalogStatusFilter, string | null> = { a
 // O indicador ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
-// Painel estreito: só a tabela rola para o lado, sem apagar a coluna de texto (mesmo padrão de Processos e Reboques).
-const tableScrollStyle: CSSProperties = { overflowX: "auto", contain: "inline-size" };
-const tableWidthStyle: CSSProperties = { minWidth: 780 };
-const descriptionStyle: CSSProperties = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 
 // A mesma categoria digitada com caixa ou espaço diferentes é um grupo só.
 function categoryKey(service: ServiceItem): string {
@@ -383,7 +377,7 @@ export function ServicosPage() {
       </div>
 
       {items.length > 0 ? (
-        <Card title="Serviços por categoria" action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
+        <Card title="Serviços por categoria" action={windowNote ? <span className="pat-vehicles-count">{windowNote}</span> : undefined}>
           <ProportionBars
             ariaLabel="Serviços por categoria"
             pressedKey={listFilter?.kind === "category" ? listFilter.key : null}
@@ -399,7 +393,7 @@ export function ServicosPage() {
       <Card
         title="Serviços cadastrados"
         action={
-          <span style={countStyle}>
+          <span className="pat-vehicles-count">
             {dense.total} registro(s)
             {windowNote ? ` · ${windowNote}` : ""}
           </span>
@@ -446,8 +440,8 @@ export function ServicosPage() {
 
         {dense.total > 0 ? (
           <>
-            <div style={tableScrollStyle}>
-              <div style={narrow ? undefined : tableWidthStyle}>
+            <div className="pat-service-catalog-table-scroll">
+              <div className={narrow ? undefined : "pat-service-table-wide"}>
                 <DenseTable
                   rows={dense.visibleItems}
                   keyForRow={(service) => service.id}
@@ -538,7 +532,7 @@ function ServiceDetail({
         </div>
       </div>
       <DetailProp label="Descrição">
-        <span style={descriptionStyle}>{service.description ?? "—"}</span>
+        <span className="pat-service-catalog-description">{service.description ?? "—"}</span>
       </DetailProp>
       {missing.length > 0 ? <DetailProp label="Falta completar">{missing.join(", ")}</DetailProp> : null}
       {canUpdate ? (

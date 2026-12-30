@@ -41,7 +41,15 @@ const media = (requiredForCutover: boolean): Change => (evidence) => {
 const geography = (targetValue: string): Change => (evidence) => {
   evidence.snapshot.geography = [{ sourceTable: "patios", sourceKey: "p-1", field: "uf", sourceValue: "SP", targetValue }];
 };
+/** Nota no relatório exige a tabela de notas no acervo; sem ela a volta não teria o que reler. */
 const fiscal = (targetCount: number): Change => (evidence) => {
+  if (evidence.snapshot.tables.length === 1) {
+    const [sourceTable, sourceKey] = ["m10_notas_fiscais", "nota-1"];
+    evidence.snapshot.tables.push({ sourceTable, sourceKeys: [sourceKey], preservedKeys: [sourceKey], heldKeys: [], structureOnlyKeys: [] });
+    evidence.destinations.tables.push({ sourceTable, sourceKeys: [sourceKey], workKeys: [sourceKey], historyKeys: [], holdKeys: [], structureOnlyKeys: [] });
+    evidence.destinations.archive.push({ sourceTable, sourceKey, sha256: "c".repeat(64), verified: true });
+    evidence.approvedInventory.sourceTables.push(sourceTable);
+  }
   evidence.snapshot.fiscal = [{ documentKey: "nf-1", type: "nfs", series: "S1", status: "ok", sourceCount: 1, targetCount }];
   evidence.approvedInventory.fiscalDocuments = ["nf-1"];
 };
@@ -75,6 +83,10 @@ const CASES: Record<Exclude<FinancialCutoverConditionId, "raw-blockers-known">, 
   "fiscal-inventory": { base: [fiscal(1)], remove: (e) => { e.approvedInventory.fiscalDocuments = []; } },
   "fiscal-closed": { base: [fiscal(1)], remove: fiscal(0) },
   "parity-inventory": { remove: (e) => { e.approvedInventory.parityReports.push("rel-2"); } },
+  "return-can-reread": { remove: (e) => {
+    for (const list of [e.snapshot.parity, e.parityCompositions]) list[0]!.reportCode = "rel-1";
+    e.approvedInventory.parityReports = ["rel-1"];
+  } },
   "parity-reproduced": { remove: (e) => { e.parityCompositions = []; } },
   "media-inventory": { base: [media(false)], remove: (e) => { e.approvedInventory.mediaReferences = []; } },
   "media-requested": { base: [media(false)], remove: (e) => { e.mediaRequests = []; } },
@@ -84,7 +96,7 @@ const CASES: Record<Exclude<FinancialCutoverConditionId, "raw-blockers-known">, 
   "holds-accounted": {
     remove: (e) => {
       e.holds.push({
-        sourceTable: "legacy_fin_contas", sourceKey: "orig-9", reference: "h1", reasonCode: "r1",
+        sourceTable: "m10_pagamentos", sourceKey: "orig-9", reference: "h1", reasonCode: "r1",
         ownerRef: "resp", dueAt: "2027-01-15", blocksCutover: false,
       });
     },
@@ -145,7 +157,7 @@ function holdOrigin(blocksCutover: boolean): Change {
     Object.assign(evidence.snapshot.tables[0]!, { preservedKeys: [], heldKeys: ["orig-1"] });
     Object.assign(evidence.destinations.tables[0]!, { workKeys: [], holdKeys: ["orig-1"] });
     evidence.holds = [{
-      sourceTable: "legacy_fin_contas", sourceKey: "orig-1", reference: "h1", reasonCode: "r1",
+      sourceTable: "m10_pagamentos", sourceKey: "orig-1", reference: "h1", reasonCode: "r1",
       ownerRef: "resp", dueAt: "2027-01-15", blocksCutover,
     }];
   };
@@ -334,7 +346,7 @@ test("duas esperas não compartilham a mesma referência", () => {
     const [original] = e.destinations.archive;
     e.destinations.archive = ["k1", "k2"].map((sourceKey) => ({ ...original!, sourceKey }));
     e.holds = ["k1", "k2"].map((sourceKey) => ({
-      sourceTable: "legacy_fin_contas", sourceKey, reference: `h-${sourceKey}`, reasonCode: "r1", ownerRef: "resp",
+      sourceTable: "m10_pagamentos", sourceKey, reference: `h-${sourceKey}`, reasonCode: "r1", ownerRef: "resp",
       dueAt: "2027-01-15", blocksCutover: false,
     }));
   };

@@ -37,7 +37,16 @@ const NAME_COLLATOR = new Intl.Collator("pt-BR");
 const rolesText = (person: FleetAccessPerson) => person.roles.map(roleLabel).join(", ") || "Sem perfil";
 const screensText = (keys: readonly string[]) => keys.map(fleetScreenLabel).join(", ") || "Nenhuma";
 
-export function FleetAccessPanel({ tenantId, canManage, enabledModules }: { readonly tenantId: string; readonly canManage: boolean; readonly enabledModules: readonly string[] }) {
+type FleetAccessPanelProps = { readonly tenantId: string; readonly canManage: boolean; readonly enabledModules: readonly string[] };
+
+export function FleetAccessPanel(props: FleetAccessPanelProps) {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  const owner = JSON.stringify([props.tenantId, session?.user.id, activeContext?.tenantId, activeContext?.branchId]);
+  return <FleetAccessPanelContent key={owner} {...props} />;
+}
+
+function FleetAccessPanelContent({ tenantId, canManage, enabledModules }: FleetAccessPanelProps) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const context = useMemo(
@@ -51,6 +60,7 @@ export function FleetAccessPanel({ tenantId, canManage, enabledModules }: { read
   const [expanded, setExpanded] = useState<string | null>(null);
   const [notice, setNotice] = useState<AccessNotice | null>(null);
   const round = useRef(0);
+  const active = useRef(true);
 
   // Cada organização recomeça o painel: resposta atrasada de outra é descartada.
   const load = useCallback(async () => {
@@ -60,12 +70,17 @@ export function FleetAccessPanel({ tenantId, canManage, enabledModules }: { read
   }, [tenantId, context]);
 
   useEffect(() => {
+    active.current = true;
     setFilter(null);
     setScreen("");
     setRole("");
     setExpanded(null);
     setNotice(null);
     void load();
+    return () => {
+      active.current = false;
+      round.current += 1;
+    };
   }, [load]);
 
   const view = data?.tenant === tenantId ? data : null;
@@ -127,7 +142,9 @@ export function FleetAccessPanel({ tenantId, canManage, enabledModules }: { read
             onChange={async (operation, screens, reason) => {
               setNotice(null);
               await changeFleetAccess(operation, tenantId, person.userId, { screens, reason }, context);
+              if (!active.current) return;
               await load();
+              if (!active.current) return;
               setNotice({ operation, userId: person.userId, name: person.name, screens });
             }}
           />

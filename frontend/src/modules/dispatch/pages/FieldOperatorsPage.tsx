@@ -1,6 +1,8 @@
 import { Coffee, Download, PowerOff, Truck, UserCheck } from "lucide-react";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
+import { ProportionBars } from "../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../components/command-palette/sources";
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
 import { Skeleton } from "../../../components/ui";
@@ -69,7 +71,7 @@ export function FieldOperatorsPage() {
 
   // §7 — a releitura em segundo plano falhou depois de uma leitura boa: a lista continua, com o aviso de atraso.
   // A leitura é a das posições (`field_location:read`): sem ela, o que falha é o acesso, e nada antigo é reaproveitado.
-  const denied = source === "fallback" && !permissions.includes("field_location:read");
+  const denied = !permissions.includes("field_dispatch:read") || !permissions.includes("field_location:read");
   const lastGood = useRef<{ readonly operators: readonly FieldOperatorRow[]; readonly at: string } | null>(null);
   if (source === "api" && lastGood.current?.operators !== data.operators) lastGood.current = { operators: data.operators, at: new Date().toISOString() };
   const kept = source === "fallback" && !denied ? lastGood.current : null;
@@ -77,6 +79,16 @@ export function FieldOperatorsPage() {
   const operators = stale ? kept.operators : data.operators;
   const failed = !loading && source === "fallback" && !stale && !denied;
   const ready = !loading && !failed && !denied;
+
+  const findInSidebar = useCallback((search: string) => {
+    const sought = search.trim().toLocaleLowerCase("pt-BR");
+    return operators.filter((operator) => [operator.name, operator.team, operator.currentOs].join(" ").toLocaleLowerCase("pt-BR").includes(sought)).map((operator) => ({
+      id: operator.id,
+      label: [operator.name, operator.team, operator.currentOs === "—" ? null : operator.currentOs].filter(Boolean).join(" · "),
+      open: () => { setFilter(null); setQuery(operator.name); setOpenKey(operator.id); },
+    }));
+  }, [operators]);
+  usePaletteSource(permissions.includes("field_dispatch:read") && permissions.includes("field_location:read") && source === "api" && !loading ? findInSidebar : null);
 
   const term = query.trim().toLocaleLowerCase("pt-BR");
   const rows = operators.filter(
@@ -102,9 +114,9 @@ export function FieldOperatorsPage() {
         title="Operadores de Campo"
         subtitle={SUBTITLE}
         actions={
-          <button type="button" className="pat-btn" disabled={Boolean(exportDisabledReason)} title={exportDisabledReason} onClick={() => exportFieldOperatorsCsv(operators)}>
+          !denied ? <button type="button" className="pat-btn" disabled={Boolean(exportDisabledReason)} title={exportDisabledReason} onClick={() => exportFieldOperatorsCsv(operators)}>
             <Download size={14} aria-hidden="true" /> Exportar CSV
-          </button>
+          </button> : undefined
         }
       />
 
@@ -128,6 +140,21 @@ export function FieldOperatorsPage() {
             />
           ))}
         </div>
+      ) : null}
+
+      {ready && operators.length > 0 ? (
+        <section className="pat-an-card" aria-label="Operadores por situação">
+          <div className="pat-an-card__title"><span>Operadores por situação</span></div>
+          <ProportionBars
+            ariaLabel="Quantidade de operadores por situação"
+            pressedKey={filter}
+            onSelect={(key) => {
+              const card = CARDS.find((item) => item.key === key);
+              if (card) { setFilter((current) => current === card.key ? null : card.key); setOpenKey(null); }
+            }}
+            items={CARDS.map((card) => ({ key: card.key, label: card.label, value: countOf(operators, card.key), displayValue: countOf(operators, card.key).toLocaleString("pt-BR"), color: card.color }))}
+          />
+        </section>
       ) : null}
 
       {loading ? <Skeleton lines={6} /> : null}
@@ -155,8 +182,8 @@ export function FieldOperatorsPage() {
 
       {ready && operators.length > 0 ? (
         <>
-          <input className="ui-input" type="search" aria-label="Buscar operador" placeholder="Buscar operador…" value={query} onChange={(event) => setQuery(event.target.value)} />
           <FilterChip label={CARDS.find((card) => card.key === filter)?.label ?? null} onClear={() => setFilter(null)} />
+          <FilterChip label={query.trim() ? `Busca: ${query.trim()}` : null} onClear={() => { setQuery(""); setOpenKey(null); }} />
           {rows.length === 0 ? (
             <StatePanel tone="empty" title="Nenhum operador neste recorte" detail="Ajuste a busca ou o filtro para ver os operadores." />
           ) : (

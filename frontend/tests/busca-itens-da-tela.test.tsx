@@ -64,11 +64,11 @@ test("a fonte vale enquanto a tela está aberta; fonte que falha não derruba a 
 });
 
 test("a busca em aberto invalida os resultados quando a página retira a fonte", async () => {
-  const { usePaletteSourceVersion } = await import("../src/components/command-palette/sources");
+  const { getPaletteSources, getServerPaletteSources, subscribePaletteSources } = await import("../src/components/command-palette/sources");
   const source = () => [{ id: "1", label: "Vistoria", open: () => undefined }];
-  let version = -1;
+  let registered: ReturnType<typeof getPaletteSources> = new Set();
   function PaletteObserver() {
-    version = usePaletteSourceVersion();
+    registered = React.useSyncExternalStore(subscribePaletteSources, getPaletteSources, getServerPaletteSources);
     return null;
   }
   function Screen({ visible }: { readonly visible: boolean }) {
@@ -81,10 +81,12 @@ test("a busca em aberto invalida os resultados quando a página retira a fonte",
     React.createElement(PaletteObserver), React.createElement(Screen, { visible })));
   try {
     await act(async () => render(true));
-    const previous = version;
+    const previous = registered;
+    assert.equal(previous.size, 1);
     assert.deepEqual((await findPaletteItems("vis")).map(({ label }) => label), ["Vistoria"]);
     await act(async () => render(false));
-    assert.ok(version > previous);
+    assert.notEqual(registered, previous, "a busca é avisada da retirada");
+    assert.equal(registered.size, 0);
     assert.deepEqual(await findPaletteItems("vis"), []);
   } finally {
     await act(async () => root.unmount());

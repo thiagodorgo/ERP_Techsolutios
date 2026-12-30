@@ -228,3 +228,9 @@ test("B-CONFIG-USUARIO T-09e: a marca em grafite na Branca e a barra do item ati
   assert.match(marca, /var\(--ps-acao\)/, "o botão da entrada por token");
   assert.doesNotMatch(marca, /\.ps-sb :focus-visible[^{]*\{[^}]*var\(--ps-amarelo\)/, "o foco da sidebar não lê mais o amarelo fixo");
 });
+
+test("B-CONFIG-USUARIO T-09f: o texto terciário do conteúdo se lê no fundo claro do Grafite", () => {
+  const t = resolved("grafite");
+  const tertiary = contrast(c(t, "--tela-texto-3"), c(t, "--ps-conteudo-fundo"));
+  assert.ok(tertiary >= 4.5, `Grafite: --tela-texto-3 sobre --ps-conteudo-fundo ${tertiary.toFixed(2)} < 4,5`);
+});

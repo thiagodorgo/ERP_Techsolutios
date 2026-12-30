@@ -2,7 +2,7 @@
 
 Em T−7 confirme aceite do segundo ensaio, inventário e versões congelados, restore e as duas provas de volta atrás, responsáveis e janela acordada.
 
-Em T0 bloqueie a escrita na origem, prove o bloqueio, drene sessões e jobs e mantenha o ERP fechado para escrita. Gere e confira os hashes do snapshot e do manifesto finais. Se a origem ainda escreve, pare antes de qualquer carga.
+T0 é o instante marcado para a abertura, depois do fim previsto da carga. No congelamento, bloqueie a escrita na origem, prove o bloqueio, drene sessões e jobs e mantenha o ERP fechado para escrita. Gere e confira os hashes do snapshot e do manifesto finais. Se a origem ainda escreve, pare antes de qualquer carga.
 
 Antes da abertura confira núcleo, arquivo, chaves, contagens, saldos, fiscal, mídia, acessos e smoke sem emissão real. A abertura depende do voto da junta sobre o objeto exato e da ordem expressa do dono.
 
@@ -57,8 +57,8 @@ do conjunto de provas. Um parecer favorável ainda exige os demais portões,
 o voto da junta e a ordem do dono.
 
 O comando `cutover.sh` não abre a escrita. A abertura é composta só por
-`composePrismaCutoverTransitions`, que já liga o portão financeiro; hoje nenhuma
-rota nem comando a chama. Sem a evidência, a etapa `opening` e a transição de abertura ficam bloqueadas com
+`composePrismaCutoverTransitions`, que já liga o portão financeiro. Só o comando
+`cutover-transition.ts` a chama, seco por padrão e apenas em banco desta máquina. Sem a evidência, a etapa `opening` e a transição de abertura ficam bloqueadas com
 `financial_gate_blocked`. A conferência de um pacote ou recibo isolado também não
 libera a escrita.
 

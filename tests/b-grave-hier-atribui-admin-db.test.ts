@@ -288,7 +288,7 @@ if (!connectionString) {
         const patchResponse = await requestJson(baseUrl, `/api/v1/users/${victim.id}`, {
           method: "PATCH",
           headers: adminHeaders,
-          body: { roles: ["manager", "tenant_admin"] },
+          body: { roles: ["manager", "tenant_admin"], expected_roles: ["manager"] },
         });
 
         assert.equal(patchResponse.status, 200);

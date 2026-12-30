@@ -21,6 +21,14 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}
 // carrega organização, valor, conta, `split` nem nada que o servidor decide sozinho.
 const CREATE_BODY_FIELDS = new Set(["payerName", "payerDocument", "methods", "clientActionId"]);
 
+/** D-DONO-3012-CARTAO-A-VISTA: a jornada pública não contrata parcelamento. */
+export function assertPublicPaymentAtSight(action: { readonly method?: unknown; readonly installments?: unknown }): void {
+  if (action.method === "credit_card" && action.installments !== undefined && action.installments !== 1) {
+    throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "card_installments_not_allowed",
+      "O pagamento com cartão está disponível somente à vista, em uma parcela.");
+  }
+}
+
 export function parseRequiredUuid(value: unknown, field: string): string {
   const normalized = typeof value === "string" ? value.trim() : "";
   if (!normalized) {

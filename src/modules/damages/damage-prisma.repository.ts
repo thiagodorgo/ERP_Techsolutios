@@ -3,6 +3,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { assertExpenseNotWithdrawn } from "../expense-management/withdrawn-expense-effect.js";
+import { vehicleReachFilter } from "../vehicles/vehicle-reach.js";
 import { PrismaOperatorProfileRepository } from "../operator-profiles/operator-profile-prisma.repository.js";
 import { createProfessionalStatementForSourceInRepository } from "../professional-statements/professional-statement.service.js";
 import { PrismaProfessionalStatementRepository } from "../professional-statements/professional-statement-prisma.repository.js";
@@ -75,7 +76,7 @@ export class PrismaDamageRepository {
   }
 
   async list(input: ListDamagesInput): Promise<ListDamagesResult> {
-    const where = buildWhere(input);
+    const where = await this.visibleWhere(input.tenantId, input.visibleTo, buildWhere(input));
     const [items, total] = await Promise.all([
       this.client.damage.findMany({
         where,
@@ -94,28 +95,32 @@ export class PrismaDamageRepository {
     };
   }
 
-  async findById(tenantId: string, damageId: string): Promise<Damage | undefined> {
+  async findById(tenantId: string, damageId: string, visibleTo?: string): Promise<Damage | undefined> {
     const damage = await this.client.damage.findFirst({
-      where: {
-        tenant_id: tenantId,
-        id: damageId,
-      },
+      where: await this.visibleWhere(tenantId, visibleTo, { tenant_id: tenantId, id: damageId }),
     });
 
     return damage ? mapDamageRecord(damage) : undefined;
   }
 
-  async update(input: UpdateDamageInput): Promise<Damage | undefined> {
+  private async visibleWhere(tenantId: string, visibleTo: string | undefined, where: Prisma.DamageWhereInput): Promise<Prisma.DamageWhereInput> {
+    const reach = await vehicleReachFilter(this.client, tenantId, visibleTo);
+    return reach ? { AND: [where, reach] } : where;
+  }
+
+  // O anexo segue a avaria: quem não a vê não lista, não baixa e não apaga.
+  private async hides(tenantId: string, damageId: string, visibleTo: string | undefined): Promise<boolean> {
+    return visibleTo !== undefined && !(await this.findById(tenantId, damageId, visibleTo));
+  }
+
+  async update(input: UpdateDamageInput, visibleTo?: string): Promise<Damage | undefined> {
     try {
       if (input.isActive === true) {
         await assertExpenseNotWithdrawn(this.client, { tenantId: input.tenantId, kind: "damage", id: input.damageId },
           (reason, message) => new DamageError(409, "DAMAGE_CONFLICT", reason, message));
       }
       const updated = await this.client.damage.updateManyAndReturn({
-        where: {
-          tenant_id: input.tenantId,
-          id: input.damageId,
-        },
+        where: await this.visibleWhere(input.tenantId, visibleTo, { tenant_id: input.tenantId, id: input.damageId }),
         data: compactRecord({
           vehicle_id: input.vehicleId,
           work_order_id: nullable(input.workOrderId),
@@ -152,8 +157,8 @@ export class PrismaDamageRepository {
     }
   }
 
-  async createAttachment(input: CreateDamageAttachmentInput): Promise<DamageAttachment | undefined> {
-    const damage = await this.findById(input.tenantId, input.damageId);
+  async createAttachment(input: CreateDamageAttachmentInput, visibleTo?: string): Promise<DamageAttachment | undefined> {
+    const damage = await this.findById(input.tenantId, input.damageId, visibleTo);
     if (!damage) return undefined;
 
     const attachment = await this.client.damageAttachment.create({
@@ -176,7 +181,8 @@ export class PrismaDamageRepository {
     return mapAttachmentRecord(attachment);
   }
 
-  async listAttachments(tenantId: string, damageId: string): Promise<DamageAttachment[]> {
+  async listAttachments(tenantId: string, damageId: string, visibleTo?: string): Promise<DamageAttachment[]> {
+    if (await this.hides(tenantId, damageId, visibleTo)) return [];
     const items = await this.client.damageAttachment.findMany({
       where: {
         tenant_id: tenantId,
@@ -192,7 +198,9 @@ export class PrismaDamageRepository {
     tenantId: string,
     damageId: string,
     attachmentId: string,
+    visibleTo?: string,
   ): Promise<DamageAttachment | undefined> {
+    if (await this.hides(tenantId, damageId, visibleTo)) return undefined;
     const attachment = await this.client.damageAttachment.findFirst({
       where: {
         tenant_id: tenantId,
@@ -208,8 +216,9 @@ export class PrismaDamageRepository {
     tenantId: string,
     damageId: string,
     attachmentId: string,
+    visibleTo?: string,
   ): Promise<DamageAttachment | undefined> {
-    const attachment = await this.findAttachmentById(tenantId, damageId, attachmentId);
+    const attachment = await this.findAttachmentById(tenantId, damageId, attachmentId, visibleTo);
     if (!attachment) return undefined;
 
     await this.client.damageAttachment.deleteMany({
@@ -235,11 +244,11 @@ export class RlsPrismaDamageRepository implements DamageRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaDamageRepository(tx).list(input));
   }
 
-  findById(tenantId: string, damageId: string): Promise<Damage | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaDamageRepository(tx).findById(tenantId, damageId));
+  findById(tenantId: string, damageId: string, visibleTo?: string): Promise<Damage | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaDamageRepository(tx).findById(tenantId, damageId, visibleTo));
   }
 
-  update(input: UpdateDamageInput): Promise<Damage | undefined> {
+  update(input: UpdateDamageInput, visibleTo?: string): Promise<Damage | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
       if (input.custoReal !== undefined) {
         const locked = await lockDamageCost(tx, input.tenantId, input.damageId);
@@ -252,7 +261,7 @@ export class RlsPrismaDamageRepository implements DamageRepository {
         }
       }
 
-      return new PrismaDamageRepository(tx).update(input);
+      return new PrismaDamageRepository(tx).update(input, visibleTo);
     });
   }
 
@@ -269,7 +278,7 @@ export class RlsPrismaDamageRepository implements DamageRepository {
       const locked = await lockDamageCost(tx, input.tenantId, input.damageId);
       if (!locked) return undefined;
 
-      const damage = await new PrismaDamageRepository(tx).findById(input.tenantId, input.damageId);
+      const damage = await new PrismaDamageRepository(tx).findById(input.tenantId, input.damageId, input.userId);
       if (!damage) return undefined;
       const profiles = new PrismaOperatorProfileRepository(tx);
       await assertDamageDiscountResponsibleAccess(
@@ -349,23 +358,23 @@ export class RlsPrismaDamageRepository implements DamageRepository {
     });
   }
 
-  createAttachment(input: CreateDamageAttachmentInput): Promise<DamageAttachment | undefined> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaDamageRepository(tx).createAttachment(input));
+  createAttachment(input: CreateDamageAttachmentInput, visibleTo?: string): Promise<DamageAttachment | undefined> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaDamageRepository(tx).createAttachment(input, visibleTo));
   }
 
-  listAttachments(tenantId: string, damageId: string): Promise<DamageAttachment[]> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaDamageRepository(tx).listAttachments(tenantId, damageId));
+  listAttachments(tenantId: string, damageId: string, visibleTo?: string): Promise<DamageAttachment[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaDamageRepository(tx).listAttachments(tenantId, damageId, visibleTo));
   }
 
-  findAttachmentById(tenantId: string, damageId: string, attachmentId: string): Promise<DamageAttachment | undefined> {
+  findAttachmentById(tenantId: string, damageId: string, attachmentId: string, visibleTo?: string): Promise<DamageAttachment | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
-      new PrismaDamageRepository(tx).findAttachmentById(tenantId, damageId, attachmentId),
+      new PrismaDamageRepository(tx).findAttachmentById(tenantId, damageId, attachmentId, visibleTo),
     );
   }
 
-  deleteAttachment(tenantId: string, damageId: string, attachmentId: string): Promise<DamageAttachment | undefined> {
+  deleteAttachment(tenantId: string, damageId: string, attachmentId: string, visibleTo?: string): Promise<DamageAttachment | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
-      new PrismaDamageRepository(tx).deleteAttachment(tenantId, damageId, attachmentId),
+      new PrismaDamageRepository(tx).deleteAttachment(tenantId, damageId, attachmentId, visibleTo),
     );
   }
 }

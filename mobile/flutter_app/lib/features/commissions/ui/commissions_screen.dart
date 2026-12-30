@@ -522,7 +522,7 @@ class _PatioHeader extends StatelessWidget {
             child: Icon(
               Icons.home_work_outlined,
               size: 18,
-              color: context.psCores.link,
+              color: context.psCores.textoSobreEstado(context.psCores.link),
             ),
           ),
         ),

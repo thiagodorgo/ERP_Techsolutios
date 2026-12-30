@@ -245,6 +245,7 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
     "src/modules/core-saas/access-scope/effective-reach.ts", // a conta única e a conferência das escritas
     "src/modules/core-saas/access-scope/user-access-scope.ts", // a definição
     "src/modules/core-saas/routes/audit.routes.ts", // auditoria, alcance efetivo em lote
+    "src/modules/core-saas/routes/roles.routes.ts", // pessoas de cada perfil, alcance efetivo em lote
     "src/modules/core-saas/routes/users.routes.ts", // ler e gravar alcance
     "src/modules/core-saas/services/personal-data.service.ts", // pendência pessoal com resolveUsersReach no mesmo tx
     "src/modules/core-saas/store/prisma-core-saas.store.ts", // gestor de unidade edita pelo cargo, com a conta única
@@ -255,6 +256,7 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
     "src/modules/field-ops-realtime/field-ops-realtime.subscriber-filter.ts", // tempo real, alcance efetivo em lote
     "src/modules/fuel-logs/fuel-log.service.ts", // operador do abastecimento, alcance efetivo em lote
     "src/modules/impound/impound.service.ts", // liberação fora de hora, alcance efetivo em lote
+    "src/modules/legacy-import/legacy-import-user-completion.ts", // pátios da pessoa trazida do sistema antigo, dentro do alcance de quem completa
     "src/modules/operator-profiles/operator-profile.service.ts", // ler e editar o perfil de operador de outra pessoa
     "src/modules/operator-profiles/responsible-access.ts", // ler e gerir responsáveis, alcance efetivo em lote
     "src/modules/parties/external-lookup/external-lookup.service.ts", // ler e gerir o teto de outra pessoa

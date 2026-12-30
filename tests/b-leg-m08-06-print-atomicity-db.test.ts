@@ -243,6 +243,8 @@ if (!adminUrl) {
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
           await tx.$executeRawUnsafe("DELETE FROM process_document_prints WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM party_data_access_logs WHERE tenant_id = $1::uuid", tenantId);
+          // impound_process_documents (atos versionados, só-inserção) referenciam o processo: saem antes dele.
+          await tx.$executeRawUnsafe("DELETE FROM impound_process_documents WHERE tenant_id = $1::uuid", tenantId);
         });
         await admin.$executeRawUnsafe("DELETE FROM audit_logs WHERE tenant_id = $1::uuid", tenantId);
         await admin.$executeRawUnsafe("DELETE FROM cloud_usage_events WHERE tenant_id = $1::uuid", tenantId);

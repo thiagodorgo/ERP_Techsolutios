@@ -23,5 +23,5 @@ test("copy: estado vazio da central não expõe 'tenant' nem 'inbox'", () => {
 test("copy: estado vazio usa a cópia PT-BR corrigida (organização, acentos)", () => {
   const html = renderEmptyNotifications();
   assert.match(html, /Nenhuma notificação encontrada/);
-  assert.match(html, /A central exibirá eventos relevantes da sua organização aqui\./);
+  assert.match(html, /Os avisos da sua organização aparecem aqui\./);
 });

@@ -165,7 +165,7 @@ function indexM04Effects(rows: readonly M04ReconciliationMoneyEffect[], destinat
       }
       members.set(key, originKey);
     }
-    const group = JSON.stringify([opaqueM04Ref(row.account), row.month, row.status, row.currency, row.effect]);
+    const group = m04MoneyGroupKey(row.account, row.month, row.status, row.currency, row.effect);
     const originEffects = effects.get(originKey) ?? [];
     originEffects.push({
       group, cents, process: row.process ?? null, yard: row.yard ?? null, branch: row.branch ?? null,
@@ -178,6 +178,12 @@ function indexM04Effects(rows: readonly M04ReconciliationMoneyEffect[], destinat
 
 function opaqueM04Ref(account: string): string {
   return sha256(JSON.stringify(["m04.account", account]));
+}
+
+/** Chave de grupo da régua monetária M04: conta opaca, mês, status, moeda e efeito.
+ * Única fórmula, usada pela medição da carga e pela remedição da volta — nunca duplicada. */
+export function m04MoneyGroupKey(account: string, month: string, status: string, currency: string, effect: string): string {
+  return JSON.stringify([opaqueM04Ref(account), month, status, currency, effect]);
 }
 
 function reconcileCounts(

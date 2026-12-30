@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 
+import { sealCutoverPackage } from "../../src/modules/legacy-import/cutover-package.js";
+
 type Fields = Record<string, unknown>;
 
 function canonical(value: unknown): unknown {
@@ -38,4 +40,31 @@ export function finalDryRun(scope: Fields, contentSha256: string) {
     ...scope, status: "passed", content_sha256: contentSha256, external_effects: 0,
     started_at: "2026-12-30T12:00:00.000Z", finished_at: "2026-12-30T12:10:00.000Z",
   });
+}
+
+/** Pacote sintético pronto para a abertura do corte pedido, com a aprovação que o cita. */
+export function readyCutoverPackage(scope: Fields & { readonly manifest_sha256: string }) {
+  const proof = (measured: string) => sealReceipt({ ...scope, status: "passed", measured });
+  const rollback = (mode: string) => {
+    const payload = {
+      ...scope, mode, status: "passed", started_at: "2027-01-02T03:00:00.000Z", finished_at: "2027-01-02T03:02:00.000Z",
+      source_frozen: true, other_organizations_unchanged: true, captured_new_events: "0", replayed_new_events: "0",
+      missing_events: "0", money_duplicates: "0", fiscal_duplicates: "0", business_data_loss: "0",
+    };
+    return { ...payload, integrity_sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex") };
+  };
+  const evidence = rehearsalEvidence(scope, { technical: "rehearsal-1", acceptance: "rehearsal-2" });
+  const input = {
+    identity: scope, acceptance_rehearsal: evidence.acceptance_rehearsal, restore: evidence.measured_restore,
+    comparison: { ...scope, consistent: true, differences: [] },
+    rollback_pre_open: rollback("pre_open"), rollback_post_open: rollback("post_open"),
+    load: proof("load"), counts: proof("counts"), approvals: proof("approvals"),
+    final_manifest: { ...scope, integrity_sha256: scope.manifest_sha256 }, window: { ...scope, window_ms: 1000 },
+    operational_evidence: evidence,
+  };
+  const { content_sha256 } = sealCutoverPackage(input as never);
+  const pkg = sealCutoverPackage({
+    ...input, operational_evidence: { ...evidence, final_dry_run: finalDryRun(scope, content_sha256) },
+  } as never);
+  return { pkg, pin: { identity: scope, integrity_sha256: pkg.integrity_sha256 } };
 }

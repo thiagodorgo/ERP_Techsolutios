@@ -65,7 +65,7 @@ const teamRef = (team: Team) => ({ id: team.id, name: team.name, type: team.type
 const USERS: Record<string, unknown[]> = {
   [ORG_A]: [
     { id: "u-ana", name: "Ana Souza", email: "ana@exemplo.invalid", roles: ["manager"], status: "active", createdAt: NOW.toISOString(), teams: [teamRef(COBRANCA), teamRef(GUINCHO)] },
-    { id: "u-beto", name: "Beto Lima", email: "beto@exemplo.invalid", roles: ["manager"], status: "active", createdAt: NOW.toISOString(), teams: [] },
+    { id: "u-beto", name: "Beto Lima", email: "beto@exemplo.invalid", roles: ["manager"], status: "active", createdAt: NOW.toISOString(), teams: [], canAdjustScope: true },
   ],
   [ORG_B]: [{ id: "u-nair", name: "Nair Costa", email: "nair@exemplo.invalid", roles: ["manager"], status: "active", createdAt: NOW.toISOString(), teams: [] }],
 };
@@ -570,14 +570,13 @@ test("T-05 · CA-05: detalhe do usuário separa departamento e escopo não ofere
     assert.match(field(detail(page.container)!, "Departamento"), /^Departamento:\s*Sem departamento$/);
     assert.match(field(detail(page.container)!, "Equipes"), /^Equipes:\s*Sem equipe$/);
 
-    await press(buttonByText(page.container, "Editar usuário"), "editar usuário");
-    await press(buttonByText(page.container, "Ajustar escopo de acesso"), "abrir o escopo");
+    await press(buttonByText(page.container, "Onde a pessoa trabalha"), "abrir o escopo");
     // B-USUARIOS-POR-PATIO F2 — filial/órgão/UOP ficam atrás de "Mais opções".
     const more = elements(page.container, (el) => el.localName === "button" && text(el).trim().startsWith("Mais opções"))[0];
     await press(more, "abrir Mais opções");
-    const uop = byId(page.container, "user-field-scope-team");
+    const uop = elements(page.container, (el) => el.getAttribute("aria-label") === "Equipes operacionais")[0];
     assert.ok(uop, `lista UOP do escopo: ${text(page.container).slice(-300)}`);
-    assert.deepEqual(options(uop), ["Não definido", "Guincho Zona Sul", "Ronda Noturna"], "departamento fica fora do escopo de acesso");
+    assert.deepEqual(elements(uop, (el) => el.localName === "label").map((el) => text(el).trim()), ["Guincho Zona Sul", "Ronda Noturna"], "departamento fica fora do escopo de acesso");
   } finally {
     await page.unmount();
   }

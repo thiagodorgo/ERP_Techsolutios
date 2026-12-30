@@ -150,7 +150,8 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
     async function seedCustodyRelease() {
       const branch = await admin.branch.create({ data: { tenant_id: tenant.id, name: "Filial", code: randomUUID() } });
       const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branch.id, name: "Pátio", address: "Rua" } });
-      const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Convênio", scope: "PUBLIC_AGREEMENT" } });
+      // (tenant_id, name) é único; o sufixo evita a colisão entre as chamadas repetidas deste seed.
+      const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: `Convênio ${randomUUID()}`, scope: "PUBLIC_AGREEMENT" } });
       const process = await seedCustodyProcess(profile, yard.id, new Date());
       const release = await admin.impoundRelease.create({ data: { tenant_id: tenant.id, process_id: process.id } });
       return { process, release };
@@ -454,7 +455,7 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       const area = await admin.yardArea.create({ data: { tenant_id, yard_id: otherYard.id, kind: "BLOCK", name: "Quadra" } });
       const spot = await admin.yardSpot.create({ data: { tenant_id, area_id: area.id, code: "V1" } });
       const authority = await admin.authorityUnit.create({ data: { tenant_id, kind: "ORGAO", name: "Órgão" } });
-      const profile = await admin.jurisdictionProfile.create({ data: { tenant_id, name: "Convênio", scope: "PUBLIC_AGREEMENT" } });
+      const profile = await admin.jurisdictionProfile.create({ data: { tenant_id, name: `Convênio ${randomUUID()}`, scope: "PUBLIC_AGREEMENT" } });
       const account = await admin.financialAccount.create({ data: { tenant_id, name: "Conta de teste" } });
       await admin.financialAccountYard.create({ data: { tenant_id, account_id: account.id, yard_id: yard.id } });
       const session = await admin.financialCashSession.create({

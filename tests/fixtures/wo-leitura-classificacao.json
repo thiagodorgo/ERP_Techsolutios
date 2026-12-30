@@ -33,6 +33,12 @@
   "GET /api/v1/auction-events/:eventId/lots/:lotId/sent-outside": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/auction-events/:eventId/result-differences": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/auction-events/:eventId/result-imports": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/auction-events/:eventId/return": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -773,6 +779,9 @@
   "GET /api/v1/letter-cadastros/auctioneers": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/letter-cadastros/auctioneers/:id/portal-access": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/letter-cadastros/authority-seals": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -1114,6 +1123,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/platform/tenants/:tenantId/provider-change-confirmers": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/platform/tenants/:tenantId/vehicle-connect/:environment": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/platform/vehicle-margins": {

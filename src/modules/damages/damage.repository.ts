@@ -17,15 +17,16 @@ import type {
 export interface DamageRepository {
   create(input: CreateDamageInput): Promise<Damage>;
   list(input: ListDamagesInput): Promise<ListDamagesResult>;
-  findById(tenantId: string, damageId: string): Promise<Damage | undefined>;
-  update(input: UpdateDamageInput): Promise<Damage | undefined>;
+  /** Com `visibleTo`, a avaria fora do alcance da pessoa responde como inexistente, aqui e nos anexos. Em memória não há alcance. */
+  findById(tenantId: string, damageId: string, visibleTo?: string): Promise<Damage | undefined>;
+  update(input: UpdateDamageInput, visibleTo?: string): Promise<Damage | undefined>;
   // B-FROTA-DANO-APROVACAO — decisão do desconto (§4.3 passo 8/9): CAS `pending`→`approved|rejected` + efeito
   // no extrato (decisão `charge`). undefined = fora de `pending` sem ação igual (o serviço devolve 409).
   decideDiscount(input: DecideDamageDiscountInput): Promise<DecideDamageDiscountResult | undefined>;
-  createAttachment(input: CreateDamageAttachmentInput): Promise<DamageAttachment | undefined>;
-  listAttachments(tenantId: string, damageId: string): Promise<DamageAttachment[]>;
-  findAttachmentById(tenantId: string, damageId: string, attachmentId: string): Promise<DamageAttachment | undefined>;
-  deleteAttachment(tenantId: string, damageId: string, attachmentId: string): Promise<DamageAttachment | undefined>;
+  createAttachment(input: CreateDamageAttachmentInput, visibleTo?: string): Promise<DamageAttachment | undefined>;
+  listAttachments(tenantId: string, damageId: string, visibleTo?: string): Promise<DamageAttachment[]>;
+  findAttachmentById(tenantId: string, damageId: string, attachmentId: string, visibleTo?: string): Promise<DamageAttachment | undefined>;
+  deleteAttachment(tenantId: string, damageId: string, attachmentId: string, visibleTo?: string): Promise<DamageAttachment | undefined>;
   reset?(): void;
 }
 
@@ -66,7 +67,7 @@ export class InMemoryDamageRepository implements DamageRepository {
     };
   }
 
-  async findById(tenantId: string, damageId: string): Promise<Damage | undefined> {
+  async findById(tenantId: string, damageId: string, _visibleTo?: string): Promise<Damage | undefined> {
     const damage = this.damages.get(damageId);
     return damage?.tenantId === tenantId ? damage : undefined;
   }

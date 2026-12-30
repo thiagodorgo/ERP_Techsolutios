@@ -147,8 +147,10 @@ test("F3 · GRAVE-3: o esperado é o total do livro (com tarifa) e um centavo a 
   const yardId = await org.yard("Pátio Com Tarifa");
   // O livro da cobrança grava serviço 100,00 + tarifa Pix = total do livro; o bruto do repasse segue sem tarifa.
   // GR-02: cada pagamento usa uma vigência própria — duas tarifas da mesma dimensão na mesma vigência violariam a unique.
-  const withBook = async (payment: Payment, effectiveFrom: Date, feeCents = 250) => {
+  const withBook = async (payment: Payment, effectiveFrom: Date, feeCents = 250,
+    binding?: { method: "pix" | "boleto"; paymentRef: string }) => {
     const amountCents = 10_000 + feeCents;
+    const method = binding?.method ?? "pix";
     await withTenantRls(admin, org.tenantId, async (tx) => {
       await tx.billingProviderConfig.upsert({
         where: { provider: "stripe" },
@@ -159,17 +161,18 @@ test("F3 · GRAVE-3: o esperado é o total do livro (com tarifa) e um centavo a 
       await tx.$executeRaw`
         INSERT INTO billing_provider_tariffs
           (id, provider, currency, payment_method, card_region, installment_count, fixed_fee_cents, percentage_rate_micros, calculation_rule, effective_from)
-        VALUES (${tariffId}::uuid, 'stripe', 'BRL', 'pix', 'not_applicable', 0, ${feeCents}, 0, 'gross_up_minimum_net_v1', ${effectiveFrom})`;
+        VALUES (${tariffId}::uuid, 'stripe', 'BRL', ${method}, 'not_applicable', 0, ${feeCents}, 0, 'gross_up_minimum_net_v1', ${effectiveFrom})`;
       await tx.$executeRaw`
         INSERT INTO impound_payment_ledgers (
-          id, tenant_id, yard_id, intent_id, operation, provider, external_reference, status, currency,
+          id, tenant_id, yard_id, intent_id, operation, provider, external_reference, provider_charge_id, status, currency,
           service_due_cents, platform_margin_rate_micros, platform_margin_cents, provider_fee_cents, amount_cents,
           tariff_id, tariff_effective_from, tariff_payment_method, tariff_card_region, tariff_installment_count,
           tariff_fixed_fee_cents, tariff_percentage_rate_micros, tariff_calculation_rule, charge_business_at, request_fingerprint, created_by
         ) VALUES (
-          ${randomUUID()}::uuid, ${org.tenantId}::uuid, ${yardId}::uuid, ${payment.intentId}::uuid, 'charge:pix', 'stripe', 'ledger-fixture', 'PENDING', 'BRL',
+          ${randomUUID()}::uuid, ${org.tenantId}::uuid, ${yardId}::uuid, ${payment.intentId}::uuid, ${`charge:${method}`}, 'stripe',
+          ${`ledger-fixture:${payment.intentId}:${method}`}, ${binding?.paymentRef ?? null}, 'PENDING', 'BRL',
           10000, 0, 0, ${feeCents}, ${amountCents},
-          ${tariffId}::uuid, ${effectiveFrom}, 'pix', 'not_applicable', 0,
+          ${tariffId}::uuid, ${effectiveFrom}, ${method}, 'not_applicable', 0,
           ${feeCents}, 0, 'gross_up_minimum_net_v1', ${businessAt}, ${"ab".repeat(32)}, NULL
         )`;
     });
@@ -210,6 +213,29 @@ test("F3 · GRAVE-3: o esperado é o total do livro (com tarifa) e um centavo a 
   assert.equal(bookAboveView.expectedAmount, "105.00", "o cabeçalho projeta o total do livro, tarifa inclusa");
   assert.deepEqual(bookAboveView.receipts.map((receipt) => [receipt.expectedAmount, receipt.receivedAmount]), [["102.50", "105.00"]]);
   assert.deepEqual([bookAboveView.state, bookAboveView.divergences], ["awaiting_credits", []], "receber o total do livro sobre recibo histórico menor não é pagamento a maior");
+
+  // CA-13: a ordem alfabética escolhia boleto mesmo quando o vínculo recebido era Pix.
+  const mixed = await seedPayment(org, yardId, "LIV1R01");
+  const noBinding = await seedPayment(org, yardId, "LIV1R02");
+  const paymentRef = `cs_pix_${randomUUID()}`;
+  await withBook(mixed, new Date("2024-01-17T10:11:12.013Z"), 100, { method: "boleto", paymentRef: `cs_boleto_${randomUUID()}` });
+  await withBook(mixed, new Date("2024-01-17T10:11:12.014Z"), 300, { method: "pix", paymentRef });
+  await withTenantRls(admin, org.tenantId, (tx) => tx.impoundPaymentIntent.updateMany({
+    where: { tenant_id: org.tenantId, id: mixed.intentId }, data: { external_charge_id: paymentRef },
+  }));
+  assert.equal((await read(mixed)).expectedAmount, "103.00", "o total é do Pix vinculado, não do boleto de 101,00");
+
+  await withBook(noBinding, new Date("2024-01-17T10:11:12.015Z"), 100, { method: "boleto", paymentRef: `cs_boleto_${randomUUID()}` });
+  await withBook(noBinding, new Date("2024-01-17T10:11:12.016Z"), 300, { method: "pix", paymentRef: `cs_pix_${randomUUID()}` });
+  const snapshot = () => withTenantRls(admin, org.tenantId, (tx) => tx.impoundPaymentLedger.findMany({
+    where: { tenant_id: org.tenantId, intent_id: noBinding.intentId }, orderBy: { operation: "asc" },
+  }));
+  const before = await snapshot();
+  await assert.rejects(read(noBinding), (error: unknown) =>
+    (error as { statusCode?: number; code?: string }).statusCode === 409 &&
+    (error as { code?: string }).code === "CONFLICT" &&
+    (error as { reason?: string }).reason === "payout_book_unresolved");
+  assert.deepEqual(await snapshot(), before, "conferência sem vínculo não altera livros");
 });
 
 test("T-29 · sessão e permissões persistidas nas quatro portas de conferência e no pedido de estorno", async () => {

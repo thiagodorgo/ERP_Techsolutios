@@ -152,7 +152,7 @@ test("S3·m3 (memória, rota) — sem falso positivo: o ator muda o próprio nom
     const widen = await requestJson(baseUrl, `/api/v1/users/${seed.adminA.id}`, {
       method: "PATCH",
       headers: asAdmin(seed.tenantA, seed.adminA),
-      body: { roles: ["tenant_admin", "manager"] },
+      body: { roles: ["tenant_admin", "manager"], expected_roles: ["tenant_admin"] },
     });
 
     assert.equal(widen.status, 200);
@@ -246,7 +246,7 @@ test("S8·m (memória, rota) — user.updated grava antes e depois só com name,
     const updated = await requestJson(baseUrl, `/api/v1/users/${userId}`, {
       method: "PATCH",
       headers: asAdmin(seed.tenantA, seed.adminA),
-      body: { name: "Beltrano Souza", roles: ["manager", "operator"], status: "inactive" },
+      body: { name: "Beltrano Souza", roles: ["manager", "operator"], expected_roles: ["viewer"], status: "inactive" },
     });
 
     assert.equal(updated.status, 200);

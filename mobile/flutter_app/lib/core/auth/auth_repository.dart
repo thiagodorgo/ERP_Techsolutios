@@ -118,6 +118,9 @@ class _ListenSessionResult {
 // NUNCA é exibida (vem em inglês e pode vir crua); o cliente mapeia por `status`
 // e `reason` para um texto fixo, em PT-BR de negócio, sem termo técnico (§3).
 
+const kLogoutStorageMessage =
+    'Você saiu, mas o aparelho não conseguiu apagar os dados do acesso. '
+    'Reinicie o aparelho, entre e saia de novo.';
 const kPasswordChangedNotice = 'Senha alterada. Entre com a nova senha.';
 const kPasswordChangeOfflineMessage =
     'Sem conexão. A troca de senha precisa de internet.';
@@ -357,8 +360,11 @@ class LocalDevAuthRepository implements AuthRepository {
   @override
   Future<void> logout() async {
     _current = null;
-    await _storage.clearSession();
-    await _storage.clearBootstrap();
+    try {
+      await _storage.clearSession();
+    } finally {
+      await _storage.clearBootstrap();
+    }
   }
 
   @override
@@ -961,8 +967,11 @@ class DioAuthRepository implements AuthRepository {
   @override
   Future<void> logout() async {
     _current = null;
-    await _storage.clearSession();
-    await _storage.clearBootstrap();
+    try {
+      await _storage.clearSession();
+    } finally {
+      await _storage.clearBootstrap();
+    }
   }
 
   /// A recusa do servidor (400, 401, 403) é sessão morta; o resto não é.

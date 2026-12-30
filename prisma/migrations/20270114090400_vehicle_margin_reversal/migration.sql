@@ -91,3 +91,12 @@ FOR EACH ROW WHEN (NEW.modality = 'direct_charge_reversal')
 EXECUTE FUNCTION vehicle_margin_guard_direct_reversal();
 
 COMMIT;
+
+-- Volta: desfaz só o que esta migração criou — o gatilho e a função do limite de reversa sobre
+-- vehicle_margin_ledger_entries e as duas tabelas (índices, gatilhos, políticas e RLS caem com elas).
+-- As restrições e o gatilho da 20270114090500 vivem nas tabelas e caem com elas; a função dela fica.
+-- ROLLBACK SQL
+-- DROP TRIGGER IF EXISTS vehicle_margin_direct_reversal_limit ON vehicle_margin_ledger_entries;
+-- DROP TABLE IF EXISTS vehicle_margin_return_requests;
+-- DROP TABLE IF EXISTS vehicle_margin_dispute_events;
+-- DROP FUNCTION IF EXISTS vehicle_margin_guard_direct_reversal();

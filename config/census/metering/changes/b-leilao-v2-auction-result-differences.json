@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leilao-v2-auction-result-differences",
+  "reason": "A diferença de resultado do leilão (V2) tem isolamento por organização e entra no medidor",
+  "decisionRef": "B-LEILAO-ENVIO-E-RETORNO-V2",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "auction_result_differences"
+    }
+  ]
+}

@@ -140,6 +140,24 @@ test("P-NOTA-A-MAO-DETALHE · leitura devolve justificativa, observação e moti
   });
 });
 
+test("P-FISCAL-CHAVE-NA-OBSERVACAO · leitura oculta a chave copiada e conserva o restante da observação", async () => {
+  await withApi(async (call) => {
+    const notes = `Via recebida. Chave: ${accessKey}. Guardar junto à nota 0042.`;
+    const created = await call("POST", path, { ...payload, notes });
+    assert.equal(created.status, 201);
+
+    const listed = await call("GET", path, undefined, [read]);
+    assert.equal(listed.status, 200);
+    assert.equal(listed.body.data[0].notes, "Via recebida. Chave: [chave fiscal ocultada]. Guardar junto à nota 0042.");
+    assert.equal(listed.body.data[0].accessKey, undefined);
+
+    const replay = await call("POST", path, { ...payload, notes });
+    assert.equal(replay.status, 201);
+    assert.equal(replay.body.data.id, created.body.data.id);
+    assert.equal(replay.body.data.replayed, true);
+  });
+});
+
 test("A1 NM1: justificativa vazia recebe 422 e a lista permanece vazia", async () => {
   await withApi(async (call, { trail }) => {
     const response = await call("POST", path, { ...payload, justification: "" });

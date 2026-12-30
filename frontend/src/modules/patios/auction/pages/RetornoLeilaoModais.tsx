@@ -9,7 +9,7 @@ import { formatDateTimeBr } from "./views/leiloes.shared";
 
 type ModalProps = { readonly item: ReturnItem; readonly busy: boolean; readonly error: string | null; readonly onClose: () => void };
 
-function Resumo({ rows }: { readonly rows: readonly (readonly [string, string])[] }) {
+export function Resumo({ rows }: { readonly rows: readonly (readonly [string, string])[] }) {
   return (
     <dl className="leiloes-envio__resumo">
       {rows.map(([label, value]) => (
@@ -22,7 +22,7 @@ function Resumo({ rows }: { readonly rows: readonly (readonly [string, string])[
   );
 }
 
-function Rodape({ busy, onClose, label, disabled }: { readonly busy: boolean; readonly onClose: () => void; readonly label: string; readonly disabled?: boolean }) {
+export function Rodape({ busy, onClose, label, disabled }: { readonly busy: boolean; readonly onClose: () => void; readonly label: string; readonly disabled?: boolean }) {
   return (
     <div className="leiloes-form__footer">
       <button type="button" className="pat-btn" onClick={onClose} disabled={busy}>Fechar</button>
@@ -31,7 +31,7 @@ function Rodape({ busy, onClose, label, disabled }: { readonly busy: boolean; re
   );
 }
 
-const loteRows = (item: ReturnItem) => [["Lote", item.lotNumber ?? "—"], ["Placa", item.plate ?? "—"], ["Veículo", item.vehicle ?? "—"]] as const;
+export const loteRows = (item: ReturnItem) => [["Lote", item.lotNumber ?? "—"], ["Placa", item.plate ?? "—"], ["Veículo", item.vehicle ?? "—"]] as const;
 
 export function LancarValorModal({ item, busy, error, onClose, onSubmit }: ModalProps & { readonly onSubmit: (input: LaunchReturnInput) => void }) {
   const [amount, setAmount] = useState("");

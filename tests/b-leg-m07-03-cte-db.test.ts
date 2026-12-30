@@ -346,6 +346,13 @@ async function proveCteReadRoute(owner: PrismaClient, runtime: PrismaClient, doc
         status: 200,
         body: { data: [{
           id: document.id, documentType: "CTE", number: document.number, status: "PROCESSING", issuedAt: null, canCancel: false,
+          // O trem AE acrescentou o bloco aditivo details à vista de leitura do CTE; os valores vêm do
+          // seed fixo do arquivo: pátio "Pátio de ensaio" (linha 47), tomador "Tomador sintético" (linha 88)
+          // e cobrança padrão "100.00" (linha 65) — conferidos contra a resposta medida no log da rodada.
+          details: {
+            accessKey: null, currency: "BRL", destination: "Santos/SP", origin: "São Paulo/SP",
+            recipientName: "Tomador sintético", totalAmount: "100.00", yardName: "Pátio de ensaio",
+          },
         }] },
       });
       const missing = await read(randomUUID(), localToken);

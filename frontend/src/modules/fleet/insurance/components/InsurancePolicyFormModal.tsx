@@ -1,9 +1,11 @@
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useState } from "react";
 
+import { StatePanel } from "../../../../components/patterns";
 import { Alert, Button, Chip, Input, Modal, Select } from "../../../../components/ui";
 import { PayableToggle, launchPayable } from "../../../finance/payable-source";
 import type { Vehicle } from "../../../registry/vehicles/vehicles.types";
+import { InsuranceInstallmentsPanel } from "./InsuranceInstallmentsPanel";
 import {
   getPolicyStatusLabel,
   getPolicyStatusTone,
@@ -30,13 +32,7 @@ const FIELD_ID: Record<string, string> = {
   cobertura: "insurance-field-cobertura",
 };
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "var(--space-12)", alignItems: "start" };
-const asideStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)", alignItems: "start", marginTop: "var(--space-12)" };
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 // Pregado no pé da janela: com a tela baixa o corpo rola, o botão fica à vista.
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-12)", position: "sticky", bottom: 0, zIndex: 1, padding: "var(--space-8) 0 var(--space-2)", background: "var(--surface-panel)" };
-const readOnlyRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)" };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 
 // ISO/date -> valor de <input type="date"> (YYYY-MM-DD).
 function toDateInputValue(iso: string | null | undefined): string {
@@ -160,22 +156,20 @@ export function InsurancePolicyFormModal({
     <Modal title={isEdit ? "Editar apólice" : "Nova apólice"} size="lg" open onClose={onClose}>
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
-          <Alert title="Não foi possível salvar" tone="danger">
-            {serverError}
-          </Alert>
+          <StatePanel embedded tone="error" title="Não foi possível salvar" detail={serverError} />
         ) : null}
 
         {isEdit && policy ? (
-          <div style={{ ...fullWidth, marginBottom: "var(--space-12)" }}>
-            <span style={mutedStyle}>Situação atual</span>
-            <div style={readOnlyRowStyle}>
+          <div className="pat-insurance-style-03af0656">
+            <span className="pat-maintenance-muted">Situação atual</span>
+            <div className="pat-maintenance-read-only-row">
               <Chip tone={getPolicyStatusTone(policy.status)}>{getPolicyStatusLabel(policy.status)}</Chip>
-              <span style={mutedStyle}>A situação é derivada das datas de vigência; cancele ou reative pelas ações da linha.</span>
+              <span className="pat-maintenance-muted">A situação é derivada das datas de vigência; cancele ou reative pelas ações da linha.</span>
             </div>
           </div>
         ) : null}
 
-        <div style={gridStyle}>
+        <div className="pat-insurance-grid">
           <div>
             <Select
               id={FIELD_ID.vehicleId}
@@ -259,13 +253,12 @@ export function InsurancePolicyFormModal({
             helper="Data de término da cobertura (posterior ao início)."
           />
 
-          <div style={fullWidth}>
+          <div className="pat-insurance-style-ce2a0497">
             <label className="ui-field">
               <span>Cobertura *</span>
               <textarea
                 id={FIELD_ID.cobertura}
-                className="ui-input"
-                style={{ minHeight: 64, padding: "var(--space-10)", resize: "vertical" }}
+                className="ui-input pat-insurance-style-59579b03"
                 rows={2}
                 value={cobertura}
                 maxLength={2000}
@@ -288,19 +281,22 @@ export function InsurancePolicyFormModal({
         {/* Ω4C PR-07 (D-Ω4C-SEG-EXPIRY-NOTIF, lição PR-06) — ao salvar, um lembrete PRIVADO de vencimento é
             agendado para o próprio usuário. Aviso honesto, SEM seletor de visibilidade público (não vira
             broadcast da organização). */}
-        <div style={asideStyle}>
+        <div className="pat-insurance-aside">
           <Alert title="Lembrete de vencimento" tone="info">
             Ao salvar, agendamos um lembrete privado do vencimento desta apólice para você — visível apenas ao seu usuário.
           </Alert>
           <div>
           {isEdit && activePolicy ? (
-            <PayableToggle
-              mode="edit"
-              module="insurance-policies"
-              id={activePolicy.id}
-              canLaunch={canLaunchPayable}
+            // F4-SEGURO (D-DONO-3012-SEGURO-PARCELAS): na edição, o fluxo de contas a pagar do seguro é a
+            // AGENDA DE PARCELAS — 1ª data + quantidade → sugestão do servidor → grade corrigível → grava
+            // uma conta por parcela (uma vez só). O painel também exibe/retira título único já existente.
+            <InsuranceInstallmentsPanel
+              context={context}
+              policyId={activePolicy.id}
+              valor={activePolicy.valor}
+              vigenciaInicio={activePolicy.vigenciaInicio}
+              canCreate={canLaunchPayable}
               canRemove={canRemovePayable}
-              defaults={{ partyName: activePolicy.seguradora, amount: activePolicy.valor }}
             />
           ) : (
             <PayableToggle mode="create" checked={payableChecked} onChange={setPayableChecked} disabled={saving} />
@@ -308,7 +304,7 @@ export function InsurancePolicyFormModal({
           </div>
         </div>
 
-        <footer style={footerStyle}>
+        <footer className="pat-insurance-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

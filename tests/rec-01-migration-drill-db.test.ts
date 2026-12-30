@@ -148,6 +148,19 @@ if (!connectionString) {
 
   test("(b) down em transação única → nada sobra; re-up converge; a M-REC-1 quebrada no fim falha inteira", async () => {
     assert.ok(db, "depende do (a)");
+    // A volta desfaz da mais nova para a mais antiga (decisão do coordenador): as migrações do
+    // veículo penduram FKs novos em impound_payment_receipts (20270114090400 vehicle_margin_return_
+    // requests, 20270114090300 vehicle_margin_ledger_entries.payment_receipt_id) e em impound_
+    // payment_intents (20270114090200 vehicle_direct_charge_attempts_intent_fkey); sem os rodapés
+    // delas o DROP TABLE do rollback on-line e o down da M-REC-1 morrem em 2BP01. Cada rodapé
+    // desfaz só o que a própria migração criou — nunca CASCADE.
+    for (const migration of [
+      "20270114090400_vehicle_margin_reversal",
+      "20270114090300_vehicle_connect_notice",
+      "20270114090200_vehicle_direct_charge",
+    ]) {
+      await db!.$transaction(rollbackStatements(migration).map((sql: string) => db!.$executeRawUnsafe(sql)));
+    }
     // Reposiciona apenas o esquema descartável antes da migração exercitada neste drill.
     const onlineDown = readFileSync(path.join(ROOT, "prisma/migrations/20270104110000_online_settlement_facts/migration.sql"), "utf8").replace(/\r\n/g, "\n")
       .split("-- ROLLBACK SQL\n")[1]?.split("\n").filter((line) => line.startsWith("-- ")).map((line) => line.slice(3)).join("\n");

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../shared/ui/campo_kit.dart';
 import '../../../core/bootstrap/app_entry_provider.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/bootstrap/bootstrap_session.dart';
@@ -551,10 +552,10 @@ class _WorkOrderConflictResolutionPanelState
         final safeMessage = _firstSafeMessage(conflicts);
         final canAcceptServer = conflicts.any(_hasRemoteReference);
 
-        return Card(
+        return CampoCartaoTom(
           key: const Key('work-order-conflict-resolution-card'),
-          color: Theme.of(context).colorScheme.errorContainer,
-          child: Padding(
+          tom: CampoTom.erro,
+          builder: (context) => Padding(
             padding: const EdgeInsets.all(12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -625,10 +626,10 @@ class _WorkOrderConflictResolutionPanelState
   }
 
   Widget _yardCard(BuildContext context, SyncAction action) {
-    return Card(
+    return CampoCartaoTom(
       key: const Key('work-order-yard-conflict-card'),
-      color: Theme.of(context).colorScheme.errorContainer,
-      child: Padding(
+      tom: CampoTom.erro,
+      builder: (context) => Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -675,10 +676,10 @@ class _WorkOrderConflictResolutionPanelState
 
   /// F25 — a criação voltou por causa do veículo: UMA saída, responder e reenviar.
   Widget _vehicleCard(BuildContext context, SyncAction action) {
-    return Card(
+    return CampoCartaoTom(
       key: const Key('work-order-vehicle-conflict-card'),
-      color: Theme.of(context).colorScheme.errorContainer,
-      child: Padding(
+      tom: CampoTom.erro,
+      builder: (context) => Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -729,10 +730,10 @@ class _WorkOrderConflictResolutionPanelState
     List<SyncAction> conflicts,
   ) {
     final refused = conflicts.firstWhere(isCheckinRefusalAction);
-    return Card(
+    return CampoCartaoTom(
       key: const Key('work-order-checkin-redo-card'),
-      color: Theme.of(context).colorScheme.errorContainer,
-      child: Padding(
+      tom: CampoTom.erro,
+      builder: (context) => Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,

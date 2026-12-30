@@ -118,6 +118,8 @@ export type CutoverTransitionEvidence = {
     Promise<Pick<CutoverPreparation, "maximumLifetimeMs" | "previousJobs" | "previousDispatches">>;
   /** Parecer do portão financeiro, lido no ato da abertura. Sem ele a abertura não acontece. */
   readonly readFinancial?: FinancialReadinessPort<Prisma.TransactionClient>;
+  /** Medição do ensaio de aceite, gravada no congelamento. A volta antes da abertura só fica pronta com ela. */
+  readonly rehearsal?: CutoverRehearsalMeasurement;
 };
 
 const modes = {
@@ -192,6 +194,7 @@ export function createPrismaCutoverTransitions(client: PrismaClient, evidence: C
             policy_version: current.policy_version, operational_mode: current.operational_mode },
           data: { operational_mode: mode, policy_version: version, t0,
             ...(action === "prepare" ? { prepared_at: current.observed_at } : {}),
+            ...(action === "freeze" && evidence.rehearsal ? { rehearsal_measurement: { ...evidence.rehearsal, phase_durations_ms: [...evidence.rehearsal.phase_durations_ms] } } : {}),
             phase: action === "open" ? "AFTER_OPEN" : "BEFORE_OPEN" },
         });
         if (result.count !== 1) throw new Error("cutover_version_mismatch");

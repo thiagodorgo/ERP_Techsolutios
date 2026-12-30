@@ -1,9 +1,9 @@
-import { CheckCircle2, CircleOff, Pencil, Plus, Search, Truck } from "lucide-react";
-import type { CSSProperties } from "react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CheckCircle2, CircleOff, Pencil, Plus, Truck } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
@@ -36,10 +36,6 @@ const ACTIVE_TABS: readonly { value: VehicleTypeActiveFilter; label: string }[] 
   { value: "active", label: "Ativos" },
   { value: "inactive", label: "Inativos" },
 ];
-
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
-const descriptionCellStyle: CSSProperties = { maxWidth: 320, display: "inline-block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom" };
 
 // Trocar de organização (ou de filial) remonta a página: filtro, detalhe e janela da anterior não aparecem na nova.
 export function VehicleTypesPage() {
@@ -162,11 +158,11 @@ function VehicleTypesContent() {
       sortValue: (vehicleType) => vehicleType.description ?? "",
       render: (vehicleType) =>
         vehicleType.description ? (
-          <span style={descriptionCellStyle} title={vehicleType.description}>
+          <span className="pat-vehicle-types-description-cell" title={vehicleType.description}>
             {truncateText(vehicleType.description)}
           </span>
         ) : (
-          <span style={mutedStyle}>—</span>
+          <span className="pat-vehicle-types-muted">—</span>
         ),
     },
     {
@@ -179,6 +175,18 @@ function VehicleTypesContent() {
   ];
 
   const dense = useDenseList<VehicleTypeItem>({ items: listed, columns, filter: filterVehicleTypes, defaultSort: { key: "name", dir: "asc" } });
+
+  // A busca da sidebar usa a mesma janela, ordenação e filtros da lista; a escolha abre o detalhe.
+  const { firstSearchPage, setSearch } = dense;
+  const findInSidebar = useCallback((search: string) => firstSearchPage(search).map((item) => ({
+    id: item.id,
+    label: item.name,
+    open: () => {
+      setSearch(search);
+      setExpandedId(item.id);
+    },
+  })), [firstSearchPage, setSearch]);
+  usePaletteSource(canRead && source === "api" && !loading ? findInSidebar : null);
 
   function toggleRow(vehicleType: VehicleTypeItem) {
     setExpandedId((current) => (current === vehicleType.id ? null : vehicleType.id));
@@ -227,15 +235,6 @@ function VehicleTypesContent() {
       actions={
         canRead ? (
         <>
-          <div className="pat-header-search">
-            <Search size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
-            <input
-              value={dense.search}
-              onChange={(event) => dense.setSearch(event.target.value)}
-              placeholder="Buscar por nome, categoria ou descrição…"
-              aria-label="Buscar tipos de veículo"
-            />
-          </div>
           {canManage ? (
             <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
               <Plus size={15} aria-hidden="true" /> Novo tipo
@@ -264,7 +263,7 @@ function VehicleTypesContent() {
       {openError ? <div role="alert"><Alert title="Edição indisponível" tone="warning">{openError}</Alert></div> : null}
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--auto" aria-busy={loading || undefined}>
         {cards.map((card) => (
           <KpiStatCard
             key={card.label}
@@ -281,7 +280,7 @@ function VehicleTypesContent() {
       </div>
 
       {byCategory.length > 0 ? (
-        <Card title="Tipos por categoria" action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
+        <Card title="Tipos por categoria" action={windowNote ? <span className="pat-vehicles-count">{windowNote}</span> : undefined}>
           <ProportionBars
             ariaLabel="Tipos por categoria"
             pressedKey={categoryFilter}
@@ -292,6 +291,7 @@ function VehicleTypesContent() {
       ) : null}
 
       <FilterChip label={dense.status === "all" ? null : dense.status === "active" ? "Tipos ativos" : "Tipos inativos"} onClear={() => dense.setStatus("all")} />
+      <FilterChip label={dense.search.trim() ? `Busca: ${dense.search.trim()}` : null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
       <FilterChip label={categoryFilter ? `categoria ${getVehicleCategoryLabel(categoryFilter as VehicleTypeItem["category"])}` : null} onClear={() => toggleCategory(categoryFilter!)} />
 
       <div className="pat-os-tabs" role="group" aria-label="Situação" style={{ flexWrap: "wrap" }}>
@@ -315,7 +315,7 @@ function VehicleTypesContent() {
       <Card
         title="Tipos de veículo cadastrados"
         action={
-          <span style={countStyle}>
+          <span className="pat-vehicles-count">
             {noData ? "—" : `${dense.total} registro(s)`}
             {windowNote ? ` · ${windowNote}` : ""}
           </span>

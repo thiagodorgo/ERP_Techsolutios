@@ -5,7 +5,7 @@ import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-c
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { toAuctionPickupProjectionDto, toAuthorizePickupDto, toRecordPickupDto, toReplacePickupDto } from "./auction.dto.js";
-import { toAuctionViewDto, toRecordAttemptDto, toRecordSaleDto, toRegisterEdictDto, toSetAppraisalDto, toRecordResultsDto, toImportResultsDto, toWithdrawLotDto } from "./auction.dto.js";
+import { toAuctionViewDto, toRecordAttemptDto, toRecordSaleDto, toRegisterEdictDto, toSetAppraisalDto, toRecordResultsDto, toImportResultsDto, toWithdrawLotDto, toResultImportHistoryDto } from "./auction.dto.js";
 import { toAuctionEventChangeDto, toAuctionEventDto, toAuctionLotDto, toAuctionLotMassItemDto, toAuctionLotWithProcessDto } from "./auction.dto.js";
 import { createDefaultAuctionEventService, type AuctionEventService } from "./auction.service.js";
 import type { AuctionService } from "./auction.service.js";
@@ -152,6 +152,13 @@ export class AuctionEventController {
     return { status: 207, body: toRecordResultsDto(result, (actor.permissions ?? []).includes("auction:appraise")) };
   }
 
+  async listResultImports(request: Request) {
+    const actor = requireTenantContext(request);
+    if (!this.resolveAuctionService) throw new Error("AuctionService resolver not configured");
+    const result = await (await this.resolveAuctionService()).listResultImportHistory(actor, readRouteParam(request.params.eventId), request.query);
+    return { body: toResultImportHistoryDto(result) };
+  }
+
   // B-LEG-M06-04 — importação de arquivo (tela + record_result + transition). §2.8: só import_id/contagens.
   async importResults(request: Request) {
     const actor = requireTenantContext(request);
@@ -165,6 +172,42 @@ export class AuctionEventController {
     // R2-1886: 201 primeira execução totalmente aplicada; 200 replay; 207 PARTIAL (mistura); 500 INTERRUPTED.
     const status = !result.created ? 200 : result.status === "COMPLETE" ? 201 : result.status === "PARTIAL" ? 207 : 500;
     return { status, body: toImportResultsDto(result) };
+  }
+
+  // B-LEILAO-ENVIO-E-RETORNO (V2) — lista as diferenças pendentes do evento (só as dos pátios da pessoa).
+  async listResultDifferences(request: Request) {
+    const actor = requireTenantContext(request);
+    if (!this.resolveAuctionService) throw new Error("AuctionService resolver not configured");
+    const result = await (await this.resolveAuctionService()).listResultDifferences(actor, readRouteParam(request.params.eventId));
+    return { body: result };
+  }
+
+  // B-LEILAO-ENVIO-E-RETORNO (V2) — pede a correção pela tela. §2.8: só identificadores no audit, sem valor.
+  async proposeResultDifference(request: Request) {
+    const actor = requireTenantContext(request);
+    if (!this.resolveAuctionService) throw new Error("AuctionService resolver not configured");
+    const result = await (await this.resolveAuctionService()).proposeResultDifference(actor, readRouteParam(request.params.eventId), request.body ?? {});
+    if (result.created) await recordRequestAuditBestEffort(request, {
+      action: "auction.result_difference.proposed", resourceType: "auction_result_difference", resourceId: result.id,
+      outcome: "success", severity: "warning", metadata: { eventId: result.eventId, processId: result.processId },
+    });
+    return { status: result.created ? 201 : 200, body: { id: result.id, repeated: !result.created } };
+  }
+
+  // B-LEILAO-ENVIO-E-RETORNO (V2) — confirma ou recusa o conjunto, com motivo. §2.8: só contagens e motivo no audit.
+  async decideResultDifferences(request: Request) {
+    const actor = requireTenantContext(request);
+    if (!this.resolveAuctionService) throw new Error("AuctionService resolver not configured");
+    const result = await (await this.resolveAuctionService()).decideResultDifferences(actor, readRouteParam(request.params.eventId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "auction.result_difference.decided",
+      resourceType: "auction_event",
+      resourceId: readRouteParam(request.params.eventId),
+      outcome: "success",
+      severity: "warning",
+      metadata: { eventId: readRouteParam(request.params.eventId), decided: result.decided, decision: result.status, reason: readAuditReason(request.body) },
+    });
+    return { body: result };
   }
 
   // B-LEG-M06-04 — retirada de lote (tela + manage + transition). §2.8: só lotId no audit.

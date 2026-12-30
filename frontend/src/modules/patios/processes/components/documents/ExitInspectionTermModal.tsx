@@ -47,7 +47,7 @@ export function ExitInspectionTermModal({ context, processId, source, onClose, o
     <div className="exit-inspection-term-window">
       <Modal open onClose={onClose} size="lg" title="Termo de vistoria de saída">
         {failed ? <Alert title="Não foi possível preparar o termo" tone="danger">Confira se a vistoria de saída e a ciência foram concluídas.</Alert> : null}
-        {term ? <ExitInspectionTermPreview term={term} context={context} />
+        {term ? <ExitInspectionTermPreview key={term.documentId} term={term} context={context} />
           : <div className="pat-ab-detail-actions"><Button type="button" disabled={busy} onClick={() => void issue()}>
             {busy ? "Preparando…" : source ? "Preparar reimpressão" : "Emitir termo"}
           </Button></div>}
@@ -55,6 +55,8 @@ export function ExitInspectionTermModal({ context, processId, source, onClose, o
     </div>
   );
 }
+
+const SIGNATURE_ON_PAPER = "Assinatura disponível na impressão";
 
 function ExitInspectionTermPreview({ term, context }: { readonly term: ExitInspectionTerm; readonly context: ExitDocumentsApiContext }) {
   const attachments = [...term.photos, ...term.signatures].flatMap(({ attachmentId }) => attachmentId ? [{ id: attachmentId }] : []);
@@ -70,8 +72,9 @@ function ExitInspectionTermPreview({ term, context }: { readonly term: ExitInspe
     return src ? <img src={src} alt={label} /> : <span>{src === undefined ? "Carregando…" : "Imagem indisponível"}</span>;
   };
 
-  const sheet = term.legacyLayout ? (
-    <LegacyExitInspectionSheets term={term} logoUrl={logo ? logos[logo.id] : null} sources={sources} image={image} />
+  // Como na vistoria de entrada: a imagem da assinatura só vai para o papel, nunca para a prévia na tela.
+  const sheet = (paper: boolean) => term.legacyLayout ? (
+    <LegacyExitInspectionSheets paper={paper} term={term} logoUrl={logo ? logos[logo.id] : null} sources={sources} image={image} />
   ) : (
       <article className="vistoria-saida-impresso" aria-label={term.title}>
         <header>
@@ -95,7 +98,7 @@ function ExitInspectionTermPreview({ term, context }: { readonly term: ExitInspe
         </section>
         <section className="vistoria-saida-impresso__assinaturas" aria-label="Assinaturas">
           {term.signatures.map(({ label, attachmentId, name, status }) => (
-            <div key={label}><h3>{label}</h3>{attachmentId ? image(attachmentId, label) : null}
+            <div key={label}><h3>{label}</h3>{attachmentId ? paper ? image(attachmentId, label) : <p>{SIGNATURE_ON_PAPER}</p> : null}
               <p>{name ?? "—"}{status === "refused" ? " · Recusou assinar" : ""}</p>
             </div>
           ))}
@@ -122,8 +125,8 @@ function ExitInspectionTermPreview({ term, context }: { readonly term: ExitInspe
           .vistoria-saida-impresso__grupo-fotos + .vistoria-saida-impresso__grupo-fotos { break-before: page; }
         }
       `}</style>
-      {sheet}
-      {typeof document === "undefined" ? null : createPortal(<div className="vistoria-saida-print">{sheet}</div>, document.body)}
+      {sheet(false)}
+      {typeof document === "undefined" ? null : createPortal(<div className="vistoria-saida-print">{sheet(true)}</div>, document.body)}
       <div className="pat-ab-detail-actions vistoria-saida-impresso__acoes"><Button type="button" disabled={loading === true} onClick={() => window.print()}>Imprimir</Button></div>
     </div>
   );
@@ -149,7 +152,8 @@ function RefusalDetails({ term }: { readonly term: ExitInspectionTerm }) {
   );
 }
 
-function LegacyExitInspectionSheets({ term, logoUrl, sources, image }: {
+function LegacyExitInspectionSheets({ paper, term, logoUrl, sources, image }: {
+  readonly paper: boolean;
   readonly term: ExitInspectionTerm;
   readonly logoUrl?: string | null;
   readonly sources: Readonly<Record<string, string | null | undefined>>;
@@ -185,7 +189,7 @@ function LegacyExitInspectionSheets({ term, logoUrl, sources, image }: {
           <line x1={20} x2={580} y1={210} y2={210} stroke="currentColor" strokeWidth={0.5} />
           {page === 1 ? (
             <>
-              <text x={30} y={225} fontSize={10} fontWeight={700}>Dados do Vistoria</text>
+              <text x={30} y={225} fontSize={10} fontWeight={700}>Dados da Vistoria</text>
               <text x={30} y={240}>Legenda S = Sim  |  N = Não  |  A = Avariado</text>
               <PositionedTermFields fields={term.inspection} />
               <line x1={20} x2={580} y1={395} y2={395} stroke="currentColor" strokeWidth={0.5} />
@@ -211,7 +215,8 @@ function LegacyExitInspectionSheets({ term, logoUrl, sources, image }: {
                 <rect x={x} y={700} width={250} height={90} rx={7} fill="none" stroke="currentColor" strokeWidth={0.5} />
                 <text x={x + 10} y={715}>{label}:</text>
                 {index ? <text x={330} y={730}>RG:________________　 Data: {date}　 Hora: {time}</text> : null}
-                {src ? <image href={src} x={x + (index ? 20 : 15)} y={740} width={200} height={35} /> : null}
+                {src && paper ? <image href={src} x={x + (index ? 20 : 15)} y={740} width={200} height={35} /> : null}
+                {attachmentId && !paper ? <text x={x + 15} y={760}>{SIGNATURE_ON_PAPER}</text> : null}
                 {status === "refused" ? <text x={x + 15} y={755}>Recusou assinar</text> : null}
                 <line x1={x + 15} x2={x + 215} y1={775} y2={775} stroke="currentColor" strokeWidth={0.5} />
               </g>

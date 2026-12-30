@@ -11,6 +11,7 @@ import type {
   CreateAuctionEventInput,
   UpdateAuctionEventInput,
 } from "../auction.types";
+import { newActionId } from "../../../../lib/action-id";
 
 // B-LEG-M06-01 (01c) — as três janelas de ação do leilão (sobre o componente `Modal`): Novo leilão, Corrigir
 // dados (pede motivo quando o lote já está preparado) e Cancelar (perigo, exige motivo). A UI NÃO decide a regra: manda o `expectedVersion` e
@@ -92,7 +93,7 @@ export function LeilaoCadastroModal({ open, branches, busy, error, onClose, onSu
   const [edictOn, setEdictOn] = useState("");
   const [classification, setClassification] = useState<AuctionClassification | "">("");
   const [branchId, setBranchId] = useState("");
-  const [clientActionId] = useState(cryptoId);
+  const [clientActionId] = useState(newActionId);
   const canSubmit = name.trim().length > 0 && auctionOn.length > 0;
   return (
     <Modal title="Novo leilão" open={open} onClose={onClose} size="lg">
@@ -216,10 +217,4 @@ export function LeilaoCancelarModal({ open, event, busy, error, onClose, onSubmi
       </form>
     </Modal>
   );
-}
-
-function cryptoId(): string {
-  const globalCrypto = typeof globalThis !== "undefined" ? (globalThis.crypto as Crypto | undefined) : undefined;
-  if (globalCrypto && typeof globalCrypto.randomUUID === "function") return globalCrypto.randomUUID();
-  return `leilao-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }

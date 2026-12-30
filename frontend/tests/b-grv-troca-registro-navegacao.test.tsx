@@ -25,8 +25,8 @@ after(() => {
   assert.deepEqual(consoleErrors, [], "nenhum console.error em todo o arquivo");
 });
 
-// Nenhuma leitura responde. A única exceção: rota guardada pelo menu do servidor só desenha depois de o menu dizer que ela
-// existe; para ela (e só enquanto ela é testada) o menu responde com o próprio endereço.
+// Nenhuma leitura responde. A única exceção é o menu do servidor: a casca só desenha a tela depois de ele dizer o que a
+// organização pode abrir; ele responde com o próprio endereço da rota em teste.
 let governed: string | null = null;
 globalThis.fetch = ((input: RequestInfo | URL) => {
   if (governed && String(input).includes("/navigation/menu")) {
@@ -41,6 +41,7 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, useLocation, useNavigate } = await import("react-router-dom");
 const { App } = await import("../src/App");
 const { mockSession } = await import("../src/mocks/auth/context");
+const { LEGACY_RECONCILIATION_PERMISSIONS } = await import("../src/modules/legacy-archive/legacy-reconciliation.service");
 
 type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
 const act = (React as unknown as { act: ActFn }).act;
@@ -59,10 +60,15 @@ const permissions = new Set<string>();
   }
   ts.forEachChild(node, visit);
 })(ts.createSourceFile("App.tsx", APP, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX));
+// A conciliação da carga confere as permissões na própria tela, não na rota.
+for (const permission of LEGACY_RECONCILIATION_PERMISSIONS) permissions.add(permission);
 
 // Endereço antigo que só redireciona não tem tela própria: o destino é outra rota desta mesma lista.
 const redirects = numbered.filter((route) => new RegExp(`path="${route}"[^/]*?<PermissionGuard[^>]*>\\s*<\\w*Redirect\\b`).test(APP));
 for (const route of redirects) numbered.splice(numbered.indexOf(route), 1);
+
+// Rotas com número guardadas por chave de tela (`screen:`): o PermissionGuard delas fecha enquanto o menu é relido.
+const SCREEN_KEY_ROUTES = new Set(numbered.filter((route) => APP.split(`path="${route}"`)[1]!.split("<Route")[0]!.includes('"screen:')));
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -100,7 +106,7 @@ function Probe() {
   return null;
 }
 
-async function withApp(address: string, platform: boolean, run: (page: () => MiniDomElement) => Promise<void>) {
+async function withApp(address: string, platform: boolean, run: (page: () => MiniDomElement, waiting: () => boolean) => Promise<void>) {
   dom.storage.clear();
   dom.storage.set(SESSION_KEY, JSON.stringify(sessionOf("org-1", platform)));
   dom.storage.set(CONTEXT_KEY, JSON.stringify(contextOf("org-1")));
@@ -108,7 +114,11 @@ async function withApp(address: string, platform: boolean, run: (page: () => Min
   dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
   /** A tela da rota: o último elemento da área de conteúdo da casca. */
-  const find = () => (elements(container, (el) => hasClass(el, "ps-conteudo__rolagem"))[0]?.childNodes.at(-1) ?? null) as MiniDomElement | null;
+  const find = () => {
+    // Enquanto o menu do servidor não responde só há o esqueleto de acesso, que não é a tela da rota.
+    if (elements(container, (el) => el.getAttribute("data-testid") === "screen-access-skeleton").length > 0) return null;
+    return (elements(container, (el) => hasClass(el, "ps-conteudo__rolagem"))[0]?.childNodes.at(-1) ?? null) as MiniDomElement | null;
+  };
   try {
     await act(async () => root.render(h(MemoryRouter, { initialEntries: [address] }, h(App), h(Probe)) as never));
     for (const limit = Date.now() + 60_000; !find() && Date.now() < limit; ) await turn();
@@ -118,7 +128,7 @@ async function withApp(address: string, platform: boolean, run: (page: () => Min
       assert.ok(node, `a casca ficou sem tela em ${location}: ${serialize(container).slice(0, 300)}`);
       assert.doesNotMatch(node.textContent, /Acesso não autorizado/, "a tela aberta é a da rota, não a recusa");
       return node;
-    });
+    }, () => find() === null);
   } finally {
     await act(async () => root.unmount());
     dom.doc.body.removeChild(container);
@@ -130,8 +140,8 @@ test("T-02 de A para B e da organização 1 para a 2, toda rota com número reco
   assert.deepEqual(redirects, ["/administrator/checklists/:checklistId"], "só o endereço antigo do editor fica de fora");
   for (const route of numbered) {
     await t.test(route, async (t) => {
-      governed = APP.includes(`<GovernedMenuRouteGuard path="${route}">`) ? route : null;
-      await withApp(addressOf(route, A), route.startsWith("/platform/"), async (page) => {
+      governed = route;
+      await withApp(addressOf(route, A), route.startsWith("/platform/"), async (page, waiting) => {
         const first = page();
         await t.test("só a busca muda: a tela é a mesma", async () => {
           await act(async () => go(`${addressOf(route, A)}?aba=outra`));
@@ -147,9 +157,11 @@ test("T-02 de A para B e da organização 1 para a 2, toda rota com número reco
         await t.test("da organização 1 para a 2 a tela recomeça", async () => {
           const before = page();
           await otherTab(SESSION_KEY, JSON.stringify(sessionOf("org-2", route.startsWith("/platform/"))));
-          assert.equal(page() === before, true, "só a sessão mudou: quem manda é a organização da tela");
+          // Rota guardada também por chave de tela espera o menu novo sem desenhar nada; as outras ficam como estavam.
+          if (SCREEN_KEY_ROUTES.has(route)) assert.equal(waiting(), true, "a chave de tela é relida antes de desenhar");
+          else assert.equal(page() === before, true, "só a sessão mudou: quem manda é a organização da tela");
           await otherTab(CONTEXT_KEY, JSON.stringify(contextOf("org-2")));
-          // Rota guardada pelo menu: a tela da organização 2 só desenha quando o menu dela responde.
+          // A tela da organização 2 só desenha quando o menu dela responde.
           for (let turns = 0; governed && turns < 20; turns += 1) await turn();
           assert.equal(page() === before, false, "a tela da organização 1 continuou montada na 2");
         });
@@ -159,6 +171,7 @@ test("T-02 de A para B e da organização 1 para a 2, toda rota com número reco
 });
 
 test("T-08 organização trocada em outra aba troca nesta; valor ilegível e outra chave não", async () => {
+  governed = "/work-orders/:workOrderId";
   await withApp(`/work-orders/${A}`, false, async (page) => {
     const first = page();
     const context = contextOf("org-2");
@@ -173,7 +186,10 @@ test("T-08 organização trocada em outra aba troca nesta; valor ilegível e out
       assert.equal(page() === first, true, `${name}: a tela continua como estava`);
       assert.equal(location, `/work-orders/${A}`, `${name}: não sai da tela`);
     }
+    // A outra aba grava a sessão e a organização novas; o menu só é pedido quando as duas concordam.
+    await otherTab(SESSION_KEY, JSON.stringify(sessionOf("org-2", false)));
     await otherTab(CONTEXT_KEY, JSON.stringify(context));
+    for (let turns = 0; turns < 20; turns += 1) await turn();
     const second = page();
     assert.equal(second === first, false, "a tela recomeça na organização nova");
     await otherTab(CONTEXT_KEY, null);

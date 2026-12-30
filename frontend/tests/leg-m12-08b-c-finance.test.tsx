@@ -344,6 +344,8 @@ const FINANCE = [
   "cheques:update",
 ];
 const ADMIN = [...FINANCE, "financial_entries:unreconcile", "cheques:unlink_title", "tenant_settings:update"];
+// As chaves de tela vêm do menu do servidor; sem elas nenhuma lista é pedida.
+const FINANCE_SCREENS = ["screen:finance.dashboard", "screen:finance.receivables", "screen:finance.payables", "screen:finance.accounts", "screen:finance.statement", "screen:finance.reconciliation"];
 const MANAGER = ["financial_entries:read", "financial_titles:read", "financial_accounts:read", "cheques:read"];
 
 const TODAY = new Date();
@@ -480,6 +482,9 @@ function installFetch(override?: Override) {
     const url = String(input).replace(/^.*\/api\/v1/, "");
     const call: Call = { method: init?.method ?? "GET", url, body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null };
     calls.push(call);
+    if (call.method === "GET" && url === "/navigation/menu") {
+      return json(200, { data: [{ id: "finance", label: "Financeiro", path: "/finance", scope: "tenant" }], metadata: { governedPaths: [], allowedScreenPermissions: FINANCE_SCREENS } });
+    }
     const custom = override?.(call);
     if (custom) return custom;
     const parsed = new URL(`http://x${url}`);
@@ -513,7 +518,7 @@ function installFetch(override?: Override) {
 
 function seed(permissions: readonly string[], role = "Financeiro") {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: [role as never], permissions: [...permissions] } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: TENANT_ID }, user: { ...mockSession.user, roles: [role as never], permissions: [...permissions] } });
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({

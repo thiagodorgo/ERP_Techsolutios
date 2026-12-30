@@ -1,4 +1,4 @@
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useState } from "react";
 
 import { CepField, useCepFill } from "../../../../components/patterns/CepField";
@@ -20,15 +20,6 @@ const FIELD_ID: Record<string, string> = {
   zipCode: "customer-field-zipcode",
   notes: "customer-field-notes",
 };
-
-const gridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(max(200px, 22%), 1fr))",
-  gap: "var(--space-12)",
-};
-
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const half: CSSProperties = { gridColumn: "span 2" };
 
 export function CustomerFormModal({
   customer,
@@ -128,16 +119,16 @@ export function CustomerFormModal({
           </Alert>
         ) : null}
 
-        <div style={gridStyle}>
-          <div style={half}>
+        <div className="pat-customer-grid">
+          <div className="pat-form-colunas__dupla">
             <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" />
           </div>
           <Field id={FIELD_ID.document} label="Documento (CPF/CNPJ)" required value={documentValue} onChange={setDocumentValue} error={fieldErrors.document} maxLength={18} inputMode="numeric" />
           <Field id={FIELD_ID.phone} label="Telefone" value={phone} onChange={setPhone} error={fieldErrors.phone} maxLength={20} inputMode="tel" helper="Informe telefone ou e-mail." />
-          <div style={half}>
+          <div className="pat-form-colunas__dupla">
             <Field id={FIELD_ID.email} label="E-mail" type="email" value={email} onChange={setEmail} error={fieldErrors.email} autoComplete="off" />
           </div>
-          <div style={half}>
+          <div className="pat-form-colunas__dupla">
             <Field id={FIELD_ID.address} label="Endereço" value={address} onChange={setAddress} error={fieldErrors.address} />
           </div>
           <Field id={FIELD_ID.city} label="Cidade" value={city} onChange={setCity} error={fieldErrors.city} />
@@ -164,16 +155,15 @@ export function CustomerFormModal({
             ) : null}
           </div>
           {isEdit ? (
-            <div style={fullWidth}>
+            <div className="pat-form-span">
               <Checkbox label="Cliente ativo" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
             </div>
           ) : null}
-          <label className="ui-field" style={fullWidth}>
+          <label className="ui-field pat-form-span">
             <span>Observações</span>
             <textarea
               id={FIELD_ID.notes}
-              className="ui-input"
-              style={{ minHeight: 56, padding: "var(--space-10)", resize: "vertical" }}
+              className="ui-input pat-customer-notes"
               rows={2}
               value={notes}
               maxLength={2000}
@@ -243,7 +233,7 @@ function Field({
         aria-describedby={[helper ? `${id}-helper` : undefined, error ? `${id}-error` : undefined].filter(Boolean).join(" ") || undefined}
         onChange={(event) => onChange(event.target.value)}
       />
-      {helper ? <small id={`${id}-helper`} style={{ color: "var(--text-secondary)", fontWeight: "normal" }}>{helper}</small> : null}
+      {helper ? <small id={`${id}-helper`} className="pat-customer-helper">{helper}</small> : null}
       {error ? (
         <small className="form-error" id={`${id}-error`}>
           {error}

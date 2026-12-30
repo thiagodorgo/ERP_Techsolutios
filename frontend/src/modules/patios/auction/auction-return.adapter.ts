@@ -54,6 +54,20 @@ export type LaunchReturnInput = {
   readonly winner_document_number?: string;
 };
 
+type ResultValue = { readonly outcome: "SOLD" | "DESERTED" | "NO_PAYMENT"; /** null = sem valor, ou o perfil não vê valores. */ readonly soldAmount: string | null };
+export type ResultCorrection = {
+  readonly id: string;
+  readonly processId: string;
+  readonly plate: string | null;
+  readonly vehicle: string | null;
+  readonly saved: ResultValue;
+  readonly proposed: ResultValue;
+  readonly changesWinner: boolean;
+  readonly proposedAt: string | null;
+  readonly isMine: boolean;
+};
+export type ResultCorrections = { readonly items: readonly ResultCorrection[]; readonly canCorrect: boolean };
+
 type Raw = Record<string, unknown>;
 const SITUATIONS: readonly ReturnSituation[] = ["awaiting", "to_review", "sold", "out"];
 
@@ -75,6 +89,28 @@ function adaptEntry(value: unknown): ReturnEntry | null {
     winnerDocumentType: text(raw.winner_document_type), winnerDocument: text(raw.winner_document),
     createdByName: text(raw.created_by_name), createdAt: text(raw.created_at), isMine: raw.is_mine === true, canConfirmAlone: raw.can_confirm_alone === true,
     reviewedByName: text(raw.reviewed_by_name), reviewedAt: text(raw.reviewed_at), reviewReason: text(raw.review_reason),
+  };
+}
+
+function adaptResult(value: unknown): ResultValue {
+  const raw = record(value);
+  return { outcome: (["SOLD", "DESERTED", "NO_PAYMENT"] as const).find((known) => known === raw.outcome) ?? broken(), soldAmount: text(raw.sold_amount) };
+}
+
+export function adaptResultCorrections(response: unknown): ResultCorrections {
+  const raw = record(response);
+  if (!Array.isArray(raw.differences)) return broken();
+  return {
+    canCorrect: raw.can_correct === true,
+    items: raw.differences.map((value) => {
+      const row = record(value);
+      const changed = Array.isArray(row.changed) ? row.changed : broken();
+      return {
+        id: required(row.id), processId: required(row.process_id), plate: text(row.plate), vehicle: text(row.vehicle),
+        saved: adaptResult(row.saved), proposed: adaptResult(row.proposed), proposedAt: text(row.proposed_at), isMine: row.is_mine === true,
+        changesWinner: changed.includes("winner_ref") || changed.includes("sale_note_reference"),
+      };
+    }),
   };
 }
 
@@ -128,6 +164,16 @@ export function returnErrorMessage(reason: string | null, status: number | null)
     case "return_item_sold":
     case "auction_round_already_sold": return "Este lote já tem uma venda registrada. A lista foi atualizada.";
     case "return_item_unavailable": return "Este lote não espera mais o resultado do leilão. A lista foi atualizada.";
+    case "result_unchanged": return "Este já é o resultado gravado.";
+    case "result_difference_pending": return "Este resultado já tem uma correção à espera de decisão. A lista foi atualizada.";
+    case "self_confirmation_forbidden": return "Quem pediu a correção não pode decidir. Peça a outra pessoa.";
+    case "vehicle_moved_on": return "O veículo seguiu adiante (pagamento confirmado, entrega ou outro lote). A correção não pode mais ser feita aqui.";
+    case "result_difference_stale": return "O resultado gravado mudou depois do pedido. Recuse esta correção e peça outra.";
+    case "result_difference_settled": return "O dinheiro deste leilão já foi acertado. A correção fica para o acerto.";
+    case "result_difference_not_pending":
+    case "result_difference_not_found": return "Esta correção já foi decidida ou não está disponível para você. A lista foi atualizada.";
+    case "auction_daily_reversal_blocked": return "Há diária já paga ou com nota depois do leilão. Resolva essa cobrança antes de confirmar a correção.";
+    case "auction_daily_charges_unpostable": return "As diárias não puderam ser recalculadas, e nada foi alterado. Confira a tabela de preços do pátio.";
     case "auction_not_held": return "O leilão ainda não aconteceu. O retorno abre no dia do leilão.";
     case "event_cancelled": return "Este leilão foi cancelado.";
     case "idempotency_conflict": return "Este lançamento já tinha sido recebido com outros dados. Confira a lista antes de lançar de novo.";
@@ -144,5 +190,5 @@ export function returnErrorMessage(reason: string | null, status: number | null)
 
 /** Recusas que a pessoa corrige na própria janela; nas demais a janela fecha, a lista é relida e o aviso fica na tela. */
 export function isReturnFormRefusal(reason: string | null): boolean {
-  return ["sale_below_min_bid", "sole_reason_required", "invalid_sale_amount", "winner_incomplete", "winner_document_type_invalid", "winner_document_invalid", "reason_invalid"].includes(reason ?? "");
+  return ["result_unchanged", "sale_below_min_bid", "sole_reason_required", "invalid_sale_amount", "winner_incomplete", "winner_document_type_invalid", "winner_document_invalid", "reason_invalid"].includes(reason ?? "");
 }
