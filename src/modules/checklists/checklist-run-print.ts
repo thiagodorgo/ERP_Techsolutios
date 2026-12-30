@@ -1,7 +1,7 @@
 import { hasManagedAttachmentStorage } from "./checklist.dto.js";
 import type { RepositoryRunDetails } from "./checklist.repository.js";
 import { parseChecklistSignatureAnswer } from "./checklist.signature.js";
-import type { ChecklistTemplateComponent } from "./checklist.types.js";
+import type { ChecklistTemplateComponent, ChecklistType } from "./checklist.types.js";
 import { isEmptyAnswer, readPhotos, type OverviewPhoto } from "./checklist-overview.answers.js";
 import type { OverviewRunStatus, OverviewVehicle } from "./checklist-overview.types.js";
 import { collectionInstrument, isCollectionInspection } from "./collection-instruments.js";
@@ -21,6 +21,7 @@ export type RunLetterhead = {
 
 export type RunPrint = {
   readonly runId: string;
+  readonly title: string;
   readonly checklistName: string;
   readonly typeLabel: string;
   readonly statusLabel: string;
@@ -58,6 +59,14 @@ export const PRINT_STATUS_LABELS: Record<OverviewRunStatus, string> = {
   pending_acknowledgement: "Aguardando ciência",
   completed: "Concluída",
   completed_with_divergence: "Concluída com divergência",
+};
+
+/** Títulos no feitio dos impressos de entrada e de saída. */
+export const PRINT_TITLES: Record<ChecklistType, string> = {
+  towing_collection: "CHECKLIST DE COLETA DO VEÍCULO",
+  towing_delivery: "CHECKLIST DE ENTREGA DO VEÍCULO",
+  technical_evidence: "CHECKLIST DE VISTORIA DO VEÍCULO",
+  custom: "CHECKLIST DE VISTORIA DO VEÍCULO",
 };
 
 const MARKER_LABELS: Readonly<Record<string, string>> = {

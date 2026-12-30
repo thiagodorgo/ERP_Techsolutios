@@ -12,7 +12,7 @@ import { countAnswers, readPhotos, readSignature } from "./checklist-overview.an
 import { readCollectionInstruments } from "./collection-instruments.js";
 import { InMemoryChecklistOverviewRepository } from "./checklist-overview.repository.js";
 import type { ReleaseTermReaders } from "../release/release.types.js";
-import { PRINT_STATUS_LABELS, readRunPrintBody, type RunLetterhead, type RunPrint } from "./checklist-run-print.js";
+import { PRINT_STATUS_LABELS, PRINT_TITLES, readRunPrintBody, type RunLetterhead, type RunPrint } from "./checklist-run-print.js";
 import {
   facetsFromCube,
   OVERVIEW_TYPE_LABELS,
@@ -94,6 +94,7 @@ export class ChecklistOverviewService {
     const known = new Map(names.flatMap(([id, name]) => (name ? [[id, name] as const] : [])));
     return {
       runId: row.runId,
+      title: PRINT_TITLES[row.type],
       checklistName: row.checklistName,
       typeLabel: OVERVIEW_TYPE_LABELS[row.type],
       statusLabel: PRINT_STATUS_LABELS[row.status],

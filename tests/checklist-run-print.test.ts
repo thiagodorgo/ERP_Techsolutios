@@ -104,6 +104,7 @@ test("VI-01 a folha traz cabeçalho, veículo, itens, avarias, fotos, observaç�
   const print = await w.serviceFor().readRunPrint(actor(), w.details.run.id);
   assert.deepEqual(print, {
     runId: w.details.run.id,
+    title: "CHECKLIST DE COLETA DO VEÍCULO",
     checklistName: "Coleta padrão",
     typeLabel: "Guincho — Coleta",
     statusLabel: "Concluída com divergência",
