@@ -41,6 +41,34 @@ const REASONS: Readonly<Record<string, string>> = {
   credencial_de_gateway: "Foram retirados dados de acesso ao provedor de cobrança",
 };
 
+const REASON_TITLES: Readonly<Record<string, string>> = {
+  par_incompleto: "Vínculo incompleto",
+  par_disputado: "Mais de um vínculo possível",
+  par_recombinado: "Partes da cobrança divergentes",
+  referencia_de_outra_organizacao: "Vínculo de outra organização",
+  status_desconhecido: "Situação antiga a confirmar",
+  destino_previo_sem_claim: "Origem do lançamento a comprovar",
+  revisao_obsoleta: "Versão já superada",
+  predecessor_superado: "Versão anterior já superada",
+  ajuste_sem_predecessor: "Valor anterior a comprovar",
+  sobrepagamento: "Baixa acima do valor do título",
+  periodo_fechado: "Período financeiro fechado",
+  caixa_ja_efetivado: "Valor já registrado no caixa",
+  valor_invalido: "Valor a corrigir",
+  estorno_ou_cancelamento_de_origem_promovida: "Estorno ou cancelamento após a carga",
+  encerrado_reaparece_aberto: "Registro encerrado reapareceu em aberto",
+  autor_baixa_ausente: "Autor da baixa a confirmar",
+  autor_baixa_ambiguo: "Mais de um autor possível",
+  campo_desconhecido: "Campo antigo a identificar",
+  chave_reservada: "Referência já em uso",
+  campo_estrutural_preenchido: "Campo que deveria estar vazio",
+  documento_invalido: "Documento inválido",
+  conta_bancaria_a_confirmar: "Conta bancária a confirmar",
+  conflito_de_cadastro: "Dados de cadastro divergentes",
+  linha_de_teste: "Registro de teste",
+  credencial_de_gateway: "Dados de acesso à cobrança retirados",
+};
+
 type ReportRow = {
   readonly id: string;
   readonly label: string;
@@ -64,7 +92,7 @@ const COLUMNS: DenseColumn<ReportRow>[] = [
   {
     key: "status", header: "Situação", width: 115, render: (row) => (
       <StatusPill sm
-        label={row.category === "retention" ? "Retido" : row.pending > 0 ? "A conferir" : "Conferido"}
+        label={ROW_STATUS[rowStatus(row)]}
         bg={row.pending > 0 ? "var(--tela-aviso-fundo)" : "var(--tela-sucesso-fundo-2)"}
         fg={row.pending > 0 ? "var(--tela-aviso)" : "var(--color-status-success)"} />
     ),
@@ -108,6 +136,11 @@ const MONEY_COLUMNS: DenseColumn<MoneyComparison>[] = [
 
 const NAMES = { retention: "Motivos de retenção", comparison: "Registros conferidos", money: "Valores comparados" } as const;
 type ReportFilter = keyof typeof NAMES;
+const ROW_STATUS = { retained: "Retido", pending: "A conferir", checked: "Conferido" } as const;
+
+function rowStatus(row: ReportRow): keyof typeof ROW_STATUS {
+  return row.category === "retention" ? "retained" : row.pending > 0 ? "pending" : "checked";
+}
 
 function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
   readonly report: LegacyReconciliationReport;
@@ -115,18 +148,21 @@ function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
   readonly canSeeHolds: boolean;
 }) {
   const [filter, setFilter] = useState<ReportFilter | null>(null);
+  const [status, setStatus] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
   const parity = canReadFinancial ? report.dimensions.parity?.data : undefined;
   const money = canReadFinancial ? report.dimensions.money?.data : undefined;
   const retentionRows: ReportRow[] = (report.retentions ?? []).map(({ reason, count }) => ({
-    id: reason, label: Object.hasOwn(REASONS, reason) ? REASONS[reason]! : "Motivo pendente de confirmação",
-    category: "retention", pending: count, detail: "Registros retidos na área de espera para conferência.",
+    id: reason, label: Object.hasOwn(REASON_TITLES, reason) ? REASON_TITLES[reason]! : "Motivo a confirmar",
+    category: "retention", pending: count,
+    detail: Object.hasOwn(REASONS, reason) ? REASONS[reason]! : "Confira o registro na área de espera.",
   }));
   const comparisonRows = parity ? [
     compareSection("fields", "Campos do sistema antigo", parity.fields),
     compareSection("entries", "Entradas e saídas", parity.entries),
   ] : [];
-  const rows = [...retentionRows, ...comparisonRows].filter((row) => !filter || row.category === filter);
+  const rows = [...retentionRows, ...comparisonRows].filter((row) =>
+    (!filter || row.category === filter) && (!status || rowStatus(row) === status));
   const indicators = [
     { key: "retention" as const, value: retentionRows.length, hint: "na área de espera" },
     ...(parity ? [{ key: "comparison" as const, value: parity.fields.length + parity.entries.length, hint: "campos e operações avaliados" }] : []),
@@ -140,11 +176,12 @@ function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
   ].map((item) => ({ ...item, displayValue: item.value.toLocaleString("pt-BR"), value: item.value || null }));
   const select = (next: ReportFilter | null) => {
     setFilter(next);
+    setStatus("");
     setExpanded(null);
   };
   const toggle = (next: ReportFilter) => select(next === filter ? null : next);
   const toggleDetail = (id: string) => setExpanded(expanded === id ? null : id);
-  const showMoney = money && (!filter || filter === "money");
+  const showMoney = money && !status && (!filter || filter === "money");
 
   return (
     <>
@@ -169,6 +206,18 @@ function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
                 onClick={() => select(key)}>{label}</button>
             ))}
           </div>
+          {filter !== "money" ? (
+            <label className="conciliacao-carga__situacao">
+              Situação
+              <select value={status} onChange={(event) => {
+                setStatus(event.target.value);
+                setExpanded(null);
+              }}>
+                <option value="">Todas</option>
+                {Object.entries(ROW_STATUS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+          ) : null}
         </div>
         {rows.length > 0 ? (
           <div className="conciliacao-carga__tabela">
@@ -207,14 +256,16 @@ function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
                   renderDetail={({ group, sourceCents, targetCents, differenceCents }) => {
                     const { label, currency } = moneyGroup(group);
                     return (
-                      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
-                        <div className="pat-ab-detail-col">
-                          <DetailProp label="Grupo">{label}</DetailProp>
-                          <DetailProp label="Diferença">{formatCents(differenceCents, currency)}</DetailProp>
-                        </div>
-                        <div className="pat-ab-detail-col">
-                          <DetailProp label="Sistema antigo">{formatCents(sourceCents, currency)}</DetailProp>
-                          <DetailProp label="Neste sistema">{formatCents(targetCents, currency)}</DetailProp>
+                      <div className="pat-ab-detail-content">
+                        <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+                          <div className="pat-ab-detail-col">
+                            <DetailProp label="Grupo">{label}</DetailProp>
+                            <DetailProp label="Diferença">{formatCents(differenceCents, currency)}</DetailProp>
+                          </div>
+                          <div className="pat-ab-detail-col">
+                            <DetailProp label="Sistema antigo">{formatCents(sourceCents, currency)}</DetailProp>
+                            <DetailProp label="Neste sistema">{formatCents(targetCents, currency)}</DetailProp>
+                          </div>
                         </div>
                       </div>
                     );
