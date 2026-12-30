@@ -1121,3 +1121,18 @@ O servidor calcula o valor a pagar, grava a entrada de estoque e retorna os
 identificadores do recebimento e do título. Ao repetir o `clientActionId`, a
 resposta traz os efeitos já gravados. `titleAmount` é `null` para quem não pode
 ver custos.
+
+### Rascunhos e decisões de compra
+
+`POST /api/v1/purchase-orders` e `POST /api/v1/purchase-quotes` recebem título,
+fornecedor e itens. Pedidos também exigem pátio. `quantity` e `unitValue` são
+textos decimais, com até três e duas casas, respectivamente. A edição por
+`PATCH` envia somente os campos alterados. Quando uma edição altera os itens,
+envia a lista atual do rascunho. Valor de item ocultado pelo servidor fica
+ausente na edição.
+
+Para enviar a cotação à aprovação, `PATCH /api/v1/purchase-quotes/:quoteId`
+recebe apenas `{ "status": "submitted" }`. O detalhe autenticado devolve
+`canDecide` à sessão com `purchase_quotes:approve`, após conferir a pendência,
+quem criou e quem enviou. `POST .../approve` e `POST .../reject` confirmam
+novamente essas condições. A rejeição recebe `reason`.
