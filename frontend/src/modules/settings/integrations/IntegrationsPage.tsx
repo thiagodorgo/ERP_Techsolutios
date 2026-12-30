@@ -378,10 +378,10 @@ export function IntegrationsPage() {
 
   // ── Listas ─────────────────────────────────────────────────────────────────────────────────────────────────────
   const connectionColumns: DenseColumn<ProviderConnection>[] = [
-    { key: "label", header: "Conexão", width: "36%", render: (item) => item.label },
+    { key: "label", header: "Conexão", width: "34%", render: (item) => item.label },
     { key: "provider", header: "Provedor", width: "17%", render: (item) => providerLabel(item.provider) },
     { key: "kind", header: "Tipo", width: "15%", render: (item) => KIND_LABELS[item.kind] },
-    { key: "status", header: "Situação", width: "20%", render: (item) => <Chip tone={CONNECTION_STATUS[item.status].tone}>{CONNECTION_STATUS[item.status].label}</Chip> },
+    { key: "status", header: "Situação", width: "22%", render: (item) => <Chip tone={CONNECTION_STATUS[item.status].tone}>{CONNECTION_STATUS[item.status].label}</Chip> },
     { key: "default", header: "Padrão", width: "12%", render: (item) => (item.isDefault ? <Chip tone="success">Padrão</Chip> : "—") },
   ];
   const connectionsCard = (
