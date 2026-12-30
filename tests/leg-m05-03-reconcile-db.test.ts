@@ -7,7 +7,7 @@ import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { RlsPrismaPayoutReconciliationReader, RlsPrismaPayoutReconciliationWriter } from "../src/modules/payouts/payout-reconciliation-prisma.repository.js";
-import { toPayoutReconciliation, type PayoutReconciliationWriteBody } from "../src/modules/payouts/payout-reconciliation.service.js";
+import { PayoutReconciliationService, toPayoutReconciliation, type PayoutReconciliationWriteBody } from "../src/modules/payouts/payout-reconciliation.service.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { seedLedgerCharge } from "./helpers/payout-ledger-seed.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
@@ -424,4 +424,64 @@ test("T-29 · sessão e permissões persistidas nas quatro portas de conferênci
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
+});
+
+// T-22 (B-LEG-M05-03 CA-13) — a reconsulta e o webhook convergem para os MESMOS fatos gravados, e a
+// falha/timeout da porta de confirmação preserva a pendência: resposta de erro nunca coexiste com
+// estado concluído (nenhum recibo, nenhuma baixa). Mutação de controle: M46 (tratar quitação
+// `pending` como crédito do recebedor) deixa este teste vermelho porque a pendência viraria crédito.
+test("T-22 · reconsulta e webhook convergem; timeout da porta preserva a pendência sem concluir", async () => {
+  const org = await seedOrganization();
+  const yard = await org.yard("Pátio T-22");
+  const payment = await seedPayment(org, yard, "T22A202");
+  const reader = new RlsPrismaPayoutReconciliationReader(role.client);
+  const writer = new RlsPrismaPayoutReconciliationWriter(role.client);
+  const actor = { tenantId: org.tenantId, userId: randomUUID() };
+  const reachOf = async () => ({
+    organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(),
+    teamIds: new Set<string>(), authorityIds: new Set<string>(),
+  });
+  const obligationKey = `${org.tenantId}:titulo:1`;
+  const ref = `ch_${randomUUID()}`;
+  const officialBody: PayoutReconciliationWriteBody = {
+    provider: "asaas", paymentRef: ref, currency: "BRL", accumulatedCents: 10_000, confirmedAt: paidAt,
+    evidenceRef: "evt_fixture", obligationKey, expectedCents: 10_000, recipientCredits: [], state: "PAID",
+  };
+  let port: "timeout" | "official" = "timeout";
+  const service = new PayoutReconciliationService(reader, reachOf, {
+    findCharge: writer.findCharge.bind(writer),
+    record: writer.record.bind(writer),
+    readOfficial: async () => {
+      if (port === "timeout") throw new Error("fixture: porta esgotada (timeout)");
+      return officialBody;
+    },
+  }, role.client);
+
+  const reconsulta = async () => {
+    const facts = await reader.find({ tenantId: org.tenantId }, payment.intentId);
+    assert.ok(facts);
+    return toPayoutReconciliation(facts);
+  };
+  const receiptCount = () => withTenantRls(role.client, org.tenantId, (tx) => tx.payoutObligationReceipt.count());
+
+  await payment.settle(paidAt);
+  assert.equal((await reconsulta()).state, "awaiting_confirmation", "quitado sem recibo permanece pendente");
+
+  // Tempo esgotado da porta: resposta de erro e NENHUMA mudança concluída.
+  await assert.rejects(service.reconcile(actor, payment.intentId, { ...officialBody, provider: undefined }), /porta esgotada/);
+  assert.equal((await reconsulta()).state, "awaiting_confirmation", "o timeout preserva a pendência");
+  assert.equal(await receiptCount(), 0, "a resposta de erro não gravou recibo");
+
+  // O webhook grava o recibo pelo MESMO produtor do retorno manual; a reconsulta passa a enxergá-lo.
+  await saveReceipt(org, payment, { channel: "NEW", paymentRef: ref, obligationKey });
+  const afterWebhook = await reconsulta();
+  assert.equal(afterWebhook.state, "awaiting_credits", "a reconsulta converge para o recibo gravado pelo webhook");
+  assert.deepEqual(afterWebhook.receipts.map((receipt) => receipt.kind), ["PRIMARY"]);
+
+  // O retorno manual reenviado converge (REPLAY) para o MESMO recibo, sem duplicar.
+  port = "official";
+  assert.deepEqual(await service.reconcile(actor, payment.intentId, { ...officialBody, provider: undefined }), {
+    intentId: payment.intentId, recorded: true, state: "replayed", receipt: { kind: "PRIMARY" },
+  });
+  assert.equal(await receiptCount(), 1, "a reconsulta/manual não duplicou o recibo");
 });
