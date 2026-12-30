@@ -9,6 +9,19 @@ import type { VehicleConfiguration, VehicleMarginReport } from "../src/modules/p
 
 Object.assign(globalThis, { React });
 
+test("T-GFIMPROV-CLIENTE · cartões exibem os totais recebidos sem somar linhas no navegador", () => {
+  const report: VehicleMarginReport = {
+    rows: [{ month: "2026-12", yardId: "p1", count: 1, receivedCents: 10000,
+      estimatedMarginCents: 250, charged: false }],
+    scopeTotals: [{ month: null, yardId: null, receivedCents: 23456, estimatedMarginCents: 789 }],
+  };
+  const html = renderToStaticMarkup(<VehicleMarginalReport report={report}
+    organization="Empresa Exemplo" showValues />);
+  // Linhas e total são deliberadamente diferentes: o cartão tem de consumir o contrato do servidor.
+  assert.match(html, /R\$\s234,56/);
+  assert.match(html, /R\$\s7,89/);
+});
+
 const configuration: VehicleConfiguration = {
   environment: "test", active_rate: null, rate_versions: [], credential: null, binding: null,
   owner_release: false, connection_test_available: false,

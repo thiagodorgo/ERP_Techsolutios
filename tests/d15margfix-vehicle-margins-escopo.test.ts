@@ -30,6 +30,12 @@ test("CA-5 · recorte de pátio restringe linhas e totais ao alcance", () => {
   assert.equal(restricted.totalCount, 2);
   assert.equal(restricted.totalReceivedCents, 12_000);
   assert.equal(restricted.totalEstimatedMarginCents, 300); // 2,5% de 10000 = 250 + 2,5% de 2000 = 50
+  assert.deepEqual(restricted.scopeTotals, [
+    { month: null, yardId: null, receivedCents: 12000, estimatedMarginCents: 300 },
+    { month: "2026-01", yardId: null, receivedCents: 12000, estimatedMarginCents: 300 },
+    { month: null, yardId: "yard-a", receivedCents: 12000, estimatedMarginCents: 300 },
+    { month: "2026-01", yardId: "yard-a", receivedCents: 12000, estimatedMarginCents: 300 },
+  ]);
 
   const none = restrictVehicleMarginReportToYards(report, new Set(["yard-x"]));
   assert.deepEqual(none.rows, []);
