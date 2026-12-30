@@ -559,3 +559,18 @@ test("[U1] nenhum custo/moeda nem chave proibida no DOM", async () => {
     }
   }
 });
+
+test("T-06B-02: a consulta autorizada mostra fonte, data e custo fornecidos pelo histórico", async () => {
+  await withPanel(() => {
+    net.hist = [{ ...FOUND, source: "vehicle_registry_checktudo_http_m01_13", unitCost: "2.125000", currency: "BRL" }];
+  }, "C", async (container) => {
+    const panel = panelOf(container);
+    assert.ok(panel);
+    assert.match(text(panel), /Fonte: Checktudo/);
+    assert.match(text(panel), /09:13/);
+    const row = elements(panel, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === FOUND.id)[0];
+    await press(row);
+    assert.match(text(panel), /Custo da consulta\s*R\$\s*2,125/);
+    assert.doesNotMatch(serialize(panel), /vehicle_registry_checktudo_http_m01_13|unitCost|currency/);
+  });
+});

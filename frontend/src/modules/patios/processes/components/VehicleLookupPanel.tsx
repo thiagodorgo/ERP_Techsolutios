@@ -15,7 +15,7 @@ import { useVehicleLookup, type VehicleLookupBlock, type VehicleLookupNotice } f
 // que abre, com o saldo sempre à vista. Regras que valem nas três (plano §3.7 e ERRATA-CRIT-13b-001):
 // - nunca "sem restrição": sem consulta é "Não consultado"; lista vazia só existe em consulta encontrada e vira
 //   "A consulta de <data> não informou restrição"; em "não encontrado" e "falhou", as restrições são "não informadas";
-// - nada de custo nem moeda (o contrato não os devolve); o saldo é do ator, lido de `/parties/external-lookups/me`;
+// - custo e moeda só aparecem quando o servidor os devolve; o saldo é do ator, lido de `/parties/external-lookups/me`;
 // - datas ISO viram data e hora de São Paulo; chaves da ficha (`vehicleYear`…) viram os rótulos da ficha.
 // Sem CSS novo: classes que já existem (`.pat-ab-*`, `.pat-kpi-row`, `.pat-btn`, `.ui-*`) e tokens no estilo inline.
 
@@ -64,6 +64,22 @@ function fraseListaVazia(data: string): string {
 /** Data em que a base informou os dados (ou, se ela não disse, a da consulta). */
 function dataDaBase(item: VehicleLookupItem): string {
   return formatarDataHora(item.observedAt ?? item.occurredAt);
+}
+
+function nomeDaFonte(source: VehicleLookupItem["source"]): string {
+  if (source === "vehicle_registry_checktudo_http_m01_13") return "Checktudo";
+  return source ? "Base veicular" : "Não informada";
+}
+
+function custoDaConsulta({ unitCost, currency }: VehicleLookupItem): string | null {
+  const decimal = /^(\d+)(?:\.(\d{1,6}))?$/.exec(unitCost ?? "");
+  if (!decimal || !currency || !/^[A-Z]{3}$/.test(currency)) return null;
+  const [, whole, fraction = ""] = decimal;
+  const digits = fraction.replace(/0+$/, "").padEnd(2, "0");
+  return new Intl.NumberFormat("pt-BR", { style: "currency", currency, minimumFractionDigits: 2 })
+    .formatToParts(BigInt(whole))
+    .map((part) => part.type === "fraction" ? digits : part.value)
+    .join("");
 }
 
 function resultadoTexto(item: VehicleLookupItem): string {
@@ -331,7 +347,7 @@ function Ultima({ process, items }: { readonly process: ProcessDetail; readonly 
       <Clock size={14} aria-hidden="true" />
       <span>
         Última consulta: <b>consultado em {formatarDataHora(last.occurredAt)}</b>
-        {last.performedByName ? ` por ${last.performedByName}` : ""} · <Resultado item={last} />
+        {last.performedByName ? ` por ${last.performedByName}` : ""} · <Resultado item={last} /> · Fonte: {nomeDaFonte(last.source)}
       </span>
     </p>
   );
@@ -398,6 +414,7 @@ function Detalhe({ item }: { readonly item: VehicleLookupItem }) {
           ? "Não havia campo vazio para preencher; a ficha ficou como estava."
           : "O resultado foi registrado, mas a ficha não foi atualizada. Confira e use Corrigir dados se precisar.";
   const codes = item.status === "FOUND" && item.restrictions ? codigosRestricao(item.restrictions) : null;
+  const custo = custoDaConsulta(item);
   const field = (label: string, value: ReactNode) => (
     <div className="pat-ab-detail-field">
       <span className="pat-ab-detail-label">{label}</span>
@@ -411,6 +428,8 @@ function Detalhe({ item }: { readonly item: VehicleLookupItem }) {
           {field("Consultado em", formatarDataHora(item.occurredAt))}
           {field("Por", item.performedByName ?? "—")}
           {field("Dados da base de", item.status === "FOUND" ? dataDaBase(item) : "não informado")}
+          {field("Fonte", nomeDaFonte(item.source))}
+          {custo === null ? null : field("Custo da consulta", custo)}
         </div>
         <div className="pat-ab-detail-col">
           {field("Resultado", <Resultado item={item} />)}

@@ -1656,6 +1656,7 @@ function adaptVehicleLookupItem(input: unknown): VehicleLookupItem | null {
     ...(unitCost !== undefined && currency !== undefined ? { unitCost, currency } : {}),
     id,
     occurredAt,
+    source: readString(record, ["source"]) ?? null,
     status,
     failureReason: status === "FAILED" ? (readString(record, ["failureReason"]) ?? null) : null,
     vehicleApplication: found && application && VEHICLE_LOOKUP_APPLICATIONS.includes(application) ? application : null,
