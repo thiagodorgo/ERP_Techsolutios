@@ -454,7 +454,7 @@ export async function getYardChecklistComparison(
   return adaptYardChecklistComparison(response);
 }
 
-/** O POST existente pode reabrir uma saída concluída. Só inicie após uma leitura conclusiva sem saída. */
+/** Reutiliza a saída vigente. O POST exclusivo de saída barra uma nova criação se já houver vistoria vinculada. */
 export async function createYardExitChecklistRun(
   context: ProcessesApiContext,
   processId: string,
