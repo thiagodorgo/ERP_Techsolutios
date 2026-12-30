@@ -48,7 +48,7 @@ const sectionStyle: CSSProperties = {
   position: "relative",
   width: "100%",
   height: 480,
-  borderRadius: "var(--radius-md, 10px)",
+  borderRadius: "var(--radius-8)",
   overflow: "hidden",
   background: OPERATIONAL_MAP_TOKENS.background,
 };
@@ -61,9 +61,9 @@ const overlayStyle: CSSProperties = {
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
-  color: "var(--tela-fio-forte)",
+  color: "var(--text-primary)",
   fontSize: "var(--text-sm)",
-  background: "rgb(var(--surface-glass-navy-rgb) / 55%)",
+  background: "color-mix(in srgb, var(--surface-panel) 95%, transparent)",
   pointerEvents: "none",
 };
 
