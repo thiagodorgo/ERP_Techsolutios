@@ -38,15 +38,26 @@ const NAO_MEDIDOS: Record<string, string> = {
 };
 
 type Corpo = Record<string, unknown>;
-type Pedido = { readonly rota: string; readonly corpo: Corpo; readonly token?: string };
+type Pedido = {
+  readonly rota: string;
+  readonly corpo: Corpo;
+  readonly token?: string;
+  readonly verificaIntacto?: () => Promise<void>;
+};
 /** `monta` devolve um pedido COMPLETO novo (dependências frescas); `campos` diz o que sai do corpo em cada campo. */
 /** Sai do corpo (chaves; lista vazia = a rota não recebe o campo) ou, para o campo que vem no endereço, troca-se o id. */
 type Retirada = readonly string[] | "no-endereco" | "repetir-controle" | "lot-number-gerado";
-type Caso = { readonly monta: () => Promise<Pedido>; readonly campos: Record<string, Retirada> };
+type Caso = {
+  readonly monta: () => Promise<Pedido>;
+  readonly campos: Record<string, Retirada>;
+  readonly recusas?: Record<string, string>;
+};
 
 let server: Server;
 let base = "";
 let tokenOrg = "";
+let tokenCompras = "";
+let tokenFinanceiro = "";
 let tokenPlataforma = "";
 let fuelOperatorId = "";
 let service: CoreSaasRegistry;
@@ -89,6 +100,17 @@ before(async () => {
   // Só a AUTORIZAÇÃO de grupo fiscal é dublada (em memória ela nega sempre); rota e validação são as reais.
   const { DenyFiscalGroupAuthorizer } = await import("../src/modules/fiscal/fiscal.service.js");
   DenyFiscalGroupAuthorizer.prototype.assertManager = async () => {};
+  const tokenDaCompra = async (role: "manager" | "finance", name: string) => {
+    const pessoa = service.createUser({
+      tenantId, name, email: `compras-${role}-${Date.now()}@example.com`, roles: [role],
+    });
+    await getMemoryUserAccessScopeStoreForTests().replace({
+      tenantId, userId: pessoa.id, actorUserId: user.id, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+    });
+    return signAccessToken({ user_id: pessoa.id, tenant_id: tenantId, email: pessoa.email, roles: [role] });
+  };
+  tokenCompras = await tokenDaCompra("manager", "Gestor de compras");
+  tokenFinanceiro = await tokenDaCompra("finance", "Financeiro");
   tokenPlataforma = await signAccessToken({ user_id: "usr_plataforma_criterios", tenant_id: "platform", email: "plataforma@example.com", roles: ["platform_admin"] });
 });
 
@@ -96,9 +118,9 @@ after(async () => {
   await new Promise((resolve) => server.close(resolve));
 });
 
-async function post({ rota, corpo, token }: Pedido): Promise<{ status: number; texto: string; data: any }> {
+async function post({ rota, corpo, token }: Pedido, method: "POST" | "PATCH" = "POST"): Promise<{ status: number; texto: string; data: any }> {
   const response = await fetch(`${base}${rota}`, {
-    method: "POST",
+    method,
     headers: { authorization: `Bearer ${token ?? tokenOrg}`, "content-type": "application/json" },
     body: JSON.stringify(corpo),
   });
@@ -411,6 +433,48 @@ const CASOS: Record<string, Caso> = {
     monta: async () => ({ rota: "/purchase-orders", corpo: { title: `Compra ${n()}`, supplierId: await prestador(), items: [{ description: "Item", quantity: "1", unitValue: "10.00" }], yardId: await patio() } }),
     campos: { yard_id: ["yardId"] },
   },
+  purchaseOrderReceipt: {
+    monta: async () => {
+      const inventoryItemId = await cria("/inventory-items", {
+        sku: `REC-${n()}`, name: "Item de recebimento", unit: "un", purchasePrice: 10, salePrice: 12,
+      });
+      const pedido = await post({
+        rota: "/purchase-orders",
+        corpo: {
+          title: `Compra para recebimento ${n()}`, supplierId: await prestador(), yardId: await patio(),
+          items: [{ inventoryItemId, description: "Item", quantity: "1", unitValue: "10.00" }],
+        },
+      });
+      assert.equal(pedido.status, 201, pedido.texto);
+      const rota = `/purchase-orders/${pedido.data.id}`;
+      const enviado = await post({ rota, corpo: { status: "submitted" }, token: tokenCompras }, "PATCH");
+      assert.equal(enviado.status, 200, enviado.texto);
+      const aprovado = await post({ rota: `${rota}/approve`, corpo: {}, token: tokenFinanceiro });
+      assert.deepEqual([aprovado.status, aprovado.data?.status], [200, "approved"], aprovado.texto);
+      return {
+        rota: `${rota}/receive`,
+        token: tokenCompras,
+        verificaIntacto: async () => {
+          const consulta = await fetch(`${base}${rota}`, { headers: { authorization: `Bearer ${tokenCompras}` } });
+          assert.equal(consulta.status, 200);
+          const { data } = await consulta.json();
+          assert.equal(data.status, "approved", "a recusa preserva o pedido aprovado");
+        },
+        corpo: {
+          client_action_id: uuid(), nf_number: `NF-${n()}`, received_at: "2026-12-28", due_date: "2027-01-31",
+          items: [{ order_item_id: pedido.data.items[0].id, quantity: "1" }],
+        },
+      };
+    },
+    campos: {
+      client_action_id: ["client_action_id"], nf_number: ["nf_number"], received_at: ["received_at"],
+      due_date: ["due_date"], items: ["items"],
+    },
+    recusas: {
+      client_action_id: "invalid_uuid", nf_number: "required_field", received_at: "invalid_date",
+      due_date: "invalid_date", items: "items_required",
+    },
+  },
   inventoryItem: {
     monta: async () => ({ rota: "/inventory-items", corpo: { sku: `SKU-${n()}`, name: `Item ${n()}`, unit: "un", purchasePrice: 10, salePrice: 12 } }),
     campos: { price: ["purchasePrice", "salePrice"] },
@@ -500,6 +564,7 @@ for (const [cadastro, caso] of Object.entries(CASOS)) {
         continue;
       }
       const pedido = await caso.monta();
+      const corpo = { ...pedido.corpo };
       let rota = pedido.rota;
       if (chaves === "repetir-controle") {
         const repetido = await post(completo);
@@ -512,9 +577,21 @@ for (const [cadastro, caso] of Object.entries(CASOS)) {
       }
       for (const chave of chaves === "no-endereco" ? [] : chaves) {
         assert.ok(chave in pedido.corpo, `${cadastro}.${campo}: o corpo completo não leva ${chave}`);
-        delete pedido.corpo[chave];
+        delete corpo[chave];
       }
-      const r = await post({ ...pedido, rota });
+      const r = await post({ ...pedido, rota, corpo });
+      const motivo = caso.recusas?.[campo];
+      if (motivo !== undefined) {
+        assert.deepEqual([r.status, r.data?.error?.field, r.data?.error?.reason], [400, campo, motivo], r.texto);
+        await pedido.verificaIntacto?.();
+        // O mesmo pedido ainda aceita receber o saldo inteiro com a mesma ação, sem replay.
+        const corrigido = await post(pedido);
+        assert.deepEqual(
+          [corrigido.status, corrigido.data?.replayed, corrigido.data?.items?.[0]?.quantity],
+          [201, false, "1.000"], corrigido.texto,
+        );
+        t.diagnostic(`${campo}: ${r.status} ${motivo}; corpo completo: ${corrigido.status}, replay=${corrigido.data.replayed}`);
+      }
       assert.ok(r.status < 500 && r.status !== 401 && r.status !== 403, `${cadastro} sem ${campo}: resposta que não mede nada: ${r.status} ${r.texto}`);
       const aceito = r.status < 300;
       if (aceito && !naoCobrados.has(campo)) divergencias.push(`${campo}: o servidor aceita sem (${r.status}) e não está em naoCobrados`);

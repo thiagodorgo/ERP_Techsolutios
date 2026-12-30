@@ -155,7 +155,6 @@ export type PurchaseOrderReceipt = {
 };
 
 export const purchaseOrderNotApproved = () => new PurchaseOrderError(409, "PURCHASE_ORDER_NOT_APPROVED", "purchase_order_not_approved", "O pedido de compra ainda não foi aprovado para recebimento.");
-export const purchaseOrderOverReceipt = () => new PurchaseOrderError(422, "PURCHASE_ORDER_OVER_RECEIPT", "over_receipt", "A quantidade recebida excede a quantidade pedida do item.");
 export const purchaseOrderReceiptItemNotInInventory = () => new PurchaseOrderError(422, "PURCHASE_ORDER_INVALID", "receipt_item_not_in_inventory", "O item recebido não está vinculado a um item de estoque desta organização.");
 export const purchaseOrderReceiveItemNotInOrder = () => new PurchaseOrderError(422, "PURCHASE_ORDER_INVALID", "receipt_item_not_in_order", "O item recebido não pertence ao pedido de compra.");
 export const purchaseOrderReceiveQuantityInvalid = () => new PurchaseOrderError(400, "PURCHASE_ORDER_INVALID", "receipt_item_quantity_invalid", "Quantidade recebida deve ser um número decimal positivo.");

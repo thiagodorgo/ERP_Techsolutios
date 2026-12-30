@@ -479,6 +479,11 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
     "GET /api/v1/financial-titles/next-document": "finance.payables,finance.receivables",
     // B-LEG-M07-07 — a lista de notas é da tela Documentos fiscais e do painel da nota nas telas do processo.
     "GET /api/v1/fiscal/documents": "finance.fiscalDocuments,patios.processDetail,patios.processes",
+    // Relatório de títulos consulta as contrapartes; o cadastro continua consumidor das mesmas leituras.
+    "GET /api/v1/customers": "registry.customers,reports.financialTitles",
+    "GET /api/v1/customers/:customerId": "registry.customers,reports.financialTitles",
+    "GET /api/v1/suppliers": "registry.suppliers,reports.financialTitles",
+    "GET /api/v1/suppliers/:supplierId": "registry.suppliers,reports.financialTitles",
     "GET /api/v1/fuel-logs/summary": "fleet.fuel",
     // B-FROTA-INTERLIGADA: nome literal não casa com o parâmetro /fuel-logs/:fuelLogId.
     "GET /api/v1/fuel-logs/fleet-consumption": "",
@@ -617,4 +622,26 @@ test("tela desligada: sem os detalhes e com Liberações, a pessoa libera, aprov
     }
   }
   assert.deepEqual([...operaram].sort(), [...LIBERAR_E_QUITAR].sort(), "toda operação foi exercida por algum perfil real");
+});
+
+test("T-AC-LEITURAS · cadastros e relatório de títulos compartilham as leituras de contrapartes", async () => {
+  const relatorio = "screen:reports.financialTitles";
+  for (const [recurso, parametro, acao] of [
+    ["customers", "customerId", "customers:read"],
+    ["suppliers", "supplierId", "suppliers:read"],
+  ] as const) {
+    const cadastro = `screen:registry.${recurso}`;
+    for (const caminho of [recurso, `${recurso}/:${parametro}`]) {
+      const operacao = `GET /api/v1/${caminho}`;
+      const rota = rotas.find((item) => item.operacao === operacao);
+      assert.ok(rota, operacao);
+      for (const tela of [cadastro, relatorio]) {
+        const quem: Ator = { nome: tela, papeis: ["legacy_consultation"], permissoes: new Set([acao, tela]) };
+        assert.equal(await respostaDaRota(rota, quem), null, `${operacao} com ${tela}`);
+        assert.equal(await respostaDaRota(rota, { ...quem, permissoes: new Set([tela]) }), "permission_required", operacao);
+      }
+      const semTela: Ator = { nome: "sem tela", papeis: ["legacy_consultation"], permissoes: new Set([acao]) };
+      assert.equal(await respostaDaRota(rota, semTela), "screen_permission_required", operacao);
+    }
+  }
 });

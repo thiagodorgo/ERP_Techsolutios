@@ -572,7 +572,8 @@ if (!connectionString) {
     assert.equal(fulfilled.length, 1, JSON.stringify(outcomes.map((outcome) => outcome.status)));
     assert.equal(rejected.length, 1, "a soma 6+6>10 derruba exatamente o segundo");
     assert.equal((rejected[0]!.reason as { statusCode?: number }).statusCode, 422);
-    assert.equal((rejected[0]!.reason as { reason?: string }).reason, "over_receipt");
+    assert.equal((rejected[0]!.reason as { code?: string; reason?: string }).reason, "receipt_quantity_exceeded");
+    assert.equal((rejected[0]!.reason as { code?: string }).code, "PURCHASE_ORDER_INVALID");
 
     // Σ recebido = 6 ≤ 10 e UM recebimento/entrada/título apenas (o excesso nunca gravou).
     const [{ sum }] = await admin.$queryRawUnsafe<Array<{ sum: string }>>(
