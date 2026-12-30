@@ -45,6 +45,6 @@ test("ensaio depois da abertura chega à conclusão e relê os mesmos fatos com 
 });
 
 test("conciliação medida antes do último destino não conclui a volta", async () => {
-  const { db, target, readPreserved } = drill(new Date(ROLLBACK_PRE_T0));
+  const { db, target, readPreserved } = drill(new Date(0));
   await assert.rejects(runAfterOpenDrill(db, target, readPreserved), { reason: "legacy_rollback_reconciliation_pending" });
 });
