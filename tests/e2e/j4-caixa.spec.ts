@@ -8,6 +8,8 @@ import { getMockNavigationMenu } from "../../frontend/src/modules/navigation/nav
 const grants = [
   "financial_entries:read", "financial_entries:create", "financial_titles:read", "financial_accounts:read",
   "yard:read", "charging:settle", "screen:impound_settlement", "screen:patios.cash", "screen:finance.statement", "screen:finance.reconciliation",
+  // A Baixa agrupada lê os títulos a receber: sem esta tela liberada, o Financeiro não consulta nem oferece a baixa.
+  "screen:finance.receivables",
 ];
 const yards = [
   { id: "patio-centro", name: "Pátio Centro", code: "C", isActive: true },
