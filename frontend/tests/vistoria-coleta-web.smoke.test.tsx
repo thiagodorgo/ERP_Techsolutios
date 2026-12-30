@@ -50,8 +50,8 @@ async function montar(opts: Opts) {
     }
     if (url.includes("/available")) {
       return json({ data: [
-        { id: "a1", name: "Coleta na via", type: "towing_collection", components: [] },
-        { id: "b1", name: "Vistoria técnica", type: "technical_evidence", components: [] },
+        { id: "a1", name: "Coleta na via", category: "towing_collection", items: [] },
+        { id: "b1", name: "Vistoria técnica", category: "technical_evidence", items: [] },
       ] });
     }
     if (url.includes("/render")) {
