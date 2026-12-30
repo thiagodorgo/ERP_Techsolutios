@@ -268,7 +268,7 @@ function VehicleTypesContent() {
       {openError ? <div role="alert"><Alert title="Edição indisponível" tone="warning">{openError}</Alert></div> : null}
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--auto" aria-busy={loading || undefined}>
         {cards.map((card) => (
           <KpiStatCard
             key={card.label}

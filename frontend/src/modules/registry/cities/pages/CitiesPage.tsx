@@ -246,7 +246,7 @@ function CitiesView() {
         <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} />
       ) : null}
 
-      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--auto" aria-busy={loading || undefined}>
         <KpiStatCard icon={MapPin} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={count("cities")} label="Cidades" hint={windowNote} pressed={filter === "cities"} onClick={() => toggleFilter("cities")} />
         <KpiStatCard icon={MapIcon} iconBg="var(--ps-superficie-2)" iconColor="var(--text-secondary)" value={ufCount} label="Estados" hint={total > rows.length ? "lista parcial" : "atendidos, no gráfico"} pressed={Boolean(filter?.startsWith("uf:"))} onClick={showUfChart} />
         <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={count("attended") === "—" ? "—" : total} label="Atendidas" pressed={filter === "attended"} onClick={() => toggleFilter("attended")} />

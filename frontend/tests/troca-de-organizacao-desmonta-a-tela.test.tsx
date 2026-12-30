@@ -103,8 +103,7 @@ async function montar(Page: () => React.ReactNode, respond: Respond) {
     await act(async () => { root.unmount(); });
     doc.body.removeChild(container);
   };
-  const busca = () => elements(container as MiniDomElement, (el) => el.localName === "input")[0]!;
-  return { server, container, esperar, outraAba, trocarFilial, fechar, busca, texto: () => container.textContent ?? "" };
+  return { server, container, esperar, outraAba, trocarFilial, fechar, texto: () => container.textContent ?? "" };
 }
 
 test("operadores: outra aba troca a organização e a leitura nova falha — nada da anterior aparece", async () => {
@@ -160,12 +159,14 @@ test("cheques: outra aba troca a organização e a leitura nova falha — nem li
   await tela.fechar();
 });
 
-test("operadores: trocar de filial não perde o que está digitado", async () => {
+test("operadores: trocar de filial não perde a busca aplicada", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
   const tela = await montar(FieldOperatorsPage, () => locations("Pessoa de Campo"));
-  const input = tela.busca();
-  const props = Object.entries(input).find(([key]) => key.startsWith("__reactProps"))![1] as { onChange: (event: unknown) => void };
-  await act(async () => { props.onChange({ target: { value: "Pessoa" }, currentTarget: { value: "Pessoa" } }); });
+  const [found] = await findPaletteItems("Pessoa");
+  assert.ok(found, "a busca da barra lateral encontra a pessoa");
+  await act(async () => found.open());
+  assert.match(tela.texto(), /Busca: Pessoa de Campo/);
   await tela.trocarFilial();
-  assert.equal((tela.busca() as unknown as { value: string }).value, "Pessoa");
+  assert.match(tela.texto(), /Busca: Pessoa de Campo/);
   await tela.fechar();
 });

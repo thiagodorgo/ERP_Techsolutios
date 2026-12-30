@@ -68,18 +68,6 @@ const title = (id: string, extra: Record<string, unknown> = {}) => ({ id, partyN
 const totals = (currency: string, totalAmount: string, totalPaidAmount = totalAmount) => ({ currency, totalAmount, totalPaidAmount });
 // O servidor manda sempre os totais separados por moeda; o total único só existe quando há uma moeda.
 const financialBody = (query: URLSearchParams) => ({ currency: "BRL", totalsByCurrency: [totals("BRL", query.get("view") === "payable_open" ? "777.77" : "98765.43", "55.55")], items: [title("t-1")], total: query.get("view") === "payable_open" ? 3 : 41, totalAmount: query.get("view") === "payable_open" ? "777.77" : "98765.43", totalPaidAmount: "55.55", pendingReviewCount: 4, limit: Number(query.get("limit")), offset: Number(query.get("offset")) });
-const totals = (currency: string, totalAmount: string, totalPaidAmount = totalAmount) => ({ currency, totalAmount, totalPaidAmount });
-// O servidor manda sempre os totais separados por moeda; o total único só existe quando há uma moeda.
-const financialBody = (query: URLSearchParams) => ({ currency: "BRL", totalsByCurrency: [totals("BRL", query.get("view") === "payable_open" ? "777.77" : "98765.43", "55.55")], items: [title("t-1")], total: query.get("view") === "payable_open" ? 3 : 41, totalAmount: query.get("view") === "payable_open" ? "777.77" : "98765.43", totalPaidAmount: "55.55", pendingReviewCount: 4, limit: Number(query.get("limit")), offset: Number(query.get("offset")) });
-const totals = (currency: string, totalAmount: string, totalPaidAmount = totalAmount) => ({ currency, totalAmount, totalPaidAmount });
-// O servidor manda sempre os totais separados por moeda; o total único só existe quando há uma moeda.
-const financialBody = (query: URLSearchParams) => ({ currency: "BRL", totalsByCurrency: [totals("BRL", query.get("view") === "payable_open" ? "777.77" : "98765.43", "55.55")], items: [title("t-1")], total: query.get("view") === "payable_open" ? 3 : 41, totalAmount: query.get("view") === "payable_open" ? "777.77" : "98765.43", totalPaidAmount: "55.55", pendingReviewCount: 4, limit: Number(query.get("limit")), offset: Number(query.get("offset")) });
-const totals = (currency: string, totalAmount: string, totalPaidAmount = totalAmount) => ({ currency, totalAmount, totalPaidAmount });
-// O servidor manda sempre os totais separados por moeda; o total único só existe quando há uma moeda.
-const financialBody = (query: URLSearchParams) => ({ currency: "BRL", totalsByCurrency: [totals("BRL", query.get("view") === "payable_open" ? "777.77" : "98765.43", "55.55")], items: [title("t-1")], total: query.get("view") === "payable_open" ? 3 : 41, totalAmount: query.get("view") === "payable_open" ? "777.77" : "98765.43", totalPaidAmount: "55.55", pendingReviewCount: 4, limit: Number(query.get("limit")), offset: Number(query.get("offset")) });
-const totals = (currency: string, totalAmount: string, totalPaidAmount = totalAmount) => ({ currency, totalAmount, totalPaidAmount });
-// O servidor manda sempre os totais separados por moeda; o total único só existe quando há uma moeda.
-const financialBody = (query: URLSearchParams) => ({ currency: "BRL", totalsByCurrency: [totals("BRL", query.get("view") === "payable_open" ? "777.77" : "98765.43", "55.55")], items: [title("t-1")], total: query.get("view") === "payable_open" ? 3 : 41, totalAmount: query.get("view") === "payable_open" ? "777.77" : "98765.43", totalPaidAmount: "55.55", pendingReviewCount: 4, limit: Number(query.get("limit")), offset: Number(query.get("offset")) });
 const financial = (path: string, query: URLSearchParams) => path === "/reports/financial-titles" ? json(financialBody(query)) : path === "/reports/scopes" ? json({ branches: [], yards: [], uops: [], authorities: [] }) : json({ items: [] });
 
 test("sem a permissão de ver valores, nada é consultado nas três telas", async () => {
@@ -104,14 +92,6 @@ test("contas: os blocos mostram o total do servidor, filtram a vista e a linha a
   const view = await mount(FinancialReportPage as never, MONEY);
   assert.match(plain(view.root), /R\$ 98\.765,43/);
   assert.match(plain(view.root), /R\$ 777,77/);
-  assert.match(plain(view.root), /R\$ 98\.765,43/);
-  assert.match(plain(view.root), /R\$ 777,77/);
-  assert.match(plain(view.root), /R\$ 98\.765,43/);
-  assert.match(plain(view.root), /R\$ 777,77/);
-  assert.match(plain(view.root), /R\$ 98\.765,43/);
-  assert.match(plain(view.root), /R\$ 777,77/);
-  assert.match(plain(view.root), /R\$ 98\.765,43/);
-  assert.match(plain(view.root), /R\$ 777,77/);
   assert.match(plain(view.root), /4 títulos do acervo em revisão ficam fora/);
   assert.equal(button(view.root, "Exportar"), undefined, "sem reports:export não há arquivo");
   await press(card(view.root, "Contas a pagar"), "bloco a pagar");
@@ -126,27 +106,11 @@ test("contas: os blocos mostram o total do servidor, filtram a vista e a linha a
 
 test("contas: cada total usa a moeda da própria visão; moedas diferentes nunca se somam", async () => {
   const one = (currency: string, amount: string) => ({ items: [title(currency, { currency, amount })], total: 1, totalAmount: amount, totalPaidAmount: amount, currency, totalsByCurrency: [totals(currency, amount)] });
-test("contas: cada total usa a moeda da própria visão; moedas diferentes nunca se somam", async () => {
-  const one = (currency: string, amount: string) => ({ items: [title(currency, { currency, amount })], total: 1, totalAmount: amount, totalPaidAmount: amount, currency, totalsByCurrency: [totals(currency, amount)] });
-test("contas: cada total usa a moeda da própria visão; moedas diferentes nunca se somam", async () => {
-  const one = (currency: string, amount: string) => ({ items: [title(currency, { currency, amount })], total: 1, totalAmount: amount, totalPaidAmount: amount, currency, totalsByCurrency: [totals(currency, amount)] });
-test("contas: cada total usa a moeda da própria visão; moedas diferentes nunca se somam", async () => {
-  const one = (currency: string, amount: string) => ({ items: [title(currency, { currency, amount })], total: 1, totalAmount: amount, totalPaidAmount: amount, currency, totalsByCurrency: [totals(currency, amount)] });
-test("contas: cada total usa a moeda da própria visão; moedas diferentes nunca se somam", async () => {
-  const one = (currency: string, amount: string) => ({ items: [title(currency, { currency, amount })], total: 1, totalAmount: amount, totalPaidAmount: amount, currency, totalsByCurrency: [totals(currency, amount)] });
   handler = (path, query) => {
     if (path !== "/reports/financial-titles") return financial(path, query);
     const asked = query.get("view");
     const body = asked === "receivable_open" ? one("BRL", "200.00")
       : asked === "payable_open" ? one("USD", "100.00")
-      : asked === "payable_paid" ? { items: [title("a"), title("b", { currency: "USD" })], total: 2, totalAmount: null, totalPaidAmount: null, currency: null, totalsByCurrency: [totals("BRL", "120.00"), totals("USD", "180.00")] }
-      : { ...one("BRL", "400.00"), items: [title("c")], total: 7 };
-      : asked === "payable_paid" ? { items: [title("a"), title("b", { currency: "USD" })], total: 2, totalAmount: null, totalPaidAmount: null, currency: null, totalsByCurrency: [totals("BRL", "120.00"), totals("USD", "180.00")] }
-      : { ...one("BRL", "400.00"), items: [title("c")], total: 7 };
-      : asked === "payable_paid" ? { items: [title("a"), title("b", { currency: "USD" })], total: 2, totalAmount: null, totalPaidAmount: null, currency: null, totalsByCurrency: [totals("BRL", "120.00"), totals("USD", "180.00")] }
-      : { ...one("BRL", "400.00"), items: [title("c")], total: 7 };
-      : asked === "payable_paid" ? { items: [title("a"), title("b", { currency: "USD" })], total: 2, totalAmount: null, totalPaidAmount: null, currency: null, totalsByCurrency: [totals("BRL", "120.00"), totals("USD", "180.00")] }
-      : { ...one("BRL", "400.00"), items: [title("c")], total: 7 };
       : asked === "payable_paid" ? { items: [title("a"), title("b", { currency: "USD" })], total: 2, totalAmount: null, totalPaidAmount: null, currency: null, totalsByCurrency: [totals("BRL", "120.00"), totals("USD", "180.00")] }
       : { ...one("BRL", "400.00"), items: [title("c")], total: 7 };
     return json({ ...body, pendingReviewCount: 0, limit: Number(query.get("limit")), offset: 0 });
@@ -156,22 +120,6 @@ test("contas: cada total usa a moeda da própria visão; moedas diferentes nunca
   const check = () => {
     assert.match(value("Contas a receber"), /R\$ 200,00/);
     assert.match(value("Contas a pagar"), /US\$ 100,00/);
-    assert.match(value("Contas recebidas"), /R\$ 400,00/);
-    assert.match(value("Contas pagas"), /R\$ 120,00/);
-    assert.match(value("Contas pagas"), /US\$ 180,00/);
-    assert.doesNotMatch(value("Contas pagas"), /300,00/, "real e dólar não se somam");
-    assert.match(value("Contas recebidas"), /R\$ 400,00/);
-    assert.match(value("Contas pagas"), /R\$ 120,00/);
-    assert.match(value("Contas pagas"), /US\$ 180,00/);
-    assert.doesNotMatch(value("Contas pagas"), /300,00/, "real e dólar não se somam");
-    assert.match(value("Contas recebidas"), /R\$ 400,00/);
-    assert.match(value("Contas pagas"), /R\$ 120,00/);
-    assert.match(value("Contas pagas"), /US\$ 180,00/);
-    assert.doesNotMatch(value("Contas pagas"), /300,00/, "real e dólar não se somam");
-    assert.match(value("Contas recebidas"), /R\$ 400,00/);
-    assert.match(value("Contas pagas"), /R\$ 120,00/);
-    assert.match(value("Contas pagas"), /US\$ 180,00/);
-    assert.doesNotMatch(value("Contas pagas"), /300,00/, "real e dólar não se somam");
     assert.match(value("Contas recebidas"), /R\$ 400,00/);
     assert.match(value("Contas pagas"), /R\$ 120,00/);
     assert.match(value("Contas pagas"), /US\$ 180,00/);
