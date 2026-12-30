@@ -697,6 +697,12 @@ test("[E4.3] a sessão restrita abre na A mesmo com organização velha e prefer
     assert.equal(app.path(), "/change-password");
     assert.match(app.html(), /data-aparencia="A"/);
     assert.doesNotMatch(app.html(), /data-aparencia="[BC]"/);
+    const length = byAttr(app.container, "data-req", "length");
+    assert.ok(length, "a aparência A mantém a lista de requisitos");
+    assert.equal(length.getAttribute("data-status"), "pending");
+    await typeInto(byName(app.container, "next"), "Senha-de-exemplo");
+    assert.equal(length.getAttribute("data-status"), "met");
+    assert.match(app.html(), /Força: forte/, "o medidor acompanha o preenchimento");
   });
 });
 

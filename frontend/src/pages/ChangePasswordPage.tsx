@@ -19,7 +19,7 @@ import {
   type ChangePasswordFocusRequest,
   type ChangePasswordViewModel,
 } from "./change-password/ChangePasswordViewA";
-import { ChangePasswordViewB } from "./change-password/ChangePasswordViewB";
+import { ChangePasswordViewB, evaluatePasswordRequirements } from "./change-password/ChangePasswordViewB";
 import { ChangePasswordViewC } from "./change-password/ChangePasswordViewC";
 
 // B-USERS-ACESSO-SEG (T1) — troca da senha provisória na web. CONTÊINER das 3 aparências aprovadas
@@ -221,7 +221,10 @@ export function useChangePasswordForm(
 export function ChangePasswordView({ appearance, model }: { readonly appearance: Appearance; readonly model: ChangePasswordViewModel }) {
   if (appearance === "B") return <ChangePasswordViewB model={model} />;
   if (appearance === "C") return <ChangePasswordViewC model={model} />;
-  return <ChangePasswordViewA model={model} />;
+  const requirements = evaluatePasswordRequirements(model.values, model.email, model.attempted).map((item) =>
+    model.voluntary && item.key === "current" ? { ...item, label: "Diferente da senha atual" } : item,
+  );
+  return <ChangePasswordViewA model={model} requirements={requirements} />;
 }
 
 export function ChangePasswordPage() {

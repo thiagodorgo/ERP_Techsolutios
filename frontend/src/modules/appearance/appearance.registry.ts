@@ -107,18 +107,6 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "O ano e o checklist" },
     ],
   },
-  // B-USERS-ACESSO-SEG (T1) — troca da senha provisória (referência `screen-refs/troca-senha-3opcoes.reference.html`,
-  // "Aprovo as 3"). A sessão restrita abre SEMPRE na A (Emenda 4, item 3: "Sim, sempre na A"): B e C ficam registradas
-  // e só valem numa troca feita em sessão inteira, que não é deste bloco (nota da P-APARENCIA-APP-SELETOR).
-  {
-    key: "troca-senha",
-    label: "Troca de senha",
-    options: [
-      { value: "A", label: "Padrão fiel" },
-      { value: "B", label: "Com guia" },
-      { value: "C", label: "Em duas etapas" },
-    ],
-  },
   // B-ASS-10b (T5) — Cloud Billing, no console da plataforma (referência `screen-refs/platform-cloud-billing-3opcoes.reference.html`,
   // "aprovo as telas de custos", 14/11, `D-DONO-1411-T5-TRES-OPCOES`); padrão A, sem entrada em SCREEN_DEFAULT_APPEARANCE.
   {
@@ -193,4 +181,5 @@ export const READY_SCREENS: Readonly<Record<string, Appearance>> = Object.freeze
   "vistoria-correcao": "B",
   "processo-dossie": "C",
   "acervo-legado": "B",
+  "troca-senha": "A",
 });

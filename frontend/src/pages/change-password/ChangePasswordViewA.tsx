@@ -1,7 +1,8 @@
 import { useEffect, type ReactNode } from "react";
 
 import { PATIOSUL_LOGO_ALT, PATIOSUL_LOGO_LOGIN_ESCURO, PATIOSUL_NOME } from "../../brand/patiosul";
-import { PasswordInput } from "../../components/ui";
+import { PasswordInput, PasswordStrengthMeter, RequirementChecklist, type RequirementItem } from "../../components/ui";
+import { SingleDesignNotice } from "../../modules/appearance";
 
 // B-USERS-ACESSO-SEG (T1) — troca da senha provisória, aparência A · Padrão fiel: o cartão do login com outro título.
 // Alvo exato: `docs/claude-code-handoff/screen-refs/troca-senha-3opcoes.reference.html` (aprovada pelo dono em 10/11,
@@ -292,17 +293,25 @@ export function ChangePasswordSubmit({ model }: { readonly model: ChangePassword
   );
 }
 
-export function ChangePasswordViewA({ model }: ChangePasswordViewProps) {
+export function ChangePasswordViewA({ model, requirements }: ChangePasswordViewProps & { readonly requirements: readonly RequirementItem[] }) {
   const prefix = "wa";
+  const guideId = `${prefix}-guia`;
 
   return (
     <main data-aparencia="A" className="troca-senha">
       <ChangePasswordBaseStyles />
       <ChangePasswordCard model={model} idPrefix={prefix}>
+        {model.voluntary ? <SingleDesignNotice screenKey="troca-senha" /> : null}
         <ChangePasswordFieldBlock model={model} idPrefix={prefix} field="current" invalid={model.invalidCurrent} />
-        <ChangePasswordFieldBlock model={model} idPrefix={prefix} field="next" describedBy={`${prefix}-dica`} />
-        <ChangePasswordFieldBlock model={model} idPrefix={prefix} field="confirm" last />
-        <ChangePasswordHint id={`${prefix}-dica`} voluntary={model.voluntary} />
+        <ChangePasswordFieldBlock
+          model={model}
+          idPrefix={prefix}
+          field="next"
+          describedBy={guideId}
+          after={<PasswordStrengthMeter password={model.values.next} />}
+        />
+        <ChangePasswordFieldBlock model={model} idPrefix={prefix} field="confirm" last describedBy={guideId} />
+        <RequirementChecklist id={guideId} title="Requisitos da nova senha" items={requirements} />
         <ChangePasswordSubmit model={model} />
       </ChangePasswordCard>
     </main>
