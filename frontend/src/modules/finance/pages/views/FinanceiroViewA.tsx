@@ -937,7 +937,7 @@ export function TitlesTable({
         const tag = days < 0 ? { text: `vencido · ${-days} d`, color: "var(--tela-perigo)" } : days === 0 ? { text: "hoje", color: "var(--tela-aviso)" } : { text: `em ${days} d`, color: "var(--tela-texto-3)" };
         return (
           <>
-            {formatDueDate(t.dueDate)} <span style={{ fontSize: 10.5, fontWeight: 800, color: tag.color, marginLeft: 6 }}>{tag.text}</span>
+            {formatDueDate(t.dueDate)} <span className="financeiro-titulo-vencimento__prazo" style={{ fontSize: 10.5, fontWeight: 800, color: tag.color, marginLeft: 6 }}>{tag.text}</span>
           </>
         );
       },
