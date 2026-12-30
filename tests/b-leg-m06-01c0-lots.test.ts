@@ -161,3 +161,67 @@ test("T-01c0-04 lote do leilão: placa, veículo, tipo, entrada e alertas só no
   assert.equal(summary.next_event.id, event.event.id);
   assert.equal(summary.next_event.restriction_alert_count, 1);
 });
+
+test("T-01c0-06 lista de lotes expõe estado FSM e congelamento das diárias (B-LEG-M06-04)", async () => {
+  const tenantId = randomUUID();
+  const actorId = randomUUID();
+  const repo = getMemoryAuctionEventRepositoryForTests();
+  const branches = getMemoryBranchRepositoryForTests();
+  const branch = (await branches.create({ tenantId, name: "Filial", code: `LF-${randomUUID().slice(0, 8)}`, kind: "FILIAL", status: "active" })).id;
+  const vehicleTypes = getMemoryVehicleTypeRepositoryForTests();
+  const typeCar = (await vehicleTypes.create({ tenantId, name: "Automóvel", category: "CAR" })).id;
+  const yard = randomUUID();
+  const frozenAt = dateObj(addDays(deriveBusinessDate(new Date()), -7));
+
+  const processId = await seedProcess(tenantId, {
+    branchId: branch,
+    yardId: yard,
+    vehiclePlate: "QWE2E34",
+    vehicleBrand: "Ford",
+    vehicleModel: "Ka",
+    vehicleTypeId: typeCar,
+    enteredAt: dateObj(addDays(deriveBusinessDate(new Date()), -20)),
+    status: "ACTIVE_CUSTODY",
+    frozenAt,
+  });
+
+  const event = await repo.create(tenantId, actorId, randomUUID(), {
+    branchId: branch,
+    name: "Leilão 06",
+    auctionOn: dateObj(addDays(deriveBusinessDate(new Date()), 10)),
+    edictOn: dateObj(addDays(deriveBusinessDate(new Date()), 3)),
+    classification: "CONSERVED",
+    legacyClassificationLabel: null,
+  });
+  await repo.addLot(tenantId, event.event.id, processId, actorId, "CONSERVED", null);
+
+  const service = new AuctionEventService(repo, yReader(branch, yard), undefined, undefined, {
+    listYardBranches: async () => [{ yardId: yard, branchId: branch }],
+  });
+  const actor = { tenantId, userId: actorId, roles: ["manager"], permissions: ["impound:read"] };
+  const lots = await service.listLots(actor, event.event.id, { page: "1", limit: "50" });
+  assert.equal(lots.total, 1);
+
+  const dto = toAuctionLotWithProcessDto(lots.items[0].lot, lots.items[0].process, lots.items[0].process_restricted);
+  assert.equal(dto.process?.status, "ACTIVE_CUSTODY");
+  assert.equal(dto.process?.frozen_at, frozenAt.toISOString());
+
+  // Sem congelamento, o campo deve emergir como null (não ausente), para a tela não quebrar o contrato.
+  const unfrozen = await seedProcess(tenantId, {
+    branchId: branch,
+    yardId: yard,
+    vehiclePlate: "RTY5U67",
+    vehicleBrand: "Chevrolet",
+    vehicleModel: "Onix",
+    vehicleTypeId: typeCar,
+    enteredAt: dateObj(addDays(deriveBusinessDate(new Date()), -15)),
+    status: "ACTIVE_CUSTODY",
+  });
+  await repo.addLot(tenantId, event.event.id, unfrozen, actorId, "CONSERVED", null);
+  const lots2 = await service.listLots(actor, event.event.id, { page: "1", limit: "50" });
+  const dto2 = lots2.items.map(({ lot, process, process_restricted }) => toAuctionLotWithProcessDto(lot, process, process_restricted))
+    .find((item) => item.process_id === unfrozen);
+  assert.ok(dto2);
+  assert.equal(dto2.process?.status, "ACTIVE_CUSTODY");
+  assert.equal(dto2.process?.frozen_at, null);
+});

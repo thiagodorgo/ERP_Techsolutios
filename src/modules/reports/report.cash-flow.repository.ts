@@ -45,10 +45,10 @@ export function queryCashFlowProjection(client: PrismaClient, input: CashFlowPro
     const [titles, entries, accountFlows] = await Promise.all([
       tx.$queryRaw<Array<{ day: string; direction: string; currency: string; amount: Prisma.Decimal; count: bigint }>>(Prisma.sql`
         SELECT ${DUE_CIVIL_DATE} AS day,
-               direction, currency, SUM(GREATEST(amount - paid_amount, 0)) AS amount, COUNT(*) AS count
+               direction, currency, SUM(GREATEST(amount - paid_amount - abatement_amount, 0)) AS amount, COUNT(*) AS count
         FROM financial_titles
         WHERE tenant_id = ${input.tenantId}::uuid AND deleted_at IS NULL AND status NOT IN ('paid', 'cancelled')
-          AND amount > paid_amount AND ${DUE_CIVIL_DATE} <= ${input.to} AND ${yardCondition}
+          AND amount > paid_amount + abatement_amount AND ${DUE_CIVIL_DATE} <= ${input.to} AND ${yardCondition}
         GROUP BY 1, 2, 3
       `),
       input.from === input.today ? tx.$queryRaw<Array<{ direction: string; currency: string; amount: Prisma.Decimal }>>(Prisma.sql`
@@ -94,11 +94,11 @@ export function queryCashFlowProjectionItems(client: PrismaClient, input: CashFl
     const [titles, entries] = await Promise.all([
       // `amount`/`paid_amount` crus: o saldo restante é subtraído UMA vez, na função pura partilhada com a
       // memória (projectionItemsFromRows) — a mesma âncora vale para os dois caminhos.
-      tx.$queryRaw<Array<{ id: string; day: string; direction: string; amount: Prisma.Decimal; paid_amount: Prisma.Decimal; currency: string; description: string | null; party_name: string }>>(Prisma.sql`
-        SELECT id, ${DUE_CIVIL_DATE} AS day, direction, amount, paid_amount, currency, description, party_name
+      tx.$queryRaw<Array<{ id: string; day: string; direction: string; amount: Prisma.Decimal; paid_amount: Prisma.Decimal; abatement_amount: Prisma.Decimal; currency: string; description: string | null; party_name: string }>>(Prisma.sql`
+        SELECT id, ${DUE_CIVIL_DATE} AS day, direction, amount, paid_amount, abatement_amount, currency, description, party_name
         FROM financial_titles
         WHERE tenant_id = ${input.tenantId}::uuid AND deleted_at IS NULL AND status NOT IN ('paid', 'cancelled')
-          AND amount > paid_amount AND ${DUE_CIVIL_DATE} <= ${input.to} AND ${yardCondition}
+          AND amount > paid_amount + abatement_amount AND ${DUE_CIVIL_DATE} <= ${input.to} AND ${yardCondition}
       `),
       input.from === input.today ? tx.$queryRaw<Array<{ id: string; direction: string; amount: Prisma.Decimal; currency: string; description: string | null }>>(Prisma.sql`
         SELECT id, direction, amount, currency, description
@@ -110,7 +110,7 @@ export function queryCashFlowProjectionItems(client: PrismaClient, input: CashFl
     ]);
     assertProjectionCurrency(input.currency, [...titles, ...entries]);
     return projectionItemsFromRows(input, {
-      titles: titles.map((row) => ({ id: row.id, yardId: null, dueDate: row.day, direction: row.direction, amount: row.amount.toFixed(2), paidAmount: row.paid_amount.toFixed(2), currency: row.currency, status: "open", description: row.description, partyName: row.party_name })),
+      titles: titles.map((row) => ({ id: row.id, yardId: null, dueDate: row.day, direction: row.direction, amount: row.amount.toFixed(2), paidAmount: row.paid_amount.toFixed(2), abatementAmount: row.abatement_amount.toFixed(2), currency: row.currency, status: "open", description: row.description, partyName: row.party_name })),
       entries: entries.map((row) => ({ id: row.id, accountId: "", yardId: null, occurredAt: new Date(`${input.today}T12:00:00Z`), direction: row.direction, amount: row.amount.toFixed(2), currency: row.currency, description: row.description })),
     });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });

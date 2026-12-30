@@ -203,6 +203,24 @@ test("K2: cheque menor que o saldo não vincula (422 cheque_amount_mismatch); pi
   assert.equal(title.paidAmount, 300);
 });
 
+test("K2: saldo aberto do vínculo desconta abatementAmount (cheque do valor exato é aceito)", async () => {
+  const s = await seed("receivable", 300);
+  const titles = getMemoryFinancialTitleRepositoryForTests();
+  // liquida com abatimento: paid 200 + abatement 100 → 'paid'
+  await titles.applyPaymentGuarded({ tenantId: s.ctx.tenantId, financialTitleId: s.title.id, amount: 200, updatedBy: s.ctx.userId });
+  const settled = await titles.applyPaymentGuarded({ tenantId: s.ctx.tenantId, financialTitleId: s.title.id, amount: 0, abatementAmount: 100, updatedBy: s.ctx.userId });
+  assert.equal(settled?.status, "paid");
+  assert.equal(settled?.abatementAmount, 100);
+  // estorna metade do abatimento → partially_paid com abatement 50; saldo aberto = 300 − 200 − 50 = 50
+  const reopened = await titles.restorePaymentGuarded({ tenantId: s.ctx.tenantId, financialTitleId: s.title.id, amount: 0, abatementAmount: 50 });
+  assert.equal(reopened?.status, "partially_paid");
+  assert.equal(reopened?.paidAmount, 200);
+  assert.equal(reopened?.abatementAmount, 50);
+  // o cheque de 50 (saldo exato) vincula; a conta antiga (300 − 200 = 100) o recusaria por cheque_amount_mismatch
+  const cheque = await s.cheques.create(s.ctx, chequeBody(s.account.id, s.title.id, "received", 50));
+  assert.equal(cheque.titleId, s.title.id);
+});
+
 test("K2: clear issued/payable debita uma vez", async () => {
   const s = await seed("payable");
   const cheque = await s.cheques.create(s.ctx, chequeBody(s.account.id, s.title.id, "issued"));

@@ -2231,6 +2231,9 @@ const memoryEventRepository = new InMemoryAuctionEventRepository(
         vehicleLabel: auctionLotVehicleLabel(process.vehicleBrand, process.vehicleModel),
         vehicleTypeName: type?.name ?? null,
         enteredAt: process.enteredAt ?? null,
+        // B-LEG-M06-04 — estado FSM e congelamento das diárias (paridade com o builder Prisma).
+        status: process.status ?? null,
+        frozenAt: process.frozenAt ?? null,
         restrictionAlerts: restrictions.filter((restriction) => restriction.processId === id).map((restriction) => ({ type: restriction.type, label: LEGAL_RESTRICTION_TYPE_LABELS[restriction.type] })),
       });
     }

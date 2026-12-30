@@ -61,7 +61,8 @@ export async function lookupReceita(actor: Pick<BranchActorContext, "tenantId" |
     const [quota] = await tx.$queryRaw<{used_count:number}[]>`
       SELECT used_count FROM branch_receita_monthly_usage WHERE month=${month}::date FOR UPDATE`;
     const used = quota!.used_count;
-    const [hit] = await tx.$queryRaw<{result:Fields; created_at:Date}[]>`
+    // Prazo zero = sem reaproveitar: quem esperou na trava não pode herdar a consulta concorrente que acabou de sair.
+    const [hit] = ttlHours === 0 ? [] : await tx.$queryRaw<{result:Fields; created_at:Date}[]>`
       SELECT result, created_at FROM branch_receita_lookups
       WHERE tenant_id=${tenantId}::uuid AND cnpj=${cnpj} AND status='FOUND' AND billed
       AND created_at > now() - ${ttlHours} * interval '1 hour'
