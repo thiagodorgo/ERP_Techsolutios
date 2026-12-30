@@ -40,6 +40,8 @@ export function adaptCustomerResponse(response: unknown): Customer | null {
 
 export function filterCustomers(items: readonly Customer[], filters: CustomersFilters): Customer[] {
   const search = normalize(filters.search);
+  const documentSearch = /^[0-9./-]+$/.test(search) ? normalizeDigits(search) : undefined;
+  if (documentSearch === "") return [];
 
   return items.filter((item) => {
     if (filters.isActive === "active" && !item.isActive) return false;
@@ -48,7 +50,7 @@ export function filterCustomers(items: readonly Customer[], filters: CustomersFi
 
     return [item.name, item.document, item.phone, item.email, item.city, item.state]
       .filter(Boolean)
-      .some((value) => normalize(String(value)).includes(search)) || (/^[0-9./-]+$/.test(search) && normalizeDigits(item.document).includes(normalizeDigits(search)));
+      .some((value) => normalize(String(value)).includes(search)) || (documentSearch !== undefined && normalizeDigits(item.document).includes(documentSearch));
   });
 }
 
