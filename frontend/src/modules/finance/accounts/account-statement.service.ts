@@ -18,6 +18,7 @@ export type StatementFilters = {
 export type StatementRow = { readonly entry: FinancialEntry; readonly balanceAfter: number | null };
 
 export type AccountStatement = {
+  readonly snapshot?: string;
   readonly consolidated: boolean;
   readonly account: { readonly id: string; readonly name: string; readonly active: boolean };
   readonly rows: readonly StatementRow[];
@@ -45,6 +46,7 @@ export function adaptAccountStatement(response: unknown): AccountStatement {
   if (consolidated && !totals) throw invalid();
   return {
     consolidated,
+    snapshot: typeof data.snapshot === "string" ? data.snapshot : undefined,
     account: { id: account.id, name: account.name, active: account.isActive !== false },
     rows: data.items.map((value) => {
       const item = record(value);
@@ -62,9 +64,10 @@ export async function getAccountStatement(
   context: FinancialAccountsApiContext,
   accountId: string,
   filters: StatementFilters,
-  page: { readonly limit: number; readonly offset: number } | "print",
+  page: { readonly limit: number; readonly offset: number; readonly snapshot?: string } | "print",
 ): Promise<AccountStatement> {
   const query = new URLSearchParams(page === "print" ? { print: "true" } : { limit: String(page.limit), offset: String(page.offset) });
+  if (page !== "print" && page.snapshot) query.set("snapshot", page.snapshot);
   if (filters.from) query.set("from", filters.from);
   if (filters.to) query.set("to", filters.to);
   if (filters.direction) query.set("direction", filters.direction);

@@ -5,7 +5,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { DenseTable } from "../../../components/dense-list";
 import type { DenseColumn } from "../../../components/dense-list/types";
-import { DetailProp, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, TablePager } from "../../../components/patterns";
+import { DetailProp, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../../components/patterns";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { saoPauloDay } from "../../../lib/sao-paulo-day";
 import { useAuth } from "../../../providers/AuthProvider";
@@ -79,7 +79,7 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
   const history = useFinancialCategories({ enabled: can("financial_entries:create") && can("financial_categories:read") });
   const [periods] = useState(() => settlementPeriods());
   const [filters, setFilters] = useState<StatementFilters>(() => ({ from: periods[2].from, to: periods[2].to }));
-  const [page, setPage] = useState({ size: 20, offset: 0 });
+  const [page, setPage] = useState<{ size: number; offset: number; snapshot?: string }>({ size: 20, offset: 0 });
   const [open, setOpen] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -89,7 +89,15 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
   const problem = periodProblem({ from: filters.from ?? "", to: filters.to ?? "" });
   const enabled = accountId !== null && problem === null;
   const period = { from: filters.from, to: filters.to };
-  const list = useServerRead(JSON.stringify([filters, page]), () => getAccountStatement(context, accountId!, filters, { limit: page.size, offset: page.offset }), enabled);
+  const list = useServerRead(JSON.stringify([filters, page]), async () => {
+    try {
+      return await getAccountStatement(context, accountId!, filters, { limit: page.size, offset: page.offset, snapshot: page.snapshot });
+    } catch (error) {
+      if (error instanceof ApiError && error.reason === "statement_snapshot_changed") return "changed" as const;
+      throw error;
+    }
+  }, enabled);
+  const visibleStatement = list.data === "changed" ? null : list.data;
   // Os indicadores são do período inteiro: não mudam quando a lista é filtrada por eles.
   const totals = useServerRead(
     JSON.stringify(period),
@@ -102,7 +110,7 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
     },
     enabled,
   );
-  const pastEnd = useLastPage(page, list.data?.total, setPage);
+  const pastEnd = useLastPage(page, visibleStatement?.total, setPage);
   const refreshAll = async () => {
     await Promise.all([list.refresh(), totals.refresh()]);
   };
@@ -113,7 +121,7 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
 
   const filter = (next: StatementFilters) => {
     setFilters((current) => ({ ...current, ...next }));
-    setPage((current) => ({ ...current, offset: 0 }));
+    setPage((current) => ({ size: current.size, offset: 0 }));
     setOpen(null);
     setPrinting("idle");
   };
@@ -146,7 +154,7 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
     }
   }
 
-  const data = enabled ? list.data : null;
+  const data = enabled ? visibleStatement : null;
   const summary = totals.data?.all ?? null;
   const waiting = totals.status === "loading" ? "…" : "Indisponível";
   const partial = summary?.consolidated === false;
@@ -303,6 +311,13 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
           </p>
         ) : list.status === "loading" || pastEnd ? (
           <LoadingRows />
+        ) : list.data === "changed" ? (
+          <StatePanel tone="error" embedded title="O extrato mudou" detail="Volte à primeira página para ver os lançamentos atualizados."
+            actions={<StatePanelAction label="Voltar à primeira página" onClick={() => {
+              setOpen(null);
+              setPage(({ size }) => ({ size, offset: 0 }));
+            }} />}
+          />
         ) : list.status === "error" || !data ? (
           <LoadFailed what="o extrato" onRetry={() => void refreshAll()} />
         ) : data.rows.length === 0 ? (
@@ -335,7 +350,7 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
               }}
               onNext={() => {
                 setOpen(null);
-                setPage((current) => ({ ...current, offset: current.offset + current.size }));
+                setPage((current) => ({ ...current, offset: current.offset + current.size, snapshot: data.snapshot }));
               }}
               canPrev={page.offset > 0}
               canNext={page.offset + data.rows.length < data.total}

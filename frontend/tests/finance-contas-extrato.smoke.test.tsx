@@ -7,6 +7,7 @@ import React from "react";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { getAccountStatement, getWholeStatement } from "../src/modules/finance/accounts/account-statement.service";
 import { AccountCard } from "../src/modules/finance/accounts/components/AccountCard";
 import type { FinancialAccount } from "../src/modules/finance/accounts/financial-accounts.types";
 import { EntryDetail } from "../src/modules/finance/entries/components/EntryDetail";
@@ -263,4 +264,33 @@ test("R-E3-4: o skin .pat-ab-table alinha à direita e tabula as colunas de dinh
     assert.ok(cssBodies(selector).some((body) => /font-variant-numeric:\s*tabular-nums/.test(body)), `${selector} { font-variant-numeric: tabular-nums }`);
   }
   assert.ok(cssBodies(".pat-ab-table th.dense-col-right .dense-sort-btn").some((body) => /justify-content:\s*flex-end/.test(body)), "botão de ordenação à direita");
+});
+
+test("P-EXTRATO-RETRATO: navegação envia a versão recebida e impressão pede um recorte novo", async () => {
+  const calls: URL[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    calls.push(new URL(String(input), "http://localhost"));
+    return Response.json({
+      data: {
+        snapshot: "versao-do-extrato",
+        consolidated: false,
+        account: { id: "conta", name: "Conta" },
+        items: [],
+        total: 0,
+      },
+    });
+  };
+  try {
+    const first = await getAccountStatement({}, "conta", {}, { limit: 20, offset: 0 });
+    await getAccountStatement({}, "conta", {}, { limit: 20, offset: 20, snapshot: first.snapshot });
+    await getWholeStatement({}, "conta", {});
+    assert.equal(calls[0]?.searchParams.has("snapshot"), false);
+    assert.equal(calls[1]?.searchParams.get("snapshot"), "versao-do-extrato");
+    assert.equal(calls[1]?.searchParams.get("offset"), "20");
+    assert.equal(calls[2]?.searchParams.get("print"), "true");
+    assert.equal(calls[2]?.searchParams.has("snapshot"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
