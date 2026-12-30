@@ -114,6 +114,7 @@ export function PurchaseDraftModal({ context, permissions, kind, current, onClos
 
   const label = kind === "order" ? (current ? "Editar pedido" : "Novo pedido") : (current ? "Editar cotação" : "Nova cotação");
   const close = () => { if (!inFlight.current) onClose(); };
+  const formColumns = { gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, max(210px, 30%)), 1fr))" };
   return <Modal open title={label} size="lg" onClose={close}>
     <form onSubmit={(event) => void submit(event)}>
       {error ? <div role="alert"><Alert tone="danger" title="Não foi possível salvar">{error}</Alert></div> : null}
@@ -121,8 +122,8 @@ export function PurchaseDraftModal({ context, permissions, kind, current, onClos
       {lookups.status === "error" || lookups.stale ? <Alert title="Não foi possível consultar os cadastros" tone="danger">
         <Button type="button" variant="secondary" onClick={() => void lookups.refresh()}>Tentar novamente</Button>
       </Alert> : null}
-      <fieldset disabled={busy} style={{ border: 0, margin: 0, padding: 0 }}>
-        <div className="pat-ab-detail-content">
+      <fieldset disabled={busy} style={{ border: 0, margin: 0, minInlineSize: 0, padding: 0 }}>
+        <div className="form-grid" style={formColumns}>
           <Input id="purchase-draft-title" label="Título" required maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} />
           {supplierAllowed ? <Select id="purchase-draft-supplier" label="Fornecedor" required value={supplierId} onChange={(event) => setSupplierId(event.target.value)}>
             <option value="">Selecione o fornecedor…</option>
@@ -134,9 +135,9 @@ export function PurchaseDraftModal({ context, permissions, kind, current, onClos
           </Select> : null}
           <Input id="purchase-draft-notes" label="Observações" maxLength={2000} value={notes} onChange={(event) => setNotes(event.target.value)} />
         </div>
-        {items.map((item, index) => <fieldset key={item.id ?? `new-${index}`} style={{ border: 0, margin: 'var(--space-12) 0', padding: 0 }}>
-          <legend>Item {index + 1}</legend>
-          <div className="pat-ab-detail-content">
+        {items.map((item, index) => <fieldset key={item.id ?? `new-${index}`} style={{ border: 0, margin: "var(--space-12) 0", minInlineSize: 0, padding: 0 }}>
+          <legend style={{ marginBottom: "var(--space-8)" }}>Item {index + 1}</legend>
+          <div className="form-grid" style={formColumns}>
             <Input id={`purchase-draft-description-${index}`} label="Descrição" required maxLength={300} value={item.description} onChange={(event) => setItem(index, { description: event.target.value })} />
             <Input id={`purchase-draft-part-${index}`} label="Código da peça" maxLength={80} value={item.partNumber} onChange={(event) => setItem(index, { partNumber: event.target.value })} />
             <Input id={`purchase-draft-quantity-${index}`} label="Quantidade" required inputMode="decimal" value={item.quantity} onChange={(event) => setItem(index, { quantity: event.target.value })} />
@@ -150,7 +151,7 @@ export function PurchaseDraftModal({ context, permissions, kind, current, onClos
         </fieldset>)}
         {!valuesHidden && items.length < 50 ? <Button type="button" variant="secondary" onClick={() => setItems((previous) => [...previous, emptyItem()])}>Adicionar item</Button> : null}
       </fieldset>
-      <div className="pat-ab-detail-actions">
+      <div className="pat-ab-detail-actions" style={{ justifyContent: "flex-end", position: "sticky", bottom: 0, paddingBlock: "var(--space-8)", background: "var(--surface-panel)" }}>
         <Button type="button" variant="secondary" disabled={busy} onClick={close}>Fechar</Button>
         <Button type="submit" disabled={busy}>{busy ? "Salvando…" : "Salvar"}</Button>
       </div>

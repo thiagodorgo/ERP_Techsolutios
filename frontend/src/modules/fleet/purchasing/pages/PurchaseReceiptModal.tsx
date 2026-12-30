@@ -76,7 +76,7 @@ export function PurchaseReceiptModal({ order, context, onClose, onSaved }: {
   return <Modal open title="Receber pedido" size="lg" onClose={close}>
     <form onSubmit={(event) => void submit(event)}>
       {error ? <div role="alert"><Alert tone="danger" title="Recebimento não confirmado">{error}</Alert></div> : null}
-      <fieldset disabled={busy || awaitingConfirmation} className="pat-ab-detail-content" style={{ border: 0, margin: 0, padding: 0 }}>
+      <fieldset disabled={busy || awaitingConfirmation} className="form-grid" style={{ border: 0, margin: 0, minInlineSize: 0, padding: 0, gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, max(185px, 22%)), 1fr))" }}>
         <Input id="purchase-receipt-number" label="Número da nota fiscal" required value={number} onChange={(event) => setNumber(event.target.value)} />
         <Input id="purchase-receipt-series" label="Série da nota fiscal" value={series} onChange={(event) => setSeries(event.target.value)} />
         <Input id="purchase-receipt-date" label="Data do recebimento" type="date" required value={receivedAt} onChange={(event) => setReceivedAt(event.target.value)} />
@@ -85,7 +85,7 @@ export function PurchaseReceiptModal({ order, context, onClose, onSaved }: {
           helper={`Quantidade em aberto: ${Number(item.remainingQuantity).toLocaleString("pt-BR", { maximumFractionDigits: 3 })}`}
           inputMode="decimal" value={quantities[item.id] ?? ""} onChange={(event) => setQuantities((previous) => ({ ...previous, [item.id]: event.target.value }))} />)}
       </fieldset>
-      <div className="pat-ab-detail-actions">
+      <div className="pat-ab-detail-actions" style={{ justifyContent: "flex-end", marginTop: "var(--space-12)" }}>
         <Button type="button" variant="secondary" disabled={busy || awaitingConfirmation} onClick={close}>Fechar</Button>
         <Button type="submit" disabled={busy}>{busy ? "Registrando…" : awaitingConfirmation ? "Tentar novamente" : "Registrar recebimento"}</Button>
       </div>
