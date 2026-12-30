@@ -24,7 +24,7 @@ export function groupCompletableLegacyHolds(issues: readonly LegacyImportIssue[]
 
 type Option = { readonly id: string; readonly name: string };
 type Options = { readonly groups: readonly Option[]; readonly accounts: readonly Option[] };
-type EntryResult = { readonly ok: boolean; readonly message: string; readonly field?: string };
+type EntryResult = { readonly ok: boolean; readonly message: string; readonly needsSharedConfirmation?: boolean };
 const userFieldsByReason: Readonly<Record<string, string>> = {
   name_missing: "name", email_invalid: "email", email_duplicated: "email",
   email_conflicts_with_current_user: "email", operational_scope_unresolved: "yardLegacyIds",
@@ -116,6 +116,7 @@ export function LegacyCriteriaWindowModal({ context, issues, batch, onClose, onS
           }
           outcome.set(issue.id, {
             ok: false,
+            needsSharedConfirmation: reason === "shared_account_confirmation_required",
             message: issue.completion?.kind === "user" && field ? "Confira o campo " + legacyCriteriaLabel(field) + "." : message,
           });
         }
@@ -201,8 +202,8 @@ export function LegacyCriteriaWindowModal({ context, issues, batch, onClose, onS
             })}
           </div>
         ) : null}
-        {pending.length && (needsAccounts || [...results.values()].some(({ message }) => message.startsWith("Confirme o uso"))) ? (
-          <label><input type="checkbox" checked={confirm} disabled={busy} onChange={(event) => setConfirm(event.target.checked)} /> Confirmo o uso de uma conta compartilhada.</label>
+        {pending.length && pending.some(({ id }) => results.get(id)?.needsSharedConfirmation) ? (
+          <label><input type="checkbox" checked={confirm} disabled={busy} onChange={(event) => setConfirm(event.target.checked)} /> Confirmo o vínculo à conta já usada por outro pátio.</label>
         ) : null}
         {!batch && results.size ? <div role="status">{results.get(group[0]?.id ?? "")?.message}</div> : null}
         <div className="legacy-criteria-actions">

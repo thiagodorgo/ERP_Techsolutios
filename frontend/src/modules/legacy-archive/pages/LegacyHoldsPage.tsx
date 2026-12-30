@@ -164,7 +164,7 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
   }, [completable, completionBatchId, context]);
 
   return (
-    <section className="page-stack" data-aparencia="A">
+    <section className="page-stack legacy-holds-page" data-aparencia="A">
       <PageHeader kicker="ADMINISTRAÇÃO" title="Área de espera" subtitle="Confira as pendências da migração e complete os cadastros que podem entrar."
         actions={(
           <>
@@ -205,7 +205,7 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
       {stale ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
       {!forbidden ? (
-        <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios">
+        <div className="pat-kpi-row pat-kpi-row--4 legacy-holds-kpis">
           {CARDS.map((card) => (
             <KpiStatCard
               key={card.key}

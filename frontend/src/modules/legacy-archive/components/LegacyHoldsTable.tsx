@@ -1,9 +1,21 @@
 import type { ReactNode } from "react";
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
-import { DetailProp } from "../../../components/patterns";
-import { Badge, Button } from "../../../components/ui";
+import { DetailProp, StatusPill } from "../../../components/patterns";
+import { Button } from "../../../components/ui";
 import { formatErpInstant, isTestIssue, LEGACY_HOLD_SEVERITY_LABELS, LEGACY_HOLD_STATE_LABELS, legacyCriteriaLabel, legacyHoldSourceLabel, legacyHoldIssueLabel, legacyHoldReasonLabel } from "../legacy-archive.labels";
 import type { LegacyImportIssue } from "../legacy-archive.types";
+
+const TONES = {
+  danger: ["var(--tela-perigo-fundo)", "var(--tela-perigo)"],
+  warning: ["var(--tela-aviso-fundo)", "var(--tela-aviso)"],
+  success: ["var(--tela-ok-fundo)", "var(--tela-ok)"],
+  info: ["var(--tela-info-fundo)", "var(--tela-info)"],
+} as const;
+
+function HoldPill({ tone, label }: { readonly tone: keyof typeof TONES; readonly label: string }) {
+  const [bg, fg] = TONES[tone];
+  return <StatusPill sm label={label} bg={bg} fg={fg} />;
+}
 
 export type LegacyHoldDecision = "resolved" | "accepted";
 
@@ -36,10 +48,9 @@ export function LegacyHoldDetail({
   const completion = issue.state === "open" && onComplete ? issue.completion : undefined;
   return (
     <div className="pat-ab-detail-content">
-      <div className="pat-ab-detail-grid">
+      <div className="pat-ab-detail-grid pat-ab-detail-grid--2 legacy-holds-detail">
         <div className="pat-ab-detail-col">
           <DetailProp label="Registro">{completion?.label ?? legacyHoldSourceLabel(issue.sourceTable)}</DetailProp>
-          {completion?.fields.length ? <DetailProp label="Campos que faltam">{completion.fields.map(legacyCriteriaLabel).join(", ")}</DetailProp> : null}
           <DetailProp label="Motivo">{(legacyHoldReasonLabel(issue.reason))}</DetailProp>
         </div>
         <div className="pat-ab-detail-col">
@@ -49,6 +60,11 @@ export function LegacyHoldDetail({
           {issue.resolvedAt ? <DetailProp label="Decidida em">{formatErpInstant(issue.resolvedAt)}</DetailProp> : null}
           {issue.state !== "open" && renderAudit ? <DetailProp label="Auditoria">{renderAudit(issue)}</DetailProp> : null}
         </div>
+        {completion?.fields.length ? (
+          <div className="legacy-holds-missing">
+            <DetailProp label="Campos que faltam">{completion.fields.map(legacyCriteriaLabel).join(", ")}</DetailProp>
+          </div>
+        ) : null}
       </div>
       {archiveLinkAvailable || completion || (issue.state === "open" && canResolve) ? (
         <div className="work-orders-actions">
@@ -107,7 +123,7 @@ export function LegacyHoldsTable({
       header: "Ocorrência",
       render: (issue) => (
         <>
-          {legacyHoldIssueLabel(issue.issueCode)} {isTestIssue(issue.issueCode) ? <Badge tone="info">Teste</Badge> : null}
+          {legacyHoldIssueLabel(issue.issueCode)} {isTestIssue(issue.issueCode) ? <HoldPill tone="info" label="Teste" /> : null}
         </>
       ),
     },
@@ -116,9 +132,8 @@ export function LegacyHoldsTable({
       header: "Gravidade",
       width: "16%",
       render: (issue) => (
-        <Badge tone={issue.severity === "blocking" ? "danger" : issue.severity === "review" ? "warning" : "info"}>
-          {LEGACY_HOLD_SEVERITY_LABELS[issue.severity]}
-        </Badge>
+        <HoldPill tone={issue.severity === "blocking" ? "danger" : issue.severity === "review" ? "warning" : "info"}
+          label={LEGACY_HOLD_SEVERITY_LABELS[issue.severity]} />
       ),
     },
     {
@@ -126,7 +141,7 @@ export function LegacyHoldsTable({
       header: "Situação",
       width: "21%",
       render: (issue) => (
-        <Badge tone={issue.state === "open" ? "warning" : "success"}>{LEGACY_HOLD_STATE_LABELS[issue.state]}</Badge>
+        <HoldPill tone={issue.state === "open" ? "warning" : "success"} label={LEGACY_HOLD_STATE_LABELS[issue.state]} />
       ),
     },
   ];

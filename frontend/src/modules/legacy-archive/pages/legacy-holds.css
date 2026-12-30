@@ -39,6 +39,7 @@
 .legacy-criteria-fields {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
   gap: var(--space-12);
 }
 
@@ -75,4 +76,27 @@
 .legacy-criteria-batch-list {
   max-block-size: min(28vh, 15rem);
   overflow: auto;
+}
+
+.legacy-holds-page .pat-page-header__actions {
+  justify-content: flex-end;
+  margin-inline-start: auto;
+}
+
+.legacy-holds-missing {
+  grid-column: 1 / -1;
+}
+
+.legacy-holds-detail {
+  gap: var(--space-8) var(--space-16);
+}
+
+.legacy-criteria-batch-list .ui-table th {
+  text-transform: none;
+}
+
+@media (min-width: 924px) {
+  .legacy-holds-page .legacy-holds-kpis.pat-kpi-row--4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
