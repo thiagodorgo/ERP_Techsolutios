@@ -388,7 +388,14 @@ function DispatchesScreen() {
               tone="error"
               title="Não foi possível carregar os despachos"
               detail="A consulta falhou. Tente de novo em instantes."
-              actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
+              actions={
+                <>
+                  {page > 1 ? (
+                    <StatePanelAction label="Anterior" variant="secondary" onClick={() => changePage(page - 1)} />
+                  ) : null}
+                  <StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />
+                </>
+              }
             />
           ) : items.length === 0 ? (
             <StatePanel
