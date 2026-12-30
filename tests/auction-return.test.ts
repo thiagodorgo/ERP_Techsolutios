@@ -72,7 +72,7 @@ async function scenario(t: TestContext, { auctionInDays = -1 }: { auctionInDays?
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/auction-events/`;
   const call = async (person: string, permissions: string[], path: string, body?: unknown, organization = tenantId, event = eventId) => {
-    const response = await fetch(`${base}${event}/return${path}`, {
+    const response = await fetch(`${base}${event}${path.startsWith("/lots") ? "" : "/return"}${path}`, {
       method: body === undefined ? "GET" : "POST",
       headers: { "content-type": "application/json", "x-tenant-id": organization, "x-user-id": person, "x-role": "manager", "x-permissions": permissions.join(",") },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -284,4 +284,99 @@ test("retorno: situação do lote", () => {
   for (const change of [{ withdrawn: true }, { lotted: false }, { roundNumber: null }, { roundOutcome: "DESERTED" }, { roundOutcome: "SOLD", defaulted: true }]) {
     assert.equal(returnSituation({ ...base, ...change }), "out", JSON.stringify(change));
   }
+});
+
+type Scenario = Awaited<ReturnType<typeof scenario>>;
+const OTHER = (s: Scenario, extra: object = {}) => ({
+  tenantId: s.tenantId, userId: s.people.bia, active: true, permissions: ["auction:record_return", "impound:transition"],
+  scope: { organizationWide: true, yardIds: new Set<string>() } as never, ...extra,
+});
+
+test("retorno: sem outra pessoa habilitada no pátio, quem lançou confere sozinho, só com motivo", async (t) => {
+  const s = await scenario(t);
+  const { itemId, processId } = await s.lot("1", "ABC1D23");
+  const elsewhere = { organizationWide: false, yardIds: new Set([randomUUID()]) };
+  // Nenhuma destas conta: a própria pessoa, a inativa, a sem permissão (cada uma das duas) e a sem alcance no pátio.
+  s.returns.reviewers = [
+    OTHER(s, { userId: s.people.ana }), OTHER(s, { active: false }), OTHER(s, { permissions: ["impound:transition"] }),
+    OTHER(s, { permissions: ["auction:record_return"] }), OTHER(s, { scope: elsewhere }),
+  ];
+  const { body: { id } } = await s.call(s.people.ana, REVIEW, "/entries", s.launchBody(itemId));
+  assert.equal((await s.call(s.people.ana, REVIEW, "")).body.items[0].entry.can_confirm_alone, true);
+  for (const body of [{}, { sole_reason: "   " }]) {
+    const missing = await s.call(s.people.ana, REVIEW, `/entries/${id}/confirm`, body);
+    assert.deepEqual([missing.status, missing.reason], [422, "sole_reason_required"]);
+  }
+  assert.deepEqual(await s.attempts(processId), []);
+  const done = await s.call(s.people.ana, REVIEW, `/entries/${id}/confirm`, { sole_reason: "Só eu cuido deste pátio" });
+  assert.equal(done.status, 200, done.text);
+  assert.equal((await s.attempts(processId)).length, 1);
+  assert.equal((await s.call(s.people.ana, REVIEW, `/entries/${id}/confirm`, { sole_reason: "Só eu cuido deste pátio" })).body.repeated, true);
+  assert.equal((await s.attempts(processId)).length, 1);
+});
+
+test("retorno: havendo outra pessoa habilitada, ninguém confere o próprio lançamento, nem na hora da gravação", async (t) => {
+  const s = await scenario(t);
+  const { itemId, processId } = await s.lot("1", "ABC1D23");
+  s.returns.reviewers = [OTHER(s, { scope: { organizationWide: false, yardIds: new Set([s.yardId]) } })];
+  const { body: { id } } = await s.call(s.people.ana, REVIEW, "/entries", s.launchBody(itemId));
+  assert.equal((await s.call(s.people.ana, REVIEW, "")).body.items[0].entry.can_confirm_alone, false);
+  const refused = await s.call(s.people.ana, REVIEW, `/entries/${id}/confirm`, { sole_reason: "Quero conferir" });
+  assert.deepEqual([refused.status, refused.reason], [403, "self_review_forbidden"]);
+  // A outra pessoa aparece entre a primeira consulta e a gravação: a transação da venda recusa.
+  s.returns.hasOtherReviewer = async () => false;
+  const late = await s.call(s.people.ana, REVIEW, `/entries/${id}/confirm`, { sole_reason: "Quero conferir" });
+  assert.deepEqual([late.status, late.reason], [403, "self_review_forbidden"]);
+  assert.deepEqual(await s.attempts(processId), []);
+});
+
+const SEND = ["impound:read", "auction:send_lot"];
+
+async function outsideLot(s: Scenario, extra: object = {}) {
+  const { itemId, processId } = await s.lot("7", "ABC1D23");
+  s.returns.items.splice(s.returns.items.findIndex((item) => item.itemId === itemId), 1);
+  const lotId = randomUUID();
+  s.returns.lots.push({ tenantId: s.tenantId, eventId: s.eventId, lotId, processId, yardId: s.yardId, withdrawn: false, sentBySystem: false, ...extra });
+  return { lotId, path: `/lots/${lotId}/sent-outside` };
+}
+const today = () => localDateStr(new Date(), "America/Sao_Paulo");
+const mark = (extra: object = {}) => ({ sent_on: today(), reason: "Entregue em mãos ao leiloeiro", ...extra });
+
+test("envio por fora: exige data não futura e motivo; marca uma vez só e o lote entra no retorno", async (t) => {
+  const s = await scenario(t);
+  const { lotId, path } = await outsideLot(s);
+  const tomorrow = localDateStr(new Date(Date.now() + DAY), "America/Sao_Paulo");
+  for (const [body, reason] of [[mark({ sent_on: tomorrow }), "sent_on_future"], [mark({ sent_on: "2026-02-30" }), "sent_on_invalid"], [mark({ sent_on: "" }), "sent_on_invalid"], [mark({ reason: " " }), "reason_invalid"]] as const) {
+    const refused = await s.call(s.people.ana, SEND, path, body);
+    assert.deepEqual([refused.status, refused.reason], [422, reason]);
+  }
+  assert.equal((await s.call(s.people.ana, SEND, path)).body.can_mark, true);
+  assert.equal((await s.call(s.people.ana, LAUNCH, "")).body.total, 0);
+  const both = await Promise.all([1, 2].map(() => s.call(s.people.ana, SEND, path, mark())));
+  assert.deepEqual(both.map((row) => [row.status, row.body.repeated]).sort(), [[200, true], [201, false]]);
+  const changed = await s.call(s.people.bia, SEND, path, mark({ reason: "Outro motivo" }));
+  assert.deepEqual([changed.status, changed.reason], [409, "lot_already_marked_sent"]);
+  const seen = await s.call(s.people.ana, SEND, path);
+  assert.deepEqual([seen.body.sent_on, seen.body.reason, seen.body.can_mark], [today(), "Entregue em mãos ao leiloeiro", false]);
+  const list = await s.call(s.people.ana, LAUNCH, "");
+  assert.deepEqual(list.body.items.map((item: { item_id: string; situation: string }) => [item.item_id, item.situation]), [[lotId, "awaiting"]]);
+});
+
+test("envio por fora: sem permissão, fora da organização ou do pátio, já enviado ou retirado, nada é gravado", async (t) => {
+  const s = await scenario(t);
+  const { path } = await outsideLot(s);
+  assert.equal((await s.call(s.people.ana, LAUNCH, path, mark())).status, 403);
+  assert.equal((await s.call(s.people.ana, SEND, path, mark(), randomUUID())).status, 404);
+  s.scopes.set(s.people.caio, [{ scope_type: "YARD", yard_id: randomUUID() }]);
+  for (const body of [mark(), undefined]) {
+    const hidden = await s.call(s.people.caio, SEND, path, body);
+    assert.deepEqual([hidden.status, hidden.reason], [404, "lot_not_found"]);
+  }
+  for (const [extra, reason] of [[{ sentBySystem: true }, "lot_already_sent"], [{ withdrawn: true }, "lot_withdrawn"]] as const) {
+    const lot = await outsideLot(s, extra);
+    assert.equal((await s.call(s.people.ana, SEND, lot.path)).body.can_mark, false);
+    const refused = await s.call(s.people.ana, SEND, lot.path, mark());
+    assert.deepEqual([refused.status, refused.reason], [409, reason]);
+  }
+  assert.equal(s.returns.lots.filter((lot) => lot.outside).length, 0);
 });

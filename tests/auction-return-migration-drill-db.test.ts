@@ -105,3 +105,68 @@ test("retorno (-db): a concessão grava só os papéis do catálogo e repete sem
     await db.end();
   }
 });
+
+const SOLE = "20270114070200_auction_return_sole_and_sent_outside";
+
+test("retorno (-db): pessoa única e enviado por fora sobem inteiras ou nada, recusam linha inválida, descem e sobem", needsDb, async () => {
+  const db = new Client({ connectionString, statement_timeout: 15_000 });
+  await db.connect();
+  const schema = `return_sole_${randomUUID().replaceAll("-", "")}`;
+  const sql = read(SOLE);
+  const statements = sql.replace(/^\s*--[^\n]*$/gm, "").split(";").map((part) => part.trim()).filter(Boolean);
+  const rollback = [...sql.matchAll(/^--   (.*)$/gm)].map(([, line]) => line).join("\n");
+  assert.equal(statements[0], "BEGIN");
+  assert.equal(statements.at(-1), "COMMIT");
+  try {
+    await db.query(`CREATE SCHEMA "${schema}"; SET search_path TO "${schema}"`);
+    for (const parent of ["auction_events", "auction_lot_dispatch_items", "auction_lots", "impound_processes", "auction_attempts"]) {
+      await db.query(`CREATE TABLE ${parent} (tenant_id uuid NOT NULL, id uuid NOT NULL, UNIQUE (tenant_id, id))`);
+    }
+    await db.query("CREATE TABLE tenants (id uuid PRIMARY KEY)");
+    await db.query(read(TABLE));
+    const catalog = async () => (await db.query(`
+      SELECT 'column ' || table_name || '.' || column_name || ' ' || data_type || ' ' || is_nullable AS definition
+        FROM information_schema.columns WHERE table_schema = $1 AND table_name IN ('auction_lots', 'auction_return_entries')
+      UNION ALL SELECT 'constraint ' || conname || ' ' || pg_get_constraintdef(oid) FROM pg_constraint
+        WHERE conrelid IN ('auction_lots'::regclass, 'auction_return_entries'::regclass)
+      ORDER BY 1`, [schema])).rows.map((row: { definition: string }) => row.definition);
+    const before = await catalog();
+
+    for (let prefix = 1; prefix < statements.length - 1; prefix += 1) {
+      await db.query("BEGIN");
+      for (const statement of statements.slice(1, prefix + 1)) await db.query(statement);
+      await assert.rejects(db.query("SELECT 1 / 0"));
+      await db.query("ROLLBACK");
+      assert.deepEqual(await catalog(), before, `falha depois da sentença ${prefix} não deixa resto`);
+    }
+    await db.query(sql);
+    const after = await catalog();
+    assert.notDeepEqual(after, before);
+
+    const [tenant, parent, ana, bia] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    await db.query("INSERT INTO tenants (id) VALUES ($1)", [tenant]);
+    for (const name of ["auction_events", "auction_lot_dispatch_items", "auction_lots", "impound_processes", "auction_attempts"]) {
+      await db.query(`INSERT INTO ${name} (tenant_id, id) VALUES ($1, $2)`, [tenant, parent]);
+    }
+    await db.query("SELECT set_config('app.current_tenant_id', $1, false)", [tenant]);
+    const insert = (row: Record<string, unknown>) => {
+      const data = { tenant_id: tenant, event_id: parent, lot_id: parent, process_id: parent, round_number: 1, client_action_id: randomUUID(), sale_amount: "100.00", created_by: ana, reviewed_at: new Date(), sale_id: parent, status: "CONFIRMED", ...row };
+      const keys = Object.keys(data);
+      return db.query(`INSERT INTO auction_return_entries (${keys.join(", ")}) VALUES (${keys.map((_, index) => `$${index + 1}`).join(", ")})`, Object.values(data));
+    };
+    const chk = /auction_return_entries_status_chk/;
+    await assert.rejects(insert({ reviewed_by: ana }), chk, "sozinha sem motivo");
+    await assert.rejects(insert({ reviewed_by: ana, sole_reason: "  " }), chk, "motivo em branco");
+    await assert.rejects(insert({ reviewed_by: bia, sole_reason: "x" }), chk, "com duas pessoas não há motivo");
+    await assert.rejects(db.query("UPDATE auction_lots SET sent_outside_on = current_date"), /auction_lots_sent_outside_chk/);
+
+    await db.query(rollback);
+    assert.deepEqual(await catalog(), before);
+    await db.query(sql);
+    assert.deepEqual(await catalog(), after);
+  } finally {
+    await db.query("ROLLBACK").catch(() => undefined);
+    await db.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    await db.end();
+  }
+});

@@ -1,11 +1,21 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { canAccessRequiredYard, scopeFromPersistedRows } from "../core-saas/access-scope/user-access-scope.js";
+import { RoleRepository } from "../core-saas/repositories/role.repository.js";
+import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { UserPermissionGrantRepository } from "../core-saas/repositories/user-permission-grant.repository.js";
+import { UserRoleRepository } from "../core-saas/repositories/user-role.repository.js";
+import { PersistentAuthorizationService } from "../core-saas/services/persistent-authorization.service.js";
+import { PrismaAuctionRepository } from "./auction-prisma.repository.js";
 import type { AuctionReturnRepository, ConfirmReturnInSale } from "./auction-return.repository.js";
 import {
-  assertCanLaunch, assertSameLaunch, returnEntryDecided, returnEntryNotFound, returnEntryPending, returnItemNotFound, returnSituation,
-  type LaunchReturnInput, type ReturnEntry, type ReturnEntryStatus, type ReturnEvent, type ReturnItem, type ReviewReturnInput,
+  assertCanLaunch, assertSameLaunch, assertSentOutsideAllowed, isOtherReturnReviewer, lotNotFound, returnEntryDecided,
+  returnEntryNotFound, returnEntryPending, returnItemNotFound, returnSituation, selfReviewForbidden,
+  type LaunchReturnInput, type LotSendState, type ReturnEntry, type ReturnEntryStatus, type ReturnEvent, type ReturnItem,
+  type ReviewReturnInput, type SentOutsideInput,
 } from "./auction-return.types.js";
+import { AuctionError } from "./auction.types.js";
 
 type EntryRow = {
   entry_id: string; entry_event_id: string; entry_item_id: string; entry_process_id: string; entry_round: number; entry_action_id: string;
@@ -16,11 +26,11 @@ type EntryRow = {
 type ItemRow = { [K in keyof EntryRow]: EntryRow[K] | null } & {
   item_id: string; lot_id: string; process_id: string; yard_id: string | null; lot_number: string | null; plate: string | null;
   vehicle: string | null; withdrawn: boolean; lotted: boolean; round_number: number | null; round_outcome: string | null;
-  sold_amount: string | null; defaulted: boolean;
+  sold_amount: string | null; defaulted: boolean; outside: boolean;
 };
 
 const ENTRY_COLUMNS = Prisma.sql`
-  r.id::text AS entry_id, r.event_id::text AS entry_event_id, r.dispatch_item_id::text AS entry_item_id,
+  r.id::text AS entry_id, r.event_id::text AS entry_event_id, coalesce(r.dispatch_item_id, r.lot_id)::text AS entry_item_id,
   r.process_id::text AS entry_process_id, r.round_number AS entry_round, r.client_action_id::text AS entry_action_id,
   r.sale_amount::text AS entry_amount, r.winner_name, r.winner_document_type, r.winner_document_number, r.status AS entry_status,
   r.created_by::text AS created_by, r.created_at, r.reviewed_by::text AS reviewed_by, r.reviewed_at, r.review_reason,
@@ -39,7 +49,8 @@ function mapEntry(row: EntryRow): ReturnEntry {
   };
 }
 
-// Um lote aparece uma vez, pelo envio mais recente que o provedor ACEITOU. A rodada é a do leiloeiro neste leilão.
+// Um lote aparece uma vez: pelo envio mais recente que o provedor ACEITOU ou, sem ele, pela marca de envio por fora.
+// A rodada é a do leiloeiro neste leilão.
 async function readItems(tx: Prisma.TransactionClient, tenantId: string, eventId: string, itemId?: string): Promise<readonly ReturnItem[]> {
   const rows = await tx.$queryRaw<ItemRow[]>`
     WITH sent AS (
@@ -50,8 +61,14 @@ async function readItems(tx: Prisma.TransactionClient, tenantId: string, eventId
          AND EXISTS (SELECT 1 FROM auction_lot_dispatch_attempts t
                       WHERE t.tenant_id=d.tenant_id AND t.dispatch_id=d.id AND t.status='SENT')
        ORDER BY i.lot_id, d.created_at DESC, i.id
+    ), listed AS (
+      SELECT id, lot_id, tenant_id, false AS outside FROM sent
+      UNION ALL
+      SELECT o.id, o.id, o.tenant_id, true FROM auction_lots o
+       WHERE o.tenant_id=${tenantId}::uuid AND o.event_id=${eventId}::uuid AND o.sent_outside_on IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM sent x WHERE x.lot_id=o.id)
     )
-    SELECT s.id::text AS item_id, l.id::text AS lot_id, l.process_id::text AS process_id, p.yard_id::text AS yard_id, l.lot_number,
+    SELECT s.outside, s.id::text AS item_id, l.id::text AS lot_id, l.process_id::text AS process_id, p.yard_id::text AS yard_id, l.lot_number,
            p.vehicle_plate AS plate, nullif(concat_ws(' ', p.vehicle_brand, p.vehicle_model), '') AS vehicle,
            l.withdrawn_at IS NOT NULL AS withdrawn,
            (p.status='LOTTED' AND e.status='LOTTED') IS TRUE AS lotted,
@@ -60,7 +77,7 @@ async function readItems(tx: Prisma.TransactionClient, tenantId: string, eventId
            EXISTS (SELECT 1 FROM auction_attempts n WHERE n.tenant_id=l.tenant_id AND n.process_id=l.process_id
                     AND n.outcome='NO_PAYMENT' AND n.defaulted_sale_round=e.round_number) AS defaulted,
            ${ENTRY_COLUMNS}
-      FROM sent s
+      FROM listed s
       JOIN auction_lots l ON l.tenant_id=s.tenant_id AND l.id=s.lot_id
       JOIN impound_processes p ON p.tenant_id=l.tenant_id AND p.id=l.process_id
       LEFT JOIN LATERAL (
@@ -85,9 +102,58 @@ async function readItems(tx: Prisma.TransactionClient, tenantId: string, eventId
     return {
       itemId: row.item_id, lotId: row.lot_id, processId: row.process_id, yardId: row.yard_id, lotNumber: row.lot_number,
       plate: row.plate, vehicle: row.vehicle, situation, roundNumber: row.round_number,
-      soldAmount: situation === "sold" ? row.sold_amount : null, entry,
+      soldAmount: situation === "sold" ? row.sold_amount : null, entry, outside: row.outside,
     };
   });
+}
+
+// Para no primeiro achado. Só quem tem a permissão por papel ou concessão é examinado; o veredito é o do resolvedor
+// que as rotas usam (negação individual e módulo de administrador incluídos).
+async function hasOtherReviewerIn(tx: Prisma.TransactionClient, tenantId: string, yardId: string | null, actorId: string): Promise<boolean> {
+  const permission = { key: "auction:record_return" };
+  const people = await tx.user.findMany({
+    where: {
+      tenant_id: tenantId, status: "active", id: { not: actorId },
+      OR: [
+        { role_assignments: { some: { role: { role_permissions: { some: { permission } } } } } },
+        { permission_grants: { some: { effect: "allow", revoked_at: null, permission } } },
+      ],
+    },
+    select: { id: true }, orderBy: { id: "asc" },
+  });
+  const authorization = new PersistentAuthorizationService(
+    new UserRoleRepository(tx), new RoleRepository(tx),
+    // A lista já é só de ativos; senha provisória não tira a pessoa da conta (ela pode trocá-la e conferir).
+    { findStatusForTenant: async () => ({ status: "active", mustChangePassword: false }) },
+    new UserPermissionGrantRepository(tx),
+  );
+  for (const { id } of people) {
+    const scope = scopeFromPersistedRows(await resolveCanonicalUserAccessScopes(tx, id, tenantId));
+    if (!canAccessRequiredYard(scope, yardId)) continue;
+    const { permissions } = await authorization.resolveForActor({ tenantId, userId: id });
+    if (isOtherReturnReviewer({ userId: id, active: true, permissions, scope }, actorId, yardId)) return true;
+  }
+  return false;
+}
+
+async function findLotRow(tx: Prisma.TransactionClient, tenantId: string, eventId: string, lotId: string): Promise<LotSendState | undefined> {
+  const [row] = await tx.$queryRaw<Array<{
+    process_id: string; yard_id: string | null; withdrawn: boolean; sent: boolean; sent_on: string | null; reason: string | null; marked_by: string | null;
+  }>>`
+    SELECT l.process_id::text AS process_id, p.yard_id::text AS yard_id, l.withdrawn_at IS NOT NULL AS withdrawn,
+           EXISTS (SELECT 1 FROM auction_lot_dispatch_items i
+                     JOIN auction_lot_dispatch_attempts t ON t.tenant_id=i.tenant_id AND t.dispatch_id=i.dispatch_id AND t.status='SENT'
+                    WHERE i.tenant_id=l.tenant_id AND i.lot_id=l.id) AS sent,
+           to_char(l.sent_outside_on, 'YYYY-MM-DD') AS sent_on, l.sent_outside_reason AS reason,
+           (SELECT u.name FROM users u WHERE u.tenant_id=l.tenant_id AND u.id=l.sent_outside_by) AS marked_by
+      FROM auction_lots l
+      JOIN impound_processes p ON p.tenant_id=l.tenant_id AND p.id=l.process_id
+     WHERE l.tenant_id=${tenantId}::uuid AND l.event_id=${eventId}::uuid AND l.id=${lotId}::uuid
+  `;
+  return row ? {
+    lotId, processId: row.process_id, yardId: row.yard_id, withdrawn: row.withdrawn, sentBySystem: row.sent,
+    outside: row.sent_on ? { sentOn: row.sent_on, reason: row.reason!, markedByName: row.marked_by } : undefined,
+  } : undefined;
 }
 
 async function findEntryRow(tx: Prisma.TransactionClient, tenantId: string, filter: Prisma.Sql) {
@@ -176,7 +242,7 @@ export class PrismaAuctionReturnRepository implements AuctionReturnRepository {
           (tenant_id, event_id, dispatch_item_id, lot_id, process_id, round_number, client_action_id, sale_amount,
            winner_name, winner_document_type, winner_document_number, created_by)
         VALUES
-          (${tenantId}::uuid, ${eventId}::uuid, ${itemId}::uuid, ${item.lotId}::uuid, ${item.processId}::uuid, ${item.roundNumber},
+          (${tenantId}::uuid, ${eventId}::uuid, ${item.outside ? null : itemId}::uuid, ${item.lotId}::uuid, ${item.processId}::uuid, ${item.roundNumber},
            ${input.clientActionId}::uuid, ${input.saleAmount}::numeric, ${winner?.name ?? null}, ${winner?.documentType ?? null},
            ${winner?.documentNumber ?? null}, ${input.actorId}::uuid)
         RETURNING id::text
@@ -199,14 +265,57 @@ export class PrismaAuctionReturnRepository implements AuctionReturnRepository {
     });
   }
 
+  hasOtherReviewer(tenantId: string, yardId: string | null, actorId: string): Promise<boolean> {
+    return withTenantRls(this.client, tenantId, (tx) => hasOtherReviewerIn(tx, tenantId, yardId, actorId));
+  }
+
+  findLot(tenantId: string, eventId: string, lotId: string): Promise<LotSendState | undefined> {
+    return withTenantRls(this.client, tenantId, (tx) => findLotRow(tx, tenantId, eventId, lotId));
+  }
+
+  // A marca e a passagem ao leiloeiro (diárias lançadas, lote apto a receber o resultado) entram juntas. Nada é enviado.
+  markSentOutside(input: SentOutsideInput): Promise<{ created: boolean }> {
+    const { tenantId, eventId, lotId, actorId } = input;
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const seen = await findLotRow(tx, tenantId, eventId, lotId);
+      if (!seen) throw lotNotFound();
+      await lockProcess(tx, tenantId, seen.processId);
+      // Relido sob a trava: o pedido idêntico que estava na frente já pode ter gravado.
+      const lot = (await findLotRow(tx, tenantId, eventId, lotId))!;
+      if (assertSentOutsideAllowed(lot, input).repeated) return { created: false };
+      const result = await new PrismaAuctionRepository(tx as PrismaClient).handOverToAuctioneerAtomic({
+        tenantId, eventId, lotId, processId: lot.processId, eventBranchId: input.eventBranchId, dispatchBranchId: input.eventBranchId,
+        actorId, occurredAt: input.occurredAt,
+      });
+      if (result !== "lotted") {
+        throw new AuctionError(409, "AUCTION_GUARD_FAILED", "lot_not_ready_to_send", "Este veículo não pode ir ao leiloeiro agora. Abra o processo para ver o impedimento.");
+      }
+      await tx.$executeRaw`
+        UPDATE auction_lots
+           SET sent_outside_on=${input.sentOn}::date, sent_outside_reason=${input.reason}, sent_outside_by=${actorId}::uuid,
+               sent_outside_at=${input.occurredAt}
+         WHERE tenant_id=${tenantId}::uuid AND id=${lotId}::uuid AND sent_outside_on IS NULL
+      `;
+      return { created: true };
+    });
+  }
+
   confirmInSale(input: ReviewReturnInput): ConfirmReturnInSale {
     return async (tx, saleId) => {
       if (!tx) throw new Error("auction_return_transaction_required");
+      const soleReason = input.soleReason ?? null;
+      if (soleReason) {
+        // Conferido DENTRO da transação da venda: se surgiu outra pessoa habilitada, nada é gravado.
+        const row = await findEntryRow(tx, input.tenantId, Prisma.sql`r.id=${input.entryId}::uuid`);
+        if (!row) throw returnEntryNotFound();
+        if (await hasOtherReviewerIn(tx, input.tenantId, row.yard_id, input.actorId)) throw selfReviewForbidden();
+      }
       const changed = await tx.$executeRaw`
         UPDATE auction_return_entries
-           SET status='CONFIRMED', reviewed_by=${input.actorId}::uuid, reviewed_at=${input.occurredAt}, sale_id=${saleId}::uuid
+           SET status='CONFIRMED', reviewed_by=${input.actorId}::uuid, reviewed_at=${input.occurredAt}, sale_id=${saleId}::uuid,
+               sole_reason=CASE WHEN created_by=${input.actorId}::uuid THEN ${soleReason}::text END
          WHERE tenant_id=${input.tenantId}::uuid AND id=${input.entryId}::uuid AND status='PENDING'
-           AND created_by <> ${input.actorId}::uuid
+           AND (created_by <> ${input.actorId}::uuid OR ${soleReason}::text IS NOT NULL)
       `;
       if (changed !== 1) throw returnEntryDecided();
     };

@@ -737,7 +737,9 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
   /** Executado na transação de um membro do pacote, com o despacho aceito já travado. */
   async handOverToAuctioneerAtomic(input: {
     tenantId: string; processId: string; lotId: string; eventId: string;
-    eventBranchId: string | null; dispatchBranchId: string | null; dispatchId: string; actorId: string; occurredAt: Date;
+    eventBranchId: string | null; dispatchBranchId: string | null; actorId: string; occurredAt: Date;
+    /** Ausente: o lote foi marcado como enviado por fora do sistema. */
+    dispatchId?: string;
   }): Promise<string> {
     const { tenantId, processId, lotId, eventId, eventBranchId, dispatchId, occurredAt } = input;
     const locked = await this.lockProcess(tenantId, processId);
@@ -755,7 +757,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       return "lot_withdrawn";
     }
     if (lot.status !== "PLANNED") return "lot_package_changed";
-    const prior = await this.client.custodyEvent.findFirst({
+    const prior = dispatchId && await this.client.custodyEvent.findFirst({
       where: { tenant_id: tenantId, process_id: processId, type: "AUCTION_LOTTED",
         payload: { path: ["dispatchId"], equals: dispatchId } },
       select: { id: true },
@@ -802,7 +804,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     const head = (await this.lockProcess(tenantId, processId))!;
     await this.appendEventTx(tenantId, processId, head, {
       type: "AUCTION_LOTTED",
-      payload: { event: "auction_lotted", round, edictRef: null, conduct: "AUCTIONEER", dispatchId },
+      payload: { event: "auction_lotted", round, edictRef: null, conduct: "AUCTIONEER", ...(dispatchId ? { dispatchId } : { sentOutside: true }) },
       occurredAt,
       actorId: input.actorId,
     });

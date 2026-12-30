@@ -160,6 +160,11 @@ export function createAuctionRouter(
     handleAsyncRoute(async (request, response) => sendResult(response, await returnController.confirm(request))));
   router.post("/auction-events/:eventId/return/entries/:entryId/send-back", eventScreen, recordReturn, requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => sendResult(response, await returnController.sendBack(request))));
+  // D-DONO-3012-ENVIADO-POR-FORA — marca o lote entregue ao leiloeiro fora do sistema. Nada é enviado.
+  router.get("/auction-events/:eventId/lots/:lotId/sent-outside", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await returnController.sentOutsideStatus(request))));
+  router.post("/auction-events/:eventId/lots/:lotId/sent-outside", eventScreen, sendLot, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await returnController.markSentOutside(request))));
   // B-LEG-M06-02: elegibilidade ao evento — GET /auction-events/:eventId/eligible (impound:read)
   router.get("/auction-events/:eventId/eligible", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.listEligible(request))));

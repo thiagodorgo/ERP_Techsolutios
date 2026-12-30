@@ -13,8 +13,8 @@ import { AuctionError, type AuctionActorContext } from "./auction.types.js";
 import { parseRequiredUuid } from "./auction.validators.js";
 import type { AuctionReturnRepository } from "./auction-return.repository.js";
 import {
-  RETURN_SITUATIONS, returnEntryDecided, returnEntryNotFound,
-  type ReturnEntry, type ReturnEvent, type ReturnSituation, type ReturnWinner,
+  RETURN_SITUATIONS, lotNotFound, returnEntryDecided, returnEntryNotFound, selfReviewForbidden,
+  type ReturnEntry, type ReturnEvent, type ReturnItem, type ReturnSituation, type ReturnWinner,
 } from "./auction-return.types.js";
 
 type Body = Record<string, unknown>;
@@ -91,11 +91,11 @@ export class AuctionReturnService {
     return { event, scope };
   }
 
-  private async openEntry(actor: AuctionActorContext, eventId: string, entryId: string): Promise<{ event: ReturnEvent; entry: ReturnEntry }> {
+  private async openEntry(actor: AuctionActorContext, eventId: string, entryId: string): Promise<{ event: ReturnEvent; entry: ReturnEntry; yardId: string | null }> {
     const { event, scope } = await this.openEvent(actor, eventId);
     const found = await this.repository.findEntry(actor.tenantId, event.id, parseRequiredUuid(entryId, "entryId"));
     if (!found || !canAccessRequiredYard(scope, found.yardId)) throw returnEntryNotFound();
-    return { event, entry: found.entry };
+    return { event, entry: found.entry, yardId: found.yardId };
   }
 
   async list(actor: AuctionActorContext, eventId: string, query: Body) {
@@ -106,10 +106,25 @@ export class AuctionReturnService {
     const filtered = situation ? items.filter((item) => item.situation === situation) : items;
     const can = (permission: string) => (actor.permissions as readonly string[]).includes(permission);
     const canLaunch = can("auction:record_return") && can("impound:transition") && event.status !== "CANCELLED";
+    const canReview = canLaunch && canReadNonDebtMoney(actor.permissions);
+    const paged = filtered.slice((page - 1) * limit, page * limit);
     return {
-      event, counts, page, limit, total: filtered.length, items: filtered.slice((page - 1) * limit, page * limit),
-      held: event.auctionOn <= deriveBusinessDate(new Date()), canLaunch, canReview: canLaunch && canReadNonDebtMoney(actor.permissions),
+      event, counts, page, limit, total: filtered.length, items: paged,
+      held: event.auctionOn <= deriveBusinessDate(new Date()), canLaunch, canReview,
+      confirmsAlone: canReview ? await this.ownAlone(actor, paged) : new Set<string>(),
     };
+  }
+
+  // Lançamentos da própria pessoa que ela pode conferir sozinha (pátio sem outra pessoa habilitada).
+  private async ownAlone(actor: AuctionActorContext, items: readonly ReturnItem[]): Promise<ReadonlySet<string>> {
+    const yards = new Map<string | null, boolean>();
+    const alone = new Set<string>();
+    for (const { entry, yardId } of items) {
+      if (!entry || entry.status !== "PENDING" || entry.createdBy !== actor.userId) continue;
+      if (!yards.has(yardId)) yards.set(yardId, !(await this.repository.hasOtherReviewer(actor.tenantId, yardId, actor.userId)));
+      if (yards.get(yardId)) alone.add(entry.id);
+    }
+    return alone;
   }
 
   async launch(actor: AuctionActorContext, eventId: string, rawBody: unknown) {
@@ -127,18 +142,20 @@ export class AuctionReturnService {
   }
 
   async confirm(actor: AuctionActorContext, eventId: string, entryId: string, rawBody: unknown) {
-    readBody(rawBody, []);
+    const body = readBody(rawBody, ["sole_reason"]);
     // Quem não vê valores não tem o que conferir.
     if (!canReadNonDebtMoney(actor.permissions)) {
       throw new AuctionError(403, "FORBIDDEN", "return_review_requires_money", "Conferir o retorno exige ver os valores do leilão.");
     }
-    const { event, entry } = await this.openEntry(actor, eventId, entryId);
-    if (entry.createdBy === actor.userId) {
-      throw new AuctionError(403, "FORBIDDEN", "self_review_forbidden", "Quem lançou o valor não pode conferir. Peça a outra pessoa.");
-    }
-    const done = { entryId: entry.id, eventId: event.id, processId: entry.processId };
+    const { event, entry, yardId } = await this.openEntry(actor, eventId, entryId);
+    const done = { entryId: entry.id, eventId: event.id, processId: entry.processId, soleReason: undefined as string | undefined };
     if (this.isConfirmedBy(entry, actor)) return { ...done, created: false };
+    // Quem lançou só confere quando o pátio não tem outra pessoa habilitada, e escrevendo o motivo.
+    const alone = entry.createdBy === actor.userId;
+    if (alone && await this.repository.hasOtherReviewer(actor.tenantId, yardId, actor.userId)) throw selfReviewForbidden();
     if (entry.status !== "PENDING") throw returnEntryDecided();
+    const soleReason = alone ? readText(body.sole_reason, 500) : undefined;
+    if (alone && !soleReason) throw invalid(422, "sole_reason_required", "Escreva o motivo para conferir sozinho, com até 500 letras.");
     this.assertEventHeld(event);
     try {
       await this.sales.recordSale(actor, entry.processId, {
@@ -148,7 +165,7 @@ export class AuctionReturnService {
         allowExternalSale: true,
         // A autoria da venda é de quem lançou: a confirmação do pagamento e a entrega seguem pedindo outra pessoa.
         recordedBy: entry.createdBy,
-        onSold: this.repository.confirmInSale({ tenantId: actor.tenantId, entryId: entry.id, actorId: actor.userId, occurredAt: new Date() }),
+        onSold: this.repository.confirmInSale({ tenantId: actor.tenantId, entryId: entry.id, actorId: actor.userId, occurredAt: new Date(), soleReason }),
       });
     } catch (error) {
       // Duplo clique da mesma pessoa: a primeira chamada gravou, a segunda só repete a resposta.
@@ -156,7 +173,41 @@ export class AuctionReturnService {
       if (now && this.isConfirmedBy(now.entry, actor)) return { ...done, created: false };
       throw error;
     }
-    return { ...done, created: true };
+    return { ...done, created: true, soleReason };
+  }
+
+  async sentOutsideStatus(actor: AuctionActorContext, eventId: string, lotId: string) {
+    const { event, lot } = await this.openLot(actor, eventId, lotId);
+    const canMark = (actor.permissions as readonly string[]).includes("auction:send_lot")
+      && event.status !== "CANCELLED" && !lot.outside && !lot.sentBySystem && !lot.withdrawn;
+    return { outside: lot.outside, sentBySystem: lot.sentBySystem, canMark };
+  }
+
+  async markSentOutside(actor: AuctionActorContext, eventId: string, lotId: string, rawBody: unknown) {
+    const body = readBody(rawBody, ["sent_on", "reason"]);
+    const sentOn = readText(body.sent_on, 10);
+    const date = new Date(`${sentOn}T00:00:00.000Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(sentOn) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== sentOn) {
+      throw invalid(422, "sent_on_invalid", "Informe a data em que o veículo foi enviado.");
+    }
+    if (sentOn > deriveBusinessDate(new Date())) throw invalid(422, "sent_on_future", "A data do envio não pode ser no futuro.");
+    const reason = readText(body.reason, 500);
+    if (!reason) throw invalid(422, "reason_invalid", "Escreva o motivo, com até 500 letras.");
+    const { event, lot } = await this.openLot(actor, eventId, lotId);
+    if (event.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Este leilão foi cancelado.");
+    const { created } = await this.repository.markSentOutside({
+      tenantId: actor.tenantId, eventId: event.id, eventBranchId: event.branchId, lotId: lot.lotId, sentOn, reason,
+      actorId: actor.userId, occurredAt: new Date(),
+    });
+    return { lotId: lot.lotId, eventId: event.id, sentOn, reason, created };
+  }
+
+  // Lote de outra organização, de outro leilão ou de pátio fora do alcance responde igual.
+  private async openLot(actor: AuctionActorContext, eventId: string, lotId: string) {
+    const { event, scope } = await this.openEvent(actor, eventId);
+    const lot = await this.repository.findLot(actor.tenantId, event.id, parseRequiredUuid(lotId, "lotId"));
+    if (!lot || !canAccessRequiredYard(scope, lot.yardId)) throw lotNotFound();
+    return { event, lot };
   }
 
   async sendBack(actor: AuctionActorContext, eventId: string, entryId: string, rawBody: unknown) {

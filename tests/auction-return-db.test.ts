@@ -40,7 +40,7 @@ if (!connectionString) {
   });
   after(() => client.$disconnect());
 
-  async function seed({ sent = true } = {}): Promise<Ctx> {
+  async function seed({ sent = true, planned = false } = {}): Promise<Ctx> {
     const suffix = randomUUID();
     const tenant = await client.tenant.create({ data: { name: `Retorno ${suffix}`, slug: `retorno-${suffix}` } });
     const tenantId = tenant.id;
@@ -56,13 +56,17 @@ if (!connectionString) {
       const user = await client.user.create({ data: { tenant_id: tenantId, name, email: `${randomUUID()}@retorno.invalid`, status: "active" } });
       await client.$executeRaw`INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
         VALUES (${tenantId}::uuid, ${user.id}::uuid, 'ORGANIZATION', ${user.id}::uuid, ${user.id}::uuid)`;
+      for (const key of ["auction:record_return", "impound:transition"]) {
+        const permission = await client.permission.upsert({ where: { key }, update: {}, create: { key } });
+        await client.userPermissionGrant.create({ data: { tenant_id: tenantId, user_id: user.id, permission_id: permission.id, effect: "allow", reason: "teste" } });
+      }
       people.push(user.id);
     }
     const [ana, bia] = people as [string, string];
     const enteredAt = new Date(Date.now() - 5 * DAY);
     const process = await client.impoundProcess.create({ data: {
       tenant_id: tenantId, profile_id: profile.id, yard_id: yard.id, origin_authority: "Autoridade", vehicle_unidentified: true,
-      unidentified_reason: "Teste", status: "LOTTED", entered_at: enteredAt, custody_seq_head: 0,
+      unidentified_reason: "Teste", status: planned ? "AUCTION_ELIGIBLE" : "LOTTED", branch_id: branchId, entered_at: enteredAt, custody_seq_head: 0,
     } });
     const payload = { from: null, to: "IN_REMOVAL" };
     const prevHash = genesisHash(tenantId, process.id);
@@ -74,8 +78,9 @@ if (!connectionString) {
     });
     const auctionOn = new Date(`${localDateStr(new Date(Date.now() - DAY), "America/Sao_Paulo")}T00:00:00.000Z`);
     const event = await client.auctionEvent.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "Leilão de teste", auction_on: auctionOn, status: "PUBLISHED", client_action_id: randomUUID(), created_by: ana, updated_by: ana } });
-    await client.auctionEdict.create({ data: { tenant_id: tenantId, process_id: process.id, event_id: event.id, round_number: 1, status: "LOTTED", conduct: "AUCTIONEER" } });
+    if (!planned) await client.auctionEdict.create({ data: { tenant_id: tenantId, process_id: process.id, event_id: event.id, round_number: 1, status: "LOTTED", conduct: "AUCTIONEER" } });
     const lot = await client.auctionLot.create({ data: { tenant_id: tenantId, event_id: event.id, process_id: process.id, status: "PLANNED", lot_number: "7", created_by: ana, updated_by: ana } });
+    if (planned) return { tenantId, processId: process.id, eventId: event.id, itemId: lot.id, lotId: lot.id, yardId: yard.id, ana, bia };
     const auctioneer = await client.officialAuctioneer.create({ data: { tenant_id: tenantId, name: "Leiloeiro Sintético", email: "leiloeiro@retorno.invalid", created_by: ana, updated_by: ana } });
     const dispatch = await client.auctionLotDispatch.create({ data: { tenant_id: tenantId, event_id: event.id, auctioneer_id: auctioneer.id, recipient_email: "leiloeiro@retorno.invalid", status: sent ? "SENT" : "READY", created_by: ana, updated_by: ana } });
     const item = await client.auctionLotDispatchItem.create({ data: { tenant_id: tenantId, dispatch_id: dispatch.id, lot_id: lot.id } });
@@ -195,6 +200,46 @@ if (!connectionString) {
     const { entryId } = await service.launch(actor(ctx, ctx.ana), ctx.eventId, body(ctx));
     assert.equal(await outcome(service.confirm(actor(ctx, ctx.bia), ctx.eventId, entryId, {})), "falha provocada na conferência");
     assert.deepEqual(await state(ctx), { process: "LOTTED", sales: [], entries: [["PENDING", ctx.ana, null]] });
+  });
+
+  test("retorno DB: pátio com uma só pessoa habilitada confere sozinha; com outra, a gravação recusa", async () => {
+    const service = await createDefaultAuctionReturnService();
+    const two = await seed();
+    const first = await service.launch(actor(two, two.ana), two.eventId, body(two));
+    assert.equal(await outcome(service.confirm(actor(two, two.ana), two.eventId, first.entryId, { sole_reason: "x" })), "self_review_forbidden");
+    // Mesmo que a primeira consulta não a visse, a consulta dentro da transação da venda recusa.
+    const repository = new PrismaAuctionReturnRepository(client);
+    const sale = repository.confirmInSale({ tenantId: two.tenantId, entryId: first.entryId, actorId: two.ana, occurredAt: new Date(), soleReason: "x" });
+    await assert.rejects(withTenantRls(client, two.tenantId, (tx) => sale(tx, randomUUID())), { reason: "self_review_forbidden" });
+    assert.deepEqual(await state(two), { process: "LOTTED", sales: [], entries: [["PENDING", two.ana, null]] });
+
+    // A outra pessoa só alcança outro pátio: deixa de contar.
+    await client.$executeRaw`DELETE FROM user_access_scopes WHERE tenant_id = ${two.tenantId}::uuid AND user_id = ${two.bia}::uuid`;
+    assert.equal(await repository.hasOtherReviewer(two.tenantId, two.yardId, two.ana), false);
+    assert.equal(await outcome(service.confirm(actor(two, two.ana), two.eventId, first.entryId, {})), "sole_reason_required");
+    assert.equal(await outcome(service.confirm(actor(two, two.ana), two.eventId, first.entryId, { sole_reason: "Só eu cuido deste pátio" })), "ok");
+    assert.deepEqual(await state(two), { process: "AUCTIONED", sales: [["SOLD", "1500.00", two.ana]], entries: [["CONFIRMED", two.ana, two.ana]] });
+    const [row] = await client.$queryRaw<Array<{ sole_reason: string }>>`SELECT sole_reason FROM auction_return_entries WHERE id = ${first.entryId}::uuid`;
+    assert.equal(row?.sole_reason, "Só eu cuido deste pátio");
+  });
+
+  test("retorno DB: lote marcado como enviado por fora passa ao leiloeiro uma vez só e recebe o valor", async () => {
+    const service = await createDefaultAuctionReturnService();
+    const ctx = await seed({ planned: true });
+    const sender = { ...(actor(ctx, ctx.ana) as object), permissions: ["impound:read", "auction:send_lot"] } as never;
+    const request = { sent_on: localDateStr(new Date(), "America/Sao_Paulo"), reason: "Entregue em mãos" };
+    const marks = await Promise.all([1, 2].map(() => service.markSentOutside(sender, ctx.eventId, ctx.lotId, request)));
+    assert.deepEqual(marks.map((row) => row.created).sort(), [false, true]);
+    const counts = await withTenantRls(client, ctx.tenantId, async (tx) => ({
+      dispatches: await tx.auctionLotDispatch.count({ where: { tenant_id: ctx.tenantId } }),
+      lotted: await tx.custodyEvent.count({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId, type: "AUCTION_LOTTED" } }),
+      edicts: await tx.auctionEdict.count({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId, conduct: "AUCTIONEER" } }),
+    }));
+    assert.deepEqual(counts, { dispatches: 0, lotted: 1, edicts: 1 });
+    const list = await service.list(actor(ctx, ctx.bia), ctx.eventId, {});
+    assert.deepEqual(list.items.map((item) => [item.itemId, item.situation, item.outside]), [[ctx.lotId, "awaiting", true]]);
+    const launched = await service.launch(actor(ctx, ctx.ana), ctx.eventId, body(ctx));
+    assert.equal(await outcome(service.confirm(actor(ctx, ctx.bia), ctx.eventId, launched.entryId, {})), "ok");
   });
 
   test("retorno DB: organização e pátio alheios não leem nem gravam, nem por baixo do serviço", async () => {
