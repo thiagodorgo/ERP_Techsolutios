@@ -1,4 +1,4 @@
-import type { CSSProperties, FormEvent, ReactNode } from "react";
+import type { CSSProperties, FormEvent, KeyboardEvent, ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Alert, Badge, Button, Checkbox, EmptyState, ErrorState, Input, Modal, Select, Skeleton, StepList } from "../../../../components/ui";
@@ -384,37 +384,37 @@ export function NovoProcessoModal({
 
   if (replayed) {
     return (
-      <Modal title="Novo processo" open onClose={() => onCreated(replayed, [])} size="lg">
+      <ProcessFormModal title="Novo processo" onClose={() => onCreated(replayed, [])}>
         <Alert title="Este processo já estava aberto; nada foi duplicado." tone="info">
           O envio anterior tinha chegado ao servidor. O processo está pronto para seguir.
         </Alert>
         <footer style={footerStyle}>
           <Button type="button" onClick={() => onCreated(replayed, [])}>Abrir o processo</Button>
         </footer>
-      </Modal>
+      </ProcessFormModal>
     );
   }
 
   // Carregando as opções: o formulário já aparece (o passo 1 não depende dos pátios) e o campo Pátio espera a lista.
   if (optionsState === "error") {
     return (
-      <Modal title="Novo processo" open onClose={onClose} size="lg">
+      <ProcessFormModal title="Novo processo" onClose={onClose}>
         <ErrorState title="Não foi possível carregar os pátios e os perfis" detail="O que você já digitou está guardado neste navegador e volta quando a leitura der certo." />
         <footer style={footerStyle}>
           <Button type="button" variant="ghost" onClick={onClose}>Fechar</Button>
           <Button type="button" onClick={() => setOptionsNonce((value) => value + 1)}>Tentar de novo</Button>
         </footer>
-      </Modal>
+      </ProcessFormModal>
     );
   }
   if (optionsState === "ready" && yards.length === 0) {
     return (
-      <Modal title="Novo processo" open onClose={onClose} size="lg">
+      <ProcessFormModal title="Novo processo" onClose={onClose}>
         <EmptyState title="Nenhum pátio liberado para o seu acesso" detail="Peça ao administrador." />
         <footer style={footerStyle}>
           <Button type="button" variant="ghost" onClick={onClose}>Fechar</Button>
         </footer>
-      </Modal>
+      </ProcessFormModal>
     );
   }
 
@@ -685,7 +685,7 @@ export function NovoProcessoModal({
   ];
 
   return (
-    <Modal title="Novo processo" open onClose={onClose} size="lg">
+    <ProcessFormModal title="Novo processo" onClose={onClose}>
       <form onSubmit={handleSubmit} noValidate>
         <p style={noteStyle}>Rascunho guardado neste navegador: se a página cair, o que você digitou volta.</p>
         {serverError ? (
@@ -725,7 +725,7 @@ export function NovoProcessoModal({
           <NovoProcessoFooter step={step} saving={saving} previewStatus={preview.status} onCancel={cancel} onBack={() => goTo(step - 1)} />
         </div>
       </form>
-    </Modal>
+    </ProcessFormModal>
   );
 }
 
@@ -974,3 +974,44 @@ function Summary({ label, value }: { readonly label: string; readonly value: str
 }
 
 export default NovoProcessoModal;
+
+/** As janelas de processo usam o Modal da biblioteca e mantêm o foco durante a edição. */
+export function ProcessFormModal({ title, onClose, children }: {
+  readonly title: string;
+  readonly onClose: () => void;
+  readonly children: ReactNode;
+}) {
+  const container = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    container.current?.querySelector<HTMLButtonElement>('button[aria-label="Fechar"]')?.focus();
+    return () => { if (previous?.isConnected) previous.focus(); };
+  }, []);
+
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.defaultPrevented) return;
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const fields = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+      'button, a[href], input:not([type="hidden"]), select, textarea, [tabindex]',
+    )).filter((element) => element.tabIndex >= 0 && !element.matches(":disabled") && element.getClientRects().length > 0);
+    const first = fields[0];
+    const last = fields.at(-1);
+    if (!first || !last) return;
+    if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+  }
+
+  return (
+    <div ref={container} onKeyDown={handleKeyDown}>
+      <Modal title={title} open onClose={onClose} size="lg">{children}</Modal>
+    </div>
+  );
+}

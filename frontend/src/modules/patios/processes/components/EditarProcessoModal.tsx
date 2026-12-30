@@ -1,7 +1,7 @@
 import type { CSSProperties, FormEvent } from "react";
 import { useEffect, useState } from "react";
 
-import { Alert, Button, Input, Modal, Select } from "../../../../components/ui";
+import { Alert, Button, Input, Select } from "../../../../components/ui";
 import { AddressFields, type AddressValue } from "../../../../components/patterns/AddressFields";
 import { ApiError } from "../../../../services/api/client";
 import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
@@ -11,6 +11,7 @@ import { updateProcess } from "../processes.service";
 import type { ProcessDetail, ProcessesApiContext } from "../processes.types";
 import { hiddenTowDriverToDecide, RemovalPartyFields, useRemovalPartyOptions } from "../removal-parties";
 import type { RemovalPartyIds } from "../removal-parties";
+import { ProcessFormModal } from "./NovoProcessoModal";
 
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
@@ -144,7 +145,7 @@ export function EditarProcessoModal({
   }
 
   return (
-    <Modal title="Corrigir dados do processo" open onClose={onClose} size="lg">
+    <ProcessFormModal title="Corrigir dados do processo" onClose={onClose}>
       <form onSubmit={submit} noValidate>
         <div className="work-order-form-grid">
           <Input label="Placa" value={plate} maxLength={16} onChange={(event) => setPlate(event.target.value.toUpperCase())} />
@@ -185,7 +186,7 @@ export function EditarProcessoModal({
           <Button type="submit" disabled={saving}>{saving ? "Salvando…" : "Salvar correção"}</Button>
         </footer>
       </form>
-    </Modal>
+    </ProcessFormModal>
   );
 }
 
