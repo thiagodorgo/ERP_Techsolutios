@@ -64,7 +64,7 @@ test("volta depois da abertura com papéis, marca de gestor e fatos lidos do ban
   const entry = async (tenant: string, createdAt: Date) => {
     const account = await db.financialAccount.create({ data: { tenant_id: tenant, name: `Conta ${randomUUID()}` } });
     await db.financialEntry.create({ data: {
-      tenant_id: tenant, account_id: account.id, direction: "in", amount: "12.34", payment_method: "cash", created_at: createdAt,
+      tenant_id: tenant, account_id: account.id, direction: "in", amount: "12.34", payment_method: "cash", competencia: "2026-12", created_at: createdAt,
     } });
   };
   await entry(tenantId, new Date(t0));
