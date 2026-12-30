@@ -102,38 +102,44 @@ test("T-07 · CA-07: só retira a nova chave dos papéis locais e a segunda exec
 
       INSERT INTO roles (key, name, scope, tenant_id) VALUES
         ('manager', 'Gestor global', 'system', NULL),
-        ('manager', 'Papel local homônimo', 'tenant', gen_random_uuid());
+        ('manager', 'Gestor local', 'tenant', gen_random_uuid()),
+        ('super_admin', 'Administrador geral local', 'tenant', gen_random_uuid()),
+        ('tenant_admin', 'Administrador da organização local', 'tenant', gen_random_uuid()),
+        ('legacy_unit_manager', 'Gestor de unidade local', 'tenant', gen_random_uuid());
       INSERT INTO permissions (key, description) VALUES ('checklist_runs:read', 'Consultar');
       INSERT INTO role_permissions (role_id, permission_id)
         SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
-        WHERE r.tenant_id IS NOT NULL AND p.key = 'checklist_runs:read';
+        WHERE r.tenant_id IS NOT NULL AND r.key = 'manager' AND p.key = 'checklist_runs:read';
     `);
     await db.query(`BEGIN; ${original.slice(seed)}`);
     await db.query(`
       INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, reason, created_by, updated_by)
       SELECT r.tenant_id, actor.id, p.id, 'allow', 'Concessão individual do teste', actor.id, actor.id
       FROM roles r CROSS JOIN permissions p CROSS JOIN (SELECT gen_random_uuid() AS id) actor
-      WHERE r.tenant_id IS NOT NULL AND p.key = 'checklist_runs:execute_collection_exception';
+      WHERE r.tenant_id IS NOT NULL AND r.key = 'manager' AND p.key = 'checklist_runs:execute_collection_exception';
     `);
 
     const grants = async () => (await db.query(`
-      SELECT r.tenant_id IS NULL AS is_global, p.key FROM role_permissions rp
+      SELECT r.tenant_id IS NULL AS is_global, r.key AS role, p.key FROM role_permissions rp
       JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
-      ORDER BY is_global DESC, p.key
+      ORDER BY is_global DESC, r.key, p.key
     `)).rows;
     const snapshot = async (table: "roles" | "permissions" | "user_permission_grants") =>
       (await db.query(`SELECT * FROM pg_temp.${table} ORDER BY id`)).rows;
     const before = await grants();
     assert.deepEqual(before, [
-      { is_global: true, key: "checklist_runs:execute_collection_exception" },
-      { is_global: false, key: "checklist_runs:execute_collection_exception" },
-      { is_global: false, key: "checklist_runs:read" },
+      { is_global: true, role: "manager", key: "checklist_runs:execute_collection_exception" },
+      { is_global: false, role: "legacy_unit_manager", key: "checklist_runs:execute_collection_exception" },
+      { is_global: false, role: "manager", key: "checklist_runs:execute_collection_exception" },
+      { is_global: false, role: "manager", key: "checklist_runs:read" },
+      { is_global: false, role: "super_admin", key: "checklist_runs:execute_collection_exception" },
+      { is_global: false, role: "tenant_admin", key: "checklist_runs:execute_collection_exception" },
     ]);
     const individual = await snapshot("user_permission_grants");
     assert.equal(individual.length, 1);
     const roles = await snapshot("roles");
     const permissions = await snapshot("permissions");
-    const expected = [before[0], before[2]];
+    const expected = [before[0], before[3]];
 
     await db.query(`
       WITH outside_role AS (
@@ -157,7 +163,7 @@ test("T-07 · CA-07: só retira a nova chave dos papéis locais e a segunda exec
       DELETE FROM roles WHERE key = 'local_custom';
     `);
 
-    for (const removed of [1, 0]) {
+    for (const removed of [4, 0]) {
       const results = await db.query(repair) as unknown as import("pg").QueryResult[];
       const deletion = results.find(({ command }) => command === "DELETE");
       assert.equal(deletion?.rowCount, removed);
