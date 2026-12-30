@@ -25,6 +25,8 @@ import {
   attachmentSupportsRelease,
   profilePhotoAttachmentInput,
   type AttachmentRepository,
+  type AttachmentPurgeRepository,
+  type PendingAttachmentPurge,
   type ProfilePhotoFile,
 } from "./attachment.repository.js";
 import {
@@ -140,7 +142,7 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
     if (!note) return false;
     assertManualFiscalAttachmentStatus(note.status);
     const count = await this.client.attachment.count({
-      where: { tenant_id: tenantId, entity_type: entityType, entity_id: entityId, deleted_at: null },
+      where: { tenant_id: tenantId, entity_type: entityType, entity_id: entityId, deleted_at: null, purge_requested_at: null },
     });
     assertManualFiscalAttachmentCapacity(count);
     return true;
@@ -148,7 +150,7 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
 
   async listAttachments(tenantId: string, entityType: string, entityId: string): Promise<Attachment[]> {
     const items = await this.client.attachment.findMany({
-      where: { tenant_id: tenantId, entity_type: entityType, entity_id: entityId, deleted_at: null },
+      where: { tenant_id: tenantId, entity_type: entityType, entity_id: entityId, deleted_at: null, purge_requested_at: null },
       orderBy: [{ created_at: "desc" }],
     });
     return items.map(mapRecord);
@@ -164,7 +166,7 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
 
   async findById(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
     const record = await this.client.attachment.findFirst({
-      where: { tenant_id: tenantId, id: attachmentId, deleted_at: null },
+      where: { tenant_id: tenantId, id: attachmentId, deleted_at: null, purge_requested_at: null },
     });
     return record ? mapRecord(record) : undefined;
   }
@@ -174,6 +176,7 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
     entityType: string,
     entityId: string,
     clientActionId: string,
+    includePending = false,
   ): Promise<Attachment | undefined> {
     const record = await this.client.attachment.findFirst({
       where: {
@@ -182,6 +185,7 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
         entity_id: entityId,
         client_action_id: clientActionId,
         deleted_at: null,
+        ...(includePending ? {} : { purge_requested_at: null }),
       },
     });
     return record ? mapRecord(record) : undefined;
@@ -208,20 +212,33 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
     const updated = await this.client.$executeRaw`
       UPDATE attachments
          SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(${key}::text, true)
-       WHERE tenant_id = ${tenantId}::uuid AND id = ${attachmentId}::uuid AND deleted_at IS NULL AND status = 'stored'
+       WHERE tenant_id = ${tenantId}::uuid AND id = ${attachmentId}::uuid AND deleted_at IS NULL AND purge_requested_at IS NULL AND status = 'stored'
              ${target}`;
     return updated === 1;
   }
 
-  async deleteAttachment(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
+  // A substituição de foto de perfil tem seu próprio fluxo e só retira a foto da conta.
+  private async deleteAttachment(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
+    const current = await this.findById(tenantId, attachmentId);
+    if (current?.entityType !== USER_PROFILE_PHOTO_ENTITY_TYPE) return undefined;
+    assertAttachmentNotRetained(current);
+    const deletedAt = new Date();
+    const result = await this.client.attachment.updateMany({
+      where: { tenant_id: tenantId, id: attachmentId, deleted_at: null, purge_requested_at: null },
+      data: { deleted_at: deletedAt },
+    });
+    return result.count === 1 ? { ...current, deletedAt } : undefined;
+  }
+
+  async requestPurge(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
     let current = await this.findById(tenantId, attachmentId);
-    if (!current) return undefined;
+    if (!current || current.entityType === FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE) return undefined;
     if (current.entityType === "financial_cash_session") {
       // A saída tranca a mesma linha antes de vinculá-la. Verificar o vínculo depois da trava
       // impede que descarte e pagamento confirmem juntos com o comprovante apagado.
       const locked = await this.client.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM attachments WHERE tenant_id = ${tenantId}::uuid AND id = ${attachmentId}::uuid
-          AND deleted_at IS NULL FOR UPDATE
+          AND deleted_at IS NULL AND purge_requested_at IS NULL FOR UPDATE
       `;
       if (locked.length !== 1) return undefined;
       const linked = await this.client.cashOutRequest.findFirst({
@@ -263,13 +280,14 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
       });
       if (judicialExit) throw attachmentSupportsRelease(); // JUDICIAL_EXIT_KEEPS_ITS_MANDADO
     }
-    // Delete LÓGICO (RN-ANEXO-05): carimba deleted_at; a row persiste mas some dos reads.
-    const deletedAt = new Date();
+    // A marca oculta o anexo, mas conserva a linha e os bytes para a varredura após o commit.
+    const purgeRequestedAt = new Date();
     // A marca pode ter sido gravada após o serviço ler o anexo. O UPDATE decide junto com a exclusão,
     // na mesma linha que a emissão trava ao marcar o logo, antes de o chamador poder apagar o blob.
     const removed = await this.client.$executeRaw`
-      UPDATE attachments SET deleted_at = ${deletedAt}
-      WHERE tenant_id = ${tenantId}::uuid AND id = ${attachmentId}::uuid AND deleted_at IS NULL
+      UPDATE attachments SET purge_requested_at = ${purgeRequestedAt}
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${attachmentId}::uuid AND deleted_at IS NULL AND purge_requested_at IS NULL
+        AND entity_type <> ${FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE}
         AND (metadata -> ${RECEIPT_LOGO_RETENTION}::text) IS DISTINCT FROM 'true'::jsonb
         AND (metadata -> ${ENTRY_INSPECTION_LOGO_RETENTION}::text) IS DISTINCT FROM 'true'::jsonb
         AND (metadata -> ${EXIT_DOCUMENT_LOGO_RETENTION.DRIVER_TERM}::text) IS DISTINCT FROM 'true'::jsonb
@@ -286,11 +304,11 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
         documentTypes: [custodyDocumentType],
       });
     }
-    return { ...current, deletedAt };
+    return { ...current, purgeRequestedAt };
   }
 }
 
-export class RlsPrismaAttachmentRepository implements AttachmentRepository {
+export class RlsPrismaAttachmentRepository implements AttachmentRepository, AttachmentPurgeRepository {
   private readonly fiscalYards: PrismaFiscalYardAuthorizer;
 
   constructor(private readonly prismaClient: PrismaClient) {
@@ -320,11 +338,49 @@ export class RlsPrismaAttachmentRepository implements AttachmentRepository {
     entityType: string,
     entityId: string,
     clientActionId: string,
+    includePending = false,
   ): Promise<Attachment | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAttachmentRepository(tx).findActiveByClientActionId(tenantId, entityType, entityId, clientActionId));
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAttachmentRepository(tx).findActiveByClientActionId(tenantId, entityType, entityId, clientActionId, includePending));
   }
-  deleteAttachment(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAttachmentRepository(tx).deleteAttachment(tenantId, attachmentId));
+  requestPurge(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAttachmentRepository(tx).requestPurge(tenantId, attachmentId));
+  }
+
+  listPendingPurges(tenantId: string, limit: number, afterId?: string): Promise<readonly PendingAttachmentPurge[]> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const rows = await tx.attachment.findMany({
+        where: {
+          tenant_id: tenantId,
+          entity_type: { not: FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE },
+          deleted_at: null,
+          purge_requested_at: { not: null },
+          ...(afterId ? { id: { gt: afterId } } : {}),
+        },
+        orderBy: { id: "asc" },
+        take: limit,
+        select: { id: true, entity_type: true, storage_key: true, storage_provider: true, purge_requested_at: true },
+      });
+      return rows.flatMap((row) => row.purge_requested_at ? [{
+        id: row.id,
+        entityType: row.entity_type,
+        storageKey: row.storage_key ?? undefined,
+        storageProvider: row.storage_provider ?? undefined,
+        purgeRequestedAt: row.purge_requested_at,
+      }] : []);
+    });
+  }
+
+  async finalizePurgeAfterObjectRemoval(tenantId: string, attachmentId: string, purgeRequestedAt: Date): Promise<void> {
+    await withTenantRls(this.prismaClient, tenantId, (tx) => tx.attachment.updateMany({
+      where: {
+        tenant_id: tenantId,
+        id: attachmentId,
+        entity_type: { not: FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE },
+        deleted_at: null,
+        purge_requested_at: purgeRequestedAt,
+      },
+      data: { deleted_at: new Date(), purge_requested_at: null },
+    }));
   }
 }
 

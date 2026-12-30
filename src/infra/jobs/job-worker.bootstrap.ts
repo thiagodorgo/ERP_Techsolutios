@@ -363,6 +363,14 @@ export async function startJobWorkerIfEnabled(
     await modules.enqueueInitialAuctionLotOutboxScan?.();
   }
   await nationalNfse?.enqueueInitialTicks();
+  if (env.ATTACHMENT_PURGE_WORKER_ENABLED) {
+    const [{ startAttachmentPurgeWorker }, { RlsPrismaAttachmentRepository }, { prisma }] = await Promise.all([
+      import("../../modules/attachments/attachment-purge.jobs.js"),
+      import("../../modules/attachments/attachment-prisma.repository.js"),
+      import("../../database/prisma.js"),
+    ]);
+    startAttachmentPurgeWorker(prisma, new RlsPrismaAttachmentRepository(prisma));
+  }
   logger.info({ pollIntervalMs: 1000 }, "In-process job worker started (JOBS_WORKER_ENABLED).");
 
   return { started: true, worker, ...(heartbeat ? { heartbeat } : {}) };

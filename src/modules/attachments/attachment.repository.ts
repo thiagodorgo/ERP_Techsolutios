@@ -76,6 +76,15 @@ export function profilePhotoAttachmentInput(tenantId: string, userId: string, fi
   };
 }
 
+export type PendingAttachmentPurge = Pick<Attachment, "id" | "entityType" | "storageKey" | "storageProvider"> & {
+  readonly purgeRequestedAt: Date;
+};
+
+export interface AttachmentPurgeRepository {
+  listPendingPurges(tenantId: string, limit: number, afterId?: string): Promise<readonly PendingAttachmentPurge[]>;
+  finalizePurgeAfterObjectRemoval(tenantId: string, attachmentId: string, purgeRequestedAt: Date): Promise<void>;
+}
+
 export interface AttachmentRepository {
   createAttachment(input: CreateAttachmentInput): Promise<Attachment | undefined>;
   /** Troca ou remove a foto da pessoa e devolve os anexos retirados para limpeza dos blobs. */
@@ -89,12 +98,13 @@ export interface AttachmentRepository {
     entityType: string,
     entityId: string,
     clientActionId: string,
+    includePending?: boolean,
   ): Promise<Attachment | undefined>;
-  deleteAttachment(tenantId: string, attachmentId: string): Promise<Attachment | undefined>;
+  requestPurge(tenantId: string, attachmentId: string): Promise<Attachment | undefined>;
   reset?(): void;
 }
 
-export class InMemoryAttachmentRepository implements AttachmentRepository {
+export class InMemoryAttachmentRepository implements AttachmentRepository, AttachmentPurgeRepository {
   private readonly attachments = new Map<string, Attachment>();
 
   constructor(
@@ -122,7 +132,8 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
     // (dentro do par entity_type/entity_id) → 409.
     if (
       input.clientActionId &&
-      (await this.findActiveByClientActionId(input.tenantId, input.entityType, input.entityId, input.clientActionId))
+      [...this.attachments.values()].some((a) => a.tenantId === input.tenantId && a.entityType === input.entityType &&
+        a.entityId === input.entityId && a.clientActionId === input.clientActionId && !a.deletedAt)
     ) {
       throw new AttachmentError(409, "ATTACHMENT_CONFLICT", "already_uploaded", "An attachment with this client_action_id already exists for this entity.");
     }
@@ -178,7 +189,7 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
 
   private activeAttachments(tenantId: string, entityType: string, entityId: string): Attachment[] {
     return [...this.attachments.values()]
-      .filter((a) => a.tenantId === tenantId && a.entityType === entityType && a.entityId === entityId && !a.deletedAt);
+      .filter((a) => a.tenantId === tenantId && a.entityType === entityType && a.entityId === entityId && !a.deletedAt && !a.purgeRequestedAt);
   }
 
   async listStoredCustodyDocuments(tenantId: string, processId: string, types: readonly CustodyDocumentType[]): Promise<readonly StoredCustodyDocument[]> {
@@ -192,7 +203,7 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
 
   async findById(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
     const attachment = this.attachments.get(attachmentId);
-    return attachment && attachment.tenantId === tenantId && !attachment.deletedAt ? attachment : undefined;
+    return attachment && attachment.tenantId === tenantId && !attachment.deletedAt && !attachment.purgeRequestedAt ? attachment : undefined;
   }
 
   async findActiveByClientActionId(
@@ -200,6 +211,7 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
     entityType: string,
     entityId: string,
     clientActionId: string,
+    includePending = false,
   ): Promise<Attachment | undefined> {
     return [...this.attachments.values()].find(
       (a) =>
@@ -207,7 +219,7 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
         a.entityType === entityType &&
         a.entityId === entityId &&
         a.clientActionId === clientActionId &&
-        !a.deletedAt,
+        !a.deletedAt && (includePending || !a.purgeRequestedAt),
     );
   }
 
@@ -229,15 +241,16 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
 
   markRetainedForBranchDocument(tenantId: string, branchId: string, attachmentId: string, key: BranchDocumentLogoRetention): boolean {
     const current = this.attachments.get(attachmentId);
-    if (!current || current.tenantId !== tenantId || current.deletedAt || current.status !== "stored"
+    if (!current || current.tenantId !== tenantId || current.deletedAt || current.purgeRequestedAt || current.status !== "stored"
       || current.entityType !== "branch" || current.entityId !== branchId) return false;
     this.attachments.set(current.id, { ...current, metadata: { ...current.metadata, [key]: true } });
     return true;
   }
 
-  async deleteAttachment(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
+  async requestPurge(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
     const current = this.attachments.get(attachmentId);
-    if (!current || current.tenantId !== tenantId || current.deletedAt) return undefined;
+    if (!current || current.tenantId !== tenantId || current.deletedAt || current.purgeRequestedAt ||
+        current.entityType === FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE) return undefined;
     assertAttachmentNotRetained(current);
     if (current.entityType === CUSTODY_DOCUMENT_ENTITY_TYPE) {
       const { getMemoryReleaseRepositoryForTests } = await import("../release/release.service.js");
@@ -245,11 +258,37 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
       const { getMemoryImpoundRepositoryForTests } = await import("../impound/impound.service.js");
       if (getMemoryImpoundRepositoryForTests().exitDocumentsInUse(tenantId).has(current.id)) throw attachmentSupportsRelease();
     }
-    // Delete LÓGICO (RN-ANEXO-05): carimba deletedAt; some dos reads.
-    const removed: Attachment = { ...current, deletedAt: new Date() };
-    this.attachments.set(removed.id, removed);
-    await this.syncCustodyDocumentMutation(removed);
-    return removed;
+    if (this.attachments.get(attachmentId) !== current) return undefined;
+    const marked = { ...current, purgeRequestedAt: new Date() };
+    this.attachments.set(marked.id, marked);
+    try {
+      await this.syncCustodyDocumentMutation(marked);
+    } catch (error) {
+      this.attachments.set(current.id, current);
+      throw error;
+    }
+    return marked;
+  }
+
+  async listPendingPurges(tenantId: string, limit: number, afterId?: string): Promise<readonly PendingAttachmentPurge[]> {
+    return [...this.attachments.values()]
+      .flatMap((attachment) => {
+        const { purgeRequestedAt } = attachment;
+        return attachment.tenantId === tenantId && purgeRequestedAt && !attachment.deletedAt &&
+          attachment.entityType !== FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE && (!afterId || attachment.id > afterId)
+          ? [{ ...attachment, purgeRequestedAt }]
+          : [];
+      })
+      .sort((left, right) => left.id.localeCompare(right.id))
+      .slice(0, limit);
+  }
+
+  async finalizePurgeAfterObjectRemoval(tenantId: string, attachmentId: string, purgeRequestedAt: Date): Promise<void> {
+    const current = this.attachments.get(attachmentId);
+    if (current?.tenantId === tenantId && current.entityType !== FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE &&
+        !current.deletedAt && current.purgeRequestedAt?.getTime() === purgeRequestedAt.getTime()) {
+      this.attachments.set(current.id, { ...current, deletedAt: new Date(), purgeRequestedAt: undefined });
+    }
   }
 
   reset(): void {
@@ -267,7 +306,7 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
           candidate.entityType === CUSTODY_DOCUMENT_ENTITY_TYPE &&
           candidate.entityId === attachment.entityId &&
           candidate.status === "stored" &&
-          !candidate.deletedAt &&
+          !candidate.deletedAt && !candidate.purgeRequestedAt &&
           candidate.metadata.documentType === documentType,
       )
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id))[0];

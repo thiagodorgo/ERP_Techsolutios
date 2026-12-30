@@ -2390,7 +2390,7 @@ Sem ator autenticado, as quatro rotas retornam 401 `authentication_required` com
 |---|---|---|---|
 | GET/POST | `/attachments` | Autenticado (controller) | Lista/cria anexos (metadados). |
 | GET | `/attachments/:attachmentId/download` | Autenticado (controller) | Baixa o anexo; anexo inexistente ou fora do alcance: 404 `attachment_not_found`. Sem a permissão do tipo para anexo ao alcance: 403 `forbidden`. |
-| DELETE | `/attachments/:attachmentId` | Autenticado (controller) | Remove o anexo; anexo inexistente ou fora do alcance: 404 `attachment_not_found`. Sem a permissão do tipo para anexo ao alcance: 403 `forbidden`. |
+| DELETE | `/attachments/:attachmentId` | Autenticado (controller) | 204 aceita a exclusão e retira o anexo da lista e do download imediatamente. O arquivo é removido em segundo plano. Anexo inexistente, pendente ou fora do alcance: 404 `attachment_not_found`. Sem a permissão do tipo para anexo ao alcance: 403 `forbidden`. Em produção, sem varredor saudável: 503 `attachment_purge_unavailable` sem marcar a exclusão. Arquivos de nota fiscal manual continuam retidos (409 `attachment_retained_by_manual_document`). |
 
 #### Cadastros do leilão, signatários e selos
 

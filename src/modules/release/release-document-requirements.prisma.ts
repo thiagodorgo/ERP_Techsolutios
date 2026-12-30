@@ -35,6 +35,7 @@ export async function syncCustodyDocumentReleaseRequirements(
         entity_type: CUSTODY_DOCUMENT_ENTITY_TYPE,
         entity_id: input.processId,
         deleted_at: null,
+        purge_requested_at: null,
         status: "stored",
         metadata: { path: ["documentType"], equals: documentType },
       },
