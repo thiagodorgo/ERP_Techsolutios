@@ -236,7 +236,7 @@ if (!connectionString) {
         tenantId: ctx.tenantId, actorUserId: ctx.userId, name: "Modelo de custódia",
         type: "custom", schema: {}, components: [component],
       });
-      const publication = await repo.publishTemplate(ctx.tenantId, draft.id, ctx.userId);
+      const publication = await repo.publishTemplate(ctx.tenantId, draft.id, ctx.userId, undefined, [{ role: "custody_exit" }]);
       assert.ok(publication);
       assert.equal(publication.version, 2);
       const processId = randomUUID();
