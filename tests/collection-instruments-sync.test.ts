@@ -107,7 +107,10 @@ test("Coleta aceita app antigo e conserva as leituras da fila na versão corrigi
   const signed = await service.completeRun(actor, run.id, { hasDivergence: false });
   const successor = await service.reopenRun(actor, run.id, { reason: "Conferir a quilometragem." });
   const updated = await service.updateRun(actor, successor.run.run.id, {
-    answers: [{ componentId: "collection-odometer", value: null, metadata: {} }],
+    answers: [{
+      componentId: "collection-odometer", value: null, metadata: {},
+      expectedVersion: successor.run.run.updatedAt.toISOString(),
+    }],
     answerChannel: "sync",
   }, { actionId: randomUUID(), fingerprint: "clear-odometer", capturedAt: new Date().toISOString() });
   assert.deepEqual(readCollectionInstruments(updated.run, template.components, updated.answers), { odometerKm: null, fuelLevel: "quarter" });
