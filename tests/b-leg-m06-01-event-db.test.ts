@@ -538,6 +538,8 @@ test("T-06 -db: FORCE, policies, indexes, trigger and app role are exact", async
     // Trem AE (20270117050500_auction_lot_close_reason): CHECK do encerramento do lote por deserto; nada além dela.
     auction_lots_close_reason_chk: "CHECK ((((close_reason IS NULL) AND (closed_at IS NULL)) OR ((close_reason IS NOT NULL) AND (close_reason = 'DESERTED'::text) AND (closed_at IS NOT NULL) AND (status = 'CANCELLED'::text))))",
     auction_lots_pkey: "PRIMARY KEY (id)",
+    // Trem AF (20270117092200_auction_return_sole_and_sent_outside): CHECK do lote enviado por fora, tudo ou nada; nada além dela.
+    auction_lots_sent_outside_chk: "CHECK ((num_nonnulls(sent_outside_on, sent_outside_reason, sent_outside_by, sent_outside_at) = ANY (ARRAY[0, 4])))",
     auction_lots_status_chk: "CHECK ((status = ANY (ARRAY['PLANNED'::text, 'CANCELLED'::text])))",
     auction_lots_tenant_id_event_id_fkey: "FOREIGN KEY (tenant_id, event_id) REFERENCES auction_events(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
     auction_lots_tenant_id_fkey: "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE RESTRICT",
