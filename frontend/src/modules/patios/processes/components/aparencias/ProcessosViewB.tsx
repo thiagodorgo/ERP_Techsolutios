@@ -142,18 +142,6 @@ export function ProcessosViewB(props: ProcessosViewProps) {
               }))}
             />
           )}
-          <div style={{ marginTop: 12 }}>
-            <KpiStatCard
-              icon={LogIn}
-              iconColor="var(--color-status-info)"
-              iconBg="color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))"
-              value={formatCount(counts.last7)}
-              label="Entradas nos últimos 7 dias"
-              hint="pela data de entrada"
-              onClick={() => onFocus({ key: "last7", label: "Entradas nos últimos 7 dias", filters: specs.last7 })}
-              pressed={focus?.key === "last7"}
-            />
-          </div>
         </section>
 
         <section style={cardStyle} aria-label="Restrições ativas por tipo" data-grafico="restricao-por-tipo">
@@ -187,10 +175,20 @@ export function ProcessosViewB(props: ProcessosViewProps) {
         }
       />
 
-      <div className={kpiRowClass(4)} aria-live="polite">
+      <div className={kpiRowClass(5)} aria-live="polite">
         {LIST_INDICATORS.filter((item) => item.key === "judicial" || item.key === "over30").map(indicator)}
         <IndicatorCard focusKey="auction" label={PROCESS_INDICATOR_LABELS.auction} hint="prazo de leilão alcançado" icon={Landmark} tone="violet" value={counts.auction} filters={specs.auction} focus={focus} onFocus={onFocus} />
         {props.extraIndicator}
+        <KpiStatCard
+          icon={LogIn}
+          iconColor="var(--color-status-info)"
+          iconBg="color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))"
+          value={formatCount(counts.last7)}
+          label="Entradas nos últimos 7 dias"
+          hint="pela data de entrada"
+          onClick={() => onFocus({ key: "last7", label: "Entradas nos últimos 7 dias", filters: specs.last7 })}
+          pressed={focus?.key === "last7"}
+        />
       </div>
       {props.supplemental}
     </div>
