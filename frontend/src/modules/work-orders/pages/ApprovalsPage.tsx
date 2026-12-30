@@ -10,6 +10,7 @@ import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, State
 import { Card, Skeleton } from "../../../components/ui";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
+import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 import { entityTypeLabel } from "../approval.types";
 import type { ApprovalApiContext, OperationalApproval, OperationalApprovalStatus } from "../approval.types";
 import { useApprovalsQueue, type ApprovalsQueueSource } from "../useApprovalsQueue";
@@ -187,6 +188,7 @@ export function ApprovalsQueueContent({
   const loadError = failed && received.length === 0 && lastUpdatedAt === null;
   const noData = loadError || (loading && received.length === 0);
 
+  const compact = useNarrowScreen("(max-width: 1024px)");
   const columns: DenseColumn<OperationalApproval>[] = [
     { key: "type", header: "Tipo", width: "17%", sortable: true, sortValue: (approval) => entityTypeLabel(approval.entityType), render: (approval) => entityTypeLabel(approval.entityType) },
     { key: "reason", header: "Pendência", width: "42%", sortable: true, sortValue: (approval) => approval.pendingReason, render: (approval) => <strong>{approval.pendingReason}</strong> },
@@ -204,6 +206,12 @@ export function ApprovalsQueueContent({
     },
     { key: "requestedAt", header: "Solicitado em", width: "19%", sortable: true, tabular: true, sortValue: (approval) => Date.parse(approval.requestedAt) || null, render: (approval) => formatApprovalDate(approval.requestedAt) },
   ];
+  const visibleColumns = compact
+    ? columns.filter(({ key }) => key === "reason" || key === "age").map((column) => ({
+        ...column,
+        width: column.key === "reason" ? "70%" : "30%",
+      }))
+    : columns;
   const dense = useDenseList<OperationalApproval>({
     items,
     columns,
@@ -337,7 +345,7 @@ export function ApprovalsQueueContent({
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(approval) => approval.id}
-              columns={columns}
+              columns={visibleColumns}
               cellTitle={(approval, key) => (key === "reason" ? approval.pendingReason : undefined)}
               sort={dense.sort}
               onSort={dense.toggleSort}

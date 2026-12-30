@@ -757,3 +757,28 @@ for (const rota of ["estoque", "item"] as const) {
     }
   });
 }
+
+test("fila a 924 px: tipo e data ficam legíveis no detalhe aberto", async () => {
+  const originalMatchMedia = window.matchMedia;
+  window.matchMedia = (query) => ({
+    matches: query === "(max-width: 1024px)",
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  }) as MediaQueryList;
+  try {
+    const tela = await montar("fila");
+    try {
+      const headers = tela.all((el) => el.localName === "th").map((el) => el.textContent);
+      assert.equal(headers.some((label) => label.includes("Tipo")), false);
+      assert.equal(headers.some((label) => label.includes("Solicitado em")), false);
+      await tela.clicar(tela.row("ap-1"));
+      assert.match(tela.texto(), /Ordem de serviço/);
+      assert.match(tela.texto(), /Solicitado em/i);
+    } finally {
+      await tela.fechar();
+    }
+  } finally {
+    window.matchMedia = originalMatchMedia;
+  }
+});
