@@ -149,6 +149,7 @@ function adaptSummary(input: unknown): CustomerListSummary | undefined {
   if (!summary) return undefined;
   const locations = (readArray(summary.locations) ?? []).flatMap((entry) => {
     const location = readRecord(entry);
+    if (!location) return [];
     const count = readNumber(location, ["count"]);
     if (count === undefined) return [];
     return [{ city: readNullableString(location, ["city"]), state: readNullableString(location, ["state"]), count }];
