@@ -67,6 +67,42 @@ test("T-R1/R3/R5/R6/R14 reserva, estorno idempotente, cache e teto mensal", asyn
   }
 });
 
+test("T-R3: 401, 500 e tempo esgotado devolvem a vaga com a razão guardada", async () => {
+  const h = await sessao();
+  const saved = { ...process.env };
+  try {
+    comProvedor();
+    await zerarUsoGlobal(h);
+    const { tenantId } = await novaOrganizacao(h, "receita-estorno");
+    const { userId } = await novaPessoa(h, tenantId, "tenant_admin", "empresa");
+    const actor = { tenantId, userId };
+    for (const status of [401, 500]) {
+      const reply = await lookupReceita(actor, CNPJ, { limit: 1, provider: async () => ({ status }) });
+      assert.equal(reply.status, 503);
+      assert.equal(reply.body.error?.reason, "provider_unavailable");
+    }
+    const timedOut = await lookupReceita(actor, CNPJ, {
+      limit: 1,
+      timeoutMs: 25,
+      provider: () => new Promise(() => undefined),
+    });
+    assert.equal(timedOut.status, 503);
+    const [usage] = await h.admin.$queryRaw<{ used_count: number }[]>`
+      SELECT used_count FROM branch_receita_monthly_usage`;
+    assert.equal(usage?.used_count, 0);
+    const rows = await h.admin.$queryRaw<{ failure_reason: string; status: string; billed: boolean }[]>`
+      SELECT failure_reason, status, billed FROM branch_receita_lookups
+      WHERE tenant_id = ${tenantId}::uuid ORDER BY failure_reason`;
+    assert.deepEqual(rows, [
+      { failure_reason: "provider_unavailable", status: "FAILED", billed: false },
+      { failure_reason: "provider_unavailable", status: "FAILED", billed: false },
+      { failure_reason: "timeout", status: "FAILED", billed: false },
+    ]);
+  } finally {
+    process.env = saved;
+  }
+});
+
 test("T-R13 corrida na última vaga: exatamente o teto é consumido entre duas organizações", async () => {
   const h = await sessao();
   const saved = { ...process.env };
@@ -126,6 +162,15 @@ test("T-R15 isolamento: cache de uma organização não serve a outra e RLS blin
     };
     assert.equal(await contar(orgA.tenantId), 2, "A vê as próprias 2 lookups");
     assert.equal(await contar(orgB.tenantId), 1, "B vê só a própria lookup (não as 2 de A)");
+
+    await h.admin.$executeRaw`
+      UPDATE branch_receita_lookups SET created_at = now() - interval '48 hours'
+      WHERE tenant_id = ${orgA.tenantId}::uuid`;
+    const expirado = await lookupReceita({ tenantId: orgA.tenantId, userId: a.userId }, CNPJ, config);
+    assert.equal(expirado.status, 200);
+    assert.equal(expirado.body.data?.cached, false);
+    assert.equal(expirado.body.data?.usage.used, 3);
+    assert.equal(calls, 3, "cache expirado consulta e consome uma vez");
   } finally {
     process.env = saved;
   }
@@ -159,12 +204,16 @@ test("T-R2(A2) 404 vira RECEITA_NOT_FOUND bilhetada e A1: consulta não muta bra
       SELECT used_count FROM branch_receita_monthly_usage`;
     assert.equal(usageRow!.used_count, 1);
 
-    // A1: uma consulta FOUND (ou qualquer lookup) nunca muda a tabela branches.
+    // A1/T-R11: uma consulta FOUND não grava em branches e guarda só a projeção autorizada.
     const [before] = await h.admin.$queryRaw<Array<{ n: number }>>`
       SELECT count(*)::int AS n FROM branches WHERE tenant_id = ${tenantId}::uuid`;
     const ok = await lookupReceita(actor, CNPJ, {
       limit: 10, ttlHours: 0,
-      provider: async () => ({ status: 200, result: { cnpj: CNPJ, situation: { status: "ATIVA", statusDate: "2026-10-01" } } }),
+      provider: async () => ({ status: 200, result: {
+        cnpj: CNPJ, legalName: "Empresa sintética", qsa: [{ cpf: "dado fora do contrato" }],
+        address: { street: "Rua Exemplo", bucket: "dado fora do contrato" },
+        situation: { status: "ATIVA", statusDate: "2026-10-01", token: "dado fora do contrato" },
+      } }),
     });
     assert.equal(ok.status, 200);
     const [after] = await h.admin.$queryRaw<Array<{ n: number }>>`
@@ -172,10 +221,17 @@ test("T-R2(A2) 404 vira RECEITA_NOT_FOUND bilhetada e A1: consulta não muta bra
     assert.equal(before!.n, after!.n);
     assert.equal(before!.n, 0);
 
-    const [found] = await h.admin.$queryRaw<Array<{ status: string; billed: boolean }>>`
-      SELECT status, billed FROM branch_receita_lookups
+    const [found] = await h.admin.$queryRaw<Array<{ status: string; billed: boolean; result: unknown }>>`
+      SELECT status, billed, result FROM branch_receita_lookups
        WHERE tenant_id = ${tenantId}::uuid AND status = 'FOUND'`;
     assert.equal(found!.billed, true);
+    assert.deepEqual(found!.result, {
+      legalName: "Empresa sintética", tradeName: null,
+      address: { street: "Rua Exemplo", number: null, complement: null, district: null, city: null, state: null, postalCode: null, ibgeCode: null },
+      primaryCnae: { code: null, description: null },
+      situation: { status: "ATIVA", statusDate: "2026-10-01" },
+    });
+    assert.deepEqual(ok.body.data?.result, found!.result);
   } finally {
     process.env = saved;
   }

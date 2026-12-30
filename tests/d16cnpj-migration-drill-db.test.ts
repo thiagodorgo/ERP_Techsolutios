@@ -72,7 +72,8 @@ test("T-R12/T-R23 banco: tabelas, RLS FORCE, política, FK tenant-first, índice
      WHERE schemaname = 'public' AND tablename = 'branch_receita_lookups' AND indexname = 'branch_receita_cache'
   `;
   assert.ok(idx, "índice branch_receita_cache por nome");
-  assert.match(idx!.indexdef.replace(/\s+/g, " "), /\(tenant_id, cnpj, created_at DESC\)/i);
+  assert.equal(idx!.indexdef.replace(/\s+/g, " "),
+    "CREATE INDEX branch_receita_cache ON public.branch_receita_lookups USING btree (tenant_id, cnpj, created_at DESC)");
 
   const columns = await prisma.$queryRaw<Array<{ column_name: string; is_nullable: string; data_type: string }>>`
     SELECT column_name, is_nullable, data_type FROM information_schema.columns

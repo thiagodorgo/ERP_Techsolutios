@@ -7,7 +7,21 @@ test("T-R4 invalid DV and T-R7 missing configuration", async () => {
   assert.equal((await lookupReceita({tenantId:"test",userId:"test"}, "11222333000181", {})).status, 503);
 });
 test("T-R9 projection and T-R10 threshold", () => {
-  assert.equal(JSON.stringify(project({ legalName:"ABC", extra:"private" })).includes("private"), false);
+  assert.deepEqual(project({
+    legalName: "Empresa sintética",
+    tradeName: "Exemplo",
+    qsa: [{ cpf: "dado fora do contrato" }],
+    capitalSocial: "dado fora do contrato",
+    address: { street: "Rua Exemplo", postalCode: "01000000", token: "dado fora do contrato" },
+    primaryCnae: { code: "5223100", description: "Estacionamento", tenant_id: "dado fora do contrato" },
+    situation: { status: "BAIXADA", statusDate: "2026-12-27", path: "dado fora do contrato" },
+  }), {
+    legalName: "Empresa sintética",
+    tradeName: "Exemplo",
+    address: { street: "Rua Exemplo", number: null, complement: null, district: null, city: null, state: null, postalCode: "01000000", ibgeCode: null },
+    primaryCnae: { code: "5223100", description: "Estacionamento" },
+    situation: { status: "BAIXADA", statusDate: "2026-12-27" },
+  });
   assert.equal(usage(8,10).nearLimit, true);
   assert.equal(usage(7,10).nearLimit, false);
 });
