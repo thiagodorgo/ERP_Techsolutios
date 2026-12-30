@@ -621,6 +621,9 @@ test("[EL-06b] desatualizado (stale) mantém histórico, mostra banner e recuper
 
 const PORTAL = [...READ, "authority_credentials:manage"];
 const PORTAL_ACTION = "Acesso do leiloeiro ao portal";
+// Fica na linha de ações do leilão, junto de Incluir, Corrigir e Cancelar.
+const pageButtons = (container: MiniDomNode) => elements(container, (el) => el.localName === "button");
+const portalButton = (container: MiniDomNode) => pageButtons(container).find((el) => text(el).trim() === PORTAL_ACTION);
 const portalState = (extra: Record<string, unknown> = {}) => ({ data: {
   enabled: true, entryUrl: "https://portal.example/portal/v1/auctioneer/acesso", key: null, accesses: [], ...extra,
 } });
@@ -639,16 +642,25 @@ test("PORTAL-1 a ação do portal exige a gestão de credenciais e o papel de ad
   ] as const) {
     await withPage(permissions, async (container) => {
       await open(container);
-      assert.equal(labels(container).includes(PORTAL_ACTION), visible);
+      assert.equal(pageButtons(container).some((el) => text(el).trim() === PORTAL_ACTION), visible);
     }, () => { backendRoles = [...roles]; });
   }
+});
+
+test("PORTAL-0 retorno, acesso, corrigir e cancelar ficam na mesma linha de ações", async () => {
+  await withPage([...PORTAL, "auction:manage"], async (container) => {
+    await open(container);
+    const row = elements(container, (el) => el.getAttribute("class") === "pat-ab-detail-actions" && text(el).includes(PORTAL_ACTION));
+    assert.equal(row.length, 1);
+    for (const label of ["Retorno do leilão", PORTAL_ACTION, "Corrigir dados", "Cancelar leilão"]) assert.ok(text(row[0]!).includes(label), label);
+  }, () => { backendRoles = ["tenant_admin"]; listDispatches = () => json(200, { items: [{ ...dispatch("SENT"), attempts: [{ attemptNo: 1, status: "SENT", completedAt: "2026-02-01T13:00:00.000Z" }] }] }); });
 });
 
 test("PORTAL-2 cria a chave, mostra uma vez, troca de leiloeiro sem levar a chave e lista só os ativos", async () => {
   let key: unknown = null;
   await withPage(PORTAL, async (container) => {
     await open(container);
-    await press(button(container, PORTAL_ACTION), PORTAL_ACTION);
+    await press(portalButton(container), PORTAL_ACTION);
     const options = elements(dialog(container)!, (el) => el.localName === "option").map((el) => text(el));
     assert.ok(options.includes("Leiloeiro Exemplo"));
     assert.equal(options.includes("Leiloeiro Desligado"), false);
@@ -675,7 +687,7 @@ test("PORTAL-3 cancela com motivo, mostra os acessos e a tentativa recusada", as
   let key: unknown = portalKey;
   await withPage(PORTAL, async (container) => {
     await open(container);
-    await press(button(container, PORTAL_ACTION), PORTAL_ACTION);
+    await press(portalButton(container), PORTAL_ACTION);
     assert.match(text(dialog(container)!), /Vale até/);
     assert.match(text(dialog(container)!), /Baixou um pacote em.*Tentativa recusada em/);
     assert.equal(propsOf(inDialog(container, "Cancelar a chave")).disabled, true);
@@ -698,13 +710,13 @@ test("PORTAL-3 cancela com motivo, mostra os acessos e a tentativa recusada", as
 test("PORTAL-4 desligado não oferece chave nova; falha e falta de acesso não viram lista vazia", async () => {
   await withPage(PORTAL, async (container) => {
     await open(container);
-    await press(button(container, PORTAL_ACTION), PORTAL_ACTION);
+    await press(portalButton(container), PORTAL_ACTION);
     assert.match(text(dialog(container)!), /O portal está desligado/);
     assert.equal(inDialog(container, "Criar chave"), undefined);
   }, () => { backendRoles = ["tenant_admin"]; portal = () => json(200, portalState({ enabled: false })); });
   await withPage(PORTAL, async (container) => {
     await open(container);
-    await press(button(container, PORTAL_ACTION), PORTAL_ACTION);
+    await press(portalButton(container), PORTAL_ACTION);
     assert.doesNotMatch(text(dialog(container)!), /Nenhuma chave|Nenhum acesso/);
     portal = () => refusal(403, "org_wide_required");
     await press(inDialog(container, "Tentar de novo"), "Tentar de novo");

@@ -10610,6 +10610,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .leiloes-envio__marcos dt { color: var(--text-secondary); }
 .leiloes-envio__marcos dd { margin: var(--space-2) 0 0; font-variant-numeric: tabular-nums; }
 .leiloes-envio__aviso { margin-bottom: var(--space-8); }
+[data-retorno-correcoes] { margin-bottom: var(--space-16); }
 .leiloes-lote[data-envio-leiloeiro] > .pat-ab-detail-actions { margin-top: var(--space-8); }
 .leiloes-envio__erro { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); font-size: var(--text-sm); color: var(--color-status-danger); }
 .ui-modal--lg:has(> .ui-modal__body > .leiloes-envio-janela) { width: min(860px, 96vw); }
