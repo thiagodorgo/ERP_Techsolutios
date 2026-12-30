@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import { withTenantRls } from "../../database/rls.js";
 import type { BranchActorContext } from "./branch.types.js";
 import { isValidCnpj } from "./branch.validators.js";
+import { SerproCnpjProvider, type SerproCnpjProviderOptions } from "./branch-receita.provider.js";
+import type { ReceitaCnpjAnswer, ReceitaCnpjProvider } from "./branch-receita.types.js";
+import { createSerproCnpjSecretReader } from "./branch-receita.secret.js";
 
 type Fields = Record<string, unknown>;
 function pick(value: unknown, keys: string[]) {
@@ -20,16 +23,27 @@ export function usage(used: number, limit: number) {
   return { used, limit, remaining: Math.max(0, limit - used), nearLimit: used >= limit * 0.8 };
 }
 
-type Answer = { status: number; result?: Fields; billed?: boolean };
+type Answer = ReceitaCnpjAnswer;
 export type ReceitaConfig = {
+  cnpjProvider?: ReceitaCnpjProvider;
   provider?: (cnpj: string, signal: AbortSignal) => Promise<Answer>;
   limit?: number;
   ttlHours?: number;
   timeoutMs?: number;
 };
-export function receitaConfig(env: NodeJS.ProcessEnv = process.env): ReceitaConfig {
+export function receitaConfig(env: NodeJS.ProcessEnv = process.env,
+  dependencies: Pick<SerproCnpjProviderOptions, "readSecret" | "fetchImpl"> = {}): ReceitaConfig {
+  const limit = Number(env.SERPRO_CNPJ_MONTHLY_LIMIT ?? 10);
   return {
-    limit: Number(env.SERPRO_CNPJ_MONTHLY_LIMIT ?? 10),
+    cnpjProvider: new SerproCnpjProvider({
+      enabled: env.SERPRO_CNPJ_ENABLED === "true",
+      baseUrl: env.SERPRO_CNPJ_BASE_URL,
+      tokenUrl: env.SERPRO_CNPJ_TOKEN_URL,
+      ...dependencies,
+      readSecret: dependencies.readSecret ?? (env.SERPRO_CNPJ_ENABLED === "true"
+        ? createSerproCnpjSecretReader(env.SERPRO_CNPJ_SECRET_FILE) : undefined),
+    }),
+    limit: Number.isSafeInteger(limit) && limit >= 10 && limit <= 50 ? limit : NaN,
     ttlHours: Number(env.SERPRO_CNPJ_CACHE_TTL_HOURS ?? 0),
     timeoutMs: Number(env.SERPRO_CNPJ_TIMEOUT_MS ?? 5000),
   };
@@ -44,9 +58,14 @@ export async function lookupReceita(actor: Pick<BranchActorContext, "tenantId" |
   if (typeof cnpj !== "string" || !/^\d{14}$/.test(cnpj) || !isValidCnpj(cnpj)) {
     return error(422, "RECEITA_INVALID", "invalid_cnpj");
   }
-  const { provider, limit = 10, ttlHours = 0, timeoutMs = 5000 } = config;
-  if (!provider || !process.env.SERPRO_CNPJ_API_KEY || !process.env.SERPRO_CNPJ_BASE_URL ||
-      !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647 || !Number.isSafeInteger(limit) || limit < 1 || !Number.isFinite(ttlHours) || ttlHours < 0) {
+  const { limit = 10, ttlHours = 0, timeoutMs = 5000 } = config;
+  // A função injetada mantém o arnês antigo. Runtime usa a porta Serpro, com leitor do cofre e flag explícita.
+  const provider = config.provider ?? (config.cnpjProvider?.ready ? config.cnpjProvider.lookup.bind(config.cnpjProvider) : undefined);
+  const configured = config.provider
+    ? !!process.env.SERPRO_CNPJ_API_KEY && !!process.env.SERPRO_CNPJ_BASE_URL
+    : config.cnpjProvider?.ready === true;
+  if (!provider || !configured ||
+      !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647 || !Number.isSafeInteger(limit) || limit < 1 || limit > 50 || !Number.isFinite(ttlHours) || ttlHours < 0) {
     return error(503, "RECEITA_UNAVAILABLE", "provider_not_configured");
   }
   const { prisma } = await import("../../database/prisma.js");
