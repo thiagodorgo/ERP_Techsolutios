@@ -827,21 +827,45 @@ if (!databaseUrl) {
   });
 
   test("T-RDV-RETIRADA-db — retirada × reenvio × aprovação: quem chega depois decide sobre o relatório já atualizado", async () => {
-    /** Segura a linha do relatório, enfileira os pedidos um a um na trava e solta: a ordem é a da fila. */
+    const { RlsPrismaExpenseManagementRepository } = await import("../src/modules/expense-management/expense-management-prisma.repository.js");
+    /**
+     * Segura a linha do relatório, enfileira os pedidos um a um na trava e solta: a ordem é a da fila.
+     * A trava do produto desiste em 2 s. Por isso cada pedido faz antes o que não depende dela (sessão, permissão) e
+     * espera na porta da transação; só com todos na porta eles entram na fila, na ordem.
+     */
     const queued = async (reportId: string, requests: ReadonlyArray<() => Promise<Response>>) => {
+      const until = async (ready: () => boolean | Promise<boolean>, message: string) => {
+        const deadline = Date.now() + 10_000;
+        while (!(await ready())) {
+          assert.ok(Date.now() < deadline, message);
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      };
+      const original = RlsPrismaExpenseManagementRepository.prototype.withSyncTransaction;
+      const doors: Array<() => void> = [];
       const pending: Promise<Response>[] = [];
-      await admin.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM expense_reports WHERE id = ${reportId}::uuid FOR UPDATE`;
+      RlsPrismaExpenseManagementRepository.prototype.withSyncTransaction = async function (tenantId, work) {
+        if (doors.length < requests.length) await new Promise<void>((resolve) => doors.push(resolve));
+        return original.call(this, tenantId, work) as ReturnType<typeof work>;
+      };
+      try {
         for (const request of requests) {
           pending.push(request());
-          const deadline = Date.now() + 10_000;
-          while ((await snapshotRoleLockWaiters(admin, role!.roleName)).length < pending.length) {
-            assert.ok(Date.now() < deadline, `o pedido ${pending.length} não chegou à trava do relatório`);
-            await new Promise((resolve) => setTimeout(resolve, 20));
-          }
+          await until(() => doors.length === pending.length, `o pedido ${pending.length} não chegou à transação`);
         }
-      }, { timeout: 40_000 });
-      return (await Promise.all(pending)).map((response) => response.status);
+        await admin.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT id FROM expense_reports WHERE id = ${reportId}::uuid FOR UPDATE`;
+          for (const [index, open] of doors.entries()) {
+            open();
+            await until(async () => (await snapshotRoleLockWaiters(admin, role!.roleName)).length === index + 1, `o pedido ${index + 1} não chegou à trava do relatório`);
+          }
+        }, { timeout: 40_000 });
+        return (await Promise.all(pending)).map((response) => response.status);
+      } finally {
+        RlsPrismaExpenseManagementRepository.prototype.withSyncTransaction = original;
+        doors.forEach((open) => open());
+        await Promise.allSettled(pending);
+      }
     };
 
     // A retirada chega primeiro: reenvio e aprovação já enxergam o total sem ela.
