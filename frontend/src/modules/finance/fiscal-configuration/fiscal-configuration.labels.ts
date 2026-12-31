@@ -8,6 +8,10 @@ export function chargeName(entry: Pick<ChargeServiceEntry, "kind" | "serviceCata
   if (entry.serviceCatalogId) return entry.serviceCatalogName ?? "Serviço adicional sem nome";
   return KIND_LABELS[entry.kind];
 }
+/** O tipo da cobrança: serviço do cadastro e cobrança digitada na hora podem ter o mesmo nome. */
+export function chargeKind(entry: Pick<ChargeServiceEntry, "kind" | "serviceCatalogId">): string {
+  return entry.serviceCatalogId ? "Adicional do cadastro" : entry.kind === "ADDITIONAL" ? "Adicional avulsa" : KIND_LABELS[entry.kind];
+}
 export function chargeGroup(entry: Pick<ChargeServiceEntry, "kind" | "serviceCatalogId">): string {
   if (entry.serviceCatalogId) return "Serviço adicional do cadastro";
   return entry.kind === "ADDITIONAL" ? "Cobrança digitada na hora" : "Cobrança da custódia";
@@ -67,8 +71,8 @@ export function period(item: { readonly effectiveFrom: string | null; readonly e
 export const businessDay = (iso: string): string => new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo" }).format(new Date(iso));
 
 export type CityNames = ReadonlyMap<string, string>;
-/** O nome vem do cadastro dos pátios; sem ele, o código do município é a informação que existe. */
-export const cityLabel = (code: string | null, names: CityNames): string => (code ? (names.get(code) ?? `Município ${code}`) : "Não informado");
+/** O nome vem do cadastro dos pátios ou do catálogo de cidades; sem ele, a tela diz que não sabe e mantém o código. */
+export const cityLabel = (code: string | null, names: CityNames): string => (code ? (names.get(code) ?? `Cidade não cadastrada (código ${code})`) : "Não informado");
 
 export function serviceName(item: Pick<ServiceClassification, "serviceCode" | "description">): string {
   return [item.serviceCode, item.description].filter(Boolean).join(" · ") || "Classificação sem código";

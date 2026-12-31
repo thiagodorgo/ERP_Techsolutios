@@ -163,7 +163,7 @@ if (!databaseUrl) {
       const allowed = await read(inScope);
       assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
       const { data } = allowed.body;
-      assert.deepEqual([data.settledTotal, data.withNoteTotal, data.withoutNoteTotal, data.reconciled], ["848.02", "848.02", "86.42", false]);
+      assert.deepEqual([data.settledTotal, data.withNoteTotal, data.withoutNoteTotal, data.reconciled], ["848.02", "0.00", "934.44", false]);
       assert.equal(data.counts.to_issue, 1);
       assert.equal(data.counts.none, 1);
       assert.deepEqual(data.lines.map(({ description, releasePending }: { description: string; releasePending: boolean }) =>

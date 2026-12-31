@@ -44,7 +44,7 @@ test("A14 distingue ausência de quitação de quitação sem elegibilidade", ()
   };
   assert.deepEqual(projectNfseListRow([], now), empty);
   assert.deepEqual(projectNfseListRow([unpaid], now), empty);
-  assert.deepEqual(projectNfseListRow([unpaid, { ...line, kind: "ADJUSTMENT" }], now), {
+  assert.deepEqual(projectNfseListRow([unpaid, { ...line, amountCents: 0n }], now), {
     ...empty, noNoteReason: "no_eligible_charges",
   });
 });

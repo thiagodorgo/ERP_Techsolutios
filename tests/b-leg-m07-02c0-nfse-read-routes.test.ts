@@ -137,7 +137,7 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
     const result = await request(example.processId);
     assert.equal(result.status, 200, JSON.stringify(result.body));
     const { data } = result.body;
-    assert.deepEqual([data.withNoteTotal, data.withoutNoteTotal, data.settledTotal, data.reconciled], ["848.02", "86.42", "934.44", true], "T-21 exemplo de reconciliação");
+    assert.deepEqual([data.withNoteTotal, data.withoutNoteTotal, data.settledTotal, data.reconciled], ["0.00", "934.44", "934.44", true], "T-21 exemplo de reconciliação");
     assert.deepEqual(data.emission, { enabled: false, reason: "provider_not_configured" });
     const serviceLine = data.lines.find((line: { chargeId: string }) => line.chargeId === example.service.id);
     assert.equal(serviceLine.situation, "to_issue");
@@ -153,10 +153,10 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
       { role: "DRIVER", present: true, foreign: true, missing: [] },
     ]);
     assert.doesNotMatch(JSON.stringify(data), /Tomador Sintético|Rua Sintética|39053344705|01310000|externalId|failure_code|tenant_id/);
-    assert.deepEqual(Object.keys(data).sort(), ["asOf", "counts", "emission", "lines", "recipients", "reconciled", "settledTotal", "withNoteTotal", "withoutNoteTotal"].sort());
+    assert.deepEqual(Object.keys(data).sort(), ["asOf", "counts", "emission", "lines", "recipients", "reconciled", "settledTotal", "withNoteCount", "withNoteTotal", "withoutNoteTotal"].sort());
 
     const whole = (await request(exact.processId)).body.data;
-    assert.deepEqual([whole.withNoteTotal, whole.withoutNoteTotal, whole.settledTotal, whole.reconciled], ["50.10", "49.90", "100.00", true]);
+    assert.deepEqual([whole.withNoteTotal, whole.withoutNoteTotal, whole.settledTotal, whole.reconciled], ["0.00", "100.00", "100.00", true]);
     await t.test("uma revogação após saída exclui o encargo da fila na ficha", async () => {
       assert.equal(whole.lines.find((line: { chargeId: string }) => line.chargeId === exact.service.id).releasePending, true);
       async function pendingReads() {

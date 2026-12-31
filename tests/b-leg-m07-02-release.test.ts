@@ -23,7 +23,7 @@ test("T-10A · revogação após saída retira a pendência histórica da restit
         id: common.processId, yard_id: common.yardId, status: common.status,
         releases: [{ ...common.release, released_at: now, authority_reversals: [{ id: "revocation" }] }],
         events: [{ payload: common.releaseEvent }],
-        charges: [{ id: eligible.id, kind: eligible.kind, total_amount: { toFixed: () => "1.01" }, settled_at: now }],
+        charges: [{ id: eligible.id, kind: eligible.kind, total_amount: { toFixed: () => "1.01" }, settled_at: now, fiscal_documents: [] }],
       }],
     },
   } as unknown as ReadClient;
@@ -51,7 +51,7 @@ test("T-10A · só o ato comum consumado dá pendência por encargo; evento dive
       ...common,
       processId: "ineligible",
       charges: [
-        { ...eligible, kind: "ADJUSTMENT" },
+        { ...eligible, kind: "ADJUSTMENT", settled: false },
         { ...eligible, amountCents: 0n },
         { ...eligible, settled: false },
       ],
@@ -368,7 +368,7 @@ async function makeFixture() {
         if (await documents.findLatestTerminalByCharge(tenantId, processId, charge.id)) continue;
         pendingCharges.push({
           id: charge.id, kind: charge.kind, total_amount: { toFixed: () => charge.totalAmount },
-          settled_at: charge.settledAt ?? null,
+          settled_at: charge.settledAt ?? null, fiscal_documents: [],
         });
       }
       return [{

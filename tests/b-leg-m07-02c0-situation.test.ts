@@ -21,7 +21,8 @@ test("T-02C0-SITUACAO · situação e motivo de cada linha da guia", () => {
     ({ situation: "none", notEligibleReason });
 
   const cases: ReadonlyArray<[string, Partial<NfseLineInput>, NfseSituation]> = [
-    ["ajuste positivo", { kind: "ADJUSTMENT" }, none("adjustment")],
+    ["acréscimo pago", { kind: "ADJUSTMENT" }, { situation: "to_issue", notEligibleReason: null }],
+    ["acréscimo sem valor recebido", { kind: "ADJUSTMENT", settled: false }, none("adjustment")],
     ["ajuste negativo", { kind: "ADJUSTMENT", amountCents: -1n }, none("adjustment")],
     ["zero", { amountCents: 0n }, none("non_positive_amount")],
     ["negativo", { amountCents: -1n }, none("non_positive_amount")],

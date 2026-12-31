@@ -9,6 +9,7 @@ import { assertPrivateNfseReservation, isPrivateNfseProvider } from "./providers
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import type { ImpoundRelease } from "../release/release.types.js";
 import type { CustodyEvent } from "../impound/impound.types.js";
+import { invoiceBasisOf } from "../charging/charge.invoice-basis.js";
 import type { ChargeKind } from "../charging/charge.types.js";
 import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { assertNfseSummaryYard, resolveNfseChargeClassifications, resolveNfseReadContext, type NfseReadInput, type NfseReadDocument, type NfseSummaryInput, type NfseSummarySource } from "./nfse-read.repository.js";
@@ -150,7 +151,9 @@ export interface FiscalDocumentLedger {
   loadYard(tenantId: string, yardId: string): Promise<FiscalLedgerYard | undefined>;
 }
 
-function toFiscalLedgerCharge(charge: import("../charging/charge.types.js").ProcessCharge): FiscalLedgerCharge {
+type LedgerBook = readonly import("../charging/charge.types.js").ProcessCharge[];
+
+function toFiscalLedgerCharge(charge: LedgerBook[number], book: LedgerBook): FiscalLedgerCharge {
   return {
     id: charge.id,
     kind: charge.kind,
@@ -158,7 +161,7 @@ function toFiscalLedgerCharge(charge: import("../charging/charge.types.js").Proc
     currency: charge.currency,
     description: charge.description ?? null,
     refDate: charge.refDate ?? null,
-    settledAt: charge.settledAt ?? null,
+    settledAt: invoiceBasisOf(charge, book).settledAt,
     fiscalOrigin: {
       kind: charge.kind,
       serviceCatalogId: charge.serviceCatalogId ?? null,
@@ -186,7 +189,7 @@ export class MemoryFiscalDocumentLedger implements FiscalDocumentLedger {
     const charges = await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId });
     const charge = charges.find((item) => item.id === chargeId);
     if (!charge) return undefined;
-    return toFiscalLedgerCharge(charge);
+    return toFiscalLedgerCharge(charge, charges);
   }
 
   async loadYard(tenantId: string, yardId: string): Promise<FiscalLedgerYard | undefined> {
@@ -1055,7 +1058,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
               .sort((left, right) => right.occurredAt.getTime() - left.occurredAt.getTime())[0]?.occurredAt ?? null
             : null,
         }));
-      const charges = ledger.map(toFiscalLedgerCharge);
+      const charges = ledger.map((charge) => toFiscalLedgerCharge(charge, ledger));
       const { pending } = projectMemoryReleasePending({
         tenantId, processId, yardId, status: process.status, release, events, charges,
         documentedChargeIds: new Set(documents.map(({ chargeId }) => chargeId)),
@@ -1109,7 +1112,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
           releases.findLatestReleaseByProcess(tenantId, id),
           impound.listEvents(tenantId, id),
         ]);
-        const rows = ledger.map(toFiscalLedgerCharge);
+        const rows = ledger.map((charge) => toFiscalLedgerCharge(charge, ledger));
         const classifications = await classify(yard, rows);
         const documented = new Set(documentsByProcess.get(id)?.map((doc) => doc.chargeId));
         const { pending } = projectMemoryReleasePending({

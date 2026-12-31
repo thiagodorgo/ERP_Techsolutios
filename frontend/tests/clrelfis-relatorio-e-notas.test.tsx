@@ -73,7 +73,7 @@ test("detalhe da linha: cada serviço com valor, situação e dias parados", () 
 });
 
 test("fechamento do processo: só afirma o quitado quando o servidor fecha a conta", () => {
-  const data = { withNoteTotal: "120.00", settledTotal: "160.00", reconciled: true, lines: [{ situation: "stuck" }, { situation: "none" }] };
+  const data = { withNoteCount: 1, withNoteTotal: "120.00", settledTotal: "160.00", reconciled: true, lines: [{ situation: "stuck" }, { situation: "none" }] };
   assert.deepEqual(adaptNfseProcessTotals({ data }), { withNote: 1, withNoteTotal: "120.00", settledTotal: "160.00" });
   assert.equal(adaptNfseProcessTotals({ data: { ...data, reconciled: false } }).settledTotal, null);
   assert.throws(() => adaptNfseProcessTotals({ data: {} }));

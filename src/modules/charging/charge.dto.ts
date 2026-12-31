@@ -12,6 +12,7 @@ import type {
   SettleResult,
   SettlementReceiptListItem,
 } from "./charge.types.js";
+import { invoiceBasisOf, isManualAdjustment } from "./charge.invoice-basis.js";
 import type { SettlementPreview } from "./charge.service.js";
 import { chargePayableCents, isExigibleCharge } from "./charge.repository.js";
 
@@ -80,6 +81,8 @@ export function toChargeStatementDto(statement: ChargeStatement, authorNames: Re
     lines: statement.lines.map((charge) => ({
       ...toProcessChargeDto(charge, authorNames),
       ...(!isExigibleCharge(charge) || chargePayableCents(charge, statement.lines) === 0 ? { paymentNotRequired: true } : {}),
+      // Só no ajuste manual, cujo `settledAt` é sempre nulo: diz à tela se o acréscimo já foi pago junto com o encargo.
+      ...(isManualAdjustment(charge) ? { invoiceBasis: invoiceBasisOf(charge, statement.lines).basis } : {}),
     })),
     subtotals: statement.subtotals.map((entry) => ({
       kind: entry.kind,

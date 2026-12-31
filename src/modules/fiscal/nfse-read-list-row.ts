@@ -3,7 +3,7 @@ import { buildNfseReadTotals, formatNfseCents, nfseDaysInProcessing } from "./nf
 import { classifyNfseLine, NFSE_WORST_ORDER, publicRejectionReason, redactPersonalData, type NfseLineInput } from "./nfse-situation.js";
 
 export function projectNfseListRow(lines: readonly NfseLineInput[], now: Date) {
-  const { counts, withNoteTotal } = buildNfseReadTotals(null, now, lines);
+  const { counts, withNoteCount, withNoteTotal } = buildNfseReadTotals(null, now, lines);
   const worst = NFSE_WORST_ORDER.find((situation) => counts[situation] > 0) ?? null;
   let stuckDays: number | null = null;
 
@@ -21,7 +21,7 @@ export function projectNfseListRow(lines: readonly NfseLineInput[], now: Date) {
 
   return {
     worst,
-    withNote: lines.length - counts.none,
+    withNote: withNoteCount,
     confirmed: counts.confirmed,
     withNoteAmount: withNoteTotal,
     stuckDays,

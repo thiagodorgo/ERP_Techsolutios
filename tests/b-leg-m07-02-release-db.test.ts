@@ -63,6 +63,15 @@ test("T-10A/B · PostgreSQL projeta o ato real, separa evento divergente e prese
       });
       const first = await charge(common, "150.01");
       const second = await charge(common, "50.00");
+      // Acréscimo pago junto com o primeiro serviço (o carimbo dele fica vazio) e outro lançado depois do pagamento.
+      const adjustment = (total: string, createdAt: Date) => tx.processCharge.create({
+        data: {
+          tenant_id: tenantId, process_id: common, kind: "ADJUSTMENT", description: "Acréscimo", quantity: "1.00",
+          unit_amount: total, total_amount: total, adjustment_of_charge_id: first.id, created_at: createdAt,
+        },
+      });
+      const increase = await adjustment("30.00", first.created_at);
+      await adjustment("7.00", new Date(first.updated_at.getTime() + 60_000));
       assert.deepEqual(await read(), { pending: [], inconclusive: [] });
 
       const consumed = await new PrismaReleaseRepository(tx).consumeReleaseAtomic({
@@ -141,7 +150,7 @@ test("T-10A/B · PostgreSQL projeta o ato real, separa evento divergente e prese
       assert.deepEqual(projected.inconclusive, [inconclusive]);
       assert.deepEqual(
         projected.pending.map((line) => [line.chargeId, line.amountCents]).sort(),
-        [[first.id, 15001n], [second.id, 5000n]].sort(),
+        [[first.id, 15001n], [second.id, 5000n], [increase.id, 3000n]].sort(),
       );
       assert.ok(projected.pending.every((line) => line.processId === common && line.releaseId === release.id));
       assert.deepEqual(await read(), projected);
@@ -151,7 +160,7 @@ test("T-10A/B · PostgreSQL projeta o ato real, separa evento divergente e prese
 
       const document = await seedArchivedDocument(tx, { tenantId, yardId, userId, processId: common, chargeId: first.id, now });
       const afterDocument = await read();
-      assert.deepEqual(afterDocument.pending.map((line) => line.chargeId), [second.id]);
+      assert.deepEqual(afterDocument.pending.map((line) => line.chargeId).sort(), [second.id, increase.id].sort());
       assert.deepEqual(afterDocument.inconclusive, [inconclusive]);
       assert.deepEqual(await tx.fiscalDocument.findUnique({ where: { id: document.id } }), document);
       assert.deepEqual(await balance(), { documents: 1, events: 0, series: 0 });
