@@ -21,7 +21,7 @@ export async function listFinancialAccounts(context: FinancialAccountsApiContext
   if (isMockMode()) return { items: [], pagination: { ...EMPTY }, source: "mock" };
   try {
     return await readAllPages(async ({ limit, offset }) =>
-      adaptFinancialAccountsResponse(await apiRequest<unknown>(`/financial-accounts?limit=${limit}${offset ? `&offset=${offset}` : ""}`, context), "api"),
+      adaptFinancialAccountsResponse(await apiRequest<unknown>("/financial-accounts?limit=" + limit + (offset ? "&offset=" + offset : ""), context), "api"),
     );
   } catch {
     return { items: [], pagination: { ...EMPTY }, source: "fallback", fallbackReason: "Não foi possível consultar as contas." };
