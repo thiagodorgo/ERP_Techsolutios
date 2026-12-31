@@ -50,6 +50,7 @@ export type DispatchEvent = {
   readonly fromStatus?: DispatchStatus | null;
   readonly toStatus?: DispatchStatus | null;
   readonly actorUserId?: string | null;
+  readonly actorName?: string | null;
   readonly message: string;
   readonly metadata?: Record<string, unknown> | null;
   readonly createdAt: string;

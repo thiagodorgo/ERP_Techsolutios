@@ -73,7 +73,7 @@ export function DispatchDetailPanel({
                   <div className="pat-ab-detail-val">
                     {event.message}
                     {event.toStatus ? ` (${event.fromStatus ? `${getDispatchStatusLabel(event.fromStatus)} → ` : ""}${getDispatchStatusLabel(event.toStatus)})` : ""}
-                    {event.actorUserId ? ` · por ${event.actorUserId}` : ""}
+                    {event.actorName ? ` · por ${event.actorName}` : ""}
                   </div>
                 </div>
               ))

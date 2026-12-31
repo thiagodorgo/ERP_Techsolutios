@@ -1543,7 +1543,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     reach: ["users.manage"], evidence: "tests/b-cad-pessoal-gestor-auditoria-db.test.ts" },
   ...area({
     area: "usuarios", class: "SEPARA", owner: null,
-    reach: ["users.read"],
+    reach: ["users.read", "field_dispatch:create"],
     evidence: "tests/b-usuarios-criar-com-patio-db.test.ts",
   }, [
     "GET /users/options",

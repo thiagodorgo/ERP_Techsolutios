@@ -69,11 +69,14 @@ export class FieldDispatchController {
     const dispatch = await service.getForRead(actor, readRouteParam(request.params.dispatchId));
     const timeline = await service.timeline(actor, dispatch.id);
     const trackingStatus = await service.getOwnTrackingStatus(actor, dispatch);
-    const names = await this.readOperatorNames(actor, [dispatch.operatorUserId]);
+    const names = await this.readOperatorNames(actor, [
+      dispatch.operatorUserId,
+      ...timeline.flatMap((event) => (event.actorUserId ? [event.actorUserId] : [])),
+    ]);
 
     return {
       data: {
-        ...toFieldDispatchDetailDto(dispatch, timeline, names.get(dispatch.operatorUserId)),
+        ...toFieldDispatchDetailDto(dispatch, timeline, names.get(dispatch.operatorUserId), names),
         ...(trackingStatus === undefined ? {} : { trackingStatus }),
       },
     };
@@ -140,7 +143,9 @@ export class FieldDispatchController {
   }
 
   private async readOperatorNames(actor: ReturnType<typeof requireTenantContext>, operatorIds: readonly string[]) {
-    if (!this.resolveUserName || !actor.permissions.includes("users.read") || operatorIds.length === 0) {
+    // Quem reatribui precisa ver quem está com o despacho; só o nome, e dentro do mesmo alcance.
+    const mayName = actor.permissions.includes("users.read") || actor.permissions.includes("field_dispatch:reassign");
+    if (!this.resolveUserName || !mayName || operatorIds.length === 0) {
       return new Map<string, string>();
     }
     const userIds = [...new Set(operatorIds)];

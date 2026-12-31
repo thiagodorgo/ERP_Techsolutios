@@ -224,6 +224,7 @@ function adaptDispatchEvent(input: unknown): DispatchEvent | null {
     fromStatus: normalizeStatus(readString(item, ["fromStatus", "from_status"])),
     toStatus: normalizeStatus(readString(item, ["toStatus", "to_status"])),
     actorUserId: readNullableString(item, ["actorUserId", "actor_user_id"]),
+    actorName: readNullableString(item, ["actorName", "actor_name"]),
     message,
     metadata: readRecord(item.metadata) ?? null,
     createdAt,
