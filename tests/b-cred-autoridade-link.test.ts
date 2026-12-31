@@ -27,7 +27,7 @@ const UNIT_PERMISSIONS = ["authority_units:create", "authority_units:update"];
 type Options = {
   readonly scopes?: Array<{ scope_type: string; yard_id?: string }>;
   readonly yards?: Record<string, "active" | "inactive">;
-  readonly mail?: { readonly fails?: boolean } | "off";
+  readonly mail?: { readonly fails?: boolean; readonly limited?: boolean } | "off";
   readonly portalUrl?: string;
 };
 
@@ -43,7 +43,7 @@ function harness(options: Options = {}) {
       links: new InMemoryAuthorityAccessLinkRepository(repository),
       delivery: {
         isAvailable: () => mail !== "off",
-        admit: () => true,
+        admit: () => mail === "off" || !mail.limited,
         send: async (message) => {
           if (mail !== "off" && mail.fails) throw new Error(`falha do transporte: ${message.text}`);
           outbox.push(message);
@@ -409,6 +409,19 @@ test("CRED-LINK-06 e-mail desligado: nasce Aguardando envio e reenviar dá 503 s
   assert.equal(h.repository.accessLinks.length, 1);
   assert.ok(h.repository.accessLinks[0]!.revokedAt);
   assert.equal(h.repository.accessLinks[0]!.sentAt, null);
+});
+
+test("CRED-LINK-06b limite de envios: reenviar dá 429 com motivo próprio e não emite link", async () => {
+  const h = harness({ mail: { limited: true } });
+  const { credential, delivery } = await h.service.create(h.actor, body());
+  assert.equal(delivery, "rate_limited");
+  await withConsole(h.service, h.actor, async (call) => {
+    const resend = await call("POST", `/${credential.id}/access-link`, {});
+    assert.equal(resend.status, 429);
+    assert.match(resend.text, /delivery_rate_limited/);
+  });
+  assert.equal(h.repository.accessLinks.length, 0);
+  assert.equal(h.outbox.length, 0);
 });
 
 test("CRED-LINK-07 e-mail ligado: envia uma vez, revoga o link anterior e o token fica fora de resposta, auditoria e log", async () => {

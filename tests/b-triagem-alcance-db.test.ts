@@ -215,9 +215,23 @@ if (!databaseUrl) {
     assert.equal(antes.status, 200, JSON.stringify(antes.body));
     assert.deepEqual([antes.body.data.status, antes.body.data.statusLabel], [EM_ANALISE, "Pedido recebido, em análise"]);
     assert.equal((await aceitarRevisado(m, m.gestor, pedido.id)).status, 200);
-    assert.equal((await acompanhar(m, pedido.credential_id, callId)).body.data.status, EM_ANALISE);
+    // Book 07 D3: aceito (com OS) e sem guincho já não é "em análise".
+    const ACEITO = ["awaiting_tow", "Pedido aceito, aguardando o guincho"];
+    const aceito = async () => {
+      const { data } = (await acompanhar(m, pedido.credential_id, callId)).body;
+      return [data.status, data.statusLabel];
+    };
+    assert.deepEqual(await aceito(), ACEITO);
     assert.equal((await acompanhar(m, alheia, callId)).status, 404);
-    await despachar(m, (await linha(m, pedido.id)).work_order_id!);
+    // Despacho em rascunho ainda não é guincho: o órgão continua vendo "aceito".
+    const os = (await linha(m, pedido.id)).work_order_id!;
+    const operador = await pessoa(m, "field_technician", "empresa");
+    await m.h.admin.$executeRaw`
+      INSERT INTO field_dispatches (tenant_id, work_order_id, operator_user_id, status, metadata)
+      VALUES (${m.org}::uuid, ${os}::uuid, ${operador.userId}::uuid, 'draft', '{}'::jsonb)`;
+    assert.deepEqual(await aceito(), ACEITO);
+    await m.h.admin.$executeRaw`DELETE FROM field_dispatches WHERE work_order_id = ${os}::uuid`;
+    await despachar(m, os);
     const depois = await acompanhar(m, pedido.credential_id, callId);
     assert.equal(depois.status, 200, JSON.stringify(depois.body));
     assert.equal(depois.body.data.status, "on_route");

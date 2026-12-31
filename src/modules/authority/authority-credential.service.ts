@@ -48,7 +48,7 @@ type RawRecord = Record<string, unknown>;
 // O que o cadastro fez, para a auditoria. Nenhuma senha: o agente cria a dele pelo link (B-CRED-AUTORIDADE-LINK).
 export type ProvisionResult = {
   readonly credential: AuthorityCredential;
-  readonly delivery: "sent" | "unavailable" | "failed";
+  readonly delivery: AccessLinkSendResult["delivery"];
   readonly createdUnits: readonly AuthorityUnit[];
   readonly yardFilledUnitId: string | null;
 };

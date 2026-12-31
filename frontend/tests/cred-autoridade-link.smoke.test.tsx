@@ -189,6 +189,11 @@ test("CRED-LINK-17 Aguardando envio com Reenviar link; 503 mantém o estado e re
   assert.deepEqual(reads, ["/authority-credentials"], "releu a lista");
   assert.match(text(card("Aguardando envio")), /^1/, "continua aguardando");
 
+  answers = [refusal(429, "delivery_rate_limited")];
+  await click(button("Reenviar link"));
+  says("O limite de envios do link foi atingido e o e-mail não foi enviado.");
+  says("Tente de novo daqui a 20 minutos.");
+
   const sent = { ...credentials[0]!, accessStatus: "LINK_SENT", accessLinkExpiresAt: future };
   answers = [() => { credentials = [sent, ...credentials.slice(1)]; return reply(200, { data: sent }); }];
   await click(button("Reenviar link"));
