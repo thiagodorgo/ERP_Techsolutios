@@ -4,7 +4,7 @@
     "n": 1
   },
   "ROTA GET /api/v1/auction-events/:eventId/lot-notices": {
-    "classe": "SEM-ALCANCE-CAMPO",
+    "classe": "LEITURA",
     "n": 1
   },
   "ROTA POST /api/v1/auction-events/:eventId/lot-notices/:noticeId/retry": {
@@ -4732,15 +4732,15 @@
   "n": 1
  },
  "ROTA GET /api/v1/auction-receipt-imports": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "LEITURA",
   "n": 1
  },
  "ROTA GET /api/v1/auction-receipt-imports/:importId": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "LEITURA",
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/auction/accounting": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "LEITURA",
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/auction/accounting": {
