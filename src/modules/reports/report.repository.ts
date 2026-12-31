@@ -382,7 +382,7 @@ export function buildFinancialScopePredicate(input: FinancialReportQuery): Prism
   // (nunca mais a conta nem o processo; o braço pela conta sai).
   if (input.branchId) explicit.push({ yard: { tenant_id: input.tenantId, branch_id: input.branchId } });
   if (input.yardId) explicit.push({ yard_id: input.yardId });
-  if (input.teamId) explicit.push({ work_order: { impound_processes: { some: { tenant_id: input.tenantId, uop_id: input.teamId } } } });
+  if (input.teamId) explicit.push({ work_order: { impound_processes: { some: { tenant_id: input.tenantId, OR: [{ authority_unit_id: input.teamId }, { uop_id: input.teamId }] } } } });
   if (input.authorityId) explicit.push({ work_order: { impound_processes: { some: { tenant_id: input.tenantId, profile_id: input.authorityId } } } });
   const allowed = allowedFinancialScopePredicate(input);
   if (allowed) explicit.push(allowed);

@@ -131,6 +131,7 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
             entered_at: true,
             branch_id: true,
             uop_id: true,
+            authority_unit_id: true,
             yard_id: true,
             profile_id: true,
             service_order_id: true,
@@ -168,6 +169,7 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
           entered_at: true,
           branch_id: true,
           uop_id: true,
+          authority_unit_id: true,
           yard_id: true,
           profile_id: true,
           service_order_id: true,
@@ -236,7 +238,7 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
       basePredicates.push(Prisma.sql`process.status = ANY(${[...query.statuses]}::text[])`);
     }
     if (query.branchId) basePredicates.push(Prisma.sql`process.branch_id = ${query.branchId}::uuid`);
-    if (query.uopId) basePredicates.push(Prisma.sql`process.uop_id = ${query.uopId}::uuid`);
+    if (query.uopId) basePredicates.push(Prisma.sql`(process.authority_unit_id = ${query.uopId}::uuid OR process.uop_id = ${query.uopId}::uuid)`);
     if (query.yardId) basePredicates.push(Prisma.sql`process.yard_id = ${query.yardId}::uuid`);
     if (query.search) basePredicates.push(Prisma.sql`process.vehicle_plate ILIKE ${`%${query.search}%`}`);
     if (query.scope) {
@@ -397,24 +399,29 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
   ): Promise<YardProcessSummary[]> {
     const branchIds = new Set<string>();
     const yardIds = new Set<string>();
+    const uopIds = new Set<string>();
     for (const item of items) {
       if (item.branchId) branchIds.add(item.branchId);
-      if (item.uopId) branchIds.add(item.uopId);
+      if (item.uopId) { branchIds.add(item.uopId); uopIds.add(item.uopId); }
       if (item.yardId) yardIds.add(item.yardId);
     }
-    const [branches, yards] = await Promise.all([
+    const [branches, yards, units] = await Promise.all([
       branchIds.size === 0
         ? []
         : this.client.branch.findMany({ where: { tenant_id: tenantId, id: { in: [...branchIds] } }, select: { id: true, name: true } }),
       yardIds.size === 0
         ? []
         : this.client.yard.findMany({ where: { tenant_id: tenantId, id: { in: [...yardIds] } }, select: { id: true, name: true } }),
+      uopIds.size === 0
+        ? []
+        : this.client.authorityUnit.findMany({ where: { tenant_id: tenantId, id: { in: [...uopIds] } }, select: { id: true, name: true } }),
     ]);
     const branchNameById = new Map(branches.map((branch) => [branch.id, branch.name]));
+    const unitNameById = new Map(units.map((unit) => [unit.id, unit.name]));
     const yardNameById = new Map(yards.map((yard) => [yard.id, yard.name]));
     return items.map((item) => {
       const branchName = item.branchId ? branchNameById.get(item.branchId) : undefined;
-      const uopName = item.uopId ? branchNameById.get(item.uopId) : undefined;
+      const uopName = item.uopId ? unitNameById.get(item.uopId) ?? branchNameById.get(item.uopId) : undefined;
       const yardName = item.yardId ? yardNameById.get(item.yardId) : undefined;
       return {
         ...item,
@@ -748,7 +755,7 @@ function buildYardProcessWhere(tenantId: string, query: YardProcessQuery): Prism
     tenant_id: tenantId,
     ...(query.statuses && query.statuses.length > 0 ? { status: { in: [...query.statuses] } } : {}),
     ...(query.branchId ? { branch_id: query.branchId } : {}),
-    ...(query.uopId ? { uop_id: query.uopId } : {}),
+    ...(query.uopId ? { AND: [{ OR: [{ authority_unit_id: query.uopId }, { uop_id: query.uopId }] }] } : {}),
     ...(query.yardId ? { yard_id: query.yardId } : {}),
     ...(query.search ? { vehicle_plate: { contains: query.search, mode: "insensitive" } } : {}),
     ...(query.scope
@@ -764,6 +771,11 @@ function buildYardProcessWhere(tenantId: string, query: YardProcessQuery): Prism
   };
 }
 
+// A unidade de Órgãos e unidades ou, no processo antigo, a UOP de filial.
+function uopReference(id: string | null): { readonly uopId?: string } {
+  return id === null ? {} : { uopId: id };
+}
+
 function mapYardProcess(row: {
   readonly id: string;
   readonly status: string;
@@ -771,6 +783,7 @@ function mapYardProcess(row: {
   readonly entered_at: Date | null;
   readonly branch_id: string | null;
   readonly uop_id: string | null;
+  readonly authority_unit_id: string | null;
   readonly yard_id: string | null;
   readonly profile_id: string;
   readonly service_order_id: string | null;
@@ -787,7 +800,7 @@ function mapYardProcess(row: {
     ...(row.vehicle_plate === null ? {} : { vehiclePlate: row.vehicle_plate }),
     ...(vehicleInspectionType ? { vehicleInspectionType } : {}),
     ...(row.branch_id === null ? {} : { branchId: row.branch_id }),
-    ...(row.uop_id === null ? {} : { uopId: row.uop_id }),
+    ...uopReference(row.authority_unit_id ?? row.uop_id),
     ...(row.yard_id === null ? {} : { yardId: row.yard_id }),
   };
 }

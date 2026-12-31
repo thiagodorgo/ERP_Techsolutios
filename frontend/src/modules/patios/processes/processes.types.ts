@@ -361,7 +361,10 @@ export type OperationalProfile = {
 export type ProcessBranchOption = { readonly id: string; readonly name: string };
 export type ProcessBranchOptions = {
   readonly sectors: readonly ProcessBranchOption[];
+  // Unidades de Órgãos e unidades que valem para o pátio.
   readonly uops: readonly ProcessBranchOption[];
+  // UOPs do cadastro de Filiais, usadas pelos processos antigos: só o filtro da lista as oferece.
+  readonly formerUops?: readonly ProcessBranchOption[];
   readonly defaultBranchId: string | null;
   readonly defaultUopId: string | null;
 };

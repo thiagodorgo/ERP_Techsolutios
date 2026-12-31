@@ -3936,3 +3936,16 @@ Se o limite veio do envio, o documento aguarda na fila; se veio de consulta apó
 ambíguo, continua indeterminado até a consulta seguinte, sem autorizar reenvio.
 O código nacional de tributação acompanha a classificação congelada do serviço e
 não é substituído por um padrão do emitente.
+
+## Campo UOP do processo de custódia (31/12)
+
+O campo UOP usa o cadastro Órgãos e unidades. O contrato mantém os nomes: `uop_id` na abertura e nos filtros, `uopId` e
+`uopName` na resposta. O processo novo aponta para a unidade; o processo antigo continua com a UOP do cadastro de Filiais.
+
+- `GET /impound-processes/branch-options?yard_id=` (`impound:read`): `uops` traz `id` e `name` das unidades operacionais
+  ativas ligadas ao pátio, mais as que não têm pátio nenhum. `defaultUopId` só vem quando há uma única unidade ligada ao
+  pátio. `formerUops` traz as UOPs de filial do pátio e serve apenas ao filtro da lista.
+- `POST /impound-processes`: `uop_id` de outra organização responde 404; de outro pátio, 400 `uop_yard_mismatch`; de outro
+  tipo, 400 `invalid_unit_kind`; inativa, 422 `uop_inactive`. O id de uma UOP de filial ainda é aceito, com a regra antiga.
+- Relatório de entradas e saídas: a unidade como filtro só estreita o alcance da pessoa. A UOP de filial sem concessão
+  continua respondendo 403 `scope_forbidden`.

@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
+import { getMemoryAuthorityUnitRepository } from "../authority/authority-unit.repository.js";
 import type { BranchRepository } from "../branches/branch.repository.js";
 import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { FiscalDocumentRepository } from "../fiscal/fiscal-document.repository.js";
@@ -138,7 +139,7 @@ export class PrismaAuctionPickupReportRepository implements AuctionPickupReportR
                  b.id AS "branchId", b.name AS "branchName",
                  vt.name AS "vehicleType", p.removal_document_number AS "removalDocument",
                  p.vehicle_chassis AS chassis, p.status AS "processStatus",
-                 p.owner_name AS "ownerName", uop.name AS "uopName",
+                 p.owner_name AS "ownerName", COALESCE(unit.name, uop.name) AS "uopName",
                  dfe.document_type AS "dfeType", dfe.number AS "dfeNumber", dfe.issued_at AS "dfeIssuedAt", dfe.status AS "dfeStatus",
                  sale.sold_amount
           FROM auction_pickups ap
@@ -146,6 +147,7 @@ export class PrismaAuctionPickupReportRepository implements AuctionPickupReportR
           LEFT JOIN yards y ON y.tenant_id = ap.tenant_id AND y.id = p.yard_id
           LEFT JOIN branches b ON b.tenant_id = ap.tenant_id AND b.id = y.branch_id
           LEFT JOIN branches uop ON uop.tenant_id = p.tenant_id AND uop.id = p.uop_id
+          LEFT JOIN authority_units unit ON unit.tenant_id = p.tenant_id AND unit.id = p.authority_unit_id
           LEFT JOIN vehicle_types vt ON vt.tenant_id = p.tenant_id AND vt.id = p.vehicle_type_id
           LEFT JOIN LATERAL (
             SELECT d.document_type, d.number, d.issued_at, d.status
@@ -315,7 +317,9 @@ export class MemoryAuctionPickupReportRepository implements AuctionPickupReportR
       const pickupSale = attempts.find((attempt) => attempt.roundNumber === authorization.soldRound && attempt.outcome === "SOLD");
       const edict = state?.edicts.find((item) => item.roundNumber === authorization.soldRound);
       const branch = yard?.branchId ? await this.branches.findById(tenantId, yard.branchId) : undefined;
-      const uop = process.uopId ? await this.branches.findById(tenantId, process.uopId) : undefined;
+      const uop = process.authorityUnitId
+        ? await getMemoryAuthorityUnitRepository().findById(tenantId, process.authorityUnitId)
+        : process.uopId ? await this.branches.findById(tenantId, process.uopId) : undefined;
       const owners = includeOwnerReference && process.ownerName?.trim()
         ? await getMemoryProcessPartyRoleRepositoryForTests().findActiveByRole(tenantId, process.id, "OWNER")
         : [];

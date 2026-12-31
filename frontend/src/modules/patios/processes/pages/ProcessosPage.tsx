@@ -66,7 +66,7 @@ import {
   showReleasedWindowNotice,
 } from "../processes.list";
 import { getProcessFiltersPreference, listProcessBranchOptions, listProcessesFromApi, saveProcessFiltersPreference } from "../processes.service";
-import type { ImpoundQueueFilter, PersonGap, ProcessBranchOption, ProcessCreateWarning, ProcessListItem, ProcessesFilters, ProcessRestrictionFilter, ProcessStatusFilter } from "../processes.types";
+import type { ImpoundQueueFilter, PersonGap, ProcessBranchOption, ProcessBranchOptions, ProcessCreateWarning, ProcessListItem, ProcessesFilters, ProcessRestrictionFilter, ProcessStatusFilter } from "../processes.types";
 import { useProcessCounts, useProcesses } from "../useProcesses";
 import { towDriversOf, useRemovalPartyOptions, withSupplier } from "../removal-parties";
 import type { PartyOption } from "../removal-parties";
@@ -331,7 +331,7 @@ export function ProcessosPage() {
     if (!activeContext || !yardFilter) return undefined;
     let active = true;
     void listProcessBranchOptions(context, yardFilter).then(
-      (data) => { if (active) setUops({ yardId: yardFilter, items: data.uops, failed: false }); },
+      (data) => { if (active) setUops({ yardId: yardFilter, items: uopFilterOptions(data), failed: false }); },
       () => { if (active) setUops({ yardId: yardFilter, items: [], failed: true }); },
     );
     return () => { active = false; };
@@ -1040,6 +1040,11 @@ function ProcessRowDetail({
       </div>
     </div>
   );
+}
+
+// O filtro acha o processo novo (unidade de Órgãos e unidades) e o antigo (UOP do cadastro de Filiais).
+export function uopFilterOptions(options: ProcessBranchOptions): readonly ProcessBranchOption[] {
+  return [...options.uops, ...(options.formerUops ?? []).map((uop) => ({ id: uop.id, name: `${uop.name} (processos antigos)` }))];
 }
 
 // B-LEG-M12-12b — "Setor · UOP" da lista: os nomes que o servidor resolve; sem UOP, só o setor.

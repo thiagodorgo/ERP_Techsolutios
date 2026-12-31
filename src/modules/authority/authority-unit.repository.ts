@@ -89,6 +89,16 @@ export interface AuthorityUnitRepository {
   yardStates(tenantId: string, unitIds: readonly string[]): Promise<ReadonlyMap<string, AuthorityUnitYard>>;
 }
 
+// Opção do campo UOP na abertura do processo. `linked`: o cadastro liga a unidade a este pátio; sem ligação a pátio
+// nenhum, a unidade vale para todos, mas nunca é o padrão.
+export type EntryUnitOption = { readonly id: string; readonly name: string; readonly linked: boolean };
+
+export interface EntryUnitReader {
+  findById(tenantId: string, id: string): Promise<AuthorityUnit | undefined>;
+  listEntryUnits(tenantId: string, yardId: string): Promise<readonly EntryUnitOption[]>;
+  unitNames(tenantId: string, unitIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
+}
+
 export type AuthorityUnitYard = { readonly name: string; readonly active: boolean };
 
 // ── InMemory (dev/test) ────────────────────────────────────────────────────────────────────────────────────────
@@ -118,7 +128,7 @@ function matchesFilter(row: Row, filter: AuthorityUnitListFilter | undefined): b
   return true;
 }
 
-export class InMemoryAuthorityUnitRepository implements AuthorityUnitRepository {
+export class InMemoryAuthorityUnitRepository implements AuthorityUnitRepository, EntryUnitReader {
   private readonly rows: Row[] = [];
   private readonly selectedYards = new WeakMap<Row, Set<string>>();
 
@@ -249,6 +259,19 @@ export class InMemoryAuthorityUnitRepository implements AuthorityUnitRepository 
     return new Map(withYard.map((row) => [row.id, { name: "Pátio", active: true }]));
   }
 
+  async listEntryUnits(tenantId: string, yardId: string): Promise<readonly EntryUnitOption[]> {
+    return this.rows
+      .filter((row) => row.tenantId === tenantId && row.kind === "UOP" && row.isActive)
+      .flatMap((row) => {
+        const yards = new Set([...(this.selectedYards.get(row) ?? []), ...(row.defaultYardId ? [row.defaultYardId] : [])]);
+        return yards.size === 0 || yards.has(yardId) ? [{ id: row.id, name: row.name, linked: yards.has(yardId) }] : [];
+      });
+  }
+
+  async unitNames(tenantId: string, unitIds: readonly string[]): Promise<ReadonlyMap<string, string>> {
+    return new Map(this.rows.filter((row) => row.tenantId === tenantId && unitIds.includes(row.id)).map((row) => [row.id, row.name]));
+  }
+
   reset(): void {
     this.rows.length = 0;
   }
@@ -318,7 +341,7 @@ function fromPrisma(row: PrismaRow): AuthorityUnit {
   };
 }
 
-export class PrismaAuthorityUnitRepository implements AuthorityUnitRepository {
+export class PrismaAuthorityUnitRepository implements AuthorityUnitRepository, EntryUnitReader {
   constructor(private readonly prismaClient: PrismaClient) {}
 
   listPortalYards(tenantId: string, id: string): Promise<PortalAuthorityYards | undefined> {
@@ -521,6 +544,33 @@ export class PrismaAuthorityUnitRepository implements AuthorityUnitRepository {
         WHERE u.tenant_id = ${tenantId}::uuid AND u.id = ANY(${[...unitIds]}::uuid[])
       `;
       return new Map(rows.map((row) => [row.unit_id, { name: row.name, active: row.active }]));
+    });
+  }
+
+  async listEntryUnits(tenantId: string, yardId: string): Promise<readonly EntryUnitOption[]> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const rows = await tx.authorityUnit.findMany({
+        where: {
+          tenant_id: tenantId,
+          kind: "UOP",
+          is_active: true,
+          OR: [
+            { default_yard_id: yardId },
+            { yard_links: { some: { yard_id: yardId, is_active: true } } },
+            { default_yard_id: null, yard_links: { none: { is_active: true } } },
+          ],
+        },
+        select: { id: true, name: true, default_yard_id: true, yard_links: { where: { yard_id: yardId, is_active: true }, select: { yard_id: true } } },
+      });
+      return rows.map((row) => ({ id: row.id, name: row.name, linked: row.default_yard_id === yardId || row.yard_links.length > 0 }));
+    });
+  }
+
+  async unitNames(tenantId: string, unitIds: readonly string[]): Promise<ReadonlyMap<string, string>> {
+    if (unitIds.length === 0) return new Map();
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const rows = await tx.authorityUnit.findMany({ where: { tenant_id: tenantId, id: { in: [...unitIds] } }, select: { id: true, name: true } });
+      return new Map(rows.map((row) => [row.id, row.name]));
     });
   }
 }

@@ -878,6 +878,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       profileId: input.profileId,
       branchId: input.branchId,
       uopId: input.uopId,
+      authorityUnitId: input.authorityUnitId,
       supplierId: input.supplierId,
       towDriverId: input.towDriverId,
       authorityCredentialId: input.authorityCredentialId,
@@ -1088,7 +1089,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => !input.unassignedYard || process.yardId == null)
       .filter((process) => input.profileId === undefined || process.profileId === input.profileId)
       .filter((process) => input.branchId === undefined || process.branchId === input.branchId)
-      .filter((process) => input.uopId === undefined || process.uopId === input.uopId)
+      .filter((process) => input.uopId === undefined || process.uopId === input.uopId || process.authorityUnitId === input.uopId)
       .filter((process) => input.supplierId === undefined || process.supplierId === input.supplierId)
       .filter((process) => input.towDriverId === undefined || process.towDriverId === input.towDriverId)
       .filter((process) => input.vehicleTypeId === undefined || process.vehicleTypeId === input.vehicleTypeId)
@@ -1797,7 +1798,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       vehicleBrand: origin.vehicleBrand, vehicleModel: origin.vehicleModel, vehicleColor: origin.vehicleColor,
       vehicleYear: origin.vehicleYear, vehicleCategory: origin.vehicleCategory, vehicleTypeId: origin.vehicleTypeId,
       vehicleUnidentified: origin.vehicleUnidentified, unidentifiedReason: origin.unidentifiedReason,
-      yardId: origin.yardId, profileId: origin.profileId, branchId: origin.branchId, uopId: origin.uopId,
+      yardId: origin.yardId, profileId: origin.profileId, branchId: origin.branchId, uopId: origin.uopId, authorityUnitId: origin.authorityUnitId,
       originAuthority: origin.originAuthority, identityId: origin.identityId, originProcessId: origin.id,
       declaredEnteredAt: input.entryOnArrival ? undefined : declaredEnteredAt,
       createdBy: input.actorId, updatedBy: input.actorId,
