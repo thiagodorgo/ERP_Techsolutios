@@ -167,49 +167,51 @@ export function EntryDetail({
         </div>
       ) : null}
 
-      <div className="pat-ab-detail-actions">
-        {!entry.reconciled && canReconcile ? (
-          <button type="button" className="pat-btn pat-btn--primary" onClick={onReconcile} disabled={busy}>
-            <Check size={14} aria-hidden="true" />
-            Conciliar
-          </button>
-        ) : null}
-        {entry.reconciled && canReconcile && canUnreconcile ? (
-          <button type="button" className="pat-btn pat-btn--primary" onClick={() => setStep("unreconcile")} disabled={busy || step !== null}>
-            <Undo2 size={14} aria-hidden="true" />
-            Desfazer conciliação
-          </button>
-        ) : null}
-        {inReversal ? null : entry.reconciled ? (
-          <>
-            <button type="button" className="pat-btn" disabled aria-describedby={`trava-${entry.id}`}>
-              Estornar
+      {step && !undoReasonFor ? null : (
+        <div className="pat-ab-detail-actions">
+          {!entry.reconciled && canReconcile ? (
+            <button type="button" className="pat-btn pat-btn--primary" onClick={onReconcile} disabled={busy}>
+              <Check size={14} aria-hidden="true" />
+              Conciliar
             </button>
-            <button type="button" className="pat-btn" disabled aria-describedby={`trava-${entry.id}`}>
-              Excluir
+          ) : null}
+          {entry.reconciled && canReconcile && canUnreconcile ? (
+            <button type="button" className="pat-btn pat-btn--primary" onClick={() => setStep("unreconcile")} disabled={busy || step !== null}>
+              <Undo2 size={14} aria-hidden="true" />
+              Desfazer conciliação
             </button>
-          </>
-        ) : (
-          <>
-            {!entry.reconciled && canReverse ? (
-              <button type="button" className="pat-btn" onClick={() => setStep("reverse")} disabled={busy || step !== null}>
-                <Undo2 size={14} aria-hidden="true" />
+          ) : null}
+          {inReversal ? null : entry.reconciled ? (
+            <>
+              <button type="button" className="pat-btn" disabled aria-describedby={`trava-${entry.id}`}>
                 Estornar
               </button>
-            ) : null}
-            {!entry.reconciled && canDelete ? (
-              <button type="button" className="pat-btn" onClick={() => setStep("delete")} disabled={busy || step !== null}>
+              <button type="button" className="pat-btn" disabled aria-describedby={`trava-${entry.id}`}>
                 Excluir
               </button>
-            ) : null}
-          </>
-        )}
-        {!canReconcile ? (
-          <span className="pat-cell-muted" style={{ fontSize: 12, display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <Lock size={13} aria-hidden="true" /> Seu perfil só consulta o extrato.
-          </span>
-        ) : null}
-      </div>
+            </>
+          ) : (
+            <>
+              {!entry.reconciled && canReverse ? (
+                <button type="button" className="pat-btn" onClick={() => setStep("reverse")} disabled={busy || step !== null}>
+                  <Undo2 size={14} aria-hidden="true" />
+                  Estornar
+                </button>
+              ) : null}
+              {!entry.reconciled && canDelete ? (
+                <button type="button" className="pat-btn" onClick={() => setStep("delete")} disabled={busy || step !== null}>
+                  Excluir
+                </button>
+              ) : null}
+            </>
+          )}
+          {!canReconcile ? (
+            <span className="pat-cell-muted" style={{ fontSize: 12, display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <Lock size={13} aria-hidden="true" /> Seu perfil só consulta o extrato.
+            </span>
+          ) : null}
+        </div>
+      )}
       {inReversal ? (
         <p style={{ fontSize: 12, color: "var(--tela-texto-3)", margin: 0 }}>
           {entry.reversalOf !== null ? "Este lançamento é o estorno de outro e não se desfaz." : "Este lançamento já foi estornado."}

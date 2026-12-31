@@ -486,7 +486,7 @@ export function FinancialTab({
                       {editing ? (
                         <input className="ondas-financialtab-13"  value={edit.quantity} inputMode="decimal" onChange={(e) => setEdit({ ...edit, quantity: e.target.value })} />
                       ) : (
-                        item.quantity
+                        formatQuantityInput(item.quantity)
                       )}
                     </td>
                     <td className="ondas-financialtab-12" >
