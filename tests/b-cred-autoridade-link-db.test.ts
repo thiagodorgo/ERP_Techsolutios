@@ -84,7 +84,7 @@ if (!databaseUrl) {
     const credentials = new PrismaAuthorityCredentialRepository(w.h.client);
     const service = new AuthorityAccessLinkService({
       links,
-      delivery: { isAvailable: () => true, send: async (message) => void outbox.push(message.text) },
+      delivery: { isAvailable: () => true, admit: () => true, send: async (message) => void outbox.push(message.text) },
       portalUrl: "https://portal.example.com",
     });
     const send = async (org: Org, credentialId: string) => {

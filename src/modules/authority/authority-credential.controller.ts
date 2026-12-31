@@ -88,6 +88,9 @@ export class AuthorityCredentialController {
       severity: "info",
       metadata: { accessStatus: credential.accessStatus, delivery: result.delivery },
     });
+    if (result.delivery === "rate_limited") {
+      throw new AuthorityCredentialError(429, "ACCESS_LINK_RATE_LIMITED", "delivery_rate_limited", "The access link sending limit was reached.");
+    }
     if (result.delivery !== "sent") {
       throw new AuthorityCredentialError(503, "ACCESS_LINK_DELIVERY_UNAVAILABLE", "delivery_unavailable", "The access link could not be sent.");
     }

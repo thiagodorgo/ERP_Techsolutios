@@ -870,6 +870,12 @@ tarefa, com permissão `ses:SendEmail` só na identidade do domínio).
 | `EMAIL_LINK_BASE_URL` | vazio | com `ses`: exatamente `https://<host>` (ex.: `https://erp.exemplo.com.br`), sem porta, caminho, consulta, fragmento nem barra final |
 | `EMAIL_SEND_TIMEOUT_MS` | `5000` | inteiro de 1000 a 15000 |
 | `BILLING_WEBHOOK_TRUSTED_PROXY_HOPS` | `0` | com `ses` em produção: `1` (o boot recusa `0`) |
+| `AUTHORITY_PORTAL_PUBLIC_URL` | vazio | endereço público do portal da autoridade, `https://<host>` (ex.: `https://portal.exemplo.com.br`) |
+
+- `AUTHORITY_PORTAL_PUBLIC_URL` monta o link "criar senha" enviado ao agente da autoridade
+  (`<endereço>/#criar-senha=…`), pelo mesmo remetente SES. Sem ela, ou sem `ses`, nenhum link é emitido: a credencial fica
+  em Aguardando envio e o reenvio responde `503 delivery_unavailable`. O boot **não** recusa por falta dela. O reenvio tem
+  o limite do convite (3 por hora por credencial, 30 por hora por organização; acima, `429 delivery_rate_limited`).
 
 - Com `ses`, configuração incompleta recusa o boot em qualquer ambiente; a mensagem nomeia a variável e não ecoa o valor.
 - **Por que `BILLING_WEBHOOK_TRUSTED_PROXY_HOPS=1` com `ses` em produção (B-SENHA-CONVITE, F2):** o login, o pedido de

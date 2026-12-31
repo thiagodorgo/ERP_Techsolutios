@@ -369,7 +369,9 @@ class _RequestCard extends StatelessWidget {
     final muted = TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo);
     final missing = item.missingLabels;
     final plate = item.plate ?? 'Sem placa';
-    final situation = item.situation.labelFor(offlineQueue: offlineQueue);
+    final situation = item.awaitingTow
+        ? 'Aceito, aguarda guincho'
+        : item.situation.labelFor(offlineQueue: offlineQueue);
     final heading = Row(
       children: [
         Expanded(

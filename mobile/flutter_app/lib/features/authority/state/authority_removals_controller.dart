@@ -24,7 +24,11 @@ class AuthorityRemovalsState {
     this.failure,
     this.storageFailed = false,
     this.pendingPhotos = const {},
+    this.joinedIds = const {},
   });
+
+  /// Envios que o servidor juntou a um pedido já em andamento (`client_action_id`).
+  final Set<String> joinedIds;
 
   final bool loading;
   final bool refreshing;
@@ -92,6 +96,7 @@ class AuthorityRemovalsState {
     bool clearFailure = false,
     bool? storageFailed,
     Map<String, int>? pendingPhotos,
+    Set<String>? joinedIds,
   }) => AuthorityRemovalsState(
     loading: loading ?? this.loading,
     refreshing: refreshing ?? this.refreshing,
@@ -101,6 +106,7 @@ class AuthorityRemovalsState {
     failure: clearFailure ? null : (failure ?? this.failure),
     storageFailed: storageFailed ?? this.storageFailed,
     pendingPhotos: pendingPhotos ?? this.pendingPhotos,
+    joinedIds: joinedIds ?? this.joinedIds,
   );
 }
 
@@ -217,6 +223,9 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
     return action.clientActionId;
   }
 
+  void markJoined(String clientActionId) =>
+      state = state.copyWith(joinedIds: {...state.joinedIds, clientActionId});
+
   Future<void> retry(String clientActionId) async {
     final session = _session;
     final generation = _generation;
@@ -269,8 +278,15 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
         failure = await queue.drain(
           owner,
           stillOwner: stillOwner,
-          send: (body) =>
-              request(() => repository.sendRemoval(session.token, body)),
+          send: (body) async {
+            final receipt = await request(
+              () => repository.sendRemoval(session.token, body),
+            );
+            if (receipt.joined && stillOwner()) {
+              markJoined('${body['client_action_id']}');
+            }
+            return receipt;
+          },
           sendPhoto: (target, id, photo) => request(
             () => repository.sendRemovalPhoto(session.token, target, id, photo),
           ),

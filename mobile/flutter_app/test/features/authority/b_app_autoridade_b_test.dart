@@ -66,6 +66,9 @@ class _Servidor extends AuthorityRepository {
   /// O servidor grava, mas a resposta se perde.
   bool perdeResposta = false;
 
+  /// O servidor juntou o envio a um pedido em andamento.
+  bool junta = false;
+
   @override
   Future<AuthorityRemovalReceipt> sendRemoval(
     String token,
@@ -87,7 +90,7 @@ class _Servidor extends AuthorityRepository {
         ),
       );
     }
-    return const AuthorityRemovalReceipt();
+    return AuthorityRemovalReceipt(joined: junta);
   }
 
   @override
@@ -533,6 +536,37 @@ void main() {
       );
       expect(find.text('Acesso não permitido'), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
+    });
+
+    testWidgets('pedido repetido avisa que foi juntado', (tester) async {
+      final servidor = await monta(
+        tester,
+        const AuthorityRequestRemovalScreen(),
+      );
+      servidor.junta = true;
+      final botao = find.widgetWithText(PsPrimaryButton, 'Pedir remoção');
+      await tester.ensureVisible(botao);
+      await tester.tap(botao);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Já havia um pedido seu'), findsOneWidget);
+    });
+
+    testWidgets('pedido aceito diz que aguarda o guincho', (tester) async {
+      final servidor = await monta(
+        tester,
+        AuthorityHomeScreen(session: _sessao('a')),
+      );
+      servidor.itens['jwe-a'] = [
+        AuthorityRequestItem.fromServer({
+          'plate': 'ACE4A00',
+          'situation': 'received',
+          'awaiting_tow': true,
+          'requested_at': DateTime.now().toUtc().toIso8601String(),
+        }),
+      ];
+      await tester.pump(const Duration(minutes: 15));
+      await tester.pumpAndSettle();
+      expect(find.text('Aceito, aguarda guincho'), findsOneWidget);
     });
 
     testWidgets('mostra o que falta e deixa enviar vazio', (tester) async {

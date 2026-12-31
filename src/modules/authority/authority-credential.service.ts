@@ -33,7 +33,9 @@ import {
   resolveActorAccessScope,
   type EffectiveUserAccessScope,
 } from "../core-saas/access-scope/user-access-scope.js";
-import { createDefaultAuthorityAccessLinkDelivery } from "./authority-access-link.delivery.js";
+import { createTransactionalEmailSender, emailDeliveryConfigFromEnv } from "../../infra/email/create-email-sender.js";
+import { createLogger } from "../../infra/logging/logger.js";
+import { createAuthorityAccessLinkDelivery } from "./authority-access-link.delivery.js";
 import {
   InMemoryAuthorityAccessLinkRepository,
   PrismaAuthorityAccessLinkRepository,
@@ -46,7 +48,7 @@ type RawRecord = Record<string, unknown>;
 // O que o cadastro fez, para a auditoria. Nenhuma senha: o agente cria a dele pelo link (B-CRED-AUTORIDADE-LINK).
 export type ProvisionResult = {
   readonly credential: AuthorityCredential;
-  readonly delivery: "sent" | "unavailable" | "failed";
+  readonly delivery: AccessLinkSendResult["delivery"];
   readonly createdUnits: readonly AuthorityUnit[];
   readonly yardFilledUnitId: string | null;
 };
@@ -259,7 +261,7 @@ let defaultServicePromise: Promise<AuthorityCredentialService> | undefined;
 function defaultAccessLinks(links: AuthorityAccessLinkRepository): AuthorityAccessLinkService {
   return new AuthorityAccessLinkService({
     links,
-    delivery: createDefaultAuthorityAccessLinkDelivery(),
+    delivery: createAuthorityAccessLinkDelivery(createTransactionalEmailSender(emailDeliveryConfigFromEnv(env)), createLogger()),
     portalUrl: env.AUTHORITY_PORTAL_PUBLIC_URL,
   });
 }

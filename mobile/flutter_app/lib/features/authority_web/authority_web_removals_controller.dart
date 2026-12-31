@@ -139,6 +139,7 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
       )) {
         _clearPendingSubmission();
         state = state.copyWith(clearFailure: true);
+        if (receipt.joined) markJoined(id);
         final stored = onRequestReceived?.call(id) == false
             ? 0
             : await _uploadPhotos(

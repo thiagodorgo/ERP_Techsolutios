@@ -545,10 +545,10 @@ class _AuthorityRequestRemovalScreenState
         Icons.check_circle_outline,
         'Pedido enviado',
         queue
-            ? 'O servidor recebeu o pedido. Quando o pátio abrir o '
-                  'atendimento, a situação muda para Recebido.'
-            : 'O seu pedido chegou. Quando o pátio abrir o atendimento, a '
-                  'situação muda para Recebido.',
+            ? 'O servidor recebeu o pedido. Quando o pátio aceitar, "Meus '
+                  'pedidos" mostra que ele aguarda o guincho.'
+            : 'O seu pedido chegou. Quando o pátio aceitar, "Meus pedidos" '
+                  'mostra que ele aguarda o guincho.',
       ),
     };
     final missing = done.draft.missingLabels;
@@ -584,6 +584,15 @@ class _AuthorityRequestRemovalScreenState
             style: TextStyle(fontSize: PsLetra.corpo, color: c.texto),
           ),
         ),
+        if (state.joinedIds.contains(done.id)) ...[
+          const SizedBox(height: 8),
+          const AuthorityNotice(
+            icon: Icons.info_outline,
+            message:
+                'Já havia um pedido seu em andamento para esta placa. As '
+                'informações foram juntadas a ele.',
+          ),
+        ],
         if (photosNotSaved > 0) ...[
           const SizedBox(height: 8),
           AuthorityNotice(

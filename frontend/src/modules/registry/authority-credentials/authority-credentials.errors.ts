@@ -32,6 +32,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   agent_email_missing: "Esta credencial não tem e-mail, e sem ele não dá para enviar o link.",
   password_by_link_only: "A senha é criada pelo próprio agente, pelo link enviado por e-mail.",
   delivery_unavailable: "O e-mail não foi enviado: o envio está desligado ou fora do ar. Nada mudou na credencial. Tente de novo mais tarde.",
+  delivery_rate_limited: "O limite de envios do link foi atingido e o e-mail não foi enviado. Nada mudou na credencial. Tente de novo daqui a 20 minutos.",
 };
 
 export function describeAuthorityCredentialError(cause: unknown, fallback: string): string {

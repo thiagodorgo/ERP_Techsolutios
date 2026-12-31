@@ -62,7 +62,7 @@ test("T-R4-G0-01 a 04: concessões explícitas nas oito escritas com o mesmo JWT
     accessLinks: new AuthorityAccessLinkService({
       links: new InMemoryAuthorityAccessLinkRepository(repository),
       portalUrl: "https://portal.example.test",
-      delivery: { isAvailable: () => true, send: async () => { delivered++; } },
+      delivery: { isAvailable: () => true, admit: () => true, send: async () => { delivered++; } },
     }),
   });
   const routers = [createAuthorityCredentialRouter(async () => credentials), createProviderVehicleRouter()];

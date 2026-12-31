@@ -9,7 +9,7 @@ export const AUTHORITY_ACCESS_LINK_TTL_MS = INVITATION_TTL_MS;
 
 export type AccessLinkSendResult =
   | { readonly delivery: "sent"; readonly credential: AuthorityCredential }
-  | { readonly delivery: "unavailable" | "failed" };
+  | { readonly delivery: "unavailable" | "failed" | "rate_limited" };
 
 export type AuthorityAccessLinkServiceDeps = {
   readonly links: AuthorityAccessLinkRepository;
@@ -26,6 +26,7 @@ export class AuthorityAccessLinkService {
   async issueAndSend(credential: AuthorityCredential, createdBy: string): Promise<AccessLinkSendResult> {
     const { links, delivery, portalUrl } = this.deps;
     if (!delivery.isAvailable() || !portalUrl || !credential.agentEmail) return { delivery: "unavailable" };
+    if (!delivery.admit({ tenantId: credential.tenantId, credentialId: credential.id })) return { delivery: "rate_limited" };
     const token = createOpaqueToken();
     const expiresAt = new Date((this.deps.now ?? Date.now)() + AUTHORITY_ACCESS_LINK_TTL_MS);
     const issued = await links.issue({
