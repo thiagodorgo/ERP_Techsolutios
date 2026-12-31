@@ -756,6 +756,8 @@ export type ListImpoundProcessInput = {
   readonly destinationType?: ImpoundExitDestinationType;
   readonly yardDaysMin?: number;
   readonly yardDaysMax?: number;
+  /** Saída judicial cujo termo de liberação ainda não foi impresso nenhuma vez. */
+  readonly termPending?: boolean;
   // Filtro por autoridade solicitante.
   readonly authority?: string;
   readonly exactAuthority?: string;
