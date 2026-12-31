@@ -1,4 +1,5 @@
 import { legacyPaymentMethodByName } from "../../document-types/legacy-document-type-map.js";
+import type { readM04RegistrySheet } from "./m04-registry-sheet.js";
 import type { M04ProveSource, M04SourceProof } from "./m04.import.js";
 
 type LegacyRow = Readonly<Record<string, unknown>>;
@@ -33,7 +34,11 @@ function indexRows(rows: readonly LegacyRow[], key: string): ReadonlyMap<string,
  * única manda a conta para a lista com o motivo.
  */
 export function createLegacyM04SourceProver(
-  { accounts, documentTypes }: { readonly accounts: readonly LegacyRow[]; readonly documentTypes: readonly LegacyRow[] },
+  { accounts, documentTypes, registry }: {
+    readonly accounts: readonly LegacyRow[]; readonly documentTypes: readonly LegacyRow[];
+    /** Conta bancária e pessoa: papel pelas marcas do retrato e o que a ficha completou. */
+    readonly registry?: Pick<ReturnType<typeof readM04RegistrySheet>, "proofOf">;
+  },
 ): M04ProveSource {
   const accountById = indexRows(accounts, "bc_id");
   const documentTypeById = indexRows(documentTypes, "dc_id");
@@ -61,7 +66,7 @@ export function createLegacyM04SourceProver(
   return ({ origin, row }) => {
     const key = OWN_KEY[origin.table];
     if (!key || !origin.sourceKey.trim() || String(row[key]) !== origin.sourceKey) return null;
-    if (origin.table !== "contas") return {};
+    if (origin.table !== "contas") return registry?.proofOf(origin.table, origin.sourceKey) ?? {};
     const state = accountState(row);
     const account = accountById.get(text(row.ct_banco));
     const settlement = settlementProof(row);

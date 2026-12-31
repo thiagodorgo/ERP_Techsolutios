@@ -31,6 +31,7 @@ import { LegacyImportInProgressError } from "../src/modules/legacy-import/legacy
 import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
 import { PrismaLegacyReconciliationRepository } from "../src/modules/legacy-import/reconciliation-prisma.repository.js";
 import { LegacyReconciliationService } from "../src/modules/legacy-import/reconciliation.service.js";
+import { loadLegacyFinance } from "../scripts/legacy-import/load.mjs";
 import { createLegacyM04SourceProver } from "../src/modules/legacy-import/importers/m04-source-proof.js";
 import { createPrismaLegacyImportRepositoryWithYards } from "../src/modules/legacy-import/importers/yard-persistence.js";
 import { sumLegacyM04ByTable } from "../src/modules/legacy-import/importers/m04.js";
@@ -1139,4 +1140,53 @@ test("B-LEG-M04-08: com a prova do extrator a carga grava o que se comprova, e o
     assert.deepEqual(await accountsOf((await batchOf("prova-real-2")).id), { balanced: true, obrigacao: 4, lista: [lista[0], lista[2]] });
     assert.equal((await snapshot())[1].length, 4);
   });
+});
+
+test("ficha de complemento: a conta bancária e a pessoa nascem antes do dinheiro, e repetir a carga não duplica", async (t) => {
+  const { admin, role, where, operator, input, rows, actor, snapshot } = await createMoneyFixture(t);
+  const conta = (ct_id: string, change: Record<string, string | null> = {}): M04SourceRow => ({ sourceKey: ct_id, row: {
+    ct_id, ct_banco: "7", ct_cliente_forn: "81", ct_receber_pagar: "R", ct_valor: "125,12", ct_emissao: "2020-01-01", ct_vencto: "2020-02-01",
+    ct_quitado: "S", ct_pagto: "2020-02-01", ct_valorpago: "125,12", ct_canc: "N", ct_apagado: "N", ct_tipdoc: "55", ...change,
+  } });
+  const contas = [conta("1"), conta("2", { ct_receber_pagar: "P", ct_cliente_forn: "82" }), conta("3", { ct_banco: "8" })];
+  const bancos = ["7", "8"].map((bc_id) => ({ sourceKey: bc_id, row: { bc_id, bc_empresa: "1", bc_apagado: "N", bc_descricao: `Conta sintética ${bc_id}` } }));
+  const pessoas = ["81", "82"].map((pe_id) => ({ sourceKey: pe_id, row: {
+    pe_id, pe_empresa: "1", pe_razao: `Pessoa sintética ${pe_id}`, pe_ativo: "", pe_apagado: "N", pe_email: `p${pe_id}@example.invalid`,
+  } }));
+  const load = (sourceSnapshot: string, sheet?: unknown) => loadLegacyFinance(role.client, actor(operator.id), {
+    ...input, sourceSnapshot, m04Projection: {
+      ...input.m04Projection, rows: { ...rows, bancos, pessoas, contas, patio_split: [] },
+      manifest: { ...input.m04Projection.manifest, bancos: 2, pessoas: 2, contas: 3, patio_split: 0 },
+    },
+  }, { sourceSnapshot, rows: [{ dc_id: "55", dc_descricao: "PIX", dc_apagado: "N" }] }, {
+    partyRoles: { sourceSnapshot, rows: [{ pe_id: "81", pe_cliente: "S", pe_fornecedor: "N" }, { pe_id: "82", pe_cliente: "N", pe_fornecedor: "S" }] },
+    ...(sheet !== undefined && { sheet: { version: 1, sourceSnapshot, ...(sheet as object) } }),
+  });
+  const registries = () => Promise.all([
+    admin.financialAccount.findMany({ where: { ...where, name: { contains: "sintética" } }, orderBy: { id: "asc" } }),
+    admin.customer.findMany({ where, orderBy: { id: "asc" } }), admin.supplier.findMany({ where, orderBy: { id: "asc" } }),
+  ]);
+  const empty = await snapshot();
+  const none = await registries();
+  await assert.rejects(load("sem-ficha"), /legacy_import_blocking_issues_open/);
+  assert.deepEqual(await snapshot(), empty, "sem a ficha nenhum dinheiro entra");
+  assert.deepEqual(await registries(), none, "e nenhum cadastro nasce pela metade");
+
+  const sheet = {
+    accounts: [{ legacyKey: "7", fill: { kind: "bank", bankName: "Banco Sintético", agency: "0001", accountNumber: "12345-6" } }],
+    people: [{ legacyKey: "81", fill: { document: "529.982.247-25" } }, { legacyKey: "82", fill: { document: "11.222.333/0001-81" } }],
+  };
+  await assert.rejects(load("com-ficha", sheet), /legacy_import_blocking_issues_open/, "a conta do banco 8, sem ficha, segue na lista");
+  const [, titles, entries] = await snapshot();
+  assert.deepEqual(titles.map(({ status, amount }) => [status, amount.toString()]), [["paid", "125.12"], ["paid", "125.12"]]);
+  const [accounts, customers, suppliers] = await registries();
+  const created = accounts.find(({ bank_name }) => bank_name === "Banco Sintético");
+  assert.deepEqual([created?.kind, created?.agency, created?.account_number], ["bank", "0001", "12345-6"]);
+  assert.deepEqual(entries.map(({ account_id }) => account_id), [created?.id, created?.id]);
+  assert.deepEqual([customers.length - none[1].length, suppliers.length - none[2].length], [1, 1]);
+
+  const before = await snapshot();
+  await assert.rejects(load("com-ficha-2", sheet), /legacy_import_blocking_issues_open/);
+  assert.deepEqual((await snapshot()).slice(0, 3), before.slice(0, 3), "a recarga não cria dinheiro");
+  assert.deepEqual(await registries(), [accounts, customers, suppliers], "nem cadastro");
 });

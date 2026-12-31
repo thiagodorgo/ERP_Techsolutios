@@ -362,6 +362,34 @@ async function commitM04MoneyRow(
   return result;
 }
 
+/** Banco, agência e número da conta: do vínculo com a instituição do retrato ou da ficha completada pelo Financeiro. */
+async function m04BankIdentity(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  sourceSystem: string,
+  proof: Extract<M04AccountPartyDecision, { kind: "FinancialAccount" }>["bank"],
+) {
+  if ("kind" in proof) {
+    return { kind: proof.kind, bank_name: proof.bankName ?? null, agency: proof.agency ?? null, account_number: proof.accountNumber ?? null };
+  }
+  const { institutionSourceKey, agency, accountNumber } = proof;
+  const institutionMaps = await tx.legacyRecordMap.findMany({
+    where: {
+      tenant_id: tenantId, source_system: sourceSystem, source_table: "financeiras", source_key: institutionSourceKey,
+      target_model: "FinancialInstitution",
+    },
+    select: { target_id: true, relation_type: true }, take: 2,
+  });
+  const [institutionMap] = institutionMaps;
+  if (!institutionMap) return "par_incompleto" as const;
+  if (institutionMaps.length !== 1 || institutionMap.relation_type !== "1:1") return "conflito_de_cadastro" as const;
+  const institution = await tx.financialInstitution.findFirst({
+    where: { tenant_id: tenantId, id: institutionMap.target_id, is_active: true }, select: { name: true },
+  });
+  if (!institution || institution.name.length > 120) return "par_incompleto" as const;
+  return { kind: "bank", bank_name: institution.name, agency, account_number: accountNumber };
+}
+
 async function commitM04AccountParty(
   tx: Prisma.TransactionClient,
   tenantId: string,
@@ -388,28 +416,18 @@ async function commitM04AccountParty(
   const select = { id: true };
   let targetId: string;
   if (kind === "FinancialAccount") {
-    const { institutionSourceKey, agency, accountNumber } = decision.bank;
-    const institutionMaps = await tx.legacyRecordMap.findMany({
-      where: { ...origin, source_table: "financeiras", source_key: institutionSourceKey, target_model: "FinancialInstitution" },
-      select: { target_id: true, relation_type: true }, take: 2,
-    });
-    const [institutionMap] = institutionMaps;
-    if (!institutionMap) return "par_incompleto";
-    if (institutionMaps.length !== 1 || institutionMap.relation_type !== "1:1") return "conflito_de_cadastro";
-    const institution = await tx.financialInstitution.findFirst({
-      where: { tenant_id: tenantId, id: institutionMap.target_id, is_active: true }, select: { name: true },
-    });
-    if (!institution || institution.name.length > 120) return "par_incompleto";
-    const bank = { bank_name: institution.name, agency, account_number: accountNumber };
+    const bank = await m04BankIdentity(tx, tenantId, input.sourceSystem, decision.bank);
+    if (typeof bank === "string") return bank;
     const active = { tenant_id: tenantId, is_active: true };
     const account = await tx.financialAccount.findFirst({
-      where: map ? { ...active, id: map.target_id, kind: "bank", ...bank }
-        : { ...active, OR: [{ name: byName }, { kind: "bank", ...bank }] },
+      // Caixa e carteira só se identificam pelo nome; conta de banco, também por banco, agência e número.
+      where: map ? { ...active, id: map.target_id, ...bank }
+        : { ...active, OR: [{ name: byName }, ...(bank.kind === "bank" ? [bank] : [])] },
       select,
     });
     if (map) return account ? "reused" : "conflito_de_cadastro";
     if (account) return "conflito_de_cadastro";
-    targetId = (await tx.financialAccount.create({ data: { ...base, kind: "bank", ...bank }, select })).id;
+    targetId = (await tx.financialAccount.create({ data: { ...base, ...bank }, select })).id;
   } else {
     const { document, documentInput, email, phone } = decision;
     const identity = { tenant_id: tenantId, document: { in: documentForms(documentInput) } };

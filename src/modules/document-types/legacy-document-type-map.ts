@@ -2,8 +2,8 @@ import { isDocumentTypePaymentMethod, type DocumentTypePaymentMethod } from "./d
 
 // B-LEG-M12-03 — carregador do mapa das formas legadas (tipo_docto do sistema velho) para os 6 meios
 // fixos do ERP (FinancialEntry.payment_method). O mapa de siglas é o APROVADO na decisão 3 (recomendação
-// A), medido em F3v2/mapa-dinheiro.csv:96: PX→pix, BL/BN→boleto, CC/CD/CF→card, CH→check; as demais
-// siglas (CN, DC, DN, DP, FT, PR, VA) não têm correspondência confirmada e vão para a área de espera,
+// A), medido em F3v2/mapa-dinheiro.csv:96: PX→pix, BL→boleto, CC/CD/CF→card, CH→check. BN saiu do mapa em 30/12:
+// o cadastro medido diz "Bonificação", não boleto. As demais siglas (BN, CN, DC, DN, DP, FT, PR, VA) não têm correspondência confirmada e vão para a área de espera,
 // nunca para um meio inventado. Os VALORES reais das 14 formas só são lidos na virada
 // (D-MIG-BANCO-SO-NA-VIRADA); este carregador é exercitado com dados INVENTADOS
 // (legacy-document-type-fixture.ts) e será invocado pelo importador do M14 quando os valores reais chegarem.
@@ -37,7 +37,6 @@ export type LegacyDocumentTypeMapping = {
 const DOCUMENT_TYPE_SIGLA_TO_PAYMENT_METHOD: Readonly<Record<string, DocumentTypePaymentMethod>> = {
   PX: "pix",
   BL: "boleto",
-  BN: "boleto",
   CC: "card",
   CD: "card",
   CF: "card",

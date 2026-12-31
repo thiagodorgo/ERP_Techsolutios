@@ -43,7 +43,8 @@ const IMPORTERS_DIR = "src/modules/legacy-import/importers";
 const HOMONYMS: Readonly<Record<string, readonly string[]>> = { historico: ["m06.import.ts", "m08.import.ts"] };
 /** Leituras pontuais de sinais; não criam registros das tabelas lidas. F6 prova marcas e preço no teste próprio. */
 const READ_FOR_SIGNALS: Readonly<Record<string, readonly string[]>> = {
-  contas: ["m01-projection.ts", "m03-conference-evidence.ts"],
+  // m03.reconciliation.ts confere a conta com a mesma regra da carga (B-LEG-M04-08); não grava nem cria registro.
+  contas: ["m01-projection.ts", "m03-conference-evidence.ts", "m03.reconciliation.ts"],
   // m04-vehicle-items.ts só classifica a linha para a conferência do M03; não grava nem cria registro.
   veiculos_itens: ["m01-projection.ts", "m03-conference-evidence.ts", "m04-vehicle-items.ts", "m06.import.ts"],
   itens_planilha: ["m03-conference-evidence.ts", "m04-vehicle-items.ts"],
@@ -55,7 +56,8 @@ const READ_FOR_SIGNALS: Readonly<Record<string, readonly string[]>> = {
  * Outro importador que passe a ler uma delas continua derrubando a guarda.
  */
 const M04_ARCHIVE: readonly string[] = ["auto_socorro", "bancos", "centro_custo", "contas", "historico", "origem_conta", "veiculos_custo"];
-const M04_FILES: readonly string[] = ["m04.ts", "m04.import.ts"];
+// m04-source-proof.ts comprova a linha e m04-registry-sheet.ts pede o que falta nela: servem só à carga do M04 e não gravam.
+const M04_FILES: readonly string[] = ["m04.ts", "m04.import.ts", "m04-source-proof.ts", "m04-registry-sheet.ts"];
 /**
  * O acervo do M03 (B-LEG-M03-11a) também só guarda: estas tabelas vão ao arquivo histórico, sem criar registro vivo.
  * Outro importador que passe a ler uma delas continua derrubando a guarda.

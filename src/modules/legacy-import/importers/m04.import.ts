@@ -11,6 +11,7 @@ import { MAX_AMOUNT_CENTAVOS } from "../../financial-titles/financial-title.inst
 import { planFinancialInstitutionImport } from "../../financial-institutions/financial-institution.importer.js";
 import { parseOptionalDocument, parseOptionalEmail, parseOptionalPhone } from "../../customers/customer.validators.js";
 import { CustomerError } from "../../customers/customer.types.js";
+import type { FinancialAccountKind } from "../../financial-accounts/financial-account.types.js";
 import { parseName } from "../../registry/financial-classifications/financial-classifications.validators.js";
 import { FinancialClassificationError } from "../../registry/financial-classifications/financial-classifications.types.js";
 import { m04ArchivePayloadVersion } from "../m04-financial-report.contract.js";
@@ -246,7 +247,10 @@ export type M04SourceProof = {
   /** Evidência da função financeira, obtida fora do recorte de 27 colunas de pessoas. */
   readonly financialPartyRole?: "Customer" | "Supplier";
   /** Dados homologados pelo extrator. Campos estruturalmente vazios de bancos continuam sujeitos à regra de acervo. */
-  readonly bankAccount?: { readonly institutionSourceKey: string; readonly agency: string; readonly accountNumber: string };
+  readonly bankAccount?: { readonly institutionSourceKey: string; readonly agency: string; readonly accountNumber: string }
+    | M04SheetBankAccount;
+  /** O que a ficha completou na pessoa. Nunca troca o que o retrato já traz: valor diferente é conflito de cadastro. */
+  readonly partyCompletion?: { readonly document?: string; readonly phone?: string; readonly email?: string };
   /** Classificação do estado legado da conta, comprovada pelo mapa do extrator. A porta nunca infere estado por nome ou valor. */
   readonly accountState?: { readonly state: string; readonly isTest: boolean };
   /** Vínculo do produtor M04-05: origem `bancos` comprovada da conta competente que recebe os fatos financeiros da conta. */
@@ -256,6 +260,11 @@ export type M04SourceProof = {
   readonly revisionProof?: { readonly id: string; readonly predecessorId?: string; readonly previousCents: string };
   /** Baixa comprovada. Sem `author`, o sistema antigo não registrou quem baixou; sem `paymentMethod`, a forma antiga não tem tradução certa. */
   readonly settlementProof?: { readonly author?: M04Origin; readonly paymentMethod?: NonNullable<M04ResolvedMoney["settlement"]>["paymentMethod"] };
+};
+
+/** Conta bancária completada na ficha, já com a validação do cadastro normal. */
+export type M04SheetBankAccount = {
+  readonly kind: FinancialAccountKind; readonly bankName?: string; readonly agency?: string; readonly accountNumber?: string;
 };
 
 export type M04AccountPartyDecision =
@@ -278,6 +287,33 @@ function m04PartyDocument(input: unknown): string | undefined {
   }
 }
 
+/** Pessoa: `pe_ativo` vazio é "não informado" e só "N" barra (leitura do coordenador em 30/12, não é decisão do dono). */
+export function isM04PartyActive(table: "pessoas" | "auto_socorro", row: M04SourceRow["row"]): boolean {
+  const active = typeof row[table === "pessoas" ? "pe_ativo" : "as_ativo"] === "string"
+    ? String(row[table === "pessoas" ? "pe_ativo" : "as_ativo"]).trim().toUpperCase() : "";
+  return table === "pessoas" ? active !== "N" : active === "S";
+}
+
+/** Documento e contato que o retrato traz: o texto como está e o valor que passa na validação do cadastro normal. */
+export function m04PartyFacts(table: "pessoas" | "auto_socorro", row: M04SourceRow["row"]) {
+  const prefix = table === "pessoas" ? "pe" : "as";
+  const documentText = m04Text(row[`${prefix}_cpfcnpj`], 18);
+  const phoneText = m04Text(row[`${prefix}_fone`], 20);
+  const emailText = m04Text(row[`${prefix}_email`], 160);
+  const valid = (parse: (value: unknown) => string | undefined, value: string | undefined) => {
+    try {
+      return parse(value);
+    } catch (error) {
+      if (!(error instanceof CustomerError)) throw error;
+      return undefined;
+    }
+  };
+  return {
+    documentText, phoneText, emailText,
+    document: m04PartyDocument(documentText), phone: valid(parseOptionalPhone, phoneText), email: valid(parseOptionalEmail, emailText),
+  };
+}
+
 function planM04AccountParty(
   origin: M04Origin,
   row: M04SourceRow["row"],
@@ -296,32 +332,30 @@ function planM04AccountParty(
     || m04Text(row[`${prefix}_apagado`], 1)?.toUpperCase() !== "N") return held;
   if (table === "bancos") {
     const bank = proof.bankAccount;
-    if (!bank || m04Text(bank.institutionSourceKey, 512) !== bank.institutionSourceKey
+    if (!bank) return held;
+    if ("kind" in bank) return { kind: "FinancialAccount", name, bank };
+    if (m04Text(bank.institutionSourceKey, 512) !== bank.institutionSourceKey
       || !bank.institutionSourceKey || typeof bank.agency !== "string" || typeof bank.accountNumber !== "string"
       || !/^\d{1,18}(?:-[\dX])?$/i.test(bank.agency)
       || !/^\d{1,38}(?:-[\dX])?$/i.test(bank.accountNumber)) return held;
     const { institutionSourceKey, agency, accountNumber } = bank;
     return { kind: "FinancialAccount", name, bank: { institutionSourceKey, agency, accountNumber } };
   }
-  if (m04Text(row[`${prefix}_ativo`], 1)?.toUpperCase() !== "S") return held;
+  if (!isM04PartyActive(table, row)) return held;
   const kind = table === "auto_socorro" ? "Supplier" : proof.financialPartyRole;
   if (kind !== "Customer" && kind !== "Supplier") return held;
-  const documentInput = m04Text(row[`${prefix}_cpfcnpj`], 18);
-  const document = m04PartyDocument(documentInput);
+  const own = m04PartyFacts(table, row);
+  const filled = proof.partyCompletion ?? {};
+  // A ficha completa o que falta. O retrato nunca é trocado: preenchimento diferente dele é conflito, não correção.
+  if (own.documentText && filled.document && own.document !== filled.document
+    || own.phoneText && filled.phone && own.phoneText.replace(/\D/g, "") !== filled.phone.replace(/\D/g, "")
+    || own.emailText && filled.email && own.emailText.toLowerCase() !== filled.email.toLowerCase()) return { motive: "conflito_de_cadastro" };
+  const document = own.document ?? filled.document;
+  const documentInput = own.document ? own.documentText : filled.document;
   if (!documentInput || !document) return held;
   if ((documents.get(document) ?? 0) > 1) return { motive: "conflito_de_cadastro" };
-  let phone: string | undefined;
-  let email: string | undefined;
-  try {
-    phone = parseOptionalPhone(m04Text(row[`${prefix}_fone`], 20));
-  } catch (error) {
-    if (!(error instanceof CustomerError)) throw error;
-  }
-  try {
-    email = parseOptionalEmail(m04Text(row[`${prefix}_email`], 160));
-  } catch (error) {
-    if (!(error instanceof CustomerError)) throw error;
-  }
+  const phone = own.phone ?? filled.phone;
+  const email = own.email ?? filled.email;
   if (!phone && !email) return held;
   return { kind, name, document, documentInput, phone, email };
 }
@@ -1075,10 +1109,11 @@ export function prepareM04Archive(
   const documents = new Map<string, number>();
   if (accountsAndParties) {
     for (const [table, prefix] of [["pessoas", "pe"], ["auto_socorro", "as"]] as const) {
-      for (const { row } of input.rows[table] ?? []) {
-        if (m04Text(row[`${prefix}_ativo`], 1)?.toUpperCase() !== "S"
-          || m04Text(row[`${prefix}_apagado`], 1)?.toUpperCase() !== "N") continue;
-        const document = m04PartyDocument(row[`${prefix}_cpfcnpj`]);
+      for (const { sourceKey, row } of input.rows[table] ?? []) {
+        if (!isM04PartyActive(table, row) || m04Text(row[`${prefix}_apagado`], 1)?.toUpperCase() !== "N") continue;
+        // O documento completado na ficha disputa com os do retrato: o mesmo CPF ou CNPJ em duas pessoas é conflito.
+        const document = m04PartyDocument(row[`${prefix}_cpfcnpj`])
+          ?? (table === "pessoas" ? proveSource({ tenantId, sourceSystem, batch, origin: { table, sourceKey }, row })?.partyCompletion?.document : undefined);
         if (document) documents.set(document, (documents.get(document) ?? 0) + 1);
       }
     }
@@ -1188,10 +1223,12 @@ export function prepareM04Archive(
     if (key === pairKey || partner?.pairKey !== key) throw new Error("legacy_m04_pair_unproven");
     bond(key, pairKey);
   }
-  if (accountsAndParties && institutions) {
-    // Um banco pode referenciar uma financeira inserida neste mesmo lote.
-    orderedKeys.sort((left, right) =>
-      Number(entries.get(right)!.entry.institution !== undefined) - Number(entries.get(left)!.entry.institution !== undefined));
+  if (accountsAndParties) {
+    // Um banco pode referenciar uma financeira inserida neste mesmo lote, e a conta a pagar ou receber cita banco e pessoa:
+    // quem é citado nasce antes.
+    const turn = ({ institution, origin }: M04ArchiveEntry): number =>
+      institution !== undefined ? 0 : input.financialMoney === true && origin.table === "contas" ? 2 : 1;
+    orderedKeys.sort((left, right) => turn(entries.get(left)!.entry) - turn(entries.get(right)!.entry));
   }
   // Componentes conexos dos vínculos: exatamente duas origens = par comprovado em UMA unidade; mais de dois
   // membros = disputa — nenhum subconjunto pode ser escolhido sem descartar um vínculo comprovado.
