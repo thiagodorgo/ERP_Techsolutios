@@ -259,11 +259,15 @@ export function receptionReadErrorMessage(status: number | undefined, opening = 
   return `Não foi possível ler a vistoria.${untouched} Confira a conexão e tente de novo.`;
 }
 
+/** O servidor aceitou o pedido e falhou ao guardar: o problema é do sistema, não do arquivo. */
+export const PHOTO_STORAGE_MESSAGE = "O sistema não conseguiu guardar a foto. O arquivo não tem problema e continua escolhido aqui. Tente de novo. Se continuar, avise o suporte.";
+
 /** Recusa do envio de foto: tipo, tamanho ou verificação (4xx) × permissão × falha de conexão. */
 export function receptionPhotoErrorMessage(status: number | undefined): string {
   if (status === 401 || status === 403) return "Seu perfil não permite enviar fotos.";
   if (status === 404) return "Processo não encontrado.";
   if (status !== undefined && status >= 400 && status < 500) return PHOTO_REFUSED_MESSAGE;
+  if (status !== undefined && status >= 500) return PHOTO_STORAGE_MESSAGE;
   return "Não foi possível enviar a foto. Ela continua escolhida aqui.";
 }
 

@@ -598,6 +598,9 @@ test("T-REC-04 painel: obrigatórias em falta, primeira gravação libera as fot
     assert.equal(logic.receptionErrorMessage(400, "invalid_odometer"), "Informe o hodômetro com um número, por exemplo 45210,5.");
     assert.equal(logic.receptionErrorMessage(403, undefined), "Seu perfil não permite registrar a vistoria.");
     assert.equal(logic.receptionErrorMessage(404, "not_found"), "Processo não encontrado.");
+    // O servidor falhou ao guardar: a tela não culpa o arquivo.
+    assert.match(logic.receptionPhotoErrorMessage(500), /O sistema não conseguiu guardar a foto/);
+    assert.doesNotMatch(logic.receptionPhotoErrorMessage(500), /JPG|PNG|aceita/);
     assert.equal(logic.receptionPhotoErrorMessage(400), "A foto não foi aceita: use JPG, PNG ou WEBP de até 10 MB.");
 
     const activation = createServer({ inspection: { ...COMPLETE_DRAFT, completedAt: "2026-12-20T13:00:00.000Z" }, photos: ["FRONT", "ROOF"] });
