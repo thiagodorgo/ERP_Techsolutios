@@ -154,13 +154,14 @@ if (!connectionString) {
       JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'
       WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND c.data_type = 'uuid' AND c.table_name <> 'tenants'`;
     await client.$transaction(async (tx) => {
+      // Quem ainda grava o uso desta organização espera a trava e não deixa linha para trás.
+      await tx.$executeRaw`SELECT id FROM tenants WHERE id = ${tenantId}::uuid FOR UPDATE`;
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
       for (const { table_name: table } of tables) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
       }
+      await tx.tenant.deleteMany({ where: { id: tenantId } });
     });
-    await client.branch.deleteMany({ where: { tenant_id: tenantId } });
-    await client.tenant.deleteMany({ where: { id: tenantId } });
   }
 
   afterEach(async () => {

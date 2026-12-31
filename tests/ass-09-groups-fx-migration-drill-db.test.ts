@@ -122,6 +122,8 @@ async function dropLaterGroupManagerTables(db: any): Promise<void> {
   // tenant_fiscal_settings/fiscal_tax_rules) e para fiscal_documents; as filhas
   // precisam sair antes do runbook down da M6.
   await db.$transaction([
+    // O pedido de troca guarda a designação de quem confirmou: a referência sai antes da tabela.
+    db.$executeRawUnsafe(`ALTER TABLE provider_change_requests DROP CONSTRAINT IF EXISTS provider_change_requests_confirmer_designation_fkey`),
     // B-PROVEDORES-POR-PATIO: quem confirma troca de conta pode ser designado pelo grupo.
     db.$executeRawUnsafe(`DROP TABLE IF EXISTS provider_change_confirmers`),
     db.$executeRawUnsafe(`ALTER TABLE fiscal_documents DROP CONSTRAINT IF EXISTS fiscal_documents_cancel_action_fkey`),

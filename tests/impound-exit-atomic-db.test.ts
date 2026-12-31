@@ -28,7 +28,7 @@ test("T-08/M6: o wrapper RLS delega toda a saida a uma unica transacao", () => {
   const source = readFileSync(new URL("../src/modules/impound/impound-prisma.repository.ts", import.meta.url), "utf8");
   assert.match(
     source,
-    /performOtherDestinationExit\(input: OtherDestinationExitInput\): Promise<ImpoundProcessExitResult> \{\s+return withTenantRls\(this\.prismaClient, input\.tenantId, \(tx\) => new PrismaImpoundRepository\(tx\)\.performOtherDestinationExit\(input\)\);\s+\}/,
+    /performOtherDestinationExit\(input: OtherDestinationExitInput\): Promise<ImpoundProcessExitResult> \{\s+return withTenantRls\(\s+this\.prismaClient, input\.tenantId,\s+\(tx\) => new PrismaImpoundRepository\(tx\)\.performOtherDestinationExit\(input\),\s+\{ maxWait: 5_000, timeout: 60_000 \},\s+\);\s+\}/,
     "o wrapper nao pode abrir uma segunda transacao para liberar a vaga",
   );
   const transactionBody = source.slice(

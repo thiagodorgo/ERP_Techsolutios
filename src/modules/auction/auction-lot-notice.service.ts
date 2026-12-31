@@ -47,7 +47,7 @@ export class AuctionLotNoticeService {
       return { page, limit, total: rows.length, items: rows.slice((page-1)*limit,page*limit).map(row => ({ id: row.id, title: row.title, message: row.message, status: row.status, requestedAt: row.firstRequestedAt.toISOString(), attemptedAt: row.processedAt?.toISOString() ?? null, overdue: row.status !== "COMPLETED" && now.getTime()-row.firstRequestedAt.getTime() >= 86_400_000, canRetry: row.status === "FAILED" && actor.permissions?.includes("auction:send_lot") === true })) };
     });
   }
-  async retry(actor: AuctionActorContext, eventId: string, noticeId: string, body: Record<string, unknown>) {
+  async retryNotice(actor: AuctionActorContext, eventId: string, noticeId: string, body: Record<string, unknown>) {
     const id = parseRequiredUuid(eventId, "eventId").toLowerCase(), notice = parseRequiredUuid(noticeId, "noticeId").toLowerCase(), action = parseRequiredUuid(body.client_action_id, "client_action_id").toLowerCase(), reach = await this.scope(actor, true);
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
     if (body.repeat_acknowledged !== true || reason.length < 1 || reason.length > 500 || Object.keys(body).some(key => !["client_action_id","reason","repeat_acknowledged"].includes(key))) fail(422,"notice_retry_invalid","Confirme o reenvio e informe o motivo, com até 500 caracteres.");

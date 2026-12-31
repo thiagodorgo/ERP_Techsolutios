@@ -88,7 +88,9 @@ test("T-G1P-fonte DF-e histórico usa fonte medida e só com a permissão fiscal
   const id = f.seed("ABC1D23");
   const actor = { ...f.actor, permissions: [...f.actor.permissions, "fiscal_documents:read" as const] };
   const query = { profile: "process_sheet", format: "csv" };
-  await assert.rejects(new ProcessSheetReport(async () => f.impound, f.reports).request(actor, query), { reason: "export_failed" });
+  // Fonte histórica indisponível: a planilha não sai com o número faltando.
+  const unavailable = async () => { throw new Error("Fonte histórica indisponível"); };
+  await assert.rejects(new ProcessSheetReport(async () => f.impound, f.reports, undefined, undefined, undefined, unavailable).request(actor, query), { reason: "export_failed" });
   let reads = 0;
   const report = new ProcessSheetReport(async () => f.impound, f.reports, undefined, undefined, undefined, async (who, ids) => {
     reads++;

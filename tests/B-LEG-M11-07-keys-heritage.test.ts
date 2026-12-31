@@ -10,6 +10,7 @@ import {
 } from "../src/modules/core-saas/permissions/catalog.js";
 import {
   FLEET_SCREEN_PERMISSION_KEYS,
+  LOCATION_SCREEN_KEYS,
   LEGACY_ACCESS_PERMISSION_KEYS,
 } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
 
@@ -41,7 +42,11 @@ const withoutBlocked = (keys: readonly string[]): string[] =>
 
 // B-FROTA-SEG (CA-01) — as 8 telas de Frota saem da HERANÇA dos três administradores (governo por
 // acesso nominal): `ROLE_PERMISSIONS` dos admin deriva do catálogo MENOS as chaves de tela de Frota.
-const fleetScreens = (): KeySet => new Set(FLEET_SCREEN_PERMISSION_KEYS as readonly string[]);
+const fleetScreens = (): KeySet => new Set([
+  ...FLEET_SCREEN_PERMISSION_KEYS,
+  // Localização (RBAC_MATRIX.md, F8): Rastreamento e Quilometragem são só por concessão pessoal; nenhum papel herda.
+  ...LOCATION_SCREEN_KEYS,
+] as readonly string[]);
 const withoutFleetScreens = (keys: readonly string[]): string[] =>
   keys.filter((key) => !fleetScreens().has(key));
 

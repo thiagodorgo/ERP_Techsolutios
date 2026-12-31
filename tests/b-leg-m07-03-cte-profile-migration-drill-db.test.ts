@@ -162,7 +162,12 @@ test("T-Y3-PERFIL-DDL reverte DDL parcial, atualiza o prefixo e confere o catál
     assert.deepEqual(await readIdentity(), before);
 
     deploy(target.href);
-    assert.deepEqual(await readIdentity(), before);
+    // As migrações seguintes só acrescentam a configuração do provedor; o que já existia fica igual.
+    const provider = {
+      provider_code: "NATIONAL", provider_contract_version: "1.02", provider_emitter_id: null,
+      provider_environment: "sandbox", provider_fiscal_profile: null, provider_route: "national",
+    };
+    assert.deepEqual(await readIdentity(), before.map(({ snapshot }) => ({ snapshot: { ...snapshot, ...provider } })));
     assert.deepEqual((await db.query("SELECT count(*)::int AS count FROM fiscal_cte_profiles")).rows, [{ count: 0 }]);
     const upgraded = await catalog(db);
     assertCatalog(upgraded);

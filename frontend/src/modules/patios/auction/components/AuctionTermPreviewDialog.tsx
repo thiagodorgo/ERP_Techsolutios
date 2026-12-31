@@ -2,6 +2,7 @@ import { Printer, X } from "lucide-react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 
+import { StatePanel } from "../../../../components/patterns";
 import { Alert, Button, Skeleton } from "../../../../components/ui";
 import { decodeImageInBrowser, useDecodedLogo } from "../../../../lib/imagem-decodificada";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -185,9 +186,8 @@ function PreviewDialog({ context, document: reference, onClose }: AuctionTermPre
               </div>
             ) : null}
             {load.status === "forbidden" ? (
-              <Alert title="Acesso não permitido" tone="warning">
-                Para abrir este documento, o seu perfil precisa ver os dados pessoais e o valor da venda.
-              </Alert>
+              <StatePanel tone="forbidden" title="Acesso não permitido"
+                detail="Para abrir este documento, o seu perfil precisa ver os dados pessoais e o valor da venda." />
             ) : null}
             {load.status === "without_snapshot" ? (
               <Alert title="Este documento não pode ser impresso" tone="warning">

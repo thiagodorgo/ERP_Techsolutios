@@ -1,7 +1,7 @@
 import { Gavel, LogOut, PencilLine, Scale, Search, ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent, type ReactNode, type TextareaHTMLAttributes } from "react";
 
-import { DetailProp } from "../../../../components/patterns";
+import { DetailProp, StatePanel } from "../../../../components/patterns";
 import { Alert, Button, Card, Input, Modal, Select, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { formatDateTime } from "../../processes/processes.adapter";
@@ -471,7 +471,7 @@ function AuctionCommitmentTerms({ context, processId }: { readonly context: Auct
   return (
     <div>
       {load.status === "loading" ? <div role="status" aria-label="Carregando os termos de compromisso"><Skeleton lines={1} /></div> : null}
-      {load.status === "forbidden" ? <Alert title="Acesso não permitido" tone="warning">O seu perfil não pode consultar os termos deste processo.</Alert> : null}
+      {load.status === "forbidden" ? <StatePanel tone="forbidden" title="Acesso não permitido" detail="O seu perfil não pode consultar os termos deste processo." /> : null}
       {load.status === "error" ? <Alert title="Não foi possível carregar os termos" tone="danger"><Button type="button" variant="secondary" onClick={() => setAttempt((value) => value + 1)}>Tentar de novo</Button></Alert> : null}
       {load.status === "ready" && load.documents.length === 0 ? <p>Nenhum termo de compromisso emitido.</p> : null}
       {load.status === "ready" ? load.documents.map((document, index) => (

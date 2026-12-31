@@ -196,7 +196,11 @@ export function createAuctionRouter(
     requirePermission(AUCTION_PERMISSIONS.recordResult), requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       const data = await (await resolveService()).confirmPayments(requireTenantContext(request), readRouteParam(request.params.eventId), request.body ?? {});
-      sendResult(response, { body: data });
+      // A resposta leva só o veículo, a situação e o motivo; nenhum valor passa por aqui.
+      sendResult(response, { body: {
+        rows: (data.rows ?? []).map(({ processId, status, reason }) => ({ processId, status, ...(reason ? { reason } : {}) })),
+        interrupted: data.interrupted === true,
+      } });
     }));
   router.get("/auction-events/:eventId/lot-notices", eventScreen, eventRead,
     handleAsyncRoute(async (request, response) => {
@@ -205,7 +209,7 @@ export function createAuctionRouter(
     }));
   router.post("/auction-events/:eventId/lot-notices/:noticeId/retry", eventScreen, eventRead, sendLot,
     handleAsyncRoute(async (request, response) => {
-      const result = await (await createDefaultAuctionLotNoticeService()).retry(requireTenantContext(request), readRouteParam(request.params.eventId), readRouteParam(request.params.noticeId), request.body ?? {});
+      const result = await (await createDefaultAuctionLotNoticeService()).retryNotice(requireTenantContext(request), readRouteParam(request.params.eventId), readRouteParam(request.params.noticeId), request.body ?? {});
       sendResult(response, { status: result.created ? 201 : 200, body: { id: result.id } });
     }));
   // B-LEG-M06-07 — retorno do leilão. Ler: tela + impound:read. Lançar, conferir e devolver: tela + record_return + transition.

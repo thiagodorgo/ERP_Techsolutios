@@ -59,8 +59,8 @@ if (!url) {
     } });
   }
 
-  async function seed(origin: Origin): Promise<Seeded> {
-    const enteredAt = new Date(Date.now() - (6 * DAY + 3_600_000));
+  async function seed(origin: Origin, days = 6): Promise<Seeded> {
+    const enteredAt = new Date(Date.now() - (days * DAY + 3_600_000));
     const process = await admin.impoundProcess.create({ data: {
       tenant_id: tenantId, profile_id: profileId, yard_id: yardId, origin_authority: "Autoridade", vehicle_plate: randomUUID().slice(0, 7),
       status: "ACTIVE_CUSTODY", entered_at: enteredAt, regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10,
@@ -213,12 +213,23 @@ if (!url) {
       { kind: "OTHER_DEBITS", claimCents: 0 },
     ] as const;
 
-    type Race = { name: string; from: string; to: string; refusal: string; prepare?: (seeded: Seeded) => Promise<unknown>; exit: (seeded: Seeded) => Promise<unknown> };
+    type Race = { name: string; from: string; to: string; refusal: string; days?: number; prepare?: (seeded: Seeded) => Promise<unknown>; exit: (seeded: Seeded) => Promise<unknown> };
     const races: readonly Race[] = [
       { name: "outro destino", from: "ACTIVE_CUSTODY", to: "TRANSFERRED_OUT", refusal: "legacy_billed_period_unconfirmed", exit: (s) => lockedOtherDestination(s.id) },
       { name: "ordem judicial", from: "ACTIVE_CUSTODY", to: "RELEASED_BY_COURT", refusal: "legacy_billed_period_unconfirmed", exit: (s) => lockedJudicial(s.id) },
-      { name: "reciclagem por inservível", from: "ACTIVE_CUSTODY", to: "DIRECT_RECYCLING", refusal: "auction_gate_unresolved",
-        exit: (s) => auction.reclassifyUnrecoverableAtomic({ ...act(s), expectedFrom: "ACTIVE_CUSTODY" }) },
+      { name: "reciclagem por inservível", from: "ACTIVE_CUSTODY", to: "DIRECT_RECYCLING", days: 70,
+        // As diárias se fecham dentro do próprio ato: o divergente relido sob a trava já recusa nesse fechamento.
+        refusal: "auction_daily_charges_unpostable",
+        // O prazo legal corre do aviso de recebimento: entrada há 70 dias, aviso no dia seguinte.
+        prepare: async (s) => {
+          const issuedAt = new Date(s.enteredAt.getTime() + 3_600_000);
+          const notice = await admin.processNotification.create({ data: { tenant_id: tenantId, process_id: s.id, kind: "OWNER_INITIAL", status: "ISSUED", channel: "POSTAL", due_at: issuedAt, issued_at: issuedAt } });
+          await admin.processNotificationDispatch.create({ data: {
+            tenant_id: tenantId, process_id: s.id, notification_id: notice.id, sequence: 1, channel: "POSTAL", recipient_label: "Destinatário sintético", ar_number: "AR-1",
+            sent_at: issuedAt, returned_at: new Date(s.enteredAt.getTime() + DAY), result: "REFUSED", returned_by: userId, created_by: userId,
+          } });
+        },
+        exit: (s) => auction.reclassifyUnrecoverableAtomic({ ...act(s), expectedFrom: "ACTIVE_CUSTODY", legalAct: { legalBasis: "UNRECOVERABLE", authorityReference: "Ato de destinação sintético", reason: "Laudo sintético" } }) },
       { name: "reciclagem de sucata", from: "AUCTION_ELIGIBLE", to: "DIRECT_RECYCLING", refusal: "auction_gate_unresolved",
         prepare: async (s) => {
           for (const round of [1, 2]) { await edict(s, round, "DESIGNATED"); await attempt(s, round, "DESERTED"); }
@@ -239,8 +250,9 @@ if (!url) {
         }) },
     ];
     const ready = async (race: Race): Promise<Seeded> => {
-      const seeded = await seed("mapped");
-      await confer(seeded.id, "confirmed");
+      const seeded = await seed("mapped", race.days);
+      // Com entrada mais antiga, o sistema antigo cobrou tudo menos os 6 últimos dias.
+      await confer(seeded.id, "confirmed", race.days ? localDay(new Date(seeded.enteredAt.getTime() + (race.days - 7) * DAY)) : undefined);
       assert.equal((await charges.accrueProcess(tenantId, seeded.id, now)).accrued, 6, race.name);
       await race.prepare?.(seeded);
       return seeded;

@@ -1,4 +1,4 @@
-import { StatePanel } from "../../../../components/patterns";
+import { StaleDataBanner, StatePanel } from "../../../../components/patterns";
 import { useState } from "react";
 
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
@@ -43,7 +43,7 @@ export function LegacyInspectionsSection({ processId, context }: { readonly proc
         </div>
       ) : (
         <div className="vistorias-antigas">
-          {state.stale ? <Alert title="Dados desatualizados" tone="warning">A última atualização falhou. As vistorias já lidas continuam visíveis. <Button type="button" size="sm" variant="secondary" onClick={retry}>Tentar de novo</Button></Alert> : null}
+          {state.stale ? <StaleDataBanner lastUpdatedAt={null} onRetry={retry} /> : null}
           <DenseTable
             columns={COLUMNS}
             rows={state.inspections}

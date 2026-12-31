@@ -113,20 +113,19 @@ test("A5.2 [V1] bytes PDF declarados image/jpeg → 415 (na base isto era 201: o
     const before = await countStoredFiles("V1");
     const response = await target.upload(PDF_BYTES, "image/jpeg", "laudo.jpg");
     assert.equal(response.status, 415, JSON.stringify(response.body));
-    // `unsupported_media_type` e nao `content_type_mismatch`: a ordem do gate e (1) reconheco os bytes?
-    // (2) a assinatura esta na allowlist DA VIA? (3) bate com o declarado? A assinatura PDF, que V1 nao
-    // aceita, morre no (2) — e e exatamente o que o §6.1/A5 do plano descreve para esta via.
-    assert.equal(response.body.error.reason, "unsupported_media_type");
+    // A evidência avulsa da OS passou a aceitar PDF: a assinatura está na allowlist da via, e a recusa vem do
+    // passo (3) do gate, porque os bytes não batem com o tipo declarado.
+    assert.equal(response.body.error.reason, "content_type_mismatch");
     assert.equal(await countStoredFiles("V1"), before);
   });
 });
 
-test("A5.3 [V1] bytes PDF declarados application/pdf → 400 do MIME declarado (contrato vigente, roda antes)", async () => {
+test("A5.3 [V1] PDF válido declarado application/pdf → 201 (a evidência avulsa da OS aceita PDF)", async () => {
   await withUploadApi(async (ctx) => {
     const target = await prepare(ctx, "V1");
     const response = await target.upload(PDF_BYTES, "application/pdf", "laudo.pdf");
-    assert.equal(response.status, 400, JSON.stringify(response.body));
-    assert.equal(response.body.error.reason, "unsupported_content_type");
+    assert.equal(response.status, 201, JSON.stringify(response.body));
+    assert.equal(target.storedMimeType(response.body), "application/pdf");
   });
 });
 
