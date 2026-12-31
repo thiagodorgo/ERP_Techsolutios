@@ -143,3 +143,34 @@ test("consume recusa quando a conferencia vira divergente depois da checagem ant
     chargeBasis: { expectedDailyCount: 0, enteredAt: new Date(), frozenAt: new Date() },
   }), (error: unknown) => (error as { reason?: string }).reason === "legacy_billed_period_unconfirmed");
 });
+
+test("B05-D02: exceção visual é decidida pelo mesmo critério do servidor para pagamento integral no antigo", async () => {
+  const { repo, processId, tenantId, process, impound } = repository();
+  await repo.startReleaseAtomic({ tenantId, processId, expectedFrom: "ACTIVE_CUSTODY", kind: "STANDARD", requirements: [], occurredAt: new Date(), chargeBasis: { expectedDailyCount: 0, enteredAt: process.enteredAt, frozenAt: null } });
+  process.status = "RELEASE_IN_PROGRESS";
+  let expectedDailyCount = 0;
+  let otherCharges = "none";
+  let applies = true;
+  let legacyBilledThrough: Date | null = new Date("2026-12-30T00:00:00Z");
+  const service = new ReleaseService(repo, impound, async () => ({ nAccrueAtFreeze: expectedDailyCount }) as never, async () => ({ posted: 0, skipped: 0, errors: 0 }), undefined, organizationReaders, undefined, async () => ({
+    applies, status: "confirmed", checkedAt: new Date(), legacyBilledThrough, otherCharges,
+  }));
+  const who = { tenantId, userId: randomUUID(), permissions: ["charging:read"] };
+  const { toReleaseViewDto } = await import("../src/modules/release/release.dto.js");
+  const paid = await service.get(who, processId);
+  assert.equal(paid.legacyPaidInFull, true);
+  assert.equal(toReleaseViewDto(paid, false, true).data.legacyPaidInFull, true);
+  assert.equal("legacyPaidInFull" in toReleaseViewDto(paid, false, false).data, false);
+  assert.equal((await service.get({ ...who, permissions: [] }, processId)).legacyPaidInFull, undefined);
+  expectedDailyCount = 1;
+  assert.equal((await service.get(who, processId)).legacyPaidInFull, false, "diária ainda devida não atende");
+  expectedDailyCount = 0;
+  otherCharges = "posted";
+  assert.notEqual((await service.get(who, processId)).legacyPaidInFull, true, "outras cobranças não atendem");
+  otherCharges = "none";
+  legacyBilledThrough = null;
+  assert.notEqual((await service.get(who, processId)).legacyPaidInFull, true, "nada cobrado no antigo não atende");
+  legacyBilledThrough = new Date("2026-12-30T00:00:00Z");
+  applies = false;
+  assert.notEqual((await service.get(who, processId)).legacyPaidInFull, true, "entrada nova não atende à exceção");
+});

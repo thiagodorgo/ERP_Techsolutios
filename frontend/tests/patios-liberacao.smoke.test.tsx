@@ -15,6 +15,7 @@ import {
   filterReleasableProcesses,
   isAutomaticallyManagedReleaseCheck,
   isConsumeEnabled,
+  pendingGateCount,
   releaseActionErrorMessage,
   resolveReleaseStage,
 } from "../src/modules/patios/release/release.adapter";
@@ -121,7 +122,7 @@ function settledStatement(): ChargeStatementView {
 // ── (1) Predicado PURO do gate: o botão só habilita com as 5 pré-condições satisfeitas ───────────────────────
 test("gate I5: isConsumeEnabled só é true com todas as pré-condições satisfeitas (espelho de guardReleaseGate)", () => {
   const ready = deriveReleaseGate(readyRelease(), [buildCheck()], settledStatement());
-  assert.equal(ready.length, 6);
+  assert.equal(ready.length, 7); // inclui a cobrança lançada, também exigida pelo servidor.
   assert.equal(isConsumeEnabled(ready), true);
 
   // Cada pré-condição, quebrada isoladamente, DESABILITA a consumação.
@@ -135,11 +136,11 @@ test("gate I5: isConsumeEnabled só é true com todas as pré-condições satisf
   assert.equal(isConsumeEnabled(deriveReleaseGate(readyRelease(), [buildCheck()], null)), false, "guia indisponível");
 });
 
-test("gate: a ordem das pré-condições espelha guardReleaseGate (reconciliação→débitos→checklist→autoridade→quem retira→contato)", () => {
+test("gate: a ordem das pré-condições espelha guardReleaseGate (reconciliação→cobrança→débitos→checklist→autoridade→quem retira→contato)", () => {
   const gate = deriveReleaseGate(readyRelease(), [buildCheck()], settledStatement());
   assert.deepEqual(
     gate.map((precondition) => precondition.key),
-    ["reconciliation_pending", "debts_unsettled", "requirement_unmet", "authority_missing", "recipient_missing", "recipient_contact_missing"],
+    ["reconciliation_pending", "no_charges_posted", "debts_unsettled", "requirement_unmet", "authority_missing", "recipient_missing", "recipient_contact_missing"],
   );
 });
 
@@ -562,4 +563,35 @@ test("demo 02/11 — defeito 2: depois de 'Registrar encargo' a Guia recarrega A
   // A Guia ignora leitura antiga que volta depois da recarga pós-lançamento.
   const hook = read("../src/modules/patios/charges/useStatement.ts");
   assert.match(hook, /if \(!gate\.isLatest\(ticket\)\) return;\s*setStatement\(next\);/);
+});
+
+test("B05-D02: guia vazia ou só com ajuste fica pendente e orienta lançar remoção pela ficha", () => {
+  for (const lines of [[], [{ ...settledStatement().lines[0]!, kind: "ADJUSTMENT" as const }]]) {
+    const gate = deriveReleaseGate(readyRelease(), [buildCheck()], buildStatement({ lines }));
+    const charge = gate.find((item) => item.key === "no_charges_posted");
+    assert.ok(charge, "A conferência deve incluir a cobrança lançada");
+    assert.equal(charge.satisfied, false);
+    assert.equal(isConsumeEnabled(gate), false);
+    assert.equal(pendingGateCount(gate), 1);
+    assert.equal(charge.detail, releaseActionErrorMessage("release_no_charges_posted"));
+    assert.match(charge.detail, /Lance a remoção no quadro Remoção do veículo, nesta ficha/);
+    assert.doesNotMatch(charge.detail, /isenção/);
+    const html = renderToString(<GateLiberacaoChecklist preconditions={gate} canConsume busy={false} onConsume={() => {}} error={null} />);
+    assert.match(html, /Cobrança lançada/);
+    assert.match(html, /Pendente/);
+    assert.match(html, /disabled/);
+  }
+});
+
+test("B05-D02: cobrança quitada ou pagamento integral confirmado pelo servidor atende à linha", () => {
+  assert.equal(isConsumeEnabled(deriveReleaseGate(readyRelease(), [buildCheck()], settledStatement())), true);
+  const paid = { ...readyRelease(), legacyPaidInFull: true };
+  const empty = buildStatement({ lines: [] });
+  assert.equal(isConsumeEnabled(deriveReleaseGate(paid, [buildCheck()], empty)), true);
+  assert.equal(isConsumeEnabled(deriveReleaseGate(paid, [buildCheck()], null)), false, "sem guia não afirma quitação");
+  assert.equal(deriveReleaseGate({ ...readyRelease(), kind: "FOR_REPAIR" }, [], empty).some((item) => item.key === "no_charges_posted"), false, "reparo não cobra esta condição");
+  const hidden = deriveReleaseGate(readyRelease(), [buildCheck()], null, "none", true).find((item) => item.key === "no_charges_posted");
+  assert.equal(hidden?.hidden, true);
+  assert.equal(hidden?.satisfied, false);
+  assert.doesNotMatch(hidden?.detail ?? "", /Não há nenhuma cobrança/);
 });

@@ -208,7 +208,7 @@ export function releaseActionErrorMessage(reason: string | null | undefined, sta
     case "release_daily_charges_missing":
       return "Há diárias devidas ainda não lançadas. Atualize o dossiê e tente novamente.";
     case "release_no_charges_posted":
-      return "Não há nenhuma cobrança lançada para este veículo. Lance a remoção ou peça ao gestor para registrar a isenção.";
+      return "Não há nenhuma cobrança lançada para este veículo. Lance a remoção no quadro Remoção do veículo, nesta ficha, e depois registre a quitação em Débitos e liberação.";
     case "release_debts_unsettled":
       return "Registre a quitação de todos os débitos exigíveis antes de concluir a liberação.";
     case "release_requirement_unmet":
@@ -364,7 +364,7 @@ export function exitRevocationErrorMessage(reason: string | null | undefined, st
 }
 
 // ── Gate I5 (ESPELHO client-side de guardReleaseGate) ────────────────────────────────────────────────────────
-// As pré-condições, na MESMA ordem do backend (reconciliar valor → quitar → checklist → autoridade → quem retira →
+// As pré-condições, na MESMA ordem do backend (reconciliar valor → cobrança lançada → quitar → checklist → autoridade → quem retira →
 // reboque, só no transporte por terceiro → contato de quem retira). A situação do reboque não vem na liberação: quem
 // chama passa o resultado da consulta da placa SALVA; sem resultado, o item fica pendente. É HINT: mostra ao operador O QUE FALTA. O backend RE-VERIFICA sob lock (anti-TOCTOU) e é a AUTORIDADE.
 // Sem statement carregado (guia indisponível) a UI NÃO afirma que os débitos estão quitados — mantém pendente.
@@ -377,6 +377,7 @@ export function deriveReleaseGate(
 ): ReleaseGatePrecondition[] {
   // Sem acesso aos valores não se sabe se há pendência: a linha diz isso, em vez de acusar uma.
   const hidden = amountsHidden && statement == null;
+  const chargesPosted = statement != null && (statement.lines.some((line) => line.kind !== "ADJUSTMENT") || release.legacyPaidInFull === true);
   const reconciliationConsistent = statement != null && !statement.reconciliationPending && statement.overAccruedDailies <= 0;
   // Débito exigível = qualquer linha que NÃO seja ADJUSTMENT ainda sem settledAt (espelha o ledger do backend).
   const debtsSettled = statement != null && !statement.lines.some((line) => line.kind !== "ADJUSTMENT" && !line.settledAt);
@@ -400,6 +401,20 @@ export function deriveReleaseGate(
       satisfied: reconciliationConsistent,
       ...(hidden ? { hidden } : {}),
     },
+    ...(release.kind === "FOR_REPAIR" ? [] : [{
+      key: "no_charges_posted" as const,
+      section: "quitacao" as const,
+      label: "Cobrança lançada",
+      detail: chargesPosted
+        ? release.legacyPaidInFull === true ? "Pagamento integral no sistema antigo conferido." : "Há cobrança lançada para este veículo."
+        : hidden
+          ? `${AMOUNT_NOT_AVAILABLE_MESSAGE}.`
+          : statement == null
+            ? "Guia de débitos indisponível — não é possível confirmar o lançamento."
+            : releaseActionErrorMessage("release_no_charges_posted"),
+      satisfied: chargesPosted,
+      ...(hidden ? { hidden } : {}),
+    }]),
     {
       key: "debts_unsettled",
       section: "quitacao",
@@ -779,6 +794,7 @@ function adaptRelease(input: Record<string, unknown> | undefined): ReleaseDto | 
     recipientRelationshipLabel:
       readString(input, ["recipientRelationshipLabel"]) ?? (relationship ? getRelationshipLabel(relationship) : null),
     releasedAt: readString(input, ["releasedAt", "released_at"]) ?? null,
+    legacyPaidInFull: readBoolean(input, ["legacyPaidInFull"]),
     repairDeadline: readString(input, ["repairDeadline", "repair_deadline"]) ?? null,
     repairOverdue: readBoolean(input, ["repairOverdue", "repair_overdue"]) ?? false,
     settledTotal: readString(input, ["settledTotal", "settled_total"]) ?? null,

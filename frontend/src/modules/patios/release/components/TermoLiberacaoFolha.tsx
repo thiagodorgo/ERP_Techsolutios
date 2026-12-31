@@ -222,7 +222,12 @@ export function TermoLiberacaoFolha({ term, logoUrl = null, judicialBalance = nu
 
   const releasedAt = term.amount.releasedAt;
   let dateLine: string | null;
-  if (isJudicial) dateLine = releasedAt ? `Data da Saída: ${formatShortDate(releasedAt)}` : null;
+  if (term.kind === "FOR_REPAIR") {
+    const exit = toDate(releasedAt);
+    const time = exit ? [exit.getHours(), exit.getMinutes(), exit.getSeconds()].map((part) => String(part).padStart(2, "0")).join(":") : "";
+    dateLine = `Data da Saída: ${formatShortDate(releasedAt)}${time ? ` às ${time}` : ""}`;
+  }
+  else if (isJudicial) dateLine = releasedAt ? `Data da Saída: ${formatShortDate(releasedAt)}` : null;
   else if (amountCents === null || amountCents === 0) dateLine = `Data da Saída: ${formatShortDate(releasedAt)}`;
   else dateLine = `Data do Recebimento: ${formatShortDate(term.amount.paidAt)}`;
   const placeDate = formatPlaceDate(term.yard.city, toDate(releasedAt) ?? today ?? new Date());
