@@ -442,7 +442,7 @@ export function ReboquesPage() {
               onRowClick={(item) => void toggleDetail(item)}
               expandedKey={expandedId}
               detailColumnWidth={27}
-              renderDetail={(item) => <ReboqueDetail item={details[item.id] ?? item} supplierName={supplierById.get(item.supplierId ?? "") ?? "—"} yardName={yardById.get(item.yardId ?? "") ?? "—"} owner={<ReboqueOwner partyId={(details[item.id] ?? item).transporterPartyId ?? null} canRead={can("parties:read")} context={context} />} canUpdate={canUpdate} renewing={renewState?.id === item.id && renewState.pending} renewError={renewState?.id === item.id ? renewState.error : null} onRenew={() => void renew(details[item.id] ?? item)} onEdit={() => void openEdit(item)} />}
+              renderDetail={(item) => <ReboqueDetail item={details[item.id] ?? item} supplierName={supplierById.get(item.supplierId ?? "") ?? "—"} yardName={yardById.get(item.yardId ?? "") ?? (yards.error && item.yardId ? "Não foi possível ler agora" : "—")} owner={<ReboqueOwner partyId={(details[item.id] ?? item).transporterPartyId ?? null} canRead={can("parties:read")} context={context} />} canUpdate={canUpdate} renewing={renewState?.id === item.id && renewState.pending} renewError={renewState?.id === item.id ? renewState.error : null} onRenew={() => void renew(details[item.id] ?? item)} onEdit={() => void openEdit(item)} />}
             />
             </div>
             <DenseListPagination page={dense.page} pageSize={dense.pageSize} pageSizeOptions={dense.pageSizeOptions} total={dense.total} totalPages={dense.totalPages} pageStart={dense.pageStart} pageEnd={dense.pageEnd} onPageChange={dense.setPage} onPageSizeChange={dense.setPageSize} />

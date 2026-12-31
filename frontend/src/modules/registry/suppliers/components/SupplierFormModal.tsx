@@ -257,7 +257,7 @@ export function SupplierFormModal({
                 <div>
                   <span className="pat-supplier-heading">Pátios</span>
                   <div className="pat-supplier-options" role="group" aria-label="Pátios">
-                    {yardOptions.length === 0 ? <span className="pat-supplier-hint">Nenhum pátio disponível.</span> : null}
+                    {yards.error ? <span className="form-error" role="alert">A lista de pátios não carregou. Feche e abra de novo para tentar.</span> : yardOptions.length === 0 ? <span className="pat-supplier-hint">Nenhum pátio disponível.</span> : null}
                     {yardOptions.map((option) => (
                       <Checkbox
                         key={option.id}

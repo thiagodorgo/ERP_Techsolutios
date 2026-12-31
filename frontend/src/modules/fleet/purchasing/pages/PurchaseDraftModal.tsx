@@ -4,6 +4,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { Alert, Button, Input, Modal, Select, Skeleton } from "../../../../components/ui";
 import { listInventoryItemsFromApi } from "../../../inventory/inventory.service";
 import { listYardsFromApi } from "../../../patios/yards/yards.service";
+import { readAllPages } from "../../../../services/api/read-all-pages";
 import { listSuppliersFromApi } from "../../../registry/suppliers/suppliers.service";
 import { useServerRead } from "../../../finance/useServerRead";
 import type { PurchaseOrderContext } from "../purchase-orders.service";
@@ -52,9 +53,9 @@ export function PurchaseDraftModal({ context, permissions, kind, current, onClos
 
   const lookups = useServerRead(scope, async () => {
     const [suppliers, yards, inventory] = await Promise.all([
-      supplierAllowed ? listSuppliersFromApi(context, { isActive: "active", limit: 100 }) : undefined,
-      yardAllowed ? listYardsFromApi(context, { isActive: "active", limit: 100 }) : undefined,
-      inventoryAllowed ? listInventoryItemsFromApi(context, { isActive: "active", limit: 100 }) : undefined,
+      supplierAllowed ? readAllPages((page) => listSuppliersFromApi(context, { isActive: "active", ...page })) : undefined,
+      yardAllowed ? readAllPages((page) => listYardsFromApi(context, { isActive: "active", ...page })) : undefined,
+      inventoryAllowed ? readAllPages((page) => listInventoryItemsFromApi(context, { isActive: "active", ...page })) : undefined,
     ]);
     if ([suppliers, yards, inventory].some((data) => data?.source === "fallback")) throw new Error("Falha ao consultar catálogos");
     return { suppliers: suppliers?.items ?? [], yards: yards?.items ?? [], inventory: inventory?.items ?? [] };

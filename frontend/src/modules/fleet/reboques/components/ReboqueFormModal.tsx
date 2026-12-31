@@ -142,6 +142,9 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
         {error ? (
           <StatePanel embedded tone="error" title="Não foi possível salvar" detail={error} />
         ) : null}
+        {yards.error ? (
+          <StatePanel embedded tone="error" title="A lista de pátios não carregou" detail="Feche e abra de novo para tentar." />
+        ) : null}
         <div className="pat-reboques-fields">
           <Input id="reboque-plate" label="Placa *" value={plate} maxLength={12} autoComplete="off" onChange={(event) => setPlate(event.target.value)} />
           <Select id="reboque-kind" label="Tipo *" value={kind} onChange={(event) => setKind(event.target.value)}>
