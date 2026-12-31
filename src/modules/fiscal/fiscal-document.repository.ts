@@ -9,7 +9,7 @@ import { assertPrivateNfseReservation, isPrivateNfseProvider } from "./providers
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import type { ImpoundRelease } from "../release/release.types.js";
 import type { CustodyEvent } from "../impound/impound.types.js";
-import { invoiceBasisOf } from "../charging/charge.invoice-basis.js";
+import { invoiceLineOf } from "../charging/charge.invoice-basis.js";
 import type { ChargeKind } from "../charging/charge.types.js";
 import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { assertNfseSummaryYard, resolveNfseChargeClassifications, resolveNfseReadContext, type NfseReadInput, type NfseReadDocument, type NfseSummaryInput, type NfseSummarySource } from "./nfse-read.repository.js";
@@ -137,6 +137,8 @@ export type FiscalLedgerCharge = {
   readonly description: string | null;
   readonly refDate: string | null;
   readonly settledAt: Date | null;
+  /** Ajuste já descontado do valor do encargo que ele corrige. */
+  readonly absorbed?: true;
   readonly fiscalOrigin?: HistoricalCharge;
 };
 
@@ -157,11 +159,10 @@ function toFiscalLedgerCharge(charge: LedgerBook[number], book: LedgerBook): Fis
   return {
     id: charge.id,
     kind: charge.kind,
-    totalAmount: charge.totalAmount,
     currency: charge.currency,
     description: charge.description ?? null,
     refDate: charge.refDate ?? null,
-    settledAt: invoiceBasisOf(charge, book).settledAt,
+    ...invoiceLineOf(charge, book),
     fiscalOrigin: {
       kind: charge.kind,
       serviceCatalogId: charge.serviceCatalogId ?? null,

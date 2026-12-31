@@ -153,3 +153,16 @@ test("D1 a ficha oferece a nota do acréscimo pago e explica o que não gera not
   assert.deepEqual(situations(false)[0], ["pago", "WAITING", false]);
   assert.match(buildNfseRows(statement.lines, [], true)[1]!.note!, /desconto do mesmo serviço compensou/);
 });
+
+test("F-01 a ficha mostra, antes de emitir, o valor pelo qual a nota sai", () => {
+  const wire = (id: string, invoiceAmount?: string) => ({ id, kind: "ADDITIONAL", quantity: "1.00", unitAmount: "50.00", totalAmount: "50.00", settledAt: "2026-12-20T12:10:00.000Z", ...(invoiceAmount ? { invoiceAmount } : {}) });
+  const statement = adaptStatement({
+    processId: "p", currency: "BRL", total: "90.00", paidTotal: "90.00", balance: "0.00", subtotals: [], asOf: "2026-12-31T12:00:00.000Z",
+    lines: [wire("desconto", "40.00"), wire("cheio"), wire("zerado", "0.00")],
+  });
+  assert.ok(statement);
+  assert.equal(statement.lines[0]!.totalAmount, "50.00", "a guia segue com o valor lançado");
+  const rows = buildNfseRows(statement.lines, [], true);
+  assert.deepEqual(rows.map((line) => [line.amount, line.situation, line.issuable]), [["40.00", "TO_ISSUE", true], ["50.00", "TO_ISSUE", true], ["0.00", "NONE", false]]);
+  assert.match(rows[2]!.note!, /desconto cobriu o valor inteiro/);
+});

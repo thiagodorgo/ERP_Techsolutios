@@ -54,7 +54,7 @@ export function buildNfseReadTotals(
     if (hasNfseNote(line, situation)) {
       withNoteCount += 1;
       withNoteCents += line.amountCents;
-    } else {
+    } else if (!line.absorbed) {
       withoutNoteCents += line.amountCents;
     }
   }

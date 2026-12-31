@@ -22,6 +22,8 @@ type LineDocument =
 export type NfseLineInput = {
   readonly kind: ChargeKind;
   readonly amountCents: bigint;
+  /** Ajuste já descontado do valor do encargo: aparece na ficha, mas não entra na soma. */
+  readonly absorbed?: true;
   readonly isCte: boolean;
   readonly settled: boolean;
   readonly document: LineDocument | null;

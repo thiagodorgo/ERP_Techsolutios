@@ -63,6 +63,40 @@ export function invoiceBasisOf(line: InvoiceBasisLine, book: readonly InvoiceBas
   return NONE;
 }
 
+export type InvoiceLine = {
+  readonly settledAt: Date | null;
+  /** O valor da nota desta linha. */
+  readonly totalAmount: string;
+  /** Ajuste já descontado do valor do encargo que ele corrige: não se soma de novo. */
+  readonly absorbed?: true;
+};
+
+/** O que a nota lê de uma linha da guia: se foi paga e por quanto sai a nota. Toda leitura fiscal passa por aqui. */
+export function invoiceLineOf(line: InvoiceBasisLine, book: readonly InvoiceBasisLine[]): InvoiceLine {
+  const { settledAt } = invoiceBasisOf(line, book);
+  if (isManualAdjustment(line)) {
+    const target = book.find(({ id }) => id === line.adjustmentOfChargeId);
+    const absorbed = target?.currency === line.currency && appliesTo(line, target) && adjustmentNetCents(target, book) < 0n;
+    return { settledAt, totalAmount: line.totalAmount, ...(absorbed ? { absorbed } : {}) };
+  }
+  // O desconto pago baixa o valor da nota do encargo; o acréscimo tem nota própria e nunca entra nesta.
+  const net = adjustmentNetCents(line, book);
+  const total = moneyToExactCents(line.totalAmount);
+  if (net >= 0n || total <= 0n) return { settledAt, totalAmount: line.totalAmount };
+  const cents = total + net > 0n ? total + net : 0n;
+  return { settledAt, totalAmount: `${cents / 100n}.${(cents % 100n).toString().padStart(2, "0")}` };
+}
+
+function adjustmentNetCents(target: InvoiceBasisLine, book: readonly InvoiceBasisLine[]): bigint {
+  return book.reduce((sum, line) => isManualAdjustment(line) && line.adjustmentOfChargeId === target.id
+    && line.currency === target.currency && appliesTo(line, target) ? sum + moneyToExactCents(line.totalAmount) : sum, 0n);
+}
+
+/** Encargo quitado: só os ajustes que a quitação cobriu. Em aberto: todos, o mesmo líquido que a guia cobra. */
+function appliesTo(adjustment: InvoiceBasisLine, target: InvoiceBasisLine): boolean {
+  return !target.settledAt || coveredBySettlement(adjustment, target);
+}
+
 function coveredBySettlement(line: InvoiceBasisLine, target: InvoiceBasisLine): boolean {
   return line.createdAt.getTime() <= target.updatedAt.getTime();
 }

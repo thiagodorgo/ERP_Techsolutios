@@ -16,7 +16,7 @@ import { ProviderResolutionError, resolveProviderForYard } from "../provider-con
 import { EnvVaultKeyProvider, type VaultKeyProvider } from "../subscription-billing/vault/vault-keys.js";
 
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
-import { INVOICE_BASIS_SELECT, invoiceBasisOf, isManualAdjustment, toInvoiceBasisLine } from "../charging/charge.invoice-basis.js";
+import { INVOICE_BASIS_SELECT, invoiceLineOf, isManualAdjustment, toInvoiceBasisLine, type InvoiceLine } from "../charging/charge.invoice-basis.js";
 import { fiscalMembershipDay, listFiscalConfigurationInTransaction } from "./fiscal-prisma.repository.js";
 import { PrismaFiscalLinkSession } from "./fiscal-charge-link-prisma.js";
 import { PrismaCteTransportRouteRepository } from "./cte-transport-route.repository.js";
@@ -668,10 +668,10 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     });
     if (!charge) return undefined;
     return {
-      id: charge.id, kind: charge.kind, totalAmount: canonicalLedgerAmount(charge.total_amount),
+      id: charge.id, kind: charge.kind,
       currency: charge.currency, description: charge.description,
       refDate: charge.ref_date?.toISOString().slice(0, 10) ?? null,
-      settledAt: await this.readInvoiceSettledAt(tx, input.actor.tenantId, input.processId, charge),
+      ...await this.readInvoiceSettledAt(tx, input.actor.tenantId, input.processId, charge),
       fiscalOrigin: {
         kind: charge.kind as HistoricalCharge["kind"], serviceCatalogId: charge.service_catalog_id,
         billingMode: charge.billing_mode, tariffId: charge.tariff_id,
@@ -679,18 +679,18 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     };
   }
 
-  /** Só o ajuste manual precisa do encargo que ele corrige e dos outros ajustes dele; as demais linhas têm carimbo próprio. */
+  /** Pagamento e valor da nota de uma linha: lê o encargo e os ajustes manuais dele (o livro que a regra pede). */
   private async readInvoiceSettledAt(
     tx: Prisma.TransactionClient, tenantId: string, processId: string, charge: Parameters<typeof toInvoiceBasisLine>[0],
-  ): Promise<Date | null> {
-    const targetId = charge.adjustment_of_charge_id;
+  ): Promise<InvoiceLine> {
     const line = toInvoiceBasisLine(charge);
-    if (!isManualAdjustment(line) || !targetId) return invoiceBasisOf(line, []).settledAt;
+    const targetId = isManualAdjustment(line) ? charge.adjustment_of_charge_id : charge.id;
+    if (!targetId) return invoiceLineOf(line, []);
     const book = await tx.processCharge.findMany({
       where: { tenant_id: tenantId, process_id: processId, OR: [{ id: targetId }, { adjustment_of_charge_id: targetId }] },
       select: INVOICE_BASIS_SELECT,
     });
-    return invoiceBasisOf(line, book.map(toInvoiceBasisLine)).settledAt;
+    return invoiceLineOf(line, book.map(toInvoiceBasisLine));
   }
 
   private async resolveReservationProvider(tx: Prisma.TransactionClient, tenantId: string, yardId: string) {
@@ -828,7 +828,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         if (!charge) {
           throw new FiscalDocumentError(404, "NOT_FOUND", "charge_not_found", "Process charge was not found.");
         }
-        const settledAt = await this.readInvoiceSettledAt(tx, input.tenantId, input.processId, charge);
+        const invoiceLine = await this.readInvoiceSettledAt(tx, input.tenantId, input.processId, charge);
         const yard = process.yard_id
           ? await tx.yard.findFirst({ where: { tenant_id: input.tenantId, id: process.yard_id }, select: { city_ibge_code: true } })
           : null;
@@ -838,11 +838,10 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           charge: {
             id: charge.id,
             kind: charge.kind,
-            totalAmount: canonicalLedgerAmount(charge.total_amount),
             currency: charge.currency,
             description: charge.description ?? null,
             refDate: charge.ref_date ? new Date(charge.ref_date).toISOString().slice(0, 10) : null,
-            settledAt,
+            ...invoiceLine,
           },
         });
         const provider = await this.resolveReservationProvider(tx, input.tenantId, process.yard_id!);
@@ -862,11 +861,10 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           charge: {
             id: charge.id,
             kind: charge.kind,
-            totalAmount: canonicalLedgerAmount(charge.total_amount),
             currency: charge.currency,
             description: charge.description ?? null,
             refDate: charge.ref_date ? new Date(charge.ref_date).toISOString().slice(0, 10) : null,
-            settledAt,
+            ...invoiceLine,
           },
         });
         const document = await this.persistReservation(tx, input, record, provider);
@@ -1125,10 +1123,10 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
       ]);
       const book = ledger.map(toInvoiceBasisLine);
       const charges: FiscalLedgerCharge[] = ledger.map((charge) => ({
-        id: charge.id, kind: charge.kind, totalAmount: canonicalLedgerAmount(charge.total_amount),
+        id: charge.id, kind: charge.kind,
         currency: charge.currency, description: charge.description,
         refDate: charge.ref_date?.toISOString().slice(0, 10) ?? null,
-        settledAt: invoiceBasisOf(toInvoiceBasisLine(charge), book).settledAt,
+        ...invoiceLineOf(toInvoiceBasisLine(charge), book),
         fiscalOrigin: {
           kind: charge.kind as HistoricalCharge["kind"], serviceCatalogId: charge.service_catalog_id,
           billingMode: charge.billing_mode, tariffId: charge.tariff_id,
@@ -1231,8 +1229,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         const yard = yardsById.get(process.yard_id!)!;
         const book = process.charges.map(toInvoiceBasisLine);
         const charges = process.charges.map((charge) => ({
-          id: charge.id, kind: charge.kind, totalAmount: canonicalLedgerAmount(charge.total_amount),
-          settledAt: invoiceBasisOf(toInvoiceBasisLine(charge), book).settledAt,
+          id: charge.id, kind: charge.kind, ...invoiceLineOf(toInvoiceBasisLine(charge), book),
           ...(list ? { description: charge.description } : {}),
           fiscalOrigin: {
             kind: charge.kind as HistoricalCharge["kind"], serviceCatalogId: charge.service_catalog_id,
