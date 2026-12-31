@@ -7,6 +7,7 @@ import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user
 import { UserPermissionGrantRepository } from "../core-saas/repositories/user-permission-grant.repository.js";
 import { UserRoleRepository } from "../core-saas/repositories/user-role.repository.js";
 import { PersistentAuthorizationService } from "../core-saas/services/persistent-authorization.service.js";
+import { HAND_OVER_TX_BUDGET } from "./auction-lot-handover.js";
 import { PrismaAuctionRepository } from "./auction-prisma.repository.js";
 import type { AuctionReturnRepository, ConfirmReturnInSale } from "./auction-return.repository.js";
 import {
@@ -297,7 +298,7 @@ export class PrismaAuctionReturnRepository implements AuctionReturnRepository {
          WHERE tenant_id=${tenantId}::uuid AND id=${lotId}::uuid AND sent_outside_on IS NULL
       `;
       return { created: true };
-    });
+    }, HAND_OVER_TX_BUDGET);
   }
 
   confirmInSale(input: ReviewReturnInput): ConfirmReturnInSale {

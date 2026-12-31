@@ -23,6 +23,7 @@ if (!connectionString) {
   const { computeEventHash, genesisHash } = await import("../src/modules/impound/impound.hashchain.js");
   const { localDateStr } = await import("../src/modules/charging/charge.accrual.js");
   const { createDefaultAuctionReturnService } = await import("../src/modules/auction/auction.runtime.js");
+  const { PrismaAuctionRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
   const { PrismaAuctionReturnRepository } = await import("../src/modules/auction/auction-return-prisma.repository.js");
 
   const client = createPrismaClient(connectionString);
@@ -248,6 +249,21 @@ if (!connectionString) {
     assert.deepEqual(list.items.map((item) => [item.itemId, item.situation, item.outside]), [[ctx.lotId, "awaiting", true]]);
     const launched = await service.launch(actor(ctx, ctx.ana), ctx.eventId, body(ctx));
     assert.equal(await outcome(service.confirm(actor(ctx, ctx.bia), ctx.eventId, launched.entryId, {})), "ok");
+  });
+
+  test("retorno DB: marcar o envio por fora termina mesmo quando a passagem leva mais de 5 segundos", async (t) => {
+    const service = await createDefaultAuctionReturnService();
+    const ctx = await seed({ planned: true });
+    const original = PrismaAuctionRepository.prototype.handOverToAuctioneerAtomic;
+    t.mock.method(PrismaAuctionRepository.prototype, "handOverToAuctioneerAtomic",
+      async function (this: InstanceType<typeof PrismaAuctionRepository>, input: Parameters<typeof original>[0]) {
+        await new Promise((resolve) => setTimeout(resolve, 5_500));
+        return original.call(this, input);
+      });
+    const sender = { ...(actor(ctx, ctx.ana) as object), permissions: ["impound:read", "auction:send_lot"] } as never;
+    const request = { sent_on: localDateStr(new Date(), "America/Sao_Paulo"), reason: "Entregue em mãos" };
+    assert.equal((await service.markSentOutside(sender, ctx.eventId, ctx.lotId, request)).created, true);
+    assert.equal((await client.impoundProcess.findUniqueOrThrow({ where: { id: ctx.processId } })).status, "LOTTED");
   });
 
   test("retorno DB: organização e pátio alheios não leem nem gravam, nem por baixo do serviço", async () => {

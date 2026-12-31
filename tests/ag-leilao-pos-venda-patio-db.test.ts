@@ -232,6 +232,10 @@ if (!process.env.DATABASE_URL) {
       assert.equal(await statusOf(payB.id), "AUCTIONED");
       assert.equal(await statusOf(payForeign.id), "AUCTIONED");
       assert.equal(await db.custodyEvent.count({ where: { process_id: { in: [payB.id, payForeign.id] } } }), 0);
+      // Já pago, o veículo de B continua oculto para quem só alcança A.
+      assert.equal((await call(whole, path(event.id), input(payB.id))).body.rows?.[0].status, "APPLIED");
+      const paid = await call(one, path(event.id), input(payB.id));
+      assert.deepEqual(paid.body.rows.map((row: { status: string; reason?: string }) => [row.status, row.reason]), [hidden], "veículo de B já pago foi revelado");
       const all = await call(one, path(globalEvent.id), input(payGlobal.id));
       assert.equal(all.body.rows?.[0].status, "APPLIED", JSON.stringify(all.body));
     });

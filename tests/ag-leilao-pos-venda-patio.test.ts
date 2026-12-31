@@ -111,7 +111,8 @@ test("AG-LEILAO-PATIO: as rotas do pós-venda recortam pelo pátio de quem pede 
   const soldNoYard = await makeProcess(home, undefined, "AUCTION_CLOSED", event), soldForeign = await makeProcess(foreign, yardForeign, "AUCTION_CLOSED", foreignEvent);
   const payA = await makeProcess(home, yardA, "AUCTIONED", event), payB = await makeProcess(home, yardB, "AUCTIONED", event);
   const payForeign = await makeProcess(foreign, yardForeign, "AUCTIONED", foreignEvent);
-  all.push(soldA, soldB, soldNoYard, soldForeign, payA, payB, payForeign);
+  const payRace = await makeProcess(home, yardA, "AUCTIONED", event);
+  all.push(soldA, soldB, soldNoYard, soldForeign, payA, payB, payForeign, payRace);
   const hiddenProcesses = [soldB.id, soldNoYard.id, soldForeign.id, randomUUID()], hiddenEvents = [hiddenEvent, foreignEvent, randomUUID()];
 
   await t.test("prestação de contas: leitura e registro", async () => {
@@ -165,6 +166,24 @@ test("AG-LEILAO-PATIO: as rotas do pós-venda recortam pelo pátio de quem pede 
     assert.deepEqual(reply.body.rows.map((row: { status: string; reason?: string }) => [row.status, row.reason]), [["APPLIED", undefined], hidden, hidden, hidden], "linha de B aplicada ou revelada");
     assert.equal((await impound.findProcessById(home, payB.id))?.status, "AUCTIONED");
     assert.equal((await impound.findProcessById(home, payA.id))?.status, "AUCTION_CLOSED");
+    // Já pago, o veículo de B continua oculto para quem só alcança A.
+    assert.deepEqual((await call(whole, path(event), input(payB.id))).body.rows.map((row: { status: string }) => row.status), ["APPLIED"]);
+    assert.deepEqual((await call(one, path(event), input(payB.id))).body.rows.map((row: { status: string; reason?: string }) => [row.status, row.reason]), [hidden], "veículo de B já pago foi revelado");
+  });
+
+  await t.test("confirmação de pagamento relê o pátio junto da gravação", async () => {
+    const original = auctions.closeAuctionAtomic;
+    // O veículo muda para o pátio B depois da conferência do serviço e antes da gravação.
+    auctions.closeAuctionAtomic = async (input) => {
+      impound.seedProcessForTests({ ...(await impound.findProcessById(home, payRace.id))!, yardId: yardB });
+      return original.call(auctions, input);
+    };
+    try {
+      const reply = await call(one, `/auction-events/${event}/payments/confirm`, { payment_confirmed: true, process_ids: [payRace.id] });
+      assert.deepEqual(reply.body.rows?.map((row: { status: string; reason?: string }) => [row.status, row.reason]), [["WAITING", "LOT_NOT_IN_EVENT"]], "veículo que mudou de pátio foi confirmado");
+    } finally { auctions.closeAuctionAtomic = original; }
+    const after = await impound.findProcessById(home, payRace.id);
+    assert.deepEqual([after?.yardId, after?.status], [yardB, "AUCTIONED"], "a troca de pátio não aconteceu ou o pagamento foi gravado");
   });
 
   await t.test("avisos ao leiloeiro: lista e reenvio", async () => {
@@ -180,5 +199,22 @@ test("AG-LEILAO-PATIO: as rotas do pós-venda recortam pelo pátio de quem pede 
     await assertHidden(hiddenEvents.map((id) => () => call(one, `${path(id)}/${own}/retry`, input())), "reenvio evento");
     await assertHidden([other, mixed, empty, outside, randomUUID()].map((id) => () => call(one, `${path(event)}/${id}/retry`, input())), "reenvio");
     assert.equal((await call(one, `${path(event)}/${own}/retry`, input())).status, 201);
+  });
+
+  await t.test("reenvio de aviso relê o pátio com o aviso preso", async () => {
+    const id = makeNotice(home, event, branch, [yardA]), stored = notices.rows.find((row) => row.id === id)!;
+    const path = (notice: string) => `/auction-events/${event}/lot-notices/${notice}/retry`;
+    const input = () => ({ client_action_id: randomUUID(), reason: "Conferido com o destinatário", repeat_acknowledged: true });
+    const missing = await call(one, path(randomUUID()), input()), total = notices.rows.length;
+    const original = notices.find;
+    // O veículo muda para o pátio B depois da primeira leitura do aviso.
+    notices.find = async (...args) => {
+      const seen = structuredClone(await original.apply(notices, args));
+      stored.yardIds = [yardB];
+      return seen;
+    };
+    try { assert.deepEqual(await call(one, path(id), input()), missing, "aviso de veículo que mudou de pátio foi reenviado"); }
+    finally { notices.find = original; }
+    assert.deepEqual([stored.yardIds, notices.rows.length], [[yardB], total]);
   });
 });
