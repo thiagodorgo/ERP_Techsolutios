@@ -53,13 +53,14 @@ test("D8: mudança inválida recusa 409, preserva data, versão, histórico e to
   assert.equal(next.version, 2);
 });
 
-test("D8: lançamento e venda de leiloeiro recusam prazo insuficiente sem gravar estado", async () => {
+// Mesma preparação para recusa e venda: só o prazo do perfil muda, porque o regime do processo não muda depois de lido.
+async function lottedSaleSample(auctionEligibleDay: number) {
   const tenantId = randomUUID(), actorId = randomUUID();
   const processId = await seedEligibleProcess(tenantId);
   const impound = getMemoryImpoundRepositoryForTests();
   const repo = getMemoryAuctionRepositoryForTests();
   const process = (await impound.findProcessById(tenantId, processId))!;
-  repo.setAuctionProfileForTests(tenantId, process.profileId, { scope: "PUBLIC_AGREEMENT", ownerNotifDays: 10, noticeEdictDay: 30, auctionEligibleDay: 200 });
+  repo.setAuctionProfileForTests(tenantId, process.profileId, { scope: "PUBLIC_AGREEMENT", ownerNotifDays: 10, noticeEdictDay: 30, auctionEligibleDay });
   impound.seedProcessForTests({ ...process, status: "AUCTION_ELIGIBLE" });
   const auctionOn = new Date(Date.now() - 86400000);
   const events = getMemoryAuctionEventRepositoryForTests();
@@ -68,8 +69,14 @@ test("D8: lançamento e venda de leiloeiro recusam prazo insuficiente sem gravar
   await repo.registerEdictAtomic({ tenantId, processId, roundNumber: 1, actorId, occurredAt: new Date() });
   repo.mutateEdictForTests(tenantId, processId, 1, { conduct: "AUCTIONEER", status: "LOTTED", eventId: event.id });
   impound.seedProcessForTests({ ...(await impound.findProcessById(tenantId, processId))!, status: "LOTTED" });
+  const sale = { tenantId, processId, actorId, eventId: event.id, roundNumber: 1, expectedFrom: "LOTTED" as const, soldAmount: "100.00", allowExternalSale: true, occurredAt: new Date() };
+  return { tenantId, actorId, processId, impound, repo, process, auctionOn, event, sale };
+}
+
+test("D8: lançamento e venda de leiloeiro recusam prazo insuficiente sem gravar estado", async () => {
+  const { tenantId, actorId, processId, impound, repo, process, auctionOn, event, sale } = await lottedSaleSample(200);
   const before = structuredClone(await repo.getState(tenantId, processId));
-  await assert.rejects(repo.recordSaleAtomic({ tenantId, processId, actorId, eventId: event.id, roundNumber: 1, expectedFrom: "LOTTED", soldAmount: "100.00", allowExternalSale: true, occurredAt: new Date(), saleStopAt: new Date() }), { reason: "auction_date_not_eligible", statusCode: 409 });
+  await assert.rejects(repo.recordSaleAtomic(sale), { reason: "auction_date_not_eligible", statusCode: 409 });
   assert.deepEqual(await repo.getState(tenantId, processId), before);
   assert.equal((await impound.findProcessById(tenantId, processId))?.status, "LOTTED");
   const returns = new InMemoryAuctionReturnRepository();
@@ -78,6 +85,9 @@ test("D8: lançamento e venda de leiloeiro recusam prazo insuficiente sem gravar
   returns.items.push({ tenantId, eventId: event.id, itemId, lotId: itemId, processId, yardId: process.yardId ?? null, lotNumber: "1", plate: null, vehicle: null, roundNumber: 1 });
   await assert.rejects(returns.launch({ tenantId, eventId: event.id, itemId, actorId, clientActionId: randomUUID(), saleAmount: "100.00", scope: resolveUserAccessScope([{ type: "ORGANIZATION", resourceId: null }]) }), { reason: "auction_date_not_eligible", statusCode: 409 });
   assert.equal((await returns.listItems(tenantId, event.id))[0]?.entry, undefined);
+  // Com o prazo atendido, a mesma preparação precisa efetivar a venda: a recusa acima é só pelo prazo.
+  const eligible = await lottedSaleSample(60);
+  assert.equal((await eligible.repo.recordSaleAtomic(eligible.sale)).status, "AUCTIONED");
 });
 
 test("D1: catálogo de filiais independe de leilões e usa o alcance de escrita", async () => {

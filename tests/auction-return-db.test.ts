@@ -41,7 +41,7 @@ if (!connectionString) {
   });
   after(() => client.$disconnect());
 
-  async function seed({ sent = true, planned = false } = {}): Promise<Ctx> {
+  async function seed({ sent = true, planned = false, auctionEligibleDay = 60, auctionOn: eventDate = new Date(Date.now() - DAY) } = {}): Promise<Ctx> {
     const suffix = randomUUID();
     const tenant = await client.tenant.create({ data: { name: `Retorno ${suffix}`, slug: `retorno-${suffix}` } });
     const tenantId = tenant.id;
@@ -51,7 +51,7 @@ if (!connectionString) {
     const service = await client.serviceCatalog.create({ data: { tenant_id: tenantId, name: "Diária" } });
     const table = await client.priceTable.create({ data: { tenant_id: tenantId, name: "Tabela", currency: "BRL", status: "published", is_active: true } });
     await client.tariff.create({ data: { tenant_id: tenantId, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", billing_mode: "DAILY", unit_price: "40.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
-    const profile = await client.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", daily_service_catalog_id: service.id } });
+    const profile = await client.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT", auction_eligible_day: auctionEligibleDay, daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", daily_service_catalog_id: service.id } });
     const people: string[] = [];
     for (const name of ["Ana Sintética", "Bia Sintética"]) {
       const user = await client.user.create({ data: { tenant_id: tenantId, name, email: `${randomUUID()}@retorno.invalid`, status: "active" } });
@@ -68,9 +68,10 @@ if (!connectionString) {
     const process = await client.impoundProcess.create({ data: {
       tenant_id: tenantId, profile_id: profile.id, yard_id: yard.id, origin_authority: "Autoridade", vehicle_unidentified: true,
       unidentified_reason: "Teste", status: planned ? "AUCTION_ELIGIBLE" : "LOTTED", branch_id: branchId, entered_at: enteredAt, custody_seq_head: 0,
-      regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10, regime_auction_eligible_day: 60,
+      regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10, regime_auction_eligible_day: auctionEligibleDay,
       regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: {},
     } });
+    assert.equal(process.regime_auction_eligible_day, auctionEligibleDay);
     const payload = { from: null, to: "IN_REMOVAL" };
     const prevHash = genesisHash(tenantId, process.id);
     const hash = computeEventHash({ prevHash, seq: 1, type: "STATUS_CHANGE", payload, occurredAt: enteredAt, actorId: null });
@@ -86,8 +87,8 @@ if (!connectionString) {
     } });
     await client.processCharge.create({ data: { tenant_id: tenantId, process_id: process.id, kind: "REMOVAL", unit_amount: "150.00", total_amount: "150.00" } });
     const notice = await client.processNotification.create({ data: { tenant_id: tenantId, process_id: process.id, kind: "OWNER_INITIAL", status: "ISSUED", channel: "POSTAL", due_at: enteredAt, issued_at: enteredAt } });
-    await client.processNotificationDispatch.create({ data: { tenant_id: tenantId, process_id: process.id, notification_id: notice.id, sequence: 1, channel: "POSTAL", ar_number: "AR-SINTETICO", sent_at: enteredAt, returned_at: new Date(enteredAt.getTime() + DAY), result: "DELIVERED", created_by: ana } });
-    const auctionOn = new Date(`${localDateStr(new Date(Date.now() - DAY), "America/Sao_Paulo")}T00:00:00.000Z`);
+    await client.processNotificationDispatch.create({ data: { tenant_id: tenantId, process_id: process.id, notification_id: notice.id, sequence: 1, channel: "POSTAL", ar_number: "AR-SINTETICO", sent_at: enteredAt, returned_at: new Date(enteredAt.getTime() + DAY), result: "DELIVERED", returned_by: ana, created_by: ana } });
+    const auctionOn = new Date(`${localDateStr(eventDate, "America/Sao_Paulo")}T00:00:00.000Z`);
     const event = await client.auctionEvent.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "Leilão de teste", auction_on: auctionOn, status: "PUBLISHED", client_action_id: randomUUID(), created_by: ana, updated_by: ana } });
     if (!planned) await client.auctionEdict.create({ data: { tenant_id: tenantId, process_id: process.id, event_id: event.id, round_number: 1, status: "LOTTED", conduct: "AUCTIONEER" } });
     const lot = await client.auctionLot.create({ data: { tenant_id: tenantId, event_id: event.id, process_id: process.id, status: "PLANNED", lot_number: "7", created_by: ana, updated_by: ana } });
@@ -112,14 +113,13 @@ if (!connectionString) {
   }));
 
   test("D8 DB: mudança de data recusa 409 e não altera data, versão, histórico nem lote", async () => {
-    const ctx = await seed();
+    const ctx = await seed({ auctionEligibleDay: 200, auctionOn: new Date(Date.now() + 220 * DAY) });
     const { RlsPrismaAuctionEventRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
     const repo = new RlsPrismaAuctionEventRepository(client);
     const before = (await repo.get(ctx.tenantId, ctx.eventId))!;
     const history = await repo.changes(ctx.tenantId, ctx.eventId);
     const lots = await repo.listLots(ctx.tenantId, ctx.eventId, 0, 100);
     // Perfil maior que o piso federal, ainda não alcançado na nova data.
-    await withTenantRls(client, ctx.tenantId, (tx) => tx.impoundProcess.update({ where: { id: ctx.processId }, data: { regime_auction_eligible_day: 200 } }));
     await assert.rejects(repo.update(ctx.tenantId, ctx.eventId, ctx.ana, before.version, { ...before, auctionOn: new Date(Date.now() + DAY) }, "Correção de teste"),
       (error: unknown) => { assert.equal((error as { statusCode: number }).statusCode, 409); assert.equal((error as { reason: string }).reason, "auction_date_not_eligible"); return true; });
     assert.deepEqual(await repo.get(ctx.tenantId, ctx.eventId), before);
@@ -136,7 +136,8 @@ if (!connectionString) {
     assert.deepEqual(await state(ctx), initial);
     await withTenantRls(client, ctx.tenantId, (tx) => tx.processNotificationDispatch.updateMany({ where: { process_id: ctx.processId }, data: { returned_at: new Date(Date.now() - 100 * DAY) } }));
     const { entryId } = await service.launch(actor(ctx, ctx.ana), ctx.eventId, body(ctx));
-    await withTenantRls(client, ctx.tenantId, (tx) => tx.impoundProcess.update({ where: { id: ctx.processId }, data: { regime_auction_eligible_day: 200 } }));
+    // Corrigir o AR reconduz ao prazo insuficiente sem alterar o regime imutável.
+    await withTenantRls(client, ctx.tenantId, (tx) => tx.processNotificationDispatch.updateMany({ where: { process_id: ctx.processId }, data: { returned_at: new Date() } }));
     const pending = await state(ctx);
     assert.equal(await outcome(service.confirm(actor(ctx, ctx.bia), ctx.eventId, entryId, {})), "auction_date_not_eligible");
     assert.deepEqual(await state(ctx), pending);
@@ -169,17 +170,17 @@ if (!connectionString) {
         return { status: response.status, body: await response.json() as { error?: { reason?: string }; data?: { id?: string }; id?: string } };
       };
       const event = await withTenantRls(client, ctx.tenantId, (tx) => tx.auctionEvent.findUniqueOrThrow({ where: { id: ctx.eventId } }));
-      await withTenantRls(client, ctx.tenantId, (tx) => tx.impoundProcess.update({ where: { id: ctx.processId }, data: { regime_auction_eligible_day: 200 } }));
+      await withTenantRls(client, ctx.tenantId, (tx) => tx.processNotificationDispatch.updateMany({ where: { process_id: ctx.processId }, data: { returned_at: new Date() } }));
       const changed = await call(ctx.ana, "PATCH", "", { expectedVersion: event.version, auction_on: new Date(Date.now() + DAY).toISOString().slice(0, 10), reason: "Correção sintética" });
       assert.equal(changed.status, 409, JSON.stringify(changed.body));
       assert.equal(changed.body.error?.reason, "auction_date_not_eligible");
       assert.deepEqual(await withTenantRls(client, ctx.tenantId, (tx) => tx.auctionEvent.findUniqueOrThrow({ where: { id: ctx.eventId } })), event);
-      await withTenantRls(client, ctx.tenantId, (tx) => tx.impoundProcess.update({ where: { id: ctx.processId }, data: { regime_auction_eligible_day: 60 } }));
+      await withTenantRls(client, ctx.tenantId, (tx) => tx.processNotificationDispatch.updateMany({ where: { process_id: ctx.processId }, data: { returned_at: new Date(Date.now() - 100 * DAY) } }));
       const launched = await call(ctx.ana, "POST", "/return/entries", body(ctx));
       assert.equal(launched.status, 201, JSON.stringify(launched.body));
       const entryId = launched.body.id ?? launched.body.data?.id;
       assert.ok(entryId);
-      await withTenantRls(client, ctx.tenantId, (tx) => tx.impoundProcess.update({ where: { id: ctx.processId }, data: { regime_auction_eligible_day: 200 } }));
+      await withTenantRls(client, ctx.tenantId, (tx) => tx.processNotificationDispatch.updateMany({ where: { process_id: ctx.processId }, data: { returned_at: new Date() } }));
       const pending = await state(ctx);
       const confirmed = await call(ctx.bia, "POST", `/return/entries/${entryId}/confirm`, {});
       assert.equal(confirmed.status, 409, JSON.stringify(confirmed.body));

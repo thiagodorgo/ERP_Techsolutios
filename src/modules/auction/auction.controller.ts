@@ -69,7 +69,7 @@ export class AuctionEventController {
   }
   async listLots(request: Request) {
     const result = await (await this.resolveService()).listLots(requireTenantContext(request), readRouteParam(request.params.eventId), request.query);
-    return { body: { items: result.items.map(({ lot, process, process_restricted }) => toAuctionLotWithProcessDto(lot, process, process_restricted)), total: result.total } };
+    return { body: { items: result.items.map(({ lot, process, process_restricted }) => toAuctionLotWithProcessDto(lot, process, process_restricted, env.AUCTION_INTERNAL_CONDUCT_ENABLED)), total: result.total } };
   }
   // B-LEG-M06-02 — GET /auction-events/:eventId/eligible
   async listEligible(request: Request) {
@@ -237,7 +237,7 @@ export class AuctionController {
   async get(request: Request) {
     const [service, actor, canAppraise] = await this.resolveServiceWithActor(request);
     const view = await service.get(actor, readRouteParam(request.params.processId), request.actor?.authType === "jwt");
-    return { body: { ...toAuctionViewDto(view, canAppraise, env.AUCTION_DIRECT_RECYCLING_ENABLED), ...toAuctionPickupProjectionDto(view.pickupState) } };
+    return { body: { ...toAuctionViewDto(view, canAppraise, env.AUCTION_DIRECT_RECYCLING_ENABLED, env.AUCTION_INTERNAL_CONDUCT_ENABLED), ...toAuctionPickupProjectionDto(view.pickupState) } };
   }
 
   // B-LEG-M06-05a — autorização de retirada. §2.8: a trilha leva só IDs opacos (nunca pessoa, documento ou placa).
@@ -305,7 +305,7 @@ export class AuctionController {
       severity: "info",
       metadata: { status: view.status, strikeCount: view.strikeCount },
     });
-    return { body: toAuctionViewDto(view, canAppraise) };
+    return { body: toAuctionViewDto(view, canAppraise, false, env.AUCTION_INTERNAL_CONDUCT_ENABLED) };
   }
 
   async recordAttempt(request: Request) {
@@ -357,7 +357,7 @@ export class AuctionController {
       severity: "warning",
       metadata: { status: view.status, strikeCount: view.strikeCount },
     });
-    return { body: toAuctionViewDto(view, canAppraise) };
+    return { body: toAuctionViewDto(view, canAppraise, false, env.AUCTION_INTERNAL_CONDUCT_ENABLED) };
   }
 
   // Ω5P PR-13a — RECICLAGEM por INSERVIBILIDADE (impound:transition, §§16-18). O reason (fundamento do ato) é
@@ -374,7 +374,7 @@ export class AuctionController {
       severity: "warning",
       metadata: { status: view.status, reason: readAuditReason(request.body) },
     });
-    return { body: toAuctionViewDto(view, canAppraise) };
+    return { body: toAuctionViewDto(view, canAppraise, false, env.AUCTION_INTERNAL_CONDUCT_ENABLED) };
   }
 
   // Ω5P PR-13b — AVALIAÇÃO SIGILOSA (auction:appraise, art. 28). §2.8: os VALORES (appraisal/min_bid) NÃO entram no
@@ -405,7 +405,7 @@ export class AuctionController {
       severity: "info",
       metadata: { status: view.status },
     });
-    return { body: toAuctionViewDto(view, canAppraise) };
+    return { body: toAuctionViewDto(view, canAppraise, false, env.AUCTION_INTERNAL_CONDUCT_ENABLED) };
   }
 
   // Ω5P PR-13b — LOTE do certame (impound:transition). AUCTION_PREP→LOTTED.
@@ -420,7 +420,7 @@ export class AuctionController {
       severity: "info",
       metadata: { status: view.status },
     });
-    return { body: toAuctionViewDto(view, canAppraise) };
+    return { body: toAuctionViewDto(view, canAppraise, false, env.AUCTION_INTERNAL_CONDUCT_ENABLED) };
   }
 
   // Ω5P PR-13b — ARREMATE (impound:transition). LOTTED→AUCTIONED. §2.8: só round/soldAmount(string)/status no audit —
@@ -466,7 +466,7 @@ export class AuctionController {
       severity: "info",
       metadata: { status: view.status },
     });
-    return { body: toAuctionViewDto(view, canAppraise) };
+    return { body: toAuctionViewDto(view, canAppraise, false, env.AUCTION_INTERNAL_CONDUCT_ENABLED) };
   }
 
   // Ω5P PR-13b — INADIMPLÊNCIA (impound:transition, art. 42). AUCTIONED→LOTTED (reintegração; descongela o legado congelado).
@@ -497,7 +497,7 @@ export class AuctionController {
       severity: "warning",
       metadata: { status: view.status, reason: readAuditReason(request.body) },
     });
-    return { body: toAuctionViewDto(view, canAppraise) };
+    return { body: toAuctionViewDto(view, canAppraise, false, env.AUCTION_INTERNAL_CONDUCT_ENABLED) };
   }
 
   async recordDesertedAfterLot(request: Request) {
@@ -511,7 +511,7 @@ export class AuctionController {
       severity: "warning",
       metadata: { round: readAuditRound(request.body), status: view.status, strikeCount: view.strikeCount },
     });
-    return { body: toAuctionViewDto(view, canAppraise) };
+    return { body: toAuctionViewDto(view, canAppraise, false, env.AUCTION_INTERNAL_CONDUCT_ENABLED) };
   }
 
   async relotForResale(request: Request) {
@@ -525,7 +525,7 @@ export class AuctionController {
       severity: "warning",
       metadata: { status: view.status },
     });
-    return { body: toAuctionViewDto(view, canAppraise) };
+    return { body: toAuctionViewDto(view, canAppraise, false, env.AUCTION_INTERNAL_CONDUCT_ENABLED) };
   }
 
 
@@ -540,7 +540,7 @@ export class AuctionController {
       severity: "warning",
       metadata: { status: view.status },
     });
-    return { body: toAuctionViewDto(view, canAppraise) };
+    return { body: toAuctionViewDto(view, canAppraise, false, env.AUCTION_INTERNAL_CONDUCT_ENABLED) };
   }
 
   private async resolveServiceWithActor(request: Request) {

@@ -2,7 +2,6 @@ import {
   maskEdictReference,
 } from "./auction.validators.js";
 import { centsToMoney, moneyToCents } from "../charging/charge.validators.js";
-import { env } from "../../config/env.js";
 import type {
   AuctionAttempt,
   AuctionClassification,
@@ -58,13 +57,14 @@ export function toAuctionLotWithProcessDto(
   lot: AuctionLotRecord,
   process: AuctionLotProcessSnapshot | null,
   processRestricted: boolean,
+  internalConductEnabled = false,
 ) {
   return { ...toAuctionLotDto(lot),
     close_reason: lot.closeReason ?? null,
     closed_at: lot.closedAt?.toISOString() ?? null,
     process: process ? {
         conduct: process.conduct === "AUCTIONEER" ? "AUCTIONEER"
-          : env.AUCTION_INTERNAL_CONDUCT_ENABLED && (process.conduct == null || process.conduct === "INTERNAL") ? "INTERNAL" : null,
+          : internalConductEnabled && (process.conduct == null || process.conduct === "INTERNAL") ? "INTERNAL" : null,
       plate: process.plate,
       vehicle_label: process.vehicleLabel,
       vehicle_type_name: process.vehicleTypeName,
@@ -162,7 +162,7 @@ export function toAuctionAttemptDto(attempt: AuctionAttempt) {
   };
 }
 
-export function toAuctionViewDto(view: AuctionView, canAppraise = false, directRecyclingEnabled = false) {
+export function toAuctionViewDto(view: AuctionView, canAppraise = false, directRecyclingEnabled = false, internalConductEnabled = false) {
   return {
     data: {
       strikeCount: view.strikeCount,
@@ -179,7 +179,7 @@ export function toAuctionViewDto(view: AuctionView, canAppraise = false, directR
       strikesRemaining: Math.max(view.maxAttempts - view.strikeCount, 0),
       // B-RECICLAGEM-DIRETA-DESLIGA — a tela só oferece reciclar com `true`; quem decide é o serviço.
       directRecyclingEnabled,
-      internalConductEnabled: env.AUCTION_INTERNAL_CONDUCT_ENABLED,
+      internalConductEnabled,
     },
     attempts: view.attempts.map(toAuctionAttemptDto),
     edicts: view.edicts.map((edict) => toAuctionEdictDto(edict, canAppraise)),
