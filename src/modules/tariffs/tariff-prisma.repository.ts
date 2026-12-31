@@ -58,7 +58,7 @@ export class PrismaTariffRepository implements TariffRepository {
   async list(input: ListTariffInput): Promise<ListTariffResult> {
     const where = buildWhere(input);
     const [items, total] = await Promise.all([
-      this.client.tariff.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
+      this.client.tariff.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.tariff.count({ where }),
     ]);
     return { items: items.map(mapTariffRecord), total, limit: input.limit, offset: input.offset };

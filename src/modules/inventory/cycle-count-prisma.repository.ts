@@ -99,7 +99,7 @@ export class PrismaCycleCountRepository implements CycleCountRepository {
     const [rows, total] = await Promise.all([
       this.client.cycleCount.findMany({
         where,
-        orderBy: [{ created_at: "desc" }],
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
         take: input.limit,
         skip: input.offset,
       }),

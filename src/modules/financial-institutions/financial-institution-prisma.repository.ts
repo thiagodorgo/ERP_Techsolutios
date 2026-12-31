@@ -54,7 +54,7 @@ export class PrismaFinancialInstitutionRepository implements FinancialInstitutio
     const [items, total] = await Promise.all([
       this.client.financialInstitution.findMany({
         where,
-        orderBy: [{ name: "asc" }],
+        orderBy: [{ name: "asc" }, { id: "asc" }],
         take: input.limit,
         skip: input.offset,
       }),

@@ -224,7 +224,7 @@ test("T-31 cards da liberação mostram o estado do checklist e levam à seção
   assert.equal(rows(view.container).length, 4);
   assert.match(text(view.container), /Filtro: só pendentes/);
   await click(button(view.container, "Limpar filtro"), "Limpar filtro");
-  assert.equal(rows(view.container).length, 7);
+  assert.equal(rows(view.container).length, 8, "inclui a cobrança lançada, exigida também pelo servidor");
   await view.unmount();
 
   // Guia de débitos indisponível nunca aparece como quitada.

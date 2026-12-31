@@ -75,7 +75,7 @@ export class PrismaTeamRepository implements TeamRepository {
     const [items, total] = await Promise.all([
       this.client.team.findMany({
         where,
-        orderBy: [{ created_at: "desc" }],
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
         take: input.limit,
         skip: input.offset,
         include: { members: { where: { tenant_id: input.tenantId } } },

@@ -112,7 +112,7 @@ export class PrismaServiceCatalogRepository implements ServiceCatalogRepository 
     const [items, total, activeCustodyCount] = await Promise.all([
       this.client.serviceCatalog.findMany({
         where,
-        orderBy: [{ created_at: "desc" }],
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
         take: input.limit,
         skip: input.offset,
         include: { custody_profile: { select: CUSTODY_PROFILE_SELECT } },

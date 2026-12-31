@@ -52,7 +52,7 @@ export class PrismaCostCenterRepository implements CostCenterRepository {
   async list(input: ListCostCenterInput): Promise<ListCostCenterResult> {
     const where = buildCostCenterWhere(input);
     const [items, total] = await Promise.all([
-      this.client.costCenter.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
+      this.client.costCenter.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.costCenter.count({ where }),
     ]);
     return { items: items.map(mapCostCenterRecord), total, limit: input.limit, offset: input.offset };
@@ -176,7 +176,7 @@ export class PrismaFinancialCategoryRepository implements FinancialCategoryRepos
   async list(input: ListFinancialCategoryInput): Promise<ListFinancialCategoryResult> {
     const where = buildFinancialCategoryWhere(input);
     const [items, total] = await Promise.all([
-      this.client.financialCategory.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
+      this.client.financialCategory.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.financialCategory.count({ where }),
     ]);
     return { items: items.map(mapFinancialCategoryRecord), total, limit: input.limit, offset: input.offset };

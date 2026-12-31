@@ -93,7 +93,7 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
     const [items, total] = await Promise.all([
       this.client.expensePolicy.findMany({
         where,
-        orderBy: [{ created_at: "desc" }],
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
         take: input.limit,
         skip: input.offset,
       }),
@@ -140,7 +140,7 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
       this.client.expenseReport.findMany({
         where,
         include: reportInclude,
-        orderBy: [{ created_at: "desc" }],
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
         take: input.limit,
         skip: input.offset,
       }),

@@ -38,7 +38,7 @@ export class PrismaFaqRepository implements FaqTopicRepository {
     const [items, total] = await Promise.all([
       this.client.faqItem.findMany({
         where,
-        orderBy: [{ topic: "asc" }, { created_at: "desc" }],
+        orderBy: [{ topic: "asc" }, { created_at: "desc" }, { id: "desc" }],
         take: input.limit,
         skip: input.offset,
       }),

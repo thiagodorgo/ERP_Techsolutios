@@ -42,7 +42,7 @@ export class PrismaHolidayRepository implements HolidayRepository {
   async list(input: ListHolidayInput): Promise<ListHolidayResult> {
     const where = buildWhere(input);
     const [items, total] = await Promise.all([
-      this.client.holidayDate.findMany({ where, orderBy: [{ month: "asc" }, { day: "asc" }, { created_at: "desc" }], take: input.limit, skip: input.offset }),
+      this.client.holidayDate.findMany({ where, orderBy: [{ month: "asc" }, { day: "asc" }, { created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.holidayDate.count({ where }),
     ]);
     return { items: items.map(mapHolidayRecord), total, limit: input.limit, offset: input.offset };

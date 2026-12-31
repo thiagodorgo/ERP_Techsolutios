@@ -46,7 +46,7 @@ export class PrismaVehicleTypeRepository implements VehicleTypeRepository {
   async list(input: ListVehicleTypeInput): Promise<ListVehicleTypeResult> {
     const where = buildWhere(input);
     const [items, total] = await Promise.all([
-      this.client.vehicleType.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
+      this.client.vehicleType.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.vehicleType.count({ where }),
     ]);
     return { items: items.map(mapVehicleTypeRecord), total, limit: input.limit, offset: input.offset };

@@ -179,7 +179,12 @@ if (!adminUrl) {
 
   test("charging-entry-idempotency-db — a remoção que faltou entra uma vez depois do recibo", async () => {
     const fixture = await seed();
-    await repository.registerEntryComposition(draft(fixture));
+    // Entrada registrada só com adicionais: é nela que a remoção ficou faltando.
+    const onlyAdditional = (processId: string): RegisterEntryCompositionInput => {
+      const base = draft({ ...fixture, processId });
+      return { ...base, charges: [{ ...base.charges[0]!, kind: "ADDITIONAL" }] };
+    };
+    await repository.registerEntryComposition(onlyAdditional(fixture.processId));
     const removal = (processId: string, clientActionId: string = randomUUID()): RegisterEntryCompositionInput => {
       const base = draft({ ...fixture, processId });
       return { ...base, clientActionId, charges: [{ ...base.charges[0]!, kind: "REMOVAL" }] };
@@ -194,7 +199,7 @@ if (!adminUrl) {
 
     // Duas chaves ao mesmo tempo no mesmo processo; e a mesma chave ao mesmo tempo em dois processos.
     const [a, b, c] = [await seedProcess(fixture), await seedProcess(fixture), await seedProcess(fixture)];
-    for (const processId of [a, b, c]) await repository.registerEntryComposition(draft({ ...fixture, processId }));
+    for (const processId of [a, b, c]) await repository.registerEntryComposition(onlyAdditional(processId));
     const key = randomUUID();
     for (const [requests, reason] of [
       [[removal(a), removal(a)], "removal_already_charged"],
@@ -209,7 +214,7 @@ if (!adminUrl) {
 
     // Saiu do pátio, ou entrou com isenção: nada é lançado.
     const gone = await seedProcess(fixture);
-    await repository.registerEntryComposition(draft({ ...fixture, processId: gone }));
+    await repository.registerEntryComposition(onlyAdditional(gone));
     await admin.impoundProcess.update({ where: { id: gone }, data: { status: "RELEASED" } });
     await assert.rejects(repository.registerEntryComposition(removal(gone)), (error: any) => error.reason === "process_left_custody");
     const exempt = await seedProcess(fixture);

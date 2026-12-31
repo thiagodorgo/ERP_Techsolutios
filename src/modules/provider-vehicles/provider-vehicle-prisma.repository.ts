@@ -94,7 +94,7 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
       AND: [buildWhere(input), ...this.supplierYardWhere(actor, access, input.actorReach), ...this.branchReadWhere(access, input.readable)],
     };
     const [items, total] = await Promise.all([
-      this.client.providerVehicle.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
+      this.client.providerVehicle.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
       this.client.providerVehicle.count({ where }),
     ]);
     return { items: items.map(mapVehicleRecord), total, limit: input.limit, offset: input.offset };

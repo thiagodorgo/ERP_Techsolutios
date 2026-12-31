@@ -247,8 +247,9 @@ export type VehicleDossieViewProps = {
   readonly printReading?: PrintReading;
   readonly notificationsSection?: ReactNode;
   readonly peopleSection?: ReactNode;
-  /** B-LEG-M05-04b — o repasse deste processo gravado pelo sistema antigo, na aba Débitos; só para quem pode ler. */
+  /** Lançar a remoção que faltou na entrada, na aba Débitos. */
   readonly missingRemovalSection?: ReactNode;
+  /** B-LEG-M05-04b — o repasse deste processo gravado pelo sistema antigo, na aba Débitos; só para quem pode ler. */
   readonly legacyPayoutSection?: ReactNode;
   /** B-LEG-M07-05 (05c) — as notas lançadas à mão, na aba Liberação (o mesmo lugar delas na página do processo). */
   readonly manualNotesSection?: ReactNode;

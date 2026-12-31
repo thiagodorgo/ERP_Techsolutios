@@ -50,7 +50,7 @@ export class PrismaInsurancePolicyRepository implements InsurancePolicyRepositor
     const [items, total] = await Promise.all([
       this.client.insurancePolicy.findMany({
         where,
-        orderBy: [{ created_at: "desc" }],
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
         take: input.limit,
         skip: input.offset,
       }),
