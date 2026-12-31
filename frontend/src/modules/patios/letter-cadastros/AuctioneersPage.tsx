@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
 import { Alert, Button, Card, Input, Modal, Select } from "../../../components/ui";
 import { StatePanel } from "../../../components/patterns/StatePanel";
@@ -7,7 +7,7 @@ import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import type { AuctionApiContext } from "../auction/auction.types";
-import { auctioneerBranches, deactivateAuctioneer, listAuctioneers, saveAuctioneer, type Auctioneer, type AuctioneerFields } from "./auctioneers.service";
+import { assignAuctioneer, auctioneerBranches, deactivateAuctioneer, listAuctioneers, saveAuctioneer, type Auctioneer, type AuctioneerFields } from "./auctioneers.service";
 
 // Modelo: letter-cadastros/components/SealFormModal.tsx (lista e cadastro no mesmo contexto).
 export function AuctioneersPage() {
@@ -19,6 +19,9 @@ export function AuctioneersPage() {
 }
 
 function AuctioneerList({ context, canRead, canWrite }: { context: AuctionApiContext; canRead: boolean; canWrite: boolean }) {
+  const [params] = useSearchParams();
+  const edictId = params.get("edital");
+  const [notice, setNotice] = useState<string | null>(null);
   const [rows, setRows] = useState<Auctioneer[] | null>(null);
   const [branches, setBranches] = useState<{ id: string; name: string }[]>([]);
   const [revision, setRevision] = useState(0);
@@ -49,10 +52,19 @@ function AuctioneerList({ context, canRead, canWrite }: { context: AuctionApiCon
     catch { setError("Não foi possível desativar o leiloeiro. Confira sua permissão e tente novamente."); }
     finally { setBusy(false); }
   }
+  async function linkToEdict(row: Auctioneer) {
+    if (!edictId || !canWrite || busy) return;
+    setBusy(true); setError(null); setNotice(null);
+    try { await assignAuctioneer(context, edictId, row.id); setNotice("Leiloeiro vinculado ao edital. Volte ao dossiê para conferir o termo."); }
+    catch { setError("Não foi possível vincular. Confira seu alcance sobre o edital e o leiloeiro e tente novamente."); }
+    finally { setBusy(false); }
+  }
   return <Card title="Leiloeiros">
+    {edictId ? <p>Escolha o leiloeiro responsável pelo edital que você abriu no dossiê.</p> : null}
+    {notice ? <Alert tone="info" title="Vínculo registrado">{notice}</Alert> : null}
     <div className="pat-ab-detail-actions"><Link className="pat-btn" to="/patios/leiloes">Voltar aos leilões</Link>{canWrite && branches.length > 0 ? <Button onClick={() => setEditing("new")}>Cadastrar leiloeiro</Button> : null}</div>
     {error ? <Alert tone="danger" title="Não foi possível concluir">{error}<Button variant="secondary" onClick={() => setRevision((value) => value + 1)}>Tentar novamente</Button></Alert> : null}
-    {rows === null ? <p role="status">Carregando leiloeiros…</p> : rows.length === 0 ? <StatePanel tone="empty" embedded title="Nenhum leiloeiro cadastrado" detail="Cadastre o leiloeiro para preparar o envio dos veículos." /> : <DenseTable columns={columns} rows={rows} keyForRow={(row) => row.id} sort={null} onSort={() => undefined} expandedKey={expanded} onRowClick={(row) => setExpanded(expanded === row.id ? null : row.id)} renderDetail={(row) => <div className="pat-ab-detail-content"><p>{row.email ?? "E-mail não informado"}</p>{canWrite && row.canEdit ? <div className="pat-ab-detail-actions"><Button variant="secondary" onClick={() => setEditing(row)}>Editar</Button>{row.status === "ACTIVE" ? <Button variant="danger" onClick={() => setDeactivating(row)}>Desativar</Button> : null}</div> : null}</div>} />}
+    {rows === null ? <p role="status">Carregando leiloeiros…</p> : rows.length === 0 ? <StatePanel tone="empty" embedded title="Nenhum leiloeiro cadastrado" detail="Cadastre o leiloeiro para preparar o envio dos veículos." /> : <DenseTable columns={columns} rows={rows} keyForRow={(row) => row.id} sort={null} onSort={() => undefined} expandedKey={expanded} onRowClick={(row) => setExpanded(expanded === row.id ? null : row.id)} renderDetail={(row) => <div className="pat-ab-detail-content">{row.email !== undefined ? <p>{row.email ?? "E-mail não informado"}</p> : null}{canWrite && edictId && row.status === "ACTIVE" ? <Button variant="secondary" disabled={busy} onClick={() => void linkToEdict(row)}>Vincular ao edital</Button> : null}{canWrite && row.canEdit ? <div className="pat-ab-detail-actions"><Button variant="secondary" onClick={() => setEditing(row)}>Editar</Button>{row.status === "ACTIVE" ? <Button variant="danger" onClick={() => setDeactivating(row)}>Desativar</Button> : null}</div> : null}</div>} />}
     {editing ? <AuctioneerForm key={editing === "new" ? "new" : editing.id} context={context} value={editing === "new" ? null : editing} branches={branches} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setRevision((value) => value + 1); }} /> : null}
     {deactivating ? <Modal title="Desativar leiloeiro" open onClose={() => { if (!busy) setDeactivating(null); }}><p>Desativar {deactivating.name}? Ele deixará de aparecer para novos envios.</p><div className="pat-ab-detail-actions"><Button variant="secondary" disabled={busy} onClick={() => setDeactivating(null)}>Cancelar</Button><Button variant="danger" disabled={busy} onClick={() => void disable()}>Desativar leiloeiro</Button></div></Modal> : null}
   </Card>;

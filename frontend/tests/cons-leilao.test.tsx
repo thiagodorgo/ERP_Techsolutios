@@ -15,7 +15,7 @@ const { recordAuctionPickup } = await import("../src/modules/patios/auction/auct
 const { queueAvailabilityMessage } = await import("../src/modules/patios/notifications/notifications.adapter");
 const { EventLotActions } = await import("../src/modules/patios/auction/components/EventLotActions");
 const { EnvioAcoes } = await import("../src/modules/patios/auction/pages/views/EnvioLeiloeiro");
-const { listAuctioneers, saveAuctioneer, deactivateAuctioneer } = await import("../src/modules/patios/letter-cadastros/auctioneers.service");
+const { assignAuctioneer, listAuctioneers, saveAuctioneer, deactivateAuctioneer } = await import("../src/modules/patios/letter-cadastros/auctioneers.service");
 const h = React.createElement;
 const act = (React as unknown as { act: (callback: () => unknown) => Promise<void> }).act;
 
@@ -50,7 +50,7 @@ test("D1/D2: primeiro leilão mostra Filial; única opção selecionada e edital
 test("D4/D9c: recusas dizem o que falta e onde corrigir", () => {
   assert.match(auctionReasonLabel("auction_custody_removal_charge_missing"), /encargo de remoção/);
   const message = missingAuctionTermMessage("Dados ausentes: legalName, matrixDocument, auctioneerName, yard.state.");
-  assert.match(message, /razão social em Dados da organização/);
+  assert.match(message, /razão social em cadastro da organização/);
   assert.match(message, /documento da matriz/);
   assert.match(message, /vinculação ao edital/);
   assert.match(message, /UF.*Pátios/);
@@ -79,7 +79,7 @@ test("D9a: Arrematado só aparece para condução interna confirmada pelo servid
 test("D9c: recusa da retirada informa somente os dados que o servidor apontou", async (t) => {
   t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({ error: { reason: "term_snapshot_incomplete", message: "Dados obrigatórios ausentes: matrixDocument." } }), { status: 409, headers: { "content-type": "application/json" } }));
   await assert.rejects(recordAuctionPickup({}, "process-synthetic"), (error: unknown) => {
-    assert.match((error as Error).message, /documento da matriz em Dados da organização/);
+    assert.match((error as Error).message, /documento da matriz em cadastro da organização/);
     assert.doesNotMatch((error as Error).message, /razão social|UF|nome do leiloeiro/);
     return true;
   });
@@ -101,6 +101,7 @@ test("D6: cadastro usa listar, criar, editar e desativar nas rotas existentes", 
   const calls: string[] = [];
   t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL, options?: RequestInit) => {
     calls.push(`${options?.method ?? "GET"} ${String(url)}`);
+    if (options?.method === "PUT") assert.deepEqual(JSON.parse(String(options.body)), { auction_edict_id: "edict", official_auctioneer_id: "auctioneer" });
     return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "content-type": "application/json" } });
   });
   const fields = { name: "Leiloeiro sintético", branch_id: "branch", registration_number: "123", email: "teste@example.invalid" };
@@ -108,5 +109,6 @@ test("D6: cadastro usa listar, criar, editar e desativar nas rotas existentes", 
   await saveAuctioneer({}, fields);
   await saveAuctioneer({}, fields, "auctioneer");
   await deactivateAuctioneer({}, "auctioneer");
-  assert.deepEqual(calls.map((call) => call.replace(/^([A-Z]+) .*\/letter-cadastros/, "$1 /letter-cadastros")), ["GET /letter-cadastros/auctioneers", "POST /letter-cadastros/auctioneers", "PATCH /letter-cadastros/auctioneers/auctioneer", "DELETE /letter-cadastros/auctioneers/auctioneer"]);
+  await assignAuctioneer({}, "edict", "auctioneer");
+  assert.deepEqual(calls.map((call) => call.replace(/^([A-Z]+) .*\/letter-cadastros/, "$1 /letter-cadastros")), ["GET /letter-cadastros/auctioneers", "POST /letter-cadastros/auctioneers", "PATCH /letter-cadastros/auctioneers/auctioneer", "DELETE /letter-cadastros/auctioneers/auctioneer", "PUT /letter-cadastros/auctioneers/assignments/by-edict"]);
 });

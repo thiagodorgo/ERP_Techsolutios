@@ -34,7 +34,7 @@ test("D6: tela abre pelo leilão, mostra lista e esconde escrita pela permissão
     await act(() => {
     setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Gestor Operacional"], backendRoles: ["manager"], permissions } });
     dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-synthetic", tenantName: "Organização sintética", tenantStatus: "active", role: "Gestor Operacional", permissions, enabledModules: ["patios"], scope: "tenant" }));
-    root.render(h(MemoryRouter, { key: String(canWrite), initialEntries: ["/patios/leiloes?cadastro=leiloeiros"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(LeiloesPage))))));
+    root.render(h(MemoryRouter, { key: String(canWrite), initialEntries: ["/patios/leiloes?cadastro=leiloeiros&edital=edict"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(LeiloesPage))))));
     });
   };
   await mount(true);
@@ -44,10 +44,14 @@ test("D6: tela abre pelo leilão, mostra lista e esconde escrita pela permissão
   await act(() => (propsOf(row).onClick as (event: unknown) => void)({ target: row, preventDefault() {}, stopPropagation() {} }));
   assert.match(text(container), /Editar/);
   assert.match(text(container), /Desativar/);
+  const link = elements(container, (node) => node.localName === "button" && text(node) === "Vincular ao edital")[0]!;
+  await act(() => link.click());
+  assert.match(text(container), /Leiloeiro vinculado ao edital/);
   const readonly = elements(container, (node) => node.getAttribute("data-row-key") === "readonly")[0]!;
   await act(() => (propsOf(readonly).onClick as (event: unknown) => void)({ target: readonly, preventDefault() {}, stopPropagation() {} }));
   assert.doesNotMatch(text(container), /Editar|Desativar/);
+  assert.doesNotMatch(text(container), /E-mail não informado/);
   await mount(false);
   assert.match(text(container), /Leiloeiro sintético/);
-  assert.doesNotMatch(text(container), /Cadastrar leiloeiro|Editar|Desativar/);
+  assert.doesNotMatch(text(container), /Cadastrar leiloeiro|Editar|Desativar|Vincular ao edital/);
 });

@@ -111,6 +111,7 @@
   "GET /jurisdiction-profiles/:profileId",
   "GET /letter-cadastros/auctioneers",
   "GET /letter-cadastros/auctioneers/:id/portal-access",
+  "GET /letter-cadastros/auctioneers/branches",
   "GET /notifications",
   "GET /notifications/scheduled",
   "GET /notifications/scheduled/:scheduledNotificationId",

@@ -14,3 +14,6 @@ export async function saveAuctioneer(context: AuctionApiContext, fields: Auction
 export async function deactivateAuctioneer(context: AuctionApiContext, id: string) {
   await apiRequest(`${path}/${encodeURIComponent(id)}`, { ...context, method: "DELETE" });
 }
+export async function assignAuctioneer(context: AuctionApiContext, edictId: string, auctioneerId: string) {
+  await apiRequest(`${path}/assignments/by-edict`, { ...context, method: "PUT", body: { auction_edict_id: edictId, official_auctioneer_id: auctioneerId } });
+}

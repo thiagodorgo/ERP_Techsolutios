@@ -78,8 +78,8 @@ export async function listWritableAuctionBranches(context: AuctionApiContext, si
 
 export function missingAuctionTermMessage(message: string): string {
   const fields: Readonly<Record<string, string>> = {
-    legalName: "razão social em Dados da organização",
-    matrixDocument: "documento da matriz em Dados da organização",
+    legalName: "razão social em cadastro da organização",
+    matrixDocument: "documento da matriz em cadastro da organização",
     auctioneerName: "nome do leiloeiro e sua vinculação ao edital em Leiloeiros",
     "yard.state": "UF do endereço em Pátios",
     timeZone: "fuso horário em Pátios",

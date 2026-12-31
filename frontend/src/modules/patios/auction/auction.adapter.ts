@@ -315,7 +315,7 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
     case "auction_external_sale_disabled":
       return "Este leilão é conduzido por leiloeiro. Registre a venda em Retorno do leilão.";
     case "term_snapshot_incomplete":
-      return "Complete razão social e documento da matriz em Dados da organização, nome em Leiloeiros e UF em Pátios. Peça ao responsável para conferir o vínculo do leiloeiro ao edital e tente novamente.";
+      return "Complete razão social e documento da matriz em cadastro da organização, nome em Leiloeiros e UF em Pátios. Peça ao responsável para conferir o vínculo do leiloeiro ao edital e tente novamente.";
     case "branch_id_required":
       return "Escolha a filial do leilão.";
     case "edict_on_invalid":

@@ -3,6 +3,7 @@ import { StatePanel } from "../../../../components/patterns";
 import { Boxes, PackageCheck, Undo2, XCircle } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { AUCTION_RETURN_PAUSED } from "../auction-return-paused";
 import { StaleDataBanner } from "../../../../components/patterns";
@@ -241,6 +242,7 @@ export function AuctionPanel({
   return (
     <>
       {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void reload(true)} /> : null}
+      {can("impound:update") && auction.edicts.find((edict) => edict.roundNumber === actionRound) ? <div className="pat-ab-detail-actions"><Link className="pat-btn" to={`/patios/leiloes?cadastro=leiloeiros&edital=${encodeURIComponent(auction.edicts.find((edict) => edict.roundNumber === actionRound)!.id)}`}>Vincular leiloeiro ao edital da {actionRound}ª rodada</Link></div> : null}
       {showRenajudWarning ? (
         <Alert title="Veículo com Renajud ativo" tone="warning">
           {stage === "closed" ? "" : "Pode ir a leilão. "}Confirme com o jurídico a baixa da restrição.
