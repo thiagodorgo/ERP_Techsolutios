@@ -90,6 +90,7 @@ export type ReleaseDto = {
   readonly recipientCity: string | null;
   readonly recipientState: string | null;
   readonly releasedAt: string | null;
+  readonly legacyPaidInFull?: boolean;
   readonly repairDeadline: string | null;
   readonly repairOverdue: boolean; // servidor: now > repair_deadline (art. 23 §1º) — NÃO muda o estado
   readonly settledTotal: string | null;
@@ -238,6 +239,7 @@ export type ForRepairInput = RecipientInput & {
 // As pré-condições do gate I5 (ESPELHO client-side de guardReleaseGate — a UI é hint, o backend enforça).
 export type ReleaseGateKey =
   | "renajud_active"
+  | "no_charges_posted"
   | "reconciliation_pending"
   | "debts_unsettled"
   | "requirement_unmet"
