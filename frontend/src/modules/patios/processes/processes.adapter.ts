@@ -259,6 +259,7 @@ export function adaptBranchOptionsResponse(response: unknown): ProcessBranchOpti
   return {
     sectors,
     uops,
+    ...(Array.isArray(data?.formerUops) ? { formerUops: options(data.formerUops) } : {}),
     defaultBranchId: defaultBranchId && sectors.some((item) => item.id === defaultBranchId) ? defaultBranchId : null,
     defaultUopId: defaultUopId && uops.some((item) => item.id === defaultUopId) ? defaultUopId : null,
   };
@@ -525,6 +526,7 @@ export const REMOVAL_PARTY_MESSAGES: Readonly<Record<string, string>> = {
 // B-LEG-M12-12C — recusas do servidor com mensagem própria (o motivo vence a mensagem genérica do campo).
 const SERVER_REASON_MESSAGES: Readonly<Record<string, string>> = {
   ...REMOVAL_PARTY_MESSAGES,
+  uop_inactive: "A UOP escolhida está inativa. Escolha uma UOP ativa.",
   entry_date_in_future: "A data de entrada não pode ser no futuro.",
   invalid_date: "A data de entrada está em formato inválido.",
   late_entry_grant_required:

@@ -94,8 +94,8 @@ test("Book 08 D5 e D7: categoria de cheque em português e quantidade no singula
   assert.deepEqual([chequeCount(0), chequeCount(1), chequeCount(2)], ["0 cheques", "1 cheque", "2 cheques"]);
 });
 
-test("Book 02 D01: sem UOP de filial, a abertura diz de onde a lista vem em vez de negar a unidade cadastrada", () => {
+test("Book 02 D01: sem UOP no pátio, a abertura diz onde cadastrar a unidade", () => {
   const source = readFileSync(new URL("../src/modules/patios/processes/components/NovoProcessoModal.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(source, /Este pátio não tem UOP/);
-  assert.match(source, /só as UOPs do cadastro de Filiais\. As unidades de Órgãos e unidades não aparecem aqui/);
+  assert.match(source, /Cadastre a UOP em Órgãos e unidades e ligue-a ao pátio/);
 });
