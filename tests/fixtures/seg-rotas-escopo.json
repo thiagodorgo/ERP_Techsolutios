@@ -1,15 +1,15 @@
 {
   "POST /api/v1/auction-events/:eventId/payments/confirm": {
     "escopo": "PATIO",
-    "prova": "src/modules/auction/auction.service.ts#confirmPayments"
+    "prova": "src/modules/auction/auction.service.ts#canAccessRequiredYard"
   },
   "GET /api/v1/auction-events/:eventId/lot-notices": {
     "escopo": "PATIO",
-    "prova": "src/modules/auction/auction-lot-notice.service.ts#canRead"
+    "prova": "src/modules/auction/auction-lot-notice.service.ts#resolveEffectiveActorAccessScope"
   },
   "POST /api/v1/auction-events/:eventId/lot-notices/:noticeId/retry": {
     "escopo": "PATIO",
-    "prova": "src/modules/auction/auction-lot-notice.service.ts#canRead"
+    "prova": "src/modules/auction/auction-lot-notice.service.ts#resolveEffectiveActorAccessScope"
   },
   "DELETE /api/v1/attachments/:attachmentId": {"escopo":"PATIO","prova":"src/modules/attachments/attachment.service.ts#loadOwnedAttachment"},
   "DELETE /api/v1/auth/identity-links/:id": {"escopo":"NA","motivo":"SESSAO_PROPRIA: vínculos de identidade do próprio usuário autenticado pelo JWT"},

@@ -302,6 +302,16 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "POST /api/v1/impound-processes/:processId/cte",
     "GET /api/v1/impound-processes/:processId/cte/transport-confirmation",
     "PUT /api/v1/impound-processes/:processId/cte/transport-confirmation",
+    // Pós-venda do leilão no pátio de quem pede: tests/ag-leilao-pos-venda-patio-db.test.ts.
+    "GET /api/v1/impound-processes/:processId/auction/accounting",
+    "POST /api/v1/impound-processes/:processId/auction/accounting",
+    "POST /api/v1/impound-processes/:processId/auction/winner",
+    "POST /api/v1/auction-receipt-imports",
+    "GET /api/v1/auction-receipt-imports",
+    "GET /api/v1/auction-receipt-imports/:importId",
+    "POST /api/v1/auction-events/:eventId/payments/confirm",
+    "GET /api/v1/auction-events/:eventId/lot-notices",
+    "POST /api/v1/auction-events/:eventId/lot-notices/:noticeId/retry",
   ];
   for (const rota of rotasPatioDosTrens) assert.equal(instantaneo[rota]?.escopo, "PATIO", `${rota}: escopo de pátio`);
   const patio = Object.values(instantaneo).filter((valor) => valor.escopo === "PATIO");

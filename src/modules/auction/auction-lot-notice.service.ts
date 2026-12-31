@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { env } from "../../config/env.js";
-import { canAccessScopedResource, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { canReadBranchResource, resolveReadableBranchResourceScope, type ReadableBranchResourceScope, type YardBranchReader } from "../core-saas/access-scope/branch-resource-scope.js";
+import { resolveEffectiveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { canAccessLotVehicles } from "./auction-lot-dispatch.scope.js";
 import { AuctionError, type AuctionActorContext } from "./auction.types.js";
 import { parseRequiredUuid } from "./auction.validators.js";
@@ -14,41 +15,50 @@ export interface LotNoticeTx {
 }
 export interface LotNoticeUnit { run<T>(tenantId: string, work: (tx: LotNoticeTx) => Promise<T>): Promise<T> }
 function fail(status: number, reason: string, message: string): never { throw new AuctionError(status, "AUCTION_LOT_NOTICE_REFUSED", reason, message); }
-function canRead(scope: EffectiveUserAccessScope, row: LotNotice) { return canAccessScopedResource(scope, { branchId: row.branchId }) && canAccessLotVehicles(scope, row.yardIds); }
+type Reach = { scope: EffectiveUserAccessScope; readable: ReadableBranchResourceScope };
+// O aviso cobre um envio inteiro: com um veículo fora do alcance, ou sem veículo que prove o pátio, ele some para quem
+// não vê a empresa inteira.
+function canRead({ scope, readable }: Reach, row: LotNotice) {
+  return canReadBranchResource(readable, row.branchId) && (scope.organizationWide || row.yardIds.length > 0) && canAccessLotVehicles(scope, row.yardIds);
+}
 function lastByRoot(rows: LotNotice[]) {
   const roots = new Map<string, LotNotice>();
   for (const row of rows.sort((a,b) => a.createdAt.getTime()-b.createdAt.getTime() || a.id.localeCompare(b.id))) roots.set(row.rootId, row);
   return [...roots.values()].sort((a,b) => b.firstRequestedAt.getTime()-a.firstRequestedAt.getTime());
 }
 export class AuctionLotNoticeService {
-  constructor(private readonly unit: LotNoticeUnit, private readonly scopes: UserAccessScopeReader, private readonly now = () => new Date()) {}
-  private async scope(actor: AuctionActorContext, write = false) {
+  constructor(private readonly unit: LotNoticeUnit, private readonly scopes: UserAccessScopeReader, private readonly yards: YardBranchReader, private readonly now = () => new Date()) {}
+  private async scope(actor: AuctionActorContext, write = false): Promise<Reach> {
     if (!actor.userId || !actor.permissions?.includes("impound:read") || (write && !actor.permissions?.includes("auction:send_lot"))) fail(403, "permission_required", "Você não tem permissão para esta ação.");
-    return resolveEffectiveActorAccessScope(this.scopes, actor);
+    const scope = await resolveEffectiveActorAccessScope(this.scopes, actor);
+    return { scope, readable: await resolveReadableBranchResourceScope(scope, this.yards, actor.tenantId) };
   }
-  private async event(tx: LotNoticeTx, tenantId: string, eventId: string, scope: EffectiveUserAccessScope) {
+  private async event(tx: LotNoticeTx, tenantId: string, eventId: string, reach: Reach) {
     const event = await tx.event(tenantId, eventId);
-    if (!event || !canAccessScopedResource(scope, { branchId: event.branchId })) fail(404, "event_not_found", "Leilão não encontrado.");
+    if (!event || !canReadBranchResource(reach.readable, event.branchId)) fail(404, "event_not_found", "Leilão não encontrado.");
   }
   async list(actor: AuctionActorContext, eventId: string, rawPage: unknown = 1) {
-    const id = parseRequiredUuid(eventId, "eventId").toLowerCase(), scope = await this.scope(actor);
+    const id = parseRequiredUuid(eventId, "eventId").toLowerCase(), reach = await this.scope(actor);
     const page = Number(rawPage), limit = 25;
     if (!Number.isSafeInteger(page) || page < 1) fail(422, "page_invalid", "Confira a página solicitada.");
     return this.unit.run(actor.tenantId, async tx => {
-      await this.event(tx, actor.tenantId, id, scope);
-      const rows = lastByRoot((await tx.list(actor.tenantId, id)).filter(row => canRead(scope, row))), now = this.now();
+      await this.event(tx, actor.tenantId, id, reach);
+      const rows = lastByRoot((await tx.list(actor.tenantId, id)).filter(row => canRead(reach, row))), now = this.now();
       return { page, limit, total: rows.length, items: rows.slice((page-1)*limit,page*limit).map(row => ({ id: row.id, title: row.title, message: row.message, status: row.status, requestedAt: row.firstRequestedAt.toISOString(), attemptedAt: row.processedAt?.toISOString() ?? null, overdue: row.status !== "COMPLETED" && now.getTime()-row.firstRequestedAt.getTime() >= 86_400_000, canRetry: row.status === "FAILED" && actor.permissions?.includes("auction:send_lot") === true })) };
     });
   }
   async retry(actor: AuctionActorContext, eventId: string, noticeId: string, body: Record<string, unknown>) {
-    const id = parseRequiredUuid(eventId, "eventId").toLowerCase(), notice = parseRequiredUuid(noticeId, "noticeId").toLowerCase(), action = parseRequiredUuid(body.client_action_id, "client_action_id").toLowerCase(), scope = await this.scope(actor, true);
+    const id = parseRequiredUuid(eventId, "eventId").toLowerCase(), notice = parseRequiredUuid(noticeId, "noticeId").toLowerCase(), action = parseRequiredUuid(body.client_action_id, "client_action_id").toLowerCase(), reach = await this.scope(actor, true);
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
     if (body.repeat_acknowledged !== true || reason.length < 1 || reason.length > 500 || Object.keys(body).some(key => !["client_action_id","reason","repeat_acknowledged"].includes(key))) fail(422,"notice_retry_invalid","Confirme o reenvio e informe o motivo, com até 500 caracteres.");
     return this.unit.run(actor.tenantId, async tx => {
-      await this.event(tx, actor.tenantId, id, scope);
+      await this.event(tx, actor.tenantId, id, reach);
       const original = await tx.find(actor.tenantId, id, notice);
-      if (!original || !canRead(scope, original)) fail(404,"notice_not_found","Aviso não encontrado.");
+      if (!original || !canRead(reach, original)) fail(404,"notice_not_found","Aviso não encontrado.");
       const key = `${original.rootId}:notice-retry:${action}`, rows = await tx.list(actor.tenantId,id);
+      // Com o aviso preso, a lista relê o pátio atual dos veículos.
+      const current = rows.find(row => row.id === original.id);
+      if (!current || !canRead(reach, current)) fail(404,"notice_not_found","Aviso não encontrado.");
       const prior = rows.find(row => row.idempotencyKey === key);
       if (prior) {
         if (prior.payload.retry_reason !== reason || prior.payload.retry_by !== actor.userId) fail(409,"notice_retry_conflict","Este pedido já foi usado para outro reenvio.");
@@ -88,9 +98,9 @@ const memory = new MemoryLotNoticeUnit();
 export function getMemoryLotNoticeUnitForTests() { return memory; }
 export async function createDefaultAuctionLotNoticeService() {
   if(env.CORE_SAAS_PERSISTENCE !== "prisma") {
-    const { getMemoryUserAccessScopeStoreForTests } = await import("../core-saas/services/user-access-scope.service.js");
-    return new AuctionLotNoticeService(memory,getMemoryUserAccessScopeStoreForTests());
+    const [{ getMemoryUserAccessScopeStoreForTests }, { memoryEventYardBranches }] = await Promise.all([import("../core-saas/services/user-access-scope.service.js"),import("./auction.service.js")]);
+    return new AuctionLotNoticeService(memory,getMemoryUserAccessScopeStoreForTests(),memoryEventYardBranches);
   }
-  const [{ prisma }, { RlsUserAccessScopeRepository }, { PrismaLotNoticeUnit }] = await Promise.all([import("../../database/prisma.js"),import("../core-saas/repositories/user-access-scope.repository.js"),import("./auction-lot-notice.prisma.js")]);
-  return new AuctionLotNoticeService(new PrismaLotNoticeUnit(prisma),new RlsUserAccessScopeRepository(prisma));
+  const [{ prisma }, { RlsUserAccessScopeRepository }, { PrismaLotNoticeUnit }, { RlsYardBranchReader }] = await Promise.all([import("../../database/prisma.js"),import("../core-saas/repositories/user-access-scope.repository.js"),import("./auction-lot-notice.prisma.js"),import("../core-saas/access-scope/branch-resource-scope.js")]);
+  return new AuctionLotNoticeService(new PrismaLotNoticeUnit(prisma),new RlsUserAccessScopeRepository(prisma),new RlsYardBranchReader(prisma));
 }

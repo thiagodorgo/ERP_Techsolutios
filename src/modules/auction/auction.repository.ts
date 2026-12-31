@@ -1965,6 +1965,12 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     if (!process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    // Só com leitor de alcance ligado: o serviço já conferiu o pátio, e aqui se repete junto da gravação.
+    if (input.enforceActorYard && this.accessScopes) {
+      if (!input.actorId) throw auctionLotProcessNotFound();
+      const scope = await resolveEffectiveActorAccessScope(this.accessScopes, { tenantId: input.tenantId, userId: input.actorId });
+      if (!canAccessRequiredYard(scope, process.yardId)) throw auctionLotProcessNotFound();
+    }
     if (process.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }

@@ -460,6 +460,8 @@ export type CloseAuctionInput = {
   readonly chargeBasis: ReleaseChargeBasis;
   readonly actorId?: string;
   readonly occurredAt: Date;
+  /** Relê, com o processo já preso, se quem pede ainda alcança o pátio do veículo. */
+  readonly enforceActorYard?: boolean;
   readonly samePerson?: SamePersonRequest;
 };
 
