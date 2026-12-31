@@ -12,6 +12,7 @@ import { WorkOrderDetailWindow } from "../components/WorkOrderDetailWindow";
 import { WorkOrdersListFilterCard } from "../components/WorkOrdersListFilterCard";
 import { exportAvailability, exportWorkOrdersCsv } from "../work-orders-export";
 import { countActiveFilters, EMPTY_LIST_FILTERS, toApiFilters, type WorkOrdersListFilterState } from "../work-orders-list-filters";
+import { ConcludeWorkOrderDialog } from "../components/ConcludeWorkOrderDialog";
 import { runAdvance, runRevokeConfirm, runRevokeDiscovery, type RevokeTarget } from "../work-orders-row.handlers";
 import { listStatusKind } from "../work-orders.state";
 import { useWorkOrders } from "../useWorkOrders";
@@ -76,6 +77,7 @@ export function WorkOrdersPage() {
   const setBusy = useCallback((id: string, value: boolean) => setRowBusy((m) => ({ ...m, [id]: value })), []);
   const setError = useCallback((id: string, value: string | null) => setRowError((m) => ({ ...m, [id]: value })), []);
   const handleAdvance = useCallback((order: WorkOrderListItem) => runAdvance({ context, refresh, setBusy, setError }, order), [context, refresh, setBusy, setError]);
+  const [concluding, setConcluding] = useState<WorkOrderListItem | null>(null);
   const handleRevokeClick = useCallback(
     async (order: WorkOrderListItem) => {
       setRevokeError(null);
@@ -263,6 +265,7 @@ export function WorkOrdersPage() {
     onAssign: (id) => navigate(`/operations/dispatches?workOrderId=${id}`),
     onAdvance: (order) => void handleAdvance(order),
     onRevoke: (order) => void handleRevokeClick(order),
+    onConclude: (order) => setConcluding(order),
     onCreate: () => navigate("/work-orders/new"),
     onRetry: () => void refresh(),
   };
@@ -282,6 +285,9 @@ export function WorkOrdersPage() {
 
       {showListActions && state.openId ? <WorkOrderDetailWindow key={state.openId} workOrderId={state.openId} onClose={closeWindow} onChanged={() => void refresh(true)} onOpenPage={openPage} /> : null}
 
+      {concluding ? (
+        <ConcludeWorkOrderDialog workOrderId={concluding.id} workOrderCode={concluding.code} context={context} onClose={() => setConcluding(null)} onDone={() => void refresh()} />
+      ) : null}
       {revoke ? (
         <RevokeDispatchPrompt
           key={`${revoke.workOrder.id}:${revoke.dispatchId}`}

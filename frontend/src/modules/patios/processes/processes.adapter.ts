@@ -821,6 +821,10 @@ function adaptExitSummary(input: Record<string, unknown> | undefined): ProcessEx
     exitAt,
     reason: readString(input, ["reason"]) ?? null,
     courtCaseNumber: readString(input, ["courtCaseNumber", "court_case_number"]) ?? null,
+    courtName: readString(input, ["courtName"]) ?? null,
+    officerName: readString(input, ["officerName"]) ?? null,
+    orderReference: readString(input, ["orderReference"]) ?? null,
+    ...("debtOpenAmount" in input ? { debtOpenAmount: readString(input, ["debtOpenAmount"]) ?? null } : {}),
   };
 }
 

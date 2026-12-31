@@ -15,7 +15,7 @@ function dayOffsetIso(today: Date, offsetDays: number): string {
 // Cada indicador e cada bloco é UMA consulta ao servidor na própria fila (limit=1, `pagination.total`); o clique aplica à
 // lista exatamente os mesmos filtros. Indicador sem filtro no servidor não é clicável e mostra "Sem dado do servidor".
 
-export type ExitIndicatorKey = "all" | "month" | "week" | "last90" | "authority" | "yard" | "judicial" | "over90";
+export type ExitIndicatorKey = "all" | "month" | "week" | "last90" | "authority" | "yard" | "judicial" | "over90" | "termPending";
 
 export const EXIT_INDICATOR_LABELS: Readonly<Record<ExitQueue, Partial<Record<ExitIndicatorKey, string>>>> = {
   other_destinations: {
@@ -30,6 +30,7 @@ export const EXIT_INDICATOR_LABELS: Readonly<Record<ExitQueue, Partial<Record<Ex
     all: "Retiradas por ordem judicial",
     month: "Neste mês",
     over90: "Mais de 90 dias no pátio",
+    termPending: "Termo de liberação a imprimir",
     last90: "Nos últimos 90 dias",
   },
 };
@@ -58,6 +59,8 @@ export function exitIndicatorFilters(queue: ExitQueue, key: ExitIndicatorKey, to
       return queue === "other_destinations" ? { ...base, destinationType: "SAME_TENANT_YARD" } : null;
     case "judicial":
       return queue === "other_destinations" ? { ...base, exitKind: "JUDICIAL" } : null;
+    case "termPending":
+      return queue === "judicial" ? { ...base, termPending: true } : null;
     case "over90":
       return { ...base, yardDaysMin: 91 };
     default:

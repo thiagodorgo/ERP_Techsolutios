@@ -127,6 +127,11 @@ export type ProcessExitSummary = {
   readonly exitAt: string;
   readonly reason: string | null;
   readonly courtCaseNumber: string | null;
+  readonly courtName?: string | null;
+  readonly officerName?: string | null;
+  readonly orderReference?: string | null;
+  /** Ausente quando o perfil não vê valores. */
+  readonly debtOpenAmount?: string | null;
 };
 
 /** Uma barra de agregado do servidor (chave, rótulo e contagem, todos vindos de lá). */
@@ -554,6 +559,7 @@ export type ProcessesFilters = {
   readonly exitKind?: ProcessExitKind;
   readonly destinationType?: ProcessExitDestinationType;
   readonly yardDaysMin?: number;
+  readonly termPending?: boolean;
   readonly yardDaysMax?: number;
   readonly offset?: number;
   // Ordenação de SERVIDOR (o estoque inteiro, não só a página carregada). Campo da allowlist do backend.

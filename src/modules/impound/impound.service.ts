@@ -755,11 +755,15 @@ export class ImpoundService {
     const yardDaysMin = parseOptionalYardDays(query.yard_days_min ?? query.yardDaysMin, "yard_days_min");
     const yardDaysMax = parseOptionalYardDays(query.yard_days_max ?? query.yardDaysMax, "yard_days_max");
     assertYardDaysRange(yardDaysMin, yardDaysMax);
+    const termPending = readOptionalBoolean(query.term_pending ?? query.termPending) === true;
     const queueKinds = exitKindsForQueue(queue);
+    if (termPending && queue !== "judicial") {
+      throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "exit_queue_required", "term_pending requires queue=judicial.");
+    }
     if ((destinationType !== undefined || requestedKind !== undefined || yardDaysMin !== undefined || yardDaysMax !== undefined) && queueKinds === undefined) {
       throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "exit_queue_required", "Exit filters require queue=other_destinations or queue=judicial.");
     }
-    const hasExitFilter = destinationType !== undefined || requestedKind !== undefined || yardDaysMin !== undefined || yardDaysMax !== undefined
+    const hasExitFilter = termPending || destinationType !== undefined || requestedKind !== undefined || yardDaysMin !== undefined || yardDaysMax !== undefined
       || (periodField === "exit" && (periodStart !== undefined || periodEnd !== undefined));
     const exitKinds = !hasExitFilter ? undefined : requestedKind === undefined ? queueKinds : queueKinds?.filter((kind) => kind === requestedKind);
     const includeQueueTotals = readOptionalBoolean(query.queue_totals) === true;
@@ -807,6 +811,7 @@ export class ImpoundService {
       ...(destinationType === undefined ? {} : { destinationType }),
       ...(yardDaysMin === undefined ? {} : { yardDaysMin }),
       ...(yardDaysMax === undefined ? {} : { yardDaysMax }),
+      ...(termPending ? { termPending } : {}),
       sortBy: ownerOrder ? undefined : parseSortBy(query.sort_by ?? query.sortBy),
       sortDir,
       ...(ownerOrder ? { releaseOwnerOrder: { descending: sortDir === "desc", personalDataRead } } : {}),

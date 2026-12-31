@@ -65,6 +65,9 @@ test("field dispatch routes enforce RBAC and expose create/list/detail/status/re
     assert.equal(detailed.body.data.operatorName, seed.operatorA.name);
     assert.equal(operatorDetail.status, 200);
     assert.equal(operatorDetail.body.data.operatorName, null);
+    // Book 09 D4 — o histórico traz o nome de quem agiu para quem pode vê-lo, e nada para quem não pode.
+    assert.ok(detailed.body.data.timeline[0].actorName);
+    assert.equal(operatorDetail.body.data.timeline[0].actorName, null);
     assert.deepEqual(
       detailed.body.data.timeline.map((event: { eventType: string }) => event.eventType),
       ["field_dispatch_created"],

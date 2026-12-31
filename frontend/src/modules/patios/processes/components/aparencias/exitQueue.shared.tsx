@@ -69,7 +69,7 @@ export type ExitQueueViewProps = {
 };
 
 export type ExitIndicatorSpec = {
-  readonly key: ExitIndicatorKey | "termPending" | "newPassage";
+  readonly key: ExitIndicatorKey | "newPassage";
   readonly hint: string;
   readonly icon: LucideIcon;
   readonly tone: IndicatorTone;
@@ -92,7 +92,6 @@ export const EXIT_INDICATORS: Readonly<Record<ExitQueue, readonly ExitIndicatorS
   ],
 };
 
-export const TERM_PENDING_LABEL = "Termo de liberação a imprimir";
 export const NEW_PASSAGE_LABEL = "Nova passagem a confirmar";
 
 /** As consultas de contagem de uma lista de indicadores: uma por chave que tem filtro no servidor. */
@@ -140,8 +139,8 @@ export function ExitIndicatorRow({ queue, indicators, counts, focus, onFocus, on
     <>
     <div className={kpiRowClass(visible.length as KpiRowColumns)} aria-live="polite">
       {visible.map((indicator) => {
-        if (indicator.key === "termPending" || indicator.key === "newPassage") {
-          return <NoServerIndicator key={indicator.key} label={indicator.key === "termPending" ? TERM_PENDING_LABEL : NEW_PASSAGE_LABEL} icon={indicator.icon} tone={indicator.tone} />;
+        if (indicator.key === "newPassage") {
+          return <NoServerIndicator key={indicator.key} label={NEW_PASSAGE_LABEL} icon={indicator.icon} tone={indicator.tone} />;
         }
         const label = EXIT_INDICATOR_LABELS[queue][indicator.key] ?? indicator.key;
         if (disabled) return <NoServerIndicator key={indicator.key} label={label} icon={indicator.icon} tone={indicator.tone} />;
@@ -180,8 +179,8 @@ export function ExitIndicatorRow({ queue, indicators, counts, focus, onFocus, on
     </div>
     {extra.length ? <div className="pat-processes-extra-filters">
       {extra.map((indicator) => {
-        if (indicator.key === "termPending" || indicator.key === "newPassage") {
-          return <span key={indicator.key}>{indicator.key === "termPending" ? TERM_PENDING_LABEL : NEW_PASSAGE_LABEL} · —</span>;
+        if (indicator.key === "newPassage") {
+          return <span key={indicator.key}>{NEW_PASSAGE_LABEL} · —</span>;
         }
         const label = EXIT_INDICATOR_LABELS[queue][indicator.key] ?? indicator.key;
         if (disabled) return <span key={indicator.key}>{label} · —</span>;

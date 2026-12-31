@@ -779,6 +779,17 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   private vehicleTypeNameLookup?: (tenantId: string, vehicleTypeId: string) => string | null | Promise<string | null>;
   constructor(private readonly yardRepository?: YardRepository) {}
 
+  private judicialTermPrintLookup: ((tenantId: string, processId: string) => boolean) | null = null;
+
+  /** A impressão mora no repositório de documentos; sem quem a informe, o termo conta como não impresso. */
+  setJudicialTermPrintLookup(lookup: (tenantId: string, processId: string) => boolean): void {
+    this.judicialTermPrintLookup = lookup;
+  }
+
+  private judicialTermPrinted(tenantId: string, processId: string): boolean {
+    return this.judicialTermPrintLookup?.(tenantId, processId) ?? false;
+  }
+
   setAuctionEventLookup(lookup: (tenantId: string, processId: string) => ActiveAuctionLot | null): void {
     this.auctionEventLookup = lookup;
   }
@@ -1108,9 +1119,10 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
           : [...this.processExits.values()].find((candidate) => candidate.tenantId === input.tenantId && candidate.processId === process.id)?.exitAt,
       ))
       .filter((process) => {
-        if (input.exitKinds === undefined && input.destinationType === undefined && input.yardDaysMin === undefined && input.yardDaysMax === undefined) return true;
+        if (input.exitKinds === undefined && input.destinationType === undefined && input.yardDaysMin === undefined && input.yardDaysMax === undefined && input.termPending !== true) return true;
         const exit = [...this.processExits.values()].find((candidate) => candidate.tenantId === input.tenantId && candidate.processId === process.id);
-        return exit !== undefined && exitMatches(exit, process, input);
+        return exit !== undefined && exitMatches(exit, process, input)
+          && (input.termPending !== true || !this.judicialTermPrinted(input.tenantId, process.id));
       })
       .filter((process) => {
         if (input.withoutActiveAuctionLot === true && this.hasActiveAuctionLot(input.tenantId, process.id)) return false;
@@ -1254,7 +1266,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     // B-LEG-M01-01b — resumo do ato de saída (filas R/O). O DTO aplica a máscara de furto/judicial (A-10/A-11).
     const exit = [...this.processExits.values()].find((candidate) => candidate.tenantId === process.tenantId && candidate.processId === process.id);
     const exitSummary = exit
-      ? { kind: exit.kind, destinationType: exit.destinationType, destinationLabel: exit.destinationLabel, exitAt: exit.exitAt, reason: exit.reason, courtCaseNumber: exit.courtCaseNumber, termIssued: exit.kind === "JUDICIAL" }
+      ? { kind: exit.kind, destinationType: exit.destinationType, destinationLabel: exit.destinationLabel, exitAt: exit.exitAt, reason: exit.reason, courtCaseNumber: exit.courtCaseNumber, courtName: exit.courtName, officerName: exit.officerName, orderReference: exit.orderReference, debtOpenAmount: exit.debtOpenAmount, termIssued: exit.kind === "JUDICIAL" }
       : undefined;
     const vehicleTypeName = process.vehicleTypeId !== undefined && this.vehicleTypeNameLookup
       ? await this.vehicleTypeNameLookup(process.tenantId, process.vehicleTypeId)

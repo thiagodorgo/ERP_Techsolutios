@@ -71,6 +71,7 @@ export function enrichDispatchesWithWorkOrders(items: readonly DispatchListItem[
       ...item,
       workOrderCode: workOrder.code,
       workOrderTitle: workOrder.title,
+      workOrderStatus: workOrder.status,
       priority: workOrder.priority,
     };
   });
@@ -183,6 +184,7 @@ function adaptDispatchItem(input: unknown): DispatchListItem | null {
     id,
     workOrderId,
     workOrderCode: readString(item, ["workOrderCode", "work_order_code"]),
+    workOrderStatus: readString(item, ["workOrderStatus", "work_order_status"]),
     workOrderTitle: readString(item, ["workOrderTitle", "work_order_title"]),
     operatorUserId,
     operatorName: readString(item, ["operatorName", "operator_name"]),
@@ -224,6 +226,7 @@ function adaptDispatchEvent(input: unknown): DispatchEvent | null {
     fromStatus: normalizeStatus(readString(item, ["fromStatus", "from_status"])),
     toStatus: normalizeStatus(readString(item, ["toStatus", "to_status"])),
     actorUserId: readNullableString(item, ["actorUserId", "actor_user_id"]),
+    actorName: readNullableString(item, ["actorName", "actor_name"]),
     message,
     metadata: readRecord(item.metadata) ?? null,
     createdAt,

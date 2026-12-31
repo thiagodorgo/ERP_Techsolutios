@@ -30,7 +30,8 @@ import type { ListFocus } from "../components/aparencias/processos.shared";
 import { formatDate, formatDateTime } from "../processes.adapter";
 import { listProcessesFromApi } from "../processes.service";
 import { EXIT_ALTERNATE_COLUMNS, EXIT_COLUMNS_SCREEN_KEY, EXIT_DEFAULT_COLUMNS, exitColumnOptions, fitExitColumns } from "../exit-queue.columns";
-import { applyExitFocus, daysUntilExit, exitIndicatorFilters, NO_SERVER_DATA } from "../exit-queue.list";
+import { formatMoney } from "../../charges/charges.adapter";
+import { applyExitFocus, daysUntilExit, exitIndicatorFilters } from "../exit-queue.list";
 import type { ExitQueue, ProcessExitDestinationType, ProcessListItem, ProcessesFilters } from "../processes.types";
 import { useProcesses } from "../useProcesses";
 
@@ -471,9 +472,9 @@ function ExitRowDetail({ process, queue, yardName }: { readonly process: Process
           <div className="pat-ab-detail-col">
             <strong>Ordem judicial</strong>
             {field("Nº do processo", exit?.courtCaseNumber ? <span className="pat-mono">{exit.courtCaseNumber}</span> : "Não informado")}
-            {field("Vara · oficial · documento", NO_SERVER_DATA)}
+            {field("Vara · oficial · documento", [exit?.courtName, exit?.officerName, exit?.orderReference].filter(Boolean).join(" · ") || "Não informado")}
             {field("Data da saída", exit ? formatDateTime(exit.exitAt) : "—")}
-            {queue === "judicial" ? field("Débito na saída", NO_SERVER_DATA) : null}
+            {queue === "judicial" ? field("Débito na saída", exit?.debtOpenAmount === undefined ? "Seu perfil não vê valores" : exit.debtOpenAmount === null ? "Não informado" : formatMoney(exit.debtOpenAmount, "BRL")) : null}
             {field("Termo de liberação", process.termIssued ? "Emitido" : "A emitir")}
           </div>
         ) : (

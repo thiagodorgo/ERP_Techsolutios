@@ -10,6 +10,7 @@ export type AuditEventView = {
   readonly when: string; // "dd/mm HH:mm" em America/Sao_Paulo (formatado pelo adapter)
   readonly whenIso: string; // instante ISO original (ordenação / tooltip); "" se o backend não enviou
   readonly actor: string; // actor_user_id honesto (id opaco) — nunca um nome inventado
+  readonly actorName?: string; // nome da pessoa (mesma organização), quando o servidor o devolve
   readonly action: string;
 };
 

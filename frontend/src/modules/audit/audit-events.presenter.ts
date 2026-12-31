@@ -29,6 +29,21 @@ const EXACT_ACTIONS: Record<string, AuditActionMeta> = {
   "auth.session.revoked": { label: "Sessão encerrada pelo sistema", dot: DOT.amber },
   "user.created": { label: "Usuário criado", dot: DOT.blue },
   "user.updated": { label: "Perfil de usuário alterado", dot: DOT.purple },
+  "user.password_reset": { label: "Senha de usuário redefinida", dot: DOT.amber },
+  "user.password_reset_by_group_patio": { label: "Senha de usuário redefinida pelo pátio do grupo", dot: DOT.amber },
+  "user.second_factor_reset": { label: "Verificação em duas etapas redefinida", dot: DOT.amber },
+  "user.second_factor_reset_by_group_patio": { label: "Verificação em duas etapas redefinida pelo pátio do grupo", dot: DOT.amber },
+  "user.access_granted": { label: "Acesso concedido a usuário", dot: DOT.purple },
+  "user.access_ended_group_exit": { label: "Acesso de usuário encerrado pela saída do grupo", dot: DOT.amber },
+  "user.access_ended_group_manager_revoked": { label: "Acesso de gestor do grupo encerrado", dot: DOT.amber },
+  "user.session_revoke_denied": { label: "Encerramento de sessão recusado", dot: DOT.red },
+  "user_permission_grant.upserted": { label: "Permissão de usuário alterada", dot: DOT.purple },
+  "user_permission_grant.revoked": { label: "Permissão de usuário removida", dot: DOT.amber },
+  "auth.password.sessions_revoked": { label: "Sessões encerradas pela troca de senha", dot: DOT.amber },
+  "auth.invitation.issued": { label: "Convite de acesso enviado", dot: DOT.blue },
+  "auth.invitation.accepted": { label: "Convite de acesso aceito", dot: DOT.green },
+  "auth.mfa.activated": { label: "Verificação em duas etapas ativada", dot: DOT.green },
+  "auth.login.second_factor_required": { label: "Segunda etapa de acesso pedida", dot: DOT.blue },
   "evidence.upload.accepted": { label: "Evidência recebida", dot: DOT.blue },
   "evidence.upload.stored": { label: "Evidência armazenada", dot: DOT.green },
   "evidence.upload.rejected": { label: "Evidência recusada", dot: DOT.red },
@@ -260,7 +275,7 @@ export type AuditActorPresentation = {
   readonly fg: string;
 };
 
-export function auditActorPresentation(actor: string): AuditActorPresentation {
+export function auditActorPresentation(actor: string, actorName?: string): AuditActorPresentation {
   if (actor === "Sistema") {
     return { name: "Sistema", isSystem: true, bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" };
   }
@@ -269,5 +284,5 @@ export function auditActorPresentation(actor: string): AuditActorPresentation {
     sum = (sum + actor.charCodeAt(index)) % ACTOR_PALETTE.length;
   }
   const [bg, fg] = ACTOR_PALETTE[sum];
-  return { name: "Usuário", isSystem: false, bg, fg };
+  return { name: actorName ?? "Usuário", isSystem: false, bg, fg };
 }

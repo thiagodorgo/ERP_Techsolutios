@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { MapPin, Route, UserRound } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -43,6 +44,12 @@ export function DispatchDetailPanel({
             {problem === "failed" ? <button type="button" className="pat-link" onClick={onRetry}>Tentar novamente</button> : null}
           </div>
         ) : null}
+        {item.status === "completed" && item.workOrderStatus && !["completed", "cancelled", "rejected"].includes(item.workOrderStatus) ? (
+          <div role="status" className="pat-banner pat-banner--warning" style={{ marginBottom: 0 }}>
+            <span>O despacho terminou, mas a ordem de serviço ainda não foi concluída.</span>
+            <Link className="pat-link" to={`/work-orders/${item.workOrderId}`}>Abrir a ordem para concluir</Link>
+          </div>
+        ) : null}
         <div className="pat-ab-detail-grid">
           <div className="pat-ab-detail-col">
             <DetailProp label="OS">{item.workOrderCode ?? item.workOrderId}</DetailProp>
@@ -73,7 +80,7 @@ export function DispatchDetailPanel({
                   <div className="pat-ab-detail-val">
                     {event.message}
                     {event.toStatus ? ` (${event.fromStatus ? `${getDispatchStatusLabel(event.fromStatus)} → ` : ""}${getDispatchStatusLabel(event.toStatus)})` : ""}
-                    {event.actorUserId ? ` · por ${event.actorUserId}` : ""}
+                    {event.actorName ? ` · por ${event.actorName}` : ""}
                   </div>
                 </div>
               ))

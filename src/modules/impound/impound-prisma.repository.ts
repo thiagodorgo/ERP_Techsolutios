@@ -3982,7 +3982,7 @@ function mapDelivery(
 }
 
 function needsExitPredicate(input: ListImpoundProcessInput): boolean {
-  return input.exitKinds !== undefined || input.destinationType !== undefined || input.yardDaysMin !== undefined || input.yardDaysMax !== undefined;
+  return input.exitKinds !== undefined || input.destinationType !== undefined || input.yardDaysMin !== undefined || input.yardDaysMax !== undefined || input.termPending === true;
 }
 
 function exitPredicatesSql(input: ListImpoundProcessInput): Prisma.Sql {
@@ -3993,6 +3993,7 @@ function exitPredicatesSql(input: ListImpoundProcessInput): Prisma.Sql {
     ${input.periodField !== "exit" || input.periodEnd === undefined ? Prisma.empty : Prisma.sql`AND e.exit_at <= ${endOfBusinessDay(input.periodEnd)}`}
     ${input.yardDaysMin === undefined ? Prisma.empty : Prisma.sql`AND FLOOR(EXTRACT(EPOCH FROM (e.exit_at - p.entered_at)) / 86400)::int >= ${input.yardDaysMin}`}
     ${input.yardDaysMax === undefined ? Prisma.empty : Prisma.sql`AND FLOOR(EXTRACT(EPOCH FROM (e.exit_at - p.entered_at)) / 86400)::int <= ${input.yardDaysMax}`}
+    ${input.termPending !== true ? Prisma.empty : Prisma.sql`AND NOT EXISTS (SELECT 1 FROM process_document_prints pr WHERE pr.tenant_id = e.tenant_id AND pr.process_id = e.process_id AND pr.document_type = 'JUDICIAL_RELEASE_TERM')`}
   `;
 }
 

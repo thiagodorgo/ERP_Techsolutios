@@ -61,3 +61,24 @@ test("T-B2-01/T-B2-02: filtros de destino/kind/permanência e campos derivados d
   await assert.rejects(() => service.list(actor(tenantId), { queue: "in_yard", yard_days_min: "1" }), (error: any) => error.reason === "exit_queue_required");
   resetImpoundRuntimeForTests();
 });
+
+test("fila judicial: termo a imprimir conta no servidor e os dados da ordem respeitam quem vê", async () => {
+  resetImpoundRuntimeForTests();
+  const tenantId = randomUUID();
+  const repo = getMemoryImpoundRepositoryForTests();
+  const service = new ImpoundService(repo);
+  const printed = seedExit(tenantId, 5, "AUTHORITY", "JUDICIAL");
+  const pending = seedExit(tenantId, 6, "AUTHORITY", "JUDICIAL");
+  repo.setJudicialTermPrintLookup((_tenantId, processId) => processId === printed.id);
+
+  const result = await service.list(actor(tenantId), { queue: "judicial", term_pending: "true" });
+  assert.deepEqual(result.items.map((item) => item.id), [pending.id]);
+  await assert.rejects(() => service.list(actor(tenantId), { queue: "other_destinations", term_pending: "true" }), (error: any) => error.reason === "exit_queue_required");
+
+  assert.equal(toImpoundProcessListDto(result, { canReadJudicial: true }).items[0]?.exit?.courtName, "1ª Vara");
+  assert.equal("debtOpenAmount" in toImpoundProcessListDto(result, { canReadJudicial: true }).items[0]!.exit!, false);
+  assert.equal("debtOpenAmount" in toImpoundProcessListDto(result, { canReadJudicial: true, chargingRead: true }).items[0]!.exit!, true);
+  assert.equal("courtName" in toImpoundProcessListDto(result, { chargingRead: true }).items[0]!.exit!, false);
+  repo.setJudicialTermPrintLookup(() => false);
+  resetImpoundRuntimeForTests();
+});

@@ -7,6 +7,7 @@ import type { WorkOrderTabSlug } from "../tabs.config";
 import { buildWorkOrderDeepLink, composeWhatsAppText } from "../work-order-share";
 import type { WorkOrderDetail, WorkOrdersApiContext, WorkOrderStatus } from "../work-orders.types";
 import { CancelWorkOrderModal } from "./CancelWorkOrderModal";
+import { canConcludeWorkOrder, ConcludeWorkOrderDialog } from "./ConcludeWorkOrderDialog";
 import { DuplicateWorkOrderModal } from "./DuplicateWorkOrderModal";
 import { PrintWorkOrderModal } from "./PrintWorkOrderModal";
 // Ω3F-1 — barra de ações do Hub da OS. C2 + fid-analista Q3: só ações FUNCIONAIS — #22 Copiar
@@ -81,6 +82,7 @@ export function WorkOrderActionBar({
   const [printOpen, setPrintOpen] = useState(false);
   const [duplicateOpen, setDuplicateOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [concludeOpen, setConcludeOpen] = useState(false);
 
   const canCancel = canCancelWorkOrder(permissions, workOrder.status);
   const canDuplicate = canDuplicateWorkOrder(permissions);
@@ -111,6 +113,13 @@ export function WorkOrderActionBar({
     <div className="wo-print-anchor" style={{ display: "flex", gap: 8, position: "relative" }}>
       {workOrder.checklistId ? (
         <button type="button" onClick={() => navigate(`/operations/checklists/${workOrder.checklistId}/run`)} className="ondas-workorderactionbar-1" ><ClipboardList size={15} />Abrir checklist</button>
+      ) : null}
+
+      {canConcludeWorkOrder(permissions, workOrder.status) ? (
+        <button type="button" className="pat-btn pat-btn--primary" aria-haspopup="dialog" onClick={() => setConcludeOpen(true)}>Concluir ordem</button>
+      ) : null}
+      {concludeOpen ? (
+        <ConcludeWorkOrderDialog workOrderId={workOrder.id} workOrderCode={workOrder.code} context={context} onClose={() => setConcludeOpen(false)} onDone={onRefresh} />
       ) : null}
 
       {/* #22 Copiar URL (deep-link) — confirmação inline (sem toast) */}

@@ -24,9 +24,8 @@ import type { AuditEventView } from "../audit-events.types";
 // Degradações honestas documentadas inline:
 //  · Coluna "ORIGEM" (dispositivo + IP) OMITIDA: o DTO real é a allowlist §2.8
 //    {id, action, actor_user_id, timestamp} — metadata (ipAddress/userAgent) NUNCA sai do backend.
-//  · "QUEM" sem nome/perfil: o DTO só traz o id opaco do ator → exibimos "Usuário" com cor
-//    determinística por ator (NUNCA UUID cru na UI; o CSV exportado preserva o id para correlação).
-//    Pendência: nome do ator no DTO (P-AUD-ACTOR-NAME).
+//  · "QUEM": nome da pessoa que o servidor devolve (mesma organização e dentro do alcance); sem nome → "Usuário",
+//    com cor determinística por ator (NUNCA UUID cru na UI).
 //  · "Últimas 24 horas" do design → "Hoje" (o filtro real é por data, não por hora).
 //  · "DETALHE" do design não tem destino real → a coluna de ação filtra pelos eventos do ator
 //    (usa o filtro server-side REAL já existente).
@@ -43,7 +42,7 @@ const PAGE_TEXT = {
 // (BOM UTF-8, `;`, `\r\n` — D-Ω4C-REM-CSV). §2.8: o CSV só carrega o que o view já expõe.
 function exportAuditCsv(events: readonly AuditEventView[]): void {
   const header = ["Quando", "Ator", "Evento"];
-  const rows = events.map((event) => [event.when, event.actor, event.action]);
+  const rows = events.map((event) => [event.when, event.actorName ?? event.actor, event.action]);
   downloadCsv("auditoria.csv", header, rows);
 }
 
@@ -169,7 +168,7 @@ export function AuditTenantPage() {
 
   const columns: readonly DenseColumn<AuditEventView>[] = [
     { key: "when", header: "Quando", width: "25%", render: (event) => formatEventTime(event.whenIso) },
-    { key: "actor", header: "Quem", width: "25%", render: (event) => { const actor = auditActorPresentation(event.actor); return <span className="ondas-auditoria-ator"><InitialsAvatar name={actor.name} size={24} bg={actor.bg} fg={actor.fg} />{actor.name}</span>; } },
+    { key: "actor", header: "Quem", width: "25%", render: (event) => { const actor = auditActorPresentation(event.actor, event.actorName); return <span className="ondas-auditoria-ator"><InitialsAvatar name={actor.name} size={24} bg={actor.bg} fg={actor.fg} />{actor.name}</span>; } },
     { key: "action", header: "O que aconteceu", render: (event) => auditActionMeta(event.action).label },
   ];
 
@@ -448,7 +447,7 @@ export function AuditTenantPage() {
                   <div className="pat-ab-detail-content">
                     <div className="pat-ab-detail-grid">
                       <DetailProp label="Quando">{event.when}</DetailProp>
-                      <DetailProp label="Quem">{auditActorPresentation(event.actor).name}</DetailProp>
+                      <DetailProp label="Quem">{auditActorPresentation(event.actor, event.actorName).name}</DetailProp>
                       <DetailProp label="O que aconteceu">{auditActionMeta(event.action).label}</DetailProp>
                     </div>
                     {!auditActorPresentation(event.actor).isSystem ? <div className="pat-ab-detail-actions"><button type="button" className="pat-btn" onClick={() => setFilter("actorId", event.actor)}><UserRoundSearch size={14} aria-hidden="true" /> Ver só os eventos deste usuário</button></div> : null}

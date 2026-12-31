@@ -138,7 +138,7 @@ export type ListFieldDispatchesInput = {
 };
 
 export type ListFieldDispatchesResult = {
-  readonly items: readonly (FieldDispatch & { readonly workOrder?: Pick<WorkOrder, "code" | "title"> & { readonly priority: string } })[];
+  readonly items: readonly (FieldDispatch & { readonly workOrder?: Pick<WorkOrder, "code" | "title"> & { readonly priority: string; readonly status?: string } })[];
   readonly summary?: FieldDispatchSummary;
   readonly total: number;
   readonly limit: number;

@@ -37,6 +37,7 @@ export function toFieldDispatchListDto(result: ListFieldDispatchesResult, names?
         workOrderCode: dispatch.workOrder.code,
         workOrderTitle: dispatch.workOrder.title,
         priority: dispatch.workOrder.priority,
+        workOrderStatus: dispatch.workOrder.status,
       } : {}),
       operatorUserId: dispatch.operatorUserId,
       operatorName: names?.get(dispatch.operatorUserId) ?? null,
@@ -77,11 +78,15 @@ export function toFieldDispatchDetailDto(
   dispatch: FieldDispatch,
   timeline: readonly FieldDispatchEvent[],
   operatorName?: string,
+  actorNames?: ReadonlyMap<string, string>,
 ) {
   return {
     ...toFieldDispatchDto(dispatch),
     operatorName: operatorName ?? null,
-    timeline: timeline.map(toFieldDispatchEventDto),
+    timeline: timeline.map((event) => ({
+      ...toFieldDispatchEventDto(event),
+      actorName: (event.actorUserId && actorNames?.get(event.actorUserId)) || null,
+    })),
   };
 }
 
