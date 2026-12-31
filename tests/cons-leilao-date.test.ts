@@ -9,6 +9,7 @@ const { getMemoryAuctionRepositoryForTests } = await import("../src/modules/auct
 const { getMemoryImpoundRepositoryForTests } = await import("../src/modules/impound/impound.service.js");
 const { seedEligibleProcess } = await import("./helpers/auction-eligible-memory.js");
 const { getMemoryAuctionEventRepositoryForTests } = await import("../src/modules/auction/auction.service.js");
+const { AuctionResultDifferenceService } = await import("../src/modules/auction/auction-result-difference.service.js");
 const { InMemoryAuctionReturnRepository } = await import("../src/modules/auction/auction-return.repository.js");
 const { resolveUserAccessScope } = await import("../src/modules/core-saas/access-scope/user-access-scope.js");
 
@@ -96,6 +97,33 @@ test("D8: lançamento e venda de leiloeiro recusam prazo insuficiente sem gravar
   // Com o prazo atendido, a mesma preparação precisa efetivar a venda: a recusa acima é só pelo prazo.
   const eligible = await lottedSaleSample(60);
   assert.equal((await eligible.repo.recordSaleAtomic(eligible.sale)).status, "AUCTIONED");
+});
+
+test("D8: corrigir o resultado de sem lance para vendido confere o mesmo prazo legal da venda", async () => {
+  for (const [days, allowed] of [[200, false], [60, true]] as const) {
+    const f = await lottedSaleSample(days);
+    f.repo.seedAttemptForTests({
+      id: randomUUID(), tenantId: f.tenantId, processId: f.processId, roundNumber: 1, outcome: "DESERTED",
+      auctionedOn: f.auctionOn.toISOString().slice(0, 10), createdAt: new Date(), updatedAt: new Date(),
+    });
+    const difference = await f.repo.createPending({
+      tenantId: f.tenantId, processId: f.processId, eventId: f.event.id, roundNumber: 1, saved: { outcome: "DESERTED" },
+      proposed: { outcome: "SOLD", soldAmount: "120.00" }, changedFields: ["outcome", "sold_amount"], proposedAt: new Date(),
+    });
+    const service = new AuctionResultDifferenceService(f.repo, { processYard: async () => undefined });
+    const confirm = () => service.decide({ tenantId: f.tenantId, userId: f.actorId }, f.event.id, undefined,
+      { differenceIds: [difference.id], decision: "confirm", reason: "Corrigir a planilha" });
+    const before = structuredClone(await f.repo.getState(f.tenantId, f.processId));
+    if (allowed) {
+      await confirm();
+      assert.equal((await f.impound.findProcessById(f.tenantId, f.processId))?.status, "AUCTIONED");
+    } else {
+      await assert.rejects(confirm(), { reason: "auction_date_not_eligible", statusCode: 409 });
+      assert.deepEqual(await f.repo.getState(f.tenantId, f.processId), before);
+      assert.equal((await f.impound.findProcessById(f.tenantId, f.processId))?.status, "LOTTED");
+      assert.equal((await f.repo.listPendingByEvent(f.tenantId, f.event.id)).length, 1);
+    }
+  }
 });
 
 test("D1: catálogo de filiais independe de leilões e usa o alcance de escrita", async () => {

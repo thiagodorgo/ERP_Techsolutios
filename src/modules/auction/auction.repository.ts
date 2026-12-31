@@ -2478,6 +2478,9 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
       if (!auctionedOn) {
         throw new AuctionError(409, "AUCTION_CONFLICT", "vehicle_moved_on", "The auction day is unknown; the correction cannot be confirmed.");
       }
+      // Corrigir para vendido também registra uma venda: vale a mesma conferência do prazo legal.
+      const dateCheck = await this.checkAuctionDate(tenantId, processId, auctionedOn);
+      refuseAuctionDate(dateCheck.reasons.length ? [dateCheck] : []);
       const stop = auctionDailyStop({ auctionOn: auctionedOn, timezone: calendar.timezone });
       const billing = this.saleCharges;
       if (!billing) throw saleDailiesUnpostable();

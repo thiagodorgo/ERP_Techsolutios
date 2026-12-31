@@ -595,6 +595,8 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
     "GET /api/v1/yard-cash-sessions/movements": "patios.cash",
     "GET /api/v1/yard-cash-sessions/history": "patios.cash",
     "GET /api/v1/price-tables/yard-sheets": "patios.tariffs,patios.yardDetail,registry.priceTables",
+    // A ficha do processo mostra os dados do pátio em que o veículo está.
+    "GET /api/v1/yards/:yardId": "patios.processDetail,patios.yardDetail,patios.yards",
   };
   for (const [operacao, telas] of Object.entries(esperado)) {
     const rota = todas.find((item) => item.operacao === operacao);
