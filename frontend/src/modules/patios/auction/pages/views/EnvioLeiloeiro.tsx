@@ -71,7 +71,7 @@ export function EnvioAcoes({ model, item }: { readonly model: LeiloesViewModel; 
   const active = envio.auctioneers?.filter((entry) => entry.active) ?? [];
   return (
     <>
-      {envio.dispatches.some((dispatch) => dispatch.attempts.some((attempt) => attempt.status === "SENT")) ? (
+      {item.hasSentOutside || envio.dispatches.some((dispatch) => dispatch.attempts.some((attempt) => attempt.status === "SENT")) ? (
         <Link className="pat-btn" to={`/patios/leiloes?retorno=${encodeURIComponent(item.id)}`}><Undo2 size={14} aria-hidden="true" /> Retorno do leilão</Link>
       ) : null}
       {model.portalAccess && active.length > 0 ? (

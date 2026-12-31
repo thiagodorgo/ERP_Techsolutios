@@ -521,7 +521,7 @@ test("T-LOTE-DESERTO-UI · mostra o lote sem lance no histórico e oculta açõe
     if (/^.*\/api\/v1\/auction-events\/evt-draft\/lots(\?|$)/.test(String(input))) {
       const { items } = eventLots("evt-draft") as { items: Record<string, unknown>[] };
       const deserted = { ...items[0], id: "lot-deserto", status: "CANCELLED", close_reason: "DESERTED", closed_at: "2026-02-24T14:00:00Z" };
-      return json(200, { items: [...items, deserted], total: 4 });
+      return json(200, { items: [...items.map((item) => ({ ...item, process: { ...(item.process as object), conduct: "INTERNAL" } })), deserted], total: 4 });
     }
     return installed(input, init);
   }) as typeof fetch;

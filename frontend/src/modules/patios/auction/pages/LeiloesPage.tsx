@@ -1,13 +1,14 @@
 import { Download, Filter, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { AuctioneersPage } from "../../letter-cadastros/AuctioneersPage";
 
 import { usePaletteSource } from "../../../../components/command-palette/sources";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { ApiError } from "../../../../services/api/client";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
-import { cancelAuctionEvent, createAuctionEvent, getAuctionEvent, listAuctionEvents, listAuctionLots, updateAuctionEvent } from "../auction.service";
+import { cancelAuctionEvent, createAuctionEvent, getAuctionEvent, listAuctionEvents, listAuctionLots, listWritableAuctionBranches, updateAuctionEvent } from "../auction.service";
 import type { FunnelQuery } from "../useAuctionEvents";
 import { useAuctionEvents } from "../useAuctionEvents";
 import { NO_PICKUP_FILTERS, readPickupQuery, samePickupFilters, writePickupQuery } from "../auction-pickups.adapter";
@@ -60,6 +61,7 @@ function readTab(raw: string | null): LeiloesTab {
 export function LeiloesPage() {
   const [searchParams] = useSearchParams();
   const returnEventId = searchParams.get("retorno");
+  if (searchParams.get("cadastro") === "leiloeiros") return <AuctioneersPage />;
   return returnEventId ? <RetornoLeilaoPage key={returnEventId} eventId={returnEventId} /> : <LeiloesListPage />;
 }
 
@@ -101,6 +103,15 @@ function LeiloesListPage() {
 
   const result = useAuctionEvents(apiFilters, funnelQuery);
   const { summary, events, eventsTotal, funnel, funnelProcesses, funnelProcessesTotal, status, loading, stale, lastUpdatedAt, canManage, canSendLot, canRecordResult, canWithdrawLot, context, refresh } = result;
+  const [branchChoices, setBranchChoices] = useState<{ context: AuctionApiContext; items: { id: string; name: string; events: number }[] } | null>(null);
+  useEffect(() => {
+    if (!canManage) return;
+    const controller = new AbortController();
+    void listWritableAuctionBranches(context, controller.signal)
+      .then((items) => { if (!controller.signal.aborted) setBranchChoices({ context, items }); })
+      .catch(() => { if (!controller.signal.aborted) setBranchChoices({ context, items: [] }); });
+    return () => controller.abort();
+  }, [context, canManage]);
   const selectedAuction = chosenEvent?.id === q && chosenEvent.context === context && status !== "forbidden" ? chosenEvent : null;
   useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) });
 
@@ -134,7 +145,7 @@ function LeiloesListPage() {
     }
     let cancelled = false;
     const empty = { context, eventId: openId, changes: [], lots: [], lotsTotal: 0, lotsPage: 1, loadingMore: false, moreFailed: false, historyFailed: false, lotsError: null };
-    setDetail({ ...empty, loading: true });
+    setDetail((current) => current?.context === context && current.eventId === openId ? current : { ...empty, loading: true });
     void Promise.allSettled([getAuctionEvent(context, openId), listAuctionLots(context, openId)]).then(([event, lots]) => {
       if (cancelled) return;
       const lotsError = lots.status === "fulfilled" ? null
@@ -353,6 +364,7 @@ function LeiloesListPage() {
   const headerActions = (
     <>
       <AuctionReceiptImportAction key={`${context.tenantId ?? ""}:${context.branchId ?? ""}`} context={context} />
+      {can("impound:read") ? <Link className="pat-btn" to="/patios/leiloes?cadastro=leiloeiros">Leiloeiros</Link> : null}
       {/* Sem acesso à aba não há o que filtrar. */}
       {status !== "forbidden" && (tab === "ativos" || (tab === "retirados" && pickupsResult.status !== "forbidden")) ? (
         <button
@@ -488,13 +500,13 @@ function LeiloesListPage() {
     onRetry: () => void refresh(),
   };
 
-  const branches = summary?.branches ?? [];
+  const branches = canManage && branchChoices?.context === context ? branchChoices.items : [];
 
   return (
     <>
       <LeiloesViewB model={model} />
 
-      {modal?.kind === "novo" ? (
+      {canManage && modal?.kind === "novo" ? (
         <LeilaoCadastroModal
           key={modal.seq}
           open
@@ -506,7 +518,7 @@ function LeiloesListPage() {
         />
       ) : null}
 
-      {modal?.kind === "corrigir" ? (
+      {canManage && modal?.kind === "corrigir" ? (
         <LeilaoCorrigirModal
           key={modal.seq}
           open
@@ -533,7 +545,7 @@ function LeiloesListPage() {
         />
       ) : null}
 
-      {modal?.kind === "cancelar" ? (
+      {canManage && modal?.kind === "cancelar" ? (
         <LeilaoCancelarModal
           key={modal.seq}
           open

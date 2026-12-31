@@ -54,8 +54,9 @@ export class AuctionActionError extends Error {
     readonly status: number,
     readonly reason: string | null,
     readonly auctionRejections: readonly ApiErrorAuctionRejection[] = [],
+    safeMessage?: string,
   ) {
-    super(auctionActionErrorMessage(reason, status));
+    super(safeMessage ?? auctionActionErrorMessage(reason, status));
     this.name = "AuctionActionError";
   }
 }
@@ -68,6 +69,43 @@ function auctionPath(processId: string, suffix = ""): string {
 function rethrow(error: unknown): never {
   if (error instanceof ApiError) throw new AuctionActionError(error.status, error.reason ?? null, error.auctionRejections);
   throw error;
+}
+
+export async function listWritableAuctionBranches(context: AuctionApiContext, signal: AbortSignal) {
+  const result = await apiRequest<{ items: { id: string; name: string }[] }>("/auction-events/writable-branches", { ...context, signal });
+  return result.items.map((item) => ({ ...item, events: 0 }));
+}
+
+export function missingAuctionTermMessage(message: string): string {
+  const fields: Readonly<Record<string, string>> = {
+    legalName: "razão social em Dados da organização",
+    matrixDocument: "documento da matriz em Dados da organização",
+    auctioneerName: "nome do leiloeiro e sua vinculação ao edital em Leiloeiros",
+    "yard.state": "UF do endereço em Pátios",
+    timeZone: "fuso horário em Pátios",
+  };
+  const missing = Object.entries(fields).filter(([key]) => message.split(/[:,.\s]+/).includes(key) || (key === "yard.state" && message.includes("yard.state"))).map(([, label]) => label);
+  return missing.length ? `Preencha: ${missing.join("; ")}. Depois confirme a retirada novamente.` : auctionActionErrorMessage("term_snapshot_incomplete", 409);
+}
+
+async function auctionActionRequest<T>(path: string, options: Parameters<typeof apiRequest>[1]): Promise<T> {
+  let detail: string | undefined;
+  try {
+    return await apiRequest<T>(path, { ...options, onErrorResponse: async (response) => {
+      const payload: unknown = await response.json();
+      if (!payload || typeof payload !== "object" || !("error" in payload)) return;
+      const error = payload.error;
+      if (!error || typeof error !== "object" || !("reason" in error)) return;
+      if (error.reason === "term_snapshot_incomplete" && "message" in error && typeof error.message === "string") detail = missingAuctionTermMessage(error.message);
+      if (error.reason === "auction_date_not_eligible" && "items" in error && Array.isArray(error.items)) {
+        const plates = error.items.flatMap((item: unknown) => item && typeof item === "object" && "plate" in item && typeof item.plate === "string" && /^[A-Z0-9-]{5,10}$/.test(item.plate) ? [item.plate] : []);
+        if (plates.length) detail = `A data não atende ao prazo legal: ${plates.join(", ")}. Corrija a data do leilão.`;
+      }
+    } });
+  } catch (error) {
+    if (error instanceof ApiError) throw new AuctionActionError(error.status, error.reason ?? null, error.auctionRejections, detail);
+    throw error;
+  }
 }
 
 // GET /impound-processes/:id/auction (impound:read). 404 process_not_found → null (EmptyState honesto). D-007:
@@ -309,7 +347,7 @@ function buildPickupAuthorizationBody(input: AuctionPickupAuthorizationInput): R
 // POST .../auction/pickup-authorization (auction:pickup + impound:transition). Reenvio idêntico devolve a mesma autorização.
 export async function authorizeAuctionPickup(context: AuctionApiContext, processId: string, input: AuctionPickupAuthorizationInput): Promise<void> {
   try {
-    await apiRequest<unknown>(auctionPath(processId, "/pickup-authorization"), { ...context, method: "POST", body: buildPickupAuthorizationBody(input) });
+    await auctionActionRequest<unknown>(auctionPath(processId, "/pickup-authorization"), { ...context, method: "POST", body: buildPickupAuthorizationBody(input) });
   } catch (error) {
     rethrow(error);
   }
@@ -344,8 +382,7 @@ export async function replaceAuctionPickupAuthorization(
 export async function recordAuctionPickup(context: AuctionApiContext, processId: string, samePersonReason?: string): Promise<void> {
   const reason = samePersonReason?.trim();
   try {
-    if (reason) await apiRequest<unknown>(auctionPath(processId, "/pickup"), { ...context, method: "POST", body: { same_person_reason: reason } });
-    else await apiRequest<unknown>(auctionPath(processId, "/pickup"), { ...context, method: "POST", body: {} });
+    await auctionActionRequest<unknown>(auctionPath(processId, "/pickup"), { ...context, method: "POST", body: reason ? { same_person_reason: reason } : {} });
   } catch (error) {
     rethrow(error);
   }
@@ -431,7 +468,7 @@ export async function updateAuctionEvent(context: AuctionApiContext, eventId: st
     if (input.classification !== undefined) body.classification = input.classification;
     if (input.branchId !== undefined) body.branch_id = input.branchId;
     if (input.reason?.trim()) body.reason = input.reason.trim();
-    const response = await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}`, { ...context, method: "PATCH", body });
+    const response = await auctionActionRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}`, { ...context, method: "PATCH", body });
     return adaptAuctionEventDetail(response);
   } catch (error) {
     rethrow(error);

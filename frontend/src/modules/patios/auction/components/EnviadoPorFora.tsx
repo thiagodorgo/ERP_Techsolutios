@@ -1,5 +1,6 @@
 import { Send } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { Button, Modal } from "../../../../components/ui";
 
@@ -62,6 +63,7 @@ export function EnviadoPorFora({ context, eventId, lotId }: { readonly context: 
           <Send size={14} aria-hidden /> Marcar como enviado por fora
         </Button>
       )}
+      {state.sentOn ? <Link className="pat-btn" to={`/patios/leiloes?retorno=${encodeURIComponent(eventId)}`}>Retorno do leilão</Link> : null}
       {open ? (
         <Modal title="Marcar como enviado por fora" open onClose={() => { if (!busy) setOpen(false); }} size="lg">
           <form

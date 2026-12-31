@@ -102,6 +102,16 @@ async function press(container: MiniDomNode, name: string) {
 
 const OPERATOR = ["impound:read", "impound:transition", "auction:record_result"];
 
+test("D9d: condução externa oculta Marcar elegível mesmo com permissão de gestão", async () => {
+  const { env } = await import("../../src/config/env");
+  const previous = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+  env.AUCTION_INTERNAL_CONDUCT_ENABLED = false;
+  const view = { ...auctionedView(null), status: "ACTIVE_CUSTODY", attempts: [], edicts: [] } as ServerAuctionView;
+  const page = await mount(view, [...OPERATOR, "auction:manage"]);
+  try { assert.equal(button(page.container, "Marcar elegível a leilão"), undefined); }
+  finally { await page.unmount(); env.AUCTION_INTERNAL_CONDUCT_ENABLED = previous; }
+});
+
 test("segregacao: aviso e botao desligado para quem arrematou", async () => {
   const mine = await mount(auctionedView("self_confirmation_forbidden"), OPERATOR);
   try {
