@@ -41,9 +41,12 @@ class AuthorityRemovalPhotoInput {
 
 /// Recibo confirmado. Servidores v2 legados podem omitir a referência.
 class AuthorityRemovalReceipt {
-  const AuthorityRemovalReceipt({this.photoTargetRef});
+  const AuthorityRemovalReceipt({this.photoTargetRef, this.joined = false});
 
   final String? photoTargetRef;
+
+  /// Já havia um pedido desta credencial em andamento para a placa.
+  final bool joined;
 }
 
 /// As situações da tela. `waiting` e `failed` são só do app.
@@ -76,7 +79,11 @@ class AuthorityRequestItem {
     this.location,
     this.reason,
     this.missingFields = const [],
+    this.awaitingTow = false,
   });
+
+  /// Aceito pelo pátio e ainda à espera do guincho.
+  final bool awaitingTow;
 
   final String? clientActionId;
 
@@ -107,6 +114,7 @@ class AuthorityRequestItem {
           DateTime.tryParse('${json['requested_at']}')?.toUtc() ??
           DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
       situation: authoritySituationFromServer(json['situation']),
+      awaitingTow: json['awaiting_tow'] == true,
       missingFields: missing is List
           ? missing.whereType<String>().toList(growable: false)
           : const [],
@@ -122,6 +130,7 @@ class AuthorityRequestItem {
     'legal_basis': reason,
     'requested_at': requestedAt.toIso8601String(),
     'situation': situation.name,
+    if (awaitingTow) 'awaiting_tow': true,
     'missing_fields': missingFields,
   };
 }

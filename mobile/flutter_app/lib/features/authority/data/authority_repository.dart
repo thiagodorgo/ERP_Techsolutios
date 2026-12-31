@@ -156,6 +156,7 @@ class AuthorityRepository {
       }
       final target = data['photo_target_ref'];
       return AuthorityRemovalReceipt(
+        joined: data['joined'] == true,
         photoTargetRef: target is String && Uuid.isValidUUID(fromString: target)
             ? target
             : null,
