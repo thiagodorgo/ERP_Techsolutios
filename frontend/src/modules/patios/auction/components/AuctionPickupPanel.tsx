@@ -479,7 +479,7 @@ function AuctionCommitmentTerms({ context, processId }: { readonly context: Auct
           Termo de compromisso{load.documents.length > 1 ? ` ${index + 1} · versão ${document.version}` : ""}
         </Button>
       )) : null}
-      {selected ? <AuctionTermPreviewDialog context={context} document={selected} onClose={() => setSelected(null)} /> : null}
+      {selected ? <AuctionTermPreviewDialog key={`${selected.documentId}:${selected.version}`} context={context} document={selected} onClose={() => setSelected(null)} /> : null}
     </div>
   );
 }
