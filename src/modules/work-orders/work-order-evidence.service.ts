@@ -149,7 +149,7 @@ export function evidenceFileNotFoundError(): WorkOrderEvidenceError {
  * leitura. O tipo não depende deste nome: `sendVerifiedFile` o re-deriva dos bytes.
  */
 function downloadFileName(record: MobileEvidenceRecord): string {
-  const extension = record.mimeType === "image/png" ? "png" : record.mimeType === "image/jpeg" ? "jpg" : "bin";
+  const extension = record.mimeType === "image/png" ? "png" : record.mimeType === "image/jpeg" ? "jpg" : record.mimeType === "application/pdf" ? "pdf" : "bin";
   return `evidence-${record.id}.${extension}`;
 }
 

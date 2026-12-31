@@ -11,6 +11,8 @@ import { buildNoticeEdictPdf, loadActorNoticeEdictPreview, parseNoticeEdictConfe
 import { parseNotificationEdictMonth } from "../impound/impound.notification-edict.validators.js";
 import { NotificationEdictController, type NotificationEdictServiceResolver } from "./notification-edict.controller.js";
 import { ProcessReportController, type ProcessReportServiceResolver } from "./report.process.controller.js";
+import { assertProcessSheetRead } from "./report.process-sheet.access.js";
+import type { ProcessSheetReport } from "./report.process-sheet.js";
 import { ReportController, type ReportServiceResolver } from "./report.controller.js";
 import { ReleaseQueueReport } from "./report.release-queue.js";
 import { parseJobId } from "./report.validators.js";
@@ -26,7 +28,23 @@ import type { PaymentReceiptServiceResolver } from "./payment-receipts.service.j
 
 export const REPORT_PERMISSIONS = { read: "reports:read", money: "reports:money:read", export: "reports:export" } as const satisfies Record<string, Permission>;
 
+// A planilha exige sua concessão completa; movimentações conserva suas próprias concessões.
+const processMovementExportAccess: RequestHandler = (request, response, next) => {
+  if (request.query.profile === "process_sheet") {
+    try {
+      assertProcessSheetRead(requireTenantContext(request));
+    } catch (error) {
+      sendRouteError(response, error);
+      return;
+    }
+    return requirePermission("impound:read")(request, response, next);
+  }
+  return requirePermission(REPORT_PERMISSIONS.read)(request, response, () =>
+    requirePermission(REPORT_PERMISSIONS.export)(request, response, next));
+};
+
 type ReportRouterOptions = {
+  readonly processSheet?: ProcessSheetReport;
   readonly resolveAuthorization?: PersistentAuthorizationResolver;
   readonly resolveCoreSaasService?: typeof createCoreSaasService;
   readonly resolvePaymentReceiptService?: PaymentReceiptServiceResolver;
@@ -42,10 +60,11 @@ export function createReportRouter(
     resolveAuthorization,
     resolveCoreSaasService = createCoreSaasService,
     resolvePaymentReceiptService,
+    processSheet,
   }: ReportRouterOptions = {},
 ): Router {
   const router = Router();
-  const controller = new ProcessReportController(resolveProcessService);
+  const controller = new ProcessReportController(resolveProcessService, processSheet);
   const reportController = new ReportController(resolveService);
   const releaseQueue = new ReleaseQueueReport(undefined, resolveService);
   const edictController = new NotificationEdictController(resolveEdictService);
@@ -114,8 +133,8 @@ export function createReportRouter(
   // B-LEG-M13-02 — entrada e saída de veículos e remoções/guarda (read; export nas rotas de arquivo; NUNCA money).
   // B-LEG-M13-02 02b — o perfil do sistema antigo lê pelo equivalente dele (D-DONO-1812-PERMISSOES-LEGADO).
   router.get("/reports/process-movements", requireAnyPermission([REPORT_PERMISSIONS.read, "reports:yard_in_out"]), handleAsyncRoute(async (request, response) => sendJson(response, await controller.processMovements(request))));
-  router.get("/reports/process-movements/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.exportProcessMovements(request))));
-  router.get("/reports/process-movements/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.getProcessMovementsExport(request))));
+  router.get("/reports/process-movements/export", processMovementExportAccess, handleAsyncRoute(async (request, response) => sendExport(response, await controller.exportProcessMovements(request))));
+  router.get("/reports/process-movements/exports/:exportJobId", processMovementExportAccess, handleAsyncRoute(async (request, response) => sendExport(response, await controller.getProcessMovementsExport(request))));
   // B-LEG-M13-02 02b — o perfil do sistema antigo lê pelo equivalente dele (D-DONO-1812-PERMISSOES-LEGADO).
   router.get("/reports/removals", requireAnyPermission([REPORT_PERMISSIONS.read, "reports:yard_removals"]), handleAsyncRoute(async (request, response) => sendJson(response, await controller.removals(request))));
   router.get("/reports/removals/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.exportRemovals(request))));

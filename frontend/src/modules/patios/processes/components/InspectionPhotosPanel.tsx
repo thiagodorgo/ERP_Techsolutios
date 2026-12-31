@@ -1,3 +1,4 @@
+import { StatePanel } from "../../../../components/patterns";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -10,7 +11,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { PhotoStrip } from "../../../../components/photo-strip";
-import { Alert, Button, Chip, EmptyState, Modal } from "../../../../components/ui";
+import { Alert, Button, Chip, Modal } from "../../../../components/ui";
 import { VehicleDrawing, VehiclePositionEmpty, vehicleDrawingSide, type VehicleDrawingSide } from "../../../../components/vehicle-drawing";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { numberRepeatedLabels, shortPositionLabel } from "../inspection-photos.labels";
@@ -167,13 +168,13 @@ function InspectionPhotosContent({ processId, view, context, processSummary, onC
   }, [context, processId, stage, view?.photos.length]);
 
   if (!(context.permissions?.includes("impound:read") ?? false)) {
-    return <EmptyState title="Sem acesso às fotos" detail="Seu perfil não tem permissão para consultar as fotos deste processo." />;
+    return <StatePanel tone="forbidden" title="Sem acesso às fotos" detail="Seu perfil não tem permissão para consultar as fotos deste processo." />;
   }
 
   if (!view || !data) {
     return (
       <div className="inspection-photos">
-        <EmptyState title="Fotos ainda indisponíveis" detail="Registre a vistoria de recepção para organizar as fotos por etapa e posição." />
+        <StatePanel tone="empty" title="Fotos ainda indisponíveis" detail="Registre a vistoria de recepção para organizar as fotos por etapa e posição." />
         <div className="inspection-photos__thumbs inspection-photos__thumbs--center">
           {VEHICLE_SIDES.map((item) => <VehiclePositionEmpty key={item.side} side={item.side} label={item.label} />)}
         </div>
@@ -412,7 +413,7 @@ function InspectionPhotosContent({ processId, view, context, processSummary, onC
 
       <div className="inspection-photos__layout">
         <div className="inspection-photos__list">
-          {visibleRows.length === 0 ? <EmptyState title="Nenhum item neste filtro" detail="Retire o filtro para consultar todas as posições desta etapa." /> : visibleRows.map((row) => {
+          {visibleRows.length === 0 ? <StatePanel tone="empty" title="Nenhum item neste filtro" detail="Retire o filtro para consultar todas as posições desta etapa." /> : visibleRows.map((row) => {
             const open = expanded === row.position.code;
             const side = vehicleDrawingSide(row.position);
             const labels = numberRepeatedLabels(row.photos.map(() => shortPositionLabel(row.position.label)));

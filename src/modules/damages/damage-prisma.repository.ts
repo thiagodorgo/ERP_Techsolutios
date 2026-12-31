@@ -3,6 +3,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { vehicleReachFilter } from "../vehicles/vehicle-reach.js";
+import { assertExpenseNotWithdrawn } from "../expense-management/withdrawn-expense-effect.js";
 import { PrismaOperatorProfileRepository } from "../operator-profiles/operator-profile-prisma.repository.js";
 import { createProfessionalStatementForSourceInRepository } from "../professional-statements/professional-statement.service.js";
 import { PrismaProfessionalStatementRepository } from "../professional-statements/professional-statement-prisma.repository.js";
@@ -114,6 +115,10 @@ export class PrismaDamageRepository {
 
   async update(input: UpdateDamageInput, visibleTo?: string): Promise<Damage | undefined> {
     try {
+      if (input.isActive === true) {
+        await assertExpenseNotWithdrawn(this.client, { tenantId: input.tenantId, kind: "damage", id: input.damageId },
+          (reason, message) => new DamageError(409, "DAMAGE_CONFLICT", reason, message));
+      }
       const updated = await this.client.damage.updateManyAndReturn({
         where: await this.visibleWhere(input.tenantId, visibleTo, { tenant_id: input.tenantId, id: input.damageId }),
         data: compactRecord({

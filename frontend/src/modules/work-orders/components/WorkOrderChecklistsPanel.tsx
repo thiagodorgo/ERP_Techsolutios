@@ -94,10 +94,6 @@ const TARGET_LABELS: Readonly<Record<Target, string>> = {
   assin: "Pedem assinatura",
   conferir: "Em uso nesta OS",
 };
-
-const sectionTitle: CSSProperties = { fontSize: 15, fontWeight: 800, color: "var(--text-strong)" };
-const sectionSub: CSSProperties = { fontSize: 12.5, color: "var(--tela-texto-3)", marginTop: 3, lineHeight: 1.45 };
-const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14, overflow: "hidden", minWidth: 0 };
 const tag = (bg: string, color: string): CSSProperties => ({ background: bg, color });
 const SELO = {
   falta: tag("var(--tela-aviso-fundo-2)", "var(--tela-aviso)"),
@@ -423,7 +419,7 @@ export function WorkOrderChecklistsPanel({
             ) : null}
           </>
         )}
-        <div style={card}>{listArea}</div>
+        <div className="ondas-workorderchecklistspanel-1" >{listArea}</div>
         {dialogNode}
         {toastNode}
       </div>
@@ -431,11 +427,11 @@ export function WorkOrderChecklistsPanel({
   }
 
   return (
-    <div className="vistorias-os" data-aparencia="A" style={card}>
+    <div className="vistorias-os ondas-workorderchecklistspanel-1" data-aparencia="A" >
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, padding: "16px 18px 12px" }}>
         <div>
-          <div style={sectionTitle}>Vistorias desta OS</div>
-          <div style={sectionSub}>Escolha o modelo da coleta e, se quiser, o da entrega. O guincheiro recebe no envio da OS.</div>
+          <div className="ondas-workorderchecklistspanel-2" >Vistorias desta OS</div>
+          <div className="ondas-workorderchecklistspanel-3" >Escolha o modelo da coleta e, se quiser, o da entrega. O guincheiro recebe no envio da OS.</div>
         </div>
         <ManageTemplatesLink show={canEdit} />
       </div>
@@ -484,7 +480,7 @@ export function WorkOrderChecklistsPanel({
       {listArea}
       {loadingBlocks ? null : (
         <div className="os-vistorias-envio">
-          <div className="pat-kpi-row">
+          <div className="pat-kpi-row pat-kpi-row--auto">
             <KpiBlock
               icon={<Smartphone size={16} />}
               color="var(--tela-info)"
@@ -512,8 +508,8 @@ function PanelHeading({ sub }: { readonly sub: string }) {
   return (
     <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
       <div>
-        <div style={sectionTitle}>Vistorias desta OS</div>
-        <div style={sectionSub}>{sub}</div>
+        <div className="ondas-workorderchecklistspanel-2" >Vistorias desta OS</div>
+        <div className="ondas-workorderchecklistspanel-3" >{sub}</div>
       </div>
     </div>
   );
@@ -528,10 +524,6 @@ function ManageTemplatesLink({ show }: { readonly show: boolean }) {
     </button>
   );
 }
-
-const bannerBase: CSSProperties = { marginBottom: 10 };
-const bannerDanger: CSSProperties = { ...bannerBase, background: "var(--tela-perigo-fundo)", border: "1px solid var(--tela-perigo-borda)", color: "var(--tela-perigo)" };
-const bannerNeutral: CSSProperties = { ...bannerBase, background: "var(--surface-panel-muted)", border: "1px solid var(--tela-fio)", color: "var(--tela-texto-2)" };
 
 function PanelBanners({
   dispatched,
@@ -549,7 +541,7 @@ function PanelBanners({
   const items: ReactNode[] = [];
   if (offlineAt !== null) {
     items.push(
-      <div key="offline" role="status" data-faixa="sem-conexao" className="pat-banner" style={bannerDanger}>
+      <div key="offline" role="status" data-faixa="sem-conexao" className="pat-banner ondas-workorderchecklistspanel-4" >
         <WifiOff size={14} aria-hidden="true" />
         <span>Sem conexão com o servidor. Você vê o que foi carregado às {offlineAt}; as escolhas voltam quando a conexão voltar.</span>
         <button type="button" className="pat-link" onClick={onRetry}>
@@ -560,7 +552,7 @@ function PanelBanners({
   }
   if (dispatched && !terminal) {
     items.push(
-      <div key="dispatched" role="status" data-faixa="enviada" className="pat-banner pat-banner--warning" style={bannerBase}>
+      <div key="dispatched" role="status" data-faixa="enviada" className="pat-banner pat-banner--warning ondas-workorderchecklistspanel-5" >
         <Send size={14} aria-hidden="true" />
         <span>Esta OS já foi enviada ao guincheiro. Uma vistoria incluída agora só chega ao app num novo envio.</span>
       </div>,
@@ -568,7 +560,7 @@ function PanelBanners({
   }
   if (terminal) {
     items.push(
-      <div key="terminal" role="status" data-faixa="encerrada" className="pat-banner" style={bannerNeutral}>
+      <div key="terminal" role="status" data-faixa="encerrada" className="pat-banner ondas-workorderchecklistspanel-6" >
         <Lock size={14} aria-hidden="true" />
         <span>{READ_ONLY_MESSAGES.terminal}</span>
       </div>,
@@ -576,7 +568,7 @@ function PanelBanners({
   }
   if (readOnlyMessage) {
     items.push(
-      <div key="readonly" role="status" data-faixa="so-leitura" className="pat-banner pat-banner--info" style={bannerBase}>
+      <div key="readonly" role="status" data-faixa="so-leitura" className="pat-banner pat-banner--info ondas-workorderchecklistspanel-5" >
         <Eye size={14} aria-hidden="true" />
         <span>{readOnlyMessage}</span>
       </div>,
@@ -640,11 +632,11 @@ function MiniKpi({ icon, bg, color, value, label, pressed, onClick }: { readonly
   return (
     <button
       type="button"
-      className="pat-kpi pat-kpi--clickable"
+      className="pat-kpi pat-kpi--clickable ondas-workorderchecklistspanel-17"
       aria-pressed={pressed}
       aria-label={`${value} ${label} — filtrar`}
       onClick={onClick}
-      style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 14px", ...(pressed ? pressedRing : {}) }}
+      style={{ ...(pressed ? pressedRing : {}) }}
     >
       <span className="pat-kpi__tile" style={{ background: bg, color }}>
         {icon}
@@ -752,19 +744,19 @@ function AppPreview({ workOrder, collection, delivery, dispatched }: { readonly 
   const comparison = collection !== null && delivery !== null && collection.line.checklistId === delivery.line.checklistId;
   const item = (title: string, view: LineView | null, empty: string) =>
     view ? (
-      <div style={previewItem}>
-        <b style={previewTitle}>
+      <div className="ondas-workorderchecklistspanel-7" >
+        <b className="ondas-workorderchecklistspanel-8" >
           {title} · {view.name}
         </b>
-        <span style={previewText}>
+        <span className="ondas-workorderchecklistspanel-9" >
           {view.requirements ? `${capitalize(requirementsSentence(view.requirements))}. ${view.requirements.requiredFields} campos obrigatórios.` : "O que o modelo pede não está disponível para o seu perfil."}
         </span>
-        {dispatched && view.nextDispatch ? <span style={{ ...previewSeal, background: "var(--tela-aviso-fundo-2)", color: "var(--tela-aviso)" }}>chega no próximo envio</span> : null}
+        {dispatched && view.nextDispatch ? <span className="ondas-workorderchecklistspanel-10" >chega no próximo envio</span> : null}
       </div>
     ) : (
-      <div style={{ ...previewItem, ...previewOff }}>
-        <b style={{ ...previewTitle, color: "var(--tela-texto-4)" }}>{title} · não pedida</b>
-        <span style={previewText}>{empty}</span>
+      <div className="ondas-workorderchecklistspanel-11" >
+        <b className="ondas-workorderchecklistspanel-12" >{title} · não pedida</b>
+        <span className="ondas-workorderchecklistspanel-9" >{empty}</span>
       </div>
     );
   return (
@@ -779,9 +771,9 @@ function AppPreview({ workOrder, collection, delivery, dispatched }: { readonly 
         </div>
         {item("Coleta", collection, "O guincheiro segue sem vistoria na retirada.")}
         {item("Entrega", delivery, "O app não mostra a etapa de entrega.")}
-        <div style={{ ...previewItem, ...(comparison ? {} : previewOff) }}>
-          <b style={{ ...previewTitle, ...(comparison ? {} : { color: "var(--tela-texto-4)" }) }}>Comparação do veículo · {comparison ? "ligada" : "desligada"}</b>
-          <span style={previewText}>
+        <div className="ondas-workorderchecklistspanel-18" style={{ ...(comparison ? {} : previewOff) }}>
+          <b className="ondas-workorderchecklistspanel-19" style={{ ...(comparison ? {} : { color: "var(--tela-texto-4)" }) }}>Comparação do veículo · {comparison ? "ligada" : "desligada"}</b>
+          <span className="ondas-workorderchecklistspanel-9" >
             {comparison ? "Coleta e entrega usam o mesmo modelo: o app compara o estado do veículo." : "Liga quando a coleta e a entrega usam o mesmo modelo."}
           </span>
         </div>
@@ -793,11 +785,9 @@ function AppPreview({ workOrder, collection, delivery, dispatched }: { readonly 
   );
 }
 
-const previewItem: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 10, padding: "9px 10px", display: "flex", flexDirection: "column", gap: 4 };
+
 const previewOff: CSSProperties = { background: "var(--tela-neutro-fundo)", border: "1px dashed var(--tela-fio)" };
-const previewTitle: CSSProperties = { fontSize: 11.5, fontWeight: 800, color: "var(--text-strong)" };
-const previewText: CSSProperties = { fontSize: 11, color: "var(--tela-texto-2)", lineHeight: 1.4 };
-const previewSeal: CSSProperties = { display: "inline-flex", alignItems: "center", fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 99, width: "fit-content" };
+
 
 function capitalize(text: string): string {
   return text ? text[0].toUpperCase() + text.slice(1) : text;
@@ -1125,7 +1115,7 @@ function TemplateDetail({
       if (!line.role) continue;
       if (line.role === "collection" && collectionLocked) continue;
       actions.push(
-        <button key={`ret-${line.role}`} type="button" className="pat-btn" style={dangerButton} onClick={() => onRetire(line)}>
+        <button key={`ret-${line.role}`} type="button" className="pat-btn ondas-workorderchecklistspanel-13"  onClick={() => onRetire(line)}>
           <Trash2 size={13} aria-hidden="true" />
           Retirar da {PHASE_LABELS[line.role]}
         </button>,
@@ -1165,7 +1155,7 @@ function TemplateDetail({
         </div>
       </div>
       {rowError && rowError.id === rowId ? (
-        <div role="alert" style={errorStrip}>
+        <div role="alert" className="ondas-workorderchecklistspanel-14" >
           {rowError.message}
         </div>
       ) : null}
@@ -1176,9 +1166,6 @@ function TemplateDetail({
 
 /** Emenda 2.1 (A2) — a frase da coleta travada na OS já enviada. */
 export const COLLECTION_LOCKED_MESSAGE = "Esta OS já foi enviada: a vistoria de coleta não pode mais ser trocada.";
-
-const dangerButton: CSSProperties = { color: "var(--tela-perigo)", borderColor: "var(--tela-perigo-borda)" };
-const errorStrip: CSSProperties = { padding: "10px 13px", background: "var(--tela-perigo-fundo)", border: "1px solid var(--tela-perigo-borda)", borderRadius: 9, fontSize: 12.5, color: "var(--tela-perigo)" };
 
 function DetailField({ label, value }: { readonly label: string; readonly value: string }) {
   return (
@@ -1211,13 +1198,13 @@ function LinkedLinesTable({ lines }: { readonly lines: readonly LineView[] }) {
         <tbody>
           {lines.map((view, index) => (
             <tr key={`${view.line.checklistId}:${view.line.role ?? "sem-etapa"}:${index}`} style={{ height: 40, borderBottom: "1px solid var(--tela-neutro-fundo)" }}>
-              <td style={linkedCell}>{view.line.role ? getWorkOrderChecklistRoleLabel(view.line.role) : "Etapa não informada"}</td>
-              <td style={linkedCell} title={view.nameHint ? `${view.name} (${view.nameHint})` : view.name}>
+              <td className="ondas-workorderchecklistspanel-15" >{view.line.role ? getWorkOrderChecklistRoleLabel(view.line.role) : "Etapa não informada"}</td>
+              <td className="ondas-workorderchecklistspanel-15"  title={view.nameHint ? `${view.name} (${view.nameHint})` : view.name}>
                 <span style={{ fontWeight: 700, color: "var(--text-strong)" }}>{view.name}</span>
                 {view.nameHint ? <span style={{ color: "var(--tela-texto-4)", marginLeft: 6 }}>{view.nameHint}</span> : null}
               </td>
-              <td style={linkedCell}>{getWorkOrderChecklistSourceLabel(view.line.source) ?? "—"}</td>
-              <td style={linkedCell}>{view.inclusion ? fmtDate(view.inclusion.createdAt) : "—"}</td>
+              <td className="ondas-workorderchecklistspanel-15" >{getWorkOrderChecklistSourceLabel(view.line.source) ?? "—"}</td>
+              <td className="ondas-workorderchecklistspanel-15" >{view.inclusion ? fmtDate(view.inclusion.createdAt) : "—"}</td>
             </tr>
           ))}
         </tbody>
@@ -1225,8 +1212,6 @@ function LinkedLinesTable({ lines }: { readonly lines: readonly LineView[] }) {
     </div>
   );
 }
-
-const linkedCell: CSSProperties = { padding: "0 12px", fontSize: 12, color: "var(--tela-texto-2)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
 
 function ChecklistDialog({
   dialog,
@@ -1250,17 +1235,17 @@ function ChecklistDialog({
     <Modal title={title} open onClose={onClose}>
       <div data-dialogo={dialog.mode} style={{ display: "flex", flexDirection: "column", gap: 12, padding: "0 20px 18px" }}>
         {dialog.mode === "retire" ? (
-          <p style={dialogText}>
+          <p className="ondas-workorderchecklistspanel-16" >
             <strong>{dialog.name}</strong> sai desta OS{dialog.line.role === "collection" ? " e o guincheiro não fará vistoria na retirada" : ""}. Se esta vistoria já chegou ao app, o
             sistema não deixa retirar.
           </p>
         ) : dialog.retired ? (
-          <p style={dialogText}>
+          <p className="ondas-workorderchecklistspanel-16" >
             <strong>{dialog.oldName}</strong> já saiu desta OS, mas <strong>{dialog.newTemplate.name}</strong> não entrou: a vaga da {phase} está sem vistoria. Tente
             de novo para incluir o modelo escolhido.
           </p>
         ) : (
-          <p style={dialogText}>
+          <p className="ondas-workorderchecklistspanel-16" >
             Sai <strong>{dialog.oldName}</strong> e entra <strong>{dialog.newTemplate.name}</strong>. Informe por que a vistoria anterior foi retirada. Se ela já chegou ao
             app, o sistema não deixa trocar.
           </p>
@@ -1281,12 +1266,12 @@ function ChecklistDialog({
           </label>
         ) : null}
         {reasonError ? (
-          <div role="alert" style={errorStrip}>
+          <div role="alert" className="ondas-workorderchecklistspanel-14" >
             {reasonError}
           </div>
         ) : null}
         {dialog.error ? (
-          <div role="alert" data-erro-dialogo style={errorStrip}>
+          <div role="alert" data-erro-dialogo className="ondas-workorderchecklistspanel-14" >
             <AlertTriangle size={13} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 6 }} />
             {dialog.error}
           </div>
@@ -1303,8 +1288,6 @@ function ChecklistDialog({
     </Modal>
   );
 }
-
-const dialogText: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", lineHeight: 1.5, margin: 0 };
 
 function toastStyle(visible: boolean): CSSProperties {
   return visible

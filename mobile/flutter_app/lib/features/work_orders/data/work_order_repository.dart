@@ -113,6 +113,7 @@ const workOrderActionReferenceKeys = <String, Set<String>>{
   // InventorySyncActionTypes — material do prestador por `work_order_local_id` (R2-6); saída por `work_order_id`.
   'work_order_material.add': {'work_order_local_id'},
   'work_order_material.remove': {'work_order_local_id'},
+  'work_order_material.correct_quantity': {'work_order_local_id'},
   'inventory_exit.create': {'work_order_id'},
   'inventory_entry.create': {},
   // ChecklistSyncActionTypes — pela vistoria (`local_run_id`/`server_run_id` → `checklist_runs.work_order_id`):
@@ -127,6 +128,7 @@ const workOrderActionReferenceKeys = <String, Set<String>>{
   // ExpenseSyncActionTypes — despesa não refere OS.
   'expense_report.create': {},
   'expense_item.create': {},
+  'expense_item.withdraw': {},
   'expense_report.submit': {},
   'expense_receipt.attach': {},
   // B-APP-ACEITE-DESPACHO — a resposta à OS recebida guarda a OS pelo `work_order_id` (serverId): resposta
@@ -283,7 +285,9 @@ class WorkOrderRepository extends ChangeNotifier {
       _orders = _seedOrders(_session);
       await _localStore.saveWorkOrders(_orders);
     } else {
-      _orders = tenantOrders;
+      _orders = _allowSeedOrders && _remoteApi == null
+          ? await _refreshOldSeedOrders(tenantOrders)
+          : tenantOrders;
     }
     _loaded = true;
     notifyListeners();
@@ -292,6 +296,37 @@ class WorkOrderRepository extends ChangeNotifier {
     if (_remoteApi != null) {
       _pullInBackground().ignore();
     }
+  }
+
+  /// Demonstração: o aparelho pode ter guardado a OS de exemplo antiga, presa ao checklist de instalação de equipamento.
+  /// Ela vira a de guincho, no mesmo lugar, sem perder a situação nem apagar vistoria.
+  Future<List<WorkOrder>> _refreshOldSeedOrders(List<WorkOrder> orders) async {
+    final seed = _seedOrders(_session).first;
+    final result = <WorkOrder>[];
+    for (final order in orders) {
+      final isOldSeed =
+          order.localId == seed.localId &&
+          order.code == seed.code &&
+          order.serverId == null &&
+          order.checklistId == 'cl-seed-1';
+      if (!isOldSeed) {
+        result.add(order);
+        continue;
+      }
+      final next = order.copyWith(
+        title: seed.title,
+        checklistId: seed.checklistId,
+        serviceType: seed.serviceType,
+        checkinMode: seed.checkinMode,
+        checkinPlateTail: seed.checkinPlateTail,
+        attendedVehiclePlateMasked: seed.attendedVehiclePlateMasked,
+        attendedVehicleModel: seed.attendedVehicleModel,
+        attendedVehicleColor: seed.attendedVehicleColor,
+      );
+      await _localStore.saveWorkOrder(next);
+      result.add(next);
+    }
+    return result;
   }
 
   /// Triggers a fresh pull from the remote API regardless of [_loaded] state.
@@ -780,11 +815,21 @@ class WorkOrderRepository extends ChangeNotifier {
     return action;
   });
 
+  /// A chegada recusada continua recusada até "Confirmar a placa de novo": mexer na OS antes disso não a tira do
+  /// conflito (senão a placa reapareceria inteira). A fila não muda.
+  Future<SyncStatus> _syncStatusAfterEdit(String localId) async =>
+      checkinRedoPendingLocalIds(
+        await _syncQueue.actionsForTenant(_session.activeTenant.tenantId),
+      ).contains(localId)
+      ? SyncStatus.conflict
+      : SyncStatus.pending;
+
   Future<WorkOrderMutationResult> _updateStatusLocked(
     String localId,
     WorkOrderStatus newStatus, {
     String? lastDigits,
   }) async {
+    final syncStatus = await _syncStatusAfterEdit(localId);
     final idx = _orders.indexWhere((o) => o.localId == localId);
     if (idx == -1) throw StateError('WorkOrder $localId not found');
 
@@ -796,7 +841,7 @@ class WorkOrderRepository extends ChangeNotifier {
     final now = DateTime.now().toUtc();
     final updated = wo.copyWith(
       status: newStatus,
-      syncStatus: SyncStatus.pending,
+      syncStatus: syncStatus,
       updatedAt: now,
       startedAt: newStatus == WorkOrderStatus.inService ? now : wo.startedAt,
       arrivedAt: newStatus == WorkOrderStatus.arrived ? now : wo.arrivedAt,
@@ -853,6 +898,7 @@ class WorkOrderRepository extends ChangeNotifier {
     String? teamId,
     String? teamName,
   }) async {
+    final syncStatus = await _syncStatusAfterEdit(localId);
     final idx = _orders.indexWhere((o) => o.localId == localId);
     if (idx == -1) throw StateError('WorkOrder $localId not found');
 
@@ -871,7 +917,7 @@ class WorkOrderRepository extends ChangeNotifier {
       vehiclePlate: _normalized(vehiclePlate),
       teamId: normalizedTeamId,
       teamName: _normalized(teamName),
-      syncStatus: SyncStatus.pending,
+      syncStatus: syncStatus,
       updatedAt: now,
     );
 
@@ -921,6 +967,7 @@ class WorkOrderRepository extends ChangeNotifier {
     required bool deliveryComplete,
     String? message,
   }) async {
+    final syncStatus = await _syncStatusAfterEdit(localId);
     final idx = _orders.indexWhere((o) => o.localId == localId);
     if (idx == -1) throw StateError('WorkOrder $localId not found');
 
@@ -944,7 +991,7 @@ class WorkOrderRepository extends ChangeNotifier {
     final now = DateTime.now().toUtc();
     final updated = wo.copyWith(
       status: WorkOrderStatus.completed,
-      syncStatus: SyncStatus.pending,
+      syncStatus: syncStatus,
       completedAt: now,
       updatedAt: now,
     );
@@ -1671,37 +1718,53 @@ List<WorkOrder> _seedOrders(BootstrapSession session) {
       localId: 'wo-local-1',
       tenantId: tenantId,
       code: 'OS-1042',
-      title: 'Instalacao de ar-condicionado',
+      title: 'Reboque de veículo leve',
       customerName: 'Cliente Demo Ltda',
-      serviceAddress: 'Av. Paulista, 1000 - Sao Paulo',
+      serviceAddress: 'Av. Paulista, 1000 - São Paulo',
       status: WorkOrderStatus.inService,
       priority: WorkOrderPriority.high,
       assignedUserId: session.user.userId,
       scheduledAt: now,
       startedAt: now,
+      arrivedAt: now,
       syncStatus: SyncStatus.synced,
       createdAt: now,
-      checklistId: 'cl-seed-1',
+      checklistId: 'cl-seed-2',
+      serviceType: WorkOrderServiceType.tow,
+      checkinMode: CheckinMode.plate,
+      checkinPlateTail: '23',
+      attendedVehiclePlateMasked: 'ABC1D**',
+      attendedVehicleModel: 'Onix',
+      attendedVehicleColor: 'Prata',
     ),
     WorkOrder(
       localId: 'wo-local-2',
       tenantId: tenantId,
       code: 'OS-1043',
-      title: 'Manutenção preventiva de bomba hidráulica',
-      customerName: 'Industria Exemplo SA',
-      serviceAddress: 'Rua das Industrias, 500 - Santo Andre',
-      status: WorkOrderStatus.scheduled,
+      title: 'Remoção de veículo na via',
+      customerName: 'Indústria Exemplo SA',
+      serviceAddress: 'Rua das Indústrias, 500 - Santo André',
+      // Despachada: é a situação que deixa iniciar o atendimento.
+      status: WorkOrderStatus.dispatched,
       priority: WorkOrderPriority.normal,
+      assignedUserId: session.user.userId,
       scheduledAt: now.add(const Duration(days: 1)),
       syncStatus: SyncStatus.synced,
       createdAt: now,
+      checklistId: 'cl-seed-2',
+      serviceType: WorkOrderServiceType.tow,
+      checkinMode: CheckinMode.plate,
+      checkinPlateTail: '45',
+      attendedVehiclePlateMasked: 'DEF2G**',
+      attendedVehicleModel: 'Strada',
+      attendedVehicleColor: 'Branca',
     ),
     WorkOrder(
       localId: 'wo-local-3',
       tenantId: tenantId,
       code: 'OS-1044',
-      title: 'Reparo de painel elétrico',
-      customerName: 'Condominio Torres Verde',
+      title: 'Transporte de motocicleta',
+      customerName: 'Condomínio Torres Verde',
       serviceAddress: 'Rua Verde, 200 - Campinas',
       status: WorkOrderStatus.pendingApproval,
       priority: WorkOrderPriority.critical,

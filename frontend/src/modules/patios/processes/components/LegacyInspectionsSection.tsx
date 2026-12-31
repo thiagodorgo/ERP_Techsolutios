@@ -1,7 +1,8 @@
+import { StaleDataBanner, StatePanel } from "../../../../components/patterns";
 import { useState } from "react";
 
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
-import { Alert, Button, Card, Chip, EmptyState, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { numberRepeatedLabels, shortPositionLabel } from "../inspection-photos.labels";
 import type { LegacyInspection } from "../legacy-inspections.logic";
 import { LEGACY_MEDIA_STAGE_LABELS, legacyMediaLabel, type LegacyMediaStage } from "../legacy-media.logic";
@@ -34,7 +35,7 @@ export function LegacyInspectionsSection({ processId, context }: { readonly proc
       {state.status === "loading" ? (
         <div role="status" aria-label="Carregando vistorias antigas"><Skeleton lines={3} /></div>
       ) : state.status === "denied" ? (
-        <EmptyState title="Sem acesso às vistorias antigas" detail="Seu perfil não tem permissão para consultar as vistorias antigas deste processo." />
+        <StatePanel tone="forbidden" title="Sem acesso às vistorias antigas" detail="Seu perfil não tem permissão para consultar as vistorias antigas deste processo." />
       ) : state.status === "error" ? (
         <div className="inspection-photos">
           <Alert title="Não foi possível carregar as vistorias antigas" tone="danger">Confira a conexão e tente de novo.</Alert>
@@ -42,7 +43,7 @@ export function LegacyInspectionsSection({ processId, context }: { readonly proc
         </div>
       ) : (
         <div className="vistorias-antigas">
-          {state.stale ? <Alert title="Dados desatualizados" tone="warning">A última atualização falhou. As vistorias já lidas continuam visíveis. <Button type="button" size="sm" variant="secondary" onClick={retry}>Tentar de novo</Button></Alert> : null}
+          {state.stale ? <StaleDataBanner lastUpdatedAt={null} onRetry={retry} /> : null}
           <DenseTable
             columns={COLUMNS}
             rows={state.inspections}

@@ -358,6 +358,8 @@ const MANAGER = [...FINANCE_SCREENS, "financial_entries:read", "financial_titles
 
 const TODAY = new Date();
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+// O dia da baixa é o de São Paulo: das 21:00 à meia-noite o relógio em UTC já está no dia seguinte.
+const saoPauloToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
 const daysFromToday = (n: number) => iso(new Date(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate() + n));
 
 const SUMMARY = {
@@ -1457,7 +1459,7 @@ test("F1/F2/F3: rede caiu → relê o título antes de falar e trava o reenvio a
       assert.equal(body.account_id, "acc-banco");
       assert.equal(body.amount, 1000);
       assert.equal(body.payment_method, "pix");
-      assert.equal(body.occurred_at, iso(TODAY));
+      assert.equal(body.occurred_at, saoPauloToday());
     }
     assert.equal(pays[0].body!.client_action_id, pays[1].body!.client_action_id, "F2: o reenvio usa o MESMO client_action_id");
     assert.equal(calls.some((c) => c.method === "PATCH" && /\/status$/.test(c.url)), false, "F1: a baixa nunca passa pela troca de status");

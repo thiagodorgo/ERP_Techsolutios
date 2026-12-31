@@ -19,7 +19,7 @@ class AppDatabase extends GeneratedDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 31;
+  int get schemaVersion => 33;
 
   @override
   Iterable<TableInfo<Table, dynamic>> get allTables => const [];
@@ -420,6 +420,43 @@ class AppDatabase extends GeneratedDatabase {
           }
         });
       }
+      // Gasto retirado do relatório devolvido: a hora e o motivo, sem apagar a linha.
+      if (from < 32) {
+        await m.database.transaction(() async {
+          final columns = {
+            for (final row
+                in await m.database
+                    .customSelect('PRAGMA table_info(expense_items)')
+                    .get())
+              row.read<String>('name'),
+          };
+          // PRAGMA de tabela ausente devolve vazio: sem tabela, nada a completar.
+          if (columns.isEmpty) return;
+          for (final (name, type) in const [
+            ('withdrawn_at', 'INTEGER'),
+            ('withdrawal_reason', 'TEXT'),
+          ]) {
+            if (columns.contains(name)) continue;
+            await m.database.customStatement(
+              'ALTER TABLE expense_items ADD COLUMN $name $type',
+            );
+          }
+        });
+      }
+      // Origem da captura do anexo da vistoria (31 e 32 são das despesas).
+      if (from < 33) {
+        final columns = await m.database
+            .customSelect('PRAGMA table_info(checklist_attachments)')
+            .get();
+        if (columns.isNotEmpty &&
+            !columns.any(
+              (column) => column.read<String>('name') == 'capture_source',
+            )) {
+          await m.database.customStatement(
+            'ALTER TABLE checklist_attachments ADD COLUMN capture_source TEXT',
+          );
+        }
+      }
     },
   );
 
@@ -550,7 +587,9 @@ CREATE TABLE IF NOT EXISTS expense_items (
   vehicle_id TEXT,
   fuel_liters TEXT,
   odometer_km TEXT,
-  damage_description TEXT
+  damage_description TEXT,
+  withdrawn_at INTEGER,
+  withdrawal_reason TEXT
 )''';
 
 const _kExpenseItemsV20Columns = <String, String>{
@@ -741,6 +780,7 @@ CREATE TABLE IF NOT EXISTS checklist_attachments (
   mime_type TEXT NOT NULL,
   size_bytes INTEGER NOT NULL,
   checksum TEXT,
+  capture_source TEXT,
   sync_status TEXT NOT NULL,
   local_blob_ref TEXT,
   upload_status TEXT NOT NULL DEFAULT 'pending',

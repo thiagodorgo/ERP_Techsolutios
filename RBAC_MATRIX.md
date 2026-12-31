@@ -324,10 +324,13 @@ Designações de confirmadores (`/api/v1/provider-change-confirmers`) — quem j
 
 Mudança da conta de pagamento de produção (`/api/v1/provider-change-requests`, B-PROVEDORES-POR-PATIO) — **sem permissão
 nova**. Ler exige `provider_connections:read`; pedir, confirmar e cancelar exigem `provider_connections:manage` ou a marca
-vigente de gestor do grupo da organização. Quem pediu nunca confirma o próprio pedido (`same_actor`), e outro usuário da
-organização, mesmo administrador, ainda não vale como segunda pessoa (`confirmer_not_independent`), porque um
-administrador pode criar contas na própria organização. A marca só a plataforma concede: o gestor confirma o pedido de
-outra pessoa ou aplica o próprio na criação, sempre com trilha e aviso. Permissão, marca e recorte de pátios são relidos
+vigente de gestor do grupo da organização. Quem pediu nunca confirma o próprio pedido (`same_actor`). Outro usuário da
+organização precisa da designação viva concedida pelo gestor do grupo ou pela plataforma, além da permissão de gerir;
+ser administrador não substitui a designação (`confirmer_not_independent`, 403). Usuário inativo, designação revogada ou
+grupo da designação sem vínculo vigente recusam a confirmação. A designação não tem prazo. A marca só a plataforma
+concede: o gestor confirma o pedido de outra pessoa ou aplica o próprio na criação, sempre com trilha e aviso.
+Somente os designados com gerir e alcance sobre todo o alvo recebem o pedido, excluído o proponente.
+Permissão, designação, vínculo, marca e recorte de pátios são relidos
 no banco com o pedido travado. O auditor só lê. Quem tem recorte de pátios pede e cancela apenas pedidos de pátios dentro
 dele. Contrato em `API_CONTRACTS.md`, "Conexões de provedores".
 
@@ -442,3 +445,6 @@ O menu, a busca lateral, a preferência de tela inicial e os endereços das tela
 | Histórico de Repasse | Lista geral e detalhe exigem `screen:finance.payouts`. Na lista filtrada por processo, o portão de Repasse (`screen:finance.payouts`) vale primeiro — quem o tem lê pela tela de Repasse; sem ele, a lista de um processo exige `screen:patios.processDetail` e `impound:read`. As três ações de leitura do acervo e o recorte da pessoa continuam em ambas. |
 | Filtros de Remoções | Quem só tem `reports:yard_removals` precisa de Pátios. `reports:read` mantém a leitura comum de filtros. |
 | Auditoria financeira | Exige `audit.read`, inclusive dentro da organização acessada por uma conta da plataforma. |
+
+## Localização — liberação nominal (F8)
+Rastreamento e Quilometragem exigem `telemetry:read`, a concessão pessoal da respectiva tela pelo administrador da plataforma e Frota com rastreamento contratado. Nenhum papel herda as duas telas. Falta de contratação ou falha de leitura fecha as rotas e oculta as entradas do menu. As outras telas de Telemetria preservam suas regras. A migração não revoga concessões pessoais.

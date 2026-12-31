@@ -1,15 +1,18 @@
 import { Gavel, LogOut, PencilLine, Scale, Search, ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent, type ReactNode, type TextareaHTMLAttributes } from "react";
 
-import { DetailProp } from "../../../../components/patterns";
+import { DetailProp, StatePanel } from "../../../../components/patterns";
 import { Alert, Button, Card, Input, Modal, Select, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { formatDateTime } from "../../processes/processes.adapter";
 import { holdProcess, ImpoundActionError, releaseProcessHold, searchPartyRegistry } from "../../processes/processes.service";
 import type { ActiveHold, PartyRegistrySearchItem, ProcessDetail, ProcessPartyDto } from "../../processes/processes.types";
 import { useProcessPeople } from "../../processes/useProcessPeople";
-import { AuctionActionError, authorizeAuctionPickup, recordAuctionPickup, replaceAuctionPickupAuthorization } from "../auction.service";
+import { AuctionActionError, authorizeAuctionPickup, correctAuctionWinner, recordAuctionPickup, replaceAuctionPickupAuthorization } from "../auction.service";
 import type { AuctionApiContext, AuctionPickupAuthorization, AuctionPickupAuthorizationInput, AuctionPickupModality, AuctionView } from "../auction.types";
+import { AuctionDocumentError, listAuctionCommitmentTerms } from "../auction-document.service";
+import { AUCTION_TERM_PERMISSIONS, type AuctionDocumentRef } from "../auction-document.types";
+import { AuctionTermPreviewDialog } from "./AuctionTermPreviewDialog";
 
 // B-LEG-M06-05 (F2) — retirada do veículo pelo arrematante, na ficha: autorizar, corrigir, ordem judicial e registrar a
 // saída. A permissão só molda a tela; quem decide é o servidor, e a recusa dele aparece na janela sem apagar o que foi
@@ -20,11 +23,11 @@ type RunAction = (action: () => Promise<void>) => void;
 
 const WINNER_HIMSELF = "winner";
 const MODALITY_LABELS: Record<AuctionPickupModality, string> = { DRIVEN: "Rodando", TOWED: "Rebocado", CARRIER: "Em caminhão ou cegonha" };
-const introStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const stackStyle: CSSProperties = { display: "grid", gap: "var(--space-12)" };
-const actionsStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-8)" };
-const targetStyle: CSSProperties = { minHeight: 44 };
-const searchStyle: CSSProperties = { display: "flex", gap: "var(--space-8)", alignItems: "flex-end" };
+
+
+
+
+
 
 function describeProblem(error: unknown): Problem {
   if (error instanceof AuctionActionError) {
@@ -153,6 +156,70 @@ function PersonOptions({ process, registry }: { readonly process: readonly Perso
   );
 }
 
+function WinnerCorrectionWindow({ processId, context, currentPartyId, busy, problem, onClose, onSubmit }: {
+  readonly processId: string; readonly context: AuctionApiContext; readonly currentPartyId?: string;
+  readonly busy: boolean; readonly problem: string | null; readonly onClose: () => void;
+  readonly onSubmit: (partyId: string, reason: string) => void;
+}) {
+  const { can } = usePermissions();
+  const people = useProcessPeople(context, processId);
+  const [partyId, setPartyId] = useState(currentPartyId ?? "");
+  const [reason, setReason] = useState("");
+  const [search, setSearch] = useState("");
+  const [registry, setRegistry] = useState<PersonOption[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchNote, setSearchNote] = useState<string | null>(null);
+  const request = useRef(0);
+  useEffect(() => () => { request.current++; }, []);
+  async function findPeople() {
+    if (search.trim().length < 3) { setSearchNote("Escreva ao menos 3 letras ou números."); return; }
+    const reading = ++request.current;
+    setSearching(true); setSearchNote(null);
+    try {
+      const found = await searchPartyRegistry(context, search.trim());
+      if (reading !== request.current) return;
+      setRegistry((before) => [...before.filter((item) => item.partyId === partyId), ...found.rows.filter(({ party }) => party.id !== partyId).map(({ party }) => ({ partyId: party.id, label: [party.displayName, party.document].filter(Boolean).join(" · ") }))]);
+      setSearchNote(found.total ? "Escolha o arrematante na lista." : "Nenhuma pessoa encontrada. Confira o nome ou o documento.");
+    } catch { if (reading === request.current) setSearchNote("Não foi possível buscar no cadastro. Tente novamente."); }
+    finally { if (reading === request.current) setSearching(false); }
+  }
+  return <PickupWindow title="Corrigir arrematante" submitLabel="Registrar correção" busy={busy} problem={problem} submitDisabled={!partyId || !reason.trim() || people.loading || people.stale || people.denied || Boolean(people.error)} onClose={onClose} onSubmit={() => onSubmit(partyId, reason)}>
+    <p className="rp-janela__largo">A venda anterior fica preservada. Outra pessoa deverá autorizar a retirada. Se já houver autorização, ela precisará ser trocada para o arrematante correto.</p>
+    {people.loading ? <Skeleton lines={1} /> : null}
+    {people.error || people.stale || people.denied ? <Alert title="Pessoas do processo indisponíveis" tone="warning">Confira seu acesso ou tente novamente. {people.denied ? null : <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button>}</Alert> : null}
+    <Select label="Arrematante correto *" data-foco="" value={partyId} onChange={(event) => setPartyId(event.target.value)} required>
+      <option value="">Escolha a pessoa</option><PersonOptions process={processPeopleOptions(people.items)} registry={registry} />
+    </Select>
+    {can("parties:read") ? <div className="rp-janela__largo ondas-auctionpickuppanel-1"><Input label="Buscar no cadastro" value={search} onChange={(event) => setSearch(event.target.value)} /><Button type="button" variant="secondary" disabled={searching || busy} onClick={() => void findPeople()}><Search size={15} aria-hidden />{searching ? "Buscando…" : "Buscar"}</Button></div> : null}
+    {searchNote ? <p role="status">{searchNote}</p> : null}
+    <TextArea label="Motivo da correção *" value={reason} onChange={(event) => setReason(event.target.value)} required maxLength={1000} />
+  </PickupWindow>;
+}
+
+export function AuctionWinnerCorrection({ processId, context, auction, onChanged }: { readonly processId: string; readonly context: AuctionApiContext; readonly auction: AuctionView; readonly onChanged: () => Promise<void> }) {
+  const { can } = usePermissions();
+  const [open, setOpen] = useState(false), [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null), [notice, setNotice] = useState<string | null>(null);
+  const submitting = useRef(false), opener = useRef<HTMLButtonElement>(null);
+  if (!can("auction:record_result") || !can("impound:transition") || auction.pickup || !["AUCTIONED", "AUCTION_CLOSED"].includes(auction.status)) return null;
+  function close() { if (!submitting.current) { setOpen(false); opener.current?.focus(); } }
+  async function submit(partyId: string, reason: string) {
+    if (submitting.current) return;
+    submitting.current = true; setBusy(true); setProblem(null);
+    try {
+      await correctAuctionWinner(context, processId, partyId, reason);
+      setOpen(false); setNotice("Arrematante corrigido. Confira a autorização de retirada."); opener.current?.focus();
+      await onChanged();
+    } catch (error) { setProblem(describeProblem(error).text); }
+    finally { submitting.current = false; setBusy(false); }
+  }
+  return <Card title="Arrematante da venda">
+    {notice ? <p role="status">{notice}</p> : null}
+    <Button type="button" variant="secondary" onClick={(event) => { opener.current = event.currentTarget; setProblem(null); setNotice(null); setOpen(true); }}><PencilLine size={15} aria-hidden />Corrigir arrematante</Button>
+    {open ? <WinnerCorrectionWindow processId={processId} context={context} currentPartyId={auction.saleWinner?.partyId} busy={busy} problem={problem} onClose={close} onSubmit={(partyId, reason) => void submit(partyId, reason)} /> : null}
+  </Card>;
+}
+
 function AuthorizationWindow({ current, people, canSearch, needsOwnReason, busy, problem, context, onClose, onSubmit }: {
   /** Preenchida na correção: a versão que será substituída. */
   readonly current: AuctionPickupAuthorization | null;
@@ -267,7 +334,7 @@ function AuthorizationWindow({ current, people, canSearch, needsOwnReason, busy,
         {(Object.keys(MODALITY_LABELS) as AuctionPickupModality[]).map((key) => <option key={key} value={key}>{MODALITY_LABELS[key]}</option>)}
       </Select>
       {canSearch ? (
-        <div className="rp-janela__largo" style={searchStyle}>
+        <div className="rp-janela__largo ondas-auctionpickuppanel-1" >
           <div style={{ flex: 1 }}>
             <Input
               label="Pessoa fora das listas? Busque no cadastro"
@@ -281,7 +348,7 @@ function AuthorizationWindow({ current, people, canSearch, needsOwnReason, busy,
               }}
             />
           </div>
-          <Button type="button" variant="secondary" style={targetStyle} onClick={() => void findPeople()} disabled={searching}>
+          <Button type="button" variant="secondary" className="ui-button ui-button--secondary ui-button--md ondas-auctionpickuppanel-6"  onClick={() => void findPeople()} disabled={searching}>
             <Search size={15} aria-hidden /> {searching ? "Buscando…" : "Buscar"}
           </Button>
         </div>
@@ -328,7 +395,7 @@ function RecordWindow({ needsOwnReason, summary, busy, problem, onClose, onSubmi
           Antes de confirmar, veja se a liquidação do valor arrematado já foi distribuída. Depois da saída, ela não pode mais ser feita.
         </Alert>
       </div>
-      <label className="ui-checkbox rp-janela__largo" style={targetStyle}>
+      <label className="ui-checkbox rp-janela__largo ondas-auctionpickuppanel-2" >
         <input type="checkbox" data-foco="" checked={checked} onChange={(event) => setChecked(event.target.checked)} />
         <span>Conferi o documento de quem está retirando o veículo.</span>
       </label>
@@ -384,6 +451,39 @@ function AuthorizationSummary({ authorization, people }: { readonly authorizatio
   );
 }
 
+function AuctionCommitmentTerms({ context, processId }: { readonly context: AuctionApiContext; readonly processId: string }) {
+  const [load, setLoad] = useState<
+    | { readonly status: "loading" | "error" | "forbidden" }
+    | { readonly status: "ready"; readonly documents: readonly AuctionDocumentRef[] }
+  >({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  const [selected, setSelected] = useState<AuctionDocumentRef | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setLoad({ status: "loading" });
+    listAuctionCommitmentTerms(context, processId).then(
+      (documents) => { if (!cancelled) setLoad({ status: "ready", documents }); },
+      (error: unknown) => { if (!cancelled) setLoad({ status: error instanceof AuctionDocumentError && error.status === 403 ? "forbidden" : "error" }); },
+    );
+    return () => { cancelled = true; };
+  }, [context, processId, attempt]);
+
+  return (
+    <div>
+      {load.status === "loading" ? <div role="status" aria-label="Carregando os termos de compromisso"><Skeleton lines={1} /></div> : null}
+      {load.status === "forbidden" ? <StatePanel tone="forbidden" title="Acesso não permitido" detail="O seu perfil não pode consultar os termos deste processo." /> : null}
+      {load.status === "error" ? <Alert title="Não foi possível carregar os termos" tone="danger"><Button type="button" variant="secondary" onClick={() => setAttempt((value) => value + 1)}>Tentar de novo</Button></Alert> : null}
+      {load.status === "ready" && load.documents.length === 0 ? <p>Nenhum termo de compromisso emitido.</p> : null}
+      {load.status === "ready" ? load.documents.map((document, index) => (
+        <Button key={`${document.documentId}:${document.version}`} type="button" variant="secondary" onClick={() => setSelected(document)}>
+          Termo de compromisso{load.documents.length > 1 ? ` ${index + 1} · versão ${document.version}` : ""}
+        </Button>
+      )) : null}
+      {selected ? <AuctionTermPreviewDialog key={`${selected.documentId}:${selected.version}`} context={context} document={selected} onClose={() => setSelected(null)} /> : null}
+    </div>
+  );
+}
+
 export function AuctionPickupPanel({ process, auction, activeHold, context, onChanged }: {
   readonly process: ProcessDetail;
   readonly auction: AuctionView;
@@ -405,7 +505,7 @@ export function AuctionPickupPanel({ process, auction, activeHold, context, onCh
   const pickupState = { authorization: auction.pickupAuthorization ?? null, pickup: auction.pickup ?? null, hasActiveCourtOrder: activeHold !== null };
   const { authorization, pickup } = pickupState;
   const blockedByCourt = pickupState.hasActiveCourtOrder;
-  const canOperate = can("auction:pickup") && can("impound:transition");
+  const canOperate = can("auction:pickup") && can("impound:transition") && Boolean(auction.saleWinner) && auction.saleWinner?.blockedForReader !== true;
   // Estas duas chaves nascem bloqueadas até para o administrador: valem só se estiverem escritas na sessão.
   const canReplace = canOperate && permissions.includes("auction:pickup_authorization_revoke");
   const canHold = permissions.includes("impound:hold");
@@ -456,13 +556,13 @@ export function AuctionPickupPanel({ process, auction, activeHold, context, onCh
   return (
     <div ref={panelRef} tabIndex={-1} data-painel="retirada-arrematante">
       <Card title="Retirada pelo arrematante">
-        <div style={stackStyle}>
+        <div className="ondas-auctionpickuppanel-3" >
           {notice ? <div role="status"><Alert title={notice} tone="info">{pickup ? "O veículo saiu do pátio." : "A situação abaixo já está atualizada."}</Alert></div> : null}
 
           {pickup ? (
             <Alert title="Retirado pelo arrematante" tone="info">Saída registrada em {formatDateTime(pickup.pickedUpAt)}.</Alert>
           ) : (
-            <p style={introStyle}>
+            <p className="ondas-auctionpickuppanel-4" >
               <Gavel size={14} aria-hidden style={{ verticalAlign: "-2px", marginRight: 4 }} />
               {authorization ? "Retirada autorizada. " : "Venda consumada. "}
               {canOperate
@@ -484,26 +584,31 @@ export function AuctionPickupPanel({ process, auction, activeHold, context, onCh
           ) : null}
 
           {summary}
+          {AUCTION_TERM_PERMISSIONS.every((permission) => can(permission)) ? (
+            <AuctionCommitmentTerms key={`${context.tenantId ?? ""}:${context.branchId ?? ""}:${process.id}`} context={context} processId={process.id} />
+          ) : null}
+          {!pickup && !auction.saleWinner ? <Alert title="Confirme o arrematante" tone="warning">Informe ou confira a pessoa do arrematante antes de autorizar ou registrar a retirada.</Alert> : null}
+          {!pickup && auction.saleWinner?.blockedForReader ? <Alert title="Outra pessoa deve autorizar a retirada" tone="info">Você registrou o arrematante vigente. Peça a outra pessoa para conferir a autorização e registrar a saída.</Alert> : null}
 
           {!pickup && (canOperate || canHold) ? (
-            <div style={actionsStyle}>
+            <div className="ondas-auctionpickuppanel-5" >
               {canOperate && !authorization ? (
-                <Button type="button" style={targetStyle} disabled={busy} onClick={(event) => openDialog(event, "authorize")}>
+                <Button type="button" className="ui-button ui-button--primary ui-button--md ondas-auctionpickuppanel-6"  disabled={busy} onClick={(event) => openDialog(event, "authorize")}>
                   <ShieldCheck size={15} aria-hidden /> Autorizar retirada
                 </Button>
               ) : null}
               {canOperate && authorization ? (
-                <Button type="button" style={targetStyle} disabled={!canPickup || busy} onClick={(event) => openDialog(event, "record")}>
+                <Button type="button" className="ui-button ui-button--primary ui-button--md ondas-auctionpickuppanel-6"  disabled={!canPickup || busy} onClick={(event) => openDialog(event, "record")}>
                   <LogOut size={15} aria-hidden /> Registrar retirada
                 </Button>
               ) : null}
               {canReplace && authorization ? (
-                <Button type="button" variant="secondary" style={targetStyle} disabled={busy} onClick={(event) => openDialog(event, "replace")}>
+                <Button type="button" variant="secondary" className="ui-button ui-button--secondary ui-button--md ondas-auctionpickuppanel-6"  disabled={busy} onClick={(event) => openDialog(event, "replace")}>
                   <PencilLine size={15} aria-hidden /> Corrigir autorização
                 </Button>
               ) : null}
               {canHold ? (
-                <Button type="button" variant="secondary" style={targetStyle} disabled={busy} onClick={(event) => openDialog(event, blockedByCourt ? "release" : "hold")}>
+                <Button type="button" variant="secondary" className="ui-button ui-button--secondary ui-button--md ondas-auctionpickuppanel-6"  disabled={busy} onClick={(event) => openDialog(event, blockedByCourt ? "release" : "hold")}>
                   <Scale size={15} aria-hidden /> {blockedByCourt ? "Levantar ordem judicial" : "Registrar ordem judicial"}
                 </Button>
               ) : null}

@@ -10,7 +10,7 @@ import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-p
 import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
 import { compareM04Origin, legacyM04OriginActionId, legacyM04PairOrigin, legacyM04RowOrigin, m04HoldDraft, m04RetentionReasons } from "./importers/m04.js";
 import { LEGACY_M04_SOURCE_TABLES } from "./importers/m04.js";
-import { m04PrivateSourceTable, reconcileM04MoneyAllocation } from "./importers/m04.import.js";
+import { m04MoneyStatus, m04PrivateSourceTable, reconcileM04AccountDestinations, reconcileM04MoneyAllocation } from "./importers/m04.import.js";
 import { PrismaFinancialInstitutionRepository } from "../financial-institutions/financial-institution-prisma.repository.js";
 import { documentForms } from "../customers/customer.validators.js";
 import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
@@ -26,6 +26,8 @@ import { parseServiceCatalogCreation } from "../service-catalog/service-catalog-
 import { ServiceCatalogError } from "../service-catalog/service-catalog.types.js";
 import { archiveLegacyM06, type M06ArchiveInput, type M06ArchiveCounters, type M06ArchiveTarget } from "./importers/m06.import.js";
 import { Prisma, type HistoricalLink, type HistoricalRecord, type LegacyImportBatch, type LegacyRecordMap, type PrismaClient } from "@prisma/client";
+import { linkNewSupplierScopes } from "../suppliers/supplier-access-scope.repository.js";
+import type { SupplierAccessScopeItem } from "../suppliers/supplier-access-scope.js";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
@@ -318,11 +320,11 @@ async function commitM04MoneyRow(
   let settlement;
   if (money.settlement) {
     const { author, ...facts } = money.settlement;
-    const authors = await mapsFor(author.table, author.sourceKey, "User");
+    const authors = author ? await mapsFor(author.table, author.sourceKey, "User") : [];
     const historicalAuthorId = unique(authors);
-    if (!historicalAuthorId || !await tx.user.findFirst({
+    if (author && (!historicalAuthorId || !await tx.user.findFirst({
       where: { tenant_id: tenantId, id: historicalAuthorId }, select: { id: true },
-    })) return { kind: "hold", motive: authors.length > 1 ? "autor_baixa_ambiguo" : "autor_baixa_ausente" };
+    }))) return { kind: "hold", motive: authors.length > 1 ? "autor_baixa_ambiguo" : "autor_baixa_ausente" };
     settlement = { ...facts, historicalAuthorId };
   }
 
@@ -362,12 +364,41 @@ async function commitM04MoneyRow(
   return result;
 }
 
+/** Banco, agência e número da conta: do vínculo com a instituição do retrato ou da ficha completada pelo Financeiro. */
+async function m04BankIdentity(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  sourceSystem: string,
+  proof: Extract<M04AccountPartyDecision, { kind: "FinancialAccount" }>["bank"],
+) {
+  if ("kind" in proof) {
+    return { kind: proof.kind, bank_name: proof.bankName ?? null, agency: proof.agency ?? null, account_number: proof.accountNumber ?? null };
+  }
+  const { institutionSourceKey, agency, accountNumber } = proof;
+  const institutionMaps = await tx.legacyRecordMap.findMany({
+    where: {
+      tenant_id: tenantId, source_system: sourceSystem, source_table: "financeiras", source_key: institutionSourceKey,
+      target_model: "FinancialInstitution",
+    },
+    select: { target_id: true, relation_type: true }, take: 2,
+  });
+  const [institutionMap] = institutionMaps;
+  if (!institutionMap) return "par_incompleto" as const;
+  if (institutionMaps.length !== 1 || institutionMap.relation_type !== "1:1") return "conflito_de_cadastro" as const;
+  const institution = await tx.financialInstitution.findFirst({
+    where: { tenant_id: tenantId, id: institutionMap.target_id, is_active: true }, select: { name: true },
+  });
+  if (!institution || institution.name.length > 120) return "par_incompleto" as const;
+  return { kind: "bank", bank_name: institution.name, agency, account_number: accountNumber };
+}
+
 async function commitM04AccountParty(
   tx: Prisma.TransactionClient,
   tenantId: string,
   input: M04ArchiveProjectionInput,
   source: M04ArchiveEntry["origin"],
   decision: M04AccountPartyDecision,
+  resolveYard: (sourceKey: string) => Promise<string | null>,
 ): Promise<"created" | "reused" | "par_incompleto" | "conflito_de_cadastro"> {
   if ("motive" in decision) return decision.motive;
   const origin = {
@@ -388,28 +419,18 @@ async function commitM04AccountParty(
   const select = { id: true };
   let targetId: string;
   if (kind === "FinancialAccount") {
-    const { institutionSourceKey, agency, accountNumber } = decision.bank;
-    const institutionMaps = await tx.legacyRecordMap.findMany({
-      where: { ...origin, source_table: "financeiras", source_key: institutionSourceKey, target_model: "FinancialInstitution" },
-      select: { target_id: true, relation_type: true }, take: 2,
-    });
-    const [institutionMap] = institutionMaps;
-    if (!institutionMap) return "par_incompleto";
-    if (institutionMaps.length !== 1 || institutionMap.relation_type !== "1:1") return "conflito_de_cadastro";
-    const institution = await tx.financialInstitution.findFirst({
-      where: { tenant_id: tenantId, id: institutionMap.target_id, is_active: true }, select: { name: true },
-    });
-    if (!institution || institution.name.length > 120) return "par_incompleto";
-    const bank = { bank_name: institution.name, agency, account_number: accountNumber };
+    const bank = await m04BankIdentity(tx, tenantId, input.sourceSystem, decision.bank);
+    if (typeof bank === "string") return bank;
     const active = { tenant_id: tenantId, is_active: true };
     const account = await tx.financialAccount.findFirst({
-      where: map ? { ...active, id: map.target_id, kind: "bank", ...bank }
-        : { ...active, OR: [{ name: byName }, { kind: "bank", ...bank }] },
+      // Caixa e carteira só se identificam pelo nome; conta de banco, também por banco, agência e número.
+      where: map ? { ...active, id: map.target_id, ...bank }
+        : { ...active, OR: [{ name: byName }, ...(bank.kind === "bank" ? [bank] : [])] },
       select,
     });
     if (map) return account ? "reused" : "conflito_de_cadastro";
     if (account) return "conflito_de_cadastro";
-    targetId = (await tx.financialAccount.create({ data: { ...base, kind: "bank", ...bank }, select })).id;
+    targetId = (await tx.financialAccount.create({ data: { ...base, ...bank }, select })).id;
   } else {
     const { document, documentInput, email, phone } = decision;
     const identity = { tenant_id: tenantId, document: { in: documentForms(documentInput) } };
@@ -426,15 +447,38 @@ async function commitM04AccountParty(
       });
       if (map) return supplier ? "reused" : "conflito_de_cadastro";
       if (supplier || await tx.customer.findFirst({ where: identity, select })) return "conflito_de_cadastro";
+      // Como no cadastro normal, o fornecedor nasce vinculado a pátio ou filial, com autor e auditoria do vínculo.
+      if (!actor) throw new Error("legacy_m04_financial_operator_required");
+      const yardIds = new Set<string>();
+      for (const yard of decision.yards) {
+        const yardId = await resolveYard(yard);
+        if (!yardId) return "par_incompleto";
+        yardIds.add(yardId);
+      }
+      const scopes: SupplierAccessScopeItem[] = [
+        ...[...yardIds].map((resourceId) => ({ type: "YARD" as const, resourceId })),
+        ...decision.branches.map((resourceId) => ({ type: "BRANCH" as const, resourceId })),
+      ];
+      if (!scopes.length) return "par_incompleto";
+      // A organização carrega o sistema antigo numa filial só: a gravação com filial reclama essa vinculação, como nas outras cargas.
+      for (const branchId of decision.branches) await claimLegacyImportBranchForWrite(tx, tenantId, branchId);
       targetId = (await tx.supplier.create({ data, select })).id;
+      await linkNewSupplierScopes(tx, { tenantId, userId: actor }, targetId, scopes);
     }
   }
-  await tx.legacyRecordMap.create({
-    data: {
-      ...origin, source_key_normalized: normalizeLegacySourceKey(source.sourceKey), target_model: kind,
-      target_id: targetId, relation_type: "1:1", import_batch_id: input.importBatchId, created_by: actor, updated_by: actor,
-    },
-  });
+  // O documento ilegível trocado na ficha fica no de-para, pela coluna de origem: é a procedência, e não vai a cadastro nem a acervo.
+  const replaced = "replacedDocument" in decision ? decision.replacedDocument : undefined;
+  for (const { source_table, source_key } of [
+    { source_table: source.table, source_key: source.sourceKey },
+    ...(replaced ? [{ source_table: "pessoas.pe_cpfcnpj", source_key: replaced }] : []),
+  ]) {
+    await tx.legacyRecordMap.create({
+      data: {
+        ...origin, source_table, source_key, source_key_normalized: normalizeLegacySourceKey(source_key), target_model: kind,
+        target_id: targetId, relation_type: "1:1", import_batch_id: input.importBatchId, created_by: actor, updated_by: actor,
+      },
+    });
+  }
   return "created";
 }
 
@@ -823,7 +867,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         // A evidência já inclui as esperas reaproveitadas por origem exata, inclusive em lote incompleto.
         const report = reconcileM04Report({
           ...snapshot, incompleteBatch: state !== "done",
-          allocation: reconcileM04MoneyAllocation(projection, evidence, money),
+          allocation: reconcileM04MoneyAllocation(projection, evidence, money), ...(projection.financialMoney && { accounts: reconcileM04AccountDestinations(projection, evidence) }),
         });
         const previous = batch.checkpoint;
         const hadIncompleteReport = previous !== null && typeof previous === "object" && !Array.isArray(previous)
@@ -1586,7 +1630,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       const classification = entry.classification && !("archiveOnly" in entry.classification) ? entry.classification : undefined;
       if ((entry.institution || classification || entry.accountParty) && issues.length === 0) {
         const result = entry.accountParty
-          ? await commitM04AccountParty(tx, tenantId, input, origin, entry.accountParty)
+          ? await commitM04AccountParty(tx, tenantId, input, origin, entry.accountParty,
+            (yard) => this.resolveM04ArchiveYard(tx, tenantId, input.sourceSystem, yard))
           : classification
             ? await commitM04CatalogRow(tx, tenantId, input, origin, classification)
             : await this.persistM04Institution(tx, tenantId, input, origin.sourceKey, entry.institution!);
@@ -1742,9 +1787,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       const branch = yard ? await tx.yard.findFirst({ where: { ...whereTenant, id: yard }, select: { branch_id: true } }) : null;
       const settlement = money.settlement;
       if (account) {
-        const status = !settlement ? "open" : settlement.cents === projection.cents ? "paid" : "partially_paid";
         const expected = {
-          origin, account: account.id, currency: account.currency, status,
+          origin, account: account.id, currency: account.currency, status: m04MoneyStatus(money),
           direction: projection.direction, yard: yard ?? undefined, branch: branch?.branch_id ?? undefined,
         } as const;
         source.push({ ...expected, effect: "obligation", month: projection.issueDate.slice(0, 7), cents: projection.cents.toString() });

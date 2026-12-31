@@ -5,7 +5,7 @@
 // asOf = min(now, frozen_at), RN-DIA-04). Nada aqui escreve.
 import type { DailyCap, DailyModel } from "../jurisdiction/jurisdiction.types.js";
 import { buildAccrualParams, effectiveAsOf, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
-import { chargePayableCents, isExigibleCharge } from "./charge.repository.js";
+import { chargeUnpaidCents, isExigibleCharge } from "./charge.repository.js";
 import { publicDueCents } from "./charge.service.js";
 import type { ProcessCharge } from "./charge.types.js";
 
@@ -73,7 +73,7 @@ export function stockCappedDueCents(lines: readonly ProcessCharge[], capDays: nu
     if (!isExigibleCharge(line)) continue;
     if (line.settledAt) continue;
     if (line.kind === "DAILY" && (line.periodSeq ?? 0) > capDays) continue;
-    cents += chargePayableCents(line, lines);
+    cents += chargeUnpaidCents(line, lines);
   }
   return Math.max(0, cents);
 }

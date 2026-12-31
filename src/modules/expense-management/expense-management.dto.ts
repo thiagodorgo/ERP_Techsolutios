@@ -1,5 +1,6 @@
 import { civilDueDate } from "../financial-titles/financial-title.validators.js";
 import { expenseReportBalance } from "./expense-management.types.js";
+import { sumExpenseItemAmounts } from "./expense-management.validators.js";
 import type {
   ExpenseCategory,
   ExpenseItem,
@@ -60,6 +61,8 @@ export function toExpenseReportDto(report: ExpenseReport) {
     createdAt: report.createdAt.toISOString(),
     updatedAt: report.updatedAt.toISOString(),
     items: report.items.map(toExpenseItemDto),
+    withdrawnItems: report.withdrawnItems.map(toExpenseItemDto),
+    withdrawnAmount: sumExpenseItemAmounts(report.withdrawnItems).toNumber(),
   };
 }
 
@@ -110,6 +113,7 @@ export function toExpenseItemDto(item: ExpenseItem) {
     damageDescription: item.damageDescription ?? null,
     ...(item.categoryKey === "maintenance" ? { maintenanceDescription: item.maintenanceDescription ?? null } : {}),
     fleetEffect: publicExpenseEffectDto,
+    ...(item.withdrawal ? { withdrawal: { reason: item.withdrawal.reason, withdrawnAt: item.withdrawal.withdrawnAt.toISOString() } } : {}),
     createdAt: item.createdAt.toISOString(),
     updatedAt: item.updatedAt.toISOString(),
   };

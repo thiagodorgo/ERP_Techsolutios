@@ -123,9 +123,10 @@ let grupoA: Promise<Censo>;
 let grupoB: Promise<Censo>;
 
 before(() => {
+  // Um censo por vez: cada um passa de 3 GB, e os três juntos derrubam a máquina menor do CI.
   base = executarCenso({});
-  grupoA = executarCenso({ injecao: path.join(DIR_FORMAS, "grupo-a.mts") });
-  grupoB = executarCenso({ injecao: path.join(DIR_FORMAS, "inject-get-escreve.mts") });
+  grupoA = base.catch(() => undefined).then(() => executarCenso({ injecao: path.join(DIR_FORMAS, "grupo-a.mts") }));
+  grupoB = grupoA.catch(() => undefined).then(() => executarCenso({ injecao: path.join(DIR_FORMAS, "inject-get-escreve.mts") }));
   // As promessas são aguardadas pelos testes; o catch vazio só evita "rejeição não tratada" antes de chegarem lá.
   for (const p of [base, grupoA, grupoB]) p.catch(() => undefined);
 });

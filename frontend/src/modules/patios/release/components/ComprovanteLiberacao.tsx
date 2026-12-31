@@ -1,3 +1,4 @@
+import { StatePanel } from "../../../../components/patterns/StatePanel";
 import { Printer, X } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useState } from "react";
@@ -158,19 +159,19 @@ export function ComprovanteLiberacao({
           ) : null}
           {load.status === "forbidden" ? (
             <div className="comprovante-liberacao-noprint">
-              <Alert title="Acesso não permitido" tone="warning">
+              <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail={<>
                 O seu perfil não pode imprimir o termo de liberação deste veículo.
-              </Alert>
+              </>} />
             </div>
           ) : null}
           {load.status === "error" ? (
             <div className="comprovante-liberacao-noprint">
-              <Alert title="Não foi possível carregar o termo de liberação" tone="danger">
+              <StatePanel embedded tone="error" title="Não foi possível carregar o termo de liberação" detail={<>
                 <span>Os dados do termo não chegaram. </span>
                 <button type="button" className="pat-btn" onClick={retry}>
                   Tentar de novo
                 </button>
-              </Alert>
+              </>} />
             </div>
           ) : null}
           {term ? (

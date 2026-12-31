@@ -6,13 +6,10 @@ import { DetailProp } from "../../../../components/patterns";
 import { Card } from "../../../../components/ui";
 import { formatDateTime } from "../processes.adapter";
 import type { ProcessDetail, ProcessOwnerAddress } from "../processes.types";
-
 // Ω-VID PR-07 — Identificação/origem + Local de guarda extraídos da ProcessoDossiePage para reuso na aba "Visão
 // Geral" do VehicleDossieModal (mesmo conteúdo, sem duplicar). §allowlist: currentProcessId/tenant_id NUNCA
 // renderizados; só placa/marca/modelo/cor/ano/chassi/RENAVAM, órgão/agente, nº do procedimento e datas.
-const infoGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 180px), 1fr))", gap: 12 };
-const valueStyle: CSSProperties = { fontSize: 14, color: "var(--text-strong)" };
-const spotRow: CSSProperties = { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" };
+
 
 export function ProcessIdentityCard({
   process,
@@ -36,7 +33,7 @@ export function ProcessIdentityCard({
   return (
     <>
       <Card title="Identificação e origem">
-        <div style={infoGrid}>
+        <div className="ondas-processidentitycard-1" >
           <Info label="Placa" value={process.vehiclePlate ?? (process.vehicleUnidentified ? "Não identificado" : "—")} />
           <Info label="Marca / Modelo" value={[process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" ") || "—"} />
           <Info label="Cor" value={process.vehicleColor ?? "—"} />
@@ -80,15 +77,15 @@ export function ProcessIdentityCard({
       </Card>
 
       <Card title="Local de guarda">
-        <div style={spotRow}>
+        <div className="ondas-processidentitycard-2" >
           <MapPin size={16} aria-hidden color="var(--tela-info)" />
-          <span style={valueStyle}>
+          <span className="ondas-processidentitycard-3" >
             {yardName ? yardName : process.yardId ? "Pátio" : "Ainda sem pátio definido"}
             {currentSpot ? ` · Vaga ${currentSpot.code}${spotUnread ? " na última leitura; não foi possível conferir agora" : ""}` : !process.yardId ? "" : spotUnread ? " · Não foi possível ler a vaga" : " · Sem vaga alocada"}
           </span>
         </div>
         {/* B-LEG-M12-12b — setor e UOP da entrada, pelos nomes que o servidor resolve. */}
-        <div style={{ ...infoGrid, marginTop: 12 }}>
+        <div className="ondas-processidentitycard-4" >
           <Info label="Setor" value={process.branchName ?? "—"} />
           <Info label="UOP" value={process.uopName ?? "—"} />
         </div>

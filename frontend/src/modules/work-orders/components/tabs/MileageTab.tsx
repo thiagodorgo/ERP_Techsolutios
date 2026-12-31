@@ -5,18 +5,13 @@ import { Gauge, Route } from "lucide-react";
 import { correctMileage } from "../../work-orders.service";
 import type { WorkOrderDetail, WorkOrdersApiContext } from "../../work-orders.types";
 import { ApiError } from "../../../../services/api/client";
-
 // Ω3F-7b — aba "Quilometragem" do Hub da OS (espelho do FinancialTab). Mostra km inicial/final,
 // distância (final−inicial quando ambos), a ORIGEM do dado ("Preenchido pelo app"/"Corrigido pela
 // base") e a data da correção. A correção da base (form km inicial/final → PATCH /mileage) é gated
 // por work_orders:mileage_correct — quem não tem NÃO vê o form (o técnico de campo só visualiza).
 // Estados §7: sem loading (os dados vêm do detail); erro do submit; vazio honesto.
 
-const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14 };
 const input: CSSProperties = { width: "100%", padding: "9px 11px", border: "1px solid var(--tela-fio-forte)", borderRadius: 8, fontSize: 13, fontFamily: "inherit", boxSizing: "border-box" };
-const primaryBtn: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 7, padding: "9px 15px", background: "var(--tela-acao)", border: "none", borderRadius: 10, fontSize: 13, fontWeight: 700, color: "var(--tela-sobre-cor)", cursor: "pointer", fontFamily: "inherit" };
-const statLabel: CSSProperties = { fontSize: 11, color: "var(--tela-texto-4)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".3px" };
-const statValue: CSSProperties = { fontSize: 20, fontWeight: 800, color: "var(--text-strong)", marginTop: 4, fontVariantNumeric: "tabular-nums" };
 
 const KM_FORMAT = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
 
@@ -119,7 +114,7 @@ export function MileageTab({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div style={{ ...card, padding: 20 }}>
+      <div className="ondas-mileagetab-1" >
         <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
           <Gauge size={18} aria-hidden style={{ color: "var(--tela-info)" }} />
           <div style={{ fontSize: 15, fontWeight: 800 }}>Quilometragem da OS</div>
@@ -131,16 +126,16 @@ export function MileageTab({
         {hasAny ? (
           <div style={{ marginTop: 18, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12 }}>
             <div style={{ padding: 14, border: "1px solid var(--tela-neutro-fundo)", borderRadius: 12, background: "var(--surface-panel-muted)" }}>
-              <div style={statLabel}>Km inicial</div>
-              <div style={statValue}>{formatKm(workOrder.mileageStart)}</div>
+              <div className="ondas-mileagetab-2" >Km inicial</div>
+              <div className="ondas-mileagetab-3" >{formatKm(workOrder.mileageStart)}</div>
             </div>
             <div style={{ padding: 14, border: "1px solid var(--tela-neutro-fundo)", borderRadius: 12, background: "var(--surface-panel-muted)" }}>
-              <div style={statLabel}>Km final</div>
-              <div style={statValue}>{formatKm(workOrder.mileageEnd)}</div>
+              <div className="ondas-mileagetab-2" >Km final</div>
+              <div className="ondas-mileagetab-3" >{formatKm(workOrder.mileageEnd)}</div>
             </div>
             <div style={{ padding: 14, border: "1px solid var(--tela-info-fundo-2)", borderRadius: 12, background: "var(--tela-info-fundo)" }}>
-              <div style={{ ...statLabel, color: "var(--tela-info-medio)" }}>Distância</div>
-              <div style={{ ...statValue, color: "var(--tela-info-texto)" }}>{distance != null ? formatKm(distance) : "—"}</div>
+              <div className="ondas-mileagetab-4" >Distância</div>
+              <div className="ondas-mileagetab-5" >{distance != null ? formatKm(distance) : "—"}</div>
             </div>
           </div>
         ) : (
@@ -163,16 +158,16 @@ export function MileageTab({
       </div>
 
       {canCorrect ? (
-        <div style={{ ...card, padding: 20 }}>
+        <div className="ondas-mileagetab-1" >
           <div style={{ fontSize: 14, fontWeight: 800 }}>Corrigir quilometragem</div>
           <div style={{ fontSize: 12.5, color: "var(--tela-texto-3)", marginTop: 3 }}>Ajuste os valores informados pelo app. A correção fica registrada como feita pela base.</div>
 
           <div style={{ marginTop: 14, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
             <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600 }}>Km inicial
-              <input style={{ ...input, marginTop: 5 }} value={start} inputMode="decimal" placeholder="0" onChange={(e) => setStart(e.target.value)} />
+              <input className="ondas-mileagetab-6"  value={start} inputMode="decimal" placeholder="0" onChange={(e) => setStart(e.target.value)} />
             </label>
             <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600 }}>Km final
-              <input style={{ ...input, marginTop: 5 }} value={end} inputMode="decimal" placeholder="0" onChange={(e) => setEnd(e.target.value)} />
+              <input className="ondas-mileagetab-6"  value={end} inputMode="decimal" placeholder="0" onChange={(e) => setEnd(e.target.value)} />
             </label>
           </div>
 
@@ -184,7 +179,7 @@ export function MileageTab({
           ) : null}
 
           <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
-            <button type="button" style={primaryBtn} disabled={busy} onClick={() => void submit()}>
+            <button type="button" className="ondas-mileagetab-7"  disabled={busy} onClick={() => void submit()}>
               <Gauge size={16} aria-hidden /> Salvar correção
             </button>
           </div>

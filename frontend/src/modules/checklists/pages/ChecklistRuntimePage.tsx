@@ -41,6 +41,7 @@ import {
   type ChecklistRuntimeValidationError,
 } from "../checklist-runtime.validation";
 import { ChecklistAttachmentUploader } from "../components/ChecklistAttachmentUploader";
+import { ChecklistRunPrintAction } from "../components/ChecklistRunPrintAction";
 import { ChecklistRunSummary } from "../components/ChecklistRunSummary";
 import { ChecklistAnswerConflictDialog } from "../components/ChecklistAnswerConflictDialog";
 import { CollectionJustificationDialog } from "../components/CollectionJustificationDialog";
@@ -538,10 +539,13 @@ function ChecklistRuntimeContent() {
       title={exit ? "Vistoria de saída" : schema?.name ?? "Executar checklist"}
       subtitle={exit ? (exit.recipientName ? `Quem retira: ${exit.recipientName}` : "A liberação precisa identificar quem retira.") : "Execução web de checklists publicados da organização."}
       actions={
-        <Button type="button" variant="secondary" onClick={() => navigate(backPath)}>
-          <RotateCcw size={16} />
-          Voltar
-        </Button>
+        <>
+          {run && canRead && !processId && run.relatedEntityType !== "impound_process" ? <ChecklistRunPrintAction key={run.id} context={context} runId={run.id} /> : null}
+          <Button type="button" variant="secondary" onClick={() => navigate(backPath)}>
+            <RotateCcw size={16} />
+            Voltar
+          </Button>
+        </>
       }
     />
   );

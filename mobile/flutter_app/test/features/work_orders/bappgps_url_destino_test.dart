@@ -32,6 +32,8 @@ const _medidas = <String>{
   'campo_camera_web',
   // D-DONO-2912-APP-AUTORIDADE-INICIO: mapa da autoridade.
   'maplibre_gl',
+  // D-DONO-3012-APP-FILE-SELECTOR: escolher o PDF da evidência.
+  'file_selector',
 };
 
 Set<String> _dependenciasDiretas() {

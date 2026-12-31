@@ -22,6 +22,10 @@ export type Settlement = {
   readonly occurredAt: string;
   readonly amount: number;
   readonly abatement: number;
+  /** Diferença da conta que o sistema antigo quitou por valor menor. Não é abatimento, e a baixa não se estorna. */
+  readonly legacyDifference: number;
+  /** Essa diferença veio sem quem a registrou. */
+  readonly authorMissing: boolean;
   readonly paymentMethod: string;
   readonly accountId: string;
   readonly partyName: string;
@@ -58,6 +62,8 @@ function adaptSettlement(value: unknown): Settlement {
     occurredAt: filled(row.occurredAt),
     amount: cents(row.amountCents),
     abatement: cents(row.abatementCents ?? 0),
+    legacyDifference: cents(row.legacyDifferenceCents ?? 0),
+    authorMissing: row.authorMissing === true,
     paymentMethod: filled(row.paymentMethod),
     accountId: filled(row.accountId),
     partyName: filled(row.partyName),

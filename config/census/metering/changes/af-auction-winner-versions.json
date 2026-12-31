@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "af-auction-winner-versions",
+  "reason": "Histórico por organização dos atos de correção do arrematante, com RLS obrigatório.",
+  "decisionRef": "B-LEILAO-DEPOIS-DA-VIRADA L16b",
+  "operations": [{ "kind": "include", "table": "auction_sale_winner_versions" }]
+}

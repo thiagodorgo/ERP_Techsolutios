@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { NO_FINANCIAL_REACH, UUID_RE } from "../financial-entries/financial-yard-scope.js";
+import { assertExpenseNotWithdrawn } from "../expense-management/withdrawn-expense-effect.js";
 import type {
   CreateMaintenanceOrderInput,
   ListMaintenanceOrdersInput,
@@ -116,6 +117,10 @@ export class PrismaMaintenanceOrderRepository implements MaintenanceOrderReposit
         throw new MaintenanceOrderError(409, "MAINTENANCE_CONFLICT", "workshop_active", "Finish the workshop appointment first.");
       }
     }
+    if (input.isActive === true) {
+      await assertExpenseNotWithdrawn(this.client, { tenantId: input.tenantId, kind: "maintenance_order", id: input.maintenanceOrderId },
+        (reason, message) => new MaintenanceOrderError(409, "MAINTENANCE_CONFLICT", reason, message));
+    }
     const updated = await this.client.maintenanceOrder.updateManyAndReturn({
       where: {
         tenant_id: input.tenantId,
@@ -171,6 +176,8 @@ export class PrismaMaintenanceOrderRepository implements MaintenanceOrderReposit
       where: {
         tenant_id: tenantId,
         vehicle_id: vehicleId,
+        // Gasto retirado do relatório pelo autor: a leitura digitada errada não pode barrar a certa.
+        NOT: { is_active: false, expense_item_id: { not: null } },
       },
       _max: { odometer: true },
     });

@@ -42,6 +42,8 @@ for (const operation of ["revoke", "invite"] as const) {
     });
     const tx = {
       $executeRaw: async () => 1,
+      // Ninguém aqui foi designado para confirmar troca de provedor: a recusa vem da gestão do grupo.
+      providerChangeConfirmer: { findFirst: async () => null },
       $queryRaw: async (parts: TemplateStringsArray, ...values: string[]) => {
         const sql = parts.join("?");
         if (sql.includes("economic_group_members")) {

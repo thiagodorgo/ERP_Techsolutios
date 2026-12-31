@@ -1,3 +1,4 @@
+import { parsePrivateNfseTaxProfile } from "./providers/private/private-nfse.profile.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
@@ -207,6 +208,12 @@ export class PrismaFiscalRepository implements FiscalRepository {
         dps_series: input.dpsSeries,
         issuer_municipality_code: input.issuerMunicipalityCode,
         credential_secret_ref: input.credentialSecretRef,
+        provider_code: input.providerCode ?? "NATIONAL",
+        provider_environment: input.providerEnvironment ?? "sandbox",
+        provider_emitter_id: input.providerEmitterId,
+        provider_contract_version: input.providerContractVersion ?? "1.02",
+        provider_route: input.providerRoute ?? "national",
+        provider_fiscal_profile: input.providerFiscalProfile as unknown as Prisma.InputJsonValue | undefined,
         status: "DRAFT",
         effective_from: toDate(input.effectiveFrom),
         effective_to: toDate(input.effectiveTo),
@@ -426,7 +433,7 @@ function mapTaxRule(row: TaxRuleRow): FiscalTaxRule {
   return { id: row.id, tenantId: row.tenant_id, economicGroupId: row.economic_group_id ?? undefined, yardId: row.yard_id ?? undefined, supersedesRuleId: row.supersedes_rule_id ?? undefined, scopeType: taxScope(row.scope_type), taxLevel: taxLevel(row.tax_level), taxCode: row.tax_code, ratePercent: row.rate_percent.toString(), regime: row.regime, incidenceMunicipalityCode: row.incidence_municipality_code ?? undefined, status: fiscalStatus(row.status), legacyDuplicate: row.legacy_duplicate, effectiveFrom: dateText(row.effective_from), effectiveTo: dateText(row.effective_to), source: row.source ?? undefined, approvedBy: row.approved_by ?? undefined, approvedAt: row.approved_at ?? undefined, createdBy: row.created_by, createdAt: row.created_at };
 }
 function mapSetting(row: SettingRow): TenantFiscalSetting {
-  return { id: row.id, tenantId: row.tenant_id, economicGroupId: row.economic_group_id ?? undefined, supersedesSettingId: row.supersedes_setting_id ?? undefined, scopeType: issuerScope(row.scope_type), issuerDocument: row.issuer_document, dpsSeries: row.dps_series ?? undefined, issuerMunicipalityCode: row.issuer_municipality_code, credentialSecretRef: row.credential_secret_ref, status: fiscalStatus(row.status), effectiveFrom: dateText(row.effective_from), effectiveTo: dateText(row.effective_to), createdBy: row.created_by, createdAt: row.created_at };
+  return { providerFiscalProfile: parsePrivateNfseTaxProfile(row.provider_fiscal_profile), providerCode: row.provider_code as TenantFiscalSetting["providerCode"], providerEnvironment: row.provider_environment as TenantFiscalSetting["providerEnvironment"], providerEmitterId: row.provider_emitter_id ?? undefined, providerContractVersion: row.provider_contract_version, providerRoute: row.provider_route as TenantFiscalSetting["providerRoute"], id: row.id, tenantId: row.tenant_id, economicGroupId: row.economic_group_id ?? undefined, supersedesSettingId: row.supersedes_setting_id ?? undefined, scopeType: issuerScope(row.scope_type), issuerDocument: row.issuer_document, dpsSeries: row.dps_series ?? undefined, issuerMunicipalityCode: row.issuer_municipality_code, credentialSecretRef: row.credential_secret_ref, status: fiscalStatus(row.status), effectiveFrom: dateText(row.effective_from), effectiveTo: dateText(row.effective_to), createdBy: row.created_by, createdAt: row.created_at };
 }
 function toDate(value?: string): Date | undefined { return value ? new Date(`${value}T00:00:00.000Z`) : undefined; }
 function dateText(value?: Date | null): string | undefined { return value ? value.toISOString().slice(0, 10) : undefined; }

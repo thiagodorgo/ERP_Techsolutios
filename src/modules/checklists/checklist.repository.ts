@@ -476,7 +476,7 @@ export interface ChecklistRepository {
   // já está no meio da vistoria, sem reabrir o modelo para NOVAS ordens.
   hasActiveRunsForTemplate(tenantId: string, templateId: string): Promise<boolean>;
   countActiveRunsForTemplate(tenantId: string, templateId: string): Promise<number>;
-  createAttachment(tenantId: string, runId: string, actorUserId: string, data: CreateChecklistAttachmentInput): Promise<ChecklistAttachment | null>;
+  createAttachment(tenantId: string, runId: string, actorUserId: string, data: CreateChecklistAttachmentInput, purpose?: "acknowledgement_signature"): Promise<ChecklistAttachment | null>;
   recordAttachmentDownload(tenantId: string, attachment: ChecklistAttachment, grantId: string): Promise<void>;
   createMarker(tenantId: string, runId: string, actorUserId: string, data: CreateChecklistMarkerInput): Promise<ChecklistMarker | null>;
   createAcknowledgement(
@@ -1161,6 +1161,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     runId: string,
     actorUserId: string,
     data: CreateChecklistAttachmentInput,
+    purpose?: "acknowledgement_signature",
   ): Promise<ChecklistAttachment | null> {
     const run = this.runs.get(runId);
 
@@ -1168,7 +1169,25 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       return null;
     }
 
-    assertChecklistRunFieldWritable(run);
+    if (purpose === "acknowledgement_signature") {
+      if (run.status !== "pending_acknowledgement") {
+        throw new ChecklistError(409, "ACKNOWLEDGEMENT_NOT_REQUIRED", "acknowledgement_not_required", "Checklist run is not pending acknowledgement.");
+      }
+    } else {
+      assertChecklistRunFieldWritable(run);
+    }
+
+    if (purpose === "acknowledgement_signature") {
+      const duplicate = [...this.attachments.values()].find((attachment) => attachment.tenantId === tenantId &&
+        attachment.runId === runId && attachment.createdBy === actorUserId && attachment.metadata.purpose === purpose &&
+        attachment.metadata.clientActionId === data.metadata.clientActionId);
+      if (duplicate) {
+        if (duplicate.metadata.checksumSha256 !== data.metadata.checksumSha256) {
+          throw new ChecklistError(409, "CHECKLIST_SIGNATURE_CONFLICT", "signature_payload_mismatch", "Esta assinatura já foi registrada com outro conteúdo.");
+        }
+        return duplicate;
+      }
+    }
 
     const attachment: ChecklistAttachment = {
       id: randomUUID(),

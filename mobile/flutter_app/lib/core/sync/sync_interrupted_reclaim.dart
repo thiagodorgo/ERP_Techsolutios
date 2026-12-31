@@ -31,6 +31,7 @@ const kAutoResendAfterInterruption = <String>{
   ..._resumableAppActions,
   InventorySyncActionTypes.materialAdd,
   InventorySyncActionTypes.materialRemove,
+  InventorySyncActionTypes.materialCorrectQuantity,
 };
 
 List<SyncAction> reclaimInterruptedSyncing(

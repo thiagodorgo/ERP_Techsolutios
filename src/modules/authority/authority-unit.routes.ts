@@ -1,7 +1,7 @@
-import { Router, type Response } from "express";
+import { Router, type RequestHandler, type Response } from "express";
 
-import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { createPersistentRbacContextMiddleware, readDeniedPermissions } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import { requireAnyPermission, requireGrantedScreen, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { AuthorityUnitController, type AuthorityUnitServiceResolver } from "./authority-unit.controller.js";
@@ -23,6 +23,18 @@ export const AUTHORITY_UNIT_PERMISSIONS = {
   update: "authority_units:update",
 } as const;
 
+const unitScreen = requireAnyPermission(["screen:registry.authorityUnits", "screen:patios.authorityUnitYards"]);
+// Credenciais já permite trocar o pátio preferido. Esse consumidor não ganha edição do cadastro de unidades.
+const unitUpdateScreen: RequestHandler = (request, response, next) => {
+  const body: unknown = request.body;
+  const preferredYardOnly = body !== null && typeof body === "object" && !Array.isArray(body) &&
+    Object.keys(body).length === 1 && Object.hasOwn(body, "default_yard_id");
+  const actor = request.tenantContext;
+  const fromCredentials = preferredYardOnly && actor?.permissions.includes("screen:registry.authorityCredentials") &&
+    !readDeniedPermissions(actor).includes("screen:registry.authorityCredentials");
+  return (fromCredentials ? requireGrantedScreen("screen:registry.authorityCredentials") : unitScreen)(request, response, next);
+};
+
 export function createAuthorityUnitRouter(
   resolveService: AuthorityUnitServiceResolver = createDefaultAuthorityUnitService,
 ): Router {
@@ -35,6 +47,7 @@ export function createAuthorityUnitRouter(
   router.get(
     "/authority-units",
     requirePermission(AUTHORITY_UNIT_PERMISSIONS.read),
+    unitScreen,
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
@@ -42,6 +55,7 @@ export function createAuthorityUnitRouter(
   router.post(
     "/authority-units",
     requirePermission(AUTHORITY_UNIT_PERMISSIONS.create),
+    unitScreen,
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),
@@ -49,6 +63,7 @@ export function createAuthorityUnitRouter(
   router.get(
     "/authority-units/:unitId",
     requirePermission(AUTHORITY_UNIT_PERMISSIONS.read),
+    unitScreen,
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
     }),
@@ -56,6 +71,7 @@ export function createAuthorityUnitRouter(
   router.get(
     "/authority-units/:unitId/yards",
     requirePermission(AUTHORITY_UNIT_PERMISSIONS.read),
+    unitScreen,
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.listUnitYards(request));
     }),
@@ -63,6 +79,7 @@ export function createAuthorityUnitRouter(
   router.put(
     "/authority-units/:unitId/yards",
     requirePermission(AUTHORITY_UNIT_PERMISSIONS.update),
+    unitScreen,
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.replaceUnitYards(request));
     }),
@@ -71,6 +88,7 @@ export function createAuthorityUnitRouter(
   router.patch(
     "/authority-units/:unitId",
     requirePermission(AUTHORITY_UNIT_PERMISSIONS.update),
+    unitUpdateScreen,
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));
     }),

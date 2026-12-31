@@ -133,7 +133,7 @@ test("serviço rejeita relatório com dimensão ausente", async () => {
 // A reconciliação deve receber comparações derivadas da projeção e do estado persistido.
 test("comparações geográficas identificam alteração no catálogo persistido", async () => {
   const { compareLegacyGeographicProjection } = await import("../src/modules/legacy-import/importers/geographic.import.js");
-  const projection = { codes: [{ kind: "MUNICIPIO", code: "3550308", name: "São Paulo", uf: "SP", version: "v1", isAttended: true }], historicalRecords: [], mapIntents: [], issues: [], structureOnlyTables: [], counters: { total: 0, projected: 0, held: 0, structureOnly: 0 }, sourceAccounting: [] };
+  const projection = { codes: [{ kind: "MUNICIPIO" as const, code: "3550308", name: "São Paulo", uf: "SP", version: "v1", isAttended: true }], historicalRecords: [], mapIntents: [], issues: [], structureOnlyTables: [], counters: { total: 0, projected: 0, held: 0, structureOnly: 0 }, sourceAccounting: [] };
   const comparisons = compareLegacyGeographicProjection(projection, { codes: [{ ...projection.codes[0], name: "Outro" }], historicalRecords: [], maps: [], issues: [], structureOnlyTables: [] });
   assert.ok(comparisons.some((row) => row.field === "name" && row.sourceValue !== row.targetValue));
 });
@@ -155,6 +155,9 @@ test("reconciliação compara geografia entregue pelo repositório", async () =>
   assert.equal(report.status, "blocked");
   assert.equal(report.version, "legacy_reconciliation@2");
   assert.equal(saved, report);
+  // Quem monta a evidência recebe a mesma comparação, sem ler de novo.
+  const measured = await service.record("tenant", null, snapshot);
+  assert.deepEqual(measured, { report, snapshot: { ...snapshot, geography: comparisons } });
 });
 
 test("comparações detectam mapa, espera e descritor ausentes", async () => {

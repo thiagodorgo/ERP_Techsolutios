@@ -1,3 +1,4 @@
+import { useCompactOperationalTable } from "../../../hooks/useCompactOperationalTable";
 import { ArrowDownRight, ArrowUpRight, ClipboardList, Clock, HandCoins, RefreshCw, Users, Wallet, type LucideIcon } from "lucide-react";
 import { useState, type CSSProperties } from "react";
 
@@ -174,6 +175,7 @@ function ReadyView({
   readonly onRefresh: () => void;
   readonly shortcut: ReturnType<typeof useGroupPanelShortcut>;
 }) {
+  const compact = useCompactOperationalTable();
   const [selection, setSelection] = useState<GroupPanelSelection>(ALL_ORGANIZATIONS);
   const [sortKey, setSortKey] = useState<GroupPanelIndicatorKey | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -193,6 +195,11 @@ function ReadyView({
     setSortKey((current) => (current === key ? null : key));
     setOpenId(null);
   };
+
+  const allColumns = columnsFor(summary);
+  const compactKeys = new Set(["patio", sortKey ?? "recebido", "chamados", "funcionarios"]);
+  const selectedColumns = compact ? allColumns.filter((column) => compactKeys.has(column.key)) : allColumns;
+  const tableColumns = compact ? selectedColumns.map((column) => ({ ...column, width: column.key === "patio" ? "38%" : `${62 / (selectedColumns.length - 1)}%` })) : selectedColumns;
 
   const header = (
     <PageHeader
@@ -227,7 +234,7 @@ function ReadyView({
   const rows = sortOrganizations(summary, sortKey).filter((organization) => !selected || organization.id === selected.id);
 
   return (
-    <div style={{ color: "var(--text-strong)" }}>
+    <div className="ondas-grupo" style={{ color: "var(--text-strong)" }}>
       {header}
       {stale ? <StaleDataBanner lastUpdatedAt={lastGoodAt} onRetry={onRefresh} /> : null}
       <div data-state="cobertura" style={{ display: "grid", gap: 0 }}>
@@ -292,7 +299,7 @@ function ReadyView({
           </div>
         ) : null}
         <DenseTable<GroupPanelOrganization>
-          columns={columnsFor(summary)}
+          columns={tableColumns}
           rows={rows}
           keyForRow={(organization) => organization.id}
           sort={sortKey ? { key: sortKey, dir: sortKey === "chegada" ? "asc" : "desc" } : null}

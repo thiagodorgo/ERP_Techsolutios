@@ -137,7 +137,7 @@ const highlightedCellStyles = `<?xml version="1.0" encoding="UTF-8" standalone="
 
 function xlsxCellText(cell: XlsxCell): string {
   if (typeof cell === "string") return safeTextCell(cell);
-  if (!/^-?\d+(?:,\d+)?$/.test(cell.decimal)) throw new Error("invalid_xlsx_decimal");
+  if (!/^-?\d+(?:[,.]\d+)?$/.test(cell.decimal)) throw new Error("invalid_xlsx_decimal");
   return cell.decimal;
 }
 

@@ -342,7 +342,7 @@ test("[A8b] chip 'Faturado' no tom do Financeiro: a aba não escreve à mão o p
   const { FinancialTab } = await loadTab();
   const list = { items: [invoicedItem({ id: "it-a", description: "Guincho leve faturado" })], totalAmount: 60, currency: "BRL" };
   const html = renderToString(<FinancialTab workOrderId="wo-1" workOrderStatus="completed" context={CTX} permissions={FINANCE} initialData={list} />);
-  const chip = /<span style="([^"]*)">Faturado<\/span>/.exec(html);
+  const chip = /<span class="ondas-financialtab-24" style="([^"]*)">Faturado<\/span>/.exec(html);
   assert.ok(chip, "o chip Faturado renderizado");
   const style = chip![1].toLowerCase();
   assert.ok(style.includes(`background:${tone.bg.toLowerCase()}`), `fundo do chip = o do 'Pago': ${style}`);

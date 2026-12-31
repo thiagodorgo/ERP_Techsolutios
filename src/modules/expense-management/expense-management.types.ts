@@ -85,7 +85,10 @@ export type ExpenseReport = {
   readonly submittedAt?: Date;
   readonly createdAt: Date;
   readonly updatedAt: Date;
+  /** Só os gastos que valem. Total, envio, avaliação e conta leem daqui. */
   readonly items: readonly ExpenseItem[];
+  /** Gastos que o autor retirou depois de uma devolução: histórico, fora de toda soma. */
+  readonly withdrawnItems: readonly ExpenseItem[];
 };
 
 export function expenseReportBalance(totalAmount: number, advanceAmount: number) {
@@ -117,8 +120,19 @@ export type ExpenseItem = {
   readonly maintenanceDescription?: string;
   readonly fleetEffectKind?: "fuel_log" | "damage" | "maintenance_order";
   readonly fleetEffectId?: string;
+  readonly withdrawal?: { readonly withdrawnAt: Date; readonly withdrawnBy: string; readonly reason: string };
   readonly createdAt: Date;
   readonly updatedAt: Date;
+};
+
+export type WithdrawExpenseItemInput = {
+  readonly tenantId: string;
+  readonly reportId: string;
+  readonly itemId: string;
+  readonly actorUserId: string;
+  readonly reason: string;
+  readonly withdrawnAt: Date;
+  readonly financeEnabled: boolean;
 };
 
 export type ExpenseEvent = {

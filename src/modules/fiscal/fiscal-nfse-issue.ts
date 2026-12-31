@@ -1,4 +1,6 @@
 import type { ProcessPartyRole } from "../parties/process-party.types.js";
+import { env } from "../../config/env.js";
+import { assertPrivateNfseReservation, isPrivateNfseProvider } from "./providers/private/private-nfse.selection.js";
 import { resolveLatestCteTransportRoute, type CTeTransportRouteReader, type CTeTransportRouteScope } from "./cte-transport-route.js";
 import { todayBusinessDate } from "../subscription-billing/economic-groups/membership.rules.js";
 import {
@@ -31,6 +33,7 @@ export type NationalMunicipalityEvidence = {
 };
 
 export type ScopedNfseIssue = {
+  isPrivateProviderReady?: (setting: import("./fiscal.types.js").TenantFiscalSetting) => Promise<boolean>;
   actor: FiscalActor;
   processId: string;
   chargeId: string;
@@ -167,6 +170,12 @@ export async function resolveNewIssue(
   const recipient = buildRecipientFromRole(role);
   const now = new Date();
   const settings = await input.resolveSettings(yard.id, now);
+  if (isPrivateNfseProvider(settings.issuerSetting.providerCode)) {
+    assertPrivateNfseReservation(settings.issuerSetting, input.actor.tenantId, env.NFSE_PRIVATE_PROVIDERS_ENABLED, true, classification.nationalServiceCode);
+  }
+  const privateCredentialVerified = isPrivateNfseProvider(settings.issuerSetting.providerCode)
+    && env.NFSE_PRIVATE_PROVIDERS_ENABLED && await input.isPrivateProviderReady?.(settings.issuerSetting) === true;
+  assertPrivateNfseReservation(settings.issuerSetting, input.actor.tenantId, env.NFSE_PRIVATE_PROVIDERS_ENABLED, privateCredentialVerified, classification.nationalServiceCode);
   return {
     tenantId: input.actor.tenantId,
     actorId: input.actor.userId,
@@ -177,6 +186,7 @@ export async function resolveNewIssue(
     recipient,
     classification,
     ...settings,
+    ...(privateCredentialVerified ? { privateCredentialVerified: true } : {}),
     now,
   };
 }

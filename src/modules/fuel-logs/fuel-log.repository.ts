@@ -136,7 +136,9 @@ export class InMemoryFuelLogRepository implements FuelLogRepository {
   }
 
   async maxOdometerForVehicle(tenantId: string, vehicleId: string): Promise<number | undefined> {
-    const odometers = this.vehicleLogs(tenantId, vehicleId).map((fuelLog) => fuelLog.odometer);
+    const odometers = this.vehicleLogs(tenantId, vehicleId)
+      .filter((fuelLog) => fuelLog.isActive || fuelLog.paymentMode !== "expense_report")
+      .map((fuelLog) => fuelLog.odometer);
 
     return odometers.length > 0 ? Math.max(...odometers) : undefined;
   }

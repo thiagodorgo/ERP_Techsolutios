@@ -165,8 +165,9 @@ class DriftExpenseLocalStore
           await _db.customInsert(
             'INSERT INTO expense_items '
             '(local_id,tenant_id,report_local_id,category_id,amount,date,city,vendor_name,server_id,'
-            'vehicle_id,fuel_liters,odometer_km,damage_description) '
-            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            'vehicle_id,fuel_liters,odometer_km,damage_description,'
+            'withdrawn_at,withdrawal_reason) '
+            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
             variables: <Variable>[
               Variable<String>(item.localId),
               Variable<String>(item.tenantId),
@@ -184,6 +185,8 @@ class DriftExpenseLocalStore
               Variable<String>(
                 item.maintenanceDescription ?? item.damageDescription,
               ),
+              Variable<int>(item.withdrawnAt?.millisecondsSinceEpoch),
+              Variable<String>(item.withdrawalReason),
             ],
           );
 
@@ -262,6 +265,7 @@ class DriftExpenseLocalStore
   }
 
   ExpenseItem _itemFromRow(QueryRow row, List<Receipt> receipts) {
+    final withdrawnAtMs = row.readNullable<int>('withdrawn_at');
     return ExpenseItem(
       localId: row.read<String>('local_id'),
       tenantId: row.read<String>('tenant_id'),
@@ -284,6 +288,10 @@ class DriftExpenseLocalStore
           ? row.readNullable<String>('damage_description')
           : null,
       receipts: receipts,
+      withdrawnAt: withdrawnAtMs != null
+          ? DateTime.fromMillisecondsSinceEpoch(withdrawnAtMs, isUtc: true)
+          : null,
+      withdrawalReason: row.readNullable<String>('withdrawal_reason'),
     );
   }
 

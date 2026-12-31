@@ -50,8 +50,10 @@ import type {
   ListResult,
   MobileActionReceipt,
   UpdateExpenseReportInput,
+  WithdrawExpenseItemInput,
 } from "./expense-management.types.js";
 import { ExpenseManagementError, expenseReportBalance, fieldExpenseCategory, FIELD_EXPENSE_ORIGINS, FIELD_EXPENSE_REVIEW_STATUSES } from "./expense-management.types.js";
+import { undoExpenseFleetEffectInTx } from "./expense-fleet-undo.js";
 import { findExpenseReimbursementInUnit, launchExpenseReimbursementInUnit } from "./expense-reimbursement.js";
 import { expenseAmountInWholeCents, sumExpenseItemAmounts } from "./expense-management.validators.js";
 import { DECIDED_REPORT_STATUS, expensePolicyNotFound, expensePolicySuperseded, hashExpensePayload } from "./expense-management.repository.js";
@@ -187,6 +189,7 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
     const visibleYards = yardId === undefined ? yardIds : yardIds?.filter((id) => id === yardId) ?? [yardId];
     const reviewed = (status: string | undefined): Prisma.ExpenseItemWhereInput => ({
       tenant_id: tenantId,
+      withdrawn_at: null,
       id: input.fieldItemId,
       ...(input.fieldMaintenanceOrderId ? { fleet_effect_kind: "maintenance_order", fleet_effect_id: input.fieldMaintenanceOrderId } : {}),
       category_key: input.fieldCategories ? { in: [...input.fieldCategories] } : "fuel",
@@ -341,6 +344,21 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
     await this.recalculatePersistedReport(input.tenantId, input.reportId);
 
     return mapItemRecord(routed);
+  }
+
+  async withdrawItem(input: WithdrawExpenseItemInput): Promise<ExpenseItem | undefined> {
+    const { tenantId, reportId, itemId, actorUserId, financeEnabled } = input;
+    const item = await this.client.expenseItem.findFirst({
+      where: { tenant_id: tenantId, report_id: reportId, id: itemId, withdrawn_at: null },
+    });
+    if (!item) return undefined;
+    await undoExpenseFleetEffectInTx(this.client as Prisma.TransactionClient, { tenantId, actorUserId, financeEnabled, item: mapItemRecord(item) });
+    const withdrawn = await this.client.expenseItem.update({
+      where: { tenant_id_id: { tenant_id: tenantId, id: itemId }, withdrawn_at: null },
+      data: { withdrawn_at: input.withdrawnAt, withdrawn_by: actorUserId, withdrawal_reason: input.reason },
+    });
+    await this.recalculatePersistedReport(tenantId, reportId);
+    return mapItemRecord(withdrawn);
   }
 
   // B-RDV-COMPROVANTE — comprovante: item por relatório, criação e leitura do registro persistido.
@@ -586,7 +604,7 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
     const resultRef = input.receipt.resultRef;
     if (!resultRef || !anyUuidPattern.test(resultRef)) return undefined;
 
-    if (input.receipt.actionType === "expense_item.create") {
+    if (input.receipt.actionType === "expense_item.create" || input.receipt.actionType === "expense_item.withdraw") {
       const item = await this.client.expenseItem.findFirst({
         where: { tenant_id: input.tenantId, id: resultRef },
         select: { report_id: true },
@@ -956,6 +974,7 @@ function mapReportRecord(record: Prisma.ExpenseReportGetPayload<{ include: typeo
   const totalAmount = Number(record.total_amount);
   // As versões anteriores guardavam o saldo em módulo nesta coluna.
   const { reimbursementAmount } = expenseReportBalance(totalAmount, advanceAmount);
+  const items = record.items.map(mapItemRecord);
   return {
     id: record.id,
     tenantId: record.tenant_id,
@@ -977,7 +996,8 @@ function mapReportRecord(record: Prisma.ExpenseReportGetPayload<{ include: typeo
     submittedAt: record.submitted_at ?? undefined,
     createdAt: record.created_at,
     updatedAt: record.updated_at,
-    items: record.items.map(mapItemRecord),
+    items: items.filter((item) => !item.withdrawal),
+    withdrawnItems: items.filter((item) => item.withdrawal),
   };
 }
 
@@ -1024,6 +1044,9 @@ function mapItemRecord(record: Prisma.ExpenseItemGetPayload<Record<string, never
     maintenanceDescription: record.maintenance_description ?? undefined,
     fleetEffectKind: (record.fleet_effect_kind as ExpenseItem["fleetEffectKind"]) ?? undefined,
     fleetEffectId: record.fleet_effect_id ?? undefined,
+    withdrawal: record.withdrawn_at && record.withdrawn_by
+      ? { withdrawnAt: record.withdrawn_at, withdrawnBy: record.withdrawn_by, reason: record.withdrawal_reason ?? "" }
+      : undefined,
     createdAt: record.created_at,
     updatedAt: record.updated_at,
   };

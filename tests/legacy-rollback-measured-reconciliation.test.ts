@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { m04PrivateSourceTable } from "../src/modules/legacy-import/importers/m04.import.js";
 import { toLegacyM10ReconciliationSnapshot, transformLegacyM10PaymentsFiscal } from "../src/modules/legacy-import/importers/m10.import.js";
 import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
@@ -191,6 +192,28 @@ test("nota antiga e extrato antigo são relidos no acervo: situação ou centavo
     const report = await measure(changed);
     assert.ok(report?.blockers.some((blocker) => blocker.dimension === dimension), `${name}: ${JSON.stringify(report?.blockers)}`);
   }
+});
+
+test("as contas do legado são relidas em reais no acervo privado do M04, com o custo subtraindo", async () => {
+  const contas = m04PrivateSourceTable("contas");
+  const code = "m13_07.result.2026-11.org.gross_result";
+  const cell = (sourceKey: string, negative?: true) => ({ sourceTable: contas, sourceColumn: "ct_valor", sourceKey, ...(negative && { negative }) });
+  const old: LegacyReconciliationSnapshot = {
+    ...empty, tables: [slice(contas, ["m04rev:a", "m04rev:b", "m04rev:c"])],
+    parity: [{ reportCode: code, sourceCents: "25050", targetCents: "25050", cells: [cell("m04rev:a"), cell("m04rev:b"), cell("m04rev:c", true)] }],
+  };
+  const state = (): World => ({ ...world(), reports: rowsFor(old), issues: [], records: [
+    record(contas, "m04rev:a", { ct_valor: "100.00" }), record(contas, "m04rev:b", { ct_valor: "250.5" }), record(contas, "m04rev:c", { ct_valor: "100" }),
+  ] });
+  assert.deepEqual((await measure(state()))?.blockers, []);
+  for (const [name, payload] of [["centavo", { ct_valor: "100.01" }], ["valor sumido", { ct_valor: null }]] as const) {
+    const changed = state();
+    changed.records[2]!.payload = payload;
+    assert.ok((await measure(changed))?.blockers.some(({ dimension }) => dimension === `parity.${code}`), name);
+  }
+  const broken = state();
+  broken.records[0]!.payload = { ct_valor: "1.000,00" };
+  assert.equal(await measure(broken), undefined, "valor que não se lê nunca vira zero nem medição");
 });
 
 test("dinheiro da carga refeito linha a linha: cada conferência acusa sozinha a própria diferença", async () => {

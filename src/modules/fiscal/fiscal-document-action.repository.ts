@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isPrivateNfseProvider } from "./providers/private/private-nfse.selection.js";
 
 import { InMemoryFiscalDocumentRepository } from "./fiscal-document.repository.js";
 import { isNationalCancellationEventId } from "./providers/national/national-nfse.cancel-evidence.js";
@@ -51,8 +52,9 @@ export function fiscalCancelCompletion(
   input: CompleteFiscalDocumentActionInput,
 ) {
   const national = providerCode === "NATIONAL";
-  const providerEventId = national && isNationalCancellationEventId(accessKey, input.providerEventId)
-    ? input.providerEventId : undefined;
+  const providerEventId = national
+    ? (isNationalCancellationEventId(accessKey, input.providerEventId) ? input.providerEventId : undefined)
+    : (isPrivateNfseProvider(providerCode) && typeof input.providerEventId === "string" && /^[a-zA-Z0-9_-]{1,160}$/.test(input.providerEventId) ? input.providerEventId : undefined);
   const outcome = national && input.outcome === "accepted" && !providerEventId ? "unknown" : input.outcome;
   return { outcome, acceptedStatus: national ? "CANCELLED" : "CANCELLING", providerEventId } as const;
 }

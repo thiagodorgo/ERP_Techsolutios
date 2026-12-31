@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "zz-gfimconfb-3012-m09-readiness-t13",
+  "reason": "Retrato atômico M09 para o portão de abertura: somente leitura, pela organização e pelo lote, em uma instrução na transação da virada.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/m09-readiness.repository.ts\tM09ReadinessRepository.readSnapshot\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização do orquestrador em 30/12 às 16:53: original e identidade histórica do lote da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/m09-readiness.repository.ts\tM09ReadinessRepository.readSnapshot\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização do orquestrador em 30/12 às 16:53: destino presente na organização e vinculado por mapa do lote."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/m09-readiness.repository.ts\tM09ReadinessRepository.readSnapshot\ttx\tRAW-SQL($queryRaw)\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização do orquestrador em 30/12 às 16:53: identidade, versões e conclusão do lote da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/m09-readiness.repository.ts\tM09ReadinessRepository.readSnapshot\ttx\tRAW-SQL($queryRaw)\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização do orquestrador em 30/12 às 16:53: mapas do histórico e do processo, filtrados por organização e lote."
+    }
+  ]
+}

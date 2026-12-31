@@ -39,29 +39,19 @@ function cpfInput(value: string): string {
   const digits = normalizeDigits(value).slice(0, 11);
   return formatDocumentBr(digits);
 }
-
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "var(--space-12)" };
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 // B-GRAVE-M11-2FA-RESET — o rodapé do modo de edição passa a ter 4 botões e eles NÃO cabem numa linha.
 // Medido no CSS do repositório: `.ui-modal` tem `width: min(420px, 92vw)` e `padding: var(--space-16)`
 // (app.css:700-705) => 388 px úteis; `.ui-button` tem `white-space: nowrap` e
 // `padding: 0 var(--space-14, 0.875rem)` (28 px), e os 4 rótulos somam bem mais que isso. A quebra
 // autorizada pelo plano (§3.5, "permitir quebra se necessário, sem token novo") vem do `flexWrap`: o
 // grupo da esquerda fica na 1ª linha e "Cancelar"/"Salvar alterações" na 2ª, ainda à direita.
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)", flexWrap: "wrap", paddingTop: "var(--space-8)", position: "sticky", bottom: 0, background: "var(--surface-panel)" };
+
+// Alvo de toque ≥44px (a11y).
+
 // B-APP-ORG-2S (S3, Emenda 1.8.3.4 + D-DONO-2111-BOTAO-38):
 // "Redefinir senha" no modo de edição, à esquerda do rodapé, com 38 px (altura padrão de `.ui-button`).
-const resetPasswordStyle: CSSProperties = { minHeight: 38 };
 // B-GRAVE-M11-2FA-RESET — "Redefinir 2º fator" ao lado do "Redefinir senha", fechando o grupo da
 // esquerda: o `marginRight: "auto"` vai no ÚLTIMO botão do grupo (antes ia no primeiro, que era único).
-const resetSecondFactorStyle: CSSProperties = { marginRight: "auto", minHeight: 38 };
-const grantOfferStyle: CSSProperties = { display: "flex", justifyContent: "flex-start", margin: "var(--space-8) 0 var(--space-12)" };
-const hintStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const fieldsetStyle: CSSProperties = { border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-6)", padding: "var(--space-10)", margin: 0 };
-const legendStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 700, padding: "0 var(--space-6)" };
-const roleGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: "var(--space-6)", marginTop: "var(--space-6)" };
-// Alvo de toque ≥44px (a11y).
-const roleOptionStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", minHeight: 44, cursor: "pointer" };
 
 function scopeKey({ scopeType, resourceId }: UserAccessScopeEntry): string {
   return JSON.stringify([scopeType, resourceId]);
@@ -403,11 +393,11 @@ export function UserFormModal({
     return (
       <Modal title="Onde a pessoa trabalha" size="lg" open onClose={saving ? undefined : onClose}>
         <form onSubmit={handleSubmit} noValidate>
-          <p style={hintStyle}>{user?.name}</p>
+          <p className="ondas-userformmodal-1" >{user?.name}</p>
           {serverError ? <Alert title="Alcance do usuário" tone="danger">{serverError}</Alert> : null}
           {scopeConflict ? <ConcurrentEditAlert message={scopeConflict} /> : null}
           {scopeField}
-          <footer style={footerStyle}>
+          <footer className="ondas-userformmodal-2" >
             <Button type="button" variant="ghost" disabled={saving} onClick={initialScopeOpen ? onClose : () => setScopeOpen(false)}>
               {initialScopeOpen ? "Cancelar" : "Voltar"}
             </Button>
@@ -430,14 +420,14 @@ export function UserFormModal({
         ) : null}
         {rolesConflict ? <ConcurrentEditAlert message={rolesConflict} /> : null}
         {emailInGroup && emailInGroup === email.trim() && onRequestAccessGrant ? (
-          <div style={grantOfferStyle}>
+          <div className="ondas-userformmodal-3" >
             <Button type="button" variant="secondary" onClick={() => onRequestAccessGrant({ email: emailInGroup, name: name.trim() })}>
               {GRANT_ACCESS_ACTION_LABEL}
             </Button>
           </div>
         ) : null}
 
-        <div style={gridStyle}>
+        <div className="ondas-userformmodal-4" >
           <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" />
           <Field
             id={FIELD_ID.email}
@@ -468,14 +458,14 @@ export function UserFormModal({
           ) : null}
 
           <fieldset
-            style={{ ...fieldsetStyle, ...fullWidth }}
+            className="ondas-userformmodal-5"
             aria-invalid={fieldErrors.roles ? true : undefined}
             aria-describedby={fieldErrors.roles ? `${FIELD_ID.roles}-error` : undefined}
           >
-            <legend style={legendStyle}>Perfis de acesso *</legend>
-            <div style={roleGridStyle}>
+            <legend className="ondas-userformmodal-6" >Perfis de acesso *</legend>
+            <div className="ondas-userformmodal-7" >
               {roleOptions.map((option, index) => (
-                <label key={option.value} style={roleOptionStyle}>
+                <label key={option.value} className="ondas-userformmodal-8" >
                   <input
                     id={index === 0 ? FIELD_ID.roles : undefined}
                     type="checkbox"
@@ -492,7 +482,7 @@ export function UserFormModal({
                 {fieldErrors.roles}
               </small>
             ) : (
-              <small style={hintStyle}>Selecione um ou mais perfis de acesso.</small>
+              <small className="ondas-userformmodal-1" >Selecione um ou mais perfis de acesso.</small>
             )}
           </fieldset>
 
@@ -514,7 +504,7 @@ export function UserFormModal({
           </div>
 
           {!isEdit ? scopeField : canAdjustScope ? (
-            <div style={fullWidth}>
+            <div className="ondas-userformmodal-9" >
               <Button type="button" variant="secondary" onClick={() => { setServerError(null); setScopeOpen(true); }} disabled={saving}>
                 Ajustar escopo de acesso
               </Button>
@@ -522,14 +512,14 @@ export function UserFormModal({
           ) : null}
         </div>
 
-        <footer style={footerStyle}>
+        <footer className="ondas-userformmodal-2" >
           {/* B-SENHA-CONVITE (F4): o reenvio segue o alcance de quem pede, por isso não depende da visão da empresa inteira.
               Fora do alcance (`manageable: false` na lista) o servidor recusa, e o botão não aparece. */}
           {isEdit && user && user.manageable !== false ? (
             <Button
               type="button"
               variant="secondary"
-              style={wholeCompany !== false ? resetPasswordStyle : resetSecondFactorStyle}
+              className={`ui-button ui-button--secondary ui-button--md ondas-usuario-reset${wholeCompany !== false ? "" : " ondas-usuario-reset--afastado"}`}
               onClick={() => setResendOpen(true)}
               disabled={saving}
               aria-label={`Reenviar o convite de ${user.name}`}
@@ -542,7 +532,7 @@ export function UserFormModal({
               <Button
                 type="button"
                 variant="secondary"
-                style={resetPasswordStyle}
+                className="ui-button ui-button--secondary ui-button--md ondas-usuario-reset"
                 onClick={() => setResetOpen(true)}
                 disabled={saving}
                 aria-label={`Redefinir a senha de ${user.name}`}
@@ -552,7 +542,7 @@ export function UserFormModal({
               <Button
                 type="button"
                 variant="secondary"
-                style={resetSecondFactorStyle}
+                className="ui-button ui-button--secondary ui-button--md ondas-usuario-reset ondas-usuario-reset--afastado"
                 onClick={() => setSecondFactorResetOpen(true)}
                 disabled={saving}
                 aria-label={`Redefinir o 2º fator de ${user.name}`}

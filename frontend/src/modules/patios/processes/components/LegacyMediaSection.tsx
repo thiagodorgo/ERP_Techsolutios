@@ -1,8 +1,9 @@
+import { StatePanel } from "../../../../components/patterns";
 import { Download, FileText } from "lucide-react";
 import { useState } from "react";
 
 import { PhotoStrip, type PhotoStripItem } from "../../../../components/photo-strip";
-import { Alert, Button, Card, Chip, EmptyState, Modal, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Modal, Skeleton } from "../../../../components/ui";
 import { VehiclePositionEmpty } from "../../../../components/vehicle-drawing";
 import { useEvidenceSources } from "../../../checklists/components/ChecklistEvidencePhotos";
 import { numberRepeatedLabels, shortPositionLabel } from "../inspection-photos.labels";
@@ -43,7 +44,7 @@ export function LegacyMediaSection({ processId, context, shownIds }: { readonly 
       {loading ? (
         <div role="status" aria-label="Carregando fotos e documentos da vistoria antiga"><Skeleton lines={3} /></div>
       ) : state.status === "denied" ? (
-        <EmptyState title="Sem acesso às fotos e documentos da vistoria antiga" detail="Seu perfil não tem permissão para consultar os arquivos antigos deste processo." />
+        <StatePanel tone="forbidden" title="Sem acesso às fotos e documentos da vistoria antiga" detail="Seu perfil não tem permissão para consultar os arquivos antigos deste processo." />
       ) : state.status === "error" ? (
         <div className="inspection-photos">
           <Alert title="Não foi possível carregar as fotos e documentos da vistoria antiga" tone="danger">Confira a conexão e tente de novo.</Alert>

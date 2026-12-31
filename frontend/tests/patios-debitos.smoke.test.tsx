@@ -15,33 +15,7 @@ const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 // Statement REAL (shape de charge.dto.ts toChargeStatementDto; B-LEG-M03-03e-a: com pago, saldo e os campos novos): REMOVAL + 2 DAILY (periodSeq) + ADJUSTMENT
 // negativo; teto atingido (THIRTY_DAYS_LEGACY, capReached); reconciliação pendente (overAccruedDailies).
-const STATEMENT: ChargeStatementView = {
-  processId: "p1",
-  currency: "BRL",
-  lines: [
-    { id: "l-removal", serviceCatalogName: null, billingMode: null, informedQuantity: null, franchiseApplied: null, capApplied: null, capReached: null, kind: "REMOVAL", kindLabel: "Remoção", periodSeq: null, refDate: "2026-07-19", description: "Remoção do veículo", quantity: "1.00", unitAmount: "150.00", totalAmount: "150.00", currency: "BRL", tariffId: null, adjustmentOfChargeId: null, settledAt: null },
-    { id: "l-daily-3", serviceCatalogName: null, billingMode: null, informedQuantity: null, franchiseApplied: null, capApplied: null, capReached: null, kind: "DAILY", kindLabel: "Diária", periodSeq: 3, refDate: "2026-07-20", description: null, quantity: "1.00", unitAmount: "50.00", totalAmount: "50.00", currency: "BRL", tariffId: TARIFF_UUID, adjustmentOfChargeId: null, settledAt: null },
-    { id: "l-daily-4", serviceCatalogName: null, billingMode: null, informedQuantity: null, franchiseApplied: null, capApplied: null, capReached: null, kind: "DAILY", kindLabel: "Diária", periodSeq: 4, refDate: "2026-07-21", description: null, quantity: "1.00", unitAmount: "50.00", totalAmount: "50.00", currency: "BRL", tariffId: TARIFF_UUID, adjustmentOfChargeId: null, settledAt: null },
-    { id: "l-adj", serviceCatalogName: null, billingMode: null, informedQuantity: null, franchiseApplied: null, capApplied: null, capReached: null, kind: "ADJUSTMENT", kindLabel: "Ajuste (correção retroativa)", periodSeq: null, refDate: null, description: "Estorno de diária indevida", quantity: "1.00", unitAmount: "50.00", totalAmount: "-50.00", currency: "BRL", tariffId: null, adjustmentOfChargeId: ADJ_TARGET_UUID, settledAt: null },
-  ],
-  subtotals: [
-    { kind: "REMOVAL", kindLabel: "Remoção", total: "150.00", paid: "0.00", balance: "150.00" },
-    { kind: "DAILY", kindLabel: "Diária", total: "100.00", paid: "0.00", balance: "100.00" },
-    { kind: "ADJUSTMENT", kindLabel: "Ajuste (correção retroativa)", total: "-50.00", paid: "0.00", balance: "-50.00" },
-  ],
-  total: "200.00",
-  paidTotal: "0.00",
-  balance: "200.00",
-  asOfSource: "now",
-  projectedLines: null,
-  projectedTotal: null,
-  projectedBalance: null,
-  projectionBlocked: null,
-  cap: { model: "ROLLING_24H", cap: "THIRTY_DAYS_LEGACY", capCount: 30, nDue: 32, nCharged: 32, nAccrue: 30, capReached: true, dailyFreeAllowance: null, dailyItemCap: null },
-  asOf: "2026-07-27T12:00:00.000Z",
-  reconciliationPending: true,
-  overAccruedDailies: 2,
-};
+import { STATEMENT } from "./helpers/guia-debitos.fixture";
 
 function renderGuia(overrides: Partial<Parameters<typeof GuiaDebitos>[0]> = {}): string {
   return renderToString(
@@ -125,7 +99,7 @@ test("estados: skeleton na 1ª carga; erro + 'Tentar novamente'; acesso-negado q
   assert.match(deniedHtml, /Sem acesso à guia de débitos/);
 });
 
-test("T-44 pago e saldo do servidor; o simulador some sem a permissão e aparece com ela", () => {
+test("T-44 pago e saldo do servidor; projeção autorizada fica no filtro recolhido", () => {
   // Valores deliberadamente distintos de qualquer conta local: a guia só formata o que o servidor mandou.
   const html = renderGuia({ statement: { ...STATEMENT, paidTotal: "12.34", balance: "187.66" } });
   assert.match(html, /Pago/);
@@ -135,6 +109,7 @@ test("T-44 pago e saldo do servidor; o simulador some sem a permissão e aparece
   assert.doesNotMatch(renderGuia({ canProject: false, onAsOfDateChange: () => {} }), /Retirar em|Filtrar/);
   // A data da simulação fica recolhida no botão Filtrar.
   assert.match(renderGuia({ canProject: true, onAsOfDateChange: () => {} }), /aria-expanded="false"[^>]*>Filtrar</);
+  assert.doesNotMatch(renderGuia({ canProject: true, onAsOfDateChange: () => {} }), /Retirar em/, "a data fica no filtro recolhido até a pessoa abrir");
   const blocked = renderGuia({ statement: { ...STATEMENT, asOfSource: "requested", projectionBlocked: "no_current_tariff" } });
   assert.match(blocked, /Simulação indisponível/);
   assert.match(renderGuia({ stale: true, lastUpdatedAt: "2026-07-27T12:00:00.000Z" }), /Dados desatualizados/);

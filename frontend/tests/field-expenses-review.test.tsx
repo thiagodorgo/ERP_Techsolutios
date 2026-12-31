@@ -122,3 +122,25 @@ test("só as ações do servidor; recusa vira frase, sem texto cru; sem reembols
   assert.equal(button(container, "Confirmar aprovação")!.hasAttribute("disabled"), false);
   await unmount();
 });
+
+test("gasto retirado pelo autor aparece com motivo e data, fora do total e da lista do relatório", async () => {
+  const state = { review: review({
+    status: "submitted", totalAmount: 120,
+    items: [item(1, "maintenance", 120, { maintenanceDescription: "Conserto de pneu" })],
+    withdrawnItems: [item(2, "fuel", 70, { withdrawal: { reason: "Valor digitado errado", withdrawnAt: "2026-12-11T12:00:00.000Z" } })],
+    withdrawnAmount: 70.25,
+  }) as object };
+  const { container, unmount } = await mount(Page, { url: "/finance?aba=gastos-de-campo", permissions: ["expense_report:read"], respond: server(state) });
+  await press(rows(container)[0]);
+  assert.match(plain(container), /Total do relatórioR\$ 120,00/);
+  assert.match(plain(container), /Retirado pelo autor1 gasto, R\$ 70,25 fora do total/, "o valor é o do servidor, sem soma na tela");
+  const [kept, withdrawn] = ["Gastos do relatório", "Gastos retirados pelo autor"].map((name) => elements(container, (el) => el.getAttribute("aria-label") === name)[0]);
+  assert.doesNotMatch(plain(kept!), /70,00/);
+  assert.match(plain(withdrawn!), /Abastecimento · 10\/12\/2026Retirado em 11\/12\/2026: Valor digitado erradoR\$ 70,00/);
+
+  state.review = review();
+  await press(rows(container)[0]);
+  await press(rows(container)[0]);
+  assert.doesNotMatch(plain(container), /[Rr]etirado/, "sem retirada, nada a mais na tela");
+  await unmount();
+});

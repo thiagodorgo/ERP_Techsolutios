@@ -1,3 +1,4 @@
+import { seedMemoryConfirmedWinner } from "./helpers/auction-confirmed-winner.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -42,6 +43,7 @@ async function setup() {
       tenantId, kind: "PERSON", displayName: "Pessoa Teste", documentType: "CPF", documentKey: "00000000001",
       identityConfidence: "CONFIRMED", isActive: true, documents: [], contacts: [], kinds: [],
     });
+    await seedMemoryConfirmedWinner(tenantId, processId, winner.id);
     await pickupService.authorizePickup(actor, processId, { winner_party_id: winner.id, collector_party_id: winner.id, transport: { modality: "DRIVEN" } });
     await pickupService.recordPickup(actor, processId);
   }

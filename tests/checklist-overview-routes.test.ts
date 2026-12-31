@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
-test("PV-10 as duas rotas exigem checklist_runs:read", async () => {
+test("PV-10 as três rotas exigem checklist_runs:read", async () => {
   process.env.LOG_LEVEL = "silent";
   process.env.CORE_SAAS_PERSISTENCE = "memory";
   const [{ createApp }, { CoreSaasRegistry }, { MemoryCoreSaasAdapter }, { InMemoryCoreSaasStore }] = await Promise.all([
@@ -24,11 +24,15 @@ test("PV-10 as duas rotas exigem checklist_runs:read", async () => {
       return { status: response.status, body: (await response.json()) as any };
     };
     const detail = `/checklist-runs/${randomUUID()}/overview`;
-    for (const path of ["/checklist-runs/overview", detail]) assert.equal((await get(path, "work_orders:read")).status, 403, path);
+    const sheet = `/checklist-runs/${randomUUID()}/print`;
+    for (const path of ["/checklist-runs/overview", detail, sheet]) assert.equal((await get(path, "work_orders:read")).status, 403, path);
     const allowed = await get("/checklist-runs/overview?status=", "checklist_runs:read");
     assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
     assert.deepEqual(Object.keys(allowed.body.data).sort(), ["byType", "completedLast7Days", "counters", "generatedAt", "items", "nextCursor"]);
     assert.equal((await get(detail, "checklist_runs:read")).status, 404);
+    const missing = await get(sheet, "checklist_runs:read");
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.reason ?? missing.body.error?.reason, "checklist_run_not_found");
     assert.equal((await get("/checklist-runs/overview?range=30d", "checklist_runs:read")).status, 400);
   } finally {
     await new Promise((resolve) => server.close(resolve));

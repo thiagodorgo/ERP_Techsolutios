@@ -1,4 +1,16 @@
 {
+  "ROTA POST /api/v1/auction-events/:eventId/payments/confirm": {
+    "classe": "SEM-ALCANCE-CAMPO",
+    "n": 1
+  },
+  "ROTA GET /api/v1/auction-events/:eventId/lot-notices": {
+    "classe": "LEITURA",
+    "n": 1
+  },
+  "ROTA POST /api/v1/auction-events/:eventId/lot-notices/:noticeId/retry": {
+    "classe": "SEM-ALCANCE-CAMPO",
+    "n": 1
+  },
  "MIDDLEWARE / · corsMiddleware": {
   "classe": "MIDDLEWARE",
   "n": 1
@@ -468,6 +480,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/checklist-runs/:runId/overview": {
+  "classe": "LEITURA-OS",
+  "n": 1
+ },
+ "ROTA GET /api/v1/checklist-runs/:runId/print": {
   "classe": "LEITURA-OS",
   "n": 1
  },
@@ -3723,6 +3739,10 @@
   "classe": "VISTORIA·ESCOPO",
   "n": 1
  },
+ "ROTA POST /api/v1/mobile/checklist-runs/:runId/acknowledgement-signature": {
+  "classe": "VISTORIA·ESCOPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/mobile/checklist-runs/:runId/attachments": {
   "classe": "VISTORIA·ESCOPO",
   "n": 1
@@ -4655,6 +4675,10 @@
   "classe": "OS·07c-a",
   "n": 1
  },
+ "PAR /api/v1/mobile/sync/inventory-actions · work_order_material.correct_quantity": {
+  "classe": "OS·SEM-ALCANCE",
+  "n": 1
+ },
  "PAR /api/v1/mobile/sync/inventory-actions · work_order_material.remove": {
   "classe": "OS·07c-a",
   "n": 1
@@ -4687,12 +4711,40 @@
   "classe": "R",
   "n": 1
  },
+ "PAR /api/v1/mobile/sync/expense-actions · expense_item.withdraw": {
+  "classe": "R",
+  "n": 1
+ },
  "PAR /api/v1/mobile/sync/expense-actions · expense_report.create": {
   "classe": "R",
   "n": 1
  },
  "PAR /api/v1/mobile/sync/expense-actions · expense_report.submit": {
   "classe": "R",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/auction/winner": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-receipt-imports": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA GET /api/v1/auction-receipt-imports": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/auction-receipt-imports/:importId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/auction/accounting": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/auction/accounting": {
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  }
 }

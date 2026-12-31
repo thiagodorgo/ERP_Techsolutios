@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { DenseTable, type DenseColumn, type DenseListSort } from "../../../../components/dense-list";
-import { StaleDataBanner } from "../../../../components/patterns";
+import { StatePanel, StaleDataBanner } from "../../../../components/patterns";
 import { Alert, Button, Modal } from "../../../../components/ui";
 import type { OwnerLookupApplication, OwnerLookupCall, OwnerLookupResult, ProcessesApiContext } from "../processes.types";
 import { useExternalOwnerLookup, type OwnerLookupNotice, type OwnerQuotaLoad } from "../useExternalOwnerLookup";
@@ -64,7 +64,7 @@ export function ExternalOwnerLookup({ context, processId, plate, hasOwner, peopl
   const quota = quotaText(lookup.quotaLoad);
   const denied = lookup.state === "sem_acesso";
 
-  if (denied) return <Alert title="Acesso não permitido" tone="warning">Seu perfil não pode consultar a base externa para este processo.</Alert>;
+  if (denied) return <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar a base externa para este processo." />;
 
   return <section className="page-stack" aria-label="Consulta externa do proprietário">
     {!hasOwner ? <div>

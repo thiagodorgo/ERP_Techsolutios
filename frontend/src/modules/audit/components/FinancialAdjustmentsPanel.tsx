@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Printer, UserRoundSearch } from "lucide-react";
 
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
-import { DetailProp } from "../../../components/patterns";
+import { DetailProp, StatePanel, StatePanelAction } from "../../../components/patterns";
 import { ApiError } from "../../../services/api/client";
 import type { AuditEventsApiContext } from "../audit-events.types";
 import {
@@ -47,10 +47,7 @@ export function FinancialAdjustmentsView(props: FinancialAdjustmentsViewProps) {
   return (
     <>
       {status === "error" ? (
-        <div role="alert" className="pat-banner pat-banner--warning">
-          <span>Não foi possível carregar as exclusões, os estornos e os cancelamentos.</span>
-          <button type="button" className="pat-link" onClick={props.onRetry}>Tentar novamente</button>
-        </div>
+        <StatePanel embedded tone="error" title="Não foi possível carregar as exclusões, os estornos e os cancelamentos." detail={null} actions={<StatePanelAction label="Tentar novamente" onClick={props.onRetry} />} />
       ) : null}
       {props.printError ? (
         <div role="alert" className="pat-banner pat-banner--warning"><span>{props.printError}</span></div>
@@ -74,9 +71,7 @@ export function FinancialAdjustmentsView(props: FinancialAdjustmentsViewProps) {
         </div>
 
         {status === "forbidden" ? (
-          <div className="pat-table__empty">
-            <div className="pat-table__empty-title">Acesso não permitido</div>
-          </div>
+          <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail={null} />
         ) : status === "loading" && rows.length === 0 ? (
           [0, 1, 2].map((index) => (
             <div key={index} className="pat-table__row pat-audit-grid" aria-hidden="true">
@@ -87,14 +82,9 @@ export function FinancialAdjustmentsView(props: FinancialAdjustmentsViewProps) {
             </div>
           ))
         ) : status === "ready" && rows.length === 0 ? (
-          <div className="pat-table__empty">
-            <div className="pat-table__empty-title">Nenhum registro</div>
-            <div className="pat-table__empty-detail">
-              {props.filtered
+          <StatePanel embedded tone="empty" title="Nenhum registro" detail={props.filtered
                 ? "Não há exclusões, estornos nem cancelamentos para o período e o colaborador escolhidos."
-                : "Ainda não há exclusões, estornos nem cancelamentos nesta organização."}
-            </div>
-          </div>
+                : "Ainda não há exclusões, estornos nem cancelamentos nesta organização."} />
         ) : rows.length > 0 ? (
           <DenseTable
             columns={COLUMNS}

@@ -1,9 +1,9 @@
 // B-LEG-M13-05c — a tela de recebimentos e distribuição. Dinheiro é sempre o texto que veio do servidor.
 export const RECEIPT_STATUSES = ["TO_PAY", "SENT", "RECEIVED", "RETAINED", "RELEASED", "REFUNDED", "PLATFORM_MARGIN"] as const;
 export type ReceiptStatus = (typeof RECEIPT_STATUSES)[number];
-export const RECEIPT_METHODS = ["pix", "credit_card", "debit_card", "boleto", "unknown"] as const;
+export const RECEIPT_METHODS = ["pix", "credit_card", "debit_card", "boleto", "cash", "card", "transfer", "check", "unknown"] as const;
 export type ReceiptMethod = (typeof RECEIPT_METHODS)[number];
-export type ReceiptPart = "RULE" | "RESIDUAL" | "PLATFORM_MARGIN" | "HOLD";
+export type ReceiptPart = "RULE" | "RESIDUAL" | "PLATFORM_MARGIN" | "HOLD" | "COUNTER" | "COUNTER_REVERSAL";
 export type ReceiptHoldReason = "NO_RULE" | "PENDING_ACCOUNT" | "YARD_INACTIVE";
 
 export type ReceiptFilters = {
@@ -21,6 +21,7 @@ export type ReceiptFilters = {
 
 export type ReceiptItem = {
   readonly id: string;
+  readonly origin: "counter" | "online";
   readonly part: ReceiptPart;
   readonly status: ReceiptStatus;
   readonly holdReason: ReceiptHoldReason | null;

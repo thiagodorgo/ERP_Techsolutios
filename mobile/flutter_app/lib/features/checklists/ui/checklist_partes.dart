@@ -142,7 +142,7 @@ class VistoriaParteIndicador extends StatelessWidget {
   }
 }
 
-/// Placa (mascarada pelo servidor), modelo e cor do veículo atendido. Só
+/// Placa, modelo e cor do veículo atendido. Só
 /// aparece o que a OS traz; sem nada, não há cartão.
 class VistoriaVeiculoCard extends StatelessWidget {
   const VistoriaVeiculoCard({this.placa, this.modelo, this.cor, super.key});

@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 
 import { PageHeader, StaleDataBanner, StatePanel, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Skeleton } from "../../../../components/ui";
 import { VehicleDrawingProvider, vehicleDrawingType } from "../../../../components/vehicle-drawing";
 import { canAccessExitQueue } from "../../../../layouts/appSidebarNav";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -76,7 +76,7 @@ import { useYardTransferReach } from "../useYardTransfers";
 // C; B-CONFIGURACOES-USUARIO D1). Este arquivo é o CONTÊINER: as leituras, os painéis com ação própria (vistoria,
 // ofícios, notificações, débitos, liberação, leilão) e os modais ficam aqui; a vista só arruma as seções. Os estados §7
 // (carregando, acesso não permitido, erro com "tentar de novo", não encontrado e desatualizado) são do contêiner.
-const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, color: "var(--tela-info)", fontSize: 13, fontWeight: 700, marginBottom: 14, textDecoration: "none" };
+
 
 const RECEIPT_ANCHOR = "receber-veiculo";
 
@@ -255,7 +255,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
   const { items: historyItems, loading: historyLoading, loaded: historyLoaded, error: historyError, reload: reloadHistory } = useCustodyHistory(processId, openedCustody);
 
   const backLink = (
-    <Link to={`/patios/processos${listSearch}`} style={backLinkStyle}>
+    <Link to={`/patios/processos${listSearch}`} className="ondas-processodossiepage-1" >
       <ArrowLeft size={16} aria-hidden /> Voltar aos processos
     </Link>
   );
@@ -652,7 +652,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
       ) : null}
 
       {!loading && !error && !denied && notFound ? (
-        <EmptyState title="Processo não encontrado" detail="O processo pode ter sido removido ou o endereço está incorreto. Volte à lista de processos." />
+        <StatePanel tone="empty" title="Processo não encontrado" detail="O processo pode ter sido removido ou o endereço está incorreto. Volte à lista de processos." />
       ) : null}
 
       {shownExit ? <ProcessExitDetail act={shownExit} currency={statement?.currency ?? "BRL"} onClose={() => { setExitAct(null); setExitDismissed(shownExit.processId); }} /> : null}

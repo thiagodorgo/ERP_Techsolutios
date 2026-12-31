@@ -1,4 +1,5 @@
 import { Router, type Response } from "express";
+import { organizationShowsVehicles } from "../field-location/vehicle-position-access.js";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
@@ -18,6 +19,7 @@ export const TELEMETRY_PERMISSIONS = {
 
 export function createTelemetryRouter(
   resolveService: TelemetryServiceResolver = createDefaultTelemetryService,
+  showsVehicles: (tenantId: string) => Promise<boolean> = organizationShowsVehicles,
 ): Router {
   const router = Router();
   const controller = new TelemetryController(resolveService);
@@ -28,6 +30,13 @@ export function createTelemetryRouter(
   router.get(
     "/telemetry/km",
     requirePermission(TELEMETRY_PERMISSIONS.read),
+    requirePermission("screen:telemetry.quilometragem"),
+    async (request, response, next) => {
+      if (!request.tenantContext?.tenantId || !await showsVehicles(request.tenantContext.tenantId).catch(() => false)) {
+        response.status(403).json({ error: { code: "FORBIDDEN", reason: "tracking_not_contracted", message: "Rastreamento não contratado." } }); return;
+      }
+      next();
+    },
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.km(request));
     }),
@@ -36,6 +45,13 @@ export function createTelemetryRouter(
   router.get(
     "/telemetry/track",
     requirePermission(TELEMETRY_PERMISSIONS.read),
+    requirePermission("screen:telemetry.rastreamento"),
+    async (request, response, next) => {
+      if (!request.tenantContext?.tenantId || !await showsVehicles(request.tenantContext.tenantId).catch(() => false)) {
+        response.status(403).json({ error: { code: "FORBIDDEN", reason: "tracking_not_contracted", message: "Rastreamento não contratado." } }); return;
+      }
+      next();
+    },
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.track(request));
     }),

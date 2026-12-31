@@ -343,3 +343,45 @@ DROP TABLE "vehicle_margin_dispute_events";
 
 -- DropTable
 DROP TABLE "vehicle_margin_return_requests";
+
+-- DropForeignKey
+ALTER TABLE "auction_accounting_receipts" DROP CONSTRAINT "auction_accounting_account_fkey";
+
+-- DropForeignKey
+ALTER TABLE "auction_accounting_receipts" DROP CONSTRAINT "auction_accounting_actor_fkey";
+
+-- DropForeignKey
+ALTER TABLE "auction_accounting_receipts" DROP CONSTRAINT "auction_accounting_entry_fkey";
+
+-- DropForeignKey
+ALTER TABLE "auction_accounting_receipts" DROP CONSTRAINT "auction_accounting_process_fkey";
+
+-- DropForeignKey
+ALTER TABLE "auction_accounting_receipts" DROP CONSTRAINT "auction_accounting_sale_fkey";
+
+-- DropForeignKey
+ALTER TABLE "auction_accounting_receipts" DROP CONSTRAINT "auction_accounting_title_fkey";
+
+-- DropForeignKey
+ALTER TABLE "auction_receipt_imports" DROP CONSTRAINT "auction_receipt_imports_actor_fkey";
+
+-- DropForeignKey
+ALTER TABLE "auction_receipt_imports" DROP CONSTRAINT "auction_receipt_imports_tenant_fkey";
+
+-- DropForeignKey
+ALTER TABLE "auction_sale_winner_versions" DROP CONSTRAINT "auction_winner_versions_actor_fkey";
+
+-- DropForeignKey
+ALTER TABLE "auction_sale_winner_versions" DROP CONSTRAINT "auction_winner_versions_party_fkey";
+
+-- DropForeignKey
+ALTER TABLE "auction_sale_winner_versions" DROP CONSTRAINT "auction_winner_versions_previous_fkey";
+
+-- DropForeignKey
+ALTER TABLE "auction_sale_winner_versions" DROP CONSTRAINT "auction_winner_versions_process_fkey";
+
+-- DropForeignKey
+ALTER TABLE "auction_sale_winner_versions" DROP CONSTRAINT "auction_winner_versions_role_fkey";
+
+-- DropForeignKey
+ALTER TABLE "auction_sale_winner_versions" DROP CONSTRAINT "auction_winner_versions_sale_fkey";

@@ -142,6 +142,9 @@ if (!connectionString) {
         // A antiga e a substituída continuam existindo para quem as alcança; a cancelada e a de fora, para ninguém.
         else if (["tooOld", "replaced"].includes(key) && ["company", "inYard1"].includes(name)) assert.equal(detail.status, 200, `${name} ${key}`);
         else assert.deepEqual(detail, missing, `${name} ${key}`);
+        const sheet = await chamar(m, who, `/checklist-runs/${runId}/print`);
+        const custody = key.startsWith("custody") && detail.status === 200;
+        assert.equal(sheet.status, custody ? 409 : detail.status, `impressão ${name} ${key}`);
       }
     }
     assert.ok(hidden.otherOrg);
@@ -200,7 +203,11 @@ if (!connectionString) {
     assert.deepEqual(detail.photos.map(({ takenAt: _takenAt, ...photo }: Record<string, unknown>) => photo), [
       { id: m.photoId, label: "Campo photo_upload", stage: "after", status: "available" },
     ]);
-    for (const body of [page, detail]) assert.doesNotMatch(JSON.stringify(body), /balde-secreto|secreta|storage|file_?url|bucket|tenant/i);
+    const sheet = (await chamar(m, m.company, `/checklist-runs/${m.runs.yard1}/print`)).body.data;
+    assert.equal(sheet.letterhead.yardId, m.p1);
+    assert.deepEqual([sheet.vehicle, sheet.damages.length, sheet.photos.length], [detail.vehicle, 2, 1]);
+    assert.ok(sheet.workOrderCode && sheet.yardName && sheet.completedAt);
+    for (const body of [page, detail, sheet]) assert.doesNotMatch(JSON.stringify(body), /balde-secreto|secreta|storage|file_?url|bucket|tenant/i);
   });
 
   test("PVD-06 a vistoria de pátio traz o processo dela; a de OS não traz nenhum", async () => {

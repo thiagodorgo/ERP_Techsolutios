@@ -250,6 +250,28 @@ function colunaComAcao(no) {
   });
 }
 
+// Exceção aprovada: a seleção financeira em lote fica em ReviewOldExpenses, byte a byte.
+// Só a coluna select/Lançar com Checkbox e bloqueio de propagação entra; botões e outras ações continuam cobrados.
+function selecaoFinanceiraEmLote(arquivo, no) {
+  if (arquivo !== "frontend/src/modules/fleet/shared/ReviewOldExpenses.tsx") return false;
+  const literal = (nome, valor) => no.properties.some((prop) => ts.isPropertyAssignment(prop) && prop.name.getText() === nome && ts.isStringLiteralLike(prop.initializer) && prop.initializer.text === valor);
+  if (!literal("key", "select") || !literal("header", "Lançar")) return false;
+  let checkbox = false;
+  let outraAcao = false;
+  percorrer(no, (item) => {
+    if (!ts.isJsxOpeningElement(item) && !ts.isJsxSelfClosingElement(item)) return;
+    const etiqueta = item.tagName.getText();
+    checkbox ||= etiqueta === "Checkbox";
+    outraAcao ||= ETIQUETAS_DE_ACAO.has(etiqueta);
+    for (const attr of item.attributes.properties) {
+      if (!ts.isJsxAttribute(attr) || attr.name.getText() !== "onClick") continue;
+      const texto = attr.initializer && ts.isJsxExpression(attr.initializer) ? attr.initializer.expression?.getText() : "";
+      outraAcao ||= !/^\(event\)\s*=>\s*event\.stopPropagation\(\)$/.test(texto ?? "");
+    }
+  });
+  return checkbox && !outraAcao;
+}
+
 function textoDeEstado(no) {
   return ts.isStringLiteralLike(no) || ts.isJsxText(no) ||
     [ts.SyntaxKind.TemplateHead, ts.SyntaxKind.TemplateMiddle, ts.SyntaxKind.TemplateTail].includes(no.kind);
@@ -318,7 +340,7 @@ function analisarArquivo(arquivo, arvore, existentes = new Set()) {
     if (textoDeEstado(no) && TITULOS_DE_ESTADO.has(no.text.trim().toLowerCase())) {
       estadoAntigo ||= !atributoDeEstado(no, nomes);
     }
-    if (ts.isObjectLiteralExpression(no)) acoes ||= colunaComAcao(no);
+    if (ts.isObjectLiteralExpression(no)) acoes ||= colunaComAcao(no) && !selecaoFinanceiraEmLote(arquivo, no);
     if (ts.isJsxAttribute(no) && no.name.getText() === "style" && no.initializer && ts.isJsxExpression(no.initializer)) {
       const valor = desempacotar(no.initializer.expression);
       if (!valor) return;
@@ -362,6 +384,29 @@ export const PARADAS_HONESTAS = [
 export const CODIGOS_DE_DADOS = ["sem-acesso", "desatualizado", "erro", "carregando"];
 export const CODIGOS_DE_LAYOUT = ["header-ausente", "header-proprio", "header-copiado", "acoes-na-linha", "kpi-popup", "lista-sem-detalhe"];
 
+// Dispensados nominalmente: cada critério conserva os estados que continuam aplicáveis.
+export const DISPENSAS_NOMINAIS = {
+  "/work-orders/new": { codigos: ["vazio", "desatualizado"], motivo: "Formulário novo; mantém carga dos seletores, erro, recusa e envio." },
+  "/patios/processos/qr/:code": { codigos: ["vazio", "desatualizado"], motivo: "Resolvedor que navega; mantém erro, não encontrado e recusa." },
+  "/legacy-import/batches/:batchId/reconciliation": { codigos: ["desatualizado"], motivo: "Leitura única por carga, sem atualização de fundo; os demais estados continuam cobrados." },
+};
+// A folha de impressão tem composição própria. Só estes arquivos saem da contagem de estilos,
+// nunca a tela consumidora ou os formulários que cadastram documentos; uma impressão nova continua na catraca.
+export const ESTILOS_DE_IMPRESSAO = {
+  "frontend/src/modules/patios/processes/components/documents/ExitDocumentPrint.tsx": "Documento de saída preservado; composição própria de impressão.",
+  "frontend/src/modules/fleet/fines/components/PrintFineModal.tsx": "Impresso de multas preservado.",
+  "frontend/src/modules/fleet/maintenance/components/PrintMaintenanceOrderModal.tsx": "Impresso de manutenção preservado.",
+  "frontend/src/modules/patios/notifications/components/NotificacaoProprietarioDocument.tsx": "Documento de notificação.",
+  "frontend/src/modules/patios/processes/components/DossiePrintDocument.tsx": "Documento do dossiê.",
+  "frontend/src/modules/patios/release/components/ComprovanteLiberacao.tsx": "Comprovante de liberação.",
+  "frontend/src/modules/patios/release/components/ReciboQuitacao.tsx": "Folha do recibo de quitação.",
+  "frontend/src/modules/patios/settlement/components/ComprovanteLeilao.tsx": "Comprovante da liquidação.",
+  "frontend/src/modules/process-reports/components/ProcessReportPrint.tsx": "Documento do relatório do processo.",
+  "frontend/src/modules/patios/presentations/components/RepairTermPrint.tsx": "Termo de reparo e reapresentação.",
+  "frontend/src/modules/audit/components/FinancialAdjustmentsPrint.tsx": "Folha da auditoria de ajustes.",
+  "frontend/src/modules/work-orders/components/PrintWorkOrderModal.tsx": "Impressão da ordem de serviço.",
+};
+
 const ISENTAS_FORA_DO_SHELL = {
   "/login": "entrada antes da sessão",
   "/change-password": "troca de senha antes de entrar na organização",
@@ -372,13 +417,14 @@ function totalEstilosDaTela(arquivos, analisar) {
   const estilos = new Set();
   const arquivosDaTela = new Set(arquivos);
   for (const arquivo of arquivosDaTela) {
+    if (Object.hasOwn(ESTILOS_DE_IMPRESSAO, arquivo)) continue;
     const { objetosDeEstilo, importsDeEstilo, estilosUsados } = analisar(arquivo);
     for (const nome of estilosUsados) {
       if (objetosDeEstilo.has(nome)) {
         estilos.add(JSON.stringify([arquivo, nome]));
       }
       const importacao = importsDeEstilo.get(nome);
-      if (importacao && arquivosDaTela.has(importacao.destino) &&
+      if (importacao && !Object.hasOwn(ESTILOS_DE_IMPRESSAO, importacao.destino) && arquivosDaTela.has(importacao.destino) &&
           analisar(importacao.destino).objetosExportados.has(importacao.nome)) {
         estilos.add(JSON.stringify([importacao.destino, importacao.nome]));
       }
@@ -399,6 +445,7 @@ function codigosDaTela(textos, analises, acoes, totalEstilos) {
 
 export function aplicarIsencoes(rota, codigos) {
   return codigos.filter((codigo) => {
+    if (DISPENSAS_NOMINAIS[rota]?.codigos.includes(codigo)) return false;
     if (Object.hasOwn(ISENTAS_FORA_DO_SHELL, rota)) return codigo === "componente-local";
     if (PARADAS_HONESTAS.includes(rota) && CODIGOS_DE_DADOS.includes(codigo)) return false;
     if (BESPOKE_COM_REFERENCIA.includes(rota) && CODIGOS_DE_LAYOUT.includes(codigo)) return false;
@@ -408,7 +455,7 @@ export function aplicarIsencoes(rota, codigos) {
 
 export function avaliarTela(textos, arquivo = `${SRC}/modules/exemplo/Tela.tsx`) {
   const analises = textos.map((texto) => analisarArquivo(arquivo, fonte(arquivo, texto)));
-  const totalEstilos = totalEstilosDaTela(analises.map((_, indice) => indice), (indice) => analises[indice]);
+  const totalEstilos = Object.hasOwn(ESTILOS_DE_IMPRESSAO, arquivo) ? 0 : totalEstilosDaTela(analises.map((_, indice) => indice), (indice) => analises[indice]);
   return codigosDaTela(textos, analises, analises.some((item) => item.acoes), totalEstilos);
 }
 

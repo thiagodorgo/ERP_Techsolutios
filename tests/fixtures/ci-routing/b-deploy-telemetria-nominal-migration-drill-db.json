@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-deploy-telemetria-nominal-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Executa SQL literal em tabelas temporárias na conexão PostgreSQL; revoga só as duas telas dos papéis, preserva a ação e as concessões pessoais e prova reaplicação."
+}

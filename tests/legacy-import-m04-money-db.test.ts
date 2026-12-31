@@ -12,7 +12,9 @@ import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modul
 import {
   RlsPrismaAccountReader, RlsPrismaFinancialEntryRepository, RlsPrismaFinancialYardAccess,
 } from "../src/modules/financial-entries/financial-entry-prisma.repository.js";
-import { FinancialEntryService } from "../src/modules/financial-entries/financial-entry.service.js";
+import { FinancialEntryService, reverseEntryInUnit } from "../src/modules/financial-entries/financial-entry.service.js";
+import { RlsPrismaFinancialSettlementRepository } from "../src/modules/financial-entries/financial-settlement-prisma.repository.js";
+import { toFinancialTitleDto, toFinancialTitleListDto } from "../src/modules/financial-titles/financial-title.dto.js";
 import { PrismaFinancialTitleLaunchRepository } from "../src/modules/financial-titles/financial-title-launch-prisma.repository.js";
 import {
   RlsPrismaFinancialPeriodCloseRepository, RlsPrismaFinancialTitleRepository,
@@ -31,6 +33,9 @@ import { LegacyImportInProgressError } from "../src/modules/legacy-import/legacy
 import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
 import { PrismaLegacyReconciliationRepository } from "../src/modules/legacy-import/reconciliation-prisma.repository.js";
 import { LegacyReconciliationService } from "../src/modules/legacy-import/reconciliation.service.js";
+import { loadLegacyFinance } from "../scripts/legacy-import/load.mjs";
+import { createLegacyM04SourceProver } from "../src/modules/legacy-import/importers/m04-source-proof.js";
+import { createPrismaLegacyImportRepositoryWithYards } from "../src/modules/legacy-import/importers/yard-persistence.js";
 import { sumLegacyM04ByTable } from "../src/modules/legacy-import/importers/m04.js";
 import { M04_FINANCIAL_REPORT_CONTRACT, m04ReportDecimalToCents } from "../src/modules/legacy-import/m04-financial-report.contract.js";
 import { PrismaReportRepository } from "../src/modules/reports/report.repository.js";
@@ -38,6 +43,7 @@ import { ReportService } from "../src/modules/reports/report.service.js";
 import { FINANCIAL_VIEW_PROFILES, type FinancialReportFilters, type FinancialReportView } from "../src/modules/reports/report.types.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { concederOrganizacao } from "./helpers/financeiro-montagem.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import {
   buildApplicationName, captureSettled, expectAllFulfilled, expectRejected,
   waitForOwnBlockedOrSettled, withApplicationName,
@@ -89,6 +95,7 @@ async function createMoneyFixture(t: TestContext) {
     ...(["receive", "pay", "overpay", "report-receive", "report-pay"].includes(origin.sourceKey) && {
       settlementProof: { author: { table: "usuarios", sourceKey: "autor-7" }, paymentMethod: "pix" },
     }),
+    ...(origin.sourceKey === "sem-autor" && { settlementProof: { paymentMethod: "pix" } }),
   });
   const repository = new PrismaLegacyImportRepository(role.client, undefined, undefined, undefined, undefined, undefined, prove);
   const seedBatch = await repository.createBatch(tenantId, inputBase);
@@ -876,11 +883,13 @@ test("T-24/T-25 par Pátio/Gestor disputa o claim real e repete entre operadores
   const indexes = await admin.$queryRaw<Array<{ indexname: string; indexdef: string }>>`
     SELECT indexname, indexdef FROM pg_indexes
     WHERE schemaname = 'public' AND indexname IN (
-      'financial_title_launches_actor_action_key', 'financial_entries_title_client_action_active_key'
+      'financial_title_launches_actor_action_key', 'financial_entries_title_client_action_active_key', 'legacy_record_maps_origin_target_key'
     )
   `;
   assert.deepEqual(Object.fromEntries(indexes.map(({ indexname, indexdef }) =>
     [indexname, indexdef.replace(/\s+/g, " ").trim()])), {
+    legacy_record_maps_origin_target_key:
+      "CREATE UNIQUE INDEX legacy_record_maps_origin_target_key ON public.legacy_record_maps USING btree (tenant_id, source_system, source_table, source_key, target_model, target_id)",
     financial_title_launches_actor_action_key:
       "CREATE UNIQUE INDEX financial_title_launches_actor_action_key ON public.financial_title_launches USING btree (tenant_id, created_by, client_action_id)",
     financial_entries_title_client_action_active_key:
@@ -1025,4 +1034,343 @@ test("G1: a carga publica baixa líquida zero após estorno pelo serviço do raz
   assert.deepEqual(settlement && [
     settlement.sourceCount, settlement.targetCount, settlement.sourceCents, settlement.targetCents, settlement.differenceCents,
   ], [1, 0, "10000", "0", "-10000"]);
+});
+
+test("D-DONO-3012: cada conta tem um destino, a paga sem autor entra sem autor e a lista sai no relatório", async (t) => {
+  const { admin, role, tenantId, where, operator, replayOperator, input, rows, row, changeRow, loadBlocked, snapshot } = await createMoneyFixture(t);
+  const paid = { ct_quitado: "S" };
+  const contas = [
+    row("open", "R", false), changeRow("sem-autor", { ...paid, ct_baixado_por: null }, true),
+    changeRow("apagada", { ct_apagado: "S", ct_valor: "7,01" }), changeRow("apagada-sem-valor", { ct_apagado: "S", ct_valor: null }), changeRow("cancelada", { ...paid, ct_canc: "S", ct_banco: null }, true),
+    changeRow("sem-banco-paga", { ...paid, ct_banco: null }, true),
+    changeRow("sem-banco-teste", { ct_banco: null, ct_status_nome: "Pagamento Pendente de teste" }),
+    changeRow("sem-banco-aberta", { ct_banco: null, ct_valor: "3,33" }),
+    changeRow("overpay", { ct_valorpago: "125,13" }, true),
+    // Só o banco sabe que falta o cadastro da pessoa: a conta sai da obrigação prevista e entra na lista.
+    changeRow("pessoa-ausente", { ct_cliente_forn: "não carregada" }),
+  ];
+  const load = (userId: string, sourceSnapshot: string) => loadBlocked(userId, { ...input, sourceSnapshot, m04Projection: {
+    ...input.m04Projection, reconciliation: true, rows: { ...rows, contas }, manifest: { ...input.m04Projection.manifest, contas: contas.length },
+  } });
+  const first = await load(operator.id, "destinos");
+  const [, titles, entries] = await snapshot();
+  assert.deepEqual(titles.map(({ status }) => status).sort(), ["open", "paid"]);
+  assert.deepEqual(entries.map(({ amount, created_by, updated_by }) => [amount.toFixed(2), created_by, updated_by]), [["125.12", null, null]]);
+  const report = async (batchId: string) => {
+    const saved = await new PrismaLegacyReconciliationRepository(role.client).list(tenantId, batchId);
+    return (saved.find(({ dimension }) => dimension === "money")?.result as { data: { accounts: unknown; allocation: { unexplained: number } } }).data;
+  };
+  const { accounts, allocation } = await report(first.id);
+  assert.equal(allocation.unexplained, 0);
+  assert.deepEqual(accounts, {
+    balanced: true,
+    totals: {
+      source: { count: 10, cents: "88618", withoutValue: 1 }, obligation: { count: 2, cents: "25024", withoutValue: 0 },
+      history: { count: 5, cents: "38237", withoutValue: 1 }, review: { count: 3, cents: "25357", withoutValue: 0 },
+    },
+    review: [
+      { sourceKey: "overpay", cents: "12512", motives: ["sobrepagamento"] },
+      { sourceKey: "pessoa-ausente", cents: "12512", motives: ["par_incompleto"] },
+      { sourceKey: "sem-banco-aberta", cents: "333", motives: ["par_incompleto"] },
+    ],
+    historyWithoutValue: ["apagada-sem-valor"],
+  });
+  assert.equal(await admin.legacyImportIssue.count({ where: { ...where, state: "open" } }), 3, "o histórico não deixa pendência");
+  const before = await snapshot();
+  const second = await load(replayOperator.id, "destinos-de-novo");
+  assert.deepEqual(await snapshot(), before, "carregar de novo não duplica nem altera dinheiro");
+  assert.deepEqual((await report(second.id)).accounts, accounts);
+});
+
+test("B-LEG-M04-08: com a prova do extrator a carga grava o que se comprova, e o lote fecha depois da lista decidida", async (t) => {
+  const { admin, role, tenantId, where, operator, input, rows, changeRow, actor, snapshot } = await createMoneyFixture(t);
+  const viva = { ct_canc: "N", ct_apagado: "N", ct_quitado: "N", ct_tipdoc: "0" };
+  const paga = { ...viva, ct_quitado: "S" };
+  const contas = [
+    changeRow("aberta", viva), changeRow("paga-pix", { ...paga, ct_tipdoc: "55" }, true),
+    changeRow("paga-sem-autor", { ...paga, ct_tipdoc: "51", ct_baixado_por: null }, true),
+    changeRow("paga-fatura", { ...paga, ct_tipdoc: "58" }, true), changeRow("paga-sem-forma", paga, true),
+    changeRow("banco-zero", { ...viva, ct_banco: "0" }),
+  ];
+  const bancos = [{ sourceKey: "001", row: { bc_id: "001", bc_apagado: "N" } }];
+  const documentTypes = [["51", "Dinheiro"], ["55", "PIX"], ["58", "Fatura"]].map(([dc_id, dc_descricao]) => ({ dc_id, dc_descricao, dc_apagado: "N" }));
+  const prover = createLegacyM04SourceProver({ accounts: bancos.map(({ row }) => row), documentTypes });
+  const service = new LegacyImportService(new LegacyImportBatchRunner(createPrismaLegacyImportRepositoryWithYards(role.client, undefined, undefined, prover)));
+  const load = (sourceSnapshot: string, given = contas, existingBatchId?: string) => service.run(actor(operator.id), {
+    ...input, sourceSnapshot, ...(existingBatchId && { existingBatchId }), m04Projection: {
+      ...input.m04Projection, reconciliation: true, rows: { ...rows, bancos, contas: given, patio_split: [] },
+      manifest: { ...input.m04Projection.manifest, bancos: 1, contas: given.length, patio_split: 0 },
+    },
+  });
+  const batchOf = (source_snapshot: string) => admin.legacyImportBatch.findFirstOrThrow({ where: { ...where, source_snapshot } });
+  const accountsOf = async (batchId: string) => {
+    const saved = await new PrismaLegacyReconciliationRepository(role.client).list(tenantId, batchId);
+    const money = saved.find(({ dimension }) => dimension === "money")?.result as { data: { accounts: {
+      balanced: boolean; totals: Record<string, { count: number }>; review: { sourceKey: string; motives: string[] }[];
+    } } };
+    const { balanced, totals, review } = money.data.accounts;
+    return { balanced, obrigacao: totals.obligation!.count, lista: review.map(({ sourceKey, motives }) => [sourceKey, ...motives]) };
+  };
+  const decideList = async () => {
+    const issues = new PrismaLegacyImportIssueRepository(role.client);
+    for (const { id } of await admin.legacyImportIssue.findMany({ where: { ...where, state: "open" } })) {
+      await issues.resolveIssue(tenantId, id, {
+        actorUserId: operator.id, state: "resolved", resolutionNote: "Conferida à mão (sintético).", canReconcilePayouts: false,
+      });
+    }
+  };
+
+  await assert.rejects(load("prova-real"), /legacy_import_blocking_issues_open/);
+  const first = await batchOf("prova-real");
+  assert.equal(first.state, "failed");
+  const lista = [
+    ["banco-zero", "conta_bancaria_a_confirmar"], ["paga-fatura", "forma_pagamento_a_confirmar"], ["paga-sem-forma", "forma_pagamento_a_confirmar"],
+  ];
+  assert.deepEqual(await accountsOf(first.id), { balanced: true, obrigacao: 3, lista });
+  const before = await snapshot();
+  const [, titles, entries] = before;
+  assert.deepEqual(titles.map(({ status }) => status).sort(), ["open", "paid", "paid"]);
+  assert.deepEqual(entries.map(({ payment_method, created_by }) => [payment_method, created_by === null]).sort(), [["cash", true], ["pix", false]]);
+
+  await t.test("a lista decidida fecha o mesmo lote, sem criar dinheiro", async () => {
+    await decideList();
+    const closed = await load("prova-real", contas, first.id);
+    assert.deepEqual([closed.id, closed.state], [first.id, "done"]);
+    assert.deepEqual(await snapshot(), before);
+    assert.deepEqual(await accountsOf(first.id), { balanced: true, obrigacao: 3, lista });
+  });
+  await t.test("retrato novo com a mesma conta sem conserto abre a espera de novo; a consertada entra uma vez", async () => {
+    const consertada = contas.map((conta) => conta.sourceKey === "paga-fatura" ? changeRow("paga-fatura", { ...paga, ct_tipdoc: "55" }, true) : conta);
+    await assert.rejects(load("prova-real-2", consertada), /legacy_import_blocking_issues_open/);
+    assert.deepEqual(await accountsOf((await batchOf("prova-real-2")).id), { balanced: true, obrigacao: 4, lista: [lista[0], lista[2]] });
+    assert.equal((await snapshot())[1].length, 4);
+  });
+});
+
+test("D-DONO-3012: a quitada a menor entra quitada, o caixa recebe só o pago e a diferença tem origem própria", async (t) => {
+  const { admin, role, tenantId, where, operator, historicalAuthor, input, rows, changeRow, actor, snapshot } = await createMoneyFixture(t);
+  const paga = { ct_canc: "N", ct_apagado: "N", ct_quitado: "S", ct_tipdoc: "55", ct_valorpago: "100,00" };
+  const contas = [
+    changeRow("a-menor", paga, true), changeRow("a-menor-sem-autor", { ...paga, ct_baixado_por: null }, true),
+    changeRow("inteira", { ...paga, ct_valorpago: "125,12" }, true), changeRow("aberta-em-parte", { ...paga, ct_quitado: "N" }, true),
+    changeRow("a-menor-sem-forma", { ...paga, ct_tipdoc: "58" }, true), changeRow("a-menor-sem-banco", { ...paga, ct_banco: "0" }, true),
+  ];
+  const bancos = [{ sourceKey: "001", row: { bc_id: "001", bc_apagado: "N" } }];
+  const prover = createLegacyM04SourceProver({ accounts: bancos.map(({ row }) => row), documentTypes: [["55", "PIX"], ["58", "Fatura"]]
+    .map(([dc_id, dc_descricao]) => ({ dc_id, dc_descricao, dc_apagado: "N" })) });
+  const service = new LegacyImportService(new LegacyImportBatchRunner(createPrismaLegacyImportRepositoryWithYards(role.client, undefined, undefined, prover)));
+  const load = (sourceSnapshot: string) => service.run(actor(operator.id), { ...input, sourceSnapshot, m04Projection: {
+    ...input.m04Projection, reconciliation: true, rows: { ...rows, bancos, contas, patio_split: [] },
+    manifest: { ...input.m04Projection.manifest, bancos: 1, contas: contas.length, patio_split: 0 },
+  } });
+  const differences = () => admin.financialTitleAbatement.findMany({ where, orderBy: { id: "asc" } });
+  await assert.rejects(load("a-menor-1"), /legacy_import_blocking_issues_open/);
+  const accounts = (await new PrismaLegacyReconciliationRepository(role.client).list(tenantId,
+    (await admin.legacyImportBatch.findFirstOrThrow({ where: { ...where, source_snapshot: "a-menor-1" } })).id))
+    .find(({ dimension }) => dimension === "money")?.result as { data: { accounts: { balanced: boolean; review: { sourceKey: string; motives: string[] }[] } } };
+  assert.deepEqual([accounts.data.accounts.balanced, accounts.data.accounts.review.map(({ sourceKey, motives }) => [sourceKey, ...motives])], [true, [
+    ["a-menor-sem-banco", "conta_bancaria_a_confirmar"], ["a-menor-sem-forma", "forma_pagamento_a_confirmar"],
+  ]]);
+  const [, titles, entries] = await snapshot();
+  assert.deepEqual(titles.map((title) => [title.status, title.paid_amount.toFixed(2), title.abatement_amount.toFixed(2)]).sort(), [
+    ["paid", "100.00", "25.12"], ["paid", "100.00", "25.12"], ["paid", "125.12", "0.00"], ["partially_paid", "100.00", "0.00"],
+  ]);
+  assert.equal(entries.reduce((sum, entry) => sum + Math.round(Number(entry.amount) * 100), 0), 42512, "caixa = pago");
+  const recorded = await differences();
+  assert.deepEqual(recorded.map((row) => [row.origin, row.amount.toFixed(2), row.reason, row.created_by]).sort(), [
+    ["legacy", "25.12", "Diferença do sistema antigo", historicalAuthor.id], ["legacy", "25.12", "Diferença do sistema antigo", null],
+  ].sort());
+
+  await t.test("a recarga não duplica título, caixa nem diferença", async () => {
+    const before = await snapshot();
+    await assert.rejects(load("a-menor-2"), /legacy_import_blocking_issues_open/);
+    assert.deepEqual([await snapshot(), await differences()], [before, recorded]);
+  });
+
+  await t.test("as leituras separam a diferença do abatimento, e o estorno não a reabre", async () => {
+    const titlesRepository = new RlsPrismaFinancialTitleRepository(role.client);
+    for (const search of [undefined, "Cliente"]) {
+      const page = await titlesRepository.list({ tenantId, includeDeleted: false, limit: 50, offset: 0, ...(search && { search }) });
+      assert.deepEqual(toFinancialTitleListDto(page).items.map((title) => [title.abatementAmount, title.legacyDifferenceAmount ?? 0, title.openBalanceCents]).sort(), [
+        [0, 0, 0], [0, 0, 2512], [0, 25.12, 0], [0, 25.12, 0],
+      ]);
+    }
+    const settlements = await new RlsPrismaFinancialSettlementRepository(role.client).list({ tenantId, view: "received", limit: 50, offset: 0 });
+    assert.deepEqual(settlements.items.map((item) => [item.abatementCents, item.legacyDifference ?? false, item.authorMissing ?? false]).sort(), [
+      [0, false, false], [0, false, false], [2512, true, false], [2512, true, true],
+    ]);
+    const uow = new PrismaFinancialUnitOfWork(role.client);
+    // Repetir a situação devolve o título com a diferença separada, igual à consulta por id.
+    await admin.userAccessScope.create({ data: { ...where, user_id: operator.id, scope_type: "ORGANIZATION", created_by: operator.id, updated_by: operator.id } });
+    const accountReader = new RlsPrismaAccountReader(role.client);
+    const titleService = new FinancialTitleService(titlesRepository, new RlsPrismaFinancialPeriodCloseRepository(role.client),
+      async (orgId, accountId) => Boolean(await accountReader.findAccount(orgId, accountId)), async () => uow);
+    const titleActor = { tenantId, userId: operator.id, roles: ["finance"], permissions: ["financial_receivables:read", "financial_receivables:update", "financial_payables:read", "financial_payables:update"] };
+    for (const { title_id } of recorded) {
+      const answer = toFinancialTitleDto(await titleService.changeStatus(titleActor as never, title_id, { status: "paid" }));
+      const read = toFinancialTitleDto(await titleService.get(titleActor as never, title_id));
+      for (const title of [answer, read]) assert.deepEqual([title.abatementAmount, "legacyDifferenceAmount" in title && title.legacyDifferenceAmount], [0, 25.12]);
+    }
+    for (const { settlement_entry_id } of recorded) {
+      await assert.rejects(uow.run(tenantId, (ctx) => reverseEntryInUnit(ctx, {
+        tenantId, userId: operator.id, entryId: settlement_entry_id, occurredAt: new Date("2026-12-30T12:00:00Z"), competencia: "2026-12",
+      })), { reason: "legacy_difference_immutable" });
+    }
+    assert.equal((await admin.financialEntry.count({ where: { ...where, reversal_of: { not: null } } })), 0);
+  });
+
+  await t.test("o banco recusa autor vazio na origem normal, origem desconhecida e desfazer com a origem do sistema antigo", async () => {
+    const [row] = recorded;
+    const [free] = entries.filter(({ id }) => !recorded.some(({ settlement_entry_id }) => settlement_entry_id === id));
+    const data = { ...where, title_id: free!.title_id!, settlement_entry_id: free!.id, amount: 1, reason: "Teste sintético" };
+    await assert.rejects(admin.financialTitleAbatement.create({ data }), /financial_title_abatements_author_check/);
+    await assert.rejects(admin.financialTitleAbatement.create({ data: { ...data, origin: "outra", created_by: operator.id } }), /origin_check/);
+    await assert.rejects(admin.financialTitleAbatement.create({ data: { ...data, origin: "legacy", reverses_abatement_id: row!.id } }), /origin_check/);
+    assert.equal((await differences()).length, 2);
+  });
+});
+
+test("ficha de complemento: a conta bancária e a pessoa nascem antes do dinheiro, e repetir a carga não duplica", async (t) => {
+  const { admin, role, where, operator, input, rows, actor, snapshot } = await createMoneyFixture(t);
+  const conta = (ct_id: string, change: Record<string, string | null> = {}): M04SourceRow => ({ sourceKey: ct_id, row: {
+    ct_id, ct_empresa: "1", ct_banco: "7", ct_cliente_forn: "81", ct_receber_pagar: "R", ct_valor: "125,12", ct_emissao: "2020-01-01", ct_vencto: "2020-02-01",
+    ct_quitado: "S", ct_pagto: "2020-02-01", ct_valorpago: "125,12", ct_canc: "N", ct_apagado: "N", ct_tipdoc: "55", ...change,
+  } });
+  const contas = [conta("1"), conta("2", { ct_receber_pagar: "P", ct_cliente_forn: "82" }), conta("3", { ct_banco: "8" })];
+  const bancos = ["7", "8"].map((bc_id) => ({ sourceKey: bc_id, row: { bc_id, bc_empresa: "1", bc_apagado: "N", bc_descricao: `Conta sintética ${bc_id}` } }));
+  const pessoas = ["81", "82"].map((pe_id) => ({ sourceKey: pe_id, row: {
+    pe_id, pe_empresa: "1", pe_razao: `Pessoa sintética ${pe_id}`, pe_ativo: "", pe_apagado: "N", pe_email: `p${pe_id}@example.invalid`,
+  } }));
+  const load = (sourceSnapshot: string, sheet?: unknown, change: object = {}) => loadLegacyFinance(role.client, actor(operator.id), {
+    ...input, sourceSnapshot, ...change, m04Projection: {
+      ...input.m04Projection, rows: { ...rows, bancos, pessoas, contas, patio_split: [] },
+      manifest: { ...input.m04Projection.manifest, bancos: 2, pessoas: 2, contas: 3, patio_split: 0 },
+    },
+  }, { sourceSnapshot, rows: [{ dc_id: "55", dc_descricao: "PIX", dc_apagado: "N" }] }, {
+    partyRoles: { sourceSnapshot, rows: [{ pe_id: "81", pe_cliente: "S", pe_fornecedor: "N" }, { pe_id: "82", pe_cliente: "N", pe_fornecedor: "S" }] },
+    yards: { sourceSnapshot, rows: [["5", "1", "N"], ["6", "2", "N"], ["9", "2", "N"]].map(([pa_id, pa_empresa, pa_apagado]) => ({ pa_id, pa_empresa, pa_apagado })) },
+    ...(sheet !== undefined && { sheet: { version: 1, sourceSnapshot, ...(sheet as object) } }),
+  });
+  const yard = await admin.yard.create({ data: { ...where, branch_id: await insertFilialSql(admin, input.tenantId), name: "Pátio sintético", address: "Endereço sintético" } });
+  const links = () => admin.supplierAccessScope.findMany({ where, orderBy: { id: "asc" } });
+  const mapYard = () => admin.legacyImportBatch.findFirstOrThrow({ where }).then(({ id }) => admin.legacyRecordMap.create({ data: {
+    ...where, source_system: input.sourceSystem, source_table: "patios", source_key: "5", source_key_normalized: "5",
+    target_model: "Yard", target_id: yard.id, relation_type: "1:1", import_batch_id: id,
+  } }));
+  const registries = () => Promise.all([
+    admin.financialAccount.findMany({ where: { ...where, name: { contains: "sintética" } }, orderBy: { id: "asc" } }),
+    admin.customer.findMany({ where, orderBy: { id: "asc" } }), admin.supplier.findMany({ where, orderBy: { id: "asc" } }),
+  ]);
+  const empty = await snapshot();
+  const none = await registries();
+  await assert.rejects(load("sem-ficha"), /legacy_import_blocking_issues_open/);
+  assert.deepEqual(await snapshot(), empty, "sem a ficha nenhum dinheiro entra");
+  assert.deepEqual(await registries(), none, "e nenhum cadastro nasce pela metade");
+
+  const sheet = {
+    accounts: [{ legacyKey: "7", fill: { kind: "bank", bankName: "Banco Sintético", agency: "0001", accountNumber: "12345-6" } }],
+    people: [{ legacyKey: "81", fill: { document: "529.982.247-25" } }, { legacyKey: "82", fill: { document: "11.222.333/0001-81" } }],
+  };
+  await assert.rejects(load("sem-patio", sheet), /legacy_import_blocking_issues_open/);
+  assert.deepEqual([(await registries())[2], await links()], [none[2], []], "o pátio provado ainda não existe no sistema: o fornecedor espera");
+  assert.equal((await snapshot())[1].length, 1, "e a conta dele também");
+  await mapYard();
+  await assert.rejects(load("com-ficha", sheet), /legacy_import_blocking_issues_open/, "a conta do banco 8, sem ficha, segue na lista");
+  const [, titles, entries] = await snapshot();
+  assert.deepEqual(titles.map(({ status, amount }) => [status, amount.toString()]), [["paid", "125.12"], ["paid", "125.12"]]);
+  const [accounts, customers, suppliers] = await registries();
+  const created = accounts.find(({ bank_name }) => bank_name === "Banco Sintético");
+  assert.deepEqual([created?.kind, created?.agency, created?.account_number], ["bank", "0001", "12345-6"]);
+  assert.deepEqual(entries.map(({ account_id }) => account_id), [created?.id, created?.id]);
+  assert.deepEqual([customers.length - none[1].length, suppliers.length - none[2].length], [1, 1]);
+  const linked = await links();
+  const newborn = suppliers.find(({ id }) => !none[2].some((old) => old.id === id));
+  assert.deepEqual(linked.map(({ supplier_id, scope_type, yard_id, is_active, created_by }) => [supplier_id, scope_type, yard_id, is_active, created_by]),
+    [[newborn?.id, "YARD", yard.id, true, operator.id]], "o fornecedor nasce com o pátio das contas dele");
+  assert.equal(await admin.auditLog.count({ where: { ...where, action: "supplier.access_scopes_reconciled", entity_id: newborn!.id } }), 1);
+
+  const before = await snapshot();
+  await assert.rejects(load("com-ficha-2", sheet), /legacy_import_blocking_issues_open/);
+  assert.deepEqual((await snapshot()).slice(0, 3), before.slice(0, 3), "a recarga não cria dinheiro");
+  assert.deepEqual(await registries(), [accounts, customers, suppliers], "nem cadastro");
+  assert.deepEqual(await links(), linked, "nem vínculo");
+});
+
+test("documento ilegível corrigido na ficha: a pessoa nasce com o novo, e o antigo fica como procedência só no de-para da carga", async (t) => {
+  const { admin, role, where, operator, input, rows, actor, snapshot } = await createMoneyFixture(t);
+  const antigo = "529.982.247-2X";
+  const contas = [{ sourceKey: "1", row: {
+    ct_id: "1", ct_empresa: "1", ct_banco: "7", ct_cliente_forn: "81", ct_receber_pagar: "R", ct_valor: "125,12", ct_emissao: "2020-01-01", ct_vencto: "2020-02-01",
+    ct_quitado: "N", ct_canc: "N", ct_apagado: "N", ct_tipdoc: "55",
+  } }];
+  const bancos = [{ sourceKey: "7", row: { bc_id: "7", bc_empresa: "1", bc_apagado: "N", bc_descricao: "Caixa sintético" } }];
+  const pessoas = [{ sourceKey: "81", row: { pe_id: "81", pe_empresa: "1", pe_razao: "Cliente corrigido", pe_ativo: "", pe_apagado: "N", pe_cpfcnpj: antigo, pe_email: "p81@example.invalid" } }];
+  const load = (sourceSnapshot: string, fill: object) => loadLegacyFinance(role.client, actor(operator.id), {
+    ...input, sourceSnapshot, m04Projection: {
+      ...input.m04Projection, rows: { ...rows, bancos, pessoas, contas, patio_split: [] },
+      manifest: { ...input.m04Projection.manifest, bancos: 1, pessoas: 1, contas: 1, patio_split: 0 },
+    },
+  }, { sourceSnapshot, rows: [{ dc_id: "55", dc_descricao: "PIX", dc_apagado: "N" }] }, {
+    partyRoles: { sourceSnapshot, rows: [{ pe_id: "81", pe_cliente: "S", pe_fornecedor: "N" }] }, yards: { sourceSnapshot, rows: [] },
+    sheet: { version: 1, sourceSnapshot, people: [{ legacyKey: "81", fill }], accounts: [{ legacyKey: "7", fill: { kind: "cash" } }] },
+  });
+  const pessoasNovas = () => admin.customer.findMany({ where: { ...where, name: "Cliente corrigido" } });
+  const procedencia = () => admin.legacyRecordMap.findMany({ where: { ...where, source_table: "pessoas.pe_cpfcnpj" } });
+  const document = "529.982.247-25";
+  await assert.rejects(load("sem-confirmar", { document }), /legacy_import_blocking_issues_open/);
+  assert.deepEqual([await pessoasNovas(), await procedencia()], [[], []], "sem confirmação nada se troca");
+  await assert.rejects(load("confirmada", { document, confirmDocumentChange: "sim" }), /legacy_import_blocking_issues_open/, "a pendência anterior espera a decisão");
+  const [nova, ...outras] = await pessoasNovas();
+  assert.deepEqual([nova?.document, outras.length, (await snapshot())[1].length], ["52998224725", 0, 1]);
+  const guardada = await procedencia();
+  assert.deepEqual(guardada.map(({ source_key, target_model, target_id, relation_type, created_by }) => [source_key, target_model, target_id, relation_type, created_by]),
+    [[antigo, "Customer", nova!.id, "1:1", operator.id]]);
+  await assert.rejects(load("confirmada-2", { document, confirmDocumentChange: "sim" }), /legacy_import_blocking_issues_open/);
+  assert.deepEqual([await pessoasNovas(), await procedencia(), (await snapshot())[1].length], [[nova], guardada, 1], "a recarga não duplica");
+  const espalhado = JSON.stringify([await admin.historicalRecord.findMany({ where }), await admin.legacyImportIssue.findMany({ where }), await admin.auditLog.findMany({ where }), nova]);
+  assert.equal(espalhado.includes(antigo), false, "o valor antigo não vai a acervo, lista, auditoria nem cadastro");
+});
+
+test("fornecedor sem pátio provado nasce na filial do de-para aprovado; sem de-para espera, e repetir não duplica", async (t) => {
+  const { admin, role, where, operator, input, rows, actor, snapshot } = await createMoneyFixture(t);
+  const centro = await insertFilialSql(admin, input.tenantId);
+  const norte = await insertFilialSql(admin, input.tenantId);
+  const parada = await insertFilialSql(admin, input.tenantId, { status: "inactive" });
+  const outra = await admin.tenant.create({ data: { name: "Outra organização sintética", slug: "m04-f-" + randomUUID() } });
+  const alheia = await insertFilialSql(admin, outra.id);
+  const conta = (ct_id: string, ct_empresa: string) => ({ sourceKey: ct_id, row: {
+    ct_id, ct_empresa, ct_banco: "7", ct_cliente_forn: "82", ct_receber_pagar: "P", ct_valor: "125,12", ct_emissao: "2020-01-01", ct_vencto: "2020-02-01",
+    ct_quitado: "N", ct_canc: "N", ct_apagado: "N", ct_tipdoc: "55",
+  } });
+  const bancos = [{ sourceKey: "7", row: { bc_id: "7", bc_empresa: "1", bc_apagado: "N", bc_descricao: "Caixa sintético" } }];
+  const pessoas = [{ sourceKey: "82", row: { pe_id: "82", pe_empresa: "1", pe_razao: "Fornecedor da filial", pe_ativo: "", pe_apagado: "N",
+    pe_cpfcnpj: "11.222.333/0001-81", pe_email: "p82@example.invalid" } }];
+  const load = (sourceSnapshot: string, change: object = {}) => loadLegacyFinance(role.client, actor(operator.id), {
+    ...input, sourceSnapshot, ...change, m04Projection: {
+      ...input.m04Projection, rows: { ...rows, bancos, pessoas, contas: [conta("1", "1"), conta("2", "2")], patio_split: [] },
+      manifest: { ...input.m04Projection.manifest, bancos: 1, pessoas: 1, contas: 2, patio_split: 0 },
+    },
+  }, { sourceSnapshot, rows: [{ dc_id: "55", dc_descricao: "PIX", dc_apagado: "N" }] }, {
+    partyRoles: { sourceSnapshot, rows: [{ pe_id: "82", pe_cliente: "N", pe_fornecedor: "S" }] }, yards: { sourceSnapshot, rows: [] },
+    sheet: { version: 1, sourceSnapshot, people: [], accounts: [{ legacyKey: "7", fill: { kind: "cash" } }] },
+  });
+  const mapa = (um: string, dois: string) => ({ sourceOrganizationMapVersion: "v1", sourceOrganizationMap: { 1: um, 2: dois } });
+  const state = async () => [await admin.supplier.count({ where: { ...where, name: "Fornecedor da filial" } }), await admin.supplierAccessScope.count({ where }), (await snapshot())[1].length];
+  const vazio = await state();
+  await assert.rejects(load("sem-mapa"), /legacy_import_blocking_issues_open/);
+  for (const [destino, motivo] of [[alheia, /branch_outside_tenant/], [parada, /branch_inactive/]] as const) await assert.rejects(load("filial-ruim", mapa(destino, destino)), motivo);
+  await assert.rejects(load("duas-filiais", mapa(centro, norte)), /branch_map_multiple_targets/, "a organização carrega o sistema antigo numa filial só");
+  assert.deepEqual(await state(), vazio, "sem de-para bom nada nasce");
+
+  // A pendência da carga sem de-para segue aberta até ser decidida na lista: o lote não fecha, mas o que se comprova entra.
+  await assert.rejects(load("com-mapa", mapa(centro, centro)), /legacy_import_blocking_issues_open/);
+  assert.deepEqual(await state(), [vazio[0]! + 1, vazio[1]! + 1, vazio[2]! + 2], "duas empresas da mesma filial dão um vínculo, e as duas contas entram");
+  const links = await admin.supplierAccessScope.findMany({ where });
+  assert.deepEqual(links.map(({ scope_type, branch_id, yard_id, is_active, created_by }) => [scope_type, branch_id, yard_id, is_active, created_by]), [["BRANCH", centro, null, true, operator.id]]);
+  const audits = await admin.auditLog.findMany({ where: { ...where, action: "supplier.access_scopes_reconciled", entity_id: links[0]!.supplier_id } });
+  assert.deepEqual(audits.map(({ metadata }) => metadata), [{ activated: 1, deactivated: 0 }]);
+  await assert.rejects(load("com-mapa-2", mapa(centro, centro)), /legacy_import_blocking_issues_open/);
+  assert.deepEqual(await admin.supplierAccessScope.findMany({ where }), links, "a recarga não cria vínculo");
+  assert.equal((await state())[2], vazio[2]! + 2, "nem dinheiro");
+  await assert.rejects(load("outra-filial", mapa(norte, norte)), /branch_binding_mismatch/, "a primeira carga fixou a filial da organização");
 });

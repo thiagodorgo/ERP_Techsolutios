@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState, type FormEvent } from "react";
-import { DetailProp } from "../../../components/patterns";
-import { Alert, Button, Checkbox, Input, Modal } from "../../../components/ui";
+import { DetailProp, StatePanel, StatePanelAction } from "../../../components/patterns";
+import { Button, Checkbox, Input, Modal } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
 import { readUserScreenAccess } from "../../users/users.service";
 import type { LegacyArchiveApiContext } from "../legacy-archive.types";
@@ -80,11 +80,9 @@ export function ReactivationDialog({ context, actorId, canApprove, onClose }: {
           </div>
         ) : null}
         {queue.status === "loading" ? <p role="status">Carregando a fila…</p> : null}
-        {queue.status === "denied" ? <Alert title="Acesso não permitido" tone="warning">Só o administrador da empresa consulta e aprova contas antigas.</Alert> : null}
+        {queue.status === "denied" ? <StatePanel tone="forbidden" title="Acesso não permitido" detail="Só o administrador da empresa consulta e aprova contas antigas." /> : null}
         {queue.status === "error" ? (
-          <Alert title="Não foi possível carregar a fila" tone="danger">
-            <Button type="button" variant="secondary" onClick={() => { setQueue({ status: "loading" }); setRevision((value) => value + 1); }}>Tentar de novo</Button>
-          </Alert>
+          <StatePanel tone="error" title="Não foi possível carregar a fila" detail="Verifique a conexão e tente de novo." actions={<StatePanelAction label="Tentar de novo" onClick={() => { setQueue({ status: "loading" }); setRevision((value) => value + 1); }} />} />
         ) : null}
         {queue.status === "ready" && queue.data.items.length === 0 ? <p className="contas-antigas__vazio">Nenhuma conta antiga espera decisão.</p> : null}
         {queue.status === "ready" && queue.data.items.length > 0 ? (

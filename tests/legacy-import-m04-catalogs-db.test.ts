@@ -10,6 +10,7 @@ import { m04CheckpointOf, prepareM04Archive, type M04ProveSource, type M04Source
 import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const url = process.env.DATABASE_URL ?? "";
 assert.ok(url, "M04 catalogs exige DATABASE_URL do backend-postgres.");
@@ -272,7 +273,12 @@ test("T-13/T-14/T-17/T-20 · sete origens pelo runner com segundo operador e zer
       await admin.costCenter.deleteMany({ where });
       await admin.financialCategory.deleteMany({ where });
       await admin.customer.deleteMany({ where });
+      await admin.supplierAccessScope.deleteMany({ where });
+      await admin.auditLog.deleteMany({ where });
       await admin.supplier.deleteMany({ where });
+      await admin.yard.deleteMany({ where });
+      await admin.branch.deleteMany({ where });
+      await admin.user.deleteMany({ where });
       await admin.tenant.deleteMany({ where: { id: tenantId } });
     } finally {
       try { await role.drop(); } finally { await admin.$disconnect(); }
@@ -297,14 +303,16 @@ test("T-13/T-14/T-17/T-20 · sete origens pelo runner com segundo operador e zer
   ];
   rows.auto_socorro = [{ sourceKey: "07", row: { as_id: "07", as_empresa: "2", as_razao: "Prestador M04",
     as_apagado: "N", as_ativo: "S", as_cpfcnpj: "12345678000195", as_email: "provider@example.invalid" } }];
+  const operator = await admin.user.create({ data: { ...where, name: "Importação", email: `${tenantId}@example.invalid` } });
+  const yard = await admin.yard.create({ data: { ...where, branch_id: await insertFilialSql(admin, tenantId), name: "Pátio sintético", address: "Endereço sintético" } });
   const existing = await admin.customer.create({ data: { ...where, name: "Existente", document: "529.982.247-25" } });
   const prove: M04ProveSource = ({ origin }) => {
     if (origin.table === "bancos") return { bankAccount: { institutionSourceKey: "01", agency: "0020", accountNumber: "0004-1" } };
-    if (origin.table === "pessoas") return { financialPartyRole: origin.sourceKey === "10" ? "Supplier" : "Customer" };
-    return {};
+    if (origin.table === "pessoas") return origin.sourceKey === "10" ? { financialPartyRole: "Supplier", supplierYards: ["1"] } : { financialPartyRole: "Customer" };
+    return origin.table === "auto_socorro" ? { supplierYards: ["1"] } : {};
   };
   const input = {
-    tenantId, sourceSystem: "synthetic-m04-seven", sourceSnapshot: "first", actorUserId: randomUUID(),
+    tenantId, sourceSystem: "synthetic-m04-seven", sourceSnapshot: "first", actorUserId: operator.id,
     extractorVersion: "fixture", transformerVersion: "fixture", dictionaryVersion: "fixture",
     scope: "finance", manifest: {}, tables: [], columns: [],
     m04Projection: {
@@ -354,6 +362,11 @@ test("T-13/T-14/T-17/T-20 · sete origens pelo runner com segundo operador e zer
   const repository = new PrismaLegacyImportRepository(
     client as unknown as PrismaClient, undefined, undefined, undefined, undefined, undefined, prove,
   );
+  const seed = await repository.createBatch(tenantId, { ...input, sourceSnapshot: "patios" });
+  await admin.legacyRecordMap.create({ data: {
+    ...where, source_system: input.sourceSystem, source_table: "patios", source_key: "1", source_key_normalized: "1",
+    target_model: "Yard", target_id: yard.id, relation_type: "1:1", import_batch_id: seed.id,
+  } });
   const project = t.mock.method(repository, "projectM04Archive");
   const runner = new LegacyImportBatchRunner(repository);
   const first = await loadCatalogWithBlockingHold(admin, runner, input);
@@ -372,6 +385,7 @@ test("T-13/T-14/T-17/T-20 · sete origens pelo runner com segundo operador e zer
     categories: await admin.financialCategory.findMany(byId),
     customers: await admin.customer.findMany(byId),
     suppliers: await admin.supplier.findMany(byId),
+    links: await admin.supplierAccessScope.findMany(byId),
     maps: await admin.legacyRecordMap.findMany(byId),
     archive: await admin.historicalRecord.findMany(byId),
     issues: await admin.legacyImportIssue.findMany(byId),
@@ -388,8 +402,11 @@ test("T-13/T-14/T-17/T-20 · sete origens pelo runner com segundo operador e zer
     ["06", ["pessoas", "Customer", confirmed.customers.find(({ name }) => name === "Cliente M04")?.id]],
     ["07", ["auto_socorro", "Supplier", confirmed.suppliers.find(({ name }) => name === "Prestador M04")?.id]],
     ["10", ["pessoas", "Supplier", confirmed.suppliers.find(({ name }) => name === "Fornecedor financeiro")?.id]],
+    ["1", ["patios", "Yard", yard.id]],
   ]));
   assert.ok([...targets.values()].every(([, , id]) => id));
+  assert.deepEqual(confirmed.links.map(({ supplier_id, yard_id }) => [supplier_id, yard_id]).sort(),
+    confirmed.suppliers.map(({ id }) => [id, yard.id]).sort(), "todo fornecedor nasce com pátio");
   assert.equal(confirmed.institutions.length, 1);
   assert.deepEqual(confirmed.accounts.map(({ bank_name, kind, currency, agency, account_number, opening_balance }) =>
     [bank_name, kind, currency, agency, account_number, opening_balance.toString()]),

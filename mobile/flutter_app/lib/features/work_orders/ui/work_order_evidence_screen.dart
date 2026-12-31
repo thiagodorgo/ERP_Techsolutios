@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/evidence/evidence_picker.dart';
+import '../../../core/evidence/evidence_document_picker.dart';
 import '../../../core/permissions/permission_resolver.dart';
 import '../../../core/sync/auto_sync_coordinator.dart';
 import '../../../core/sync/sync_models.dart';
@@ -93,9 +94,11 @@ class _WorkOrderEvidenceScreenState
     if (_busy || !_canAttach) return;
     setState(() => _busy = true);
     try {
-      final source = await showEvidenceSourcePicker(context);
-      if (source == null || !mounted) return;
-      final photo = await ref.read(evidencePickerProvider).pickImage(source);
+      final photo = await pickWorkOrderEvidence(
+        context,
+        images: ref.read(evidencePickerProvider),
+        documents: ref.read(evidenceDocumentPickerProvider),
+      );
       if (photo == null ||
           !mounted ||
           !_canAttach ||
@@ -107,7 +110,9 @@ class _WorkOrderEvidenceScreenState
         fileName: photo.fileName,
         mimeType: photo.mimeType,
         sizeBytes: photo.sizeBytes,
-        captureSource: source.name,
+        captureSource: photo.mimeType == 'application/pdf'
+            ? 'document'
+            : photo.captureSource.name,
         checksum: photo.sha256,
         bytes: photo.bytes,
         draft: true,
@@ -115,14 +120,16 @@ class _WorkOrderEvidenceScreenState
       if (mounted) _reload(repository);
     } on EvidenceTooLargeException {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text(kEvidenceTooLargeMessage)));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Use foto JPG, PNG ou PDF de até 10 MB'),
+          ),
+        );
       }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Não foi possível guardar a foto.')),
+          const SnackBar(content: Text('Não foi possível guardar o arquivo.')),
         );
       }
     } finally {
@@ -217,6 +224,7 @@ class _WorkOrderEvidenceScreenState
               ArquivoEvidencia(
                 id: evidence.localId,
                 titulo: evidence.fileName,
+                documento: evidence.mimeType == 'application/pdf',
                 descricao: evidence.caption ?? '',
                 envio: switch ((evidence.syncStatus, evidence.uploadStatus)) {
                   (SyncStatus.local, _) => EnvioEvidencia.rascunho,

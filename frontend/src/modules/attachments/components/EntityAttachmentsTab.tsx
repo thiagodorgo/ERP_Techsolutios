@@ -1,8 +1,9 @@
+import { StatePanel } from "../../../components/patterns";
 import { Download, Eye, FileText, Plus, RefreshCw, Trash2 } from "lucide-react";
 import type { CSSProperties, RefObject } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 
-import { Alert, Badge, Button, EmptyState, ErrorState, SearchBar, Skeleton } from "../../../components/ui";
+import { Alert, Badge, Button, SearchBar, Skeleton } from "../../../components/ui";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ApiError } from "../../../services/api/client";
@@ -29,28 +30,7 @@ const STATUS_META: Record<AttachmentStatus, { label: string; tone: "success" | "
   rejected: { label: "Rejeitado", tone: "danger" },
   scan_failed: { label: "Falha na verificação", tone: "warning" },
 };
-
-const sectionStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-16)" };
-const blockStyle: CSSProperties = {
-  border: "1px solid var(--border-subtle)",
-  borderRadius: "var(--radius-8)",
-  background: "var(--surface-panel)",
-  padding: "var(--space-16)",
-};
-const blockTitleStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 700, margin: 0 };
-const summaryGridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
-  gap: "var(--space-12)",
-  marginTop: "var(--space-12)",
-};
-const summaryLabelStyle: CSSProperties = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".3px" };
-const summaryValueStyle: CSSProperties = { fontSize: "var(--text-sm)", marginTop: "var(--space-2)" };
-const toolbarStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between", marginTop: "var(--space-12)" };
-const toolbarActionsStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
 const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const fileCellStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)" };
-const rowActionsStyle: CSSProperties = { display: "inline-flex", gap: "var(--space-6)", justifyContent: "flex-end" };
 
 // ── Componente conectado (montado nos consumidores) ──────────────────────────
 export function EntityAttachmentsTab({
@@ -242,29 +222,29 @@ export function EntityAttachmentsView({
     ? items.find((item) => item.id === preview?.attachment.id && isPreviewablePdf(item))
     : undefined;
   return (
-    <section style={sectionStyle}>
+    <section className="ondas-entityattachmentstab-1" >
       {summary && summary.length > 0 ? (
-        <div style={blockStyle}>
-          <h3 style={blockTitleStyle}>Detalhes do Registro</h3>
-          <dl style={summaryGridStyle}>
+        <div className="ondas-entityattachmentstab-2" >
+          <h3 className="ondas-entityattachmentstab-3" >Detalhes do Registro</h3>
+          <dl className="ondas-entityattachmentstab-4" >
             {summary.map((field) => (
               <div key={field.label}>
-                <dt style={summaryLabelStyle}>{field.label}</dt>
-                <dd style={summaryValueStyle}>{field.value || "—"}</dd>
+                <dt className="ondas-entityattachmentstab-5" >{field.label}</dt>
+                <dd className="ondas-entityattachmentstab-6" >{field.value || "—"}</dd>
               </div>
             ))}
           </dl>
         </div>
       ) : null}
 
-      <div style={blockStyle}>
+      <div className="ondas-entityattachmentstab-2" >
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "var(--space-8)", flexWrap: "wrap" }}>
-          <h3 style={blockTitleStyle}>Arquivos</h3>
+          <h3 className="ondas-entityattachmentstab-3" >Arquivos</h3>
         </div>
 
-        <div style={toolbarStyle}>
+        <div className="ondas-entityattachmentstab-7" >
           <SearchBar value={filter} onChange={onFilterChange} placeholder="Filtrar por nome, extensão ou tipo…" />
-          <div style={toolbarActionsStyle}>
+          <div className="ondas-entityattachmentstab-8" >
             <Button type="button" size="sm" variant="secondary" onClick={onRefresh} disabled={busy} aria-label="Atualizar lista de arquivos">
               <RefreshCw size={14} aria-hidden /> Atualizar
             </Button>
@@ -305,11 +285,11 @@ export function EntityAttachmentsView({
 
         <div style={{ marginTop: "var(--space-12)" }}>
           {forbidden ? (
-            <ErrorState title="Acesso não permitido" detail="Você não tem permissão para ver os arquivos deste registro." />
+            <StatePanel tone="forbidden" title="Acesso não permitido" detail="Você não tem permissão para ver os arquivos deste registro." />
           ) : loading && items.length === 0 ? (
             <Skeleton lines={4} />
           ) : items.length === 0 ? (
-            <EmptyState title="Nenhum registro encontrado" detail="Nenhum arquivo foi anexado a este registro até o momento." />
+            <StatePanel tone="empty" title="Nenhum registro encontrado" detail="Nenhum arquivo foi anexado a este registro até o momento." />
           ) : (
             <div className="ui-table-wrap">
               <table className="ui-table">
@@ -369,7 +349,7 @@ export function AttachmentRow({
     <tr>
       <td style={{ fontVariantNumeric: "tabular-nums" }}>{attachment.uploadedAt}</td>
       <td>
-        <div style={fileCellStyle}>
+        <div className="ondas-entityattachmentstab-9" >
           <FileText size={15} aria-hidden style={{ color: "var(--text-secondary)", flexShrink: 0 }} />
           <span style={{ fontWeight: 600, wordBreak: "break-word" }} title={size !== "—" ? `${attachment.fileName} · ${size}` : attachment.fileName}>
             {attachment.extension}
@@ -383,7 +363,7 @@ export function AttachmentRow({
         </span>
       </td>
       <td>
-        <div style={rowActionsStyle}>
+        <div className="ondas-entityattachmentstab-10" >
           {onPreview ? (
             <Button type="button" size="sm" variant="secondary" disabled={busy || !downloadable} onClick={onPreview} aria-label={`Visualizar ${attachment.fileName}`}>
               <Eye size={14} aria-hidden /> Visualizar PDF

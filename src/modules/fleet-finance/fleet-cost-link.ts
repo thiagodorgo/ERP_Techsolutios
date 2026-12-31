@@ -219,7 +219,7 @@ export async function removeFleetCostScheduleInUnit(
   actor: FleetCostActor,
   sourceType: FinancialTitleSourceType,
   sourceId: string,
-  options: { readonly requireRemoval: boolean },
+  options: { readonly requireRemoval: boolean; readonly assertTitleAccess?: (title: FinancialTitle) => Promise<void> },
 ): Promise<{ readonly removed: FinancialTitle[]; readonly kept: FinancialTitle[] }> {
   const page = await ctx.titles.list({
     tenantId: actor.tenantId, sourceTypes: [sourceType], sourceId,
@@ -241,6 +241,7 @@ export async function removeFleetCostScheduleInUnit(
     if (!locked || locked.deletedAt) {
       throw new FinancialTitleError(409, "FINANCIAL_TITLE_CONFLICT", "title_status_conflict", "A conta mudou; tente novamente.");
     }
+    await options.assertTitleAccess?.(locked);
     if (
       locked.paidAmount > 0 || locked.abatementAmount > 0 ||
       (await ctx.abatements.findActiveByTitle(actor.tenantId, locked.id)) ||

@@ -6,6 +6,7 @@ import {
   type AuctionLotDispatchRepository,
 } from "./auction-lot-dispatch.repository.js";
 import { AuctionLotDispatchService } from "./auction-lot-dispatch.service.js";
+import { createAuctionLotMailerFromEnv, DisabledAuctionLotMailer } from "./auction-lot-mailer.js";
 import { InMemoryAuctionReturnRepository } from "./auction-return.repository.js";
 import { AuctionReturnService } from "./auction-return.service.js";
 import { createDefaultAuctionService } from "./auction.service.js";
@@ -43,7 +44,7 @@ async function buildParts(): Promise<{
 export async function createDefaultAuctionLotDispatchService(): Promise<AuctionLotDispatchService> {
   singleton ??= buildParts().then(({ repository, accessScopes, yardBranches }) => new AuctionLotDispatchService(repository, accessScopes, {
     senderDomain: env.AUCTION_LOT_SENDER_DOMAIN,
-    providerAvailable: false,
+    providerAvailable: !(createAuctionLotMailerFromEnv() instanceof DisabledAuctionLotMailer),
     portalBaseUrl: env.PORTAL_CORS_ORIGINS[0] ?? "",
   }, yardBranches));
   return singleton;

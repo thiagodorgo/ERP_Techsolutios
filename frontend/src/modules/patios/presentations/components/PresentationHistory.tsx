@@ -121,13 +121,13 @@ function Photos({ item, context, onRefused }: Props) {
 }
 
 // Colunas que descem em tela estreita (924 px) em vez de espremer o texto.
-export const DETAIL_COLUMNS = { gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))" } as const;
+export const DETAIL_COLUMNS_CLASS = "ondas-apresentacoes-colunas";
 
 type Props = { readonly item: PresentationItem; readonly context: PresentationsApiContext; readonly onRefused: () => void };
 
 export function PresentationHistory(props: Props) {
   return (
-    <div className="pat-ab-detail-grid" style={DETAIL_COLUMNS}>
+    <div className={`pat-ab-detail-grid ${DETAIL_COLUMNS_CLASS}`}>
       <Events {...props} />
       {props.context.permissions?.includes("impound:read") ? <Photos {...props} /> : null}
     </div>

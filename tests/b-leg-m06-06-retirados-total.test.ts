@@ -1,3 +1,4 @@
+import { seedMemoryConfirmedWinner } from "./helpers/auction-confirmed-winner.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -90,6 +91,7 @@ test("T-ADB05 (memória) — soma exata da relação antes de paginar e sob alç
       });
     };
     seedAttempt({ roundNumber: 1, outcome: "SOLD", soldAmount });
+    await seedMemoryConfirmedWinner(tenantId, processId, winner.id);
     await pickupService.authorizePickup(writer, processId, {
       winner_party_id: winner.id, collector_party_id: winner.id,
       transport: { modality: "TOWED", plate: "XYZ1A23", carrier_name: "Transportador sintético" },

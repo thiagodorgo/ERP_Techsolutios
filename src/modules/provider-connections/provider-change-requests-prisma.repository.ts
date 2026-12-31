@@ -5,6 +5,7 @@ import { databaseErrorCodes } from "../../database/transient-db-error.js";
 import type { VaultKeyProvider } from "../subscription-billing/vault/vault-keys.js";
 import { rejectWrite, sealCredentialRow } from "./credential-write.js";
 import { assignmentTransaction } from "./provider-assignments-prisma.repository.js";
+import { ProviderAuthorityPrismaReader } from "./provider-authority-prisma.reader.js";
 import { createProviderAssignmentsRepository } from "./provider-assignments.repository.js";
 import {
   PROTECTED_CONTEXT, type ChangeTargetConnection, type ProviderApprovalBasis, type ProviderChangeActor,
@@ -24,6 +25,7 @@ interface RequestRow {
   pending_key_version: number | null; value_mac: Uint8Array | null; value_mac_key_version: number | null;
   state_hash: string; request_digest: string; reason: string; proposed_by: string; proposed_at: Date; expires_at: Date;
   status: string; approval_basis: string | null; decided_by: string | null; decided_at: Date | null; decision_reason: string | null;
+  confirmer_designation_id: string | null;
 }
 
 const columns = Prisma.sql`id, operation, connection_id, yard_ids, credential_kind,
@@ -58,6 +60,8 @@ function toRequest(row: RequestRow): ProviderChangeRequest {
     decidedBy: row.decided_by,
     decidedAt: row.decided_at,
     decisionReason: row.decision_reason,
+    confirmerDesignationId: row.confirmer_designation_id ?? null,
+    confirmedVia: row.approval_basis === null ? null : row.confirmer_designation_id ? "designated" : "group_manager",
   };
 }
 
@@ -69,12 +73,17 @@ export function changeRequestTransaction(tx: Tx, actor: ProviderChangeActor, key
   const { tenantId, userId } = actor;
   const { kind, environment } = PROTECTED_CONTEXT;
   const assignments = assignmentTransaction(tx, actor);
+  const authority = new ProviderAuthorityPrismaReader(tx, tenantId);
   // O pedido já passou pela autoridade e pelo alcance; aqui só a recusa da rota direta é dispensada.
   const confirmedAssignments = (trail: ProviderChangeTrail) => createProviderAssignmentsRepository(
     (_, work) => work(assignmentTransaction(tx, actor, trail)), { confirmed: true });
   const wholeOrganization = async () => ({ type: "organization" }) as const;
 
   return {
+    lockLiveConfirmerDesignation: userId => authority.lockLiveConfirmerDesignation(userId),
+    isOrganizationInGroupToday: groupId => authority.isOrganizationInGroupToday(groupId),
+    listConfirmationCandidates: () => authority.listConfirmationCandidates(),
+    readUserManagementReach: userId => authority.readUserManagementReach(userId),
     async expireOverdue(exceptId) {
       // SKIP LOCKED: pedido que outra pessoa está decidindo agora é encerrado por essa decisão.
       const rows = await tx.$queryRaw<RequestRow[]>`
@@ -231,7 +240,8 @@ export function changeRequestTransaction(tx: Tx, actor: ProviderChangeActor, key
     if (closing.status === "expired") return Prisma.empty;
     if (closing.status === "stale") return Prisma.sql`decided_by = ${userId}::uuid, decided_at = decision.observed_at,`;
     const basis = closing.status === "applied" ? closing.approvalBasis : null;
-    return Prisma.sql`approval_basis = ${basis}, decided_by = ${closing.decidedBy}::uuid, decided_at = decision.observed_at,
+    const designationId = closing.status === "applied" ? closing.confirmerDesignationId : null;
+    return Prisma.sql`approval_basis = ${basis}, decided_by = ${closing.decidedBy}::uuid, confirmer_designation_id = ${designationId}::uuid, decided_at = decision.observed_at,
           decision_reason = ${closing.decisionReason},`;
   }
 }

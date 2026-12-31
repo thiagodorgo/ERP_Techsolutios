@@ -143,7 +143,7 @@ const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
   screen("platform.tenantDetail", "/platform/tenants/:tenantId", ["platform:tenants:read"]),
   screen("platform.tenantModules", "/platform/tenants/:tenantId/modules", ["platform:modules:manage"]),
   screen("platform.billingOperations", "/platform/billing", ["platform:billing:read"]),
-  screen("platform.legacyCutover", "/platform/legacy-cutover", ["legacy_import:read"]),
+  screen("platform.legacyCutover", "/platform/legacy-cutover", ["legacy_import:read", "screen:tenant.legacyRollback"]),
   screen("operations.approvalDetail", "/approvals/:approvalId", ["work_orders:read"], [
     "GET /api/v1/approvals/:approvalId",
     "POST /api/v1/approvals/:approvalId/approve",
@@ -215,6 +215,7 @@ export const TENANT_SCREEN_PERMISSION_KEYS = SCREEN_ACCESS_CATALOG
 // só o padrão é derivado — ação e módulo não são concedidos por este caminho.
 // EM-FROTAC-R6 (D-DONO-2112-PEDIDOS-COMPRA-ACESSO-NOMINAL; #921): tela de Frota só por concessão nominal auditada.
 const NOMINAL_ONLY_SCREEN_KEYS: ReadonlySet<string> = new Set<string>([
+  "screen:telemetry.rastreamento", "screen:telemetry.quilometragem",
   ...FLEET_SCREEN_PERMISSION_KEYS,
   ...Object.keys(FINANCE_SUBSCREEN_READ),
   "screen:registry.authorityCredentials",

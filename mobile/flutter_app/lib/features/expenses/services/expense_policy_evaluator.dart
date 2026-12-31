@@ -13,7 +13,7 @@ class ExpensePolicyEvaluator {
 
     final violations = <PolicyViolation>[];
 
-    for (final item in report.items) {
+    for (final item in report.activeItems) {
       final limit = policy.categoryLimits[item.categoryId];
       if (limit != null && item.amount > limit) {
         violations.add(

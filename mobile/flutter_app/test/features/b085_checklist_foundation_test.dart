@@ -18,6 +18,7 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_lo
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_detail_screen.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/ui/signature_pad.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -45,6 +46,7 @@ const _sessionFull = BootstrapSession(
     'work_orders:status',
     'checklist_runs:read',
     'checklist_runs:update',
+    'checklist_runs:acknowledge',
   }),
 );
 
@@ -456,7 +458,7 @@ void main() {
   });
 
   group('ChecklistAcknowledgementScreen (B-085)', () {
-    testWidgets('13. botao Confirmar desabilitado sem nome e sem checkbox', (
+    testWidgets('13. botao Confirmar desabilitado sem preencher nada', (
       tester,
     ) async {
       await tester.pumpWidget(_wrapAck());
@@ -468,23 +470,33 @@ void main() {
       expect(btn.onPressed, isNull);
     });
 
-    testWidgets('14. botao Confirmar habilitado com nome + checkbox marcado', (
-      tester,
-    ) async {
-      await tester.pumpWidget(_wrapAck());
-      await tester.pumpAndSettle();
+    testWidgets(
+      '14. botao Confirmar so habilita com nome, papel, assinatura e checkbox',
+      (tester) async {
+        bool habilitado() =>
+            tester
+                .widget<FilledButton>(
+                  find.widgetWithText(FilledButton, 'Confirmar ciência'),
+                )
+                .onPressed !=
+            null;
+        await tester.pumpWidget(_wrapAck());
+        await tester.pumpAndSettle();
 
-      await tester.enterText(find.byType(TextField).first, 'Joao da Silva');
-      await tester.pump();
+        await tester.enterText(find.byType(TextField).first, 'Joao da Silva');
+        await tester.enterText(find.byType(TextField).last, 'Proprietario');
+        await tester.ensureVisible(find.byType(Checkbox));
+        await tester.tap(find.byType(Checkbox));
+        await tester.pumpAndSettle();
+        expect(habilitado(), isFalse, reason: 'falta a assinatura');
 
-      await tester.tap(find.byType(Checkbox));
-      await tester.pump();
-
-      final btn = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Confirmar ciência'),
-      );
-      expect(btn.onPressed, isNotNull);
-    });
+        await tester.ensureVisible(find.byType(SignaturePad));
+        await tester.pumpAndSettle();
+        await tester.drag(find.byType(SignaturePad), const Offset(60, 20));
+        await tester.pumpAndSettle();
+        expect(habilitado(), isTrue);
+      },
+    );
   });
 
   group('WorkOrderDetailScreen — navegacao para Checklist (B-085)', () {

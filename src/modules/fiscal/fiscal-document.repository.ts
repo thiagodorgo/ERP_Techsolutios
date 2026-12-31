@@ -3,6 +3,9 @@ import { projectNfseReleasePending } from "./nfse-release-pending.js";
 // durável de despacho numa transação só), idempotência (tenant_id, actor_id, client_action_id) com digest privado
 // e exclusividade (tenant_id, charge_id, document_type). A chamada externa NUNCA acontece aqui.
 import { createHash, randomUUID } from "node:crypto";
+import { env } from "../../config/env.js";
+import { PRIVATE_NFSE_REJECTION_MESSAGE } from "./providers/private/private-nfse.contract.js";
+import { assertPrivateNfseReservation, isPrivateNfseProvider } from "./providers/private/private-nfse.selection.js";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import type { ImpoundRelease } from "../release/release.types.js";
 import type { CustodyEvent } from "../impound/impound.types.js";
@@ -37,6 +40,8 @@ import {
 import type { FiscalServiceClassification, FiscalTaxRule, TenantFiscalSetting } from "./fiscal.types.js";
 
 export type ReserveFiscalDocumentInput = {
+  /** Evidência interna do portão do cofre; nunca aceita de DTO. */
+  readonly privateCredentialVerified?: boolean;
   readonly tenantId: string;
   readonly actorId: string;
   readonly clientActionId: string;
@@ -97,8 +102,8 @@ export interface FiscalDocumentRepository {
   markProcessing(tenantId: string, documentId: string, externalId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined>;
   markNationalConfirmed(tenantId: string, documentId: string, confirmation: NationalFiscalDocumentConfirmation): Promise<FiscalDocument | undefined>;
   markRejected(tenantId: string, documentId: string, code: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined>;
-  markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined>;
-  releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend?: boolean): Promise<void>;
+  markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number, retryAt?: Date): Promise<FiscalDocument | undefined>;
+  releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend?: boolean, retryAt?: Date): Promise<void>;
   reset?(): void;
   readNfseForProcess(input: NfseReadInput): Promise<Awaited<ReturnType<typeof resolveNfseReadContext>> | undefined>;
   readNfseSummary(input: NfseSummaryInput): Promise<NfseSummarySource>;
@@ -486,6 +491,8 @@ export function buildFiscalDocumentRecord(
   const amountCents = parseCanonicalAmountCents(context.charge.totalAmount);
   const issCents = calculateIssCents(amountCents, input.taxRule, businessDate);
   const serviceSnapshot: FiscalDocumentServiceSnapshot = {
+    ...(input.classification.nationalServiceCode ? { nationalServiceCode: input.classification.nationalServiceCode } : {}),
+    isWithheld: input.classification.isWithheld,
     serviceCode: input.classification.serviceCode,
     ...(context.charge.fiscalOrigin ? {
       chargeKind: context.charge.kind,
@@ -852,6 +859,13 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
   }
 
   private persistReservation(input: ReserveFiscalDocumentInput, record: FiscalDocument): FiscalDocument {
+    assertPrivateNfseReservation(input.issuerSetting, input.tenantId, env.NFSE_PRIVATE_PROVIDERS_ENABLED, input.privateCredentialVerified === true, input.classification.nationalServiceCode);
+    const privateProvider = isPrivateNfseProvider(input.issuerSetting.providerCode);
+    if (privateProvider && input.issuerSetting.providerRoute !== "national") {
+      const document = { ...record, providerCode: input.issuerSetting.providerCode, providerContractVersion: input.issuerSetting.providerContractVersion };
+      this.rows.push(document);
+      return document;
+    }
     const series = configuredSeries(input.issuerSetting);
     const key = JSON.stringify([
       input.tenantId, input.issuerSetting.issuerDocument, input.issuerSetting.issuerMunicipalityCode, series,
@@ -860,6 +874,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     const document = {
       ...record,
       ...nationalDps(input.issuerSetting, series, next),
+      ...(privateProvider ? { providerCode: input.issuerSetting.providerCode, providerContractVersion: input.issuerSetting.providerContractVersion, dpsId: undefined } : {}),
     };
     this.sequences.set(key, next);
     this.rows.push(document);
@@ -950,27 +965,28 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       dispatchLeaseUntil: null,
       dispatchGeneration: (row.dispatchGeneration ?? 0) + 1,
       failureCode: code,
+      ...(code === "private_provider_rejected" ? { rejectionMessage: PRIVATE_NFSE_REJECTION_MESSAGE } : {}),
       updatedAt: at,
     }));
   }
 
-  async markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined> {
+  async markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number, retryAt?: Date): Promise<FiscalDocument | undefined> {
     const current = await this.findById(tenantId, documentId);
     if (!current || !this.canFinishDispatch(current, expectedGeneration, ["LEASED", "SENT", "UNKNOWN"])) return undefined;
     return this.mutate(tenantId, documentId, (row) => ({
       ...row,
       status: "UNKNOWN",
       dispatchState: "UNKNOWN",
-      dispatchLeaseUntil: null,
+      dispatchLeaseUntil: retryAt ?? null,
       dispatchGeneration: (row.dispatchGeneration ?? 0) + 1,
       updatedAt: at,
     }));
   }
 
-  async releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend = false): Promise<void> {
+  async releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend = false, retryAt?: Date): Promise<void> {
     const current = await this.findById(tenantId, documentId);
     if (!current || !this.canFinishDispatch(current, expectedGeneration, ["LEASED", "SENT"])) return;
-    this.replace(current, { ...current, dispatchState: knownNoSend || current.dispatchState === "LEASED" ? "PENDING" : "UNKNOWN", dispatchLeaseUntil: null, dispatchGeneration: (current.dispatchGeneration ?? 0) + 1, updatedAt: new Date() });
+    this.replace(current, { ...current, dispatchState: knownNoSend || current.dispatchState === "LEASED" ? "PENDING" : "UNKNOWN", dispatchLeaseUntil: retryAt ?? null, dispatchGeneration: (current.dispatchGeneration ?? 0) + 1, updatedAt: new Date() });
   }
 
   reset(): void {

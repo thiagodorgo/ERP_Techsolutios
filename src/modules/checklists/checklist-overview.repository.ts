@@ -79,9 +79,7 @@ export class InMemoryChecklistOverviewRepository implements ChecklistOverviewRep
     if (!loaded || !overviewRowVisible(loaded.row, scope)) return undefined;
     const { row, workOrder, process } = loaded;
     return {
-      runId: row.runId,
-      subject: row.subject,
-      workOrderId: row.workOrderId,
+      ...row,
       serviceDetails: workOrder?.serviceDetails,
       ...(process
         ? {

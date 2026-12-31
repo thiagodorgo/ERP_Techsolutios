@@ -1,11 +1,11 @@
-import { AlarmClock, AlertTriangle, BellRing, CalendarClock, CheckCircle2, Download, History, Inbox, Search, type LucideIcon } from "lucide-react";
+import { AlarmClock, AlertTriangle, BellRing, CalendarClock, CheckCircle2, Download, History, Inbox, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
+import { useCompactOperationalTable } from "../../../../hooks/useCompactOperationalTable";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseTable } from "../../../../components/dense-list";
-import { KpiStatCard, PageHeader, StaleDataBanner, StatusPill, TablePager } from "../../../../components/patterns";
-import { EmptyState, ErrorState } from "../../../../components/ui";
+import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill, TablePager } from "../../../../components/patterns";
 import { SingleDesignNotice } from "../../../appearance/SingleDesignNotice";
 import {
   daysSince,
@@ -125,10 +125,6 @@ function Header({ model }: { readonly model: NotificacoesViewModel }) {
       actions={
         forbidden ? undefined : (
           <>
-            <div className="pat-header-search">
-              <Search size={15} aria-hidden="true" />
-              <input type="search" value={model.plate} onChange={(event) => model.onPlate(event.target.value)} placeholder="Buscar pela placa" aria-label="Buscar pela placa" />
-            </div>
             {model.onSeals ? (
               <button type="button" className="pat-btn" onClick={model.onSeals}>Selos de autoridade</button>
             ) : null}
@@ -245,8 +241,8 @@ function SituationFilter({ shared }: { readonly shared: Shared }) {
   );
 }
 
-function queueColumns(): readonly DenseColumn<ToNotifyItem>[] {
-  return [
+function queueColumns(compact: boolean): readonly DenseColumn<ToNotifyItem>[] {
+  const columns: readonly DenseColumn<ToNotifyItem>[] = [
     { key: "placa", header: "PLACA", width: 110, render: (item) => <PlateCell plate={item.plate} /> },
     { key: "veiculo", header: "VEÍCULO", render: (item) => vehicleLabel(item) },
     { key: "tipo", header: "NOTIFICAÇÃO", width: "26%", render: (item) => item.kindLabel },
@@ -254,10 +250,13 @@ function queueColumns(): readonly DenseColumn<ToNotifyItem>[] {
     { key: "prazo", header: "PRAZO", width: 150, tabular: true, render: (item) => <ShortDue item={item} /> },
     { key: "situacao", header: "SITUAÇÃO", width: 104, render: (item) => <QueueSituation item={item} /> },
   ];
+  if (!compact) return columns;
+  const widths: Record<string, string> = { placa: "22%", tipo: "28%", prazo: "28%", situacao: "22%" };
+  return columns.filter((column) => column.key in widths).map((column) => ({ ...column, width: widths[column.key] }));
 }
 
-function trailColumns(now: Date): readonly DenseColumn<TrailItem>[] {
-  return [
+function trailColumns(now: Date, compact: boolean): readonly DenseColumn<TrailItem>[] {
+  const columns: readonly DenseColumn<TrailItem>[] = [
     { key: "alerta", header: "", width: 30, render: (item) => <DeliveryAlert delivery={item.delivery} now={now} /> },
     { key: "placa", header: "PLACA", width: 92, render: (item) => <PlateCell plate={item.vehicle.plate} /> },
     { key: "veiculo", header: "VEÍCULO", width: 170, render: (item) => vehicleLabel(item.vehicle) },
@@ -273,6 +272,9 @@ function trailColumns(now: Date): readonly DenseColumn<TrailItem>[] {
       render: (item) => <StatusPill sm label={item.statusLabel} bg={STATUS_TONES[item.status].bg} fg={STATUS_TONES[item.status].fg} />,
     },
   ];
+  if (!compact) return columns;
+  const widths: Record<string, string> = { placa: "22%", tipo: "28%", retorno: "28%", situacao: "22%" };
+  return columns.filter((column) => column.key in widths).map((column) => ({ ...column, width: widths[column.key], ...(column.key === "retorno" ? { header: "RETORNO" } : {}), ...(column.key === "placa" ? { render: (item: TrailItem) => <span className="nt-placa-compacta"><DeliveryAlert delivery={item.delivery} now={now} /><PlateCell plate={item.vehicle.plate} /></span> } : {}) }));
 }
 
 function queueTitle(item: ToNotifyItem, key: string): string | undefined {
@@ -285,15 +287,10 @@ function trailTitle(item: TrailItem, key: string): string | undefined {
 
 function ListState({ shared }: { readonly shared: Shared }): ReactNode | null {
   const { model, onQueue, total } = shared;
-  if (model.status === "forbidden") return <EmptyState title="Acesso não permitido" detail="O seu perfil não tem permissão para ver as notificações do pátio. Fale com o administrador da organização." />;
+  if (model.status === "forbidden") return <StatePanel tone="forbidden" title="Acesso não permitido" detail="O seu perfil não tem permissão para ver as notificações do pátio. Fale com o administrador da organização." />;
   if (model.status === "error")
     return (
-      <div className="pat-table__empty" role="alert">
-        <ErrorState title="Não foi possível carregar as notificações" detail="Verifique a conexão e tente novamente. Se o problema continuar, avise o suporte da organização." />
-        <button type="button" className="pat-btn" onClick={model.onRetry}>
-          Tentar novamente
-        </button>
-      </div>
+      <StatePanel tone="error" title="Não foi possível carregar as notificações" detail="Verifique a conexão e tente novamente. Se o problema continuar, avise o suporte da organização." actions={<StatePanelAction label="Tentar novamente" onClick={model.onRetry} />} />
     );
   if (model.status === "loading")
     return (
@@ -308,7 +305,7 @@ function ListState({ shared }: { readonly shared: Shared }): ReactNode | null {
     );
   if (total === 0)
     return (
-      <EmptyState
+      <StatePanel tone="empty"
         title={model.plate.trim() ? "Nenhum veículo com essa placa" : model.target && model.target !== "a-notificar" && model.target !== "registradas" ? "Nenhuma notificação com este filtro" : onQueue ? "Nenhum prazo de notificação em aberto" : "Nenhuma notificação registrada"}
         detail={onQueue ? "Os prazos aparecem aqui quando um veículo entra no pátio sob perfil normativo público." : "Emissões, envios com AR, retornos e dispensas aparecem aqui."}
       />
@@ -366,19 +363,10 @@ function QueueExtras({ shared }: { readonly shared: Shared }) {
   );
 }
 
-function FilterChip({ shared }: { readonly shared: Shared }) {
+function TargetFilter({ shared }: { readonly shared: Shared }) {
   const { model } = shared;
   if (!model.target || model.target === "a-notificar" || model.target === "registradas") return null;
-  return (
-    <div className="pat-filtro-chip-bar">
-      <span className="pat-filtro-chip" data-filtro-ativo>
-        {`Filtro: ${TARGET_LABELS[model.target]}`}
-        <button type="button" onClick={() => model.onTarget(isQueueTarget(model.target) ? null : "registradas")} aria-label={`Remover o filtro ${TARGET_LABELS[model.target]}`} title="Limpar filtro">
-          ✕
-        </button>
-      </span>
-    </div>
-  );
+  return <FilterChip label={TARGET_LABELS[model.target]} clearLabel={`Remover o filtro ${TARGET_LABELS[model.target]}`} onClear={() => model.onTarget(isQueueTarget(model.target) ? null : "registradas")} />;
 }
 
 function Legend() {
@@ -408,12 +396,13 @@ function Pager({ shared }: { readonly shared: Shared }) {
 }
 
 function Rows({ shared }: { readonly shared: Shared }) {
+  const compact = useCompactOperationalTable();
   const { model, onQueue, now } = shared;
   const state = ListState({ shared });
   if (state) return <>{state}</>;
   return onQueue ? (
     <DenseTable
-      columns={queueColumns()}
+      columns={queueColumns(compact)}
       rows={model.queue.items}
       keyForRow={queueRowKey}
       sort={null}
@@ -425,7 +414,7 @@ function Rows({ shared }: { readonly shared: Shared }) {
     />
   ) : (
     <DenseTable
-      columns={trailColumns(now)}
+      columns={trailColumns(now, compact)}
       rows={model.trail.items}
       keyForRow={(item) => item.id}
       sort={null}
@@ -446,7 +435,8 @@ function ListCard({ shared }: { readonly shared: Shared }) {
       <Tabs shared={shared} labels={["Veículos a notificar", "Notificações registradas"]} />
       {!onQueue && situationTarget && model.status !== "forbidden" ? <SituationFilter shared={shared} /> : null}
       <QueueExtras shared={shared} />
-      <FilterChip shared={shared} />
+      <TargetFilter shared={shared} />
+      <FilterChip label={model.plate ? `Placa ${model.plate}` : null} onClear={() => model.onPlate("")} />
       <Rows shared={shared} />
       {!onQueue && model.status === "ready" && shared.total > 0 ? <Legend /> : null}
       <Pager shared={shared} />

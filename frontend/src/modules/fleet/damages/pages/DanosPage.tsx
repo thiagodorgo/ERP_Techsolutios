@@ -20,6 +20,7 @@ import { useVehicles } from "../../../registry/vehicles/useVehicles";
 import type { VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
 import { useWorkOrders } from "../../../work-orders/useWorkOrders";
 import type { WorkOrdersFilters } from "../../../work-orders/work-orders.types";
+import { withdrawnExpenseMessage } from "../../withdrawn-expense";
 import { DamageDetailModal, DamageDiscountDecisionPanel } from "../components/DamageDetailModal";
 import { DamageFormModal } from "../components/DamageFormModal";
 import {
@@ -229,7 +230,7 @@ export function DanosPage() {
         text:
           feedback.reason === "damage_statement_locked"
             ? feedback.message
-            : `Não foi possível ${damage.isActive ? "desativar" : "reativar"} o dano. Tente novamente.`,
+            : withdrawnExpenseMessage(submitError, `Não foi possível ${damage.isActive ? "desativar" : "reativar"} o dano. Tente novamente.`),
       });
     } finally {
       setBusyId(null);

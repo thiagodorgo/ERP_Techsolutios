@@ -1,7 +1,7 @@
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { keyForVersion, type VaultKeyProvider } from "../subscription-billing/vault/vault-keys.js";
 import type { VaultSecret } from "../subscription-billing/vault/vault-secret.js";
-import { isIndependentConfirmer, reachesProviderChange, type ProviderAuthorityGate, type ProviderNeed } from "./provider-authority.js";
+import { isIndependentConfirmer, reachesProviderChange, type ConfirmerIndependence, type ProviderAuthorityGate, type ProviderNeed } from "./provider-authority.js";
 import type { ProviderAssignmentReach } from "./provider-assignments.repository.js";
 import { applyProviderChange } from "./provider-change-applier.js";
 import {
@@ -22,6 +22,14 @@ import { openPendingProviderValue, pendingValueMac, sealPendingProviderValue } f
 
 export function changeRequestError(status: number, code: string): Error {
   return Object.assign(new Error(code), { code, status });
+}
+
+/** A confirmação conserva o motivo de negócio da CDC para falta de autoridade. */
+function confirmationAuthorityRefusal(error: unknown): never {
+  if (error instanceof Error && "status" in error && error.status === 403 && error.message === "forbidden") {
+    throw changeRequestError(403, "permission_required");
+  }
+  throw error;
 }
 
 /**
@@ -113,25 +121,26 @@ export class ProviderChangeRequestsService {
 
   async confirm(requestId: string, body: unknown): Promise<{ id: string; status: "applied" } | CommittedRefusal> {
     const { tx, gate } = this;
-    await gate.authorize("provider_connections:manage");
+    await gate.authorize("provider_connections:manage").catch(confirmationAuthorityRefusal);
     const input = (body ?? {}) as { reason?: unknown; stateHash?: unknown };
     const decisionReason = parseChangeReason(input.reason);
 
     const request = await this.lockRequest(requestId);
     // Releia o alcance com a linha travada, antes de consultar estado ou prazo e antes de qualquer escrita.
-    await this.assertReach(request); // confirm
+    await this.assertReach(request, true).catch(confirmationAuthorityRefusal); // confirm
     await this.expireOverdue(request.id);
     if (request.status !== "pending") throw changeRequestError(409, "request_not_pending");
     if (request.overdue) return this.markExpired(request);
 
-    const refusal = await this.confirmationRefusal(request);
-    if (refusal) throw changeRequestError(409, refusal);
+    if (request.proposedBy === this.actor.userId) throw changeRequestError(409, "same_actor");
+    const independence = await isIndependentConfirmer(gate, request, this.actor, tx);
+    if (independence === null) throw changeRequestError(403, "confirmer_not_independent");
     if (input.stateHash !== request.stateHash) throw changeRequestError(409, "hash_mismatch");
 
     const current = await snapshotProviderChange(tx, request, { lock: true });
     if (current.stateHash !== request.stateHash) return this.markStale(request);
 
-    const applied = await this.applyAndClose(request, "second_user", decisionReason);
+    const applied = await this.applyAndClose(request, "second_user", decisionReason, independence);
     return { id: applied.id, status: "applied" };
   }
 
@@ -164,16 +173,16 @@ export class ProviderChangeRequestsService {
 
   private async confirmationRefusal(request: ProviderChangeRequest): Promise<"same_actor" | "confirmer_not_independent" | null> {
     if (request.proposedBy === this.actor.userId) return "same_actor";
-    return await isIndependentConfirmer(this.gate, request, this.actor) ? null : "confirmer_not_independent";
+    return await isIndependentConfirmer(this.gate, request, this.actor, this.tx) ? null : "confirmer_not_independent";
   }
 
-  private async reach(need: ProviderNeed): Promise<ProviderAssignmentReach> {
-    return await this.gate.authorize(need) === "organization" ? { type: "organization" } : this.tx.readActorYardScope();
+  private async reach(need: ProviderNeed, lock = false): Promise<ProviderAssignmentReach> {
+    return await this.gate.authorize(need, lock) === "organization" ? { type: "organization" } : this.tx.readActorYardScope();
   }
 
   /** Pedido fora do alcance responde o mesmo que pedido inexistente, como na lista. */
-  private async assertReach(request: ProviderChangeRequest) {
-    if (!reachesProviderChange(await this.reach("provider_connections:manage"), request)) {
+  private async assertReach(request: ProviderChangeRequest, lock = false) {
+    if (!reachesProviderChange(await this.reach("provider_connections:manage", lock), request)) {
       throw changeRequestError(404, "change_request_not_found");
     }
   }
@@ -290,15 +299,17 @@ export class ProviderChangeRequestsService {
   /** Aplica a mudança, grava a trilha e o aviso e encerra o pedido. Qualquer falha desfaz a transação inteira. */
   private async applyAndClose(
     request: ProviderChangeRequest, approvalBasis: ProviderApprovalBasis, decisionReason: string,
+    independence: ConfirmerIndependence = { via: "group_manager", designationId: null },
   ): Promise<ProviderChangeRequest> {
     const { tx, actor } = this;
     const decidedBy = actor.userId;
-    await applyProviderChange(tx, { request, decidedBy, approvalBasis, pendingValue: this.openValue(request) });
-    const applied: AppliedRequest = { ...request, status: "applied", approvalBasis, decidedBy, decisionReason };
-    await this.record(applied, "provider_change.applied", { decidedBy, approvalBasis, reason: decisionReason });
+    const confirmation = { confirmedVia: independence.via, confirmerDesignationId: independence.designationId };
+    await applyProviderChange(tx, { request, decidedBy, approvalBasis, ...confirmation, pendingValue: this.openValue(request) });
+    const applied: AppliedRequest = { ...request, status: "applied", approvalBasis, decidedBy, decisionReason, ...confirmation };
+    await this.record(applied, "provider_change.applied", { decidedBy, approvalBasis, ...confirmation, reason: decisionReason });
     await writeProviderChangeNotices(tx, applied); // applied
     // O prazo é conferido de novo pelo relógio do banco no próprio UPDATE.
-    if (!await tx.closeRequest(request.id, { status: "applied", approvalBasis, decidedBy, decisionReason })) {
+    if (!await tx.closeRequest(request.id, { status: "applied", approvalBasis, decidedBy, decisionReason, confirmerDesignationId: independence.designationId })) {
       throw changeRequestError(409, "request_not_pending");
     }
     return applied;

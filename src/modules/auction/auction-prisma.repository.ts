@@ -1,3 +1,7 @@
+import { env } from "../../config/env.js";
+import { assertRecyclingTerm, readRecyclingFactsTx } from "./auction.recycling-term.js";
+import { currentWinnerTx, writeWinnerVersionTx } from "./auction-winner-version-prisma.js";
+import { assertWinnerMatchesAuthorization, assertWinnerRecorderIsDifferent, type AuctionWinnerVersion, type RecordAuctionWinnerInput, type RecordAuctionWinnerResult } from "./auction-winner-version.js";
 import { custodyDocumentationGap } from "./auction.custody-documentation.js";
 import { randomUUID } from "node:crypto";
 import { REPAIR_DAILY_SUSPENSION } from "../impound/impound.types.js";
@@ -34,6 +38,7 @@ import {
   requireLottedSaleAmount,
   assertSaleChargeContext,
   assertSaleDailiesAccrued,
+  saleDailiesUnpostable,
   auctionDailiesAfterStop,
   auctionSuspensionEnd,
   checkedSaleStop,
@@ -48,6 +53,7 @@ import {
   buildAuctionSoldEventPayload,
   evaluateScrapEdictGate,
   findActiveSoldRound,
+  findActiveSale,
   isEdictComplete,
   isResalePending,
   isRoundNotNew,
@@ -551,14 +557,25 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "recycling_release_in_progress", "A release is in progress; the vehicle cannot be sent to direct recycling.");
     }
     const unrecoverableFrozenAt = input.occurredAt;
-    await this.assertDailiesClosedTx(input.tenantId, input.processId, locked, unrecoverableFrozenAt, input.chargeBasis);
+    const legalBasis = assertRecyclingTerm({ ...await readRecyclingFactsTx(this.client, input.tenantId, input.processId), fromEntryEnabled: env.AUCTION_TERM_FROM_ENTRY_ENABLED }, input.legalAct, input.occurredAt);
+    // Preparacao e ato final usam o mesmo cliente e a mesma transacao RLS.
+    await this.thawLegacyFreezeAtomic(input.tenantId, input.processId);
+    const closing = await closeDailiesInReleaseTransaction({ tenantId: input.tenantId, processId: input.processId, occurredAt: input.occurredAt, actorId: input.actorId }, this.client, undefined, true);
+    if (closing.errors > 0) throw saleDailiesUnpostable();
+    await this.assertDailiesClosedTx(input.tenantId, input.processId, locked, unrecoverableFrozenAt);
+    await this.client.auditLog.create({ data: {
+      tenant_id: input.tenantId, actor_user_id: input.actorId, action: "auction.recycling.legal_act",
+      entity: "impound_process", entity_id: input.processId,
+      metadata: { legalBasis, authorityReference: typeof input.legalAct.authorityReference === "string" ? input.legalAct.authorityReference.trim() : null, reason: input.legalAct.reason ?? null, occurredAt: input.occurredAt.toISOString() },
+    } });
     await this.client.impoundProcess.update({
-      where: { id: input.processId },
+      where: { tenant_id_id: { tenant_id: input.tenantId, id: input.processId } },
       data: { status: "DIRECT_RECYCLING", frozen_at: unrecoverableFrozenAt },
     });
-    await this.appendEventTx(input.tenantId, input.processId, locked, {
+    const recyclingHead = (await this.lockProcess(input.tenantId, input.processId))!; // as diárias lançadas acima avançaram a cadeia
+    await this.appendEventTx(input.tenantId, input.processId, recyclingHead, {
       type: "STATUS_CHANGE",
-      payload: { from: input.expectedFrom, to: "DIRECT_RECYCLING", reason: "unrecoverable_direct" },
+      payload: { from: input.expectedFrom, to: "DIRECT_RECYCLING", reason: "unrecoverable_direct", legalBasis, authorityReference: maskEdictReference(typeof input.legalAct.authorityReference === "string" ? input.legalAct.authorityReference : undefined) },
       occurredAt: input.occurredAt,
       actorId: input.actorId,
     });
@@ -998,6 +1015,11 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    if (input.enforceActorYard) {
+      if (!input.actorId) throw auctionLotProcessNotFound();
+      const scope = await auctionTransactionScope(this.client as Prisma.TransactionClient, input.tenantId, input.actorId);
+      if (!canAccessRequiredYard(scope, locked.yard_id)) throw auctionLotProcessNotFound();
     }
     if (locked.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
@@ -1549,6 +1571,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     const soldRound = findActiveSoldRound(attempts);
     if (soldRound === undefined) throw pickupError(409, "pickup_sale_missing");
     if (locked.frozen_at === null) throw pickupError(409, "pickup_payment_unconfirmed");
+    assertWinnerRecorderIsDifferent(await this.getSaleWinner(tenantId, processId), actorId);
     const exceptionReason = await resolveSecondPerson(attempts, actorId, "self_pickup_forbidden", samePerson, manager);
     return { soldRound, exceptionReason };
   }
@@ -1574,6 +1597,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     const winner = assertPickupParty(await parties.findById(input.tenantId, input.fields.winnerPartyId));
     const collector = assertPickupParty(await parties.findById(input.tenantId, input.fields.collectorPartyId));
     assertPickupCollectorDocument(collector);
+    assertWinnerMatchesAuthorization(await this.getSaleWinner(input.tenantId, input.processId), input.fields.winnerPartyId);
     const activeWinners = await roles.findActiveByRole(input.tenantId, input.processId, "AUCTION_WINNER");
     if (activeWinners.some((role) => role.partyId !== winner.id)) throw pickupError(409, "pickup_winner_mismatch");
     const winnerRole = activeWinners[0] ?? await roles.create({
@@ -1631,6 +1655,21 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     });
   }
 
+  async getSaleWinner(tenantId: string, processId: string): Promise<AuctionWinnerVersion | undefined> {
+    const sale = findActiveSale(await this.listAttempts(tenantId, processId));
+    return sale ? currentWinnerTx(this.client, tenantId, processId, sale.id) : undefined;
+  }
+
+  async recordWinnerPartyAtomic(input: RecordAuctionWinnerInput): Promise<RecordAuctionWinnerResult> {
+    const locked = await this.lockPickupProcessInScope(input.tenantId, input.processId, input.actorId);
+    if (!["AUCTIONED", "AUCTION_CLOSED"].includes(locked.status)) throw pickupError(409, "pickup_already_departed");
+    const sale = findActiveSale(await this.listAttempts(input.tenantId, input.processId));
+    if (!sale) throw pickupError(409, "pickup_sale_missing");
+    const departed = await this.client.auctionPickup.findFirst({ where: { tenant_id: input.tenantId, process_id: input.processId }, select: { id: true } });
+    if (departed) throw pickupError(409, "pickup_already_departed");
+    return writeWinnerVersionTx(this.client, input, sale.id);
+  }
+
   async authorizeAuctionPickupAtomic(input: AuthorizeAuctionPickupInput): Promise<AuthorizeAuctionPickupResult> {
     const locked = await this.lockPickupProcessInScope(input.tenantId, input.processId, input.actorId);
     const { rows } = await this.currentPickupAuthorizationTx(input.tenantId, input.processId);
@@ -1664,6 +1703,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       const row = roleRows.find((candidate) => candidate.id === id);
       return row ? { processId: row.process_id, partyId: row.party_id, role: row.role } : undefined;
     };
+    assertWinnerMatchesAuthorization(await this.getSaleWinner(input.tenantId, input.processId), authorization.winner_party_id);
     assertPickupRoleBinding(roleOf(authorization.winner_role_id), { processId: input.processId, partyId: authorization.winner_party_id, roles: ["AUCTION_WINNER"] });
     assertPickupRoleBinding(roleOf(authorization.collector_role_id), { processId: input.processId, partyId: authorization.collector_party_id, roles: ["AUCTION_WINNER", "RECIPIENT"] });
     const { PrismaPartyRepository } = await import("../parties/party-prisma.repository.js");
@@ -1914,6 +1954,13 @@ export class RlsPrismaAuctionRepository implements AuctionRepository {
 
   getState(tenantId: string, processId: string): Promise<AuctionStateSnapshot | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).getState(tenantId, processId));
+  }
+
+  getSaleWinner(tenantId: string, processId: string): Promise<AuctionWinnerVersion | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).getSaleWinner(tenantId, processId));
+  }
+  recordWinnerPartyAtomic(input: RecordAuctionWinnerInput): Promise<RecordAuctionWinnerResult> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAuctionRepository(tx).recordWinnerPartyAtomic(input));
   }
 
   getEvent(tenantId: string, eventId: string): Promise<AuctionEventRecord | undefined> {

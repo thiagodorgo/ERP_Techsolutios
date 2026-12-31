@@ -2,6 +2,7 @@
 // A leitura sai dos DTOs reais do servidor. Arnês: tests/leilao-segregacao.test.tsx.
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
+import { readFileSync } from "node:fs";
 
 import { toAuctionPickupProjectionDto, toAuctionViewDto } from "../../src/modules/auction/auction.dto";
 import type { AuctionPickupState, AuctionView as ServerAuctionView } from "../../src/modules/auction/auction.types";
@@ -13,6 +14,7 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
 const { AuctionPanel } = await import("../src/modules/patios/auction/components/AuctionPanel");
+const { AuctionReceiptImportAction } = await import("../src/modules/patios/auction/components/AuctionReceiptImportAction");
 const { VehicleDossieView } = await import("../src/modules/patios/processes/components/VehicleDossieModal");
 const { deriveActiveHold } = await import("../src/modules/patios/processes/processes.adapter");
 const service = await import("../src/modules/patios/auction/auction.service");
@@ -45,6 +47,8 @@ type Fake = {
   status: ServerAuctionView["status"];
   pickupState?: AuctionPickupState;
   samePerson?: boolean;
+  accounting?: Record<string, unknown>;
+  saleWinner?: ServerAuctionView["saleWinner"];
   parties: unknown[];
   events: { id: string; payload: Record<string, unknown>; occurredAt: string }[];
   registry: unknown[];
@@ -52,6 +56,10 @@ type Fake = {
   refuse?: Refusal;
   failRead?: number;
   onWrite?: (sent: Sent) => void;
+  documentsStatus?: number;
+  documentReads?: string[];
+  waitDocuments?: Promise<void>;
+  documentsEmpty?: boolean;
 };
 
 const person = (partyId: string, name: string, role: string, roleLabel: string) => ({
@@ -72,14 +80,24 @@ function authorizationState(overrides: Record<string, unknown> = {}, pickedUp = 
   } as unknown as AuctionPickupState;
 }
 
-const fake = (overrides: Partial<Fake> = {}): Fake => ({ status: "AUCTION_CLOSED", parties: [OWNER_PERSON], events: [], registry: [], sent: [], ...overrides });
+const fake = (overrides: Partial<Fake> = {}): Fake => ({ status: "AUCTION_CLOSED", saleWinner: { partyId: WINNER, blockedForReader: false }, parties: [OWNER_PERSON], events: [], registry: [], sent: [], ...overrides });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 function installFetch(server: Fake) {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), "http://localhost").pathname.replace(/^\/api\/v1/, "");
     const method = init?.method ?? "GET";
+    if (method === "GET" && path.includes("/documents")) {
+      server.documentReads?.push(path);
+      await server.waitDocuments;
+      if (server.documentsStatus) return json(server.documentsStatus, { error: { message: "recusado" } });
+      const document = { processId: "proc-1", documentId: "termo-1", documentType: "AUCTION_COMMITMENT_TERM", version: 3, issuedAt: at.toISOString() };
+      if (path.endsWith("/documents")) return json(200, { items: server.documentsEmpty ? [] : [document] });
+      const fixture = JSON.parse(readFileSync(new URL("./fixtures/impressos/auction-commitment.json", import.meta.url), "utf8"));
+      return json(200, { data: { ...document, payload: { snapshot: fixture.snapshot } } });
+    }
     if (path === "/parties/registry/search") return json(200, { data: { rows: server.registry, total: server.registry.length, page: 1, pageSize: 25 } });
+    if (method === "GET" && path.endsWith("/auction/accounting")) return json(200, { data: server.accounting ?? { dueCents: 0, currency: "BRL", defaultReceivedOn: "2026-12-20", accountConfigured: false, canReceive: false, receipts: [] } });
     if (method !== "GET") {
       const sent = { method, path, body: JSON.parse(String(init?.body)) };
       server.sent.push(sent);
@@ -94,7 +112,7 @@ function installFetch(server: Fake) {
       const base = { tenantId: ORG, processId: "proc-1", createdAt: at, updatedAt: at };
       const view = {
         attempts: [{ ...base, id: "at-1", roundNumber: 1, outcome: "SOLD", soldAmount: "9000.00", winnerRef: "ARREMATANTE-1", saleNoteReference: "NOTA-1" }],
-        edicts: [], strikeCount: 0, maxAttempts: 2, status: server.status, resalePending: false, custodySeq: 9, closeBlockedReason: null, samePersonExceptionAvailable: server.samePerson,
+        edicts: [], strikeCount: 0, maxAttempts: 2, status: server.status, resalePending: false, custodySeq: 9, closeBlockedReason: null, samePersonExceptionAvailable: server.samePerson, saleWinner: server.saleWinner,
       } as unknown as ServerAuctionView;
       return json(200, { ...toAuctionViewDto(view, false), ...toAuctionPickupProjectionDto(server.pickupState) });
     }
@@ -434,4 +452,159 @@ test("T-B09 — corrigir, registrar e levantar a ordem judicial; o erro mantém 
   } finally {
     await screen.unmount();
   }
+});
+
+test("L16b — correção usa a janela irmã e some sem a permissão da rota", async () => {
+  const ordinary = await mount(fake());
+  try { assert.equal(button(ordinary.container, "Corrigir arrematante"), undefined); }
+  finally { await ordinary.unmount(); }
+  const server = fake({ parties: [person(WINNER, "Comprador Exemplo", "AUCTION_WINNER", "Arrematante")] });
+  const screen = await mount(server, [...OPERATOR, "auction:record_result"]);
+  try {
+    await press(screen.container, "Corrigir arrematante");
+    await fill(dialogOf(screen.container), "Arrematante correto *", WINNER);
+    await fill(dialogOf(screen.container), "Motivo da correção *", " Conferência do documento ");
+    await submit(screen.container);
+    assert.deepEqual(server.sent.at(-1), { method: "POST", path: "/impound-processes/proc-1/auction/winner", body: { winner_party_id: WINNER, reason: "Conferência do documento" } });
+    assert.equal(dialogOf(screen.container), undefined);
+    assert.match(text(screen.container), /Arrematante corrigido/);
+  } finally { await screen.unmount(); }
+});
+
+test("L16b — quem informou a pessoa vigente não vê ações de autorizar, trocar ou entregar", async () => {
+  const screen = await mount(fake({ pickupState: authorizationState(), saleWinner: { partyId: WINNER, blockedForReader: true } }), GRANTED);
+  try {
+    for (const name of ["Autorizar retirada", "Registrar retirada", "Corrigir autorização"]) assert.equal(button(screen.container, name), undefined);
+    assert.match(text(screen.container), /Você registrou o arrematante vigente/);
+  } finally { await screen.unmount(); }
+});
+
+test("L15 — entrada em massa segue as permissões da rota e preserva os dados na recusa", async () => {
+  const hidden = await mount(fake(), OPERATOR, (context) => h(AuctionReceiptImportAction, { context }));
+  try { assert.equal(button(hidden.container, "Recebimentos de AR"), undefined); }
+  finally { await hidden.unmount(); }
+  const server = fake({ refuse: { status: 403, reason: "permission_required" } });
+  const screen = await mount(server, ["impound:read", "impound:notify"], (context) => h(AuctionReceiptImportAction, { context }));
+  try {
+    await press(screen.container, "Recebimentos de AR");
+    const input = "ABC1D23;AR-1;20/12/2026;Entregue";
+    await fill(dialogOf(screen.container), "Dados dos avisos", input);
+    await submit(screen.container);
+    const sent = server.sent.at(-1)!;
+    assert.equal(sent.path, "/auction-receipt-imports");
+    assert.deepEqual((sent.body as { rows: unknown[] }).rows, [{ plate: "ABC1D23", ar_number: "AR-1", returned_at: "2026-12-20T12:00:00-03:00", result: "DELIVERED", note: "" }]);
+    assert.match(text(dialogOf(screen.container)), /Você não tem permissão/);
+    assert.equal(propsOf(field(dialogOf(screen.container), "Dados dos avisos")).value, input);
+  } finally { await screen.unmount(); }
+});
+
+
+test("L17: ficha mostra o saldo do servidor e envia repasse sem calcular a divida na tela", async () => {
+  const hidden = await mount(fake(), OPERATOR);
+  try { assert.equal(button(hidden.container, "Registrar repasse"), undefined); }
+  finally { await hidden.unmount(); }
+  const money = ["impound:read", "impound:transition", "charging:read", "charging:settle"];
+  const server = fake({ refuse: { status: 403, reason: "permission_required" }, accounting: { dueCents: 66667, currency: "BRL", defaultReceivedOn: "2026-12-20", accountConfigured: true, canReceive: true, receipts: [] } });
+  const screen = await mount(server, money);
+  try {
+    assert.match(text(screen.container), /666,67/);
+    await press(screen.container, "Registrar repasse");
+    await fill(dialogOf(screen.container), "Referência da prestação", "PRESTACAO-1");
+    await fill(dialogOf(screen.container), "Valor recebido", "333,33");
+    await submit(screen.container);
+    const sent = server.sent.at(-1)!;
+    assert.equal(sent.path, "/impound-processes/proc-1/auction/accounting");
+    const input = sent.body as Record<string, unknown>;
+    assert.equal(input.received_cents, 33333);
+    assert.equal(input.statement_reference, "PRESTACAO-1");
+    assert.equal(input.received_at, "2026-12-20");
+    assert.equal(Reflect.get(input, "debt_before_cents"), undefined);
+    assert.equal(Reflect.get(input, "remaining_debt_cents"), undefined);
+    assert.equal(propsOf(field(dialogOf(screen.container), "Valor recebido")).value, "333,33");
+  } finally { await screen.unmount(); }
+});
+
+test("sem arrematante confirmado as acoes de retirada ficam ocultas", async () => {
+  const screen = await mount(fake({ saleWinner: undefined }), [...GRANTED, "auction:record_result"]);
+  try {
+    for (const name of ["Autorizar retirada", "Registrar retirada", "Corrigir autoriza\u00e7\u00e3o"]) assert.equal(button(screen.container, name), undefined);
+    assert.ok(button(screen.container, "Corrigir arrematante"));
+  } finally { await screen.unmount(); }
+});
+
+const TERM_READER = ["impound:read", "parties:read_personal", "reports:money:read"];
+
+test("gtermo T-1: retirada abre o compromisso emitido na versão exata, sem exigir permissão de operar", async () => {
+  const server = fake({ documentReads: [] });
+  const screen = await mount(server, TERM_READER);
+  try {
+    await press(screen.container, "Termo de compromisso");
+    assert.equal(dialogOf(screen.container)?.getAttribute("aria-label"), "Termo de compromisso");
+    assert.equal(elements(screen.container, (el) => el.getAttribute("data-auction-term-sheet") !== null).length, 1);
+    assert.deepEqual(server.documentReads, ["/impound-processes/proc-1/documents", "/impound-processes/proc-1/documents/termo-1/versions/3"]);
+    assert.equal(server.sent.length, 0, "abrir não emite nem grava termo");
+    await press(screen.container, "Fechar");
+    assert.equal(dialogOf(screen.container), undefined);
+  } finally { await screen.unmount(); }
+});
+
+test("gtermo T-2: cada permissão ausente oculta o botão e não consulta documentos", async () => {
+  for (const missing of TERM_READER) {
+    const server = fake({ documentReads: [] });
+    const screen = await mount(server, TERM_READER.filter((permission) => permission !== missing));
+    try {
+      assert.equal(button(screen.container, "Termo de compromisso"), undefined, missing);
+      assert.deepEqual(server.documentReads, [], missing);
+    } finally { await screen.unmount(); }
+  }
+});
+
+test("gtermo T-3: erro na lista permite tentar de novo e recusa do servidor mostra sem acesso", async () => {
+  const server = fake({ documentsStatus: 500, documentReads: [] });
+  const screen = await mount(server, TERM_READER);
+  try {
+    assert.match(text(screen.container), /Não foi possível carregar os termos/);
+    server.documentsStatus = undefined;
+    await press(screen.container, "Tentar de novo");
+    assert.ok(button(screen.container, "Termo de compromisso"));
+    server.documentsStatus = 403;
+    await press(screen.container, "Termo de compromisso");
+    assert.match(text(dialogOf(screen.container)), /Acesso não permitido/);
+    assert.equal(elements(screen.container, (el) => el.getAttribute("data-auction-term-sheet") !== null).length, 0);
+  } finally { await screen.unmount(); }
+});
+
+test("gtermo T-4: coleção mostra carregamento, vazio e acesso recusado sem criar documento", async () => {
+  let release = () => {};
+  const waiting = new Promise<void>((resolve) => { release = resolve; });
+  const server = fake({ waitDocuments: waiting, documentsEmpty: true });
+  const screen = await mount(server, TERM_READER);
+  try {
+    assert.equal(elements(screen.container, (el) => el.getAttribute("aria-label") === "Carregando os termos de compromisso").length, 1);
+    await act(async () => { release(); await waiting; });
+    assert.match(text(screen.container), /Nenhum termo de compromisso emitido/);
+    assert.equal(button(screen.container, "Termo de compromisso"), undefined);
+    assert.deepEqual(server.sent, []);
+  } finally { release(); await screen.unmount(); }
+  const denied = await mount(fake({ documentsStatus: 403 }), TERM_READER);
+  try {
+    assert.match(text(denied.container), /Acesso não permitido/);
+    assert.equal(button(denied.container, "Termo de compromisso"), undefined);
+    assert.equal(button(denied.container, "Tentar de novo"), undefined);
+  } finally { await denied.unmount(); }
+});
+
+test("gtermo T-5: termo fica na retirada após a venda consumada, inclusive após a saída", async () => {
+  const beforeSale = fake({ status: "AUCTIONED", documentReads: [] });
+  const before = await mount(beforeSale, TERM_READER);
+  try {
+    assert.equal(button(before.container, "Termo de compromisso"), undefined);
+    assert.deepEqual(beforeSale.documentReads, []);
+  } finally { await before.unmount(); }
+  const afterPickup = await mount(fake({ pickupState: authorizationState({}, true) }), TERM_READER);
+  try {
+    assert.ok(button(afterPickup.container, "Termo de compromisso"));
+    await press(afterPickup.container, "Termo de compromisso");
+    assert.equal(dialogOf(afterPickup.container)?.getAttribute("aria-label"), "Termo de compromisso");
+  } finally { await afterPickup.unmount(); }
 });

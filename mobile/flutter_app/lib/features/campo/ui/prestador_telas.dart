@@ -11,11 +11,11 @@ import '../../../shared/ui/campo_kit.dart';
 /// Pendência de backend (no diário do bloco): não há cadastro de equipamento
 /// ligado à OS; quem abre a tela passa o que tiver.
 class EquipamentoCliente {
-  const EquipamentoCliente({required this.nome, this.linha, this.serie});
+  const EquipamentoCliente({required this.nome, this.linha, this.placa});
 
   final String nome;
   final String? linha;
-  final String? serie;
+  final String? placa;
 }
 
 /// Material lançado na execução do prestador.
@@ -216,8 +216,8 @@ class _PrestadorDiagnosticoTelaState extends State<PrestadorDiagnosticoTela> {
                 // equipamento para fora do cartão.
                 trailing: const Flexible(child: CampoChip('do cadastro')),
               ),
-              if (w.equipamento.serie != null)
-                Text('Nº série ${w.equipamento.serie}', style: t.bodySmall),
+              if (w.equipamento.placa != null)
+                Text('Placa ${w.equipamento.placa}', style: t.bodySmall),
             ],
           ),
         ),

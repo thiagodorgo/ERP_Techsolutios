@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/legacy-carried-parts-db.test.ts",
+  "destination": "postgres",
+  "reason": "O resumo do que a carga levou e o abatimento da abertura são lidos por organização e lote sob o isolamento em PostgreSQL."
+}

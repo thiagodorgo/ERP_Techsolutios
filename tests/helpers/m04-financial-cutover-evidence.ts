@@ -52,7 +52,7 @@ export const withMoney = (...rows: readonly SyntheticSettlement[]): Change => (e
 
 /** Apuração independente dos dois lados para um retrato de um assentamento por grupo. */
 export function deriveMoneyProof(evidence: FinancialCutoverEvidence): void {
-  const { money } = evidence.snapshot;
+  const money = evidence.snapshot.money.filter(({ recordClass }) => recordClass !== "test");
   evidence.moneyGroups = money.flatMap(({ group, recordClass, source, target }, index) =>
     MONEY_FIELDS.map((field) => ({
       field,
@@ -163,7 +163,10 @@ const forSnapshot = (snapshot: LegacyReconciliationSnapshot): Change => (evidenc
   })));
   const declared = structuredClone(parity);
   deriveMoneyProof(evidence);
-  evidence.parityCompositions[0]!.reportCode = declared[0]!.reportCode;
+  const [composition] = evidence.parityCompositions;
+  evidence.parityCompositions = declared.map(({ reportCode }) => ({ ...structuredClone(composition!), reportCode }));
+  evidence.mediaRequests = media.filter(({ objectPresent }) => !objectPresent)
+    .map(({ referenceKey }) => ({ referenceKey, requestRef: `pedido-${referenceKey}`, dueAt: "2027-01-15" }));
   evidence.snapshot.parity = declared;
   Object.assign(evidence.approvedInventory, {
     sourceTables: tables.map((table) => table.sourceTable),

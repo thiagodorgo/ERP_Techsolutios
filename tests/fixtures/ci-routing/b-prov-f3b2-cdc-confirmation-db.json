@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-prov-f3b2-cdc-confirmation-db.test.ts",
+  "destination": "postgres",
+  "reason": "CDC: confirma pela rota JWT, verifica aviso transacional e designação persistida na trilha, sem provedor externo."
+}

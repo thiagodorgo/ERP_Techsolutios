@@ -2,6 +2,7 @@ import { Printer, X } from "lucide-react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 
+import { StatePanel } from "../../../../components/patterns";
 import { Alert, Button, Skeleton } from "../../../../components/ui";
 import { decodeImageInBrowser, useDecodedLogo } from "../../../../lib/imagem-decodificada";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -9,6 +10,7 @@ import { fetchBranchLogoObjectUrl } from "../../../registry/branches/branches.se
 import { AUCTION_TERM_LABELS, termDay, termHour, transportLabel } from "../auction-document.adapter";
 import { AuctionDocumentError, getAuctionTerm } from "../auction-document.service";
 import type { AuctionDocumentRef, AuctionTerm } from "../auction-document.types";
+import { AUCTION_TERM_PERMISSIONS } from "../auction-document.types";
 import type { AuctionApiContext } from "../auction.types";
 import { AuctionCommitmentTermDocument } from "./AuctionCommitmentTermDocument";
 import { AuctionReleaseTermDocument } from "./AuctionReleaseTermDocument";
@@ -16,9 +18,6 @@ import { AuctionReleaseTermDocument } from "./AuctionReleaseTermDocument";
 // B-LEG-M06-06 (06b) — a prévia dos impressos do leilão, em paisagem: a folha à esquerda; o que está gravado e as ações
 // à direita, sempre à vista. Tela-modelo: `ExitDocumentPrint.tsx` (mesma folha A4 e mesma regra de impressão) na janela
 // grande da biblioteca (`ui-modal--lg`). Lê a VERSÃO presa ao ato; imprimir não grava nada.
-
-/** D-DONO-2712-TERMOS-LEILAO: abre quem lê o processo, os dados pessoais e o valor da venda. O servidor confere de novo. */
-const TERM_PERMISSIONS = ["impound:read", "parties:read_personal", "reports:money:read"] as const;
 
 const STYLE = `.auction-term-dialog:focus { outline: none; }
 .auction-term-body { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: var(--space-16); flex: 1; min-height: 0; padding-top: var(--space-12); }
@@ -136,7 +135,7 @@ export function AuctionTermPreviewDialog(props: AuctionTermPreviewDialogProps) {
 
 function PreviewDialog({ context, document: reference, onClose }: AuctionTermPreviewDialogProps) {
   const { can } = usePermissions();
-  const { load, retry } = useAuctionTerm(context, reference, TERM_PERMISSIONS.every((permission) => can(permission)));
+  const { load, retry } = useAuctionTerm(context, reference, AUCTION_TERM_PERMISSIONS.every((permission) => can(permission)));
   const term = load.status === "ready" ? load.term : null;
   const logoSource = term?.snapshot.logo ? `${term.snapshot.logo.branchId}:${term.snapshot.logo.attachmentId}` : null;
   const logo = useDecodedLogo(context, logoSource, loadLogo);
@@ -187,9 +186,8 @@ function PreviewDialog({ context, document: reference, onClose }: AuctionTermPre
               </div>
             ) : null}
             {load.status === "forbidden" ? (
-              <Alert title="Acesso não permitido" tone="warning">
-                Para abrir este documento, o seu perfil precisa ver os dados pessoais e o valor da venda.
-              </Alert>
+              <StatePanel tone="forbidden" title="Acesso não permitido"
+                detail="Para abrir este documento, o seu perfil precisa ver os dados pessoais e o valor da venda." />
             ) : null}
             {load.status === "without_snapshot" ? (
               <Alert title="Este documento não pode ser impresso" tone="warning">

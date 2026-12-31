@@ -13,8 +13,6 @@ import { hiddenTowDriverToDecide, RemovalPartyFields, useRemovalPartyOptions } f
 import type { RemovalPartyIds } from "../removal-parties";
 import { ProcessFormModal } from "./NovoProcessoModal";
 
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-
 // B-CORRECAO-DEPOIS-DA-SAIDA — passagem encerrada: a pessoa sabe antes de salvar que a nova data não mexe na cobrança.
 const RECORD_ONLY_START: Readonly<Partial<Record<ProcessDetail["status"], string>>> = {
   RELEASED: "Este veículo já saiu do pátio.",
@@ -190,7 +188,7 @@ export function EditarProcessoModal({
         ) : null}
         {/* Junto do botão: no alto, a recusa ficava fora da tela para quem acabou de salvar. */}
         {error ? <Alert title="Não foi possível salvar" tone="danger">{error}</Alert> : null}
-        <footer className="process-form-actions" style={footerStyle}>
+        <footer className="process-form-actions ondas-editarprocessomodal-1" >
           <Button type="button" variant="ghost" disabled={saving} onClick={onClose}>Cancelar</Button>
           <Button type="submit" disabled={saving}>{saving ? "Salvando…" : "Salvar correção"}</Button>
         </footer>

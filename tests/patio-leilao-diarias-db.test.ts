@@ -47,6 +47,7 @@ if (!connectionString) {
   // B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem direta nasce desligada; aqui ela é ligada para provar o código guardado.
   const { env } = await import("../src/config/env.js");
   env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
+  env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
 
   const client = createPrismaClient(connectionString);
   const auctionRepo = new RlsPrismaAuctionRepository(client);
@@ -654,7 +655,7 @@ if (!connectionString) {
 
   test("L3 · reciclagem por inservibilidade: 90 diárias, total do livro 3750.00", async () => {
     const ctx = await seed("L3");
-    const view = await (await createDefaultAuctionService()).reclassifyUnrecoverable(actor(ctx), ctx.processId, { classification: "UNRECOVERABLE", reason: "Carcaça queimada, sem condição de circular" });
+    const view = await (await createDefaultAuctionService()).reclassifyUnrecoverable(actor(ctx), ctx.processId, { legal_basis: "UNRECOVERABLE", authority_reference: "Ato de destinação sintético", classification: "UNRECOVERABLE", reason: "Carcaça queimada, sem condição de circular" });
     const statement = await (await createDefaultChargeService()).getStatement(actor(ctx), ctx.processId);
     assert.deepEqual({ estado: view.status, diarias: await count(ctx, "DAILY"), total: statement.total }, { estado: "DIRECT_RECYCLING", diarias: 90, total: "3750.00" });
     await assertChainValid(ctx);
@@ -678,7 +679,7 @@ if (!connectionString) {
     const unrec = await seed("L4r-u", { tariff: false });
     const auction = await createDefaultAuctionService();
     const scrapResult = await outcome(() => auction.reclassifyScrap(actor(scrap), scrap.processId));
-    const unrecResult = await outcome(() => auction.reclassifyUnrecoverable(actor(unrec), unrec.processId, { classification: "UNRECOVERABLE", reason: "Carcaça queimada" }));
+    const unrecResult = await outcome(() => auction.reclassifyUnrecoverable(actor(unrec), unrec.processId, { legal_basis: "UNRECOVERABLE", authority_reference: "Ato de destinação sintético", classification: "UNRECOVERABLE", reason: "Carcaça queimada" }));
     assert.deepEqual(
       {
         sucata: scrapResult,
@@ -857,7 +858,7 @@ if (!connectionString) {
     const base = { tenantId: ctx.tenantId, processId: ctx.processId, actorId: ctx.userId, occurredAt, chargeBasis: basis };
     if (kind === "close") return auctionRepo.closeAuctionAtomic({ ...base, actorId: (await closer(ctx)).userId, expectedFrom: "AUCTIONED", roundNumber: 1 } as never);
     if (kind === "scrap") return auctionRepo.reclassifyScrapAtomic({ ...base, expectedFrom: "AUCTION_ELIGIBLE", maxAttempts: 2 } as never);
-    return auctionRepo.reclassifyUnrecoverableAtomic({ ...base, expectedFrom: "ACTIVE_CUSTODY" } as never);
+    return auctionRepo.reclassifyUnrecoverableAtomic({ ...base, legalAct: { legalBasis: "UNRECOVERABLE", authorityReference: "Ato de destinação sintético", reason: "Laudo sintético" }, expectedFrom: "ACTIVE_CUSTODY" } as never);
   }
 
   const ACT_STATUS = { close: "AUCTIONED", scrap: "AUCTION_ELIGIBLE", unrecoverable: "ACTIVE_CUSTODY" } as const;
@@ -871,26 +872,86 @@ if (!connectionString) {
     return { resultado: result, estado: process.status, congelado: process.frozen_at !== null };
   }
 
-  for (const [id, kind] of [["DB-1", "close"], ["DB-2", "scrap"], ["DB-3", "unrecoverable"]] as const) {
+  for (const [id, kind] of [["DB-1", "close"], ["DB-2", "scrap"]] as const) {
     test(`${id} · ${kind}: base com expectedDailyCount = 3 e livro sem diária: 409 auction_daily_charges_missing; congelamento intocado`, async () => {
       const observed = await directCase(id, kind, 0, (ctx, occurredAt) => ({ expectedDailyCount: 3, enteredAt: ctx.enteredAt, frozenAt: occurredAt }));
       assert.deepEqual(observed, { resultado: "409 auction_daily_charges_missing", estado: ACT_STATUS[kind], congelado: kind === "close" });
     });
   }
 
-  for (const [id, kind] of [["DB-4a", "close"], ["DB-4b", "scrap"], ["DB-4c", "unrecoverable"]] as const) {
+  for (const [id, kind] of [["DB-4a", "close"], ["DB-4b", "scrap"]] as const) {
     test(`${id} · ${kind}: livro completo (3) e SÓ o frozenAt da base errado: 409 concurrent_custody_append; nada gravado`, async () => {
       const observed = await directCase(id, kind, 3, (ctx, occurredAt) => ({ expectedDailyCount: 3, enteredAt: ctx.enteredAt, frozenAt: new Date(occurredAt.getTime() - HOUR) }));
       assert.deepEqual(observed, { resultado: "409 concurrent_custody_append", estado: ACT_STATUS[kind], congelado: kind === "close" });
     });
   }
 
-  for (const [id, kind] of [["DB-7a", "close"], ["DB-7b", "scrap"], ["DB-7c", "unrecoverable"]] as const) {
+  for (const [id, kind] of [["DB-7a", "close"], ["DB-7b", "scrap"]] as const) {
     test(`${id} · ${kind}: livro completo (3) e base com expectedDailyCount uma abaixo (2): 409 concurrent_custody_append; congelamento intocado`, async () => {
       const observed = await directCase(id, kind, 3, (ctx, occurredAt) => ({ expectedDailyCount: 2, enteredAt: ctx.enteredAt, frozenAt: occurredAt }));
       assert.deepEqual(observed, { resultado: "409 concurrent_custody_append", estado: ACT_STATUS[kind], congelado: kind === "close" });
     });
   }
+
+  // Reciclagem por inservibilidade: o ato lança e confere as diárias sob a própria trava, e a base de quem chama não vale.
+  // Entrada há 90 dias e 2 h (prazo legal cumprido), 87 deles suspensos: 3 diárias devidas no instante do ato.
+  async function seedUnrecoverableThreeOwed(label: string, occurredAt: Date, dailies: number): Promise<Ctx> {
+    const ctx = await seed(label, { status: "ACTIVE_CUSTODY", enteredAt: new Date(occurredAt.getTime() - 90 * MS_PER_DAY - 2 * HOUR), yard: false });
+    await withTenantRls(client, ctx.tenantId, (tx) => tx.impoundDailySuspension.create({ data: {
+      tenant_id: ctx.tenantId, process_id: ctx.processId, started_at: ctx.enteredAt,
+      ended_at: new Date(ctx.enteredAt.getTime() + 87 * MS_PER_DAY), reason: "LEGACY_FREEZE",
+    } }));
+    if (dailies > 0) await seedDailies(ctx, dailies);
+    return ctx;
+  }
+
+  for (const [id, label, dailies, basisFor] of [
+    ["DB-3", "livro sem diária", 0, (ctx: Ctx, at: Date) => ({ expectedDailyCount: 3, enteredAt: ctx.enteredAt, frozenAt: at })],
+    ["DB-4c", "2 das 3 diárias no livro e o frozenAt da base errado", 2, (ctx: Ctx, at: Date) => ({ expectedDailyCount: 3, enteredAt: ctx.enteredAt, frozenAt: new Date(at.getTime() - HOUR) })],
+    ["DB-7c", "2 das 3 diárias no livro e base com expectedDailyCount uma abaixo (2)", 2, (ctx: Ctx, at: Date) => ({ expectedDailyCount: 2, enteredAt: ctx.enteredAt, frozenAt: at })],
+    ["DB-3d", "livro já completo (3 de 3), base com contagem e frozenAt errados, sem lançar diária em dobro", 3, (ctx: Ctx, at: Date) => ({ expectedDailyCount: 2, enteredAt: ctx.enteredAt, frozenAt: new Date(at.getTime() - HOUR) })],
+  ] as const) {
+    test(`${id} · unrecoverable: ${label}: a base de quem chama não vale; o ato fecha o livro em 3 diárias (120.00), congela no próprio instante e grava um só STATUS_CHANGE`, async () => {
+      const occurredAt = new Date();
+      const ctx = await seedUnrecoverableThreeOwed(id, occurredAt, dailies);
+      const resultado = await outcome(() => atomicFor("unrecoverable", ctx, basisFor(ctx, occurredAt), occurredAt));
+      const chain = await events(ctx);
+      const acts = chain.filter((event) => event.type === "STATUS_CHANGE" && event.payload.to === "DIRECT_RECYCLING");
+      assert.deepEqual(
+        {
+          resultado, estado: (await row(ctx)).status, congelamento: await frozenMs(ctx), seqs: await dailySeqs(ctx), centavos: Math.round(Number(await dailyTotal(ctx)) * 100),
+          linhas: await count(ctx, "LINES"), atos: acts.length, instanteDoAto: await lastEventAt(ctx, "STATUS_CHANGE"), cadeia: chain.map((event) => Number(event.seq)),
+        },
+        {
+          resultado: "aceito", estado: "DIRECT_RECYCLING", congelamento: occurredAt.getTime(), seqs: [1, 2, 3], centavos: 12_000,
+          linhas: 4, atos: 1, instanteDoAto: occurredAt.getTime(), cadeia: chain.map((_, index) => index + 1),
+        },
+      );
+      await assertChainValid(ctx); // seq, prev_hash, hash e a cabeça da cadeia
+    });
+  }
+
+  test("DB-3r · unrecoverable com 1 diária no livro, 2 a lançar e sem serviço de diária: 409 auction_daily_charges_unpostable; processo, livro, cadeia, suspensões e auditoria intactos", async () => {
+    const occurredAt = new Date();
+    const ctx = await seedUnrecoverableThreeOwed("DB-3r", occurredAt, 1);
+    await removeDailyService(ctx);
+    const snapshot = () => withTenantRls(client, ctx.tenantId, async (tx) => {
+      const where = { tenant_id: ctx.tenantId, process_id: ctx.processId };
+      return {
+        processo: await tx.impoundProcess.findFirst({ where: { tenant_id: ctx.tenantId, id: ctx.processId } }),
+        livro: await tx.processCharge.findMany({ where, orderBy: { id: "asc" } }),
+        cadeia: await tx.custodyEvent.findMany({ where, orderBy: { seq: "asc" } }),
+        suspensoes: await tx.impoundDailySuspension.findMany({ where, orderBy: { id: "asc" } }),
+        auditoria: await tx.auditLog.findMany({ where: { tenant_id: ctx.tenantId }, orderBy: { id: "asc" } }),
+      };
+    });
+    const before = await snapshot();
+    assert.equal(before.livro.filter((line) => line.kind === "DAILY").length, 1, "pré-condição: 1 diária no livro");
+    const resultado = await outcome(() => atomicFor("unrecoverable", ctx, undefined, occurredAt));
+    assert.equal(resultado, "409 auction_daily_charges_unpostable");
+    assert.deepEqual(await snapshot(), before, "nada gravado");
+    await assertChainValid(ctx);
+  });
 
   async function settlementDirect(label: string, dailies: number, basisFor: (ctx: Ctx) => unknown, claimCents = 15_000 + dailies * 4_000, owedDays = 3) {
     const frozenAt = new Date(Date.now() - HOUR);
@@ -1646,14 +1707,59 @@ ${thaw.out}`;
     );
   });
 
-  test("W4b · legado ACTIVE_CUSTODY congelado há 5 dias (5 diárias): a reciclagem por inservibilidade congela no instante do ato; 10 diárias; total do livro 550.00", async () => {
-    const ctx = await seedLegacyFrozen("W4b", "ACTIVE_CUSTODY");
-    const view = await (await createDefaultAuctionService()).reclassifyUnrecoverable(actor(ctx), ctx.processId, { classification: "UNRECOVERABLE", reason: "Carcaça queimada, sem condição de circular" });
+  test("W4b · legado ACTIVE_CUSTODY com 90 dias de pátio, 80 já suspensos e congelado há 5 dias: a reciclagem por inservibilidade congela no instante do ato; 10 diárias; total do livro 550.00", async () => {
+    const ctx = await seed("W4b", { status: "ACTIVE_CUSTODY", enteredAt: ago(90), frozenAt: ago(5, 0) });
+    await withTenantRls(client, ctx.tenantId, (tx) => tx.impoundDailySuspension.create({ data: {
+      tenant_id: ctx.tenantId, process_id: ctx.processId, started_at: ctx.enteredAt,
+      ended_at: new Date(ctx.enteredAt.getTime() + 80 * MS_PER_DAY), reason: "LEGACY_FREEZE",
+    } }));
+    await (await createDefaultChargeService()).accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
+    const view = await (await createDefaultAuctionService()).reclassifyUnrecoverable(actor(ctx), ctx.processId, { legal_basis: "UNRECOVERABLE", authority_reference: "Ato de destinação sintético", classification: "UNRECOVERABLE", reason: "Carcaça queimada, sem condição de circular" });
     const statement = await (await createDefaultChargeService()).getStatement(actor(ctx), ctx.processId);
     assert.deepEqual(
       { estado: view.status, congelamentoNoAto: (await frozenMs(ctx)) === (await lastEventAt(ctx, "STATUS_CHANGE")), diarias: await count(ctx, "DAILY"), total: statement.total },
       { estado: "DIRECT_RECYCLING", congelamentoNoAto: true, diarias: 10, total: "550.00" },
     );
+  });
+
+  test("F4 -db: erro HTTP no ultimo ato restaura livro cadeia suspensoes e congelamento", async () => {
+    const ctx = await seed("F4-atomic", { status: "ACTIVE_CUSTODY", enteredAt: ago(90), frozenAt: ago(5) });
+    await withTenantRls(client, ctx.tenantId, tx => tx.impoundDailySuspension.create({ data: { tenant_id: ctx.tenantId, process_id: ctx.processId, started_at: ctx.enteredAt, ended_at: new Date(ctx.enteredAt.getTime()+80*MS_PER_DAY), reason: "LEGACY_FREEZE" } }));
+    const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, { signAccessToken }, { ensurePermission }, { PrismaAuctionRepository }] = await Promise.all([
+      import("../src/app.js"), import("../src/modules/core-saas/services/prisma-core-saas.service.js"), import("../src/modules/core-saas/store/prisma-core-saas.store.js"), import("../src/modules/auth/index.js"), import("./helpers/db-permissions.js"), import("../src/modules/auction/auction-prisma.repository.js"),
+    ]);
+    await client.tenant.update({where:{id:ctx.tenantId},data:{modules:["patios"]}});
+    const role=await client.role.create({data:{tenant_id:ctx.tenantId,key:"manager",name:"Gestao de teste",scope:"tenant"}});
+    for(const key of ["impound:read","impound:transition","auction:manage"]) { const permission=await ensurePermission(client,key);await client.rolePermission.create({data:{role_id:role.id,permission_id:permission.id}}); }
+    await client.userRoleAssignment.create({data:{tenant_id:ctx.tenantId,user_id:ctx.userId,role_id:role.id}});
+    const user=await client.user.findFirstOrThrow({where:{tenant_id:ctx.tenantId,id:ctx.userId}});
+    const token=await signAccessToken({user_id:ctx.userId,tenant_id:ctx.tenantId,email:user.email!,roles:["manager"]});
+    const snap=()=>withTenantRls(client,ctx.tenantId,async tx=>({
+      process:await tx.impoundProcess.findFirst({where:{tenant_id:ctx.tenantId,id:ctx.processId}}),
+      charges:await tx.processCharge.findMany({where:{tenant_id:ctx.tenantId,process_id:ctx.processId},orderBy:{id:"asc"}}),
+      events:await tx.custodyEvent.findMany({where:{tenant_id:ctx.tenantId,process_id:ctx.processId},orderBy:{id:"asc"}}),
+      suspensions:await tx.impoundDailySuspension.findMany({where:{tenant_id:ctx.tenantId,process_id:ctx.processId},orderBy:{id:"asc"}}),
+      audits:await tx.auditLog.findMany({where:{tenant_id:ctx.tenantId},orderBy:{id:"asc"}}),
+    }));
+    const before=await snap();
+    const server=createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(client),client)).listen(0,"127.0.0.1");
+    if(!server.listening)await new Promise<void>(resolve=>server.once("listening",resolve));
+    const original=PrismaAuctionRepository.prototype.reclassifyUnrecoverableAtomic;
+    let reachedFinal=false;
+    PrismaAuctionRepository.prototype.reclassifyUnrecoverableAtomic=async function(input){const result=await original.call(this,input);if(input.processId===ctx.processId){reachedFinal=true;throw Object.assign(new Error("recusa sintetica depois do ato"),{code:"ECONNRESET"});}return result;};
+    try {
+      const address=server.address();assert.ok(address && typeof address!=="string");
+      const response=await fetch(`http://127.0.0.1:${address.port}/api/v1/impound-processes/${ctx.processId}/auction/reclassify-unrecoverable`,{method:"POST",headers:{authorization:`Bearer ${token}`,"content-type":"application/json"},body:JSON.stringify({legal_basis:"UNRECOVERABLE",authority_reference:"Ato de destinacao de teste",classification:"UNRECOVERABLE",reason:"Laudo sintetico"})});
+      assert.equal(response.status,500,await response.text());
+      assert.equal(reachedFinal,true,"o ato com diarias e cadeia foi realmente executado antes da recusa");
+      assert.deepEqual(await snap(),before);
+    } finally {
+      PrismaAuctionRepository.prototype.reclassifyUnrecoverableAtomic=original;
+      await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
+      await client.rolePermission.deleteMany({where:{role_id:role.id}});
+      await client.userRoleAssignment.deleteMany({where:{tenant_id:ctx.tenantId,role_id:role.id}});
+      await client.role.deleteMany({where:{tenant_id:ctx.tenantId,id:role.id}});
+    }
   });
 
   type ThawCapable = { thawLegacyFreezeAtomic: (tenantId: string, processId: string) => Promise<boolean> };

@@ -178,7 +178,10 @@ test("a aparência B mantém cada linha em 44 px, com reticências e tooltip com
     : row);
   const html = renderToString(<FotosSaidaPanelView appearance="B" state={state({ rows })} handlers={handlers} />);
   assert.match(html, /data-appearance-b-row="true"/);
-  assert.match(html, /height:44px/);
+  // Os 44 px moram na classe do botão da linha, na folha das telas.
+  const css = readFileSync(new URL("../src/styles/ondas-web.css", import.meta.url), "utf8");
+  assert.match(html, /<button type="button" class="ondas-fotossaidapanel-6"/);
+  assert.match(css, /\.ondas-fotossaidapanel-6 \{[^}]*[\s;]height: 44px;[^}]*max-height: 44px;/);
   assert.match(html, /white-space:nowrap/);
   assert.match(html, /text-overflow:ellipsis/);
   assert.match(html, new RegExp(`title="${longLabel} · 1 foto`));

@@ -18,7 +18,7 @@ import {
   resetAuctionSettlementRuntimeForTests,
 } from "../src/modules/auction/auction.settlement.service.js";
 import type { DistributeSettlementResult } from "../src/modules/auction/auction.settlement.types.js";
-import { createMemoryChargeService, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { ChargeService, createMemoryChargeService, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
 import { verifyChain } from "../src/modules/impound/impound.hashchain.js";
 import { createMemoryNotificationService, getMemoryNotificationRepositoryForTests, resetNotificationRuntimeForTests } from "../src/modules/impound/impound.notifications.service.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
@@ -35,6 +35,7 @@ import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/
 
 // B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem direta nasce desligada; aqui ela é ligada para provar o código guardado.
 env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
+env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
 
 // B-PATIO-LEILAO-DIARIAS, fatias F1 e F1b (suíte em memória, plano §5.3 e Emendas 1 a 10). Cada caso chama o SERVIÇO de leilão,
 // da liquidação, da cobrança ou o repositório em memória de verdade e afirma o comportamento que o plano pede. Escrita
@@ -412,6 +413,13 @@ function settlementServiceWith(ports: Pick<AuctionPorts, "closeDailies" | "charg
 
 const NO_OP_CLOSING: ClosingPort = async () => ({ examined: true, accrued: 0, errors: 0 });
 
+/** A reciclagem por inservibilidade fecha as diárias dentro do repositório: o defeito entra no serviço de cobrança que ele usa. */
+async function withChargeDefect<T>(defect: Partial<Pick<ChargeService, "accrueProcess" | "getReleaseChargeState">>, run: () => Promise<T>): Promise<T> {
+  const { accrueProcess, getReleaseChargeState } = ChargeService.prototype;
+  Object.assign(ChargeService.prototype, defect);
+  try { return await run(); } finally { Object.assign(ChargeService.prototype, { accrueProcess, getReleaseChargeState }); }
+}
+
 // Quitado que CONTINUA no leilão: a quitação do balcão já retira o veículo sozinha (B-LEI-RETIRADA-QUITADO), então este
 // estado só existe em processo quitado antes da regra. O carimbo vai direto pelo repositório, sem a retirada.
 async function quitAll(ctx: Ctx): Promise<void> {
@@ -461,7 +469,7 @@ test("L2 · reciclagem por 2 leilões desertos: 90 diárias e total do livro 375
 
 test("L3 · reciclagem por inservibilidade: 90 diárias e total do livro 3750.00", async () => {
   const ctx = await scenario();
-  const view = await createMemoryAuctionService().reclassifyUnrecoverable(who(ctx), ctx.processId, { classification: "UNRECOVERABLE", reason: "Carcaça queimada, sem condição de circular" });
+  const view = await createMemoryAuctionService().reclassifyUnrecoverable(who(ctx), ctx.processId, { legal_basis: "UNRECOVERABLE", authority_reference: "Ato de destinação sintético", classification: "UNRECOVERABLE", reason: "Carcaça queimada, sem condição de circular" });
   assert.deepEqual({ estado: view.status, diarias: await dailyCount(ctx), total: await bookTotal(ctx) }, { estado: "DIRECT_RECYCLING", diarias: 90, total: "3750.00" });
   await assertChainValid(ctx);
 });
@@ -497,7 +505,7 @@ test("L4r · reciclagem por desertos sem serviço de diária: 409 auction_daily_
 
 test("L4r · reciclagem por inservibilidade sem serviço de diária: 409 auction_daily_charges_unpostable; estado e congelamento intocados", async () => {
   const ctx = await scenario({ tariff: false });
-  const result = await outcome(createMemoryAuctionService().reclassifyUnrecoverable(who(ctx), ctx.processId, { classification: "UNRECOVERABLE", reason: "Carcaça queimada" }));
+  const result = await outcome(createMemoryAuctionService().reclassifyUnrecoverable(who(ctx), ctx.processId, { legal_basis: "UNRECOVERABLE", authority_reference: "Ato de destinação sintético", classification: "UNRECOVERABLE", reason: "Carcaça queimada" }));
   assert.deepEqual(
     { resultado: result, estado: (await processOf(ctx)).status, congelado: (await processOf(ctx)).frozenAt !== undefined },
     { resultado: "409 auction_daily_charges_unpostable", estado: "ACTIVE_CUSTODY", congelado: false },
@@ -570,7 +578,7 @@ test("U-1 · porta chargeState devolvendo undefined: 409 auction_gate_unresolved
   }
   {
     const ctx = await scenario();
-    results.inservivel = await outcome(auctionServiceWith({ chargeState: async () => undefined }).reclassifyUnrecoverable(who(ctx), ctx.processId, { classification: "UNRECOVERABLE", reason: "Carcaça queimada" }));
+    results.inservivel = await withChargeDefect({ getReleaseChargeState: async () => undefined }, () => outcome(createMemoryAuctionService().reclassifyUnrecoverable(who(ctx), ctx.processId, { legal_basis: "UNRECOVERABLE", authority_reference: "Ato de destinação sintético", classification: "UNRECOVERABLE", reason: "Carcaça queimada" })));
     results.inservivelCongelado = (await processOf(ctx)).frozenAt !== undefined;
   }
   assert.deepEqual(results, {
@@ -608,7 +616,7 @@ test("U-2 · porta closeDailies que não lança, com 90 diárias devidas: 409 au
   }
   {
     const ctx = await scenario();
-    results.inservivel = await outcome(auctionServiceWith({ closeDailies: NO_OP_CLOSING }).reclassifyUnrecoverable(who(ctx), ctx.processId, { classification: "UNRECOVERABLE", reason: "Carcaça queimada" }));
+    results.inservivel = await withChargeDefect({ accrueProcess: NO_OP_CLOSING }, () => outcome(createMemoryAuctionService().reclassifyUnrecoverable(who(ctx), ctx.processId, { legal_basis: "UNRECOVERABLE", authority_reference: "Ato de destinação sintético", classification: "UNRECOVERABLE", reason: "Carcaça queimada" })));
     results.inservivelCongelado = (await processOf(ctx)).frozenAt !== undefined;
   }
   assert.deepEqual(results, {

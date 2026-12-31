@@ -1,3 +1,4 @@
+import { seedMemoryConfirmedWinner } from "./helpers/auction-confirmed-winner.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -24,7 +25,7 @@ import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/
 type HttpResult = { status: number; reason?: string; body: Record<string, unknown> };
 type Fixture = { tenantId: string; processId: string; yardId: string; userId: string; winnerId: string };
 
-async function setup(): Promise<Fixture> {
+async function setup(confirmed = true): Promise<Fixture> {
   resetImpoundRuntimeForTests();
   resetAuctionRuntimeForTests();
   resetPartyRuntimeForTests();
@@ -47,6 +48,7 @@ async function setup(): Promise<Fixture> {
   impound.seedProcessForTests({ ...impound.processes.get(base.id)!, status: "AUCTION_CLOSED", frozenAt: new Date(now.getTime() - 86_400_000) });
   getMemoryAuctionRepositoryForTests().seedAttemptForTests({ id: randomUUID(), tenantId, processId: base.id, roundNumber: 1, outcome: "SOLD", winnerRef: "Arrematante 01", soldAmount: "9500.00", recordedBy: randomUUID(), createdAt: now, updatedAt: now });
   const winner = await getMemoryPartyRepositoryForTests().create({ tenantId, kind: "PERSON", displayName: "Pessoa Teste Arrematante", documentType: "CPF", documentKey: "00000000191", identityConfidence: "CONFIRMED", isActive: true, documents: [], contacts: [], kinds: [] });
+  if (confirmed) await seedMemoryConfirmedWinner(tenantId, base.id, winner.id);
   return { tenantId, processId: base.id, yardId: createdYard.id, userId: randomUUID(), winnerId: winner.id };
 }
 
@@ -177,7 +179,7 @@ test("T-A22 — GET auction expõe autorização e retirada mascaradas", async (
 });
 
 test("T-A23 — escopo do processo nas três rotas de retirada", async () => {
-  const ctx = await setup();
+  const ctx = await setup(false);
   const inside = ctx.userId;
   const outside = randomUUID();
   await grantScope(ctx, inside, { yardId: ctx.yardId });
@@ -199,6 +201,7 @@ test("T-A23 — escopo do processo nas três rotas de retirada", async () => {
 
     // Controle positivo pelo pátio do processo: GET 200 e cada ato 201.
     assert.equal((await call(baseUrl, p.get, { method: "GET", headers: headers(ctx, inside) })).status, 200);
+    await seedMemoryConfirmedWinner(ctx.tenantId, ctx.processId, ctx.winnerId);
     assert.equal((await call(baseUrl, p.authorize, { headers: headers(ctx, inside), body: authorizationBody(ctx) })).status, 201);
     // Reentrega por quem está fora continua 404 (a guarda precede o replay).
     const replayOut = await call(baseUrl, p.authorize, { headers: headers(ctx, outside), body: authorizationBody(ctx) });

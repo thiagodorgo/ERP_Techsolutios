@@ -588,7 +588,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 160,
     status: "implemented",
     requiredPermissions: ["telemetry:read"],
-    requiredModules: ["telemetry"],
+    requiredScreenPermissions: ["screen:telemetry.quilometragem"],
+    requiredModules: ["vehicles", "telemetry"],
     tenantOnly: true,
     relatedEndpoints: ["GET /api/v1/telemetry/km"],
   },
@@ -649,7 +650,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 195,
     status: "implemented",
     requiredPermissions: ["telemetry:read"],
-    requiredModules: ["telemetry"],
+    requiredScreenPermissions: ["screen:telemetry.rastreamento"],
+    requiredModules: ["vehicles", "telemetry"],
     tenantOnly: true,
     relatedEndpoints: ["GET /api/v1/telemetry/track"],
   },
@@ -1267,8 +1269,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     ],
   },
   // B-LEG-M09-02 (02b) — Órgãos e unidades e Jurisdições na mesma tela: basta uma das duas leituras (o menu usa ANY em
-  // requiredPermissions) E a chave própria. actionPermissions é a própria chave, para a derivação não ampliar quem vê. Sem
-  // relatedEndpoints: as rotas são divididas com outras telas e seguem só com a permissão de cada uma.
+  // requiredPermissions) E a chave própria. actionPermissions é a própria chave, para a derivação não ampliar quem vê.
+  // As rotas aplicam as concessões de Órgãos e unidades ou de Vínculos; Credenciais só altera o pátio preferido.
   {
     id: "registry.authorityUnits",
     label: "Órgãos e unidades",
@@ -1293,6 +1295,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 512,
     status: "backend-ready",
     requiredPermissions: ["authority_units:read"],
+    requiredScreenPermissions: ["screen:patios.authorityUnitYards"],
     requiredAccessScope: "ORGANIZATION",
     requiredModules: ["patios"],
     tenantOnly: true,

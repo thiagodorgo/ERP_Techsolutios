@@ -1,7 +1,8 @@
+import { StatePanel } from "../../../../../components/patterns";
 import { Printer, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { Alert, Button, EmptyState, Modal, Skeleton } from "../../../../../components/ui";
+import { Alert, Button, Modal, Skeleton } from "../../../../../components/ui";
 import type { ExitDocumentsApiContext } from "../../exit-documents.types";
 import { useTransporterChoices } from "../../useExitDocuments";
 
@@ -53,9 +54,7 @@ export function TransporterChoiceDialog({
           </div>
         ) : null}
         {load.status === "forbidden" ? (
-          <Alert title="Acesso não permitido" tone="warning">
-            O seu perfil não pode ver os transportadores deste processo.
-          </Alert>
+          <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail="O seu perfil não pode ver os transportadores deste processo." />
         ) : null}
         {load.status === "error" ? (
           <Alert title="Não foi possível carregar os transportadores" tone="danger">
@@ -65,10 +64,8 @@ export function TransporterChoiceDialog({
           </Alert>
         ) : null}
         {load.status === "ready" && items.length === 0 ? (
-          <EmptyState
-            title="Nenhum transportador autorizado neste processo"
-            detail="No cadastro, a pessoa precisa estar no processo como Transportador, ativa e marcada como transportador autorizado."
-          />
+          <StatePanel tone="empty" title="Nenhum transportador autorizado neste processo"
+            detail="No cadastro, a pessoa precisa estar no processo como Transportador, ativa e marcada como transportador autorizado." />
         ) : null}
         {items.length > 0 ? (
           <fieldset className="rp-janela__troca" disabled={sending} style={{ border: 0, padding: 0, margin: 0 }}>

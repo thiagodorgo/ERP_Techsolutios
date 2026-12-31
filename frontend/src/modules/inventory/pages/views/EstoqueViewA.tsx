@@ -8,7 +8,6 @@ import {
   EstoqueFiltro,
   EstoqueKpis,
   RankingConsumo,
-  estoqueSectionStyle,
 } from "./estoque.shared";
 
 // B-LEG-M13-08 (fatia 08b) — desenho único do Estoque (B-CONFIGURACOES-USUARIO; era a aparência A "Padrão fiel com BI"): o miolo fiel da tela atual (cabeçalho + busca,
@@ -22,7 +21,7 @@ export function EstoqueViewA(model: EstoqueViewModel) {
       <EstoqueAbas model={model} />
       <EstoqueEstados model={model} />
       <EstoqueKpis model={model} />
-      <div style={estoqueSectionStyle}>
+      <div className="ondas-estoque-secao">
         <RankingConsumo model={model} />
       </div>
       <EstoqueFiltro model={model} />

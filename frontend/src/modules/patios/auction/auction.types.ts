@@ -63,6 +63,7 @@ export type AuctionAttemptDto = {
 
 // GET /impound-processes/:id/auction → { data:{strikeCount,maxAttempts,status,strikesRemaining}, attempts[], edicts[] }.
 export type AuctionView = {
+  readonly saleWinner?: { readonly partyId?: string; readonly blockedForReader: boolean } | null;
   readonly strikeCount: number;
   readonly maxAttempts: number;
   readonly strikesRemaining: number;
@@ -146,6 +147,8 @@ export type AppraisalInput = {
 
 // Reciclagem por inservibilidade (impound:transition, §§16-18) — SCRAP|UNRECOVERABLE + reason (fundamento) req.
 export type UnrecoverableInput = {
+  readonly legalBasis: "OVER_ONE_YEAR" | "UNRECOVERABLE";
+  readonly authorityReference?: string;
   readonly classification: Extract<AuctionClassification, "SCRAP" | "UNRECOVERABLE">;
   readonly reason: string;
 };

@@ -1,3 +1,4 @@
+import { seedMemoryConfirmedWinner } from "./helpers/auction-confirmed-winner.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -101,6 +102,7 @@ async function fixture(includeYearBoundary = false) {
       });
     }
     service.setPickupClockForTests(() => date);
+    await seedMemoryConfirmedWinner(tenant, id, winner.id);
     await service.authorizePickup(writer, id, {
       winner_party_id: winner.id, collector_party_id: winner.id,
       transport: { modality: "TOWED", plate: "XYZ1A23", carrier_name: "Transportador Sintético" },

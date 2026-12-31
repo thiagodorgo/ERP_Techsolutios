@@ -260,9 +260,9 @@ if (!connectionString) {
                'ABC1D23', 'FIAT', 'UNO 1.0', 'BRANCA', '9BWZZZ000XX000000',
                '0000111122223', 'Proprietário Original', 'DRV-123',
                'AUCTION_CLOSED', $4, now() - interval '2 days', 0) RETURNING id`, tenantId, profile, yardId, ENTRADA_VEICULO);
-    await run(
+    const saleId = await one(
       `INSERT INTO auction_attempts (tenant_id, process_id, round_number, outcome, winner_ref, sold_amount, recorded_by)
-       VALUES ($1::uuid, $2::uuid, 1, 'SOLD', 'Arrematante 01', 9500.00, $3::uuid)`, tenantId, processId, recordedBy.userId);
+       VALUES ($1::uuid, $2::uuid, 1, 'SOLD', 'Arrematante 01', 9500.00, $3::uuid) RETURNING id`, tenantId, processId, recordedBy.userId);
 
     winnerPartyId = await one(
       `INSERT INTO parties (tenant_id, kind, display_name, document_type, document_key, identity_confidence, is_active)
@@ -274,6 +274,11 @@ if (!connectionString) {
     const winnerRoleId = await one(
       `INSERT INTO process_party_roles (tenant_id, process_id, party_id, role, snapshot, source)
        VALUES ($1::uuid, $2::uuid, $3::uuid, 'AUCTION_WINNER', '{}'::jsonb, 'AUCTION_PICKUP') RETURNING id`, tenantId, processId, winnerPartyId);
+    // A retirada exige a pessoa do arrematante confirmada na venda.
+    await run(
+      `INSERT INTO auction_sale_winner_versions (tenant_id, process_id, sale_id, party_id, role_id, reason, recorded_by, recorded_at)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'Arrematante confirmado na venda', $6::uuid, now() - interval '1 day')`,
+      tenantId, processId, saleId, winnerPartyId, winnerRoleId, recordedBy.userId);
 
     // O retirante VIVO difere do retrato CONGELADO da autorização de propósito: o termo de liberação imprime o
     // congelado ('Retirante Congelado'), nunca o cadastro atual ('Retirante Vivo').

@@ -9,8 +9,8 @@ import type { SaleInput } from "../auction.types";
 // Registro do ARREMATE (LOTTED→AUCTIONED, impound:transition). Gate no backend: winner + sold>=min_bid (sigiloso) +
 // nota (art. 34). §2.8: winner_ref é minimizado (rótulo/máscara, nunca PII completa) — o backend mascara na leitura.
 // O valor arrematado é público (base de I7); dinheiro normalizado à string canônica "0.00".
-const gridStyle = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12, alignItems: "start" } as const;
-const footerStyle = { display: "flex", justifyContent: "flex-end", marginTop: 12 } as const;
+
+
 
 export function SaleForm({
   defaultRound,
@@ -72,7 +72,7 @@ export function SaleForm({
       ) : null}
 
       <form onSubmit={handleSubmit} noValidate>
-        <div style={gridStyle}>
+        <div className="ondas-saleform-1" >
           <Input label="Rodada *" value={round} onChange={(event) => setRound(event.target.value)} inputMode="numeric" required />
           <Input
             label="Arrematante *"
@@ -85,7 +85,7 @@ export function SaleForm({
           <Input label="Valor arrematado (R$) *" value={soldAmount} onChange={(event) => setSoldAmount(event.target.value)} inputMode="decimal" placeholder="0,00" required />
           <Input label="Nota do leilão (art. 34) *" value={saleNoteReference} onChange={(event) => setSaleNoteReference(event.target.value)} maxLength={200} required />
         </div>
-        <div style={footerStyle}>
+        <div className="ondas-saleform-2">
           <Button type="submit" disabled={busy} aria-label={submitLabel}>
             {busy ? "Registrando…" : submitLabel}
           </Button>

@@ -1,10 +1,11 @@
+import { useCompactOperationalTable } from "../../../hooks/useCompactOperationalTable";
 import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Eye, Mail, Monitor, Pencil, Plus, RotateCcw, ScrollText, SlidersHorizontal, Truck } from "lucide-react";
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { usePaletteSource } from "../../../components/command-palette";
 import { DENSE_LIST_FETCH_LIMIT, DenseTable, type DenseColumn } from "../../../components/dense-list";
-import { InitialsAvatar, PageHeader, StatusPill, TablePager } from "../../../components/patterns";
+import { InitialsAvatar, PageHeader, StatePanel, StatePanelAction, StatusPill, TablePager } from "../../../components/patterns";
 import { Button, Modal } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
@@ -243,6 +244,7 @@ export function UsersPage() {
 }
 
 function UsersContent({ appearance }: { readonly appearance: Appearance }) {
+  const compactTable = useCompactOperationalTable();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can, permissions } = usePermissions();
@@ -514,7 +516,7 @@ function UsersContent({ appearance }: { readonly appearance: Appearance }) {
     appearance === "A"
       ? ["USUÁRIO", "PERFIL DE ACESSO", "SITUAÇÃO", "ÚLTIMO ACESSO"]
       : appearance === "B"
-        ? ["USUÁRIO", "PERFIL DE ACESSO", "SITUAÇÃO", "ÚLTIMO ACESSO", "SESSÕES"]
+        ? compactTable ? ["USUÁRIO", "PERFIL DE ACESSO", "SITUAÇÃO"] : ["USUÁRIO", "PERFIL DE ACESSO", "SITUAÇÃO", "ÚLTIMO ACESSO", "SESSÕES"]
         : ["USUÁRIO", "PERFIL DE ACESSO", "ÚLTIMO ACESSO", "SINAL DE ATENÇÃO", "SITUAÇÃO"];
   const colSpan = columns.length + 1;
 
@@ -561,7 +563,7 @@ function UsersContent({ appearance }: { readonly appearance: Appearance }) {
         <span className="users-ses-n" style={{ color: count === null ? "var(--tela-fio-forte)" : count ? (row.user.status === "inactive" ? "var(--tela-perigo)" : "var(--text-strong)") : "var(--tela-texto-4)" }} title={count === null ? sessionsNote : undefined}>
             {count === null ? "—" : count}
         </span>,
-      ];
+      ].slice(0, compactTable ? 3 : 5);
     }
     return [
       name,
@@ -794,10 +796,7 @@ function UsersContent({ appearance }: { readonly appearance: Appearance }) {
     body = (
       <tr>
         <td colSpan={colSpan}>
-          <div className="pat-table__empty">
-            <div className="pat-table__empty-title">Nenhum usuário encontrado</div>
-            <div className="pat-table__empty-detail">{hasFilters ? "Ajuste a busca ou os filtros para encontrar usuários." : "Cadastre o primeiro usuário para dar acesso à organização."}</div>
-          </div>
+          <StatePanel embedded tone="empty" title="Nenhum usuário encontrado" detail={hasFilters ? "Ajuste a busca ou os filtros para encontrar usuários." : "Cadastre o primeiro usuário para dar acesso à organização."} />
         </td>
       </tr>
     );
@@ -858,20 +857,11 @@ function UsersContent({ appearance }: { readonly appearance: Appearance }) {
       {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh(true)} /> : null}
 
       {!stale && forbidden ? (
-        <div role="alert" className="pat-banner pat-banner--error" data-state="forbidden">
-          <AlertTriangle size={14} aria-hidden="true" />
-          <span>Acesso não permitido. {error}</span>
-        </div>
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail={error} />
       ) : null}
 
       {!stale && !forbidden && error ? (
-        <div role="alert" className="pat-banner pat-banner--warning">
-          <AlertTriangle size={14} aria-hidden="true" />
-          <span>Não foi possível carregar os usuários.</span>
-          <button type="button" className="pat-link" onClick={() => void refresh()}>
-            Tentar novamente
-          </button>
-        </div>
+        <StatePanel tone="error" title="Não foi possível carregar os usuários." detail="Verifique a conexão e tente novamente." actions={<StatePanelAction label="Tentar novamente" onClick={() => void refresh()} />} />
       ) : null}
 
       <div role="status" aria-live="polite">

@@ -23,6 +23,7 @@ import { CommittedRefusal, ProviderChangeRequestsService } from "./provider-chan
 import { confirmerRepository } from "./provider-change-confirmers-prisma.repository.js";
 import type { ConfirmerAuthority } from "./provider-change-confirmers.repository.js";
 import { ProviderChangeConfirmersService } from "./provider-change-confirmers.service.js";
+import { ProviderAuthorityPrismaReader } from "./provider-authority-prisma.reader.js";
 
 type Actor = { tenantId: string; userId: string; roles: readonly string[]; permissions: readonly string[] };
 type ProviderPermission = "provider_connections:read" | "provider_connections:manage";
@@ -218,9 +219,15 @@ export class ProviderStore {
     const result = await withProviderChangeTransaction(this.client, actor.tenantId, tx => work(new ProviderChangeRequestsService(
       changeRequestTransaction(tx, actor, keys), actor, keys,
       {
-        authorize: async permission => await this.authorize(tx, permission) === "delegated" ? "delegated" : "organization",
+        authorize: async (permission, lock = false) => {
+          if (!await this.findActiveActor(tx)) rejectWrite("forbidden", 403);
+          if (await recognizedGroup(tx, actor)) return "organization";
+          const authority = await new ProviderAuthorityPrismaReader(tx, actor.tenantId).authorize(actor.userId, permission, lock);
+          if (authority === null) rejectWrite("forbidden", 403);
+          return authority;
+        },
         // A decisão relê o vínculo e a marca na mesma transação, inclusive depois da trava do pedido.
-        recognizeGroupManager: async () => await this.authorize(tx, "provider_connections:manage") === "group_manager",
+        recognizeGroupManager: async () => Boolean(await this.findActiveActor(tx) && await recognizedGroup(tx, actor)),
       })));
     if (result instanceof CommittedRefusal) rejectWrite(result.code, result.status);
     return result as Exclude<T, CommittedRefusal>;

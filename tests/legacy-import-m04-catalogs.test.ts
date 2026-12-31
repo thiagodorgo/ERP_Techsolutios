@@ -63,6 +63,9 @@ function classificationExecutor() {
   const accounts: Row[] = [];
   const customers: Row[] = [];
   const suppliers: Row[] = [];
+  const yards = [{ id: "yard", tenant_id: tenantId }, { id: "alheio", tenant_id: "other" }];
+  const links: Row[] = [];
+  const audits: Row[] = [];
   const institutions = [{ id: "institution", tenant_id: tenantId, name: "Banco sintético", is_active: true }];
   const centers: Row[] = [{ id: "other", tenant_id: "other", name: "Oficina", is_active: true }];
   const categories: Row[] = [
@@ -124,6 +127,9 @@ function classificationExecutor() {
         financialAccount: delegate(accounts, "account"),
         customer: delegate(customers, "customer"),
         supplier: delegate(suppliers, "supplier"),
+        yard: delegate(yards, "yard"),
+        supplierAccessScope: delegate(links, "link"),
+        auditLog: delegate(audits, "audit"),
       });
     },
   };
@@ -132,6 +138,9 @@ function classificationExecutor() {
       return { bankAccount: { institutionSourceKey: "001", agency: "0010", accountNumber: "0200-1" } };
     }
     if (origin.table === "pessoas" && origin.sourceKey !== "unknown") return { financialPartyRole: "Customer" };
+    if (origin.table === "auto_socorro" && origin.sourceKey !== "sem-patio") {
+      return { supplierYards: ["1", ...(origin.sourceKey === "patio-alheio" ? ["2"] : [])] };
+    }
     return {};
   };
   const repository = new PrismaLegacyImportRepository(client as unknown as PrismaClient,
@@ -183,7 +192,7 @@ function classificationExecutor() {
       ...additional,
     };
     return runner.run({
-      tenantId, sourceSystem: "synthetic-m04-classifications", sourceSnapshot: importBatchId,
+      tenantId, sourceSystem: "synthetic-m04-classifications", sourceSnapshot: importBatchId, actorUserId: "operador",
       extractorVersion: "fixture", transformerVersion: "fixture", dictionaryVersion: "fixture",
       scope: "finance", manifest: {}, tables: [], columns: [],
       m04Projection: {
@@ -198,7 +207,7 @@ function classificationExecutor() {
     assert.equal(result.state, "failed");
     return result;
   }
-  return { run, runBlocked, centers, categories, accounts, customers, suppliers, records, issues, maps, tenantId, get calls() { return calls; } };
+  return { run, runBlocked, centers, categories, accounts, customers, suppliers, links, audits, records, issues, maps, tenantId, get calls() { return calls; } };
 }
 
 test("T-10/T-15/T-20 · três classificações no recorte local e replay por chave exata", async () => {
@@ -237,13 +246,15 @@ test("T-10/T-17 · banco comprovado, papel explícito e documentos inválidos ou
   memory.maps.push({
     tenant_id: memory.tenantId, source_system: "synthetic-m04-classifications", source_table: "financeiras",
     source_key: "001", target_model: "FinancialInstitution", target_id: "institution", relation_type: "1:1",
-  });
+  }, ...[["1", "yard"], ["2", "alheio"]].map(([source_key, target_id]) => ({
+    tenant_id: memory.tenantId, source_system: "synthetic-m04-classifications", source_table: "patios", source_key, target_model: "Yard", target_id,
+  })));
   const person = (id: string, document: string) => ({
     sourceKey: id, row: { pe_id: id, pe_empresa: "2", pe_razao: `Pessoa ${id}`, pe_cpfcnpj: document,
       pe_email: "synthetic@example.invalid", pe_ativo: "S", pe_apagado: "N" },
   });
-  const provider = (id: string, active: string) => ({
-    sourceKey: id, row: { as_id: id, as_empresa: "2", as_razao: `Prestador ${id}`, as_cpfcnpj: "12.345.678/0001-95",
+  const provider = (id: string, active: string, document = "12.345.678/0001-95") => ({
+    sourceKey: id, row: { as_id: id, as_empresa: "2", as_razao: `Prestador ${id}`, as_cpfcnpj: document,
       as_email: "synthetic@example.invalid", as_ativo: active, as_apagado: "N" },
   });
   const sources = {
@@ -258,16 +269,21 @@ test("T-10/T-17 · banco comprovado, papel explícito e documentos inválidos ou
       person("duplicate1", "529.982.247-25"), person("duplicate2", "52998224725"),
       person("unknown", "987.654.321-00"),
     ],
-    auto_socorro: [provider("active", "S"), provider("inactive", "N")],
+    auto_socorro: [provider("active", "S"), provider("inactive", "N"),
+      provider("sem-patio", "S", "11.222.333/0001-81"), provider("patio-alheio", "S", "11.444.777/0001-61")],
   };
   await memory.runBlocked("first", undefined, sources);
   assert.deepEqual(memory.accounts.map(({ tenant_id, name, bank_name, agency, account_number }) =>
     [tenant_id, name, bank_name, agency, account_number]), [[memory.tenantId, "Conta sintética", "Banco sintético", "0010", "0200-1"]]);
   assert.deepEqual(memory.customers.map(({ name, document }) => [name, document]), [["Pessoa customer", "12345678909"]]);
-  assert.deepEqual(memory.suppliers.map(({ name }) => name), ["Prestador active"]);
+  assert.deepEqual(memory.suppliers.map(({ name }) => name), ["Prestador active"], "sem pátio, ou com pátio que não é da organização, não nasce");
+  assert.deepEqual(memory.links.map(({ tenant_id, supplier_id, scope_type, yard_id, branch_id, created_by }) =>
+    [tenant_id, supplier_id, scope_type, yard_id, branch_id, created_by]), [[memory.tenantId, memory.suppliers[0]!.id, "YARD", "yard", null, "operador"]]);
+  assert.deepEqual(memory.audits.map(({ action, entity_id, actor_user_id }) => [action, entity_id, actor_user_id]),
+    [["supplier.access_scopes_reconciled", memory.suppliers[0]!.id, "operador"]]);
   assert.equal(memory.issues.filter(({ source_table }) => source_table === "m04fin__bancos").length, 2);
   assert.equal(memory.issues.filter(({ source_table }) => source_table === "m04fin__pessoas").length, 4);
-  assert.equal(memory.issues.filter(({ source_table }) => source_table === "m04fin__auto_socorro").length, 1);
+  assert.equal(memory.issues.filter(({ source_table }) => source_table === "m04fin__auto_socorro").length, 3);
   const evidence = memory.records.filter(({ source_table }) => source_table === "m04fin__pessoas");
   assert.equal(evidence.length, 5);
   assert.ok(evidence.every(({ payload }) => !Object.hasOwn(payload as object, "pe_cpfcnpj")));
@@ -277,10 +293,10 @@ test("T-10/T-17 · banco comprovado, papel explícito e documentos inválidos ou
   const second = await memory.runBlocked("second", undefined, sources);
   // Seis destinos reaproveitados e uma revisão estrutural reaproveitada que continua em espera.
   assert.equal(m04CheckpointOf(second.checkpoint)?.replayed, 7);
-  assert.equal(second.rows_held, 10n);
+  assert.equal(second.rows_held, 12n);
   assert.deepEqual(memory.maps, maps);
   assert.deepEqual(memory.issues, issues);
-  assert.deepEqual([memory.accounts.length, memory.customers.length, memory.suppliers.length], [1, 1, 1]);
+  assert.deepEqual([memory.accounts.length, memory.customers.length, memory.suppliers.length, memory.links.length, memory.audits.length], [1, 1, 1, 1, 1]);
 });
 
 test("T-14 · conteúdo divergente na mesma origem recusa a unidade antes de gravar", async () => {

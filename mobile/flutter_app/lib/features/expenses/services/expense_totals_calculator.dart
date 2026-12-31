@@ -59,11 +59,11 @@ class ExpenseTotalsCalculator {
   const ExpenseTotalsCalculator();
 
   ExpenseTotals calculate(ExpenseReport report) {
-    final totalCents = expenseItemsTotalCents(report.items);
+    final totalCents = expenseItemsTotalCents(report.activeItems);
     // Relatórios antigos podem ter valores fracionários. Preserve-os na leitura.
     final total = totalCents != null
         ? totalCents / 100
-        : report.items.fold<double>(0, (sum, item) => sum + item.amount);
+        : report.activeItems.fold<double>(0, (sum, item) => sum + item.amount);
     final advance = report.advance?.amount ?? 0;
     final advanceCents = expenseCents(advance);
     final difference = totalCents != null && advanceCents != null

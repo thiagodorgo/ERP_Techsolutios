@@ -3,6 +3,8 @@ import { parseCsv } from "../../infra/csv.js";
 import { formatCents, parseCents } from "../reports/billing/billing.money.js";
 import { randomUUID } from "node:crypto";
 import { notifySettledLotsAfterCommit, type SettledLotNotifier } from "./auction-settled-notice.js";
+import type { RecordAuctionWinnerResult } from "./auction-winner-version.js";
+import { assertRecyclingTerm } from "./auction.recycling-term.js";
 import { env } from "../../config/env.js";
 import { deriveBusinessDate } from "../../config/business-time.js";
 import { canAccessRequiredYard, canAccessScopedResource, resolveActorAccessScope, resolveEffectiveActorAccessScope, scopeFromPersistedRows, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
@@ -139,7 +141,7 @@ function tallyImport(lines: readonly ImportLine[]) {
 // B-RECICLAGEM-DIRETA-DESLIGA — a reciclagem direta está desativada até ordem do dono. Vem antes de qualquer leitura ou
 // gravação: o ato lança diárias e desfaz congelamento antes de mudar a situação, e a resposta não revela o veículo.
 function assertDirectRecyclingEnabled(): void {
-  if (env.AUCTION_INTERNAL_CONDUCT_ENABLED === true) return;
+  if (env.AUCTION_DIRECT_RECYCLING_ENABLED === true) return;
   throw new AuctionError(409, "AUCTION_GUARD_FAILED", "direct_recycling_disabled", "A reciclagem direta está desativada. O veículo continua no pátio.");
 }
 
@@ -210,6 +212,22 @@ export class AuctionService {
     return event;
   }
 
+  // Atos por lote (retirada, confirmação de pagamento): quem só tem pátio alcança o leilão da filial do pátio dele e o
+  // leilão sem filial. O veículo é conferido à parte, pelo pátio, em cada linha.
+  private async requireLotEventInScope(actor: AuctionActorContext, eventId: string) {
+    if (!this.accessScopes) {
+      throw new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
+    }
+    const event = await this.repository.getEvent(actor.tenantId, eventId);
+    if (!event) throw auctionEventNotFound();
+    const scope = await resolveEffectiveActorAccessScope(this.accessScopes, actor);
+    if (!scope.organizationWide && !canAccessScopedResource(scope, { branchId: event.branchId })) {
+      if (!this.lotYardBranches) throw auctionEventNotFound();
+      await assertLotEventReach(scope, event.branchId, actor.tenantId, this.lotYardBranches);
+    }
+    return { event, scope };
+  }
+
   // GET /impound-processes/:id/auction — tentativas + strikeCount derivado + editais designados (impound:read).
   // B-LEG-M06-05a (G-01) — o GET passa a aplicar o alcance do ator (pátio/autoridade do processo) ANTES de projetar;
   // fora do alcance = o mesmo 404 de inexistente. Só aqui a retirada (versão vigente + saída) entra na visão.
@@ -224,6 +242,7 @@ export class AuctionService {
     }
     assertAuctionPickupScope(await this.pickupScope(actor), process);
     const pickupState = await this.repository.getPickupState?.(actor.tenantId, normalizedId);
+    const saleWinner = await this.repository.getSaleWinner?.(actor.tenantId, normalizedId);
     const closeBlocked = snapshot.status === "AUCTIONED" && isSaleAuthor(snapshot.attempts, actor.userId);
     const samePersonExceptionAvailable = viaJwt && !!actor.userId &&
       (snapshot.status === "AUCTIONED" || snapshot.status === "AUCTION_CLOSED") &&
@@ -233,6 +252,7 @@ export class AuctionService {
     return {
       ...this.toView(snapshot, process.financialInstitutionId, process.financialInstitutionName),
       pickupState,
+      ...(saleWinner ? { saleWinner: { partyId: saleWinner.partyId, blockedForReader: saleWinner.recordedBy === actor.userId } } : {}),
       closeBlockedReason: closeBlocked ? "self_confirmation_forbidden" : null,
       samePersonExceptionAvailable,
     };
@@ -265,6 +285,15 @@ export class AuctionService {
     const scope = await this.pickupScope(actor);
     assertAuctionPickupScope(scope, process);
     return { process, scope, normalizedId };
+  }
+
+  async recordWinner(actor: AuctionActorContext, processId: string, body: RawRecord): Promise<RecordAuctionWinnerResult> {
+    const { scope, normalizedId } = await this.requirePickupProcess(actor, processId, ["auction:record_result", "impound:transition"]);
+    const partyId = parseRequiredUuid(body.winner_party_id, "winner_party_id");
+    const reason = typeof body.reason === "string" ? body.reason.trim() : null;
+    if (reason && reason.length > 1000) throw new AuctionError(422, "AUCTION_INVALID", "winner_reason_too_long", "O motivo deve ter até 1.000 caracteres.");
+    if (!this.repository.recordWinnerPartyAtomic) throw new Error("auction_winner_repository_unavailable");
+    return this.repository.recordWinnerPartyAtomic({ tenantId: actor.tenantId, processId: normalizedId, partyId, actorId: actor.userId, reason, occurredAt: this.pickupClock(), scope });
   }
 
   // POST .../auction/pickup-authorization (auction:pickup + impound:transition). 201 nova; 200 reentrega idêntica.
@@ -492,13 +521,18 @@ export class AuctionService {
     const now = new Date();
     const decision = resolveTransition(process, "DIRECT_RECYCLING", { unrecoverable: gate, reason });
     await this.repository.assertRecyclingAllowed(actor.tenantId, normalizedId, decision.from); // renajud antes do efeito unrecoverable
-    const unrecoverableThawed = await this.repository.thawLegacyFreezeAtomic(actor.tenantId, normalizedId);
-    const unrecoverableChargeBasis = await this.freezeChargeBasis(actor.tenantId, normalizedId, now, actor.userId);
+    if (!process.enteredAt) throw saleDailiesUnpostable();
+    const legalAct = { legalBasis: body.legal_basis, authorityReference: body.authority_reference, reason };
+    const [notices, ar] = await Promise.all([
+      this.notifications(actor.tenantId, normalizedId),
+      this.ownerArSummary?.(actor.tenantId, normalizedId),
+    ]);
+    assertRecyclingTerm({ enteredAt: process.enteredAt, ownerNotified: isOwnerInitialSatisfied(notices), ownerArAt: ar?.deliveryOrAttemptAt, registeredNotice: hasRegisteredOwnerNotice(notices), fromEntryEnabled: env.AUCTION_TERM_FROM_ENTRY_ENABLED }, legalAct, now);
     const snapshot = await this.repository.reclassifyUnrecoverableAtomic({
+      legalAct,
       tenantId: actor.tenantId,
       processId: normalizedId,
       expectedFrom: decision.from,
-      chargeBasis: unrecoverableChargeBasis,
       actorId: actor.userId,
       occurredAt: now,
     });
@@ -702,7 +736,7 @@ export class AuctionService {
 
   // POST .../auction/close (impound:transition). AUCTIONED→AUCTION_CLOSED (consumação: pagamento ≤3d + nota, art. 34).
   // A confirmação de pagamento é uma asserção do operador (payment_confirmed) — o pagamento é manual/externo (PD-SIGN).
-  async closeAuction(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord, viaJwt = false): Promise<AuctionView> {
+  async closeAuction(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord, viaJwt = false, enforceActorYard = false): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.assertAuctionProcessScope(actor, normalizedId);
     const roundNumber = parseRoundNumber(body.round_number ?? body.roundNumber);
@@ -742,6 +776,7 @@ export class AuctionService {
       actorId: actor.userId,
       occurredAt: closeOccurredAt,
       samePerson,
+      enforceActorYard,
     });
     return this.toView(snapshot);
   }
@@ -998,6 +1033,44 @@ export class AuctionService {
     if (!this.repository.listResultImports) throw new AuctionError(503, "AUCTION_UNAVAILABLE", "history_unavailable", "Histórico indisponível.");
     const rows = await this.repository.listResultImports(actor.tenantId, normalizedEventId, limit + 1, offset);
     return { items: rows.slice(0, limit), hasMore: rows.length > limit, limit, offset };
+  }
+
+  async confirmPayments(actor: AuctionActorContext, eventId: string, body: RawRecord) {
+    assertPickupPermissions(actor, ["impound:read", "auction:record_result", "impound:transition"]);
+    const id = parseRequiredUuid(eventId, "eventId").toLowerCase();
+    const { event } = await this.requireLotEventInScope(actor, id);
+    if (event.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "O leilão foi cancelado.");
+    if (body.payment_confirmed !== true || Object.keys(body).some(key => !["process_ids", "payment_confirmed"].includes(key)) || !Array.isArray(body.process_ids) || body.process_ids.length === 0 || body.process_ids.length > 100) {
+      throw new AuctionError(422, "AUCTION_INVALID", "payment_batch_invalid", "Confirme o recebimento e selecione de 1 a 100 veículos.");
+    }
+    const processIds = body.process_ids.map(value => parseRequiredUuid(value, "process_id").toLowerCase());
+    if (new Set(processIds).size !== processIds.length) throw new AuctionError(422, "AUCTION_INVALID", "payment_batch_invalid", "Selecione cada veículo uma única vez.");
+    const rows: { processId: string; status: "APPLIED" | "REPLAYED" | "WAITING"; reason?: string }[] = [];
+    let interrupted = false;
+    for (const processId of processIds) {
+      if (interrupted) { rows.push({ processId, status: "WAITING", reason: "payment_confirmation_not_attempted" }); continue; }
+      try {
+        const ref = await this.resolveEventLot(actor, id, { processId });
+        if ("code" in ref) { rows.push({ processId, status: "WAITING", reason: ref.code }); continue; }
+        await this.assertAuctionProcessScope(actor, processId);
+        const state = await this.repository.getState(actor.tenantId, processId), sale = findActiveSale(state?.attempts ?? []);
+        if (!sale || !state?.edicts.some(edict => edict.roundNumber === sale.roundNumber && edict.eventId === id)) {
+          rows.push({ processId, status: "WAITING", reason: "payment_sale_not_in_event" }); continue;
+        }
+        if (["AUCTION_CLOSED", "TRANSFERRED_OUT"].includes(state.status)) {
+          rows.push({ processId, status: "REPLAYED" }); continue;
+        }
+        await this.closeAuction(actor, processId, { round_number: sale.roundNumber, payment_confirmed: true }, false, true);
+        rows.push({ processId, status: "APPLIED" });
+      } catch (error) {
+        if (error instanceof AuctionError || error instanceof ImpoundError || error instanceof ChargeError) {
+          // Veículo de outro pátio responde como o que não está no leilão: o motivo não diz que ele existe.
+          rows.push({ processId, status: "WAITING", reason: error.reason === "process_not_found" ? "LOT_NOT_IN_EVENT" : error.reason });
+        }
+        else { interrupted = true; rows.push({ processId, status: "WAITING", reason: "payment_confirmation_interrupted" }); }
+      }
+    }
+    return { rows, interrupted };
   }
 
   // B-LEG-M06-04 §2.4 — POST /auction-events/:eventId/results (resultado em lote)
@@ -1496,16 +1569,7 @@ export class AuctionService {
   async withdrawLot(actor: AuctionActorContext, eventId: string, lotId: string, body: RawRecord): Promise<unknown> {
     const normalizedEventId = parseRequiredUuid(eventId, "eventId");
     const normalizedLotId = parseRequiredUuid(lotId, "lotId");
-    if (!this.accessScopes) {
-      throw new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
-    }
-    const event = await this.repository.getEvent(actor.tenantId, normalizedEventId);
-    if (!event) throw auctionEventNotFound();
-    const scope = await resolveEffectiveActorAccessScope(this.accessScopes, actor);
-    if (!scope.organizationWide && !canAccessScopedResource(scope, { branchId: event.branchId })) {
-      if (!this.lotYardBranches) throw auctionEventNotFound();
-      await assertLotEventReach(scope, event.branchId, actor.tenantId, this.lotYardBranches);
-    }
+    const { scope } = await this.requireLotEventInScope(actor, normalizedEventId);
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
     if (!reason) {
       throw new AuctionError(422, "AUCTION_INVALID", "withdraw_reason_missing", "O motivo da retirada é obrigatório.");
@@ -1680,6 +1744,8 @@ function wireMemoryAuctionPickupDeps(): void {
   const impound = getMemoryImpoundRepositoryForTests();
   const roles = getMemoryProcessPartyRoleRepositoryForTests();
   memoryAuctionRepository.setPickupDeps({
+    endRole: (tenantId, roleId, actorId) => roles.end(tenantId, roleId, actorId),
+    winnerTransaction: (tenantId, processId, work) => roles.runProcessAtomic(tenantId, processId, work),
     findParty: (tenantId, partyId) => getMemoryPartyRepositoryForTests().findById(tenantId, partyId),
     findActiveRoles: (tenantId, processId, role) => roles.findActiveByRole(tenantId, processId, role),
     findRoleById: (tenantId, roleId) => roles.findById(tenantId, roleId),
@@ -2612,7 +2678,7 @@ const memoryEventScopes: UserAccessScopeReader = {
   listByUserForTenant: memoryAuctionScopes.listByUserForTenant,
 };
 
-const memoryEventYardBranches: YardBranchReader = {
+export const memoryEventYardBranches: YardBranchReader = {
   async listYardBranches(yardIds, tenantId) {
     const repository = getMemoryYardRepositoryForTests();
     const yards = await Promise.all(yardIds.map((id) => repository.findYardById(tenantId, id)));

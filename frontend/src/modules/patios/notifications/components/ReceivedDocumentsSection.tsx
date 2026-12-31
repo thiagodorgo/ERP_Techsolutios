@@ -1,3 +1,4 @@
+import { StatePanel } from "../../../../components/patterns";
 import { Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
@@ -5,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseTable } from "../../../../components/dense-list";
 import { StatusPill } from "../../../../components/patterns";
-import { Alert, Card, EmptyState, ErrorState, Input, Skeleton } from "../../../../components/ui";
+import { Alert, Card, Input, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { EntityAttachmentsTab } from "../../../attachments";
 import { formatBusinessDay, formatInstantDate, responseLabel, todayBusinessDay } from "../notifications.adapter";
@@ -89,18 +90,18 @@ export function ReceivedDocumentsSection({
 
   let body: ReactNode;
   if (status === "loading") body = <Skeleton lines={3} />;
-  else if (status === "forbidden") body = <EmptyState title="Acesso não permitido" detail="O seu perfil não tem permissão para ver os ofícios deste processo." />;
+  else if (status === "forbidden") body = <StatePanel tone="forbidden" title="Acesso não permitido" detail="O seu perfil não tem permissão para ver os ofícios deste processo." />;
   else if (status === "error")
     body = (
       <>
-        <ErrorState title="Não foi possível carregar os ofícios" detail="Tente de novo em instantes." />
+        <StatePanel tone="error" title="Não foi possível carregar os ofícios" detail="Tente de novo em instantes." />
         <button type="button" className="pat-btn" onClick={() => void load()}>
           Tentar de novo
         </button>
       </>
     );
   else if (rows.length === 0)
-    body = <EmptyState title={onlyOverdue ? "Nenhum ofício com prazo vencido" : "Nenhum ofício recebido"} detail="Os ofícios e documentos recebidos de órgãos sobre este veículo ficam aqui." />;
+    body = <StatePanel tone="empty" title={onlyOverdue ? "Nenhum ofício com prazo vencido" : "Nenhum ofício recebido"} detail="Os ofícios e documentos recebidos de órgãos sobre este veículo ficam aqui." />;
   else
     body = (
       <DenseTable

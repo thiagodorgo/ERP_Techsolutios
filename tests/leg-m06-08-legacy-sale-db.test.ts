@@ -1,3 +1,4 @@
+import { seedDbConfirmedWinner } from "./helpers/auction-confirmed-winner.js";
 import "./fixtures/legacy-m01/prisma-mode.js";
 import "dotenv/config";
 
@@ -65,7 +66,7 @@ async function fixture(t: TestContext, rows: Record<string, unknown>[] = [{}]) {
         "auction_pickups", "auction_pickup_authorizations", "process_exits", "process_party_roles",
         "parties", "legacy_billed_period_checks", "daily_accrual_runs", "legacy_import_issues",
         "legacy_record_maps", "historical_records", "legacy_import_tenant_leases", "legacy_import_batches",
-        "legacy_import_tenant_branch_bindings", "auction_attempts", "custody_events", "impound_processes",
+        "legacy_import_tenant_branch_bindings", "auction_sale_winner_versions", "auction_attempts", "custody_events", "impound_processes",
         "yards", "branches", "jurisdiction_profiles",
       ]) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
@@ -271,6 +272,7 @@ test("leiloado: so o arrematante retira", async (t) => {
     ...fx.where, kind: "PERSON", display_name: "Arrematante de teste",
     document_type: "CPF", document_key: "52998224725", identity_confidence: "CONFIRMED", is_active: true,
   } });
+  await seedDbConfirmedWinner(db, fx.tenantId, process.id, winner.id);
   const body = {
     winner_party_id: winner.id, collector_party_id: winner.id,
     transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora de teste" },

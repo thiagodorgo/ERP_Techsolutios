@@ -8,12 +8,14 @@ type Db = Prisma.TransactionClient | PrismaClient;
 
 function mapRow(row: {
   id: string; tenant_id: string; title_id: string; settlement_entry_id: string; amount: Prisma.Decimal;
-  reason: string; reverses_abatement_id: string | null; created_by: string; created_at: Date;
+  reason: string; reverses_abatement_id: string | null; created_by: string | null; created_at: Date; origin: string;
 }): FinancialAbatement {
   return {
     id: row.id, tenantId: row.tenant_id, titleId: row.title_id, settlementEntryId: row.settlement_entry_id,
     amount: Number(row.amount), reason: row.reason,
-    reversesAbatementId: row.reverses_abatement_id ?? undefined, createdBy: row.created_by, createdAt: row.created_at,
+    reversesAbatementId: row.reverses_abatement_id ?? undefined, createdBy: row.created_by ?? undefined,
+    // Só a origem normal perde a proteção: valor que ninguém previu fica como o do sistema antigo.
+    origin: row.origin === "standard" ? "standard" : "legacy", createdAt: row.created_at,
   };
 }
 
@@ -24,7 +26,7 @@ export class PrismaFinancialAbatementRepository implements FinancialAbatementRep
     return mapRow(await this.db.financialTitleAbatement.create({ data: {
       tenant_id: input.tenantId, title_id: input.titleId, settlement_entry_id: input.settlementEntryId,
       amount: input.amount, reason: input.reason, reverses_abatement_id: input.reversesAbatementId,
-      created_by: input.createdBy,
+      created_by: input.createdBy, origin: input.origin,
     } }));
   }
 

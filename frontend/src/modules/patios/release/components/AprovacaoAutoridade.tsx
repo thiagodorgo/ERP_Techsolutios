@@ -6,12 +6,10 @@ import { formatDateTime } from "../../processes/processes.adapter";
 import type { ApproveInput, ReleaseApiContext, ReleaseDto, UndoApprovalInput } from "../release.types";
 import { DesfazerAutorizacao } from "./DesfazerAutorizacao";
 import { DocumentoDaLiberacao } from "./DocumentoDaLiberacao";
-
 // Ato da autoridade solicitante (release:approve) — idempotente. §2.8: o selo mostra SÓ o instante do ato ("Autorizada
 // em…") — a referência/nota do ato (texto sensível) renderiza APENAS no comprovante art. 24.
 // White-label: "autoridade solicitante", NUNCA "polícia".
-const sealBox: CSSProperties = { display: "flex", alignItems: "center", gap: 10, padding: 12, borderRadius: 8, background: "var(--tela-ok-fundo)", border: "1px solid var(--tela-ok-borda)", marginBottom: 12, flexWrap: "wrap" };
-const hint: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", margin: "0 0 12px" };
+
 
 export function AprovacaoAutoridade({
   release,
@@ -79,7 +77,7 @@ export function AprovacaoAutoridade({
 
       {approved ? (
         <>
-          <div style={sealBox}>
+          <div className="ondas-aprovacaoautoridade-1" >
             <ShieldCheck size={18} aria-hidden color="var(--tela-ok-medio)" />
             <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
               <strong style={{ fontSize: 14, color: "var(--tela-ok-forte)" }}>Autorização registrada</strong>
@@ -90,7 +88,7 @@ export function AprovacaoAutoridade({
             {release.approvedBySamePerson ? <Badge tone="warning">Conferida e autorizada pela mesma pessoa</Badge> : null}
           </div>
           {approval?.samePersonReason ? (
-            <p style={hint}>
+            <p className="ondas-aprovacaoautoridade-2" >
               <strong>Motivo:</strong> {approval.samePersonReason}
             </p>
           ) : null}
@@ -100,11 +98,11 @@ export function AprovacaoAutoridade({
         </>
       ) : canApprove && approval ? (
         <>
-          <p style={hint}>A saída só é autorizada com o documento guardado e o número dele. Depois de autorizada, o documento não pode ser apagado.</p>
+          <p className="ondas-aprovacaoautoridade-2" >A saída só é autorizada com o documento guardado e o número dele. Depois de autorizada, o documento não pode ser apagado.</p>
           <DocumentoDaLiberacao processId={processId} context={context} approval={approval} canAttach={canAttach} busy={busy} onAttached={onAttached} onApprove={onApprove} />
         </>
       ) : (
-        <p style={hint}>
+        <p className="ondas-aprovacaoautoridade-2" >
           {canApprove
             ? "Aguardando a autorização. Você consulta este veículo, mas só autoriza a saída nos pátios em que trabalha."
             : "Aguardando a autorização da autoridade solicitante (você não tem permissão para registrá-la)."}

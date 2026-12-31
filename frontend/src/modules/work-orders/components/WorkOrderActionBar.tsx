@@ -9,11 +9,9 @@ import type { WorkOrderDetail, WorkOrdersApiContext, WorkOrderStatus } from "../
 import { CancelWorkOrderModal } from "./CancelWorkOrderModal";
 import { DuplicateWorkOrderModal } from "./DuplicateWorkOrderModal";
 import { PrintWorkOrderModal } from "./PrintWorkOrderModal";
-
 // Ω3F-1 — barra de ações do Hub da OS. C2 + fid-analista Q3: só ações FUNCIONAIS — #22 Copiar
 // (deep-link da URL, confirmação inline "Copiado!" — o DS não tem toast, fid-analista D-B) e #32 ⋮
 // "Copiar texto p/ WhatsApp". Atualizar/Abrir checklist migram do header atual (chrome do hub, Q7).
-//
 // Ω3F-6b — Cancelar/Duplicar/Imprimir entram VISÍVEIS (o lugar já estava reservado). Distribuição:
 // Imprimir fica na BARRA (frequente, inofensivo, mesmo peso de "Copiar"); Duplicar e Cancelar vão para o
 // ⋮ "Mais ações" — Duplicar cria OS e Cancelar decide o destino do dinheiro: são de baixa frequência e
@@ -21,11 +19,9 @@ import { PrintWorkOrderModal } from "./PrintWorkOrderModal";
 // Gating: Cancelar exige work_orders:cancel e OS não-cancelada; Duplicar exige work_orders:create
 // (a cópia é uma OS nova); Imprimir é de todos (só arruma na tela o que o ator já enxerga).
 
-const btn: CSSProperties = { display: "flex", alignItems: "center", gap: 6, padding: "9px 16px", borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" };
-const btnGhost: CSSProperties = { ...btn, background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", color: "var(--tela-texto)" };
 // SEM `background` inline: quem pinta (repouso/hover/foco) é a classe `.ui-menu-item` do DS. Style inline
 // venceria o seletor e mataria o :hover — foi exatamente o que a cognicao mediu morto no ⋮ (J-Ω3F-6B).
-const menuItem: CSSProperties = { display: "flex", alignItems: "center", gap: 8, width: "100%", padding: "9px 12px", border: "none", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", textAlign: "left" };
+
 
 // Gating das ações do Ω3F-6b como predicados PUROS: a UI só molda — o backend é a autoridade (§2.4).
 // Ficam exportados porque o ⋮ só monta no clique; testá-los aqui prova a regra sem depender do menu aberto.
@@ -114,20 +110,20 @@ export function WorkOrderActionBar({
     // no @media print, o print-root (absolute) ancora NELA e o papel sai deslocado/cortado (cognicao J-Ω3F-6B).
     <div className="wo-print-anchor" style={{ display: "flex", gap: 8, position: "relative" }}>
       {workOrder.checklistId ? (
-        <button type="button" onClick={() => navigate(`/operations/checklists/${workOrder.checklistId}/run`)} style={{ ...btn, background: "var(--tela-acao)", border: "none", color: "var(--tela-sobre-cor)" }}><ClipboardList size={15} />Abrir checklist</button>
+        <button type="button" onClick={() => navigate(`/operations/checklists/${workOrder.checklistId}/run`)} className="ondas-workorderactionbar-1" ><ClipboardList size={15} />Abrir checklist</button>
       ) : null}
 
       {/* #22 Copiar URL (deep-link) — confirmação inline (sem toast) */}
-      <button type="button" onClick={() => void handleCopyUrl()} aria-label="Copiar link da ordem de serviço" style={{ ...btnGhost, color: copied ? "var(--tela-ok-marca)" : "var(--tela-texto)", borderColor: copied ? "var(--tela-sucesso-borda)" : "var(--tela-fio)" }}>
+      <button type="button" onClick={() => void handleCopyUrl()} aria-label="Copiar link da ordem de serviço" className="ondas-workorderactionbar-2" style={{ color: copied ? "var(--tela-ok-marca)" : "var(--tela-texto)", borderColor: copied ? "var(--tela-sucesso-borda)" : "var(--tela-fio)" }}>
         <Copy size={14} />{copied ? "Copiado!" : "Copiar"}
       </button>
 
-      <button type="button" onClick={() => setPrintOpen(true)} style={btnGhost}>
+      <button type="button" onClick={() => setPrintOpen(true)} className="ondas-workorderactionbar-3" >
         <Printer size={14} aria-hidden />Imprimir
       </button>
 
       {/* #32 menu ⋮ — WhatsApp + ações de baixa frequência/alto impacto (Ω3F-6b) */}
-      <button type="button" onClick={() => setMenuOpen((v) => !v)} aria-label="Mais ações" aria-haspopup="menu" aria-expanded={menuOpen} style={{ ...btnGhost, padding: "9px 11px" }}>
+      <button type="button" onClick={() => setMenuOpen((v) => !v)} aria-label="Mais ações" aria-haspopup="menu" aria-expanded={menuOpen} className="ondas-workorderactionbar-4" >
         <MoreVertical size={16} />
       </button>
       {menuOpen ? (
@@ -193,12 +189,12 @@ export function WorkOrderActionsMenu({
 }) {
   return (
     <div role="menu" style={{ position: "absolute", top: "calc(100% + 6px)", right: 0, background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 12, boxShadow: "var(--tela-sombra-lista)", padding: 6, zIndex: 20, minWidth: 220 }}>
-      <button type="button" role="menuitem" onClick={onCopyWhatsApp} className="ui-menu-item" style={{ ...menuItem, color: waCopied ? "var(--tela-ok-marca)" : "var(--tela-texto)" }}>
+      <button type="button" role="menuitem" onClick={onCopyWhatsApp} className="ui-menu-item ondas-workorderactionbar-5" style={{ color: waCopied ? "var(--tela-ok-marca)" : "var(--tela-texto)" }}>
         <Share2 size={14} />{waCopied ? "Texto copiado!" : "Copiar texto p/ WhatsApp"}
       </button>
 
       {canDuplicate ? (
-        <button type="button" role="menuitem" onClick={onDuplicate} className="ui-menu-item" style={{ ...menuItem, color: "var(--tela-texto)" }}>
+        <button type="button" role="menuitem" onClick={onDuplicate} className="ui-menu-item ondas-workorderactionbar-6" >
           <CopyPlus size={14} aria-hidden />Duplicar
         </button>
       ) : null}
@@ -206,7 +202,7 @@ export function WorkOrderActionsMenu({
       {canCancel ? (
         <>
           <div style={{ height: 1, background: "var(--tela-neutro-fundo)", margin: "5px 4px" }} />
-          <button type="button" role="menuitem" onClick={onCancel} className="ui-menu-item" style={{ ...menuItem, color: "var(--color-status-danger)" }}>
+          <button type="button" role="menuitem" onClick={onCancel} className="ui-menu-item ondas-workorderactionbar-7" >
             <Ban size={14} aria-hidden />Cancelar
           </button>
         </>

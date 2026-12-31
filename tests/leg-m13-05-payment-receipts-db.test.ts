@@ -27,7 +27,10 @@ const PAGE = { limit: 100, offset: 0 };
 let role: EphemeralRole;
 
 before(async () => {
-  role = await createEphemeralRole(admin, connectionString, createPrismaClient);
+  // O cluster de testes pode ter outros bancos: esta suíte só cria e remove a sua própria role.
+  role = await createEphemeralRole(admin, connectionString, createPrismaClient, { sweepOrphans: false });
+  const [flags] = await admin.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = ${role.roleName}`;
+  assert.deepEqual(flags, { rolsuper: false, rolbypassrls: false });
 });
 
 after(async () => {
@@ -339,4 +342,165 @@ test("T-RC-PLACA-DB busca por placa e sem forma conserva total e arquivo do mesm
   assert.match(body, /XYZ9K88/);
   assert.doesNotMatch(body, /ABC1D23/);
   assert.deepEqual((await read(org, { search: "ABC", method: "unknown" })).items, []);
+});
+
+/** Ato e ingresso com as mesmas referências que a quitação grava; sem recalcular encargo ou split. */
+async function seedCounterReceipt(org: Organization, yardId: string, amount: string, plate: string, at = paidAt) {
+  const process = await seedCharge(org, yardId, plate);
+  const account = await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: `Conta sintética ${randomUUID()}`, kind: "bank" } });
+  const id = randomUUID();
+  const title = await admin.financialTitle.create({ data: {
+    tenant_id: org.tenantId, yard_id: yardId, account_id: account.id, direction: "receivable", party_type: "customer", party_name: "Pagador sintético",
+    amount, paid_amount: amount, status: "paid", issue_date: new Date(at), due_date: new Date(at), competencia: at.slice(0, 7), source_type: "impound_process", source_id: id,
+  } });
+  const entry = await admin.financialEntry.create({ data: {
+    tenant_id: org.tenantId, yard_id: yardId, title_id: title.id, account_id: account.id, direction: "in", amount, currency: "BRL", payment_method: "pix",
+    occurred_at: new Date(at), competencia: at.slice(0, 7),
+  } });
+  const receipt = await admin.impoundManualSettlement.create({ data: {
+    id, tenant_id: org.tenantId, process_id: process.processId, actor_user_id: org.actorId, created_by: org.actorId, client_action_id: randomUUID(),
+    request_fingerprint: "a".repeat(64), title_id: title.id, entry_id: entry.id, account_id: account.id, payment_method: "pix", amount, paid_at: new Date(at),
+    origin: "counter", receipt_snapshot: { version: 1, currency: "BRL" },
+  } });
+  return { receipt, entry, title, process };
+}
+
+test("T-BAL-DB-01 balcão e on-line com espelho de caixa: uma contribuição por fonte, pátio e centavos iguais no arquivo", async () => {
+  const org = await seedOrganization();
+  const north = await org.yard("Pátio Norte"), south = await org.yard("Pátio Sul");
+  const counter = await seedCounterReceipt(org, north.id, "0.10", "BAL1A11");
+  await seedCounterReceipt(org, south.id, "0.20", "BAL2A22");
+  const other = await seedOrganization();
+  await seedCounterReceipt(other, (await other.yard("Pátio externo")).id, "700.00", "OUT1A11");
+  const before = await read(org, {}, [north.id]);
+  assert.deepEqual(before.items.map((item) => [item.id, item.origin, item.amount, item.receivedAmount]), [[counter.receipt.id, "counter", "0.10", "0.10"]]);
+  const online = await seedCharge(org, north.id, "WEB1A11");
+  await online.settle(paidAt);
+  // O ingresso financeiro do on-line não é um segundo ato de balcão.
+  const onlineActId = randomUUID();
+  const onlineTitle = await admin.financialTitle.create({ data: {
+    tenant_id: org.tenantId, yard_id: north.id, account_id: counter.entry.account_id, direction: "receivable", party_type: "customer", party_name: "Pagador on-line sintético",
+    amount: "100.00", paid_amount: "100.00", status: "paid", issue_date: new Date(paidAt), due_date: new Date(paidAt), competencia: "2026-06", source_type: "impound_process", source_id: onlineActId,
+  } });
+  const onlineEntry = await admin.financialEntry.create({ data: {
+    tenant_id: org.tenantId, yard_id: north.id, title_id: onlineTitle.id, account_id: counter.entry.account_id, direction: "in", amount: "100.00", payment_method: "pix",
+    occurred_at: new Date(paidAt), competencia: "2026-06", description: "Espelho on-line sintético",
+  } });
+  const onlineReceipt = await admin.impoundPaymentReceipt.create({ data: {
+    tenant_id: org.tenantId, intent_id: online.intentId, provider: "asaas", external_charge_id: randomUUID(), provider_payment_intent_id: randomUUID(),
+    gross_cents: 10_000n, service_cents: 10_000n, applied_service_cents: 10_000n, provider_paid_at: new Date(paidAt), origin_account_id: counter.entry.account_id,
+  } });
+  await admin.impoundManualSettlement.create({ data: {
+    id: onlineActId, tenant_id: org.tenantId, process_id: online.processId, actor_user_id: org.actorId, created_by: org.actorId, client_action_id: randomUUID(),
+    request_fingerprint: "c".repeat(64), title_id: onlineTitle.id, entry_id: onlineEntry.id, account_id: counter.entry.account_id, payment_method: "pix", amount: "100.00", paid_at: new Date(paidAt),
+    origin: "online", payment_intent_id: online.intentId, receipt_id: onlineReceipt.id, act_n: 1, posting_date: new Date("2026-06-11T00:00:00Z"), receipt_snapshot: { version: 1, currency: "BRL" },
+  } });
+  const report = await read(org, {}, [north.id]);
+  assert.equal(report.items.filter((item) => item.origin === "counter").length, 1);
+  assert.equal(report.items.filter((item) => item.origin === "online").length, 2, "duas partes congeladas do mesmo pagamento on-line");
+  assert.equal(report.totals.payments, 2);
+  assert.equal(report.totals.amount, "100.10");
+  assert.equal(report.totals.gross, "100.10");
+  assert.equal(report.totals.received, "0.10", "parte on-line sem confirmação individual não vira recebida");
+  assert.ok(report.items.every((item) => item.yardId === north.id));
+  assert.deepEqual((await read(org, { yardId: south.id }, [north.id])).items, []);
+  assert.deepEqual((await read(org, {}, [])).items, []);
+  assert.equal((await read(org)).totals.amount, "100.30");
+  for (const format of ["csv", "xlsx"] as const) {
+    const file = await serviceOf([north.id]).requestExport(actorOf(org), JUNE, format);
+    assert.equal(file.status, 200);
+    assert.equal(file.file!.rowCount, report.total);
+    const { readXlsx } = await import("../src/modules/auction/auction-result-xlsx.js");
+    const rows = format === "csv" ? file.file!.body.toString("utf8").replace(/^\uFEFF/, "").split("\r\n").map((line) => line.split(";")) : readXlsx(file.file!.body).rows.map((row) => row.cells.map((cell) => cell.text));
+    const value = rows[0]!.indexOf("Valor");
+    assert.equal(rows.find((row) => row[0] === "TOTAL")?.[value], report.totals.amount);
+    assert.ok(rows.some((row) => row.includes("Balcão")));
+    assert.ok(rows.some((row) => row.includes("On-line")));
+  }
+});
+
+test("T-BAL-DB-02 cancelamento avulso e exclusão não somam; estorno canônico compensa sem duplicar o caixa", async () => {
+  const org = await seedOrganization(), yard = await org.yard("Pátio do balcão");
+  const cancelled = await seedCounterReceipt(org, yard.id, "11.00", "CAN1A11");
+  await admin.financialTitle.update({ where: { id: cancelled.title.id }, data: { status: "cancelled", paid_amount: 0 } });
+  const deleted = await seedCounterReceipt(org, yard.id, "12.00", "DEL1A11");
+  await admin.financialEntry.update({ where: { id: deleted.entry.id }, data: { deleted_at: new Date(paidAt) } });
+  const reversed = await seedCounterReceipt(org, yard.id, "13.00", "REV1A11");
+  const contra = await admin.financialEntry.create({ data: {
+    tenant_id: org.tenantId, yard_id: yard.id, title_id: reversed.title.id, account_id: reversed.entry.account_id, direction: "out", amount: "13.00", payment_method: "pix",
+    occurred_at: new Date(paidAt), competencia: "2026-06", reversal_of: reversed.entry.id,
+  } });
+  const reversal = await admin.impoundSettlementReversal.create({ data: {
+    tenant_id: org.tenantId, process_id: reversed.process.processId, settlement_id: reversed.receipt.id, title_id: reversed.title.id,
+    original_entry_id: reversed.entry.id, counter_entry_id: contra.id, actor_user_id: org.actorId, client_action_id: randomUUID(), request_fingerprint: "b".repeat(64),
+    reason: "Estorno sintético", reopened_charge_count: 0, occurred_at: new Date(paidAt),
+  } });
+  const boundary = await seedCounterReceipt(org, yard.id, "0.31", "DAT1A11", "2026-07-01T01:00:00Z");
+  await seedCounterReceipt(org, yard.id, "99.00", "DAT2A22", "2026-07-01T04:00:00Z");
+  const report = await read(org);
+  assert.deepEqual(report.items.map((item) => [item.id, item.paidOn]).sort(), [
+    [boundary.receipt.id, "2026-06-30"], [reversed.receipt.id, "2026-06-11"], [reversal.id, "2026-06-11"],
+  ].sort());
+  assert.equal(report.totals.amount, "0.31");
+  assert.equal(report.totals.received, "0.31");
+  assert.equal((await read(org, { method: "cash" })).total, 0);
+  assert.equal((await read(org, { search: "DAT1" })).total, 1);
+  assert.equal((await read(org, { branchId: randomUUID() })).total, 0);
+  assert.equal((await read(org, { recipientId: org.organizationId })).total, 0, "balcão não inventa destinatário do livro de repasse");
+});
+
+test("T-EST-DB-01 junho permanece cheio e julho recebe um único estorno no fuso do pátio, com filtros e arquivos", async () => {
+  const org = await seedOrganization(), north = await org.yard("Norte"), south = await org.yard("Sul");
+  const other = await seedOrganization(), external = await other.yard("Externo");
+  async function reversedReceipt(owner: Organization, yardId: string, amount: string, plate: string, occurredAt: string) {
+    const seeded = await seedCounterReceipt(owner, yardId, amount, plate);
+    const contra = await admin.financialEntry.create({ data: {
+      tenant_id: owner.tenantId, yard_id: yardId, title_id: seeded.title.id, account_id: seeded.entry.account_id,
+      direction: "out", amount, payment_method: "pix", occurred_at: new Date(occurredAt), competencia: occurredAt.slice(0, 7), reversal_of: seeded.entry.id,
+    } });
+    const reversal = await admin.impoundSettlementReversal.create({ data: {
+      tenant_id: owner.tenantId, process_id: seeded.process.processId, settlement_id: seeded.receipt.id, title_id: seeded.title.id,
+      original_entry_id: seeded.entry.id, counter_entry_id: contra.id, actor_user_id: owner.actorId, client_action_id: randomUUID(),
+      request_fingerprint: "d".repeat(64), reason: "Estorno sintético", reopened_charge_count: 0, occurred_at: new Date(occurredAt),
+    } });
+    await admin.financialTitle.update({ where: { id: seeded.title.id }, data: { status: "cancelled", paid_amount: 0 } });
+    return { ...seeded, reversal };
+  }
+  const main = await reversedReceipt(org, north.id, "42.17", "EST1A11", "2026-07-01T03:30:00Z");
+  await reversedReceipt(org, south.id, "99.00", "EST2A22", "2026-07-01T03:30:00Z");
+  await reversedReceipt(other, external.id, "888.00", "EST3A33", "2026-07-01T03:30:00Z");
+  const boundary = await reversedReceipt(org, north.id, "0.31", "EST4A44", "2026-07-01T02:30:00Z");
+  const june = await read(org, { search: "EST1" }, [north.id]);
+  assert.deepEqual(june.items.map((item) => [item.id, item.amount, item.paidOn]), [[main.receipt.id, "42.17", "2026-06-11"]]);
+  assert.equal(june.totals.received, "42.17");
+  const julyFilters = { from: "2026-07-01", to: "2026-07-31", method: "pix" as const };
+  const july = await read(org, julyFilters, [north.id]);
+  assert.deepEqual(july.items.map((item) => [item.id, item.partKind, item.amount, item.paidOn]), [[main.reversal.id, "COUNTER_REVERSAL", "-42.17", "2026-07-01"]]);
+  assert.equal(july.totals.received, "-42.17");
+  assert.equal(july.totals.gross, "-42.17");
+  const together = await read(org, { from: JUNE.from, to: julyFilters.to }, [north.id]);
+  assert.equal(together.total, 4);
+  assert.equal(together.totals.amount, "0.00");
+  assert.equal(together.totals.received, "0.00");
+  const localJune = await read(org, { search: "EST4" }, [north.id]);
+  assert.equal(localJune.total, 2);
+  assert.equal(localJune.totals.received, "0.00");
+  assert.equal(localJune.items.find((item) => item.id === boundary.reversal.id)?.paidOn, "2026-06-30");
+  assert.equal((await read(org, { ...julyFilters, method: "cash" }, [north.id])).total, 0);
+  assert.equal((await read(org, { ...julyFilters, yardId: south.id }, [north.id])).total, 0);
+  assert.equal((await read(org, { ...julyFilters, branchId: south.branchId }, [north.id])).total, 0);
+  assert.equal((await read(org, { ...julyFilters, recipientId: org.organizationId }, [north.id])).total, 0);
+  assert.equal((await read(org, { ...julyFilters, search: "EST2" }, [north.id])).total, 0);
+  assert.equal((await read(other, { ...julyFilters, search: "EST1" })).total, 0);
+  for (const format of ["csv", "xlsx"] as const) {
+    const file = await serviceOf([north.id]).requestExport(actorOf(org), julyFilters, format);
+    assert.equal(file.status, 200);
+    assert.equal(file.file!.rowCount, 1);
+    const { readXlsx } = await import("../src/modules/auction/auction-result-xlsx.js");
+    const rows = format === "csv" ? file.file!.body.toString("utf8").replace(/^\uFEFF/, "").split("\r\n").map((line) => line.split(";")) : readXlsx(file.file!.body).rows.map((row) => row.cells.map((cell) => cell.text));
+    const value = rows[0]!.indexOf("Valor");
+    assert.equal(rows.find((row) => row[0] === "TOTAL")?.[value], july.totals.amount);
+    assert.equal(rows.find((row) => row[0] === "Recebido")?.[value], july.totals.received);
+    assert.ok(rows.some((row) => row.includes("Estorno de balcão")));
+  }
 });

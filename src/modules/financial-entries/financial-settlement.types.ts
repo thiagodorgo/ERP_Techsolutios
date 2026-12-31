@@ -35,6 +35,10 @@ export type FinancialSettlementItem = {
   readonly occurredAt: Date;
   readonly amountCents: number;
   readonly abatementCents: number;
+  /** O abatimento da linha é a diferença trazida do sistema antigo, não um desconto dado aqui. */
+  readonly legacyDifference?: true;
+  /** Essa diferença veio sem quem a registrou. */
+  readonly authorMissing?: true;
   readonly paymentMethod: string;
   readonly accountId: string;
   readonly partyName: string;

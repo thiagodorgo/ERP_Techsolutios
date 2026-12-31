@@ -59,10 +59,10 @@ export const ENTRY_LEGACY_INSPECTION_SLOTS = [
   ["vi_gravacao_vis_vidro_te", "Gravação Vidro T. E.:", 30, 110, 370],
   ["vi_placa_lacre", "Lacre Placa:", 130, 220, 370],
   ["vi_motor", "Motor:", 250, 350, 370],
-  ["vi_cambio", "Cambio:", 370, 455, 370],
+  ["vi_cambio", "Câmbio:", 370, 455, 370],
   ["vi_chave_roda", "Chave de Roda:", 475, 555, 370],
   ["vi_quantcombustivel", "Quant. Combustível:", 30, 110, 380],
-  ["vi_nmotor", "Numero do Motor:", 250, 350, 380],
+  ["vi_nmotor", "Número do Motor:", 250, 350, 380],
 ] as const;
 
 export const ENTRY_LEGACY_VEHICLE_SLOTS = [

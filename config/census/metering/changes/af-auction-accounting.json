@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "af-auction-accounting",
+  "reason": "Recibos imutaveis de repasses e sua fotografia financeira, por organizacao, com RLS obrigatorio.",
+  "decisionRef": "B-LEILAO-DEPOIS-DA-VIRADA L17",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "auction_accounting_receipts"
+    }
+  ]
+}

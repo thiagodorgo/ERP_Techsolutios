@@ -1,6 +1,5 @@
-import type { CSSProperties } from "react";
 
-import { Alert, Button, EmptyState, Skeleton } from "../../../components/ui";
+import { Alert, Button, Skeleton } from "../../../components/ui";
 import { formatQuantity } from "../inventory.adapter";
 import type { CustodySummary, InventoryItem } from "../inventory.types";
 
@@ -8,8 +7,6 @@ import type { CustodySummary, InventoryItem } from "../inventory.types";
 // custody-summary + saldo GLOBAL do item (Σ tudo — intocado). §2.8/LGPD: profissional só pelo nome
 // (nunca CNH); viatura pela placa. Nada é fabricado — sem dado, mostra vazio honesto.
 
-const rowStyle: CSSProperties = { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 12px", borderBottom: "1px solid var(--border-subtle)", fontSize: "var(--text-sm)" };
-const rowLastStyle: CSSProperties = { ...rowStyle, borderBottom: "none" };
 
 export function CustodySummaryPanel({
   item,
@@ -61,8 +58,8 @@ export function CustodySummaryPanel({
         {professionals.length === 0 ? (
           <div className="pat-inventory-empty-row">Nenhum item sob custódia de profissional.</div>
         ) : (
-          professionals.map((entry, index) => (
-            <div key={entry.operatorProfileId} style={index === professionals.length - 1 ? rowLastStyle : rowStyle}>
+          professionals.map((entry) => (
+            <div key={entry.operatorProfileId} className="inventory-custody-row">
               <span>{entry.name ?? "Profissional"}</span>
               <span className="pat-inventory-qty">{formatQuantity(entry.qty, item.unit)}</span>
             </div>
@@ -75,8 +72,8 @@ export function CustodySummaryPanel({
         {vehicles.length === 0 ? (
           <div className="pat-inventory-empty-row">Nenhum item sob custódia de viatura.</div>
         ) : (
-          vehicles.map((entry, index) => (
-            <div key={entry.vehicleId} style={index === vehicles.length - 1 ? rowLastStyle : rowStyle}>
+          vehicles.map((entry) => (
+            <div key={entry.vehicleId} className="inventory-custody-row">
               <span>{entry.plate ?? "Viatura"}</span>
               <span className="pat-inventory-qty">{formatQuantity(entry.qty, item.unit)}</span>
             </div>

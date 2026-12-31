@@ -289,6 +289,7 @@ export const envSchema = z.object({
   ATTACHMENT_PURGE_WORKER_ENABLED: booleanFlag(false),
   // B-NFSE-NACIONAL — o worker ainda exige uma dependência nacional apta para consulta.
   NFSE_NATIONAL_ENABLED: booleanFlag(false),
+  NFSE_PRIVATE_PROVIDERS_ENABLED: booleanFlag(false),
   // B-O6R-05 (Ω6R-DAT-001) — o default `redis://localhost:6379` NO SCHEMA tornava indistinguíveis "o operador
   // escolheu localhost" e "ninguém declarou nada": produção que omitisse REDIS_URL parseava e apontava a fila
   // (e o heartbeat do worker) para o próprio contêiner. Agora o campo é `.optional()` e o default de dev vive
@@ -444,6 +445,8 @@ export const envSchema = z.object({
   AUCTION_INTERNAL_CONDUCT_ENABLED: booleanFlag(false),
   // Portal do leiloeiro com chave própria. Nasce desligado: a porta pública responde 404 e nenhuma chave é emitida.
   AUCTIONEER_PORTAL_ENABLED: booleanFlag(false),
+  // Independente da condução do certame: ligar o leilão nunca liga a reciclagem.
+  AUCTION_DIRECT_RECYCLING_ENABLED: booleanFlag(false),
   AUCTION_TERM_FROM_ENTRY_ENABLED: z.union([z.boolean(), z.enum(["true", "false"])]).default(false)
     .transform((value) => value === true || value === "true"),
   // Chave do cofre: base64 de 32 bytes, NUNCA no banco nem no código. Vazia → cofre `unavailable` (gravar

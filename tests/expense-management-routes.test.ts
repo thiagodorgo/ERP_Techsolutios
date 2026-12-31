@@ -984,3 +984,105 @@ test("T-RDV-SITUACAO — o autor lê só a situação dos próprios relatórios,
     assert.equal((await call(seed.technicianA, "technician", `expense-reports/${mine}`)).body.data.totalAmount, 85);
   });
 });
+
+test("T-RDV-RETIRADA — só o autor retira gasto de relatório devolvido, com motivo, uma vez; o total cai e o vazio não é reenviado", async () => {
+  await withExpenseApi(async ({ baseUrl, seed }) => {
+    const call = async (user: User, role: string, path: string, body?: object, tenant = seed.tenantA) => {
+      const response = await fetch(`${baseUrl}/api/v1/${path}`, {
+        method: body ? "POST" : "GET", headers: jsonHeaders(tenant, user, role), body: body && JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json() as Record<string, any> };
+    };
+    const sync = (id: string, type: string, payload: object, user = seed.technicianA, role = "technician", tenant = seed.tenantA) =>
+      call(user, role, "mobile/sync/expense-actions", { actions: [{ clientActionId: id, type, payload }] }, tenant);
+    const { id } = await createReport(baseUrl, seed.tenantA, seed.technicianA, "technician");
+    const mine = String(id);
+    const add = async (amount: number) => {
+      const created = await call(seed.technicianA, "technician", `expense-reports/${mine}/items`, { categoryKey: "fuel", spentAt: "2026-06-11T10:00:00Z", amount });
+      assert.equal(created.status, 201);
+      return String(created.body.data.id);
+    };
+    const wrong = await add(70);
+    const right = await add(30);
+    const report = async () => (await call(seed.technicianA, "technician", `expense-reports/${mine}`)).body.data;
+    const withdraw = (action: string, itemId: string, reason: unknown = "Valor digitado errado") =>
+      sync(action, "expense_item.withdraw", { report_id: mine, item_id: itemId, reason });
+    const refused = async (result: Promise<{ status: number; body: Record<string, any> }>, status: number, reason: string, total: number) => {
+      const answer = await result;
+      assert.deepEqual([answer.status, answer.body.error?.reason], [status, reason]);
+      const current = await report();
+      assert.deepEqual([current.totalAmount, current.withdrawnItems.length], [total, 0]);
+    };
+
+    await refused(withdraw("w-draft", wrong), 409, "status_not_withdrawable", 100);
+    assert.equal((await call(seed.technicianA, "technician", `expense-reports/${mine}/submit`, {})).status, 200);
+    await refused(withdraw("w-submitted", wrong), 409, "status_not_withdrawable", 100);
+    assert.equal((await call(seed.managerA, "manager", `expense-reports/${mine}/return`, { reason: "Corrija o valor" })).status, 200);
+    await refused(withdraw("w-blank", wrong, "  "), 400, "reason_required", 100);
+    await refused(sync("w-other", "expense_item.withdraw", { report_id: mine, item_id: wrong, reason: "x" }, seed.adminA, "tenant_admin"), 403, "author_only", 100);
+    await refused(sync("w-org", "expense_item.withdraw", { report_id: mine, item_id: wrong, reason: "x" }, seed.adminB, "tenant_admin", seed.tenantB), 404, "not_found", 100);
+    await refused(withdraw("w-none", "11111111-1111-4111-8111-111111111111"), 404, "not_found", 100);
+
+    for (const replayed of [false, true]) {
+      const { status, body } = await withdraw("w-ok", wrong);
+      assert.deepEqual([status, body.data.results[0].status, body.data.results[0].resultRef, body.data.results[0].replayed], [200, "processed", wrong, replayed]);
+    }
+    assert.equal((await withdraw("w-ok", wrong, "Outro motivo")).body.data.results[0].errorCode, "payload_mismatch");
+    assert.equal((await withdraw("w-again", wrong)).body.error.reason, "item_already_withdrawn");
+    let current = await report();
+    assert.deepEqual([current.totalAmount, current.reimbursementAmount - Math.max(30 - current.advanceAmount, 0), current.items.map((item: any) => item.id)], [30, 0, [right]]);
+    assert.deepEqual(current.withdrawnItems.map((item: any) => [item.id, item.amount, item.withdrawal.reason, typeof item.withdrawal.withdrawnAt]),
+      [[wrong, 70, "Valor digitado errado", "string"]]);
+    const { getMemoryExpenseManagementRepositoryForTests } = await import("../src/modules/expense-management/expense-management.service.js");
+    const events = getMemoryExpenseManagementRepositoryForTests().listEventsForTests(seed.tenantA.id);
+    assert.equal(events.filter((event) => event.eventType === "expense_item.withdrawn" && event.actorUserId === seed.technicianA.id).length, 1);
+
+    // A lista de quem avalia não conta o retirado, mas o relatório aberto mostra que houve retirada.
+    const field = (await call(seed.managerA, "manager", "expense-reports?view=field")).body;
+    assert.deepEqual([field.items.map((item: any) => item.id), field.summary.returned], [[right], 1]);
+    const review = (await call(seed.managerA, "manager", `expense-reports/${mine}?view=review`)).body.data;
+    assert.deepEqual(review.withdrawnItems.map((item: any) => item.id), [wrong]);
+
+    // Retirar tudo não abre caminho para o relatório vazio; o gasto lançado de novo abre.
+    assert.equal((await withdraw("w-last", right)).status, 200);
+    assert.equal((await sync("s-empty", "expense_report.submit", { report_id: mine })).body.error.reason, "empty_report");
+    assert.equal((await report()).status, "returned");
+    await add(45);
+    assert.equal((await sync("s-ok", "expense_report.submit", { report_id: mine })).status, 200);
+    current = await report();
+    assert.deepEqual([current.status, current.totalAmount, current.items.length, current.withdrawnItems.length], ["submitted", 45, 1, 2]);
+    assert.equal((await withdraw("w-late", current.items[0].id)).body.error.reason, "status_not_withdrawable");
+  });
+});
+
+test("o valor retirado vem somado do servidor, exato em centavos e fora do total", async () => {
+  await withExpenseApi(async ({ baseUrl, seed }) => {
+    const call = async (path: string, body?: object, role = "technician", user = seed.technicianA) => {
+      const response = await fetch(`${baseUrl}/api/v1/${path}`, {
+        method: body ? "POST" : "GET",
+        headers: jsonHeaders(seed.tenantA, user, role),
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      assert.ok(response.ok, `${path}: ${response.status}`);
+      return ((await response.json()) as Record<string, any>).data;
+    };
+    const mine = `expense-reports/${String((await createReport(baseUrl, seed.tenantA, seed.technicianA, "technician")).id)}`;
+    const add = async (amount: number) =>
+      (await call(`${mine}/items`, { categoryKey: "fuel", spentAt: "2026-06-11T10:00:00Z", amount })).id as string;
+    const wrong = [await add(0.1), await add(0.2)];
+    await add(30);
+    await call(`${mine}/submit`, {});
+    await call(`${mine}/return`, { reason: "Corrija o valor" }, "manager", seed.managerA);
+    const totals = ({ totalAmount, withdrawnAmount }: Record<string, number>) => [totalAmount, withdrawnAmount];
+    assert.deepEqual(totals(await call(mine)), [30.3, 0], "nenhum retirado");
+
+    for (const [index, item_id] of wrong.entries()) {
+      await call("mobile/sync/expense-actions", { actions: [{
+        clientActionId: `w-${index}`, type: "expense_item.withdraw", payload: { report_id: mine.split("/")[1], item_id, reason: "Valor errado" },
+      }] });
+    }
+    assert.notEqual(0.1 + 0.2, 0.3, "em ponto flutuante a soma não fecha");
+    assert.deepEqual(totals(await call(mine)), [30, 0.3]);
+    assert.deepEqual(totals(await call(`${mine}?view=review`, undefined, "manager", seed.managerA)), [30, 0.3]);
+  });
+});

@@ -4,13 +4,11 @@ import { Check, Copy, KeyRound } from "lucide-react";
 import { Alert, Button, Modal } from "../../../components/ui";
 import { TEMPORARY_PASSWORD_GROUP_NOTICE, TEMPORARY_PASSWORD_VALIDITY_NOTICE } from "../users.adapter";
 
-if (typeof window !== "undefined" && import.meta.env?.MODE) void import("./user-credential-dialog.css");
-
+type CopyState = "idle" | "copied" | "failed";
 // B-APP-ORG-2S (S3, plano 1.8.3 §2.3) — o diálogo que mostra a senha provisória UMA vez: na criação de usuário e na
 // redefinição de senha. O valor chega por prop e não é guardado aqui; quem abriu o diálogo o descarta no `onClose`.
 // O aviso do grupo só aparece quando a provisória vale em mais de um pátio (`affected_patios` > 1).
 
-type CopyState = "idle" | "copied" | "failed";
 
 export function TemporaryPasswordDialog({
   userName,
@@ -42,10 +40,10 @@ export function TemporaryPasswordDialog({
         Entregue esta senha a <strong>{userName}</strong>. Ela aparece só agora: depois de fechar, não dá para ver de novo.
       </p>
 
-      <div className="user-credential-dialog__value">
+      <div className="ondas-temporarypassworddialog-1" >
         <span style={{ display: "flex", alignItems: "center", gap: "var(--space-8)", minWidth: 0 }}>
           <KeyRound size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
-          <code className="user-credential-dialog__code" aria-label="Senha provisória">
+          <code className="ondas-temporarypassworddialog-2"  aria-label="Senha provisória">
             {temporaryPassword}
           </code>
         </span>
@@ -55,7 +53,7 @@ export function TemporaryPasswordDialog({
         </Button>
       </div>
 
-      <div role="status" aria-live="polite" className="user-credential-dialog__hint">
+      <div role="status" aria-live="polite" className="ondas-temporarypassworddialog-3" >
         {copy === "copied" ? "Senha copiada." : copy === "failed" ? "Não foi possível copiar. Selecione a senha e copie à mão." : null}
       </div>
 
@@ -69,7 +67,7 @@ export function TemporaryPasswordDialog({
         ) : null}
       </Alert>
 
-      <footer className="user-credential-dialog__footer">
+      <footer className="ondas-temporarypassworddialog-4" >
         <Button type="button" onClick={onClose}>
           Fechar
         </Button>

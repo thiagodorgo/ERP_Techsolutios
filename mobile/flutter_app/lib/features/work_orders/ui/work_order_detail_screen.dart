@@ -299,14 +299,13 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
     return DetalheOsViewProps(
       wo: wo,
       now: (widget.clock ?? DateTime.now)(),
-      // O B-GUI-D1 já entrega o veículo atendido (placa mascarada, sem o fim) e o
-      // prazo no modelo; a tela agora os recebe, e os cartões aparecem quando a
-      // OS os tem. A placa é a mascarada (`ABC-1D**`), e o fim nunca chega à
-      // tela (D7).
-      vehicle: wo.attendedVehiclePlateMasked == null
+      // O B-GUI-D1 já entrega o veículo atendido e o prazo no
+      // modelo; os cartões aparecem quando a OS os tem. A placa é mascarada até
+      // a chegada ser validada, e inteira depois (decisão do dono, 30/12).
+      vehicle: wo.attendedVehiclePlateForDisplay == null
           ? null
           : DetalheOsVeiculo(
-              plateMasked: wo.attendedVehiclePlateMasked!,
+              plate: wo.attendedVehiclePlateForDisplay!,
               model: wo.attendedVehicleModel,
               color: wo.attendedVehicleColor,
             ),

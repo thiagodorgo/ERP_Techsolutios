@@ -1,3 +1,4 @@
+import { StatePanel } from "../../../../components/patterns";
 import { EntryInspectionPrintAction } from "./documents/EntryInspectionPrintAction";
 import { Printer } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
@@ -6,7 +7,7 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 
 import { PrintHoldBanner, type PrintReading } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, EmptyState, Modal, Skeleton, Tabs } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Modal, Skeleton, Tabs } from "../../../../components/ui";
 import { VehicleDrawingProvider, vehicleDrawingType } from "../../../../components/vehicle-drawing";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -200,16 +201,6 @@ export function dossieTabsFor(canReadChecklist: boolean, unified = false): reado
   return [...DOSSIE_TABS.slice(0, at + 1), CHECKLIST_TAB, ...DOSSIE_TABS.slice(at + 1)];
 }
 
-// Ω-VID PR-07 (junta, MÉDIA) — a identidade (placa+status) e as abas ficam FIXAS no topo do corpo scrollável do modal:
-// em abas altas (Débitos, Vistoria com galeria) o usuário não perde a navegação por abas nem a identidade do veículo
-// ao rolar. `.ui-modal--lg > .ui-modal__body` é o container de scroll → sticky top:0 pina neste container.
-const stickyHead: CSSProperties = { position: "sticky", top: 0, zIndex: 2, background: "var(--surface-panel)", paddingBottom: 12, marginBottom: 2 };
-const headRow: CSSProperties = { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 };
-const titleStyle: CSSProperties = { fontSize: 18, fontWeight: 800, color: "var(--text-strong)", margin: 0 };
-const tabsRow: CSSProperties = { marginBottom: 0 };
-const pendingNoticeStyle: CSSProperties = { margin: "0 0 12px", justifyContent: "space-between", background: "color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))", color: "var(--text-primary)" };
-const panelStack: CSSProperties = { display: "flex", flexDirection: "column", gap: 14 };
-
 export type VehicleDossieViewProps = {
   readonly canRead: boolean;
   readonly loading: boolean;
@@ -266,12 +257,16 @@ export type VehicleDossieViewProps = {
   readonly inspectionReading?: InspectionReading;
   readonly onOpenReception?: (target: ReceptionTarget) => void;
 };
+// Ω-VID PR-07 (junta, MÉDIA) — a identidade (placa+status) e as abas ficam FIXAS no topo do corpo scrollável do modal:
+// em abas altas (Débitos, Vistoria com galeria) o usuário não perde a navegação por abas nem a identidade do veículo
+// ao rolar. `.ui-modal--lg > .ui-modal__body` é o container de scroll → sticky top:0 pina neste container.
+
 
 /** O aviso que segura a ficha: diz o que foi gravado, e o "Entendi" libera a ficha do outro veículo. */
 function PendingNotice({ correction }: { readonly correction: DossieCorrectionProps | undefined }) {
   if (!correction?.notice || !correction.onAcknowledgeNotice) return null;
   return (
-    <div role="status" className="pat-banner" data-aviso-correcao style={pendingNoticeStyle}>
+    <div role="status" className="pat-banner ondas-vehicledossiemodal-1" data-aviso-correcao >
       <span style={{ flex: "1 1 320px" }}>{correction.notice}</span>
       <Button type="button" size="sm" onClick={correction.onAcknowledgeNotice}>
         Entendi
@@ -369,7 +364,7 @@ function DossieContent({
   const correctionLocked = checklistStale || versionsStale;
   const inCorrection = checklistRuns.some(isAwaitingCorrection);
   if (!canRead) {
-    return <EmptyState title="Sem acesso ao dossiê" detail="Você não tem permissão para consultar o dossiê deste processo de custódia." />;
+    return <StatePanel tone="forbidden" title="Sem acesso ao dossiê" detail="Você não tem permissão para consultar o dossiê deste processo de custódia." />;
   }
 
   if (loading && !process) {
@@ -388,7 +383,7 @@ function DossieContent({
   }
 
   if (notFound) {
-    return <EmptyState title="Processo não encontrado" detail="O processo pode ter sido removido ou o vínculo está desatualizado. Atualize a ocupação do pátio e tente de novo." />;
+    return <StatePanel tone="empty" title="Processo não encontrado" detail="O processo pode ter sido removido ou o vínculo está desatualizado. Atualize a ocupação do pátio e tente de novo." />;
   }
 
   if (!process) return null;
@@ -397,10 +392,10 @@ function DossieContent({
 
   return (
     <>
-      <div style={stickyHead}>
+      <div className="ondas-vehicledossiemodal-2" >
         <PendingNotice correction={correction} />
-        <div style={headRow}>
-          <h3 style={titleStyle}>{getVehicleLabel(process)}</h3>
+        <div className="ondas-vehicledossiemodal-3" >
+          <h3 className="ondas-vehicledossiemodal-4" >{getVehicleLabel(process)}</h3>
           <ProcessStatusChip status={process.status} label={process.statusLabel} />
           {correction && inCorrection ? <Chip tone="warning">Vistoria em correção</Chip> : null}
           {process.originProcessId ? (
@@ -421,12 +416,12 @@ function DossieContent({
 
         {printReading ? <PrintHoldBanner reading={printReading} /> : null}
 
-        <div style={tabsRow}>
+        <div className="ondas-vehicledossiemodal-5" >
           <Tabs tabs={[...tabs]} active={effectiveTab} onChange={(id) => onTabChange(id as DossieTabId)} />
         </div>
       </div>
 
-      <div role="tabpanel" aria-label={tabs.find((item) => item.id === effectiveTab)?.label} style={panelStack}>
+      <div role="tabpanel" aria-label={tabs.find((item) => item.id === effectiveTab)?.label} className="ondas-vehicledossiemodal-6" >
         {effectiveTab === "overview" ? (
           <>
             <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} />

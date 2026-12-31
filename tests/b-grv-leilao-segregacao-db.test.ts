@@ -1,3 +1,4 @@
+import { seedDbConfirmedWinner } from "./helpers/auction-confirmed-winner.js";
 import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import "dotenv/config";
 
@@ -153,13 +154,14 @@ if (!connectionString) {
       JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'
       WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND c.data_type = 'uuid' AND c.table_name <> 'tenants'`;
     await client.$transaction(async (tx) => {
+      // Quem ainda grava o uso desta organização espera a trava e não deixa linha para trás.
+      await tx.$executeRaw`SELECT id FROM tenants WHERE id = ${tenantId}::uuid FOR UPDATE`;
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
       for (const { table_name: table } of tables) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
       }
+      await tx.tenant.deleteMany({ where: { id: tenantId } });
     });
-    await client.branch.deleteMany({ where: { tenant_id: tenantId } });
-    await client.tenant.deleteMany({ where: { id: tenantId } });
   }
 
   afterEach(async () => {
@@ -586,6 +588,7 @@ if (!connectionString) {
     const auction = await createDefaultAuctionService();
     await auction.recordSale(actor(ctx), ctx.processId, sale());
     await auction.closeAuction(actor(ctx, second), ctx.processId, confirm());
+    await withTenantRls(client, ctx.tenantId, tx => seedDbConfirmedWinner(tx, ctx.tenantId, ctx.processId, winner));
 
     const pickupActor = (userId: string) => ({
       ...actor(ctx, userId),
@@ -699,6 +702,7 @@ if (!connectionString) {
     await auction.recordSale(actor(ctx), ctx.processId, sale());
     const why = "Exceção justificada";
     await Reflect.apply(auction.closeAuction, auction, [actor(ctx), ctx.processId, { ...confirm(), same_person_reason: why }, true]);
+    await withTenantRls(client, ctx.tenantId, tx => seedDbConfirmedWinner(tx, ctx.tenantId, ctx.processId, winner));
     const pickupActor = { ...actor(ctx), permissions: ["auction:pickup", "impound:transition"] };
     const body = { winner_party_id: winner, collector_party_id: winner, transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" }, same_person_reason: why };
     await Reflect.apply(auction.authorizePickup, auction, [pickupActor, ctx.processId, body, true]);
@@ -774,6 +778,7 @@ if (!connectionString) {
     const auction = await createDefaultAuctionService();
     await auction.recordSale(actor(ctx), ctx.processId, sale());
     await auction.closeAuction(actor(ctx, other), ctx.processId, confirm());
+    await withTenantRls(client, ctx.tenantId, tx => seedDbConfirmedWinner(tx, ctx.tenantId, ctx.processId, winner));
     const pickupActor = (userId: string) => ({ ...actor(ctx, userId), permissions: ["auction:pickup", "impound:transition", "auction:pickup_authorization_revoke"] });
     const fields = { winner_party_id: winner, collector_party_id: winner, transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" } };
     const original = await Reflect.apply(auction.authorizePickup, auction, [pickupActor(ctx.userId), ctx.processId, { ...fields, same_person_reason: "Autorização justificada" }, true]);
@@ -886,6 +891,7 @@ if (!connectionString) {
       assert.equal(await outcome(() => Reflect.apply(auction.closeAuction, auction, [deniedActor, ctx.processId, { ...confirm(), same_person_reason: reason }, true])), "403 self_confirmation_forbidden", scenario);
       assert.deepEqual(await snapshot(ctx), paymentBefore, scenario);
       await auction.closeAuction(actor(ctx, other) as never, ctx.processId, confirm());
+    await withTenantRls(client, ctx.tenantId, tx => seedDbConfirmedWinner(tx, ctx.tenantId, ctx.processId, winner));
       const fields = { winner_party_id: winner, collector_party_id: winner, transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" }, same_person_reason: reason };
       const beforeAuthorization = await pickupState(ctx, spotId);
       assert.equal(await outcome(() => Reflect.apply(auction.authorizePickup, auction, [pickupActor(ctx.userId), ctx.processId, fields, true])), "403 self_pickup_forbidden", scenario);
@@ -953,6 +959,7 @@ if (!connectionString) {
     const auction = await createDefaultAuctionService();
     await auction.recordSale(actor(ctx) as never, ctx.processId, sale());
     await Reflect.apply(auction.closeAuction, auction, [actor(ctx), ctx.processId, { ...confirm(), same_person_reason: "Exceção justificada" }, true]);
+    await withTenantRls(client, ctx.tenantId, tx => seedDbConfirmedWinner(tx, ctx.tenantId, ctx.processId, winner));
     const branchId = await (await import("./helpers/yard-branch-seed.js")).insertFilialSql(client, ctx.tenantId);
     await withTenantRls(client, ctx.tenantId, async (tx) => {
       const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
@@ -1008,6 +1015,7 @@ if (!connectionString) {
         { path: "/pickup", body: { same_person_reason: reason }, status: 201 },
       ];
       for (const step of steps) {
+        if (step.path === "/pickup-authorization") await withTenantRls(client, ctx.tenantId, tx => seedDbConfirmedWinner(tx, ctx.tenantId, ctx.processId, winner));
         if (step.path === "/pickup") await seedAuctionReleaseTermData(client, ctx.tenantId, ctx.processId, ctx.userId);
         const call = async () => {
           const response = await fetch(`${base}${step.path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(step.body) });

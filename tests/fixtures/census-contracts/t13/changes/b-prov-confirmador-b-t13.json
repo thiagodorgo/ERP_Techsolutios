@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "id": "b-prov-confirmador-b-t13",
+  "decisionRef": "P-7/P-9/P-10 e liberação nominal do coordenador para gprovconfb-2812",
+  "reason": "Confirmação pelo designado: acessos transacionais autorizados, sempre limitados à organização.",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.assertTargetIsNotGroupManager\ttx.providerChangeConfirmer\tproviderChangeConfirmer.findFirst\tprovider_change_confirmers\tPARAMETRO(tx)\t×1",
+      "reason": "P-10: proteção do reset do designado; tenant_id, user_id e revoked_at; select id; tx recebido."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-authority-prisma.reader.ts\tProviderAuthorityPrismaReader.authorize\ttx.user\tuser.findFirst\tusers\tOUTRO(ThisKeyword)\t×1",
+      "reason": "P-7/P-9: leitura mínima na transação recebida pelo leitor, fixada à organização; autoriza confirmação e seleciona destinatários pelo mesmo predicado."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-authority-prisma.reader.ts\tProviderAuthorityPrismaReader.authorize\ttx.user\tuser.findFirst.select.local_auth_credentials\tlocal_auth_credentials\tOUTRO(ThisKeyword)\t×1",
+      "reason": "P-7/P-9: leitura mínima na transação recebida pelo leitor, fixada à organização; autoriza confirmação e seleciona destinatários pelo mesmo predicado."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-authority-prisma.reader.ts\tProviderAuthorityPrismaReader.authorize\ttx.userPermissionGrant\tuserPermissionGrant.findFirst\tuser_permission_grants\tOUTRO(ThisKeyword)\t×1",
+      "reason": "P-7/P-9: leitura mínima na transação recebida pelo leitor, fixada à organização; autoriza confirmação e seleciona destinatários pelo mesmo predicado."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-authority-prisma.reader.ts\tProviderAuthorityPrismaReader.authorize\ttx.userPermissionGrant\tuserPermissionGrant.findMany\tuser_permission_grants\tOUTRO(ThisKeyword)\t×1",
+      "reason": "P-7/P-9: leitura mínima na transação recebida pelo leitor, fixada à organização; autoriza confirmação e seleciona destinatários pelo mesmo predicado."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-authority-prisma.reader.ts\tProviderAuthorityPrismaReader.authorize\ttx.userRoleAssignment\tuserRoleAssignment.findMany\tuser_role_assignments\tOUTRO(ThisKeyword)\t×2",
+      "reason": "P-7/P-9: leitura mínima na transação recebida pelo leitor, fixada à organização; autoriza confirmação e seleciona destinatários pelo mesmo predicado."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-authority-prisma.reader.ts\tProviderAuthorityPrismaReader.authorize\ttx.userRoleAssignment\tuserRoleAssignment.findMany.select.role\troles\tOUTRO(ThisKeyword)\t×2",
+      "reason": "P-7/P-9: leitura mínima na transação recebida pelo leitor, fixada à organização; autoriza confirmação e seleciona destinatários pelo mesmo predicado."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-authority-prisma.reader.ts\tProviderAuthorityPrismaReader.isOrganizationInGroupToday\ttx\tRAW-SQL($queryRaw)\teconomic_group_members\tOUTRO(ThisKeyword)\t×1",
+      "reason": "P-7/P-9: leitura mínima na transação recebida pelo leitor, fixada à organização; autoriza confirmação e seleciona destinatários pelo mesmo predicado."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-authority-prisma.reader.ts\tProviderAuthorityPrismaReader.listConfirmationCandidates\ttx.providerChangeConfirmer\tproviderChangeConfirmer.findMany\tprovider_change_confirmers\tOUTRO(ThisKeyword)\t×1",
+      "reason": "P-7/P-9: leitura mínima na transação recebida pelo leitor, fixada à organização; autoriza confirmação e seleciona destinatários pelo mesmo predicado."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-authority-prisma.reader.ts\tProviderAuthorityPrismaReader.lockLiveConfirmerDesignation\ttx\tRAW-SQL($queryRaw)\tprovider_change_confirmers\tOUTRO(ThisKeyword)\t×1",
+      "reason": "P-7/P-9: leitura mínima na transação recebida pelo leitor, fixada à organização; autoriza confirmação e seleciona destinatários pelo mesmo predicado."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-authority-prisma.reader.ts\tProviderAuthorityPrismaReader.lockLiveConfirmerDesignation\ttx\tRAW-SQL($queryRaw)\tusers\tOUTRO(ThisKeyword)\t×1",
+      "reason": "P-7/P-9: leitura mínima na transação recebida pelo leitor, fixada à organização; autoriza confirmação e seleciona destinatários pelo mesmo predicado."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-authority-prisma.reader.ts\tProviderAuthorityPrismaReader.authorize\ttx\tRAW-SQL($queryRaw)\tuser_role_assignments\tOUTRO(ThisKeyword)\t×1",
+      "reason": "Autoridade viva da CDC: trava as linhas existentes do usuário na organização, na transação recebida, depois da trava do pedido; select id e FOR SHARE."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-authority-prisma.reader.ts\tProviderAuthorityPrismaReader.authorize\ttx\tRAW-SQL($queryRaw)\tuser_permission_grants\tOUTRO(ThisKeyword)\t×1",
+      "reason": "Autoridade viva da CDC: trava as linhas existentes do usuário na organização, na transação recebida, depois da trava do pedido; select id e FOR SHARE."
+    }
+  ]
+}

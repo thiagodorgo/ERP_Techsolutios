@@ -37,9 +37,7 @@ const STATUS_COLOR: Readonly<Record<RemovalStatus, string>> = {
   DISPATCHED: "var(--color-status-pending)",
   CANCELLED: "var(--color-status-audit)",
 };
-
-const ellipsis = { display: "block", overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" } as const;
-const cell = (value: string | null, fallback = "—") => <span style={ellipsis} title={value ?? undefined}>{value || fallback}</span>;
+const cell = (value: string | null, fallback = "—") => <span className="ondas-pedidosautoridadepage-1" title={value ?? undefined}>{value || fallback}</span>;
 
 const COLUMNS: readonly DenseColumn<RemovalItem>[] = [
   { key: "date", header: "Recebido", width: "14%", tabular: true, render: (item) => cell(formatDateTime(item.requestedAt)) },
@@ -70,7 +68,7 @@ const COLUMNS: readonly DenseColumn<RemovalItem>[] = [
       item.pendingFields.length === 0 ? (
         <span style={{ color: "var(--text-secondary)" }}>—</span>
       ) : (
-        <span style={{ ...ellipsis, color: "var(--color-status-warning)" }} title={`Falta: ${item.pendingFields.map((field) => PENDING_LABELS[field]).join(", ")}`}>
+        <span className="ondas-pedidosautoridadepage-2" title={`Falta: ${item.pendingFields.map((field) => PENDING_LABELS[field]).join(", ")}`}>
           {item.pendingFields.length} {item.pendingFields.length === 1 ? "item" : "itens"}
         </span>
       ),

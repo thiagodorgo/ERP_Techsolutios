@@ -224,7 +224,7 @@ test("T-15cb-V4 carregando, desatualizado e quilometragem, sem ação de editar 
     assert.match(text(view.container), /Quilometragem\s*123456/, "a última lista continua à vista, com o detalhe aberto");
     assert.doesNotMatch(text(view.container), /segredo/);
     listStatus = 200;
-    await click(buttons(view.container, /^Tentar de novo$/)[0]);
+    await click(buttons(view.container, /^Tentar novamente$/)[0]);
     assert.doesNotMatch(text(view.container), /Dados desatualizados/);
     assert.equal(rows(view.container).length, 1);
 

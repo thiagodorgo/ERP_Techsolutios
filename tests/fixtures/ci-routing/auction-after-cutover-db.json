@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/auction-after-cutover-db.test.ts",
+  "destination": "postgres",
+  "reason": "Atos do leilão após a virada: prova HTTP com JWT de rollback do arrematante e do AR com seu recibo, histórico e predicados completos dos índices."
+}

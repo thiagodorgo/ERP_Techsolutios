@@ -10,6 +10,7 @@ import type { CutoverIdentity } from "../../src/modules/legacy-import/cutover-or
 import type { CutoverRehearsalMeasurement } from "../../src/modules/legacy-import/cutover-state.port.js";
 import { checkCutoverAuthorization, readPackageScope, verifyCutoverPackageForScope } from "../../src/modules/legacy-import/cutover-package.js";
 import { OperationalEvidenceError } from "../../src/modules/legacy-import/operational-evidence.js";
+import { readPersistedM09Readiness } from "../../src/modules/legacy-import/m09-persisted-readiness.js";
 import { readRollbackActor } from "../../src/modules/legacy-import/rollback-authority-prisma.js";
 import { hasLiveDispatchLease } from "../../src/modules/legacy-import/rollback-facts-prisma.js";
 import { parseStrictJson } from "../../src/modules/legacy-import/strict-json.js";
@@ -28,11 +29,11 @@ export type TransitionRequest = {
   /** Só no congelamento: tempos do ensaio de aceite. Sem eles a volta antes da abertura não fica pronta. */
   readonly rehearsal?: CutoverRehearsalMeasurement;
   /** Só na abertura: evidência financeira, pacote selado, aprovação e autorização. */
-  readonly opening?: { readonly financial: unknown; readonly pkg: unknown; readonly pin: unknown; readonly authorization: unknown };
+  readonly opening?: { readonly financial: unknown; readonly pkg: unknown; readonly pin: unknown; readonly authorization: unknown; readonly m09?: unknown };
 };
 
 const refuse = (reason: string): never => { throw new OperationalEvidenceError(reason); };
-const FILES = ["financial_evidence", "package", "approval", "authorization"] as const;
+const FILES = ["financial_evidence", "package", "approval", "authorization", "m09_evidence"] as const;
 
 export async function readTransitionRequest(action: TransitionAction, input: unknown, read = readStrict): Promise<TransitionRequest> {
   const fields = input as Record<string, unknown> | null;
@@ -56,8 +57,8 @@ export async function readTransitionRequest(action: TransitionAction, input: unk
     return rehearsal ? { ...request, rehearsal: rehearsal.content } : refuse("transition_rehearsal_missing");
   }
   if (action !== "open") return request;
-  const [financial, pkg, pin, authorization] = await Promise.all(FILES.map((key) => read(fields[key] as string)));
-  return { ...request, opening: { financial, pkg, pin, authorization } };
+  const [financial, pkg, pin, authorization, m09] = await Promise.all(FILES.map((key) => read(fields[key] as string)));
+  return { ...request, opening: { financial, pkg, pin, authorization, m09 } };
 }
 
 /** Leitura que recusa chave repetida. */
@@ -104,9 +105,11 @@ export async function runCutoverTransition(client: PrismaClient, action: Transit
     async readApproval(tx) {
       const actor = await readActor(tx, tenantId, actorUserId, now());
       if (!actor.platformOperator) return undefined;
+      const m09Ready = action === "open" && openingAuthorized(request, now()) &&
+        (await readPersistedM09Readiness(tx, tenantId, batchId, identity, request.opening?.m09))?.status === "ready";
       return {
         tenantId, batchId, identity, actorId: actorUserId, coverageApproved: covered,
-        openingApproved: action === "open" && openingAuthorized(request, now()), ...(t0 && { t0 }),
+        openingApproved: m09Ready, ...(t0 && { t0 }),
       };
     },
     async readPreviousWork(tx) {

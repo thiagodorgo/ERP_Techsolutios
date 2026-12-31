@@ -16,7 +16,7 @@ import {
   type Tenant,
   type User,
 } from "../src/core-saas.js";
-import { FLEET_SCREEN_PERMISSION_KEYS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
+import { FLEET_SCREEN_PERMISSION_KEYS, LOCATION_SCREEN_KEYS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
 const RBAC_APROVADO = buildRbacContract(contractPaths.rbacBase, contractPaths.rbacChanges);
 const ROLE_PERMISSIONS: Record<string, readonly string[]> = ROLE_PERMISSIONS_TYPED;
 
@@ -101,6 +101,7 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "charging:cash_out_approve",
   ...CHAVES_DE_APRESENTACAO,
   ...FLEET_SCREEN_PERMISSION_KEYS,
+  ...LOCATION_SCREEN_KEYS, // localização: só por liberação nominal da plataforma
   "impound:record_entry_inspection",
   "legacy_import:write",
   "legacy_import:run",
@@ -168,6 +169,8 @@ test("mantem catalogo de permissoes integro", () => {
     RBAC_APROVADO.CATALOG_ORDER,
   );
   assert.deepEqual(RBAC_APROVADO.CATALOG_ONLY_PERMISSIONS, [
+    "screen:telemetry.quilometragem", // F8: localização só por liberação nominal da plataforma
+    "screen:telemetry.rastreamento",
     "damages:approve_discount",
     "suppliers:workshop",
     "purchase_quotes:read",

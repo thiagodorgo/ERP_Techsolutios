@@ -632,10 +632,10 @@ class _WorkOrderConclusionScreenState
       codigoOs: data.wo.code,
       servico: s.service,
       cliente: s.customer,
-      veiculo: data.wo.attendedVehiclePlateMasked == null
+      veiculo: data.wo.attendedVehiclePlateForDisplay == null
           ? null
           : CampoVeiculo(
-              placa: data.wo.attendedVehiclePlateMasked,
+              placa: data.wo.attendedVehiclePlateForDisplay,
               tipo: null,
               modelo: data.wo.attendedVehicleModel,
               cor: data.wo.attendedVehicleColor,

@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 
 import { DenseExpandableRow } from "../../../../components/dense-list";
 import { KpiStatCard, StatusPill, TablePager, type KpiStatTag } from "../../../../components/patterns";
+import { kpiRowClass } from "../../../../components/patterns/kpiRow";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { WorkOrderDelayBadge } from "../../components/WorkOrderDelayBadge";
@@ -410,7 +411,7 @@ export function WorkOrdersKpiGrid({
   const sla1h = kpis.sla1h ?? 0;
 
   return (
-    <div className={`pat-kpi-row pat-kpi-row--${count}`} aria-live="polite">
+    <div className={kpiRowClass(count)} aria-live="polite">
       {skeleton ? (
         Array.from({ length: count }).map((_, index) => skeletonCard(index))
       ) : (
@@ -466,19 +467,6 @@ export function WorkOrdersKpiGrid({
         </>
       )}
     </div>
-  );
-}
-
-/** Cartão da faixa analítica (classes `.pat-an-card` de Pátios e do Financeiro). */
-export function AnalyticCard({ title, hint, className, children }: { readonly title: string; readonly hint?: string; readonly className?: string; readonly children: ReactNode }) {
-  return (
-    <article className={className ? `pat-an-card ${className}` : "pat-an-card"}>
-      <div className="pat-an-card__title">
-        <span>{title}</span>
-        {hint ? <small>{hint}</small> : null}
-      </div>
-      {children}
-    </article>
   );
 }
 

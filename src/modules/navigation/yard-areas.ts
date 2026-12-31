@@ -1203,6 +1203,52 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /auction-events/:eventId",
     "POST /auction-events/:eventId/cancel",
   ]),
+  // Rotas do pós-venda do leilão. Recortam pelo pátio de quem pede, na leitura e na escrita: o que é de outro pátio
+  // recebe a resposta do que não existe. Evento e arquivo com veículos de vários pátios mostram só a parte de quem pede.
+  ...area({
+    area: "pos-venda-por-alcance", class: "SEPARA", owner: null,
+    reach: ["charging:read", "charging:settle", "impound:read"], evidence: "tests/ag-leilao-pos-venda-patio-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/auction/accounting",
+  ]),
+  ...area({
+    area: "pos-venda-por-alcance", class: "SEPARA", owner: null,
+    reach: ["charging:read", "charging:settle", "impound:read", "impound:transition"], evidence: "tests/ag-leilao-pos-venda-patio-db.test.ts",
+  }, [
+    "POST /impound-processes/:processId/auction/accounting",
+  ]),
+  ...area({
+    area: "pos-venda-por-alcance", class: "SEPARA", owner: null,
+    reach: ["auction:record_result", "impound:transition"], evidence: "tests/ag-leilao-pos-venda-patio-db.test.ts",
+  }, [
+    "POST /impound-processes/:processId/auction/winner",
+  ]),
+  ...area({
+    area: "pos-venda-por-alcance", class: "SEPARA", owner: null,
+    reach: ["impound:notify", "impound:read"], evidence: "tests/ag-leilao-pos-venda-patio-db.test.ts",
+  }, [
+    "POST /auction-receipt-imports",
+    "GET /auction-receipt-imports",
+    "GET /auction-receipt-imports/:importId",
+  ]),
+  ...area({
+    area: "pos-venda-por-alcance", class: "SEPARA", owner: null,
+    reach: ["auction:record_result", "impound:read", "impound:transition"], evidence: "tests/ag-leilao-pos-venda-patio-db.test.ts",
+  }, [
+    "POST /auction-events/:eventId/payments/confirm",
+  ]),
+  ...area({
+    area: "pos-venda-por-alcance", class: "SEPARA", owner: null,
+    reach: ["impound:read"], evidence: "tests/ag-leilao-pos-venda-patio-db.test.ts",
+  }, [
+    "GET /auction-events/:eventId/lot-notices",
+  ]),
+  ...area({
+    area: "pos-venda-por-alcance", class: "SEPARA", owner: null,
+    reach: ["auction:send_lot", "impound:read"], evidence: "tests/ag-leilao-pos-venda-patio-db.test.ts",
+  }, [
+    "POST /auction-events/:eventId/lot-notices/:noticeId/retry",
+  ]),
   ...area({
     area: "eventos-de-leilao-por-alcance", class: "SEPARA", owner: null,
     reach: ["auction:manage", "impound:read"],
@@ -1756,6 +1802,19 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "cadastros-do-patio-da-organizacao", class: "DA_ORGANIZACAO", owner: null,
+    reach: ["authority_units:read", "screen:patios.authorityUnitYards", "screen:registry.authorityUnits"], evidence: null,
+  }, [
+    "GET /authority-units",
+    "GET /authority-units/:unitId",
+  ]),
+  ...area({
+    area: "cadastros-do-patio-da-organizacao", class: "DA_ORGANIZACAO", owner: null,
+    reach: ["authority_units:create", "screen:patios.authorityUnitYards", "screen:registry.authorityUnits"], evidence: null,
+  }, [
+    "POST /authority-units",
+  ]),
+  ...area({
+    area: "cadastros-do-patio-da-organizacao", class: "DA_ORGANIZACAO", owner: null,
     reach: [
       "authority_credentials:manage", "authority_units:create", "authority_units:read",
       "authority_units:update", "impound:read", "impound:update", "jurisdiction:create", "jurisdiction:read",
@@ -1768,9 +1827,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /jurisdiction-profiles",
     "GET /jurisdiction-profiles/:profileId",
     "PATCH /jurisdiction-profiles/:profileId",
-    "GET /authority-units",
-    "POST /authority-units",
-    "GET /authority-units/:unitId",
     "PATCH /authority-units/:unitId",
     "GET /external-consultation-credentials",
     "GET /letter-cadastros/auctioneers/:id/portal-access",
@@ -1800,13 +1856,13 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "cadastros-do-patio-da-organizacao", class: "DA_ORGANIZACAO", owner: null,
-    reach: ["authority_units:read"], evidence: null,
+    reach: ["authority_units:read", "screen:patios.authorityUnitYards", "screen:registry.authorityUnits"], evidence: null,
   }, [
     "GET /authority-units/:unitId/yards",
   ]),
   ...area({
     area: "cadastros-do-patio-da-organizacao", class: "DA_ORGANIZACAO", owner: null,
-    reach: ["authority_units:update"], evidence: null,
+    reach: ["authority_units:update", "screen:patios.authorityUnitYards", "screen:registry.authorityUnits"], evidence: null,
   }, [
     "PUT /authority-units/:unitId/yards",
   ]),
@@ -2049,6 +2105,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /checklist-runs/overview",
     "GET /checklist-runs/:runId/overview",
+    "GET /checklist-runs/:runId/print",
   ]),
   // As OS do painel e as aprovações com OS. As contagens de cadastro e a aprovação sem OS são da organização.
   ...area({
@@ -2116,6 +2173,11 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /mobile/checklists/:checklistId/render",
     "POST /mobile/sync/checklist-actions",
   ]),
+  // D-DONO-3012-APP-EVIDENCIA-CIENCIA-ESTOQUE-IMPRESSO: só a assinatura da ciência; a execução mantém seu escopo.
+  { method: "POST", pattern: "/mobile/checklist-runs/:runId/acknowledgement-signature", area: "vistorias", class: "SEPARA", owner: null,
+    reach: ["checklist_runs:acknowledge", "checklist_runs:execute_collection_exception", "impound:yard_exit_checklist_execute"],
+    reachAlternatives: [["checklist_runs:acknowledge"], ["checklist_runs:execute_collection_exception"], ["impound:yard_exit_checklist_execute"]],
+    evidence: "tests/app-acknowledgement-signature-db.test.ts" },
   // A justificativa usa a guarda de escrita da execução, que confere a custódia ou a OS vinculada.
   { method: "POST", pattern: "/mobile/checklist-runs/:runId/collection-justification", area: "vistorias", class: "SEPARA", owner: null,
     reach: ["checklist_runs:update", "checklist_runs:execute_collection_exception"],

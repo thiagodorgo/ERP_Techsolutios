@@ -711,6 +711,16 @@ test("[RC2(20)] com inventory e sem work_orders só material é recusado por mó
   assert.equal(consume.reason, "permission_required");
 });
 
+test("lote do estoque: sem quem identifique o ator, o corpo inválido também é recusado com 403, nunca 400", async () => {
+  const ctx = await setup();
+  const deps = { inventory: ctx.inventory, workOrders: ctx.workOrders, workOrdersModuleEnabled: async () => true };
+  for (const body of [{}, { actions: "x" }, { actions: [{}] }]) {
+    await assert.rejects(syncMobileInventoryActions(undefined, body, deps), { statusCode: 403, reason: "tenant_required" });
+    await assert.rejects(syncMobileInventoryActions({ ...ctx.tecA, userId: "anonymous" }, body, deps), { statusCode: 403, reason: "user_required" });
+    await assert.rejects(syncMobileInventoryActions(ctx.tecA, body, deps), { statusCode: 400 }); // controle: o corpo é mesmo inválido
+  }
+});
+
 test("[RC2(20-r)] sem work_orders o remove não estorna a baixa ativa", async () => {
   const ctx = await setup();
   const sourceId = randomUUID();
@@ -744,4 +754,49 @@ test("[RC2(21)] bootstrap exige inventory e permissão de sync", async () => {
   const enabled = await gate.chamar("GET", "/api/v1/mobile/bootstrap", { token: withInventory.token });
   assert.equal(enabled.status, 200, JSON.stringify(enabled.body));
   assert.equal(enabled.body.data.feature_flags.inventory_sync.enabled, true);
+});
+
+test("APP-ESTOQUE-01 — corrige quantidade lançada por ajuste com motivo e reenvio idempotente", async () => {
+  const ctx = await setup();
+  const sourceA = randomUUID();
+  const sourceB = randomUUID();
+  assert.equal((await ctx.run(ctx.tecA, [materialAction(sourceA, ctx.workOrderId)])).accepted.length, 1);
+  assert.equal((await ctx.run(ctx.tecA, [materialAction(sourceB, ctx.workOrderId)])).accepted.length, 1);
+  const correcting = { ...ctx.tecA, permissions: [...ctx.tecA.permissions, "stock_movements:create" as const] };
+  const actionId = randomUUID();
+  const correction = (quantity: number, id = actionId) => ({
+    client_action_id: id, type: "work_order_material.correct_quantity", local_created_at: "2026-12-30T12:00:00.000Z",
+    payload: { work_order_id: ctx.workOrderId, work_order_local_id: "wo-local-1", material_local_id: "material-local-1",
+      source_client_action_ids: [sourceA, sourceB], quantity, reason: "Conferência da quantidade usada" },
+  });
+  const original = await ctx.inventory.findExitBySource(correcting, "work_order_material", sourceA);
+  const first = await ctx.run(correcting, [correction(3)]);
+  assert.equal(first.accepted.length, 1, JSON.stringify(first));
+  const replay = await ctx.run(correcting, [correction(3)]);
+  assert.equal(replay.already_applied.length, 1, JSON.stringify(replay));
+  assert.equal(replay.already_applied[0]?.result_ref, first.accepted[0]?.result_ref);
+  const ledger = await ctx.inventory.listMovements(ctx.inventoryActor, { limit: 100, offset: 0 });
+  const adjustment = ledger.items.find((movement) => movement.id === first.accepted[0]?.result_ref);
+  assert.equal(adjustment?.type, "ajuste");
+  assert.equal(adjustment?.quantidadeSinalizada, 1);
+  assert.equal(adjustment?.reason, "Conferência da quantidade usada");
+  assert.equal(adjustment?.createdBy, ctx.tecA.userId);
+  assert.ok(adjustment?.createdAt instanceof Date);
+  assert.deepEqual(await ctx.inventory.findExitBySource(correcting, "work_order_material", sourceA), original);
+  const before = await ctx.snapshotLedger();
+  const insufficient = await ctx.run(correcting, [correction(6, randomUUID())]);
+  assert.equal(insufficient.accepted.length, 0);
+  assert.deepEqual(await ctx.snapshotLedger(), before);
+  const denied = await ctx.run(ctx.tecA, [correction(2, randomUUID())]);
+  assert.equal(denied.accepted.length, 0);
+  assert.deepEqual(await ctx.snapshotLedger(), before);
+  const changedReplay = await ctx.run(correcting, [correction(2)]);
+  assert.equal(changedReplay.conflicts.length, 1, JSON.stringify(changedReplay));
+  const removedA = await ctx.run(ctx.tecA, [materialRemoveAction(randomUUID(), sourceA, ctx.workOrderId)]);
+  const removedB = await ctx.run(ctx.tecA, [materialRemoveAction(randomUUID(), sourceB, ctx.workOrderId)]);
+  assert.equal(removedA.accepted.length, 1, JSON.stringify(removedA));
+  assert.equal(removedB.accepted.length, 1, JSON.stringify(removedB));
+  const final = await ctx.inventory.listMovements(ctx.inventoryActor, { limit: 100, offset: 0 });
+  const own = final.items.filter((movement) => movement.custodyOperatorProfileId === original?.custodyOperatorProfileId);
+  assert.equal(own.reduce((sum, movement) => sum + movement.quantidadeSinalizada, 0), 5);
 });

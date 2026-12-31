@@ -824,7 +824,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 350));
     await t.pumpAndSettle();
 
-    expect(find.text('Use foto JPG ou PNG de até 10 MB'), findsOneWidget);
+    expect(find.text('Use foto JPG, PNG ou PDF de até 10 MB'), findsOneWidget);
     final container = ProviderScope.containerOf(
       t.element(find.byType(WorkOrderExecuteScreen, skipOffstage: false)),
     );

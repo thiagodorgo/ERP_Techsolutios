@@ -12,6 +12,7 @@ export type NfseProviderStamp = Readonly<{
 }>;
 
 export type NfseIssueRequest = {
+  readonly providerSelection?: import("./providers/private/private-nfse.contract.js").PrivateNfseBinding;
   readonly providerStamp?: NfseProviderStamp;
   readonly stableKey: string;
   readonly issuer: {
@@ -23,7 +24,7 @@ export type NfseIssueRequest = {
   readonly service: FiscalDocumentServiceSnapshot & { readonly municipalServiceCode: string };
 };
 
-export type NfseIssuerContext = NfseIssueRequest["issuer"] & { readonly issuerSettingId: string; readonly tenantId?: string; readonly providerStamp?: NfseProviderStamp };
+export type NfseIssuerContext = NfseIssueRequest["issuer"] & { readonly issuerSettingId: string; readonly tenantId?: string; readonly providerStamp?: NfseProviderStamp; readonly providerSelection?: import("./providers/private/private-nfse.contract.js").PrivateNfseBinding };
 
 export type NfseStatusTarget = { readonly externalId: string } | { readonly stableKey: string };
 
@@ -78,6 +79,7 @@ export type NfseNationalLookupResult =
   | { readonly kind: "not_found"; readonly dpsId: string };
 
 export type NfsePdfRequest = {
+  readonly providerSelection?: import("./providers/private/private-nfse.contract.js").PrivateNfseBinding;
   readonly providerStamp?: NfseProviderStamp;
   readonly tenantId: string;
   readonly externalId: string;
@@ -90,9 +92,14 @@ export type NfsePdfResult = { readonly bytes: Uint8Array };
 export type AssertNfseChannelOpen = () => Promise<void>;
 
 export interface NfseIssuerPort {
+  assertReady?(selection?: import("./providers/private/private-nfse.contract.js").PrivateNfseBinding): Promise<void>;
+  capabilities?(): import("./providers/private/private-nfse.contract.js").NfseCapabilities;
+  fetchXml?(request: NfsePdfRequest): Promise<NfsePdfResult>;
+  verifyWebhook?(request: import("./providers/private/private-nfse.contract.js").NfseWebhookRequest): Promise<import("./providers/private/private-nfse.contract.js").NfseWebhookResult>;
+  replace?(): Promise<{ readonly kind: "unsupported" }>;
   readonly cancelIdempotent?: boolean;
   issue(request: NfseIssueRequest, nationalDocument?: FiscalDocument, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseIssueOutcome>;
-  lookup(stableKey: string, stamp?: NfseProviderStamp): Promise<NfseLookupResult>;
+  lookup(stableKey: string, stamp?: NfseProviderStamp, selection?: import("./providers/private/private-nfse.contract.js").PrivateNfseBinding): Promise<NfseLookupResult>;
   // Só not_found confirma a ausência da DPS consultada e permite reenvio nacional.
   lookupNationalDps?(dpsId: string, document?: FiscalDocument, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseNationalLookupResult>;
   queryStatus?(context: NfseIssuerContext, target: NfseStatusTarget, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseStatusResult>;
@@ -110,6 +117,10 @@ export class NfseDispatchClosedError extends Error {
 }
 
 export class ClosedNfseIssuer implements NfseIssuerPort {
+  capabilities() { return { pdf: false, xml: false, cancel: false, replace: false, webhook: false }; }
+  async fetchXml(): Promise<NfsePdfResult> { throw new NfseDispatchClosedError(); }
+  async verifyWebhook(): Promise<{ readonly ok: false }> { return { ok: false }; }
+  async replace(): Promise<{ readonly kind: "unsupported" }> { return { kind: "unsupported" }; }
   async issue(): Promise<NfseIssueOutcome> {
     throw new NfseDispatchClosedError();
   }

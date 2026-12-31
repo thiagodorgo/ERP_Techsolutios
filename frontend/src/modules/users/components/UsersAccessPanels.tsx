@@ -2,6 +2,7 @@ import { Activity, Clock, Lock, LogIn, MailWarning, MonitorSmartphone, ShieldChe
 import type { ReactNode } from "react";
 
 import { KpiStatCard } from "../../../components/patterns";
+import { kpiRowClass, type KpiRowColumns } from "../../../components/patterns/kpiRow";
 import {
   ACCESS_LEVEL_LABEL,
   ACCESS_MODULES,
@@ -73,11 +74,9 @@ function InvitesKpi(props: PanelProps) {
   );
 }
 
-const kpiRowClass = (model: UsersAccessModel) => `pat-kpi-row users-kpis pat-kpi-row--${model.invites > 0 ? 6 : 5}`;
-
-export function UsersKpiSkeleton({ count }: { readonly count: number }) {
+export function UsersKpiSkeleton({ count }: { readonly count: KpiRowColumns }) {
   return (
-    <div className={`pat-kpi-row pat-kpi-row--${count}`} aria-busy="true">
+    <div className={kpiRowClass(count)} aria-busy="true">
       {Array.from({ length: count }).map((_, index) => (
         <div key={index} className="pat-kpi" aria-hidden="true">
           <div className="pat-skel" style={{ width: 30, height: 30, borderRadius: 9 }} />
@@ -111,7 +110,6 @@ export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) 
   const { model } = props;
   return (
     <div className="pat-kpi-row users-kpis pat-kpi-row--5"
-      style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 6.4rem), 1fr))" }}
       aria-live="polite">
       <KpiStatCard
         icon={Users}
@@ -259,7 +257,7 @@ function LockedKpi({ label, note }: { readonly label: string; readonly note: str
 export function UsersKpisB(props: PanelProps) {
   const { model } = props;
   return (
-    <div className={kpiRowClass(model)} aria-live="polite">
+    <div className={`${kpiRowClass(model.invites > 0 ? 6 : 5)} users-kpis`} aria-live="polite">
       {model.today === null ? (
         <LockedKpi label="Acessaram hoje" note={props.accessNote} />
       ) : (

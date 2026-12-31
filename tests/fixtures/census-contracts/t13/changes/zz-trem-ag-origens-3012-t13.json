@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 1,
+  "id": "zz-trem-ag-origens-3012-t13",
+  "reason": "Trem AG de 30/12: 14 trocas de origem citada pelo gerador, sem acesso novo.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/charging/charge-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/charging/charge-locked-reader.ts:new PrismaChargeRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "Mesma chamada e mesma quantidade; o gerador passou a citar outra origem, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/checklists/checklist-prisma.repository.ts\tnew PrismaChecklistApplicabilityRepository(this.clientasunknownasPrismaTypes.Transa)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Mesma chamada e mesma quantidade; o gerador passou a citar outra origem, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor)))\t×1",
+      "reason": "Mesma chamada e mesma quantidade; o gerador passou a citar outra origem, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaVehicleIdentityRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor)))\t×2",
+      "reason": "Mesma chamada e mesma quantidade; o gerador passou a citar outra origem, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor)))\t×1",
+      "reason": "Mesma chamada e mesma quantidade; o gerador passou a citar outra origem, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaBranchRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaImpoundDocumentRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Mesma chamada e mesma quantidade; o gerador passou a citar outra origem, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaPresentationRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaImpoundDocumentRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Mesma chamada e mesma quantidade; o gerador passou a citar outra origem, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound.presentation-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×3",
+      "reason": "Mesma chamada e mesma quantidade; o gerador passou a citar outra origem, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaChecklistRepository(this.clientasunknownasConstructorParamet)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Mesma chamada e mesma quantidade; o gerador passou a citar outra origem, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×2",
+      "reason": "Mesma chamada e mesma quantidade; o gerador passou a citar outra origem, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaPresentationRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×2",
+      "reason": "Mesma chamada e mesma quantidade; o gerador passou a citar outra origem, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaProcessPartyRoleRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Mesma chamada e mesma quantidade; o gerador passou a citar outra origem, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Mesma chamada e mesma quantidade; o gerador passou a citar outra origem, registrada neste evento."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew YardTransferReader(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.document-prisma.repository.ts:new PrismaReleaseRepository(executor) PARAMETRO(executor))\t×3",
+      "reason": "Mesma chamada e mesma quantidade; o gerador passou a citar outra origem, registrada neste evento."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/charging/charge-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/charging/charge.accrual.service.ts:new PrismaChargeRepository(client) PARAMETRO(client))\t×1",
+      "reason": "Mesma chamada e mesma quantidade de antes; só a origem citada mudou. O cliente recebido é a transação já presa à organização pelo chamador.",
+      "reabre": "zz-trem-ae-3012-t13"
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/checklists/checklist-prisma.repository.ts\tnew PrismaChecklistApplicabilityRepository(this.clientasunknownasPrismaTypes.Transa)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "Mesma chamada e mesma quantidade de antes; só a origem citada mudou. O cliente recebido é a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx)))\t×1",
+      "reason": "Mesma chamada e mesma quantidade de antes; só a origem citada mudou. O cliente recebido é a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaVehicleIdentityRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx)))\t×2",
+      "reason": "Mesma chamada e mesma quantidade de antes; só a origem citada mudou. O cliente recebido é a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx)))\t×1",
+      "reason": "Mesma chamada e mesma quantidade de antes; só a origem citada mudou. O cliente recebido é a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaBranchRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundDocumentRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaAuctionSettledWithdrawal(tx) PARAMETRO(tx)))\t×1",
+      "reason": "Mesma chamada e mesma quantidade de antes; só a origem citada mudou. O cliente recebido é a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaPresentationRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundDocumentRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaAuctionSettledWithdrawal(tx) PARAMETRO(tx)))\t×1",
+      "reason": "Mesma chamada e mesma quantidade de antes; só a origem citada mudou. O cliente recebido é a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.presentation-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×3",
+      "reason": "Mesma chamada e mesma quantidade de antes; só a origem citada mudou. O cliente recebido é a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaChecklistRepository(this.clientasunknownasConstructorParamet)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "Mesma chamada e mesma quantidade de antes; só a origem citada mudou. O cliente recebido é a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×2",
+      "reason": "Mesma chamada e mesma quantidade de antes; só a origem citada mudou. O cliente recebido é a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaPresentationRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×2",
+      "reason": "Mesma chamada e mesma quantidade de antes; só a origem citada mudou. O cliente recebido é a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaProcessPartyRoleRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "Mesma chamada e mesma quantidade de antes; só a origem citada mudou. O cliente recebido é a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "Mesma chamada e mesma quantidade de antes; só a origem citada mudou. O cliente recebido é a transação já presa à organização pelo chamador."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew YardTransferReader(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×3",
+      "reason": "Mesma chamada e mesma quantidade de antes; só a origem citada mudou. O cliente recebido é a transação já presa à organização pelo chamador."
+    }
+  ]
+}

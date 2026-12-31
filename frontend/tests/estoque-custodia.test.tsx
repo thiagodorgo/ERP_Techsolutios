@@ -516,3 +516,13 @@ test("Pessoa de um pátio: o formulário de movimento só oferece a entrada", as
   assert.match(montar(false), /value="entrada"/);
   assert.doesNotMatch(montar(false), /value="(ajuste|saida|consumo)"/);
 });
+
+
+test("Movimentação vazia usa a ficha comum sem oferecer escrita ao leitor", () => {
+  const html = renderToString(<ItemMovementsPanel item={makeItem()} movements={[]} loading={false} error={null}
+    canCreateMovement={false} operatorNameById={new Map()} vehiclePlateById={new Map()} reversingId={null}
+    onReverse={() => {}} onOpenEntry={() => {}} onOpenLink={() => {}} onOpenExit={() => {}} onOpenUnlink={() => {}} />);
+  assert.match(html, /Nenhuma movimentação registrada/);
+  assert.match(html, /data-state="empty"/);
+  assert.doesNotMatch(html, /Registrar entrada de estoque|Estornar/);
+});

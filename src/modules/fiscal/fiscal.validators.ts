@@ -1,4 +1,6 @@
 import { FiscalError, type FiscalIssuerScope, type FiscalTaxLevel, type FiscalTaxScope } from "./fiscal.types.js";
+import { PRIVATE_NFSE_CONTRACTS } from "./providers/private/private-nfse.contract.js";
+import { parsePrivateNfseTaxProfile } from "./providers/private/private-nfse.profile.js";
 
 type Raw = Record<string, unknown>;
 
@@ -54,6 +56,15 @@ export function parseTaxRule(body: Raw) {
 }
 
 export function parseIssuerSetting(body: Raw) {
+  const providerCode = requiredEnum(body.provider_code ?? body.providerCode ?? "NATIONAL", "providerCode", ["NATIONAL", "FOCUSNFE", "NFEIO", "PLUGNOTAS"] as const);
+  const providerEnvironment = requiredEnum(body.provider_environment ?? body.providerEnvironment ?? "sandbox", "providerEnvironment", ["sandbox", "production"] as const);
+  const expectedVersion = providerCode === "NATIONAL" ? "1.02" : PRIVATE_NFSE_CONTRACTS[providerCode];
+  const providerContractVersion = optionalText(body.provider_contract_version ?? body.providerContractVersion, "providerContractVersion", 80) ?? expectedVersion;
+  if (providerContractVersion !== expectedVersion) invalid("providerContractVersion", "unsupported_provider_contract");
+  const providerEmitterId = optionalText(body.provider_emitter_id ?? body.providerEmitterId, "providerEmitterId", 160);
+  if (providerEmitterId && !/^[a-zA-Z0-9_-]+$/.test(providerEmitterId)) invalid("providerEmitterId", "opaque_identifier_required");
+  if (providerCode === "NFEIO" && !providerEmitterId) invalid("providerEmitterId", "provider_emitter_required");
+  const providerRoute = requiredEnum(body.provider_route ?? body.providerRoute ?? (providerCode === "NATIONAL" ? "national" : "municipal"), "providerRoute", ["municipal", "national"] as const);
   const scopeType = requiredEnum(body.scope_type ?? body.scopeType, "scopeType", ["GROUP", "TENANT"] as const);
   const economicGroupId = optionalUuid(body.economic_group_id ?? body.economicGroupId, "economicGroupId");
   if ((scopeType === "GROUP") !== Boolean(economicGroupId)) invalid("scopeType", "group_scope_requires_group");
@@ -68,6 +79,8 @@ export function parseIssuerSetting(body: Raw) {
   }
   return {
     economicGroupId,
+    providerCode, providerEnvironment, providerEmitterId, providerContractVersion, providerRoute,
+    providerFiscalProfile: parsePrivateNfseTaxProfile(body.provider_fiscal_profile ?? body.providerFiscalProfile),
     supersedesSettingId: optionalUuid(body.supersedes_setting_id ?? body.supersedesSettingId, "supersedesSettingId"),
     scopeType: scopeType as FiscalIssuerScope,
     issuerDocument: requiredDigits(body.issuer_document ?? body.issuerDocument, "issuerDocument", 14),

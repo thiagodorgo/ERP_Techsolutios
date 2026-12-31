@@ -349,7 +349,7 @@ Widget _vista({
 }
 
 const _nivus = DetalheOsVeiculo(
-  plateMasked: 'ABC1D**',
+  plate: 'ABC1D**',
   model: 'VW Nivus 2023',
   color: 'Prata',
 );

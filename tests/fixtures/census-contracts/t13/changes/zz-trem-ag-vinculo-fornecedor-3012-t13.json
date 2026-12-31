@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "zz-trem-ag-vinculo-fornecedor-3012-t13",
+  "reason": "Fornecedor criado pela carga nasce com vínculo de pátio.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/suppliers/supplier-access-scope.repository.ts\tnew UserAccessScopeRepository(tx)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/financial-uow/financial-uow-prisma.ts:new PrismaSupplierRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "Mesma chamada e mesma quantidade; o gerador passou a citar a unidade criada na carga como origem."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/suppliers/supplier-access-scope.repository.ts\tnew UserAccessScopeRepository(tx)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/suppliers/supplier-access-scope.repository.ts:new PrismaSupplierAccessUnit(tx) PARAMETRO(tx))\t×1",
+      "reason": "Mesma chamada e mesma quantidade; o gerador passou a citar a unidade criada na carga como origem."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/suppliers/supplier-access-scope.repository.ts\tnew PrismaSupplierAccessUnit(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "A carga grava o vínculo de pátio do fornecedor pela unidade do cadastro normal, na mesma transação e com a organização de quem chama."
+    }
+  ]
+}

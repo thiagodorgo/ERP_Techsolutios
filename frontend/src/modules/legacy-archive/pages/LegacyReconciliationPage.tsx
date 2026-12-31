@@ -5,6 +5,7 @@ import { Link, useParams } from "react-router-dom";
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
 import { DetailProp, KpiStatCard, PageHeader, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
 import { Skeleton } from "../../../components/ui";
+import { useCompactOperationalTable } from "../../../hooks/useCompactOperationalTable";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { formatErpInstant } from "../legacy-archive.labels";
 import {
@@ -29,6 +30,7 @@ const REASONS: Readonly<Record<string, string>> = {
   estorno_ou_cancelamento_de_origem_promovida: "O registro já entrou no financeiro e agora consta como estornado ou cancelado",
   encerrado_reaparece_aberto: "O registro antes encerrado reapareceu em aberto",
   autor_baixa_ausente: "Falta comprovar quem registrou a baixa",
+  forma_pagamento_a_confirmar: "Falta comprovar como a conta foi paga",
   autor_baixa_ambiguo: "Há mais de uma pessoa possível para a baixa",
   campo_desconhecido: "Um campo do sistema antigo precisa ser identificado",
   chave_reservada: "Já existe um registro com a mesma referência",
@@ -57,6 +59,7 @@ const REASON_TITLES: Readonly<Record<string, string>> = {
   estorno_ou_cancelamento_de_origem_promovida: "Estorno ou cancelamento após a carga",
   encerrado_reaparece_aberto: "Registro encerrado reapareceu em aberto",
   autor_baixa_ausente: "Autor da baixa a confirmar",
+  forma_pagamento_a_confirmar: "Forma de pagamento a confirmar",
   autor_baixa_ambiguo: "Mais de um autor possível",
   campo_desconhecido: "Campo antigo a identificar",
   chave_reservada: "Referência já em uso",
@@ -160,6 +163,7 @@ function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
   readonly canReadFinancial: boolean;
   readonly canSeeHolds: boolean;
 }) {
+  const compact = useCompactOperationalTable();
   const [filter, setFilter] = useState<ReportFilter | null>(null);
   const [status, setStatus] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -198,8 +202,7 @@ function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
 
   return (
     <>
-      <div className="pat-kpi-row conciliacao-carga__indicadores"
-        style={{ gridTemplateColumns: `repeat(${indicators.length}, minmax(0, 1fr))` }}>
+      <div className="pat-kpi-row pat-kpi-row--auto conciliacao-carga__indicadores">
         {indicators.map(({ key, value, hint }) => (
           <KpiStatCard key={key} label={NAMES[key]} value={value.toLocaleString("pt-BR")} hint={hint}
             onClick={() => toggle(key)} pressed={filter === key} />
@@ -263,7 +266,7 @@ function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
             <h2 className="conciliacao-carga__titulo-valores">Valores comparados</h2>
             {money.totals.length ? (
               <div className="conciliacao-carga__tabela">
-                <DenseTable columns={MONEY_COLUMNS} rows={money.totals} keyForRow={({ group }) => group} sort={null} onSort={() => {}}
+                <DenseTable columns={compact ? MONEY_COLUMNS.filter(({ key }) => key === "group" || key === "difference") : MONEY_COLUMNS} rows={money.totals} keyForRow={({ group }) => group} sort={null} onSort={() => {}}
                   expandedKey={expanded} onRowClick={({ group }) => toggleDetail(group)}
                   cellTitle={({ group }, key) => key === "group" ? moneyGroup(group).label : undefined}
                   renderDetail={({ group, sourceCount, targetCount, sourceCents, targetCents, differenceCents }) => {

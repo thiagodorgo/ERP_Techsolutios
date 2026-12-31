@@ -177,25 +177,20 @@ test("V1: o indicador diz o que conta — veículos com NENHUMA foto de entrada 
   await unmount();
 });
 
-test("V3: cabeçalho Documento por extenso e a busca com o texto inteiro, sem corte", async () => {
+test("V3: Documento por extenso, busca só na barra lateral e resultado abre o detalhe", async () => {
   const { container, unmount } = await mountPage();
-  const headers = headerCells(container);
-  assert.ok(headers.includes("Documento"), `cabeçalho por extenso entre ${JSON.stringify(headers)}`);
-  assert.ok(!headers.some((header) => /\bDoc(to)?\./.test(header)), "nenhuma abreviação (Docto. / Doc.) no cabeçalho");
-  const input = searchInput(container);
-  assert.ok(input, "a busca do cabeçalho existe");
-  assert.equal(input.getAttribute("placeholder"), "Buscar por placa, chassi, fabricante, modelo ou cor…", "o texto da busca diz tudo o que ela procura");
-  await unmount();
-
-  // Sem corte: a regra desta tela dá à busca largura para o texto inteiro (368 px de texto + 44 px de recuo, medidos
-  // no navegador a 1440 e a 924 px). Sem a regra, o padrão é 240 px e o texto corta em "fab…".
-  const css = readFileSync(fileURLToPath(new URL("../src/styles/app.css", import.meta.url)), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
-    .map(([, selector, body]) => ({ selector: selector.trim(), body }))
-    .find((candidate) => candidate.selector === '[data-screen="conferencia-vistorias"] .pat-page-header__actions .ui-search' && /min-width\s*:\s*[1-9]/.test(candidate.body));
-  assert.ok(rule, "há a regra de largura da busca recortada para esta tela");
-  const rem = Number(/min-width\s*:\s*([\d.]+)rem/.exec(rule.body)?.[1] ?? "0");
-  assert.ok(rem * 16 >= 368 + 44 + 2, `a busca mede ${rem * 16} px e o texto pede 414 px`);
+  try {
+    const headers = headerCells(container);
+    assert.ok(headers.includes("Documento"), `cabeçalho por extenso entre ${JSON.stringify(headers)}`);
+    assert.ok(!headers.some((header) => /\bDoc(to)?\./.test(header)), "nenhuma abreviação no cabeçalho");
+    assert.equal(searchInput(container), undefined, "a busca fica só na barra lateral");
+    const { findPaletteItems } = await import("../src/components/command-palette/sources");
+    const found = await findPaletteItems("ABC");
+    assert.ok(found.length > 0, "a busca lateral consulta os veículos");
+    await act(async () => { found[0]!.open(); });
+    await settle();
+    assert.ok(elements(container, (el) => (el.getAttribute("class") ?? "").includes("pat-ab-detail-row")).length > 0, "o resultado abre o detalhe");
+  } finally { await unmount(); }
 });
 
 test("V2: o valor por pátio usa a fonte do sistema com algarismos tabulares, não a monoespaçada", async () => {

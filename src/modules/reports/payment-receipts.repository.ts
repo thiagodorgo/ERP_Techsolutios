@@ -2,12 +2,55 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import type { PaymentReceiptFact, PaymentReceiptHeld, PaymentReceiptQuery, PaymentReceiptSource } from "./payment-receipts.types.js";
+import { ReportError } from "./report.types.js";
 
-// B-LEG-M13-05c — leitura do livro de repasses por SQL, dentro de withTenantRls. Só pagamento quitado tem partes; cobrança
-// cancelada ou estornada por inteiro não entra. Estorno recusado (FAILED) não reduz a parte.
+// B-LEG-M13-05c — leitura do livro de repasses e do balcão por SQL, dentro de withTenantRls. Só pagamento quitado tem partes; cobrança
+// on-line cancelada ou estornada por inteiro não entra. Balcão registra entrada e estorno em seus dias.
+// Estorno on-line recusado (FAILED) não reduz a parte.
 
 const money = (expression: Prisma.Sql) => Prisma.sql`(COALESCE(${expression}, 0)::numeric(16,2))::text`;
 const REFUND_COUNTS = Prisma.sql`head."status" <> 'FAILED'`;
+export const PAYMENT_RECEIPT_FACT_LIMIT = 10_000;
+
+/** Um ato de balcão, nunca seu lançamento espelho on-line. O pátio é o carimbado no ingresso. */
+function counterPayments(query: PaymentReceiptQuery): Prisma.Sql {
+  const { tenantId, from, to, yardIds, yardId, branchId, method, search, recipientId } = query;
+  return Prisma.sql`
+    SELECT event."id", event."id" AS "paymentId", 'counter'::text AS "origin",
+           CASE WHEN event."id" = s."id" THEN 'COUNTER' ELSE 'COUNTER_REVERSAL' END AS "partKind",
+           'SETTLED'::text AS "partStatus", NULL::text AS "holdReason",
+           ${money(Prisma.sql`event."amount"`)} AS "amount", ${money(Prisma.sql`event."amount"`)} AS "creditedAmount",
+           '0.00'::text AS "refundedAmount", NULL::text AS "recipientId", NULL::text AS "recipientName", NULL::text AS "recipientKind",
+           to_char((CASE WHEN event."id" = s."id" THEN s."created_at" ELSE event."occurred_at" END) AT TIME ZONE y."timezone", 'YYYY-MM-DD') AS "issuedOn",
+           to_char(event."occurred_at" AT TIME ZONE y."timezone", 'YYYY-MM-DD') AS "paidOn",
+           to_char(event."occurred_at" AT TIME ZONE y."timezone", 'YYYY-MM-DD') AS "confirmedOn",
+           p."vehicle_plate" AS "vehiclePlate", p."removal_document_number" AS "removalDocumentNumber",
+           b."id" AS "branchId", b."name" AS "branchName", y."id" AS "yardId", y."name" AS "yardName",
+           s."payment_method" AS "paymentMethod", e."currency",
+           ${money(Prisma.sql`event."amount"`)} AS "grossAmount", '0.00'::text AS "gatewayFee", '0.00'::text AS "invoiceTax", '0.00'::text AS "municipalTax"
+    FROM "impound_manual_settlements" s
+    JOIN "financial_entries" e ON e."tenant_id" = s."tenant_id" AND e."id" = s."entry_id" AND e."title_id" = s."title_id" AND e."account_id" = s."account_id"
+    JOIN "financial_titles" t ON t."tenant_id" = s."tenant_id" AND t."id" = s."title_id"
+    JOIN "impound_processes" p ON p."tenant_id" = s."tenant_id" AND p."id" = s."process_id"
+    JOIN "yards" y ON y."tenant_id" = e."tenant_id" AND y."id" = e."yard_id"
+    LEFT JOIN "branches" b ON b."tenant_id" = y."tenant_id" AND b."id" = y."branch_id"
+    -- O vínculo é único por organização/ato. O contra-lançamento de caixa não é outra fonte de evento.
+    LEFT JOIN "impound_settlement_reversals" r ON r."tenant_id" = s."tenant_id" AND r."settlement_id" = s."id"
+    CROSS JOIN LATERAL (VALUES (s."id", s."paid_at", s."amount"), (r."id", r."occurred_at", -s."amount")) AS event("id", "occurred_at", "amount")
+    WHERE s."tenant_id" = ${tenantId}::uuid AND s."origin" = 'counter'
+      AND e."direction" = 'in' AND e."deleted_at" IS NULL AND e."reversal_of" IS NULL
+      AND event."id" IS NOT NULL
+      AND t."deleted_at" IS NULL AND (t."status" <> 'cancelled' OR r."id" IS NOT NULL)
+      AND (r."id" IS NOT NULL OR NOT EXISTS (SELECT 1 FROM "financial_entries" rev WHERE rev."tenant_id" = e."tenant_id" AND rev."reversal_of" = e."id" AND rev."deleted_at" IS NULL))
+      AND (event."occurred_at" AT TIME ZONE y."timezone")::date BETWEEN ${from}::date AND ${to}::date
+      ${yardIds === undefined ? Prisma.empty : Prisma.sql`AND e."yard_id"::text = ANY(${[...yardIds]}::text[])`}
+      ${yardId ? Prisma.sql`AND e."yard_id" = ${yardId}::uuid` : Prisma.empty}
+      ${branchId ? Prisma.sql`AND y."branch_id" = ${branchId}::uuid` : Prisma.empty}
+      ${search ? Prisma.sql`AND p."vehicle_plate" ILIKE ${`%${search}%`}` : Prisma.empty}
+      ${method === "unknown" ? Prisma.sql`AND s."payment_method" IS NULL` : method ? Prisma.sql`AND s."payment_method" = ${method}` : Prisma.empty}
+      ${recipientId ? Prisma.sql`AND false` : Prisma.empty}
+    ORDER BY event."occurred_at" DESC, event."id" LIMIT ${PAYMENT_RECEIPT_FACT_LIMIT + 1}`;
+}
 
 function payments(query: PaymentReceiptQuery): Prisma.Sql {
   const { tenantId, from, to, yardIds, branchId, yardId, method, search } = query;
@@ -85,12 +128,18 @@ export class PrismaPaymentReceiptSource implements PaymentReceiptSource {
         JOIN (${paid}) paid ON paid."id" = part."charge_id" AND paid."payment_status" = 'settled' AND paid."settled_at" IS NOT NULL
         LEFT JOIN "payout_recipients" r ON r."tenant_id" = ${query.tenantId}::uuid AND r."id" = part."recipient_id"
         WHERE part."amount" > 0 ${query.recipientId ? Prisma.sql`AND part."recipient_id" = ${query.recipientId}::uuid` : Prisma.empty}
-        ORDER BY paid."issued_at" DESC, paid."id", array_position(ARRAY['RULE', 'HOLD', 'RESIDUAL', 'PLATFORM_MARGIN'], part."kind"), part."amount" DESC, part."id"`);
+        ORDER BY paid."issued_at" DESC, paid."id", array_position(ARRAY['RULE', 'HOLD', 'RESIDUAL', 'PLATFORM_MARGIN'], part."kind"), part."amount" DESC, part."id"
+        LIMIT ${PAYMENT_RECEIPT_FACT_LIMIT + 1}`);
+      const counter = await tx.$queryRaw<PaymentReceiptFact[]>(counterPayments(query));
+      if (facts.length + counter.length > PAYMENT_RECEIPT_FACT_LIMIT) {
+        throw new ReportError(422, "REPORT_TOO_LARGE", "payment_receipts_too_large", "Reduza o período ou filtre o pátio para consultar todos os recebimentos.");
+      }
       const held = await tx.$queryRaw<PaymentReceiptHeld[]>(Prisma.sql`
         SELECT paid."currency", count(*)::int AS "count", ${money(Prisma.sql`SUM(paid."held_amount")`)} AS "amount"
         FROM (${paid}) paid WHERE paid."payment_status" <> 'settled' AND paid."held_amount" > 0
         GROUP BY paid."currency" ORDER BY paid."currency"`);
-      return { facts, held };
+      // Mantém a ordem das partes de cada pagamento e a mesma ordem na tela e no arquivo.
+      return { facts: [...facts, ...counter].sort((a, b) => b.paidOn.localeCompare(a.paidOn)), held };
     }, { isolationLevel: "RepeatableRead" });
   }
 

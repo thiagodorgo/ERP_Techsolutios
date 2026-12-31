@@ -8,6 +8,7 @@ import "./styles/global.css";
 import "./styles/app.css";
 import "./styles/marca.css";
 import "./modules/users/access-profiles.css";
+import "./styles/ondas-web.css";
 import "./modules/appearance/theme.boot";
 
 installModalFocusGuard(document);

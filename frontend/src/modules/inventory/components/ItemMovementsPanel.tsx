@@ -1,7 +1,8 @@
+import { StatePanel } from "../../../components/patterns";
 import { ArrowLeftRight, LogOut, Plus, RotateCcw, Unlink } from "lucide-react";
 import type { CSSProperties } from "react";
 
-import { Alert, Button, Chip, EmptyState, Skeleton } from "../../../components/ui";
+import { Alert, Button, Chip, Skeleton } from "../../../components/ui";
 import {
   buildMovementLedgerRows,
   formatMovementDateTime,
@@ -19,12 +20,8 @@ import type { InventoryItem, StockMovement } from "../inventory.types";
 
 const POSITIVE_QTY_COLOR = "var(--tela-ok-marca)";
 const NEGATIVE_QTY_COLOR = "var(--tela-perigo-marca)";
-const mono = "'JetBrains Mono', monospace";
 
 const gridCols = "1.3fr 1fr 1.6fr 1fr auto";
-const headStyle: CSSProperties = { display: "grid", gridTemplateColumns: gridCols, gap: 8, padding: "10px 12px", background: "var(--surface-panel-muted)", borderBottom: "1px solid var(--border-subtle)" };
-const headCellStyle: CSSProperties = { fontSize: 11, fontWeight: 700, color: "var(--text-secondary)", letterSpacing: ".03em" };
-const rowStyle: CSSProperties = { display: "grid", gridTemplateColumns: gridCols, gap: 8, padding: "11px 12px", borderBottom: "1px solid var(--border-subtle)", alignItems: "center" };
 
 function colorButtonStyle(bg: string): CSSProperties {
   return {
@@ -130,7 +127,7 @@ export function ItemMovementsPanel({
       {loading && rows.length === 0 && !error ? <Skeleton lines={4} /> : null}
 
       {!loading && !error && rows.length === 0 ? (
-        <EmptyState
+        <StatePanel tone="empty"
           title="Nenhuma movimentação registrada"
           detail="Registre uma entrada, vincule/desvincule de uma custódia ou dê saída — o saldo é calculado a partir das movimentações."
         />
@@ -138,29 +135,23 @@ export function ItemMovementsPanel({
 
       {!error && rows.length > 0 ? (
         <div className="pat-inventory-list-wrap">
-          <div style={headStyle}>
-            <span style={headCellStyle}>DATA</span>
-            <span style={headCellStyle}>TIPO</span>
-            <span style={headCellStyle}>CUSTÓDIA</span>
-            <span style={{ ...headCellStyle, textAlign: "right" }}>QUANTIDADE</span>
-            <span style={{ ...headCellStyle, textAlign: "right" }}>AÇÃO</span>
+          <div className="ondas-itemmovementspanel-1" >
+            <span className="ondas-itemmovementspanel-2" >DATA</span>
+            <span className="ondas-itemmovementspanel-2" >TIPO</span>
+            <span className="ondas-itemmovementspanel-2" >CUSTÓDIA</span>
+            <span className="ondas-itemmovementspanel-3" >QUANTIDADE</span>
+            <span className="ondas-itemmovementspanel-3" >AÇÃO</span>
           </div>
           {rows.map((row) => (
-            <div key={`${row.type}-${row.id}`} style={rowStyle}>
-              <span style={{ fontSize: 12.5, color: "var(--text-secondary)", fontFamily: mono }}>{formatMovementDateTime(row.createdAt)}</span>
+            <div key={`${row.type}-${row.id}`} className="ondas-itemmovementspanel-4" >
+              <span className="ondas-itemmovementspanel-5" >{formatMovementDateTime(row.createdAt)}</span>
               <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
                 <Chip tone={getMovementTypeTone(row.type)}>{getMovementTypeLabel(row.type)}</Chip>
                 {row.isReversal ? <Chip tone="audit">Estorno</Chip> : null}
               </span>
               <span style={{ fontSize: 13, color: "var(--text-primary)" }}>{custodyLabel(row)}</span>
               <span
-                style={{
-                  fontSize: 13.5,
-                  fontWeight: 700,
-                  textAlign: "right",
-                  fontVariantNumeric: "tabular-nums",
-                  color: row.quantidadeSinalizada >= 0 ? POSITIVE_QTY_COLOR : NEGATIVE_QTY_COLOR,
-                }}
+                className="ondas-itemmovementspanel-6" style={{ color: row.quantidadeSinalizada >= 0 ? POSITIVE_QTY_COLOR : NEGATIVE_QTY_COLOR }}
               >
                 {formatSignedQuantity(row.quantidadeSinalizada, item.unit)}
               </span>

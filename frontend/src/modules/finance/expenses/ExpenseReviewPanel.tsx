@@ -84,6 +84,7 @@ export function ExpenseReviewPanel({ context, reportId, onDecided }: {
   if (!report) return <Skeleton lines={3} />;
 
   const owes = report.reimbursementAmount > 0;
+  const withdrawn = report.withdrawnItems ?? [];
   const labelOf = (key: ExpenseReviewAction) => key === "approve_finance" && owes ? "Aprovar e lançar conta" : actionCopy[key].label;
   const needsDueDate = action === "approve_finance" && owes;
   const needsReason = action === "return" || action === "reject";
@@ -123,6 +124,11 @@ export function ExpenseReviewPanel({ context, reportId, onDecided }: {
         <DetailProp label="Adiantamento">{formatExpenseMoney(report.advanceAmount, report.currency)}</DetailProp>
         <DetailProp label="Reembolso">{formatExpenseMoney(report.reimbursementAmount, report.currency)}</DetailProp>
         {report.advanceReturnAmount > 0 ? <DetailProp label="A devolver pelo autor">{formatExpenseMoney(report.advanceReturnAmount, report.currency)}</DetailProp> : null}
+        {withdrawn.length > 0 ? (
+          <DetailProp label="Retirado pelo autor">
+            {withdrawn.length === 1 ? "1 gasto" : `${withdrawn.length} gastos`}, {formatExpenseMoney(report.withdrawnAmount, report.currency)} fora do total
+          </DetailProp>
+        ) : null}
         {report.costCenter ? <DetailProp label="Centro de custo">{report.costCenter}</DetailProp> : null}
         {report.reimbursement ? (
           <DetailProp label="Conta a pagar">
@@ -148,6 +154,17 @@ export function ExpenseReviewPanel({ context, reportId, onDecided }: {
           </li>
         ))}
       </ul>
+      {withdrawn.length > 0 ? (
+        <ul className="expense-review-items" aria-label="Gastos retirados pelo autor">
+          {withdrawn.map((item) => (
+            <li key={item.id}>
+              <span>{expenseTypeLabel[expenseTypeOf(item.categoryKey)]} · {localDay(item.spentAt)}</span>
+              <span>Retirado em {localDay(item.withdrawal.withdrawnAt)}: {item.withdrawal.reason}</span>
+              <s>{formatExpenseMoney(item.amount, item.currency)}</s>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {report.actions.length > 0 ? (
         <div className="pat-ab-detail-actions">
           {report.actions.map((key) => {

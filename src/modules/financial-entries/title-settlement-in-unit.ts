@@ -28,7 +28,8 @@ export async function assertTitlePaymentPeriodInUnit(ctx: FinancialUowContext, c
 
 export type TitlePaymentInUnitInput = {
   readonly tenantId: string;
-  readonly userId: string;
+  /** Ausente só na carga do sistema antigo, quando a baixa não tem autor registrado. */
+  readonly userId?: string;
   readonly title: FinancialTitle;
   readonly account: Pick<FinancialAccountRef, "id" | "currency">;
   readonly yardId?: string;
@@ -38,6 +39,8 @@ export type TitlePaymentInUnitInput = {
   readonly amount: number;
   readonly abatementAmount?: number;
   readonly abatementReason?: string;
+  /** Só a carga do sistema antigo informa: a diferença da conta que lá foi quitada por valor menor. */
+  readonly abatementOrigin?: "legacy";
   readonly direction: string; // in|out (derivado da direção do título pelo chamador)
   readonly paymentMethod: string;
   readonly occurredAt: Date;
@@ -96,6 +99,7 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
     financialTitleId: input.title.id,
     amount: input.amount,
     abatementAmount: input.abatementAmount,
+    abatementOrigin: input.abatementOrigin,
     updatedBy: input.userId,
   });
   if (paid) {
@@ -106,7 +110,8 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
         settlementEntryId: entry.id,
         amount: input.abatementAmount ?? 0,
         reason: input.abatementReason ?? "",
-        createdBy: input.userId,
+        createdBy: abatementAuthor(input),
+        origin: input.abatementOrigin,
       });
     }
     return entry;
@@ -133,6 +138,7 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
     financialTitleId: input.title.id,
     amount: input.amount,
     abatementAmount: input.abatementAmount,
+    abatementOrigin: input.abatementOrigin,
     updatedBy: input.userId,
   });
   if (!retried) {
@@ -145,10 +151,17 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
       settlementEntryId: entry.id,
       amount: input.abatementAmount ?? 0,
       reason: input.abatementReason ?? "",
-      createdBy: input.userId,
+      createdBy: abatementAuthor(input),
+      origin: input.abatementOrigin,
     });
   }
   return entry;
+}
+
+/** Abatimento é decisão de alguém: só a diferença trazida do sistema antigo pode ficar sem autor. */
+function abatementAuthor({ userId, abatementOrigin }: TitlePaymentInUnitInput): string | undefined {
+  if (!userId && abatementOrigin !== "legacy") throw new Error("financial_abatement_author_required");
+  return userId;
 }
 
 export async function createAbatementInUnit(ctx: FinancialUowContext, input: CreateFinancialAbatementInput): Promise<void> {

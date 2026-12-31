@@ -1,14 +1,13 @@
+import { StatePanel } from "../../../../components/patterns";
 import { Plus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { Alert, Button, Card, EmptyState, Input, Modal, Select, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Input, Modal, Select, Skeleton } from "../../../../components/ui";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { parseDecimalBr, validateSheetItemValue } from "../yards.adapter";
 import { listYardPriceSheetItems, listYardPriceSheets, createYardPriceSheet, createYardPriceSheetItem, updateYardPriceSheetItem } from "../yards.service";
 import type { YardPriceSheet, YardPriceSheetItem, YardsApiContext } from "../yards.types";
-
-const rowStyle = { display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderBottom: "1px solid var(--tela-fio)", flexWrap: "wrap" as const };
 
 type ItemMode = "VALUE" | "PERCENT";
 
@@ -197,7 +196,7 @@ function PriceSheetContent({
       ) : null}
 
       {sheets.length === 0 ? (
-        <EmptyState title="Nenhuma planilha cadastrada" detail="Adicione a primeira planilha por tipo de veículo para precificar os itens de custódia deste pátio." />
+        <StatePanel tone="empty" title="Nenhuma planilha cadastrada" detail="Adicione a primeira planilha por tipo de veículo para precificar os itens de custódia deste pátio." />
       ) : (
         <div>
           {sheets.map((sheet) => (
@@ -296,7 +295,7 @@ function SheetRow({ draftPrefix, sheet, context, canCreate, canUpdate }: { reado
       ) : (
         <div style={{ margin: "8px 0" }}>
           {items.map((item) => (
-            <div key={item.id} style={rowStyle}>
+            <div key={item.id} className="ondas-yardpricesheetpanel-1" >
               <span style={{ flex: 1 }}>{item.name}</span>
               <span style={{ color: "var(--tela-texto-3)", fontSize: 12 }}>{item.pricingModeLabel}</span>
               <strong>{Number(item.value).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</strong>

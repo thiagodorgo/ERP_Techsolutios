@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-nfse-priv-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Mede conservação de configuração anterior, contrato obrigatório e imutabilidade da seleção fiscal privada."
+}

@@ -139,10 +139,12 @@ test("T-B4 agregados preservam centavos string série média uso e links filtrad
   assert.match(html, /Média de 3 meses/);
 });
 
-test("T-B5 tela aprovada usa shell de produção e preserva ações nas três aparências", () => {
+test("T-B5 tela aprovada usa shell de produção e preserva ações nas três aparências", async () => {
   const html = renderContent(["cost_centers:read", "cost_centers:create", "cost_centers:update"]);
   assert.match(html, /Classificações do financeiro/);
-  assert.match(html, /min-height:44px/);
+  const css = await readFile(new URL("../src/styles/ondas-web.css", import.meta.url), "utf8");
+  assert.match(html, /<button[^>]*role="tab"[^>]*class="[^"]*pat-financial-classifications-style-76e36f0c"|<button[^>]*class="[^"]*pat-financial-classifications-style-76e36f0c"[^>]*role="tab"/);
+  assert.match(css, /\.pat-financial-classifications-style-76e36f0c \{ min-height: 44px; \}/);
   assert.match(html, /Nova centro de custo|Novo centro de custo/);
   assert.doesNotMatch(html, /sidebar|background:#|color:#/i);
 });

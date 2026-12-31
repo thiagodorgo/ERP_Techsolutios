@@ -1,4 +1,11 @@
 {
+  "POST /api/v1/auction-events/:eventId/payments/confirm": "{patios}",
+  "GET /api/v1/auction-events/:eventId/lot-notices": "{patios}",
+  "POST /api/v1/auction-events/:eventId/lot-notices/:noticeId/retry": "{patios}",
+ "GET /api/v1/auction-receipt-imports": "{patios}",
+ "GET /api/v1/auction-receipt-imports/:importId": "{patios}",
+ "POST /api/v1/auction-receipt-imports": "{patios}",
+ "POST /api/v1/impound-processes/:processId/auction/winner": "{patios}",
  "DELETE /api/v1/attachments/:attachmentId": "NUCLEO",
  "DELETE /api/v1/auth/identity-links/:id": "NUCLEO",
  "DELETE /api/v1/branches/:branchId/logo": "{master_data}",
@@ -71,6 +78,7 @@
  "GET /api/v1/branches/:branchId/logo": "NUCLEO",
  "GET /api/v1/branches/logo-by-yard/:yardId": "NUCLEO",
  "GET /api/v1/checklist-runs/:runId/overview": "{tenant_checklist}",
+ "GET /api/v1/checklist-runs/:runId/print": "{tenant_checklist}",
  "GET /api/v1/checklist-runs/overview": "{tenant_checklist}",
  "GET /api/v1/cheques": "{finance}",
  "GET /api/v1/cheques/:chequeId": "{finance}",
@@ -885,6 +893,7 @@
  "POST /api/v1/me/sessions/revoke-others": "NUCLEO",
  "POST /api/v1/mobile/checklist-runs": "{tenant_checklist}",
  "POST /api/v1/mobile/checklist-runs/:runId/acknowledgement": "{tenant_checklist}",
+ "POST /api/v1/mobile/checklist-runs/:runId/acknowledgement-signature": "{tenant_checklist}",
  "POST /api/v1/mobile/checklist-runs/:runId/attachments": "{tenant_checklist}",
  "POST /api/v1/mobile/checklist-runs/:runId/collection-justification": "{tenant_checklist}",
  "POST /api/v1/mobile/checklist-runs/:runId/complete": "{tenant_checklist}",
@@ -1072,5 +1081,7 @@
  "PUT /api/v1/provider-connections/:connectionId/credentials": "NUCLEO",
  "PUT /api/v1/tenant-settings/:key": "NUCLEO",
  "PUT /api/v1/users/:userId/access-scope": "NUCLEO",
- "PUT /api/v1/users/:userId/organization-view": "NUCLEO"
+ "PUT /api/v1/users/:userId/organization-view": "NUCLEO",
+  "GET /api/v1/impound-processes/:processId/auction/accounting": "{patios}",
+  "POST /api/v1/impound-processes/:processId/auction/accounting": "{patios}"
 }

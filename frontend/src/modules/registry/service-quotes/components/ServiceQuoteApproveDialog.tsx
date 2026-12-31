@@ -26,16 +26,16 @@ import type { ServiceQuoteRow, ServiceQuotesApiContext } from "../service-quotes
 
 const REASON_ID = "quote-reject-reason";
 
-const bodyStyle: CSSProperties = { display: "grid", gap: "var(--space-12)" };
-const headStyle: CSSProperties = { display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: "var(--space-16)", flexWrap: "wrap" };
-const nameStyle: CSSProperties = { display: "block", fontSize: "var(--text-md)", fontWeight: 800, color: "var(--text-primary)" };
-const mutedStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const totalStyle: CSSProperties = { display: "block", fontSize: "var(--text-xl)", fontWeight: 800, color: "var(--text-primary)", fontVariantNumeric: "tabular-nums", textAlign: "right" };
-const columnTitleStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", fontWeight: 800, color: "var(--text-primary)" };
-const footerStyle: CSSProperties = { display: "grid", gap: "var(--space-8)", marginTop: "var(--space-12)", paddingTop: "var(--space-8)", position: "sticky", bottom: 0, background: "var(--surface-panel)" };
-const actionsStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
-const reasonStyle: CSSProperties = { minHeight: 72, padding: "var(--space-8) var(--space-10)", resize: "vertical" };
-const touchTarget: CSSProperties = { minHeight: 44 };
+
+
+
+
+
+
+
+
+
+
 
 /** Nome do serviço para as janelas do orçamento: o que a tela já sabe ou o do cadastro. Falha não trava a janela. */
 export function useQuoteServiceName(context: ServiceQuotesApiContext, serviceId: string | null, known?: string): string {
@@ -188,7 +188,7 @@ export function ServiceQuoteApproveDialog({
         {loadFailed ? (
           <div role="alert">
             <Alert title="Não foi possível carregar o orçamento" tone="danger">
-              <Button type="button" variant="secondary" style={touchTarget} onClick={() => void load()}>
+              <Button type="button" variant="secondary" className="ui-button ui-button--secondary ui-button--md ondas-orcamento-aprovacao-1"  onClick={() => void load()}>
                 Tentar de novo
               </Button>
             </Alert>
@@ -221,15 +221,15 @@ export function ServiceQuoteApproveDialog({
 
   return (
     <Modal title={title} size="lg" open onClose={close}>
-      <div style={bodyStyle}>
-        <div style={headStyle}>
+      <div className="ondas-orcamento-aprovacao-2" >
+        <div className="ondas-orcamento-aprovacao-3" >
           <div>
-            <span style={nameStyle}>{quote.number ?? "Orçamento sem número"}</span>
-            <p style={mutedStyle}>{serviceName}</p>
+            <span className="ondas-orcamento-aprovacao-4" >{quote.number ?? "Orçamento sem número"}</span>
+            <p className="ondas-orcamento-aprovacao-5" >{serviceName}</p>
           </div>
           <div>
-            <p style={{ ...mutedStyle, textAlign: "right" }}>Total</p>
-            <strong style={totalStyle}>{formatMoney(quote.frozenTotal, quote.frozenCurrency)}</strong>
+            <p className="ondas-orcamento-aprovacao-6" >Total</p>
+            <strong className="ondas-orcamento-aprovacao-7" >{formatMoney(quote.frozenTotal, quote.frozenCurrency)}</strong>
           </div>
         </div>
 
@@ -252,7 +252,7 @@ export function ServiceQuoteApproveDialog({
         ) : null}
         {draft && yard.status === "error" ? (
           <Alert title="Não foi possível carregar os pátios." tone="danger">
-            <Button type="button" variant="secondary" style={touchTarget} onClick={yard.reload}>
+            <Button type="button" variant="secondary" className="ui-button ui-button--secondary ui-button--md ondas-orcamento-aprovacao-1"  onClick={yard.reload}>
               Tentar de novo
             </Button>
           </Alert>
@@ -260,14 +260,14 @@ export function ServiceQuoteApproveDialog({
 
         <div className="pat-ab-detail-grid">
           <section className="pat-ab-detail-col">
-            <h3 style={columnTitleStyle}>Veículo e proprietário</h3>
+            <h3 className="ondas-orcamento-aprovacao-8" >Veículo e proprietário</h3>
             <DetailProp label="Placa">{quote.vehiclePlate ?? "Não informada"}</DetailProp>
             <DetailProp label="Modelo">{quote.vehicleModel ?? "Não informado"}</DetailProp>
             <DetailProp label="Cor">{quote.vehicleColor ?? "Não informada"}</DetailProp>
             <DetailProp label="Proprietário">{quote.ownerName ?? "Não informado"}</DetailProp>
           </section>
           <section className="pat-ab-detail-col">
-            <h3 style={columnTitleStyle}>Atendimento</h3>
+            <h3 className="ondas-orcamento-aprovacao-8" >Atendimento</h3>
             <DetailProp label="Pátio">{yardText}</DetailProp>
             <DetailProp label="Origem">{formatQuotePlace(quote, "service")}</DetailProp>
             <DetailProp label="Destino">{formatQuotePlace(quote, "destination")}</DetailProp>
@@ -275,7 +275,7 @@ export function ServiceQuoteApproveDialog({
             {quote.workOrderId ? <DetailProp label="Ordem de serviço">{workOrderLabel ?? "Vinculado a uma ordem de serviço"}</DetailProp> : null}
           </section>
           <section className="pat-ab-detail-col">
-            <h3 style={columnTitleStyle}>Valor</h3>
+            <h3 className="ondas-orcamento-aprovacao-8" >Valor</h3>
             <DetailProp label="Valor unitário">{formatMoney(quote.frozenUnitPrice, quote.frozenCurrency)}</DetailProp>
             <DetailProp label="Quantidade">{formatQuantity(quote.quantity)}</DetailProp>
             <DetailProp label="Origem do preço">{getServiceQuotePriceSourceLabel(quote.priceSource)}</DetailProp>
@@ -307,7 +307,7 @@ export function ServiceQuoteApproveDialog({
         ) : null}
 
         {draft ? (
-          <p style={mutedStyle}>Ao aprovar, será criada uma ordem de serviço com estes dados. O valor fica registrado neste orçamento.</p>
+          <p className="ondas-orcamento-aprovacao-5" >Ao aprovar, será criada uma ordem de serviço com estes dados. O valor fica registrado neste orçamento.</p>
         ) : (
           <div className="pat-ab-detail-col">
             <DetailProp label="Situação">{getServiceQuoteStatusLabel(quote.status)}</DetailProp>
@@ -318,15 +318,15 @@ export function ServiceQuoteApproveDialog({
       </div>
 
       {draft && canDecide ? (
-        <footer style={footerStyle}>
+        <footer className="ondas-orcamento-aprovacao-9" >
           {rejecting ? (
             <>
               <label className="ui-field">
                 <span>Motivo da recusa *</span>
                 <textarea
                   id={REASON_ID}
-                  className="ui-input"
-                  style={reasonStyle}
+                  className="ui-input ondas-orcamento-aprovacao-10"
+                  
                   value={reason}
                   maxLength={500}
                   autoFocus
@@ -341,27 +341,27 @@ export function ServiceQuoteApproveDialog({
                   </small>
                 ) : null}
               </label>
-              <div style={actionsStyle}>
-                <Button type="button" variant="ghost" style={touchTarget} disabled={sending !== null} onClick={() => { setRejecting(false); setReasonError(null); }}>
+              <div className="ondas-orcamento-aprovacao-11" >
+                <Button type="button" variant="ghost" className="ui-button ui-button--ghost ui-button--md ondas-orcamento-aprovacao-1"  disabled={sending !== null} onClick={() => { setRejecting(false); setReasonError(null); }}>
                   Voltar
                 </Button>
-                <Button type="button" variant="danger" style={touchTarget} disabled={sending !== null || blocked} onClick={() => void sendReject(quote)}>
+                <Button type="button" variant="danger" className="ui-button ui-button--danger ui-button--md ondas-orcamento-aprovacao-1"  disabled={sending !== null || blocked} onClick={() => void sendReject(quote)}>
                   {sending === "reject" ? "Recusando…" : "Confirmar recusa"}
                 </Button>
               </div>
             </>
           ) : (
-            <div style={actionsStyle}>
-              <Button type="button" variant="secondary" style={touchTarget} disabled={sending !== null || blocked} onClick={() => setRejecting(true)}>
+            <div className="ondas-orcamento-aprovacao-11" >
+              <Button type="button" variant="secondary" className="ui-button ui-button--secondary ui-button--md ondas-orcamento-aprovacao-1"  disabled={sending !== null || blocked} onClick={() => setRejecting(true)}>
                 Recusar
               </Button>
               {canEdit && (needsData || yardUnavailable) ? (
-                <Button type="button" variant={needsData ? "primary" : "secondary"} style={touchTarget} disabled={sending !== null} onClick={() => onComplete(quote)}>
+                <Button type="button" variant={needsData ? "primary" : "secondary"} className={`ui-button ui-button--${needsData ? "primary" : "secondary"} ui-button--md ondas-orcamento-acao`} disabled={sending !== null} onClick={() => onComplete(quote)}>
                   Completar dados
                 </Button>
               ) : null}
               {!needsData ? (
-                <Button type="button" style={touchTarget} disabled={sending !== null || blocked || yardUnavailable || yard.status !== "ready" || catalog.loading} onClick={() => void sendApprove(quote)}>
+                <Button type="button" className="ui-button ui-button--primary ui-button--md ondas-orcamento-aprovacao-1"  disabled={sending !== null || blocked || yardUnavailable || yard.status !== "ready" || catalog.loading} onClick={() => void sendApprove(quote)}>
                   {sending === "approve" ? "Aprovando…" : "Aprovar"}
                 </Button>
               ) : null}

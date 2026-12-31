@@ -30,10 +30,7 @@ import { formatDocumentBr, formatPhoneBr, formatZipCodeBr, getYardActiveLabel, g
 import { getYard, getYardOccupancy, listYardAreas, listYardSpots } from "../yards.service";
 import type { YardAreaItem, YardItem, YardOccupancy, YardSpotItem, YardSpotStatus } from "../yards.types";
 
-const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, color: "var(--tela-info)", fontSize: 13, fontWeight: 700, marginBottom: 14, textDecoration: "none" };
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)", fontSize: "var(--text-sm)" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const rowStyle: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 4px", borderBottom: "1px solid var(--border-subtle)", flexWrap: "wrap" };
+
 
 type AreaNode = { readonly area: YardAreaItem; readonly depth: number };
 
@@ -289,7 +286,7 @@ export function PatioDetailPage() {
 
   return (
     <section className="page-stack work-orders-page">
-      <Link to="/patios/patios" style={backLinkStyle}>
+      <Link to="/patios/patios" className="ondas-patiodetailpage-4" >
         <ArrowLeft size={16} aria-hidden /> Voltar aos pátios
       </Link>
 
@@ -368,7 +365,7 @@ export function PatioDetailPage() {
               />
             </div>
           ) : (
-            <p style={mutedStyle}>Resumo de ocupação indisponível no momento.</p>
+            <p className="ondas-patiodetailpage-1" >Resumo de ocupação indisponível no momento.</p>
           )}
 
           <Card title="Dados do pátio">
@@ -416,7 +413,7 @@ export function PatioDetailPage() {
                   <Plus size={14} aria-hidden /> Nova área
                 </Button>
               ) : (
-                <span style={countStyle}>{tree.length} área(s)</span>
+                <span className="ondas-patiodetailpage-2" >{tree.length} área(s)</span>
               )
             }
           >
@@ -432,7 +429,7 @@ export function PatioDetailPage() {
                   </div>
                 ) : null}
                 {tree.map(({ area, depth }) => (
-                  <div key={area.id} style={{ ...rowStyle, paddingLeft: 4 + depth * 20 }}>
+                  <div key={area.id} className="ondas-patiodetailpage-3" style={{ paddingLeft: 4 + depth * 20 }}>
                     <button
                       type="button"
                       onClick={() => setSelectedAreaId(area.id)}
@@ -451,8 +448,8 @@ export function PatioDetailPage() {
                     >
                       <Chip tone="default">{area.kindLabel}</Chip>
                       <span>{area.name}</span>
-                      <span style={mutedStyle}>· {area.vehicleClassLabel}</span>
-                      {area.covered ? <span style={mutedStyle}>· Coberta</span> : null}
+                      <span className="ondas-patiodetailpage-1" >· {area.vehicleClassLabel}</span>
+                      {area.covered ? <span className="ondas-patiodetailpage-1" >· Coberta</span> : null}
                       {area.duplicateTopName ? <Chip tone="warning">Nome repetido</Chip> : null}
                     </button>
                     {canUpdate ? (
@@ -475,7 +472,7 @@ export function PatioDetailPage() {
                     <Plus size={14} aria-hidden /> Nova vaga
                   </Button>
                 ) : (
-                  <span style={countStyle}>{spots.length} vaga(s)</span>
+                  <span className="ondas-patiodetailpage-2" >{spots.length} vaga(s)</span>
                 )
               }
             >
@@ -488,7 +485,7 @@ export function PatioDetailPage() {
                 <>
                   {canUpdate ? (
                     <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 10 }}>
-                      <span style={mutedStyle}>Use o botão Editar de cada vaga para ajustar a configuração ou bloquear/desbloquear (Livre⇄Bloqueada).</span>
+                      <span className="ondas-patiodetailpage-1" >Use o botão Editar de cada vaga para ajustar a configuração ou bloquear/desbloquear (Livre⇄Bloqueada).</span>
                     </div>
                   ) : null}
                   {visibleSpots.length ? (

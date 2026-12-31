@@ -434,12 +434,14 @@ export function App() {
                 </PermissionGuard>
               }
             />
-            {/* B-LEG-M14-11 (T5) — o acompanhamento da volta: leitura exige `legacy_import:read` (o servidor confere de novo). */}
+            {/* B-LEG-M14-11 (T5) — o acompanhamento da volta: exige as duas chaves que o servidor confere: a leitura e a tela da volta. */}
             <Route
               path="/platform/legacy-cutover"
               element={
                 <PermissionGuard permissions={["legacy_import:read"]}>
-                  <LegacyCutoverPage />
+                  <PermissionGuard permissions={["screen:tenant.legacyRollback"]}>
+                    <LegacyCutoverPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />
@@ -688,7 +690,9 @@ export function App() {
               element={
                 <GovernedMenuRouteGuard path="/patios/unidades-autoridade">
                   <PermissionGuard permissions={["authority_units:read"]}>
-                    <AuthorityUnitYardsPage />
+                    <PermissionGuard permissions={["screen:patios.authorityUnitYards"]}>
+                      <AuthorityUnitYardsPage />
+                    </PermissionGuard>
                   </PermissionGuard>
                 </GovernedMenuRouteGuard>
               }
@@ -1043,7 +1047,7 @@ export function App() {
               path="/telemetria/quilometragem"
               element={
                 <PermissionGuard permissions={["telemetry:read"]}>
-                  <QuilometragemPage />
+                  <PermissionGuard permissions={["screen:telemetry.quilometragem"]} requireExplicitPermission><QuilometragemPage /></PermissionGuard>
                 </PermissionGuard>
               }
             />
@@ -1078,7 +1082,7 @@ export function App() {
               path="/telemetria/rastreamento"
               element={
                 <PermissionGuard permissions={["telemetry:read"]}>
-                  <RastreamentoPage />
+                  <PermissionGuard permissions={["screen:telemetry.rastreamento"]} requireExplicitPermission><RastreamentoPage /></PermissionGuard>
                 </PermissionGuard>
               }
             />

@@ -217,9 +217,11 @@ export async function uploadMobileEvidenceFile(
     throw routeError(400, "BAD_REQUEST", "invalid_sha256", "sha256 must be a lowercase hex SHA-256 digest.");
   }
 
-  if (!EVIDENCE_ALLOWED_MIME_TYPES.has(contentType)) {
+  const allowedMimeTypes = [...EVIDENCE_ALLOWED_MIME_TYPES].filter((mime) => mime !== "application/pdf" ||
+    (record.scope === "work_order" && record.kind === "photo"));
+  if (!allowedMimeTypes.includes(contentType)) {
     recordRejectedEvidenceAudit(actor, evidenceId, clientEvidenceId, "unsupported_content_type", parsed.file.sizeBytes, contentType);
-    throw routeError(400, "BAD_REQUEST", "unsupported_content_type", "content_type must be image/jpeg or image/png.");
+    throw routeError(400, "BAD_REQUEST", "unsupported_content_type", "content_type must be image/jpeg, image/png or application/pdf.");
   }
 
   if (declaredSizeBytes !== parsed.file.sizeBytes) {
@@ -249,13 +251,12 @@ export async function uploadMobileEvidenceFile(
 
   // B-O6R-07b (Ω6R-SEC-004) — GATE ÚNICO no lugar do `evidenceScanner.scan` solto. Posição preservada:
   // DEPOIS dos 400 de sha/tamanho e do 409 de recibo (ordem vigente do B-108). A allowlist desta via é
-  // a `EVIDENCE_ALLOWED_MIME_TYPES` (jpeg/png) — mais estreita que a das irmãs, de propósito: um PDF
-  // com bytes válidos declarado `image/jpeg` era 201 aqui e passa a ser 415 `unsupported_media_type`.
+  // a `EVIDENCE_ALLOWED_MIME_TYPES` (jpeg/png/pdf). O tipo declarado tem de corresponder aos bytes.
   const verification = await verifyUploadContent({
     via: "V1",
     buffer: parsed.file.buffer,
     declaredMimeType: contentType,
-    allowedMimeTypes: [...EVIDENCE_ALLOWED_MIME_TYPES],
+    allowedMimeTypes,
     scan: { tenantId: actor.tenantId, evidenceId, clientEvidenceId },
   }).catch((error: unknown) => {
     if (!(error instanceof UploadGateError)) throw error;
@@ -331,7 +332,7 @@ export async function uploadMobileEvidenceFile(
   // mandou não é guardado em lugar nenhum (nem no metadado do objeto). Falha do provedor (montagem ou gravação) → 503
   // `evidence_storage_unavailable` com a mensagem fixa: o app mantém a foto e tenta de novo (regra do B-108).
   const verifiedMimeType = assertUploadVerification(verification, parsed.file.buffer).mimeType;
-  const safeFileName = `${objectBaseName}.${verifiedMimeType === "image/png" ? "png" : "jpg"}`;
+  const safeFileName = `${objectBaseName}.${verifiedMimeType === "application/pdf" ? "pdf" : verifiedMimeType === "image/png" ? "png" : "jpg"}`;
   let stored: StoredChecklistStorageObject;
   try {
     stored = await evidenceWriteProvider().save({
@@ -554,7 +555,7 @@ function parseMultipartEvidenceUploadRequest(request: Request): Promise<ParsedUp
       limits: {
         fields: 12,
         files: 1,
-        fileSize: EVIDENCE_MAX_FILE_SIZE_BYTES,
+        fileSize: EVIDENCE_MAX_FILE_SIZE_BYTES + 1,
       },
     });
 
@@ -580,6 +581,11 @@ function parseMultipartEvidenceUploadRequest(request: Request): Promise<ParsedUp
       file.on("data", (chunk: Buffer) => {
         if (terminalError) return;
         sizeBytes += chunk.length;
+        if (sizeBytes > EVIDENCE_MAX_FILE_SIZE_BYTES) {
+          chunks.length = 0;
+          fail(routeError(413, "PAYLOAD_TOO_LARGE", "file_too_large", "File must not exceed 10 MB."));
+          return;
+        }
         chunks.push(chunk);
       });
 

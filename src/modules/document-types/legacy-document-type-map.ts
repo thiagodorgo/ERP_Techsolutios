@@ -2,8 +2,8 @@ import { isDocumentTypePaymentMethod, type DocumentTypePaymentMethod } from "./d
 
 // B-LEG-M12-03 — carregador do mapa das formas legadas (tipo_docto do sistema velho) para os 6 meios
 // fixos do ERP (FinancialEntry.payment_method). O mapa de siglas é o APROVADO na decisão 3 (recomendação
-// A), medido em F3v2/mapa-dinheiro.csv:96: PX→pix, BL/BN→boleto, CC/CD/CF→card, CH→check; as demais
-// siglas (CN, DC, DN, DP, FT, PR, VA) não têm correspondência confirmada e vão para a área de espera,
+// A), medido em F3v2/mapa-dinheiro.csv:96: PX→pix, BL→boleto, CC/CD/CF→card, CH→check. BN saiu do mapa em 30/12:
+// o cadastro medido diz "Bonificação", não boleto. As demais siglas (BN, CN, DC, DN, DP, FT, PR, VA) não têm correspondência confirmada e vão para a área de espera,
 // nunca para um meio inventado. Os VALORES reais das 14 formas só são lidos na virada
 // (D-MIG-BANCO-SO-NA-VIRADA); este carregador é exercitado com dados INVENTADOS
 // (legacy-document-type-fixture.ts) e será invocado pelo importador do M14 quando os valores reais chegarem.
@@ -37,7 +37,6 @@ export type LegacyDocumentTypeMapping = {
 const DOCUMENT_TYPE_SIGLA_TO_PAYMENT_METHOD: Readonly<Record<string, DocumentTypePaymentMethod>> = {
   PX: "pix",
   BL: "boleto",
-  BN: "boleto",
   CC: "card",
   CD: "card",
   CF: "card",
@@ -57,6 +56,26 @@ export function mapLegacyDocumentTypeShortName(shortName: string): DocumentTypeP
   const normalized = normalizeLegacyShortName(shortName);
   if (!normalized) return null;
   return DOCUMENT_TYPE_SIGLA_TO_PAYMENT_METHOD[normalized] ?? null;
+}
+
+// Baixa das contas antigas: a tradução certa é a do NOME gravado no cadastro do próprio retrato, nas formas que a
+// decisão 3 do M12 nomeia (dinheiro, PIX, boleto, cartão, transferência e cheque). A sigla sozinha não basta aqui: no
+// cadastro medido em 30/12, BN é "Bonificação". Nome fora da lista volta null e a conta vai para a lista.
+const DOCUMENT_TYPE_NAME_TO_PAYMENT_METHOD: Readonly<Record<string, DocumentTypePaymentMethod>> = {
+  DINHEIRO: "cash",
+  PIX: "pix",
+  BOLETO: "boleto",
+  "CARTAO DE CREDITO": "card",
+  "CARTAO DE DEBITO": "card",
+  TRANSFERENCIA: "transfer",
+  // D-DONO-3012-CARGA-QUITADA-A-MENOR-E-DEBITO: a conta paga por débito em conta entra como transferência.
+  "DEBITO EM CONTA": "transfer",
+  CHEQUE: "check",
+};
+
+export function legacyPaymentMethodByName(name: string): DocumentTypePaymentMethod | null {
+  const normalized = normalizeLegacyShortName(name);
+  return Object.hasOwn(DOCUMENT_TYPE_NAME_TO_PAYMENT_METHOD, normalized) ? DOCUMENT_TYPE_NAME_TO_PAYMENT_METHOD[normalized]! : null;
 }
 
 export function mapLegacyDocumentType(input: LegacyDocumentTypeInput): LegacyDocumentTypeMapping {

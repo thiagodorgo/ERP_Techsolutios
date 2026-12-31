@@ -1,3 +1,4 @@
+import { seedDbConfirmedWinner } from "./helpers/auction-confirmed-winner.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -168,9 +169,11 @@ if (!connectionString) {
       VALUES (${tenant.id}::uuid, 'Perfil', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS', ${JSON.stringify(["FRONT"])}::jsonb) RETURNING id`);
     const userId = await createUser(tenant.id, "operador");
     const ids = await seedProcess(tenant.id, profile.id, userId, options);
+    const winnerId = await createParty(tenant.id, "Arrematante");
+    await withTenantRls(admin, tenant.id, tx => seedDbConfirmedWinner(tx, tenant.id, ids.processId, winnerId));
     return {
       tenantId: tenant.id, profileId: profile.id, userId, ...ids,
-      winnerId: await createParty(tenant.id, "Arrematante"),
+      winnerId,
       thirdId: await createParty(tenant.id, "Terceiro"),
       noDocumentId: await createParty(tenant.id, "Sem Documento", false),
     };

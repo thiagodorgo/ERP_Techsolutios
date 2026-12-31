@@ -6,24 +6,21 @@ import {
   deleteAttachment,
   downloadAttachment,
   formatBytes,
-  listAttachments,
+  listWorkOrderFiles,
   uploadAttachment,
 } from "../../attachments.service";
 import type { WorkOrderAttachment, WorkOrderAttachmentApiContext, WorkOrderAttachmentStatus } from "../../attachments.types";
 import { ApiError } from "../../../../services/api/client";
-
 // Ω3F-5b — aba "Arquivos" do Hub da OS (espelho do FinancialTab). Lista anexos (nome, tipo, tamanho,
 // badge de status, autor, data). Download só quando status=stored (senão desabilitado com tooltip).
 // Upload manual (multipart) gated por work_orders:create OU update; excluir gated por work_orders:update.
 // §2.8: a UI só usa downloadPath/fileName/status — NUNCA storageKey/checksum (o DTO nem expõe).
 // Estados §7: loading/erro/vazio. "Acesso não permitido" fica no shell.
 
-const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14 };
 const th: CSSProperties = { fontSize: 11.5, color: "var(--tela-texto-4)", fontWeight: 700, textAlign: "left", padding: "10px 14px", textTransform: "uppercase", letterSpacing: ".3px" };
 const td: CSSProperties = { fontSize: 13, color: "var(--text-strong)", padding: "12px 14px", borderTop: "1px solid var(--tela-neutro-fundo)", verticalAlign: "middle" };
 const input: CSSProperties = { width: "100%", padding: "8px 10px", border: "1px solid var(--tela-fio-forte)", borderRadius: 8, fontSize: 13, fontFamily: "inherit", boxSizing: "border-box" };
-const primaryBtn: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 7, padding: "9px 15px", background: "var(--tela-acao)", border: "none", borderRadius: 10, fontSize: 13, fontWeight: 700, color: "var(--tela-sobre-cor)", cursor: "pointer", fontFamily: "inherit" };
-const iconBtn: CSSProperties = { display: "inline-flex", alignItems: "center", justifyContent: "center", width: 32, height: 32, borderRadius: 8, border: "1px solid var(--tela-fio)", background: "var(--surface-panel)", color: "var(--tela-texto-2)", cursor: "pointer" };
+
 
 const STATUS_BADGE: Record<WorkOrderAttachmentStatus, { label: string; color: string; background: string }> = {
   stored: { label: "Disponível", color: "var(--tela-ok-medio)", background: "var(--tela-ok-fundo)" },
@@ -88,7 +85,7 @@ export function AttachmentsTab({
     setLoading(true);
     setError(null);
     try {
-      const data = await listAttachments(context, workOrderId);
+      const data = await listWorkOrderFiles(context, workOrderId);
       setAttachments(data.items);
     } catch {
       setError("Não foi possível carregar os arquivos desta ordem de serviço.");
@@ -126,7 +123,7 @@ export function AttachmentsTab({
     setBusy(true);
     setActionError(null);
     try {
-      await downloadAttachment(context, workOrderId, attachment.id, attachment.fileName);
+      await downloadAttachment(context, workOrderId, attachment.id, attachment.fileName, attachment.source);
     } catch (err) {
       // 409 attachment_not_ready quando o status mudou desde o carregamento.
       setActionError(err instanceof ApiError && err.status === 409 ? "Arquivo ainda não está disponível para download." : "Não foi possível baixar o arquivo.");
@@ -152,7 +149,7 @@ export function AttachmentsTab({
   const items = attachments ?? [];
 
   return (
-    <div style={{ ...card, padding: 20 }}>
+    <div className="ondas-attachmentstab-1" >
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <div>
           <div style={{ fontSize: 15, fontWeight: 800 }}>Arquivos</div>
@@ -164,14 +161,14 @@ export function AttachmentsTab({
         <div style={{ marginTop: 16, padding: 14, border: "1px solid var(--tela-fio)", borderRadius: 12, background: "var(--surface-panel-muted)" }}>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
             <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600 }}>Arquivo
-              <input ref={fileInputRef} type="file" style={{ ...input, padding: "7px 8px" }} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+              <input ref={fileInputRef} type="file" className="ondas-attachmentstab-2"  onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
             </label>
             <label style={{ fontSize: 12, color: "var(--tela-texto-2)", fontWeight: 600 }}>Tipo/descrição (opcional)
-              <input style={input} value={description} placeholder="Ex.: Foto do veículo" onChange={(e) => setDescription(e.target.value)} />
+              <input className="ondas-attachmentstab-3"  value={description} placeholder="Ex.: Foto do veículo" onChange={(e) => setDescription(e.target.value)} />
             </label>
           </div>
           <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-            <button type="button" style={primaryBtn} disabled={busy || !file} onClick={() => void submitUpload()}>
+            <button type="button" className="ondas-attachmentstab-4"  disabled={busy || !file} onClick={() => void submitUpload()}>
               <Upload size={16} aria-hidden /> Enviar arquivo
             </button>
           </div>
@@ -198,13 +195,13 @@ export function AttachmentsTab({
           <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 720 }}>
             <thead>
               <tr>
-                <th style={th}>Arquivo</th>
-                <th style={th}>Tipo</th>
-                <th style={{ ...th, textAlign: "right" }}>Tamanho</th>
-                <th style={th}>Situação</th>
-                <th style={th}>Enviado por</th>
-                <th style={th}>Data</th>
-                <th style={{ ...th, textAlign: "right", width: 100 }}>Ações</th>
+                <th className="ondas-attachmentstab-5" >Arquivo</th>
+                <th className="ondas-attachmentstab-5" >Tipo</th>
+                <th className="ondas-attachmentstab-6" >Tamanho</th>
+                <th className="ondas-attachmentstab-5" >Situação</th>
+                <th className="ondas-attachmentstab-5" >Enviado por</th>
+                <th className="ondas-attachmentstab-5" >Data</th>
+                <th className="ondas-attachmentstab-7" >Ações</th>
               </tr>
             </thead>
             <tbody>
@@ -248,25 +245,25 @@ export function AttachmentRow({
   const downloadable = attachment.status === "stored";
   return (
     <tr>
-      <td style={td}>
+      <td className="ondas-attachmentstab-8" >
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <FileText size={16} aria-hidden style={{ color: "var(--tela-texto-4)", flexShrink: 0 }} />
           <span style={{ fontWeight: 600, wordBreak: "break-word" }}>{attachment.fileName}</span>
         </div>
       </td>
-      <td style={td}>{mimeLabel(attachment.mimeType)}</td>
-      <td style={{ ...td, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{formatBytes(attachment.sizeBytes)}</td>
-      <td style={td}>
+      <td className="ondas-attachmentstab-8" >{mimeLabel(attachment.mimeType)}</td>
+      <td className="ondas-attachmentstab-9" >{formatBytes(attachment.sizeBytes)}</td>
+      <td className="ondas-attachmentstab-8" >
         <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 99, color: badge.color, background: badge.background }}>{badge.label}</span>
       </td>
       {/* §11.2 — NOME de quem enviou (resolvido no backend); o UUID nunca aparece. */}
-      <td style={td}>{attachment.uploadedByName ?? "—"}</td>
-      <td style={td}>{formatDateTime(attachment.createdAt)}</td>
-      <td style={{ ...td, textAlign: "right" }}>
+      <td className="ondas-attachmentstab-8" >{attachment.uploadedByName ?? "—"}</td>
+      <td className="ondas-attachmentstab-8" >{formatDateTime(attachment.createdAt)}</td>
+      <td className="ondas-attachmentstab-10" >
         <div style={{ display: "inline-flex", gap: 6 }}>
           <button
             type="button"
-            style={{ ...iconBtn, ...(downloadable ? { borderColor: "var(--tela-info)", color: "var(--tela-info)" } : { color: "var(--tela-fio-forte)", cursor: "not-allowed" }) }}
+            className="ondas-attachmentstab-12" style={{ ...(downloadable ? { borderColor: "var(--tela-info)", color: "var(--tela-info)" } : { color: "var(--tela-fio-forte)", cursor: "not-allowed" }) }}
             disabled={busy || !downloadable}
             onClick={onDownload}
             aria-label="Baixar arquivo"
@@ -274,8 +271,8 @@ export function AttachmentRow({
           >
             <Download size={15} />
           </button>
-          {canDelete ? (
-            <button type="button" style={{ ...iconBtn, color: "var(--tela-perigo-marca)" }} disabled={busy} onClick={onDelete} aria-label="Excluir arquivo"><Trash2 size={15} /></button>
+          {canDelete && attachment.source !== "evidence" ? (
+            <button type="button" className="ondas-attachmentstab-11"  disabled={busy} onClick={onDelete} aria-label="Excluir arquivo"><Trash2 size={15} /></button>
           ) : null}
         </div>
       </td>

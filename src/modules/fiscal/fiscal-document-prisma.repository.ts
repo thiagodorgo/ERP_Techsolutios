@@ -1,4 +1,6 @@
 import type { NfseProviderStamp } from "./nfse-issuer.port.js";
+import { assertPrivateNfseReservation, isPrivateNfseProvider } from "./providers/private/private-nfse.selection.js";
+import { PRIVATE_NFSE_REJECTION_MESSAGE } from "./providers/private/private-nfse.contract.js";
 import { readNfseReleasePending } from "./nfse-release-pending.js";
 // B-LEG-M07-02a — repositório Prisma do documento fiscal. Toda operação roda sob withTenantRls (GUC de
 // tenant; RLS FORCE na tabela). A reserva valida o ledger E grava o documento + a intenção de despacho numa
@@ -581,8 +583,9 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           scope: { tenantId, processId: scoped.processId },
         });
         if (!resolved) return undefined;
-        const provider = await this.resolveReservationProvider(tx, tenantId, yard.id);
-        if (!provider) await assertIssueMunicipality(scoped.nationalMunicipality, resolved);
+        const settingSelection = resolved.issuerSetting.providerCode;
+        const provider = settingSelection ? null : await this.resolveReservationProvider(tx, tenantId, yard.id);
+        if (!provider && !isPrivateNfseProvider(settingSelection)) await assertIssueMunicipality(scoped.nationalMunicipality, resolved);
         if (!write) return undefined;
         const documents = await tx.fiscalDocument.findMany({
           where: { tenant_id: tenantId, charge_id: scoped.chargeId, document_type: FISCAL_DOCUMENT_TYPE },
@@ -712,14 +715,21 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     record: FiscalDocument,
     initialProvider: InvoiceProvider | null,
   ): Promise<FiscalDocument> {
+    assertPrivateNfseReservation(input.issuerSetting, input.tenantId, env.NFSE_PRIVATE_PROVIDERS_ENABLED, input.privateCredentialVerified === true, input.classification.nationalServiceCode);
     const changed = () => new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "provider_changed", "O provedor de nota mudou durante a reserva.");
-    const provider = await this.resolveReservationProvider(tx, record.tenantId, record.yardId).catch((error: unknown) => {
+    const provider = await (input.issuerSetting.providerCode ? Promise.resolve(null) : this.resolveReservationProvider(tx, record.tenantId, record.yardId)).catch((error: unknown) => {
       if (error instanceof FiscalDocumentError && error.code === "FISCAL_DOCUMENT_PENDING") throw changed();
       throw error;
     });
     if (provider?.connectionId !== initialProvider?.connectionId || provider?.source !== initialProvider?.source ||
         provider?.provider !== initialProvider?.provider || provider?.environment !== initialProvider?.environment) throw changed();
-    const identity = provider ? {
+    const privateNumber = isPrivateNfseProvider(input.issuerSetting.providerCode) && input.issuerSetting.providerRoute === "national"
+      ? await this.allocateNationalDps(tx, input) : undefined;
+    const identity = isPrivateNfseProvider(input.issuerSetting.providerCode) ? {
+      providerCode: input.issuerSetting.providerCode,
+      providerContractVersion: input.issuerSetting.providerContractVersion,
+      dpsId: undefined, dpsSeries: privateNumber?.dpsSeries, dpsNumber: privateNumber?.dpsNumber,
+    } : provider ? {
       providerCode: provider.provider,
       providerConnectionId: provider.connectionId,
       provider: provider.provider,
@@ -748,7 +758,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           provider_contract_version: identity.providerContractVersion,
           dps_id: identity.dpsId,
           dps_series: identity.dpsSeries,
-          dps_number: BigInt(identity.dpsNumber),
+          dps_number: identity.dpsNumber === undefined ? undefined : BigInt(identity.dpsNumber),
         }),
         tax_rule_id: record.taxRuleId,
         issuer_setting_id: record.issuerSettingId,
@@ -1017,11 +1027,12 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
   }
 
   async markRejected(tenantId: string, documentId: string, code: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined> {
+    const message = code === "private_provider_rejected" ? PRIVATE_NFSE_REJECTION_MESSAGE : null;
     const rows = await withTenantRls(this.prisma, tenantId, (tx) =>
       tx.$queryRaw<DocumentRow[]>`
         UPDATE fiscal_documents
            SET status = 'REJECTED', dispatch_state = 'REJECTED', dispatch_lease_until = NULL,
-               failure_code = ${code}, dispatch_generation = dispatch_generation + 1, updated_at = ${at}
+               failure_code = ${code}, rejection_message = COALESCE(${message}, rejection_message), dispatch_generation = dispatch_generation + 1, updated_at = ${at}
          WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
            AND ${canApplyDispatchOutcome(expectedGeneration)}
         RETURNING *`,
@@ -1029,11 +1040,11 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     return rows[0] ? mapDocumentRow(rows[0]) : undefined;
   }
 
-  async markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined> {
+  async markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number, retryAt?: Date): Promise<FiscalDocument | undefined> {
     const rows = await withTenantRls(this.prisma, tenantId, (tx) =>
       tx.$queryRaw<DocumentRow[]>`
         UPDATE fiscal_documents
-           SET status = 'UNKNOWN', dispatch_state = 'UNKNOWN', dispatch_lease_until = NULL, dispatch_generation = dispatch_generation + 1, updated_at = ${at}
+           SET status = 'UNKNOWN', dispatch_state = 'UNKNOWN', dispatch_lease_until = ${retryAt ?? null}, dispatch_generation = dispatch_generation + 1, updated_at = ${at}
          WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
            AND ${canApplyDispatchOutcome(expectedGeneration)}
         RETURNING *`,
@@ -1041,12 +1052,12 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     return rows[0] ? mapDocumentRow(rows[0]) : undefined;
   }
 
-  async releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend = false): Promise<void> {
+  async releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend = false, retryAt?: Date): Promise<void> {
     await withTenantRls(this.prisma, tenantId, (tx) =>
       tx.$executeRaw`
         UPDATE fiscal_documents
            SET dispatch_state = CASE WHEN ${knownNoSend} OR dispatch_state = 'LEASED' THEN 'PENDING' ELSE 'UNKNOWN' END,
-               dispatch_lease_until = NULL, dispatch_generation = dispatch_generation + 1, updated_at = now()
+               dispatch_lease_until = ${retryAt ?? null}, dispatch_generation = dispatch_generation + 1, updated_at = now()
          WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
            AND dispatch_state IN ('LEASED','SENT') AND status IN ('DRAFT','PROCESSING','UNKNOWN')
            AND dispatch_generation = ${expectedGeneration} AND refresh_lease_until IS NULL`,

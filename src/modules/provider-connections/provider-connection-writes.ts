@@ -18,6 +18,8 @@ export interface ProviderChangeTrail {
   readonly proposedBy: string;
   readonly decidedBy: string;
   readonly approvalBasis: "second_user" | "group_manager";
+  readonly confirmedVia?: "group_manager" | "designated";
+  readonly confirmerDesignationId?: string | null;
 }
 
 type SealedApiToken = {

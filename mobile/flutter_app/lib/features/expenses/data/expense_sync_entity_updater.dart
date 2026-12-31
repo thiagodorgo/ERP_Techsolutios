@@ -14,6 +14,20 @@ ExpenseSyncEntityUpdater buildExpenseSyncEntityUpdater(
   LocalExpenseRepository repository,
 ) {
   return (action, result, status) async {
+    if (action.type == ExpenseSyncActionTypes.itemWithdraw) {
+      final refused =
+          status == SyncStatus.conflict &&
+          action.lastErrorCode != 'item_already_withdrawn';
+      if (status != SyncStatus.synced && !refused) return;
+      await repository.load();
+      await repository.settleWithdrawal(
+        action.payload['report_local_id'] as String,
+        action.payload['item_local_id'] as String,
+        withdrawnAt: refused ? null : DateTime.now().toUtc(),
+        reason: action.payload['reason'] as String?,
+      );
+      return;
+    }
     if (status != SyncStatus.synced) return;
 
     final rawLocalId = action.payload['local_id'];

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 
 import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import { carriedPartsOf } from "./carried-parts.js";
 import { m04RetentionReasons } from "./importers/m04.js";
 import type { CutoverIdentity, CutoverOrigins, CutoverReconciliationCounts } from "./cutover-origins.js";
 import { legacyReconciliationIntegrity, reconcileLegacySnapshot, reconcileM04Report, type M04ReconciliationSnapshot } from "./reconciliation.engine.js";
@@ -24,12 +25,36 @@ export class LegacyReconciliationService {
   ) {}
 
   async generate(tenantId: string, actorUserId: string | null, snapshot: LegacyReconciliationSnapshot) {
+    return (await this.record(tenantId, actorUserId, snapshot)).report;
+  }
+
+  /** Mede e grava. Devolve também o retrato medido, com a comparação dos endereços que entrou no relatório. */
+  async record(tenantId: string, actorUserId: string | null, snapshot: LegacyReconciliationSnapshot) {
+    const measured = await this.measure(tenantId, snapshot);
+    await this.repository.save(tenantId, actorUserId, measured.report);
+    return measured;
+  }
+
+  /** O mesmo relatório de `record`, sem gravar. */
+  async measure(tenantId: string, snapshot: LegacyReconciliationSnapshot) {
     const geography = snapshot.reportVersion === undefined && snapshot.geographicProjection
       ? await this.repository.geographicComparisons?.(tenantId, snapshot.batchId, snapshot.geographicProjection)
       : snapshot.geography;
-    const report = reconcileLegacySnapshot(geography === undefined ? snapshot : { ...snapshot, geography });
-    await this.repository.save(tenantId, actorUserId, report);
-    return report;
+    const input = geography === undefined ? snapshot : { ...snapshot, geography };
+    return { report: await this.withCarriedParts(tenantId, input), snapshot: input };
+  }
+
+  /** Acrescenta ao relatório o que a volta depois de abrir precisa para reler mídia, endereços e linhas de teste. */
+  private async withCarriedParts(tenantId: string, snapshot: LegacyReconciliationSnapshot) {
+    const parts = carriedPartsOf(snapshot);
+    const carried = parts.length ? await this.repository.carriedParts?.(tenantId, snapshot.batchId, parts) : undefined;
+    if (!carried) return reconcileLegacySnapshot(snapshot);
+    // Lote já conciliado por uma versão que não guardava o resumo: repetir a carga devolve o mesmo relatório.
+    const { carried: _given, ...plain } = snapshot;
+    const earlier = reconcileLegacySnapshot(plain);
+    const saved = await this.repository.list(tenantId, snapshot.batchId);
+    return saved.some(({ report_version, integrity_sha256 }) => report_version === earlier.version && integrity_sha256 === earlier.integritySha256)
+      ? earlier : reconcileLegacySnapshot({ ...snapshot, carried });
   }
 
   /** As duas leituras de evidência vêm do processo interno de conferência do lote. */

@@ -35,6 +35,9 @@ const INVENTARIO: Readonly<Record<string, number>> = {
   "modules/financial-entries/financial-settlement-batch.service.ts · baixa": 1,
   // Quitação do pátio: processo → pátio → usuário → título → conta → INSERT.
   "modules/charging/charge.settlement-core.ts · baixa": 1,
+  // Prestação de contas do leiloeiro: período → processo → pátio → título novo → conta → INSERT. O `runner` é o mesmo da
+  // quitação do pátio (PrismaSettlementUnitRunner), que repete a transação inteira via runLedgerWrite.
+  "modules/auction/auction-accounting.service.ts · baixa": 1,
   // Baixa do abastecimento pago na hora (combustível ativo + Financeiro ligado): a unidade já travou o item de estoque e a
   // conta foi validada; a baixa delega ao miolo compartilhado `applyTitlePaymentInUnit` (título → conta → INSERT). O
   // `unit.run` é o PrismaSettlementUnitRunner, que repete a transação inteira via runLedgerWrite.

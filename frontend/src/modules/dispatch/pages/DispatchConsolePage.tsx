@@ -101,11 +101,7 @@ const TAG_ACT_NOW: KpiStatTag = { label: "agir agora", ...DANGER };
 const TAG_UNDER_CONTROL: KpiStatTag = { label: "sob controle", ...OK };
 const NEUTRAL = { iconColor: "var(--text-muted)", iconBg: MUTED.bg };
 
-const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--border-subtle)", borderRadius: 14, overflow: "hidden", minWidth: 0 };
-
 const colLabel: CSSProperties = { fontSize: 10.5, fontWeight: 700, color: "var(--text-secondary)", letterSpacing: ".06em" };
-const smallBtn: CSSProperties = { padding: "5px 10px", fontSize: 11.5, borderRadius: 7 };
-const ellipsis: CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
 
 /** Estado exibido do bloco: "desatualizado" é uma marca sobre o dado, não um status da fonte. */
 function blockState<T>(block: ConsoleBlockState<T>): string {
@@ -218,7 +214,7 @@ export function DispatchConsoleView({ tenantName, summary, workOrders, locations
       ) : null}
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "flex-start" }}>
-        <section aria-label="Fila de despacho" data-block="queue" data-state={blockState(workOrders)} style={{ ...card, flex: "999 1 645px", minWidth: 0 }}>
+        <section aria-label="Fila de despacho" data-block="queue" data-state={blockState(workOrders)} className="ondas-dispatchconsolepage-1">
           <div className="pat-dispatch-card-head">
             <div>
               <h2 className="pat-dispatch-card-title">Fila de despacho</h2>
@@ -241,7 +237,7 @@ export function DispatchConsoleView({ tenantName, summary, workOrders, locations
           />
         </section>
 
-        <section aria-label="Técnicos" data-block="technicians" data-state={blockState(locations)} style={{ ...card, flex: "1 1 340px", display: "flex", flexDirection: "column" }}>
+        <section aria-label="Técnicos" data-block="technicians" data-state={blockState(locations)} className="ondas-dispatchconsolepage-2">
           <div className="pat-dispatch-card-head">
             <div>
               <h2 className="pat-dispatch-card-title">Técnicos</h2>
@@ -412,7 +408,7 @@ function ConsoleAlert({
         <span style={{ color: "var(--text-secondary)", marginLeft: 6 }}>{text}</span>
       </div>
       {action ? (
-        <button type="button" className="pat-btn" style={{ ...smallBtn, color: tone.fg, borderColor: tone.border, whiteSpace: "nowrap" }} onClick={action.onClick}>
+        <button type="button" className="pat-btn ondas-dispatchconsolepage-4" style={{ color: tone.fg, borderColor: tone.border }} onClick={action.onClick}>
           {action.label}
         </button>
       ) : null}
@@ -603,7 +599,7 @@ function TechniciansBody({
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <InitialsAvatar name={tech.name} size={32} bg={chip.bg} fg={chip.color} />
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 13, fontWeight: 700, ...ellipsis }}>{tech.name}</div>
+                <div className="ondas-dispatchconsolepage-3">{tech.name}</div>
                 <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>{tech.team}</div>
               </div>
               <StatusPill label={tech.statusLabel} bg={chip.bg} fg={chip.color} />

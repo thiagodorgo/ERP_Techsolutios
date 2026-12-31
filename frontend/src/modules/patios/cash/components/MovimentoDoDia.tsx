@@ -1,11 +1,9 @@
-import { Printer, Search, Undo2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Printer, Undo2 } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, StatePanel, StatePanelAction, StatusPill, TablePager } from "../../../../components/patterns";
 import { Skeleton } from "../../../../components/ui";
-import { normalizePlate } from "../../../stock-custody/stock-custody.service";
 import { formatMoney } from "../../charges/charges.adapter";
 import { cashDay, cashTime } from "../../release/cash/yard-cash-session.adapter";
 import { pastCashDay } from "../cash-page.adapter";
@@ -48,7 +46,6 @@ export function MovimentoDoDia(props: MovimentoDoDiaProps) {
     <section className="ui-card cx-movimento" aria-labelledby="cx-movimento-titulo">
       <h2 id="cx-movimento-titulo" className="cx-movimento__titulo">{past ? `Movimento de ${past}` : "Movimento de hoje"}</h2>
       <div className="cx-movimento__barra">
-        <PlateSearch value={filters.plate ?? ""} onChange={(plate) => onFilters({ plate: plate || undefined })} />
         {report ? <span className="cx-movimento__conta" aria-live="polite">{countLabel(report.total)}</span> : null}
       </div>
       {filtered ? (
@@ -264,24 +261,3 @@ function DetalheEntrada({ row, entry, yard, registered, reverse }: { readonly ro
 }
 
 const countLabel = (total: number) => (total === 0 ? "Nenhum lançamento" : total === 1 ? "1 lançamento" : `${total} lançamentos, do mais novo ao mais antigo`);
-
-/** A busca vai ao servidor; espera a digitação parar para não pedir uma consulta por tecla. */
-function PlateSearch({ value, onChange }: { readonly value: string; readonly onChange: (plate: string) => void }) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => { setDraft((current) => (normalizePlate(current) === value ? current : value)); }, [value]);
-  useEffect(() => {
-    const plate = normalizePlate(draft);
-    if (plate === value) return undefined;
-    const timer = window.setTimeout(() => onChange(plate), 350);
-    return () => window.clearTimeout(timer);
-    // Só a digitação dispara a busca; `value` que muda por fora já acertou o rascunho acima.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft]);
-  return (
-    <label className="pat-os-search">
-      <Search size={14} aria-hidden="true" />
-      <span className="sr-only">Procurar placa no dia</span>
-      <input type="search" value={draft} placeholder="Procurar placa no dia" onChange={(event) => setDraft(event.currentTarget.value)} />
-    </label>
-  );
-}

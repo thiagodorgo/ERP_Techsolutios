@@ -1,3 +1,4 @@
+import { StatePanel, StaleDataBanner } from "../../../../components/patterns";
 import { UserCheck } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useState } from "react";
@@ -10,12 +11,10 @@ import { changedFieldLabels, formatAuthorizationDay, isAutomaticallyManagedRelea
 import type { CardSaveResult, InvoiceRecipientRole, RecipientContactInput, RecipientContactKey, RecipientInput, RecipientRelationship, ReleaseCheckDto, ReleaseConflict, ReleaseDto } from "../release.types";
 import { DOCUMENT_TYPE_BY_REQUIREMENT, DocumentoExigido } from "./DocumentoExigido";
 import { MudouNoServidor, shownVersion, type ServerChange } from "./TransporteLiberacao";
-
 // Dossiê da liberação (release:process) — QUEM RETIRA (nome + documento + relação) + CHECKLIST de requisitos (I9,
 // snapshot do perfil). §2.8: o documento é digitado no console autenticado e renderiza APENAS no comprovante art.
 // 24 — o resumo aqui mostra só nome + relação. White-label: "proprietário / quem retira", NUNCA "polícia".
-const summaryBox: CSSProperties = { display: "flex", alignItems: "center", gap: 10, padding: 12, borderRadius: 8, background: "var(--tela-info-fundo)", border: "1px solid var(--tela-info-borda)", marginBottom: 12 };
-const checkRow: CSSProperties = { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, padding: "10px 0", borderTop: "1px solid var(--tela-neutro-fundo)" };
+
 
 const INVOICE_LABELS: Readonly<Record<string, string>> = { OWNER: "Proprietário", ATTORNEY: "Procurador", DRIVER: "Condutor" };
 
@@ -33,11 +32,7 @@ const CONTACT_FIELDS: readonly { readonly key: RecipientContactKey; readonly lab
 ];
 const hasPersonalContact = (contact: RecipientContactInput): boolean => Object.keys(contact).some((key) => key !== "releaseDateInformed");
 // Escolhas e contato sem a moldura do navegador; pessoa e nota lado a lado quando cabem.
-const group: CSSProperties = { border: 0, margin: 0, padding: 0, minWidth: 0 };
-const groupTitle: CSSProperties = { padding: 0, marginBottom: "var(--space-4)", fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--text-secondary)" };
-const choice: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", minHeight: 32, fontSize: "var(--text-sm)", cursor: "pointer" };
-const choiceGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "var(--space-12)" };
-const contactGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "var(--space-10)", alignItems: "start" };
+
 
 export function DossieLiberacao({
   processId,
@@ -250,7 +245,7 @@ export function DossieLiberacao({
       ) : null}
 
       {release.recipientName ? (
-        <div style={summaryBox}>
+        <div className="ondas-dossieliberacao-1" >
           <UserCheck size={18} aria-hidden color="var(--tela-info)" />
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <strong style={{ fontSize: 14, color: "var(--text-strong)" }}>{release.recipientName}</strong>
@@ -263,29 +258,29 @@ export function DossieLiberacao({
 
       {canProcess ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 8 }}>
-          <div style={choiceGrid}>
-          <fieldset style={group}>
-            <legend style={groupTitle}>Escolha a pessoa que retira</legend>
+          <div className="ondas-dossieliberacao-2" >
+          <fieldset className="ondas-dossieliberacao-3" >
+            <legend className="ondas-dossieliberacao-4" >Escolha a pessoa que retira</legend>
             {people.loading ? <p>Carregando pessoas…</p> : null}
-            {people.denied ? <p>Acesso não permitido às pessoas deste processo.</p> : null}
+            {people.denied ? <StatePanel embedded tone="forbidden" title="Acesso não permitido às pessoas deste processo." detail={null} /> : null}
             {people.error ? <p role="alert">{people.error} <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></p> : null}
-            {people.stale ? <Alert title="Dados desatualizados" tone="warning">Atualize as pessoas antes de salvar a retirada. <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></Alert> : null}
-            {eligible.map((person) => <label key={person.id} style={choice}><input type="radio" name="recipient-party" checked={selectedPartyId === person.partyId} onChange={() => choosePerson(person.partyId)} /> {person.roleLabel} · {person.snapshot.displayName}</label>)}
+            {people.stale ? <><StaleDataBanner lastUpdatedAt={null} onRetry={() => void people.reload()} /><p role="status">Atualize as pessoas antes de salvar a retirada</p></> : null}
+            {eligible.map((person) => <label key={person.id} className="ondas-dossieliberacao-5" ><input type="radio" name="recipient-party" checked={selectedPartyId === person.partyId} onChange={() => choosePerson(person.partyId)} /> {person.roleLabel} · {person.snapshot.displayName}</label>)}
             {eligible.length === 0 ? <p>Registre a pessoa no cartão Pessoas do processo antes de indicar quem retira.</p> : null}
           </fieldset>
-          <fieldset style={group}>
-            <legend style={groupTitle}>Quem recebe a nota</legend>
-            {invoiceRoles.map((role) => <label key={role} style={choice}><input type="radio" name="invoice-recipient" checked={invoiceRecipient === role} onChange={() => chooseInvoice(role)} /> {role === "OWNER" ? "Proprietário" : role === "ATTORNEY" ? "Procurador" : "Condutor"}</label>)}
+          <fieldset className="ondas-dossieliberacao-3" >
+            <legend className="ondas-dossieliberacao-4" >Quem recebe a nota</legend>
+            {invoiceRoles.map((role) => <label key={role} className="ondas-dossieliberacao-5" ><input type="radio" name="invoice-recipient" checked={invoiceRecipient === role} onChange={() => chooseInvoice(role)} /> {role === "OWNER" ? "Proprietário" : role === "ATTORNEY" ? "Procurador" : "Condutor"}</label>)}
             {invoiceRoles.length === 0 ? <p>Nenhuma pessoa ativa apta a receber a nota.</p> : null}
           </fieldset>
           </div>
           {selected && thirdParty ? <label className="ui-field" htmlFor="release-recipient-authorization"><span>Autorização do terceiro *</span><input id="release-recipient-authorization" className="ui-input" value={authorization} onChange={(event) => { touch(); setAuthorization(event.target.value); }} /></label> : null}
           {selected?.role === "ATTORNEY" ? <p>Procurador: confira a referência da procuração no cadastro da pessoa antes de salvar.</p> : null}
-          <fieldset style={group}>
-            <legend style={groupTitle}>Contato de quem retira</legend>
+          <fieldset className="ondas-dossieliberacao-3" >
+            <legend className="ondas-dossieliberacao-4" >Contato de quem retira</legend>
             {personChanged ? <p>Em branco, valem o telefone e o endereço do cadastro desta pessoa.</p> : null}
             {!personChanged && !canReadPersonal && contactOnFile ? <p>Telefone e rua já informados. Você não vê os dados gravados: preencha só o que for mudar.</p> : null}
-            <div style={contactGrid}>
+            <div className="ondas-dossieliberacao-6" >
               {CONTACT_FIELDS.map(({ key, ...field }) => key === "recipientPostalCode" ? (
                 // A chave por pessoa descarta a resposta de um CEP digitado para a pessoa anterior.
                 <CepField
@@ -363,7 +358,7 @@ export function DossieLiberacao({
               const documentType = Object.hasOwn(DOCUMENT_TYPE_BY_REQUIREMENT, check.code) ? DOCUMENT_TYPE_BY_REQUIREMENT[check.code] : undefined;
               const yardExit = check.code === "YARD_EXIT_INSPECTION";
               return (
-              <div key={check.id} style={checkRow} role="listitem" aria-busy={saving || undefined}>
+              <div key={check.id} className="ondas-dossieliberacao-7"  role="listitem" aria-busy={saving || undefined}>
                 <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                   <span style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-8)", fontSize: 14, color: "var(--text-strong)" }}>
                     {check.label}

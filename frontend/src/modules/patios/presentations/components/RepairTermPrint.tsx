@@ -1,3 +1,4 @@
+import { StatePanel } from "../../../../components/patterns/StatePanel";
 import { FilePlus2, Printer, X } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useState } from "react";
@@ -164,11 +165,11 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
         <div style={body}>
           <div className="repair-term-noprint" style={termColumns}>
             {load.status === "loading" ? <div role="status" aria-label="Carregando o documento"><Skeleton lines={6} /></div> : null}
-            {load.status === "forbidden" ? <Alert title="Acesso não permitido" tone="warning">O seu perfil não pode ver os documentos deste processo.</Alert> : null}
+            {load.status === "forbidden" ? <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail={<>O seu perfil não pode ver os documentos deste processo.</>} /> : null}
             {load.status === "error" ? (
-              <Alert title="Não foi possível carregar o documento" tone="danger">
+              <StatePanel embedded tone="error" title="Não foi possível carregar o documento" detail={<>
                 <button type="button" className="pat-btn" onClick={retry}>Tentar de novo</button>
-              </Alert>
+              </>} />
             ) : null}
             {error ? <div role="alert"><Alert title="A impressão não foi registrada" tone="danger">{error}</Alert></div> : null}
             {load.status === "ready" ? (
