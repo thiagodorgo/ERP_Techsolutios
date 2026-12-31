@@ -43,6 +43,7 @@ import { ReportService } from "../src/modules/reports/report.service.js";
 import { FINANCIAL_VIEW_PROFILES, type FinancialReportFilters, type FinancialReportView } from "../src/modules/reports/report.types.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { concederOrganizacao } from "./helpers/financeiro-montagem.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import {
   buildApplicationName, captureSettled, expectAllFulfilled, expectRejected,
   waitForOwnBlockedOrSettled, withApplicationName,
@@ -1219,7 +1220,7 @@ test("D-DONO-3012: a quitada a menor entra quitada, o caixa recebe só o pago e 
 test("ficha de complemento: a conta bancária e a pessoa nascem antes do dinheiro, e repetir a carga não duplica", async (t) => {
   const { admin, role, where, operator, input, rows, actor, snapshot } = await createMoneyFixture(t);
   const conta = (ct_id: string, change: Record<string, string | null> = {}): M04SourceRow => ({ sourceKey: ct_id, row: {
-    ct_id, ct_banco: "7", ct_cliente_forn: "81", ct_receber_pagar: "R", ct_valor: "125,12", ct_emissao: "2020-01-01", ct_vencto: "2020-02-01",
+    ct_id, ct_empresa: "1", ct_banco: "7", ct_cliente_forn: "81", ct_receber_pagar: "R", ct_valor: "125,12", ct_emissao: "2020-01-01", ct_vencto: "2020-02-01",
     ct_quitado: "S", ct_pagto: "2020-02-01", ct_valorpago: "125,12", ct_canc: "N", ct_apagado: "N", ct_tipdoc: "55", ...change,
   } });
   const contas = [conta("1"), conta("2", { ct_receber_pagar: "P", ct_cliente_forn: "82" }), conta("3", { ct_banco: "8" })];
@@ -1234,8 +1235,15 @@ test("ficha de complemento: a conta bancária e a pessoa nascem antes do dinheir
     },
   }, { sourceSnapshot, rows: [{ dc_id: "55", dc_descricao: "PIX", dc_apagado: "N" }] }, {
     partyRoles: { sourceSnapshot, rows: [{ pe_id: "81", pe_cliente: "S", pe_fornecedor: "N" }, { pe_id: "82", pe_cliente: "N", pe_fornecedor: "S" }] },
+    yards: { sourceSnapshot, rows: [["5", "1", "N"], ["6", "2", "N"], ["9", "2", "N"]].map(([pa_id, pa_empresa, pa_apagado]) => ({ pa_id, pa_empresa, pa_apagado })) },
     ...(sheet !== undefined && { sheet: { version: 1, sourceSnapshot, ...(sheet as object) } }),
   });
+  const yard = await admin.yard.create({ data: { ...where, branch_id: await insertFilialSql(admin, input.tenantId), name: "Pátio sintético", address: "Endereço sintético" } });
+  const links = () => admin.supplierAccessScope.findMany({ where, orderBy: { id: "asc" } });
+  const mapYard = () => admin.legacyImportBatch.findFirstOrThrow({ where }).then(({ id }) => admin.legacyRecordMap.create({ data: {
+    ...where, source_system: input.sourceSystem, source_table: "patios", source_key: "5", source_key_normalized: "5",
+    target_model: "Yard", target_id: yard.id, relation_type: "1:1", import_batch_id: id,
+  } }));
   const registries = () => Promise.all([
     admin.financialAccount.findMany({ where: { ...where, name: { contains: "sintética" } }, orderBy: { id: "asc" } }),
     admin.customer.findMany({ where, orderBy: { id: "asc" } }), admin.supplier.findMany({ where, orderBy: { id: "asc" } }),
@@ -1250,6 +1258,10 @@ test("ficha de complemento: a conta bancária e a pessoa nascem antes do dinheir
     accounts: [{ legacyKey: "7", fill: { kind: "bank", bankName: "Banco Sintético", agency: "0001", accountNumber: "12345-6" } }],
     people: [{ legacyKey: "81", fill: { document: "529.982.247-25" } }, { legacyKey: "82", fill: { document: "11.222.333/0001-81" } }],
   };
+  await assert.rejects(load("sem-patio", sheet), /legacy_import_blocking_issues_open/);
+  assert.deepEqual([(await registries())[2], await links()], [none[2], []], "o pátio provado ainda não existe no sistema: o fornecedor espera");
+  assert.equal((await snapshot())[1].length, 1, "e a conta dele também");
+  await mapYard();
   await assert.rejects(load("com-ficha", sheet), /legacy_import_blocking_issues_open/, "a conta do banco 8, sem ficha, segue na lista");
   const [, titles, entries] = await snapshot();
   assert.deepEqual(titles.map(({ status, amount }) => [status, amount.toString()]), [["paid", "125.12"], ["paid", "125.12"]]);
@@ -1258,9 +1270,15 @@ test("ficha de complemento: a conta bancária e a pessoa nascem antes do dinheir
   assert.deepEqual([created?.kind, created?.agency, created?.account_number], ["bank", "0001", "12345-6"]);
   assert.deepEqual(entries.map(({ account_id }) => account_id), [created?.id, created?.id]);
   assert.deepEqual([customers.length - none[1].length, suppliers.length - none[2].length], [1, 1]);
+  const linked = await links();
+  const newborn = suppliers.find(({ id }) => !none[2].some((old) => old.id === id));
+  assert.deepEqual(linked.map(({ supplier_id, scope_type, yard_id, is_active, created_by }) => [supplier_id, scope_type, yard_id, is_active, created_by]),
+    [[newborn?.id, "YARD", yard.id, true, operator.id]], "o fornecedor nasce com o pátio das contas dele");
+  assert.equal(await admin.auditLog.count({ where: { ...where, action: "supplier.access_scopes_reconciled", entity_id: newborn!.id } }), 1);
 
   const before = await snapshot();
   await assert.rejects(load("com-ficha-2", sheet), /legacy_import_blocking_issues_open/);
   assert.deepEqual((await snapshot()).slice(0, 3), before.slice(0, 3), "a recarga não cria dinheiro");
   assert.deepEqual(await registries(), [accounts, customers, suppliers], "nem cadastro");
+  assert.deepEqual(await links(), linked, "nem vínculo");
 });

@@ -251,6 +251,8 @@ export type M04SourceProof = {
     | M04SheetBankAccount;
   /** O que a ficha completou na pessoa. Nunca troca o que o retrato já traz: valor diferente é conflito de cadastro. */
   readonly partyCompletion?: { readonly document?: string; readonly phone?: string; readonly email?: string };
+  /** Pátios antigos do fornecedor, provados pelas contas dele ou escolhidos na ficha. Sem pátio ele não nasce (D-DONO-2312). */
+  readonly supplierYards?: readonly string[];
   /** Classificação do estado legado da conta, comprovada pelo mapa do extrator. A porta nunca infere estado por nome ou valor. */
   readonly accountState?: { readonly state: string; readonly isTest: boolean };
   /** Vínculo do produtor M04-05: origem `bancos` comprovada da conta competente que recebe os fatos financeiros da conta. */
@@ -271,7 +273,7 @@ export type M04AccountPartyDecision =
   | { readonly motive: M04CatalogHoldMotive }
   | { readonly kind: "FinancialAccount"; readonly name: string; readonly bank: NonNullable<M04SourceProof["bankAccount"]> }
   | { readonly kind: "Customer" | "Supplier"; readonly name: string; readonly document: string;
-      readonly documentInput: string; readonly phone?: string; readonly email?: string };
+      readonly documentInput: string; readonly phone?: string; readonly email?: string; readonly yards: readonly string[] };
 
 function m04Text(value: unknown, limit: number): string | undefined {
   const trimmed = typeof value === "string" ? value.trim() : "";
@@ -359,8 +361,9 @@ function planM04AccountParty(
   if ((documents.get(document) ?? 0) > 1) return { motive: "conflito_de_cadastro" };
   const phone = own.phone ?? filled.phone;
   const email = own.email ?? filled.email;
-  if (!phone && !email) return held;
-  return { kind, name, document, documentInput, phone, email };
+  const yards = kind === "Supplier" ? proof.supplierYards ?? [] : [];
+  if (!phone && !email || kind === "Supplier" && !yards.length) return held;
+  return { kind, name, document, documentInput, phone, email, yards };
 }
 
 /** Pré-arquivo da origem lido pelo executor: primeira carga encerrada que ficou histórica no acervo privado. */

@@ -21,6 +21,8 @@ export type M04RegistrySheet = {
   readonly sourceSnapshot: string;
   readonly accounts: readonly M04SheetEntry[];
   readonly people: readonly M04SheetEntry[];
+  /** Pátios vivos do retrato, para quem preenche saber que código responder. */
+  readonly yards: readonly { readonly legacyKey: string; readonly name: string }[];
 };
 export type M04SheetSource = {
   readonly sourceSnapshot: string;
@@ -28,11 +30,14 @@ export type M04SheetSource = {
   readonly people: readonly LegacyRow[];
   /** `pe_id`, `pe_cliente` e `pe_fornecedor`: as marcas de papel ficam fora do recorte de colunas da carga. */
   readonly partyRoles: readonly LegacyRow[];
+  /** `pa_id`, `pa_descricao`, `pa_empresa` e `pa_apagado`: o cadastro de pátios também fica fora do recorte da carga. */
+  readonly yards: readonly LegacyRow[];
+  readonly bills: readonly LegacyRow[];
 };
 export type M04SheetRefusal = { readonly table: "bancos" | "pessoas"; readonly legacyKey: string; readonly field: string; readonly reason: "invalid" | "differs_from_snapshot" };
 
 const ACCOUNT_FIELDS = ["kind", "bankName", "agency", "accountNumber"] as const;
-const PERSON_FIELDS = ["document", "phone", "email", "role"] as const;
+const PERSON_FIELDS = ["document", "phone", "email", "role", "yards"] as const;
 const ROLES: Readonly<Record<string, M04PartyRole>> = { cliente: "Customer", fornecedor: "Supplier" };
 const text = (value: unknown): string => value === null || value === undefined ? "" : String(value).trim();
 const mark = (value: unknown): string => text(value).toUpperCase();
@@ -44,10 +49,34 @@ export function legacyPartyRole(row: LegacyRow | undefined): M04PartyRole | unde
   return marks === "SN" ? "Customer" : marks === "NS" ? "Supplier" : undefined;
 }
 
+const liveYards = (source: M04SheetSource) => source.yards.filter((row) => text(row.pa_id) && mark(row.pa_apagado) === "N");
+
+/**
+ * Pátios que as contas da pessoa provam. A conta não cita pátio, só a empresa antiga: ela prova quando essa empresa tem um único
+ * pátio vivo. Basta uma conta de empresa sem pátio ou com vários para nada ficar provado, e a ficha pergunta.
+ */
+function provenYards(source: M04SheetSource): ReadonlyMap<string, readonly string[]> {
+  const byCompany = new Map<string, string[]>();
+  for (const row of liveYards(source)) {
+    const company = text(row.pa_empresa);
+    if (company) byCompany.set(company, [...(byCompany.get(company) ?? []), text(row.pa_id)]);
+  }
+  const proven = new Map<string, Set<string>>();
+  const unproven = new Set<string>();
+  for (const bill of source.bills) {
+    const person = text(bill.ct_cliente_forn);
+    const [yard, ...others] = byCompany.get(text(bill.ct_empresa)) ?? [];
+    if (!yard || others.length) unproven.add(person);
+    else proven.set(person, (proven.get(person) ?? new Set()).add(yard));
+  }
+  return new Map([...proven].filter(([person]) => !unproven.has(person)).map(([person, yards]) => [person, [...yards].sort()]));
+}
+
 /** O que falta em cada cadastro usado. Quem o retrato já completa não aparece; quem está apagado ou inativo não se completa por ficha. */
 export function buildM04RegistrySheet(source: M04SheetSource, used: { readonly accounts: ReadonlySet<string>; readonly people: ReadonlySet<string> }): M04RegistrySheet {
   const roles = new Map(source.partyRoles.map((row) => [text(row.pe_id), row]));
-  const byKey = (a: M04SheetEntry, b: M04SheetEntry) => a.legacyKey.localeCompare(b.legacyKey, "pt-BR", { numeric: true });
+  const yardsOf = provenYards(source);
+  const byKey = (a: { readonly legacyKey: string }, b: { readonly legacyKey: string }) => a.legacyKey.localeCompare(b.legacyKey, "pt-BR", { numeric: true });
   const accounts = source.accounts
     .filter((row) => used.accounts.has(text(row.bc_id)) && mark(row.bc_apagado) === "N")
     .map((row) => ({ legacyKey: text(row.bc_id), name: text(row.bc_descricao), missing: [...ACCOUNT_FIELDS], fill: empty(ACCOUNT_FIELDS) }));
@@ -55,13 +84,15 @@ export function buildM04RegistrySheet(source: M04SheetSource, used: { readonly a
     .filter((row) => used.people.has(text(row.pe_id)) && mark(row.pe_apagado) === "N" && isM04PartyActive("pessoas", row))
     .flatMap((row) => {
       const facts = m04PartyFacts("pessoas", row);
+      const role = legacyPartyRole(roles.get(text(row.pe_id)));
       const missing = [
         ...(facts.document ? [] : ["document"]), ...(facts.phone || facts.email ? [] : ["contact"]),
-        ...(legacyPartyRole(roles.get(text(row.pe_id))) ? [] : ["role"]),
+        ...(role ? [] : ["role"]), ...(role === "Customer" || yardsOf.has(text(row.pe_id)) ? [] : ["yards"]),
       ];
       return missing.length ? [{ legacyKey: text(row.pe_id), name: text(row.pe_razao), missing, fill: empty(PERSON_FIELDS) }] : [];
     });
-  return { version: 1, sourceSnapshot: source.sourceSnapshot, accounts: accounts.sort(byKey), people: people.sort(byKey) };
+  const yards = liveYards(source).map((row) => ({ legacyKey: text(row.pa_id), name: text(row.pa_descricao) }));
+  return { version: 1, sourceSnapshot: source.sourceSnapshot, accounts: accounts.sort(byKey), people: people.sort(byKey), yards: yards.sort(byKey) };
 }
 
 function readEntries(value: unknown, known: ReadonlySet<string>, fields: readonly string[]): ReadonlyMap<string, Fill> {
@@ -99,7 +130,7 @@ function accept<T>(parse: (value: string) => T | undefined, value: string | null
  */
 export function readM04RegistrySheet(source: M04SheetSource, sheet?: unknown) {
   const refusals: M04SheetRefusal[] = [];
-  const proofs = new Map<string, Pick<M04SourceProof, "bankAccount" | "partyCompletion" | "financialPartyRole">>();
+  const proofs = new Map<string, Pick<M04SourceProof, "bankAccount" | "partyCompletion" | "financialPartyRole" | "supplierYards">>();
   const peopleById = new Map(source.people.map((row) => [text(row.pe_id), row]));
   const given = sheet as Partial<M04RegistrySheet> | undefined;
   if (given !== undefined) {
@@ -126,6 +157,8 @@ export function readM04RegistrySheet(source: M04SheetSource, sheet?: unknown) {
   }
 
   const roles = new Map(source.partyRoles.map((row) => [text(row.pe_id), row]));
+  const yardsOf = provenYards(source);
+  const knownYards = new Set(liveYards(source).map((row) => text(row.pa_id)));
   for (const [legacyKey, row] of peopleById) {
     const fill = people.get(legacyKey) ?? {};
     const refuse = (field: string, reason: M04SheetRefusal["reason"] = "invalid") => () => { refusals.push({ table: "pessoas", legacyKey, field, reason }); };
@@ -135,6 +168,10 @@ export function readM04RegistrySheet(source: M04SheetSource, sheet?: unknown) {
     const email = accept(parseOptionalEmail, fill.email, refuse("email"));
     const role = text(fill.role) ? ROLES[text(fill.role).toLowerCase()] : undefined;
     if (text(fill.role) && !role) refuse("role")();
+    const chosen = [...new Set(text(fill.yards).split(",").map(text).filter(Boolean))];
+    // Cliente não tem vínculo de pátio; código que não é de pátio vivo do retrato também não serve.
+    if (text(fill.yards) && (!chosen.length || chosen.some((yard) => !knownYards.has(yard))
+      || (legacyPartyRole(roles.get(legacyKey)) ?? role) === "Customer")) refuse("yards")();
     const invalid = refusals.length !== before;
     const marked = legacyPartyRole(roles.get(legacyKey));
     const own = m04PartyFacts("pessoas", row);
@@ -142,10 +179,16 @@ export function readM04RegistrySheet(source: M04SheetSource, sheet?: unknown) {
     if (phone && own.phoneText && own.phoneText.replace(/\D/g, "") !== phone.replace(/\D/g, "")) refuse("phone", "differs_from_snapshot")();
     if (email && own.emailText && own.emailText.toLowerCase() !== email.toLowerCase()) refuse("email", "differs_from_snapshot")();
     if (role && marked && role !== marked) refuse("role", "differs_from_snapshot")();
+    // A ficha pode somar pátio ao que as contas provam, nunca tirar.
+    const proven = yardsOf.get(legacyKey) ?? [];
+    const dropped = chosen.length > 0 && proven.some((yard) => !chosen.includes(yard));
+    if (dropped) refuse("yards", "differs_from_snapshot")();
+    const supplierYards = dropped ? [] : chosen.length ? chosen : proven;
     // Papel divergente ou campo recusado tira a prova do papel, e a pessoa inteira espera: nada entra pela metade.
     const financialPartyRole = invalid || (role && marked && role !== marked) ? undefined : marked ?? role;
     proofs.set(JSON.stringify(["pessoas", legacyKey]), {
       ...(financialPartyRole && { financialPartyRole }),
+      ...(financialPartyRole === "Supplier" && supplierYards.length > 0 && { supplierYards }),
       ...((document || phone || email) && { partyCompletion: { ...(document && { document }), ...(phone && { phone }), ...(email && { email }) } }),
     });
   }
@@ -217,13 +260,13 @@ export function previewM04Registry(prepared: Pick<M04ArchivePlan, "units">) {
 type M04SnapshotRows = { readonly sourceSnapshot?: unknown; readonly rows?: unknown };
 
 /**
- * O que a carga financeira lê: a projeção do retrato, o cadastro de formas de pagamento, as marcas de papel e a ficha. Tudo tem de
+ * O que a carga financeira lê: a projeção do retrato, o cadastro de formas de pagamento, as marcas de papel, os pátios e a ficha. Tudo tem de
  * ser do mesmo retrato. A carga e o comando da ficha passam por aqui, para o ensaio medir exatamente o que a virada faria.
  */
 export function composeLegacyM04Finance(
   input: RunLegacyImportInput,
   documentTypes: M04SnapshotRows | undefined,
-  { partyRoles, sheet }: { readonly partyRoles?: M04SnapshotRows; readonly sheet?: unknown } = {},
+  { partyRoles, yards, sheet }: { readonly partyRoles?: M04SnapshotRows; readonly yards?: M04SnapshotRows; readonly sheet?: unknown } = {},
 ) {
   if (!input.m04Projection) throw new Error("legacy_m04_projection_required");
   if (!Array.isArray(documentTypes?.rows) || !documentTypes.rows.length) throw new Error("legacy_m04_document_types_required");
@@ -235,8 +278,11 @@ export function composeLegacyM04Finance(
   }
   if (!Array.isArray(partyRoles?.rows)) throw new Error("legacy_m04_party_roles_required");
   if (partyRoles.sourceSnapshot !== input.sourceSnapshot) throw new Error("legacy_m04_party_roles_snapshot_mismatch");
+  if (!Array.isArray(yards?.rows)) throw new Error("legacy_m04_yards_required");
+  if (yards.sourceSnapshot !== input.sourceSnapshot) throw new Error("legacy_m04_yards_snapshot_mismatch");
   const source: M04SheetSource = {
     sourceSnapshot: input.sourceSnapshot, accounts, people: (rows.pessoas ?? []).map(({ row }) => row), partyRoles: partyRoles.rows,
+    yards: yards.rows, bills: (rows.contas ?? []).map(({ row }) => row),
   };
   const registry = readM04RegistrySheet(source, sheet);
   return {
@@ -247,10 +293,10 @@ export function composeLegacyM04Finance(
 
 /** Prepara a carga sem banco e devolve o que a ficha precisa pedir e quantas contas entrariam. Não grava nada. */
 export function measureM04Registry(
-  request: { readonly input: RunLegacyImportInput; readonly documentTypes?: M04SnapshotRows; readonly partyRoles?: M04SnapshotRows },
+  request: { readonly input: RunLegacyImportInput; readonly documentTypes?: M04SnapshotRows; readonly partyRoles?: M04SnapshotRows; readonly yards?: M04SnapshotRows },
   sheet?: unknown,
 ) {
-  const { input, source, registry, prove } = composeLegacyM04Finance(request.input, request.documentTypes, { partyRoles: request.partyRoles, sheet });
+  const { input, source, registry, prove } = composeLegacyM04Finance(request.input, request.documentTypes, { partyRoles: request.partyRoles, yards: request.yards, sheet });
   if (!source || !registry) throw new Error("legacy_m04_party_roles_required");
   const { tenantId, sourceSystem, sourceSnapshot, extractorVersion, transformerVersion, dictionaryVersion, scope, m04Projection } = input;
   const prepared = prepareM04Archive(tenantId, sourceSystem,

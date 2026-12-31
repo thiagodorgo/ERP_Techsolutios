@@ -285,6 +285,15 @@ export class PrismaSupplierAccessUnit implements SupplierAccessUnit {
   }
 }
 
+/** Vínculos do fornecedor recém-criado por carga: a mesma escrita e a mesma auditoria do cadastro. O chamador já provou os pátios. */
+export async function linkNewSupplierYards(
+  tx: Prisma.TransactionClient, actor: SupplierUnitActor, supplierId: string, yardIds: readonly string[],
+): Promise<void> {
+  const unit = new PrismaSupplierAccessUnit(tx, tx as PrismaClient, actor);
+  for (const resourceId of yardIds) await unit.insertLink(supplierId, { type: "YARD", resourceId }, actor.userId);
+  await unit.recordScopeAudit(supplierId, actor.userId, { activated: yardIds.length, deactivated: 0 });
+}
+
 export function mapSupplierRecord(record: {
   readonly id: string;
   readonly tenant_id: string;

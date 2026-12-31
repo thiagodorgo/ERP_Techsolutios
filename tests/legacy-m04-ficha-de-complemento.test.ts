@@ -19,15 +19,16 @@ type Row = Record<string, string | null>;
 const CPF = "529.982.247-25";
 const CNPJ = "11.222.333/0001-81";
 const conta = (ct_id: string, change: Row = {}): Row => ({
-  ct_id, ct_receber_pagar: "R", ct_cliente_forn: "81", ct_banco: "7", ct_emissao: "2026-01-05", ct_vencto: "2026-01-20", ct_valor: "100.00",
+  ct_id, ct_empresa: "1", ct_receber_pagar: "R", ct_cliente_forn: "81", ct_banco: "7", ct_emissao: "2026-01-05", ct_vencto: "2026-01-20", ct_valor: "100.00",
   ct_quitado: "N", ct_canc: "N", ct_apagado: "N", ct_tipdoc: "55", ...change,
 });
 const banco = (bc_id: string, change: Row = {}): Row => ({ bc_id, bc_empresa: "1", bc_apagado: "N", bc_descricao: `Conta ${bc_id}`, ...change });
 const pessoa = (pe_id: string, change: Row = {}): Row => ({ pe_id, pe_empresa: "1", pe_razao: `Pessoa ${pe_id}`, pe_ativo: null, pe_apagado: "N", ...change });
+const patio = (pa_id: string, pa_empresa: string | null = "1", pa_apagado = "N") => ({ pa_id, pa_empresa, pa_apagado, pa_descricao: `Pátio ${pa_id}` });
 const papel = (pe_id: string, pe_cliente: string | null, pe_fornecedor: string | null) => ({ pe_id, pe_cliente, pe_fornecedor });
 
-const pedido = ({ contas = [conta("1")], bancos = [banco("7")], pessoas = [pessoa("81")], papeis = [papel("81", "S", "N")] }: {
-  contas?: Row[]; bancos?: Row[]; pessoas?: Row[]; papeis?: ReturnType<typeof papel>[];
+const pedido = ({ contas = [conta("1")], bancos = [banco("7")], pessoas = [pessoa("81")], papeis = [papel("81", "S", "N")], patios = [patio("5")] }: {
+  contas?: Row[]; bancos?: Row[]; pessoas?: Row[]; papeis?: ReturnType<typeof papel>[]; patios?: ReturnType<typeof patio>[];
 } = {}) => {
   const given: Record<string, { sourceKey: string; row: Row }[]> = {
     contas: contas.map((row) => ({ sourceKey: row.ct_id!, row })), bancos: bancos.map((row) => ({ sourceKey: row.bc_id!, row })),
@@ -41,7 +42,7 @@ const pedido = ({ contas = [conta("1")], bancos = [banco("7")], pessoas = [pesso
       m04Projection: { financialMoney: true as const, inventory, rows, manifest: Object.fromEntries(tables.map((table) => [table, rows[table]!.length])) },
     },
     documentTypes: { sourceSnapshot: "retrato-1", rows: [{ dc_id: "55", dc_descricao: "PIX", dc_apagado: "N" }] },
-    partyRoles: { sourceSnapshot: "retrato-1", rows: papeis },
+    partyRoles: { sourceSnapshot: "retrato-1", rows: papeis }, yards: { sourceSnapshot: "retrato-1", rows: patios },
   };
 };
 type Pedido = ReturnType<typeof pedido>;
@@ -122,6 +123,44 @@ test("texto do retrato que não cabe no cadastro continua informado: a ficha nã
   assert.deepEqual(entra(pedido({ pessoas: [pessoa("81", { pe_fone: "(11)   98765   -   4321" })] })), ENTRA, "o mesmo número, só espaçado, não é conflito");
 });
 
+test("fornecedor só nasce com pátio: das contas dele quando o retrato prova, senão da ficha", () => {
+  const cheia = { pe_cpfcnpj: CPF, pe_email: "a@example.invalid" };
+  const paga = (id: string, change: Row = {}) => conta(id, { ct_receber_pagar: "P", ...change });
+  const pede = (contas: Row[], patios: ReturnType<typeof patio>[], papeis = [papel("81", "N", "S")]) => pedido({ contas, patios, papeis, pessoas: [pessoa("81", cheia)] });
+  const falta = (request: Pedido) => measureM04Registry(request).sheet.people.map(({ missing }) => missing);
+  const provado = pede([paga("1")], [patio("5"), patio("6", "2"), patio("7", "1", "S")]);
+  assert.deepEqual(entra(provado, CONTA_CHEIA, {}), ENTRA, "a empresa da conta tem um só pátio vivo");
+  assert.deepEqual(falta(provado), []);
+  const cinco = [patio("5"), patio("6")];
+  for (const [motivo, request] of Object.entries({
+    "empresa com dois pátios": pede([paga("1")], cinco), "empresa sem pátio": pede([paga("1")], [patio("5", "2")]),
+    "só pátio apagado": pede([paga("1")], [patio("5", "1", "S")]), "conta sem empresa": pede([paga("1", { ct_empresa: null })], [patio("5"), patio("6", null)]),
+    "outra conta dele, mesmo no histórico, não prova": pede([paga("1"), paga("2", { ct_empresa: "3", ct_canc: "S" })], [patio("5"), patio("6")].map((row, i) => i ? { ...row, pa_empresa: "2" } : row)),
+  })) {
+    assert.deepEqual(falta(request), [["yards"]], motivo);
+    assert.deepEqual(entra(request, CONTA_CHEIA, {}), { pessoa_incompleta: "1/10000" }, motivo);
+  }
+  const aberto = pede([paga("1")], cinco);
+  for (const yards of ["5", " 5 , 6 ", "6"]) assert.deepEqual(entra(aberto, CONTA_CHEIA, { yards }), ENTRA, yards);
+  for (const yards of ["50", "5,50", ",", "Pátio 5"]) {
+    const { refusals, destinations } = measureM04Registry(aberto, ficha({ 7: CONTA_CHEIA }, { 81: { yards } }));
+    assert.deepEqual(refusals.map(({ field, reason }) => [field, reason]), [["yards", "invalid"]], yards);
+    assert.equal(destinations[0]!.reason, "pessoa_incompleta");
+  }
+  assert.deepEqual(entra(pede([paga("1")], [patio("5"), patio("7", "1", "S"), patio("6", "2")]), CONTA_CHEIA, { yards: "7" }), { pessoa_incompleta: "1/10000" }, "pátio apagado não serve");
+  assert.deepEqual(entra(provado, CONTA_CHEIA, { yards: "5,6" }), ENTRA, "a ficha pode somar pátio ao provado");
+  assert.deepEqual(entra(provado, CONTA_CHEIA, { yards: "6" }), { pessoa_incompleta: "1/10000" }, "e não pode tirar o provado");
+  const yardsDe = (request: Pedido, fill: Row = {}) => measureM04Registry(request, ficha({}, { 81: fill })).prepared.units.flat()
+    .map(({ accountParty }) => accountParty).filter((party) => party && "document" in party).map((party) => (party as { yards: readonly string[] }).yards);
+  const duas = pede([paga("1"), paga("2", { ct_empresa: "2" })], [patio("5"), patio("6", "2")]);
+  assert.deepEqual([yardsDe(provado), yardsDe(duas), yardsDe(aberto, { yards: "6, 5,6" })], [[["5"]], [["5", "6"]], [["6", "5"]]]);
+  assert.deepEqual(measureM04Registry(aberto).sheet.yards, [{ legacyKey: "5", name: "Pátio 5" }, { legacyKey: "6", name: "Pátio 6" }]);
+  const cliente = pede([conta("1")], cinco, [papel("81", "S", "N")]);
+  assert.deepEqual([falta(cliente), entra(cliente, CONTA_CHEIA, {})], [[], ENTRA], "cliente não tem vínculo de pátio");
+  assert.deepEqual(entra(cliente, CONTA_CHEIA, { yards: "5" }), { pessoa_incompleta: "1/10000" }, "resposta que não cabe não some calada");
+  assert.deepEqual(falta(pede([paga("1")], cinco, [papel("81", "S", "S")])), [["role", "yards"]]);
+});
+
 test("papel: só a marca clara vale; com as duas ou nenhuma a ficha decide, e o papel tem de servir à conta", () => {
   assert.equal(legacyPartyRole(papel("1", "S", "N")), "Customer");
   assert.equal(legacyPartyRole(papel("1", " n ", "s")), "Supplier");
@@ -169,6 +208,8 @@ test("a ficha é do mesmo retrato e só fala de cadastro que existe nele", () =>
   }
   assert.throws(() => measureM04Registry({ ...pedido(), partyRoles: { sourceSnapshot: "retrato-2", rows: [] } }), { message: "legacy_m04_party_roles_snapshot_mismatch" });
   assert.throws(() => measureM04Registry({ ...pedido(), partyRoles: undefined } as never), { message: "legacy_m04_party_roles_required" });
+  assert.throws(() => measureM04Registry({ ...pedido(), yards: { sourceSnapshot: "retrato-2", rows: [] } }), { message: "legacy_m04_yards_snapshot_mismatch" });
+  assert.throws(() => measureM04Registry({ ...pedido(), yards: undefined }), { message: "legacy_m04_yards_required" });
 });
 
 test("o comando grava a ficha fora do repositório, confere a preenchida e só mostra quantidades", async (t) => {

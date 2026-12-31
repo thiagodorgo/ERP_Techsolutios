@@ -26,6 +26,7 @@ import { parseServiceCatalogCreation } from "../service-catalog/service-catalog-
 import { ServiceCatalogError } from "../service-catalog/service-catalog.types.js";
 import { archiveLegacyM06, type M06ArchiveInput, type M06ArchiveCounters, type M06ArchiveTarget } from "./importers/m06.import.js";
 import { Prisma, type HistoricalLink, type HistoricalRecord, type LegacyImportBatch, type LegacyRecordMap, type PrismaClient } from "@prisma/client";
+import { linkNewSupplierYards } from "../suppliers/supplier-access-scope.repository.js";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
@@ -396,6 +397,7 @@ async function commitM04AccountParty(
   input: M04ArchiveProjectionInput,
   source: M04ArchiveEntry["origin"],
   decision: M04AccountPartyDecision,
+  resolveYard: (sourceKey: string) => Promise<string | null>,
 ): Promise<"created" | "reused" | "par_incompleto" | "conflito_de_cadastro"> {
   if ("motive" in decision) return decision.motive;
   const origin = {
@@ -444,7 +446,17 @@ async function commitM04AccountParty(
       });
       if (map) return supplier ? "reused" : "conflito_de_cadastro";
       if (supplier || await tx.customer.findFirst({ where: identity, select })) return "conflito_de_cadastro";
+      // Como no cadastro normal, o fornecedor nasce vinculado a pátio, com autor e auditoria do vínculo.
+      if (!actor) throw new Error("legacy_m04_financial_operator_required");
+      const yardIds = new Set<string>();
+      for (const yard of decision.yards) {
+        const yardId = await resolveYard(yard);
+        if (!yardId) return "par_incompleto";
+        yardIds.add(yardId);
+      }
+      if (!yardIds.size) return "par_incompleto";
       targetId = (await tx.supplier.create({ data, select })).id;
+      await linkNewSupplierYards(tx, { tenantId, userId: actor }, targetId, [...yardIds]);
     }
   }
   await tx.legacyRecordMap.create({
@@ -1604,7 +1616,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       const classification = entry.classification && !("archiveOnly" in entry.classification) ? entry.classification : undefined;
       if ((entry.institution || classification || entry.accountParty) && issues.length === 0) {
         const result = entry.accountParty
-          ? await commitM04AccountParty(tx, tenantId, input, origin, entry.accountParty)
+          ? await commitM04AccountParty(tx, tenantId, input, origin, entry.accountParty,
+            (yard) => this.resolveM04ArchiveYard(tx, tenantId, input.sourceSystem, yard))
           : classification
             ? await commitM04CatalogRow(tx, tenantId, input, origin, classification)
             : await this.persistM04Institution(tx, tenantId, input, origin.sourceKey, entry.institution!);
