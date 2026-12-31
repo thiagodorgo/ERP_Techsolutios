@@ -355,12 +355,15 @@ export async function createEphemeralRole(
   adminClient: PrismaClient,
   connectionString: string,
   criarCliente: (url: string) => PrismaClient = createPrismaClient,
+  options: { readonly sweepOrphans?: boolean } = {},
 ): Promise<EphemeralRole> {
   const roleName = `o6r_b01_${Date.now()}_${Math.random().toString(16).slice(2)}`;
   const rolePassword = `o6r-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
   await withRoleCatalogLock(adminClient, async (tx) => {
-    await sweepOrphanEphemeralRoles(tx);
+    // Um banco descartável pode compartilhar o cluster com bancos de outras suítes.
+    // Nesse caso o chamador só administra a própria role, com o mesmo lock e teardown.
+    if (options.sweepOrphans !== false) await sweepOrphanEphemeralRoles(tx);
     await tx.$executeRawUnsafe(
       `CREATE ROLE "${roleName}" LOGIN PASSWORD '${rolePassword.replace(/'/g, "''")}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`,
     );

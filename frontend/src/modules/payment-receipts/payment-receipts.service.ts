@@ -63,6 +63,7 @@ export function refusalMessageFor(cause: unknown): string | null {
   if (!(cause instanceof ApiError)) return null;
   if (cause.reason === "mixed_currency") return "Os valores deste período estão em mais de uma moeda e não podem ser somados. Escolha um pátio ou um período menor.";
   if (cause.reason === "period_invalid") return `Escolha um período de até ${MAX_PERIOD_DAYS} dias.`;
+  if (cause.reason === "payment_receipts_too_large") return "Há muitos recebimentos neste período. Reduza o período ou filtre o pátio.";
   return null;
 }
 
@@ -76,7 +77,7 @@ export function periodFits(from: string, to: string): boolean {
 const STATUSES: Readonly<Record<string, ReceiptStatus>> = {
   "a-repassar": "TO_PAY", enviado: "SENT", recebido: "RECEIVED", retido: "RETAINED", liberado: "RELEASED", devolvido: "REFUNDED", margem: "PLATFORM_MARGIN",
 };
-const METHODS: Readonly<Record<string, ReceiptMethod>> = { pix: "pix", credito: "credit_card", debito: "debit_card", boleto: "boleto", "sem-forma": "unknown" };
+const METHODS: Readonly<Record<string, ReceiptMethod>> = { pix: "pix", credito: "credit_card", debito: "debit_card", boleto: "boleto", dinheiro: "cash", cartao: "card", transferencia: "transfer", cheque: "check", "sem-forma": "unknown" };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /** Valor que o servidor recusaria não entra. */

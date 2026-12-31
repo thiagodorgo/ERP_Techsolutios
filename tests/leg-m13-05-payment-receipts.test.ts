@@ -198,7 +198,7 @@ test("T-RC-14 as portas exigem as três permissões e a resposta só tem campos 
   const { data } = JSON.parse(text);
   assert.deepEqual(Object.keys(data).sort(), ["heldPayments", "items", "limit", "offset", "period", "total", "totals"]);
   assert.deepEqual(Object.keys(data.items[0]).sort(), [
-    "amount", "branchId", "branchName", "confirmedOn", "currency", "holdReason", "id", "issuedOn", "paidOn", "partKind", "paymentId", "paymentMethod", "pendingAmount",
+    "amount", "branchId", "branchName", "confirmedOn", "currency", "holdReason", "id", "issuedOn", "origin", "paidOn", "partKind", "paymentId", "paymentMethod", "pendingAmount",
     "receivedAmount", "recipientId", "recipientKind", "recipientName", "refundedAmount", "removalDocumentNumber", "status", "vehiclePlate", "yardId", "yardName",
   ]);
   assert.deepEqual(data.items.map((item: { recipientName: string }) => item.recipientName), ["S. U.", "Organização"], "sem a leitura de dados pessoais, o nome do sócio sai mascarado");
@@ -242,19 +242,81 @@ test("T-RC-PLACA filtros aceitam placa parcial e forma não identificada sem amp
   }
 });
 
-test("T-RC-PLACA-SQL os dois conjuntos usam placa vinculada e forma nula antes de totalizar", async () => {
+test("T-RC-PLACA-SQL os três conjuntos usam placa e forma antes de totalizar", async () => {
   const { PrismaPaymentReceiptSource } = await import("../src/modules/reports/payment-receipts.repository.js");
   const queries: import("@prisma/client").Prisma.Sql[] = [];
   const tx = { $executeRaw: async () => 0, $queryRaw: async (sql: import("@prisma/client").Prisma.Sql) => { queries.push(sql); return []; } };
   const client = { $transaction: async (work: (value: typeof tx) => Promise<unknown>) => work(tx) };
   const source = new PrismaPaymentReceiptSource(client as unknown as import("@prisma/client").PrismaClient);
   await source.read({ ...PERIOD, tenantId, search: "ABC1", method: "unknown", yardIds: [yardId] });
-  assert.equal(queries.length, 2);
+  assert.equal(queries.length, 3);
   for (const sql of queries) {
     assert.match(sql.text, /p\."vehicle_plate".*ILIKE/);
-    assert.match(sql.text, /paid_by\."method" IS NULL/);
+    if (sql.text.includes('FROM "impound_manual_settlements"')) {
+      assert.match(sql.text, /s\."payment_method" IS NULL/);
+    } else {
+      assert.match(sql.text, /paid_by\."method" IS NULL/);
+    }
     assert.ok(sql.values.includes("%ABC1%"));
     assert.ok(sql.values.includes(tenantId));
     assert.ok(!sql.values.includes("unknown"), "sentinela não é uma forma gravada");
   }
+});
+
+
+test("T-BAL-01 balcão e on-line conservam origem e centavos na lista e nas duas exportações", async () => {
+  const { buildPaymentReceiptsExport } = await import("../src/modules/reports/payment-receipts.export.js");
+  const counter = fact({ id: "counter-act", paymentId: "counter-act", partKind: "COUNTER", origin: "counter", amount: "0.10", creditedAmount: "0.10", partStatus: "SETTLED", paymentMethod: "cash", grossAmount: "0.10", gatewayFee: "0.00", invoiceTax: "0.00", municipalTax: "0.00" });
+  const online = fact({ id: "online-part", paymentId: "online-act", amount: "0.20", creditedAmount: "0.20", partStatus: "SETTLED", grossAmount: "0.20" });
+  const report = build([counter, online]);
+  assert.deepEqual(report.items.map((item) => item.origin), ["counter", "online"]);
+  assert.equal(report.totals.amount, "0.30");
+  assert.equal(report.totals.received, "0.30");
+  const csv = buildPaymentReceiptsExport("csv", report, PERIOD).body.toString("utf8");
+  assert.match(csv, /Balcão/);
+  assert.match(csv, /On-line/);
+  assert.match(csv, /Dinheiro/);
+  for (const format of ["csv", "xlsx"] as const) {
+    const file = buildPaymentReceiptsExport(format, report, PERIOD);
+    const rows = format === "csv" ? file.body.toString("utf8").replace(/^\uFEFF/, "").split("\r\n").map((line) => line.split(";")) : readXlsx(file.body).rows.map((row) => row.cells.map((cell) => cell.text));
+    const valueIndex = rows[0]!.indexOf("Valor");
+    assert.equal(rows.find((row) => row[0] === "TOTAL")?.[valueIndex], report.totals.amount);
+    assert.equal(file.rowCount, 2);
+  }
+});
+
+test("T-BAL-02 consulta balcão uma vez na mesma transação e limita fatos antes de devolver totais", async () => {
+  const { PrismaPaymentReceiptSource } = await import("../src/modules/reports/payment-receipts.repository.js");
+  const queries: string[] = [];
+  const counter = fact({ id: "counter-act", paymentId: "counter-act", partKind: "COUNTER", origin: "counter", amount: "10.01", creditedAmount: "10.01", partStatus: "SETTLED" });
+  const tx = {
+    $executeRaw: async () => 1,
+    $queryRaw: async (sql: { text: string }) => {
+      queries.push(sql.text);
+      return sql.text.includes('FROM "impound_manual_settlements"') ? [counter] : [];
+    },
+  };
+  const client = { $transaction: async (work: (tx: unknown) => unknown) => work(tx) };
+  const source = new PrismaPaymentReceiptSource(client as never);
+  const dataset = await source.read({ ...PERIOD, tenantId, yardIds: [yardId] });
+  assert.deepEqual(dataset.facts.map((item) => item.id), ["counter-act"]);
+  assert.equal(queries.length, 3, "número fixo de consultas, independente das linhas");
+  const sql = queries.find((query) => query.includes('FROM "impound_manual_settlements"'))!;
+  assert.match(sql, /LIMIT/);
+});
+
+test("T-BAL-03 formas reais do balcão são filtros aceitos", () => {
+  for (const method of ["cash", "card", "transfer", "check"]) {
+    assert.equal(parsePaymentReceiptFilters({ ...PERIOD, method }).method, method);
+  }
+});
+
+test("T-BAL-04 limite de consulta recusa conjunto incompleto em vez de publicar total truncado", async () => {
+  const { PrismaPaymentReceiptSource, PAYMENT_RECEIPT_FACT_LIMIT } = await import("../src/modules/reports/payment-receipts.repository.js");
+  const tx = {
+    $executeRaw: async () => 1,
+    $queryRaw: async (sql: { text: string }) => sql.text.includes('FROM "impound_manual_settlements"') ? Array.from({ length: PAYMENT_RECEIPT_FACT_LIMIT + 1 }, () => fact()) : [],
+  };
+  const client = { $transaction: async (work: (tx: unknown) => unknown) => work(tx) };
+  await assert.rejects(new PrismaPaymentReceiptSource(client as never).read({ ...PERIOD, tenantId }), { statusCode: 422, reason: "payment_receipts_too_large" });
 });

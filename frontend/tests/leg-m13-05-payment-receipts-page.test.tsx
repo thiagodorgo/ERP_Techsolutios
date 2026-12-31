@@ -268,3 +268,26 @@ test("T-RC-WEB-PALETTE busca lateral consulta o servidor e abre a lista com plac
     assert.match(plain(page.root), /Placa: TST1/);
   } finally { await page.close(); }
 });
+
+test("T-BAL-WEB-01 balcão e on-line exibem origem e forma sem alterar valores do servidor", async () => {
+  receipts = reportOf([
+    fact(91, { origin: "counter", partKind: "COUNTER", partStatus: "SETTLED", amount: "0.10", creditedAmount: "0.10", paymentId: uuid(91), paymentMethod: "cash", recipientId: null, recipientName: null, recipientKind: null }),
+    fact(92, { amount: "0.20", creditedAmount: "0.20" }),
+  ]);
+  const page = await mount();
+  try {
+    assert.equal(lines(page.root).length, 2);
+    assert.match(plain(lines(page.root)[0]), /Balcão/);
+    assert.match(plain(lines(page.root)[1]), /On-line/);
+    await press(lines(page.root)[0], "recebimento de balcão");
+    const detail = plain(details(page.root)[0]);
+    assert.match(detail, /Balcão/);
+    assert.match(detail, /Dinheiro/);
+    assert.match(detail, /0,10/);
+    assert.match(plain(card(page.root, "Total das partes")!), /987\.654,32/, "a tela conserva o total informado pelo servidor");
+    await press(button(page.root, /^Dinheiro: R\$/), "barra Dinheiro");
+    assert.equal(page.address().get("forma"), "dinheiro");
+    assert.ok(listCalls().some((call) => call.includes("method=cash")));
+    assert.equal(lines(page.root).length, 1);
+  } finally { await page.close(); }
+});

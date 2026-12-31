@@ -12,14 +12,15 @@ const STATUS_LABELS: Readonly<Record<PaymentReceiptStatus, string>> = {
   PLATFORM_MARGIN: "Margem da plataforma",
 };
 const PART_LABELS: Readonly<Record<PaymentReceiptItem["partKind"], string>> = {
-  RULE: "Parte do pátio", RESIDUAL: "Parte da organização", PLATFORM_MARGIN: "Margem da plataforma", HOLD: "Valor retido",
+  RULE: "Parte do pátio", RESIDUAL: "Parte da organização", PLATFORM_MARGIN: "Margem da plataforma", HOLD: "Valor retido", COUNTER: "Recebimento de balcão",
 };
 const HOLD_LABELS = { NO_RULE: "Sem regra de repasse", PENDING_ACCOUNT: "Conta pendente", YARD_INACTIVE: "Pátio inativo" } as const;
-const METHOD_LABELS: Readonly<Record<string, string>> = { pix: "PIX", credit_card: "Cartão de crédito", debit_card: "Cartão de débito", boleto: "Boleto" };
+const METHOD_LABELS: Readonly<Record<string, string>> = { pix: "PIX", credit_card: "Cartão de crédito", debit_card: "Cartão de débito", boleto: "Boleto", cash: "Dinheiro", card: "Cartão", transfer: "Transferência", check: "Cheque" };
 
 const COLUMNS: readonly (readonly [string, (item: PaymentReceiptItem) => string])[] = [
   ["Emissão", (item) => item.issuedOn],
   ["Pagamento", (item) => item.paidOn],
+  ["Origem", (item) => item.origin === "counter" ? "Balcão" : "On-line"],
   ["Placa", (item) => item.vehiclePlate ?? ""],
   ["DRV", (item) => item.removalDocumentNumber ?? ""],
   ["Filial", (item) => item.branchName ?? ""],

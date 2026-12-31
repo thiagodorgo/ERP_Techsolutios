@@ -27,7 +27,7 @@ function toItem(fact: PaymentReceiptFact, readPersonal: boolean): PaymentReceipt
   const received = status === "RECEIVED" ? parseCents(fact.creditedAmount!) - parseCents(fact.refundedAmount) : 0n;
   const pending = status === "RECEIVED" || status === "PLATFORM_MARGIN" || status === "REFUNDED" ? 0n : open;
   return {
-    id: fact.id, paymentId: fact.paymentId, partKind: fact.partKind, holdReason: fact.holdReason, amount: fact.amount, refundedAmount: fact.refundedAmount,
+    id: fact.id, paymentId: fact.paymentId, origin: fact.origin ?? "online", partKind: fact.partKind, holdReason: fact.holdReason, amount: fact.amount, refundedAmount: fact.refundedAmount,
     confirmedOn: fact.confirmedOn, recipientId: fact.recipientId,
     recipientName: readPersonal || fact.recipientKind !== "YARD" ? fact.recipientName : maskName(fact.recipientName ?? undefined),
     recipientKind: fact.recipientKind, issuedOn: fact.issuedOn, paidOn: fact.paidOn, vehiclePlate: fact.vehiclePlate,
